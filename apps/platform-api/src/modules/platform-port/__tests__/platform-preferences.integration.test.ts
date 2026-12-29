@@ -143,6 +143,24 @@ describe.skipIf(!runIntegration)('platform port preferences (#1104)', () => {
     await migrateHandle?.close();
   });
 
+  // The web app can be rolled back, or an older server can still answer: a key this server does not know may already be stored (ADR-0098).
+  it('a stored key it does not know is read back, survives a write of another key, and blocks nothing', async () => {
+    const who = await newPerson();
+    const later = { v: 1, set: 'ctrl', own: { 'view.all': 'Shift+KeyB' } };
+    await patch(who, { set: { lang: 'ko' } });
+    await migrateHandle.pool.query(
+      `update platform.preferences set values = values || jsonb_build_object('laterKey', $2::jsonb) where actor_id = $1`,
+      [who.id, JSON.stringify(later)],
+    );
+    expect(ok(await read(who)).values).toEqual({ lang: 'ko', laterKey: later });
+    const kept = { lang: 'en', motion: 'on', laterKey: later };
+    expect(ok(await patch(who, { set: { lang: 'en', motion: 'on' } })).values).toEqual(kept);
+    expect(body(await patch(who, { set: { laterKey: 1, lang: 'ko' } })).outcome).toBe('error');
+    expect(ok(await read(who)).values).toEqual(kept);
+    expect(ok(await patch(who, { remove: ['motion'] })).values).toEqual({ lang: 'en', laterKey: later });
+    expect(ok(await importFrom(who, { recents: [] })).values).toEqual({ lang: 'en', recents: [], laterKey: later });
+  });
+
   describe('session and CSRF', () => {
     it('refuses a missing cookie and an expired session, with no-store', async () => {
       const none = await app.inject({ method: 'GET', url: '/api/v1/platform/preferences' });

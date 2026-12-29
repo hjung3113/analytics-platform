@@ -80,7 +80,7 @@ it('keeps decisions in the detail and takes the linked request title to the full
   expect(await screen.findByRole('dialog', { name: TITLE })).toBeTruthy();
 });
 
-it('closes an open request excluded by the applied reviewer filter and restores queue focus', async () => {
+it('closes an open request excluded by the applied reviewer filter and leaves the focus on the filter the person used (#4971)', async () => {
   mountAt(`/flow/task-requests?v=1&focus=${REQUEST}`, { extra: <ToastLog /> });
   await screen.findByRole('dialog', undefined, LAZY_MOUNT_WAIT);
   fireEvent.click(await screen.findByRole('combobox', { name: '검토자 필터' }));
@@ -88,7 +88,7 @@ it('closes an open request excluded by the applied reviewer filter and restores 
   await waitFor(() => expect(new URLSearchParams(window.location.search).has('focus')).toBe(false));
   expect(new URLSearchParams(window.location.search).get('reviewer')).toBe('me');
   expect(screen.queryByRole('dialog')).toBeNull();
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Task 요청' })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: '검토자 필터' })));
   expect(screen.getByRole('log').textContent).toContain('열린 항목이 목록에서 빠져 닫았습니다');
 });
 
@@ -213,7 +213,7 @@ it.each([false, true])('keeps Task mounted while filtering, then closes only for
   await waitFor(() => expect(new URLSearchParams(window.location.search).has('focus')).toBe(false));
   await act(async () => detail.resolve(Response.json({ message: 'Unavailable' }, { status: 500 })));
   expect(new URLSearchParams(window.location.search).get('reviewer')).toBe('me');
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Task 요청' })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: '검토자 필터' })));
   expect(within(screen.getByRole('log')).getAllByText('열린 항목이 목록에서 빠져 닫았습니다')).toHaveLength(1);
 });
 
@@ -255,7 +255,10 @@ it.each([
   expect(screen.getByRole('dialog', { name: TITLE })).toBe(drawer);
   expect(within(drawer).queryByRole('button', { name: '승인' })).toBeNull();
   await act(async () => firstDetail.resolve(Response.json({ message: 'Unavailable' }, { status: 500 })));
-  fireEvent.click(await within(drawer).findByRole('button', { name: '다시 시도' }));
+  const retry = await within(drawer).findByRole('button', { name: '다시 시도' });
+  // A real press takes the focus into the drawer, so the list gets it as the drawer closes.
+  retry.focus();
+  fireEvent.click(retry);
   await waitFor(() => expect(detailRead).toHaveBeenCalledTimes(2));
   expect(screen.getByRole('dialog', { name: TITLE })).toBe(drawer);
   expect(new URLSearchParams(window.location.search).get('focus')).toBe(REQUEST);

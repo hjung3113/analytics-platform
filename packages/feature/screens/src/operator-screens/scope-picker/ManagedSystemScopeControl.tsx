@@ -2,7 +2,7 @@
 // `AppFrame`, but through `useMeBridge`, `fetchManagedSystems` and `fetchCapabilityScopeViaClient` (all on `client.ts`),
 // so the platform sidebar's Scope place shares the feature cache and the `/api/features` base path. Value only through props.
 
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -66,7 +66,7 @@ export function ManagedSystemScopeControl({
   useLayoutEffect(() => {
     if (!systemsQuery.isSuccess || !retryOwnsFocus.current) return;
     retryOwnsFocus.current = false;
-    if (document.activeElement === document.body) {
+    if (isFocusUnclaimed()) {
       rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     }
   }, [systemsQuery.isSuccess]);

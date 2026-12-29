@@ -2,7 +2,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated, isFocusUnclaimed } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { CHART_MESSAGES } from './messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
@@ -53,11 +53,11 @@ export function ChartInteractionToolbar(p: Props) {
   const dockToolsOverflow = useIsTruncated(dockToolsRow);
   const inQueryPanel = useInQueryPanel();
   const layoutActions = p.dockLayoutActions;
+  const showMore = Boolean(p.secondary || layoutActions);
   // The pane trigger this ⋯ replaced held focus: take it over unless the user already moved it elsewhere (#3095).
   useLayoutEffect(() => {
     if (!layoutActions?.claimFocus?.()) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
+    if (!isFocusUnclaimed()) return;
     programmaticFocus(() => { moreTrigger.current?.focus(); }, 'recovery');
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
@@ -89,13 +89,13 @@ export function ChartInteractionToolbar(p: Props) {
           docked && 'pointer-events-none min-w-0 p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
         {p.zoom}{p.brush}{p.reset}{p.compare}{p.annotate}{docked && exportMenu}
       </div>
-      {(p.table || p.exportCsv || p.secondary) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
+      {(p.table || p.exportCsv || showMore) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
         {p.table && (docked
           ? <DockedChartTableToggle {...p.table} />
           : <ChartTableToggle {...p.table} compact={p.compact} />)}
         {!docked && exportMenu}
         {p.dockMaximize}
-        {p.secondary && <ChartMoreScope detached={inQueryPanel && p.dockLayoutActions !== undefined}><Popover open={p.secondaryOpen} onOpenChange={open => {
+        {showMore && <ChartMoreScope detached={inQueryPanel && p.dockLayoutActions !== undefined}><Popover open={p.secondaryOpen} onOpenChange={open => {
           if (open) handedOffFocus.current = false;
           p.onSecondaryOpenChange?.(open);
         }}>

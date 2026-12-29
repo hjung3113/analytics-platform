@@ -1038,7 +1038,7 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 (workspace_id, correlation_id)` for the operational lookup, and the app role gets the column-level `SELECT` above. Existing
 rows keep `trace_id = NULL`.
 
-## VOC screen context (#4694, migration 0184)
+## VOC screen context (#4694, migration 0185)
 
 `voc.vocs.screen_context jsonb NULL` holds the optional screen context (`{ screen, items, path }`) captured when a VOC is
 filed. Existing rows keep `screen_context = NULL` and are not rewritten. Write-once at insert (no repository update path);

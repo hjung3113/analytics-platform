@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel, isFocusUnclaimed } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
@@ -125,7 +125,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
     if (focus.signal.aborted) return;
     focus.abort();
     const target = returnFocus.current ?? workspaceRoot.current;
-    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus({ preventScroll: true });
+    if (target && isFocusUnclaimed(target.ownerDocument)) target.focus({ preventScroll: true });
   }, [completedKickoff, query.status, stillRegistered]);
 
   function trackKickoffFocus(button: HTMLButtonElement) {

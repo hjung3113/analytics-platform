@@ -16,6 +16,7 @@ import { ReporterStatusBadge } from '../../../../ui/index';
 import {
   Button, EmptyState, ListToolbar, SearchInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   RowSelectionBar, ToggleGroup, ToggleGroupItem, cn,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
@@ -109,7 +110,7 @@ export function PublicVocListScreen({
     if (!focusInListBody.current) return;
     if (listBodyRef.current?.contains(document.activeElement)) return;
     focusInListBody.current = false;
-    if (document.activeElement === document.body || document.activeElement === null) {
+    if (isFocusUnclaimed()) {
       sectionRef.current?.focus();
     }
   });

@@ -105,6 +105,8 @@ type BoxWatchOptions = {
   /** Which records inside `root` count as geometry. Default: only `root`'s own attributes. */
   changed?: (record: MutationRecord) => boolean;
   attributes?: readonly string[];
+  /** False leaves scrolling to the caller. */
+  scroll?: boolean;
 };
 
 /**
@@ -131,7 +133,7 @@ export function watchBox(root: HTMLElement, changed: () => void, options: BoxWat
     mutations.observe(ancestor, { childList: true, attributes: true, attributeFilter: [...LAYOUT_ATTRIBUTES] });
     resize?.observe(ancestor);
   }
-  win.addEventListener('scroll', changed, { capture: true, passive: true });
+  if (options.scroll !== false) win.addEventListener('scroll', changed, { capture: true, passive: true });
   win.addEventListener('resize', changed);
   return {
     resize,

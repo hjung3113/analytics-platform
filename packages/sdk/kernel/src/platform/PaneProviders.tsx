@@ -8,9 +8,9 @@ import { createDraftStore, type DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
 import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
-import { keepCarried, resolvePlace, routeKey } from './tab-stamp';
+import { keepCarried, routeKey, sidePlace } from './tab-stamp';
 import { useTabKey } from './useMainTab';
-import { AppContext, MainTabContext, SideRecordContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -19,14 +19,12 @@ export type PaneScreen = {
   menuId: string; params: Record<string, string>; query: string;
   /** Only on the screen beside the first one («옆에 열기»): its period is a range selected in `menuId`, opened over the period `before`. */
   carried?: CarriedPeriod;
-  /** The record place an entry or tab list names for a side screen. */
-  home?: { tab: string; side: string | null };
 };
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
 type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
-/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
-type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
+/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard, usage trail and its place in front. */
+type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden' | 'onShown';
 /** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
 type PaneWriteOptions = { [K in Exclude<keyof ScreenNavigationOptions, 'replace' | MainOnlyOption>]-?: ScreenNavigationOptions[K] | undefined };
 const PaneStoresContext = createContext<ReadonlyMap<string, PaneStores> | null>(null);
@@ -103,28 +101,20 @@ export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, childre
   const sideId = item?.id ?? null;
   const side = item?.screen ?? null;
   const route = side && routeKey(side);
-  const homeTab = side?.home?.tab;
-  const homeSide = side?.home?.side;
   // A writer of this pane belongs to the tab, side id, menu and path values it was drawn for; conditions and Scope are what it writes.
   const readLive = useCallback(() => {
     if (sideId === null || tabs?.screenKey() !== screenKey) return null;
     const shown = tabs.sides().find(entry => entry.id === sideId)?.screen ?? null;
-    return shown && routeKey(shown) === route && shown.home?.tab === homeTab && shown.home?.side === homeSide ? shown : null;
-  }, [tabs, screenKey, sideId, route, homeTab, homeSide]);
+    return shown && routeKey(shown) === route ? shown : null;
+  }, [tabs, screenKey, sideId, route]);
   const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => (sideId === null ? false : tabs?.writeSide(screenKey, { do: 'edit', id: sideId, screen: keepCarried(next, readLive()) }, {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
   }) ?? false), [tabs, screenKey, sideId, readLive]);
-  const homeKey = homeTab === undefined ? undefined : tabs?.keyOf(homeTab);
-  const record = useMemo(() => homeKey !== undefined && homeSide !== undefined
-    ? resolvePlace(homeKey, homeSide) : null, [homeKey, homeSide]);
   if (!tabs) throw new Error('SideScreenProvider needs a PlatformProvider with mainTabs');
   if (!side || sideId === null) return null;
-  const recentPlace = record ?? resolvePlace(screenKey, sideId);
   const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
   return <SideScreenContext.Provider value={sideId}>
-    <SideRecordContext.Provider value={record}>
-      <PaneScreenBody key={record ? JSON.stringify([paneId, record.tab, record.place]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(recentPlace.tab, recentPlace.place)} onLeave={onLeave}>{children}</PaneScreenBody>
-    </SideRecordContext.Provider>
+    <PaneScreenBody key={paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(screenKey, sidePlace(sideId))} onLeave={onLeave}>{children}</PaneScreenBody>
   </SideScreenContext.Provider>;
 }
 

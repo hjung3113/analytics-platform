@@ -1,5 +1,6 @@
-import type { PaneScreen } from '@ap/kernel/host';
+import { cellOf, type PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
+import { groupsOf } from '../../board/boardDockTree';
 import { layoutOf, renameSheet, setTree } from '../../board/boardModel';
 import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, onTabs, screensOf, sheetFromTab, showTab, startTabs, type LiveTabs } from '../liveTabs';
 
@@ -101,12 +102,58 @@ describe('closing a tab', () => {
   });
 });
 
-it('leaves the home out of previous screens and the saved board sheet', () => {
-  const hosted = { ...carried, home: { tab: 'origin-copy', side: null } };
-  const tab = 'host-copy';
-  const doc = showTab(tabs(tab), { tab, screens: [screen(tab), hosted] });
+it('keeps the carried period in the previous screen and leaves it out of the saved board sheet', () => {
+  const tab = 'copy';
+  const doc = showTab(tabs(tab), { tab, screens: [screen(tab), carried] });
   const saved = sheetFromTab(tabOf(doc, tab), 'saved-copy', 'Layout');
   expect(saved.panes[1]?.screen).toEqual(screen('trend', '?from=a&to=b'));
   const replaced = tabOf(showTab(doc, { tab, screens: [screen(tab), screen('fresh')] }), tab);
   expect(replaced.panes[1]?.previous).toEqual(carried);
+});
+
+it.each([false, true])('keeps the side cell and share on replacement (docked: %s)', docked => {
+  const sides = docked ? ['x', 'y'] : ['x'];
+  const screens = [screen('a'), ...sides.map(id => screen(id))];
+  let doc = showTab(tabs('a'), { tab: 'a', screens, sideIds: sides });
+  const { tree } = tabOf(doc, 'a');
+  if (tree.type !== 'branch') throw new Error('split screens are a branch');
+  const resized = { ...tree, sizes: tree.children.map((_, i) => i === 0 ? 31 : 69 / (tree.children.length - 1)) };
+  doc = onTabs(doc, board => setTree(board, 'a', resized));
+  const replacement = screen('new');
+  const updated = showTab(doc, { tab: 'a', screens: [screens[0]!, replacement, ...screens.slice(2)], sideIds: ['x~new', ...sides.slice(1)] });
+  const expected = JSON.parse(JSON.stringify(resized).replaceAll('"x"', '"x~new"'));
+  expect(tabOf(updated, 'a').tree).toEqual(expected);
+  expect(tabOf(updated, 'a').panes[1]).toMatchObject({ id: 'x~new', screen: replacement });
+});
+
+it('keeps the cell and share of a replaced side when the entry and the tree hold the sides in another order', () => {
+  const show = (doc: LiveTabs, ids: string[]) => showTab(doc, { tab: 'a', screens: [screen('a'), ...ids.map(id => screen(id))], sideIds: ids });
+  let doc = show(tabs('a'), ['x', 'y']);
+  doc = show(doc, ['y', 'x']);
+  expect(tabOf(doc, 'a').panes.slice(1).map(({ id }) => id)).toEqual(['y', 'x']);
+  const { tree } = tabOf(doc, 'a');
+  if (tree.type !== 'branch') throw new Error('split screens are a branch');
+  const resized = { ...tree, sizes: tree.children.map((_, i) => i === 0 ? 31 : 69 / (tree.children.length - 1)) };
+  doc = onTabs(doc, board => setTree(board, 'a', resized));
+  const updated = show(doc, ['x~new', 'y']);
+  expect(tabOf(updated, 'a').tree).toEqual(JSON.parse(JSON.stringify(resized).replaceAll('"x"', '"x~new"')));
+});
+
+// The first screen of a layout can be a side screen that has moved up, as the menu before it is gone.
+it.each([[['side~y']], [['side~y', 's2']], [['s2', 'side']]])('shows the side screens %j under the ids of the entry, whatever the id of the first pane is', ids => {
+  const held = tabs('a');
+  const [sheet] = held.board.sheets;
+  const first = { ...sheet!, panes: [{ ...sheet!.panes[0]!, id: 'side~x' }], selectedPaneId: 'side~x', tree: { type: 'group' as const, panes: ['side~x'], active: 'side~x' } };
+  const next = tabOf(showTab({ ...held, board: { ...held.board, sheets: [first] } }, { tab: 'a', screens: [screen('a'), ...ids.map(id => screen(id))], sideIds: ids }), 'a');
+  expect(next.panes.slice(1).map(({ id }) => id)).toEqual(ids);
+  expect(new Set(next.panes.map(({ id }) => cellOf(id))).size).toBe(ids.length + 1);
+  expect(groupsOf(next.tree).flatMap(({ panes }) => panes).sort()).toEqual(next.panes.map(({ id }) => id).sort());
+});
+
+it('gives the screens back their own cells when a move brings one back and replaces another', () => {
+  const show = (doc: LiveTabs, ids: string[]) => showTab(doc, { tab: 'a', screens: [screen('a'), ...ids.map(id => screen(id))], sideIds: ids });
+  const whole = show(tabs('a'), ['x', 'y', 'z']);
+  const before = JSON.stringify(tabOf(whole, 'a').tree);
+  const jumped = show(show(show(whole, ['y', 'z']), ['y~new', 'z']), ['x', 'y', 'z']);
+  expect(JSON.stringify(tabOf(jumped, 'a').tree)).toBe(before);
 });

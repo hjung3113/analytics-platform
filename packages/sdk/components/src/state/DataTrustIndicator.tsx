@@ -73,6 +73,8 @@ function warningCountsFor(doc: Document): Map<string, number> {
 
 type DataTrustIndicatorProps = {
   className?: string;
+  /** Scope named in the button and its details, such as the time window this evidence covers. */
+  subjectLabel?: string;
   /** @deprecated Clear/unconfirmed status is always icon-only. In page headers, confirmed problem labels and badges can fold independently of this prop (#4036). */
   compact?: boolean;
   /** @deprecated Provisional and mixed-version badges never disappear silently (#4036). */
@@ -102,14 +104,14 @@ export function DataTrustIndicator(props: DataTrustIndicatorProps): import("reac
 
 type DataTrustIndicatorContentProps = (DataTrustIndicatorProps
   /* A chart given no assessments: the indicator claims no status. */
-  | { trust: Trust | null; assessments?: undefined; query?: never; className?: string; wrap?: boolean; probe?: undefined; showWithoutTrust?: boolean }
+  | { trust: Trust | null; assessments?: undefined; query?: never; className?: string; wrap?: boolean; probe?: undefined; showWithoutTrust?: boolean; subjectLabel?: string }
 ) & {
   footerDetails?: Pick<TrustFooterText, 'source'> & Partial<TrustFooterText>;
   /** `trust` comes from a response, so a null one is said even when `footerDetails` words its values. */
   responseBacked?: boolean;
 };
 
-export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, wrap = false, probe, showWithoutTrust = false, query, footerDetails: customDetails, responseBacked = false }: DataTrustIndicatorContentProps) {
+export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, subjectLabel, wrap = false, probe, showWithoutTrust = false, query, footerDetails: customDetails, responseBacked = false }: DataTrustIndicatorContentProps) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const headerStages = useContext(HeaderTrustYieldContext);
@@ -196,6 +198,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
     claimNoTrust && supplied && noTrustText,
     trust?.provisional && t('provisional'),
     mixed && mixedText,
+    subjectLabel,
   ].filter(Boolean).join(' · ');
 
   const detailsSource = customDetails?.source ?? trust?.source;
@@ -238,8 +241,8 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
           {mixed && !mixedFolded && <StatusBadge tone="warning" className="shrink-0 whitespace-nowrap">{mixedText}</StatusBadge>}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80">
-        <p className="t-card-title mb-2">{t('dataTrust')}</p>
+      <PopoverContent align="end" className="w-80" aria-label={subjectLabel ? accessibleName : undefined}>
+        <p className="t-card-title mb-2">{subjectLabel ? `${t('dataTrust')} · ${subjectLabel}` : t('dataTrust')}</p>
         {status && <p className="mb-2 text-text-secondary">{status}</p>}
         {claimNoTrust && supplied && <p className="mb-2 text-text-secondary">{m(noTrustSummaryKey({ hasUpdated: hasDetailsUpdated, hasCoverage: hasDetailsCoverage }))}</p>}
         {(trust || customDetails) && <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular">

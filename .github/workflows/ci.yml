@@ -272,7 +272,7 @@ jobs:
           node --test tooling/scripts/test-count.test.mjs
           # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
           node --test tooling/scripts/show-and-pick.test.mjs
-          # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
+          # #3747: fix hotspots for reviewers (unit test only; release-close.sh regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
           # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
           node --test tooling/test-support/node-project-setup.test.mjs
@@ -280,6 +280,8 @@ jobs:
           node --test tooling/test-support/vm-project-setup.test.mjs
           # #4716: the wait for late 0 ms timers at the end of a jsdom test file, and which packages have it.
           node --test tooling/test-support/late-timers-setup.test.mjs
+          # #5053: every workspace package running Vitest resolves a testTimeout >= 15 s (`tooling/test-support/test-limits.mjs`) in every project, on every config its scripts reach, and no tracked text file but the check itself and documents mentions the command-line test-limit flag.
+          node --test tooling/test-support/test-limits.test.mjs
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
@@ -322,7 +324,7 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
           # #3489: PR runs only report drift. Main push and workflow_dispatch compare strictly, but a snapshot passes when a pending
-          # packages/sdk/changes/<issue>.md fragment names its package; the baseline must match again once the release folds them.
+          # packages/sdk/changes/<issue>.md (or <issue>-<name>.md) fragment names its package; the baseline must match again once the release folds them.
           if [ "${{ github.event_name == 'pull_request' && 'true' || '' }}" = "true" ]; then
             pnpm sdk:api --report
           else
@@ -478,8 +480,8 @@ jobs:
       TURBO_FORCE: ${{ (needs.changes.result == 'success' && needs.changes.outputs.full || '') != 'false' }}
       # Total vitest workers = runner vCPUs: packages at once (`matrix.packages`) × `matrix.workers` = 4 on the 4-vCPU
       # ubuntu-latest. Uncapped, each package starts ncpu-1 workers (6 on 4 vCPUs) that compete for CPU, and a jsdom test that takes
-      # about 1 s alone takes 3-4 s, so tests near vitest's 5 s default time out in some runs (#1559: measured 1.3-1.8 s max per test
-      # with the cap vs 2.6-3.5 s without, for a 10-15 % longer package run). Same values as ~/.zshenv; the 5 s timeout stays as is.
+      # about 1 s alone takes 3-4 s, stretching test times under contention (#1559: measured 1.3-1.8 s max per test
+      # with the cap vs 2.6-3.5 s without, for a 10-15 % longer package run). Same values as ~/.zshenv; workspace default timeout is 15 s (#5053).
       VITEST_MAX_WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@v7
@@ -500,7 +502,7 @@ jobs:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
-      # Load context for a vitest `Timeout calling "onTaskUpdate"` or a 5 s test timeout (#1227): runner CPUs, load and the worker cap in force.
+      # Load context for a vitest `Timeout calling "onTaskUpdate"` or a test timeout (#1227): runner CPUs, load and the worker cap in force.
       - name: Runner load context
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
@@ -792,7 +794,7 @@ jobs:
           path: ${{ runner.temp }}/static-report
           retention-days: 30
 
-  # PR guard (#2643): checks size, release scope and PR intent under .agents/conductor/PROFILE.md §Size and path.
+  # PR guard (#2643): checks size, release scope and PR intent under .agents/conductor/steps/flow.md §Size and path.
   # `Platform workspace` requires it without adding a required check name. On main pushes and manual runs the policy step is skipped.
   pr-guard:
     name: PR guard
@@ -804,6 +806,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
       actions: read
     steps:
       - uses: actions/checkout@v7

@@ -9,25 +9,24 @@ const tabOf = (doc: LiveTabs, id = 'a') => doc.board.sheets.find(s => s.id === i
 const treeIds = (tree: LayoutNode) => groupsOf(tree).flatMap(g => g.panes);
 
 describe('showTab with three to eight screens (#4523)', () => {
-  it('assigns each side screen its id, keeps a closed side pane empty in place, and restores it on Back', () => {
+  it('assigns each side screen its id, removes closed sides from panes and tree, and restores the arrangement on Back', () => {
     let doc = startTabs(null, { tab: 'a', screens: [screen('m0'), screen('m1'), screen('m2')], sideIds: ['s1', 's2'] });
     const sheet3 = tabOf(doc);
     expect(sheet3.panes.map(p => [p.id, p.screen?.menuId])).toEqual([[sheet3.panes[0].id, 'm0'], ['s1', 'm1'], ['s2', 'm2']]);
     const treeBefore = sheet3.tree;
 
-    // Close s1 -> s1 stays as an empty pane in the same tree place
+    // Close s1 -> s1 leaves panes and tree
     doc = showTab(doc, { tab: 'a', screens: [screen('m0'), screen('m2')], sideIds: ['s2'] });
-    const [closedId] = ['s1'];
-    expect(tabOf(doc).panes.find(p => p.id === closedId)?.screen).toBeNull();
-    expect(tabOf(doc).tree).toEqual(treeBefore);
+    expect(tabOf(doc).panes.map(p => p.id)).toEqual([sheet3.panes[0].id, 's2']);
+    expect(treeIds(tabOf(doc).tree)).toEqual([sheet3.panes[0].id, 's2']);
     expect(screensOf(tabOf(doc)).map(s => s.menuId)).toEqual(['m0', 'm2']);
 
-    // Close s2 too -> only first screen left, empty panes stay
+    // Close s2 too -> only first screen left
     doc = showTab(doc, { tab: 'a', screens: [screen('m0')] });
     expect(screensOf(tabOf(doc)).map(s => s.menuId)).toEqual(['m0']);
-    expect(tabOf(doc).panes).toHaveLength(3);
+    expect(tabOf(doc).panes).toHaveLength(1);
 
-    // Come back to s1 and s2 -> same ids, same tree
+    // Come back to s1 and s2 -> same ids, same tree restored from arrangements
     doc = showTab(doc, { tab: 'a', screens: [screen('m0'), screen('m1'), screen('m2')], sideIds: ['s1', 's2'] });
     expect(tabOf(doc).tree).toEqual(treeBefore);
     expect(screensOf(tabOf(doc)).map(s => s.menuId)).toEqual(['m0', 'm1', 'm2']);
@@ -60,29 +59,25 @@ describe('showTab with three to eight screens (#4523)', () => {
     expect(tabOf(doc).tree).toEqual(treeBefore);
   });
 
-  it('evicts the oldest empty pane when at MAX_TABS and a new side id arrives', () => {
+  it('drops closed panes instead of parking them at MAX_TABS, so a new side opens directly', () => {
     const allIds = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
     const allScreens = [screen('m0'), ...allIds.map(id => screen(id))];
     let doc = startTabs(null, { tab: 'a', screens: allScreens, sideIds: allIds });
     expect(tabOf(doc).panes).toHaveLength(MAX_TABS);
 
-    // Close s5 first (oldest empty), then close s2 (newer empty)
     const withoutS5 = allIds.filter(id => id !== 's5');
     doc = showTab(doc, { tab: 'a', screens: [screen('m0'), ...withoutS5.map(id => screen(id))], sideIds: withoutS5 });
     const withoutS5S2 = withoutS5.filter(id => id !== 's2');
     doc = showTab(doc, { tab: 'a', screens: [screen('m0'), ...withoutS5S2.map(id => screen(id))], sideIds: withoutS5S2 });
-    expect(tabOf(doc).panes).toHaveLength(MAX_TABS);
+    expect(tabOf(doc).panes).toHaveLength(MAX_TABS - 2);
 
-    // Now add s8 -> s5 (oldest empty) is evicted, s2 stays empty in place!
     const withS8 = [...withoutS5S2, 's8'];
     doc = showTab(doc, { tab: 'a', screens: [screen('m0'), ...withS8.map(id => screen(id))], sideIds: withS8 });
     const paneIds = tabOf(doc).panes.map(p => p.id);
-    expect(paneIds).toHaveLength(MAX_TABS);
+    expect(paneIds).toHaveLength(MAX_TABS - 1);
     expect(paneIds).not.toContain('s5');
-    expect(paneIds).toContain('s2');
+    expect(paneIds).not.toContain('s2');
     expect(paneIds).toContain('s8');
-    const keptEmptyId = allIds[1];
-    expect(tabOf(doc).panes.find(p => p.id === keptEmptyId)?.screen).toBeNull();
   });
 
   it('reads an entry without sideIds as side, side-2, … as an older build wrote it', () => {

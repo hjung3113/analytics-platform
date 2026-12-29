@@ -1,5 +1,5 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
@@ -10,12 +10,10 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
-import { ScreenPartBody } from './screenPart';
-import { ShellBoundary } from './ShellBoundary';
-import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
-import { tabDockModule, usePanes } from './usePanes';
+import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
+import { usePanes } from './usePanes';
+import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
-import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
 import { SettingsWindowHost } from '../settings/SettingsWindowHost';
 import { MotionPreferenceHost } from './MotionPreference';
@@ -50,19 +48,6 @@ const SCOPE_CHIP = <PageScopeChip />;
 
 const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = [];
 
-/**
- * Says that the code of the dock did not load, above the screens that are drawn without it. It comes with the first tab that needs the dock, so the
- * report names that menu, and stays hidden on the others: a boundary that came back would report the one failure again. A new user or server
- * revision, which clears a boundary, starts over the same way.
- */
-function DockFailure({ shown }: { shown: boolean }) {
-  const failed = useSyncExternalStore(tabDockModule.subscribe, () => tabDockModule.status().status === 'failed');
-  const source = useHostPlatformSelector(({ session, revision }) => `${session.user.id}|${revision}`);
-  const [told, setTold] = useState({ source, here: false });
-  if (told.source !== source || (failed && shown && !told.here)) setTold({ source, here: failed && shown });
-  return failed && told.here && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
-}
-
 function bindMainScrollReset(main: HTMLElement | null) {
   if (main) return registerMainScrollReset(main, () => motionScroll(main, () => { main.scrollTo({ top: 0 }); }));
 }
@@ -85,18 +70,9 @@ function createReviewSlotStore() {
   let slot: ReviewSlot | null = null;
   let visible = false;
   let seq = 0;
-  let focusFrame: number | null = null;
-  let main: HTMLElement | null = null;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
-  const cancelFocusFrame = () => {
-    if (focusFrame !== null) {
-      cancelAnimationFrame(focusFrame);
-      focusFrame = null;
-    }
-  };
   const setSlot = (next: ReviewSlot | null) => {
-    cancelFocusFrame();
     if (slot === next) return;
     slot = next;
     notify();
@@ -107,12 +83,7 @@ function createReviewSlotStore() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    setVisible(next: boolean) {
-      visible = next;
-      if (!next) cancelFocusFrame();
-    },
-    bindMain(el: HTMLElement | null) { main = el; },
-    unbindMain(el: HTMLElement | null) { if (main === el) main = null; },
+    setVisible(next: boolean) { visible = next; },
     open(review: ApprovalReview, readLiveScope: () => Pick<HostPlatform, 'route' | 'scope'>): ReviewHandle | null {
       if (!visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
       const installed: ReviewSlot = { review, approved: false, id: ++seq };
@@ -124,7 +95,6 @@ function createReviewSlotStore() {
     },
     reconcile(platform: Pick<HostPlatform, 'visit' | 'appliedUrl' | 'route' | 'scope'>) {
       if (!slot || (originShown(slot.review.origin, platform) && reviewShowable(platform))) return;
-      cancelFocusFrame();
       slot = null;
       return notify;
     },
@@ -132,19 +102,12 @@ function createReviewSlotStore() {
       if (!visible || !slot || slot.id !== expectedId) return;
       setSlot({ ...slot, approved: !slot.approved });
     },
-    close(expectedId?: number) {
+    /** Whether a focus that the review takes along is to be given on. */
+    close(expectedId?: number): boolean {
       const current = slot;
-      if (!current) return;
-      if (expectedId !== undefined && current.id !== expectedId) return;
+      if (!current || (expectedId !== undefined && current.id !== expectedId)) return false;
       setSlot(null);
-      const target = main;
-      if (!visible || !target || !originLive(current.review.origin)) return;
-      focusFrame = requestAnimationFrame(() => {
-        focusFrame = null;
-        if (visible && main === target && target.isConnected && originLive(current.review.origin)) {
-          target.focus({ preventScroll: true });
-        }
-      });
+      return visible && originLive(current.review.origin);
     },
   };
 }
@@ -153,7 +116,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
+  const { registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
   const readLiveScope = useReadLiveScreenScope();
@@ -165,20 +128,12 @@ function ShellLayout({ children }: { children: ReactNode }) {
     reviewStore.setVisible(true);
     return () => { reviewStore.setVisible(false); };
   }, [reviewStore]);
-  const bindMain = useCallback((el: HTMLElement | null) => {
-    reviewStore.bindMain(el);
-    const cleanup = bindMainScrollReset(el);
-    return () => {
-      reviewStore.unbindMain(el);
-      cleanup?.();
-    };
-  }, [reviewStore]);
   const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => reviewStore.open(review, readLiveScope), [reviewStore, readLiveScope]);
   const review = useHostPlatformSelector(platform =>
     slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = slot?.approved ? review?.approved : review?.proposal;
-  const closeReview = (expectedId?: number) => reviewStore.close(expectedId);
+  const closeReview = (expectedId?: number) => { if (reviewStore.close(expectedId)) panes.loseFocus(); };
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
   const metric = review?.proposal.view.chartOptions.metricVersion;
@@ -204,21 +159,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
   if (working !== MAIN_PANE && !sides.some(({ id }) => id === working)) setWorking(MAIN_PANE);
   // Back to a tab at the same address keeps the side card and the focus in it, and no focus event says so.
   useLayoutEffect(() => { setWorking(now => document.activeElement?.closest<HTMLElement>('[data-side-screen]')?.dataset.sideScreen ?? now); }, [tab]);
-  // The kernel counts the openings of a tab, and each card needs its own: the one that is new, or shows another address than before.
-  const opened = mainTab?.sideOpenings ?? 0;
-  const [openings, setOpenings] = useState<{ counted: number; sides: typeof sides; of: Readonly<Record<string, number>> }>({ counted: opened, sides, of: {} });
-  if (openings.counted !== opened || openings.sides !== sides) {
-    const id = openings.counted === opened ? undefined
-      : sides.find(({ id, screen }) => JSON.stringify(openings.sides.find(one => one.id === id)?.screen) !== JSON.stringify(screen))?.id;
-    setOpenings({ counted: opened, sides, of: id === undefined ? openings.of : { ...openings.of, [id]: (openings.of[id] ?? 0) + 1 } });
-  }
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
   useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
-  const focusPaneRef = useRef<(pane: string) => void>(() => {});
-  const focusSide = useCallback((pane: string) => { focusPaneRef.current(pane); }, []);
-  const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
+  const menuTabs = useMenuTabs({ hidden: review !== null });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
   const collapsed = beside ? !splitSidebar : stored.collapsed;
@@ -244,22 +189,20 @@ function ShellLayout({ children }: { children: ReactNode }) {
     wasOpen.current = surfaceOpen;
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
+  const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, onWork: setWorking, gaveUp: menuTabs.gaveUp });
-  useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
-  const split = panes.kind === 'pair' && !review;
-  const docked = panes.kind === 'dock' && !review;
-  /** Several cards on one floor. */
-  const several = split || docked;
-  const halves = useSideSplit(mainArea, split, menuTabs.arranged.share, menuTabs.resize);
-  const mainPlace = panes.placeOf(MAIN_PANE);
-  const mainHidden = !review && !mainPlace?.visible;
-  const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
-  if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
-  const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
-  /** The maximize button of a pane, at the end of its page's head. */
-  const cornerOf = (pane: string) => (docked ? panes.corner?.(pane) : null);
+  const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
+    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
+    main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
+  useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
+  const { shown } = panes;
+  const pair = shown?.kind === 'pair' ? shown : null;
+  const dock = shown?.kind === 'dock' ? shown : null;
+  const cornerOf = (pane: string) => dock?.corner?.(pane) ?? null;
+  const several = pair !== null || dock !== null;
+  const mainBox = dock?.cardBox[MAIN_PANE];
+  const inFront = shown ? [MAIN_PANE, ...sides.map(({ id }) => id)].filter(id => shown.places[id]?.visible) : [];
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -288,8 +231,9 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
-    <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
+  return <LoseFocusContext.Provider value={panes.loseFocus}><UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+    <a href="#platform-main" onClick={event => { event.preventDefault(); panes.skipToContent(loadingCover.current); }}
+      className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
     {navigation}
@@ -299,23 +243,21 @@ function ShellLayout({ children }: { children: ReactNode }) {
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
-      {menuTabs.strip(split && halves.stacked, panes.inFront)}
-      <DockFailure shown={panes.dockFailed && !review} />
+      {menuTabs.strip(pair?.stacked ?? false, inFront)}
+      {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
-        className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
+      <div ref={mainArea} data-board-window-area style={{ '--split-basis': pair?.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
+        className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, pair?.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} wanted={panes.dock.wanted}
-          menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
-          onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
-        <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
-          onFocus={beside ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={beside ? () => { setWorking(MAIN_PANE); } : undefined}
-          className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
+        {panes.dock}
+        {panes.main(body => <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} style={mainBox ? {
+          '--pane-left': `${mainBox.left}px`, '--pane-top': `${mainBox.top}px`, '--pane-width': `${mainBox.width}px`, '--pane-height': `${mainBox.height}px`,
+        } as CSSProperties : undefined} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
+          onFocus={several ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={several ? () => { setWorking(MAIN_PANE); } : undefined}
+          className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
-            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review && !mainHidden}>
-              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{mainMounted ? children : null}</div>
-            </TransientOverlayScope></OpenApprovalReview.Provider>
+            <OpenApprovalReview.Provider value={openReview}>{body}</OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy
                 ? <SavedViewPreview view={copy.view} href={copy.href} readOnly>
@@ -324,14 +266,15 @@ function ShellLayout({ children }: { children: ReactNode }) {
                 : <p role="status" className="p-4 text-sm text-text-muted">{copy.reason}</p>}
             </section>}
           </Suspense></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
-        </main>
-        {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
-        {mainTab && sides.map(({ id, screen }) => {
-          const place = several ? panes.placeOf(id) : undefined;
-          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of[id] ?? 0} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
-            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
-        })}
-        {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
+        </main>, !!copy)}
+        {pair?.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...pair.splitter} />}
+        {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
+          hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? working === id : undefined} corner={cornerOf(id)}
+          className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
+          onWork={setWorking} onClose={closePane} onFocusLeft={panes.loseFocus} />)}
+        {/* Above the sticky page header (z-20) of the screen built below it. */}
+        {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
+          className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}
       </div>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
@@ -352,7 +295,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     </div>
     <CommandPalette />
     <LeaveConfirmDialog />
-  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
+  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider></LoseFocusContext.Provider>;
 }
 
 /** Measure the actual header and content box; the page owns inert below its header. */
@@ -403,14 +346,6 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
 const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
   const toasts = useToastList();
   const heard = useRef<Set<number> | null>(null);
-  const displacedFocus = useRef(false);
-  const markDisplacedFocus = useCallback(() => { displacedFocus.current = true; }, []);
-  useLayoutEffect(() => {
-    // The surviving stack hands off focus after removal. A shell unmount has no main to hand off to.
-    if (!displacedFocus.current) return;
-    displacedFocus.current = false;
-    if (document.activeElement === document.body) focusToastMain();
-  }, [toasts]);
   // Announcements are frozen strings: a later language switch must not rewrite (and so re-announce) what was already said.
   const [polite, setPolite] = useState<{ id: number; said: string }[]>([]);
   const [assertive, setAssertive] = useState<{ id: number; said: string }[]>([]);
@@ -444,18 +379,14 @@ const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
   // The board keeps its 41px sheet strip at the column bottom: the stack sits above it (06 Toast, bottom bars).
   return <div data-toast-stack role="region" aria-label={m('toastRegion')} className={cn('pointer-events-none absolute inset-x-4 z-[100] mx-auto max-w-[420px]', bottom)}>
     <div className="flex flex-col gap-2">
-      {toasts.map(tst => <ToastItem key={tst.id} toast={tst} onFocusedRemoval={markDisplacedFocus} />)}
+      {toasts.map(tst => <ToastItem key={tst.id} toast={tst} />)}
     </div>
     <div aria-live="polite" aria-atomic="false" className="sr-only">{polite.map(said)}</div>
     <div aria-live="assertive" aria-atomic="false" className="sr-only">{assertive.map(said)}</div>
   </div>;
 });
 
-function focusToastMain() {
-  document.getElementById('platform-main')?.focus({ preventScroll: true });
-}
-
-const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
+const ToastItem = memo(function ToastItem({ toast: tst }: { toast: Toast }) {
   const { dismissToast, holdToast } = useHostPlatformSelector(({ dismissToast, holdToast }) => ({ dismissToast, holdToast }), 'shallow');
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -471,13 +402,14 @@ const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { to
     if (inside.current.focus || inside.current.pointer) holdToast(id, false);
   }, [id, holdToast]);
   const Icon = tst.tone === 'danger' ? XCircle : tst.tone === 'warning' ? AlertTriangle : Info;
-  // A toast that leaves with focus inside hands focus to main. An action that moves focus itself runs after and wins (#886).
+  // A toast that leaves with focus inside gives it on, also one that the others push out. An action that moves focus itself wins (#886).
   const root = useRef<HTMLDivElement>(null);
-  const leave = () => { if (root.current?.contains(document.activeElement)) focusToastMain(); };
-  // Check actual focus before React detaches the item, including on overflow.
-  useLayoutEffect(() => () => {
-    if (root.current?.contains(document.activeElement)) onFocusedRemoval();
-  }, [onFocusedRemoval]);
+  const loseFocus = useContext(LoseFocusContext);
+  // Check actual focus before React detaches the item.
+  useLayoutEffect(() => {
+    const item = root.current;
+    return () => { if (item?.contains(document.activeElement)) loseFocus(); };
+  }, [loseFocus]);
   return <div ref={root} data-toast-item
     onFocus={() => hold('focus', true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) hold('focus', false); }}
     onPointerEnter={() => hold('pointer', true)} onPointerLeave={() => hold('pointer', false)}
@@ -488,7 +420,7 @@ const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { to
       {/* Same named detail as StateMessage's server detail (#304 F2): the original stays visible, outside the body. */}
       {tst.detail && <span role="note" aria-label={t('serverDetail')} className="mt-0.5 block max-w-full break-all text-tiny">{tst.detail}</span>}
     </span>
-    {action && <button type="button" onClick={() => { leave(); action.onAction(); dismissToast(id); }} className="font-medium text-accent-primary hover:underline">{action.label}</button>}
-    <button type="button" aria-label={m('dismissToast')} onClick={() => { leave(); dismissToast(id); }} className="text-text-muted hover:text-text-primary"><X className="size-3.5" aria-hidden /></button>
+    {action && <button type="button" onClick={() => { action.onAction(); dismissToast(id); }} className="font-medium text-accent-primary hover:underline">{action.label}</button>}
+    <button type="button" aria-label={m('dismissToast')} onClick={() => { dismissToast(id); }} className="text-text-muted hover:text-text-primary"><X className="size-3.5" aria-hidden /></button>
   </div>;
 });

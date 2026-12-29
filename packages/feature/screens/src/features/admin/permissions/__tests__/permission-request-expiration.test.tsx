@@ -1,10 +1,16 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AdminPermissionRequestRow } from '../../../../lib/api';
 import { adminDetailFixture } from '../../../../test/permission-details';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as renderBare, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PermissionRequestDetail } from '../permission-request-detail.js';
 import { PermissionRequestsScreen } from '../permission-requests-screen.js';
+
+// The decision form reads scope candidates, so every host has a client as the app does.
+const client = new QueryClient();
+const render = (ui: ReactElement) => renderBare(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
 
 const mocks = vi.hoisted(() => ({
   useConsole: vi.fn(),

@@ -23,6 +23,10 @@
 //   packages/sdk/components/src/workspace/ source → also contract-board and 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
+//   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
+//   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
+//   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
+//   the shared modal dialog files and DetailDrawer.tsx → also dialog-focus (#4968)
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
@@ -78,7 +82,15 @@ const WATCHED = [
   // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
-  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
+  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC, 'drawer-focus.spec.ts'] },
+  // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
+  { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
+  { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
+  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging|shell\/src\/tabs\/TabStrip|components\/src\/drawer\/DetailDrawer)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
+  // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
+  { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
+  // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
+  { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet)))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
@@ -305,7 +317,32 @@ function selfTest() {
     ['apps/platform-web/src/dev/fixtures/field-rows/index.html', 'contract-field-rows.spec.ts'],
     ['apps/platform-web/src/dev/__tests__/field-rows.fixture.tsx', 'contract-field-rows.spec.ts'],
   ]);
-  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
+    sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, `${C}state/useDetachFocusFallback.ts`]) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
+    sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the area that keeps focus → screen focus', pr(['packages/sdk/ui/src/useFocusHome.ts'], all),
+    sub(`screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the focus-home arbiter → dialog, drawer and screen focus', pr(['packages/sdk/ui/src/focusHome.ts'], all),
+    sub(`dialog-focus.spec.ts drawer-focus.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['packages/sdk/ui/src/components/shadcn/select.tsx', 'packages/sdk/kernel/src/query/cursor-paging.ts']) check(`watch: PR ${f} → screen focus`,
+    [existsSync(join(repo, f)), pr([f], all).e2e.split(' ').includes('screen-focus.spec.ts')], [true, true]);
+  for (const f of ['packages/feature/screens/src/components/useFocusHandOver.ts', 'packages/feature/screens/src/features/log-lifecycle/RoundScreen.tsx',
+    'packages/feature/screens/src/features/log-lifecycle/Discussion.tsx', 'packages/feature/screens/src/features/log-lifecycle/VfReviewPanel.tsx',
+    'packages/feature/screens/src/features/voc/components/triage/useVocTriageScreenController.ts',
+    ...['PanelContent', 'TriagePanel', 'VocTriageScreen'].map(name => `packages/feature/screens/src/features/voc/components/triage/${name}.tsx`),
+    'menus/log-dev/log-cross/src/pages/DefectsPage.tsx',
+    ...['WorkspaceMaterials', 'WorkspaceUpload', 'RegistrationAttachments'].map(name => `menus/log-dev/log-models/src/pages/${name}.tsx`)]) {
+    check(`watch: PR ${f} → screen focus`, [existsSync(join(repo, f)), pr([f], all)], [true, sub('screen-focus.spec.ts')]);
+  }
+  for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx']) check(`watch: PR ${f} → dialog focus`, pr([`packages/sdk/ui/src/components/${f}`], all),
+    sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
+    sub('conditions-line-focus.spec.ts', 'true'));
+  check('watch: PR shell TabStrip.tsx → screen focus',
+    [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
+    [true, sub('screen-focus.spec.ts', 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
@@ -364,7 +401,7 @@ function selfTest() {
   ]) check(`cold open: none for PR ${f}`, pr([f]), NONEV);
   // Test-only paths under the watched prefixes start no base-path run; the fixture folders keep their geometry spec.
   for (const [f, want] of [
-    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(HELD_SURFACES_SPEC)],
+    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(`drawer-focus.spec.ts ${HELD_SURFACES_SPEC}`)],
     [`${HELD_TABLE_FIXTURE}/main.tsx`, sub(HELD_TABLE_SPEC)],
     ['packages/host/app-host/src/test-setup.ts', NONEV],
     ['packages/sdk/shell/src/test-setup.ts', NONEV],

@@ -8,6 +8,7 @@ import { StatusBadge, type Tone } from '../components/StatusBadge';
 import { cn } from '../utils/cn';
 import { RequiredMark } from './FieldLabel';
 import { SearchInput } from './SearchInput';
+import { isFocusUnclaimed } from '../focusHome';
 
 export type GroupedSelectionItem = {
   id: string;
@@ -72,7 +73,7 @@ type GroupedSelectionCommonProps = {
   'aria-label': string;
   /** Overrides of the copy; unset keys fall back to Korean (`GROUPED_SELECTION_MESSAGES.ko`). */
   messages?: Partial<GroupedSelectionMessages & GroupedSelectionOptionMessages>;
-  /** `compact`: one line per row; the description moves into an ⓘ tip, an unavailable row keeps its reason as visible text. Default `comfortable`. */
+  /** `compact`: one line per row, more only for a label that does not fit; the description moves into an ⓘ tip, an unavailable row keeps its reason as visible text. Default `comfortable`. */
   density?: 'comfortable' | 'compact';
   /** Fold rows that cannot be selected (and are not selected) behind a toggle after the list; unfolded rows show their reason as text. Default off. */
   hideDisabled?: boolean;
@@ -129,7 +130,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     // A rejected change (`value` still holds the chip) ends the request here, so a later unrelated update never moves focus. An
     // owner that leaves focus somewhere after the change keeps that move.
     if (props.mode !== 'multiple' || props.value.includes(removedChip.id)
-      || (document.activeElement !== null && document.activeElement !== document.body)) { setRemovedChip(null); return; }
+      || !isFocusUnclaimed()) { setRemovedChip(null); return; }
     // Selection order: the next chip after the removed one, else the previous one, among the chips rendered (enabled, not folded)
     // in the order held at activation; a chip added in the same change has no place in it.
     const index = removedChip.order.indexOf(removedChip.id);
@@ -168,7 +169,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
             toggle([item.id], false);
             // A held button that lost its focus during onChange (the owner blurred it) ends the request; a focus move to
             // another control is kept after the change renders.
-            if (event.detail === 0 && held && document.activeElement === document.body) setRemovedChip(null);
+            if (event.detail === 0 && held && isFocusUnclaimed()) setRemovedChip(null);
           }}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>
@@ -221,16 +222,18 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
       const describedBy = [item.description ? descriptionId : null, item.disabledReason ? reasonId : null].filter(Boolean).join(' ') || undefined;
       return <CompactRow key={item.id} description={item.description} descriptionId={descriptionId} tipLabel={copy.description(item.label)}
         control={focusTip => control(item, describedBy, focusTip)}>
-        <div className="flex min-w-0 items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} title={item.label}
-          className={cn('min-w-0 truncate text-sm font-medium', item.disabledReason && 'text-text-muted')}>{item.label}</label>{badge}</div>
+        <div className="flex min-w-0 items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`}
+          className={cn('min-w-0 wrap-anywhere text-sm font-medium', item.disabledReason && 'text-text-muted')}>{item.label}</label>{badge}</div>
         {item.disabledReason ? <p id={reasonId} className="text-xs text-text-secondary">{item.disabledReason}</p> : null}
       </CompactRow>;
     }
+    const hasDescriptionLine = Boolean(item.description || item.disabledReason);
+    // Keep the row spacing without rendering an empty description.
     return <div key={item.id} className="flex items-start gap-3 border-b border-border-subtle py-3">
-      {control(item, descriptionId)}
-      <div className="min-w-0 flex-1 space-y-1"><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="min-w-0 wrap-anywhere text-sm font-medium">{item.label}</label>
+      {control(item, hasDescriptionLine ? descriptionId : undefined)}
+      <div className={cn('min-w-0 flex-1', hasDescriptionLine ? 'space-y-1' : 'pb-1')}><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="min-w-0 wrap-anywhere text-sm font-medium">{item.label}</label>
         {badge}</div>
-        <div id={descriptionId} className="wrap-anywhere text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div>
+        {hasDescriptionLine ? <div id={descriptionId} className="wrap-anywhere text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div> : null}
       </div>
     </div>;
   };

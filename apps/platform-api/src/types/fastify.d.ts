@@ -17,6 +17,8 @@ declare module 'fastify' {
     tokenCallable?: boolean;
     /** A token call to this route is a mutation: it uses the mutation-sized per-token rate-limit bucket. */
     tokenMutation?: boolean;
+    /** A session call to this route uses the menu-query per-actor rate-limit bucket (`:menu-query`). */
+    sessionMenuQuery?: boolean;
     /**
      * #1972: the route is reachable without authentication on purpose (health probes, the login flow). State the
      * reason beside the declaration. A route needs this, `authInHandler` or a marked guard hook, or startup fails.

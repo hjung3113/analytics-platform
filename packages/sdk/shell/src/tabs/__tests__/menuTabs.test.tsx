@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { formatPeriod } from '@ap/contracts';
 import { MAX_LIVE_TABS } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
@@ -267,11 +267,13 @@ describe('the tab strip (#4523)', () => {
   });
 
   it('shows a tab where it was left, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
+    const width = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700));
+    onTestFinished(() => { width.mockRestore(); });
     await start('/mars/a?v=1');
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
     await search('b');
     await waitFor(() => { expect(cards()).toHaveLength(2); });
-    // Without a width the two screens of the first tab stand over each other, so all three scroll.
+    // In a narrow window the two screens stand over each other, so all three scroll.
     const scrollers = () => ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'].flatMap(selector => document.querySelector(selector) ?? []);
     const down = (to: number) => { for (const element of scrollers()) { fireEvent.wheel(element); element.scrollTop = to; fireEvent.scroll(element); } };
     const tops = () => scrollers().map(({ scrollTop }) => scrollTop);
@@ -331,22 +333,37 @@ describe('the tab strip (#4523)', () => {
     await click(await screen.findByRole('menuitem', { name: '새 탭으로 열기' }));
     await waitFor(() => { expect(cards()).toHaveLength(2); });
     await act(async () => { host.setGlobal({ from: '2026-09-20T00:00:00', to: '2026-09-22T00:00:00' }); });
-    expect(names()).toEqual(['메뉴 a09-25 → 09-27', '*메뉴 a09-20 → 09-21']);
+    expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-20 → 09-21']);
     await act(async () => { host.setGlobal({ from: '2025-09-25T09:00:00', to: '2025-09-26T09:00:00' }); });
     expect(names()).toEqual([`메뉴 a${formatPeriod('2026-09-25T09:00:00', '2026-09-26T09:00:00', 'ko')}`, `*메뉴 a${formatPeriod('2025-09-25T09:00:00', '2025-09-26T09:00:00', 'ko')}`]);
     const full = () => cards().map(tab => tab.getAttribute('aria-label'));
-    expect(full()).toEqual(['메뉴 a · 2026-09-25 → 2026-09-27 (2일)', '메뉴 a · 2025-09-25 → 2025-09-27 (2일)']);
-    // The same days with other hours read the same without them, in the full name too.
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '메뉴 a · 2025-09-25 09:00 ~ 2025-09-26 09:00 (24시간)']);
+    // The same days with other hours: the words of the query bar already tell them apart, with the length in the full name.
     await act(async () => { host.setGlobal({ from: '2026-09-25T10:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-25 10:00 ~ 09-26 09:00']);
-    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00']);
-    // And the same minutes read the same without the seconds.
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00 (23시간)']);
+    // And the same minutes read the same without the seconds, whatever the length says.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:22', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a09-25 09:00:00 ~ 09-26 09:00:00', '*메뉴 a09-25 09:00:22 ~ 09-26 09:00:00']);
     expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00', '메뉴 a · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:00']);
+    // Also when the lengths are the same.
+    await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:22', to: '2026-09-26T09:00:22' }); });
+    expect(names()).toEqual(['메뉴 a09-25 09:00:00 ~ 09-26 09:00:00', '*메뉴 a09-25 09:00:22 ~ 09-26 09:00:22']);
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00', '메뉴 a · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:22']);
     // The same period is a copy, told by its number.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);
+  });
+
+  it('writes the seconds beside a tab of whole days with the same minutes, whose text is a calendar one', async () => {
+    await start('/mars/a?v=1');
+    await act(async () => { host.setGlobal({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' }); });
+    fireEvent.keyDown(screen.getByRole('button', { name: '메뉴 a 메뉴 동작' }), { key: 'Enter' });
+    await click(await screen.findByRole('menuitem', { name: '새 탭으로 열기' }));
+    await waitFor(() => { expect(cards()).toHaveLength(2); });
+    await act(async () => { host.setGlobal({ from: '2026-09-25T00:00:01', to: '2026-09-26T00:00:00' }); });
+    expect(names()).toEqual(['메뉴 a09-25', '*메뉴 a09-25 00:00:01 ~ 09-26 00:00:00']);
+    expect(cards().map(tab => tab.getAttribute('aria-label'))).toEqual(['메뉴 a · 2026-09-25 → 2026-09-25 (1일)', '메뉴 a · 2026-09-25 00:00:01 ~ 2026-09-26 00:00:00']);
   });
 
   it('says the step past the first one on its card and follows a move of it, with no other tab of its menu there (#4748)', async () => {

@@ -43,7 +43,7 @@ Inside this repo, build it now; from a menu outside the repo, hand the draft to 
 1. Write the failing test on the piece first (SDK package tests; for a menu piece, the menu package). It must go red for the shortage.
 2. Implement the smallest change that turns it green.
 3. **Mutation proof:** break the new code (drop the option, flip the boundary), see the test go red, restore. Keep the mutation → test list for the PR.
-4. Mechanical checks, all exit 0: the package's `lint` (includes the boundary lint), `typecheck`, `test`; for an SDK public change `pnpm build`, then `pnpm sdk:api --report` (only the new surface appears) and `pnpm sdk:changelog --check` with a `packages/sdk/changes/<issue>.md` fragment; the owning contract paragraph in `docs/contract/`; a row in `ap-sdk-consumer/intents.md` when a menu author would search for it by intent.
+4. Mechanical checks, all exit 0: the package's `lint` (includes the boundary lint), `typecheck`, `test`; for an SDK public change `pnpm build`, then `pnpm sdk:api --report` (only the new surface appears) and `pnpm sdk:changelog --check` with a `packages/sdk/changes/<issue>.md` fragment (a second PR of the same issue adds its own `<issue>-<name>.md`, because two PRs that edit one file conflict); the owning contract paragraph in `docs/contract/`; a row in `ap-sdk-consumer/intents.md` when a menu author would search for it by intent.
 
 ## 4. Use it in the menu
 

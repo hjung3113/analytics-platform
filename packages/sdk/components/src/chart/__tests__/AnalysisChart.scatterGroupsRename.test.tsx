@@ -19,8 +19,6 @@ echarts.use([SVGRenderer]);
  * wait stretched to 2.1 s beside another vitest run on the 16-core WSL2 host (#3597). Under 2× the slowest measured.
  */
 const FIRST_CHART_MOUNT_WAIT = { timeout: 4000 } as const;
-/** The warm-up mount's wait plus the test's own: the default 5 s was reached (5.4 s) beside another vitest run and a saturated CPU (#3597). */
-const CHART_TEST_TIMEOUT = 10_000;
 
 type ChartLike = {
   setOption: (option: object, opts?: unknown) => void;
@@ -157,7 +155,7 @@ describe('scatter category groups keep tooltips and labels current after renames
     const callsBeforeEqual = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
     expect(state.setOptionCalls).toBe(callsBeforeEqual);
-  }, CHART_TEST_TIMEOUT);
+  });
 
   it('reads axis group text from option data rather than stale closures', () => {
     type Datum = { value: number[]; name?: string; header?: string };

@@ -301,6 +301,16 @@ const rows: Row[] = [
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (r.menuId === 'home') render();`, rule: 'ap/no-shell-id-literal-comparison', token: 'Registry' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `const g = registry.groupById(route.menu.group);`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (tst.tone === 'danger') render();`, rule: '' },
+  // Only `usePanes` gives the focus to a screen of the tab (#4523).
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-main')?.focus({ preventScroll: true });`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const card = document.getElementById(paneElementId(id)); card?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.querySelector<HTMLElement>('#platform-main')?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: 'document.getElementById(`platform-side-${id}`)?.focus();', rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const target = opener?.isConnected ? opener : document.getElementById('platform-main'); target?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-nav')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/usePanes.ts', code: `document.getElementById(paneElementId(id))?.focus();`, rule: '' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/kernel';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import type { X } from 'react';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/contracts';`, rule: '' },
@@ -439,6 +449,23 @@ const rows: Row[] = [
   { file: 'modules/fixture/src/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
   { file: 'modules/fixture/src/x.ts', code: `const m = await import('@ap/kernel/host');`, rule: 'ap/restricted-import-source', token: 'ADR-0076' },
 
+  // --- #4934: `@ap/components/host` opens the chart action list to the shell's settings folder only ---
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.tsx', code: `const m = await import('@ap/components/host');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { mockEchartsCanvas } from '@ap/components/testing/engines';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-support.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-setup.ts', code: `const m = await import('@ap/kernel/testing');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { x } from '@ap/components/src/chart/input/chartKeymap';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'no-restricted-imports', token: 'query engine' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+  { file: 'packages/sdk/shell/src/frame/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+
   // --- app mock-server carve-out / D2 (29-36) ---
   { file: 'apps/platform-web/src/menus.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/links/url-contract.test.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
@@ -533,6 +560,14 @@ const rows: Row[] = [
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import('../../platform/home/src/index');`, rule: 'ap/no-relative-package-escape' },
   { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { splitNodeAndJsdomProjects } from '../../../../tooling/test-support/vitest-projects.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/vite.config.ts', code: `import { testLimits } from '../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  // #5053: the shared test limits are read by a Vitest config directly in the package root (an extra one too) and by the web app's
+  // combined Vite/Vitest config. A nested `vite.config.ts` (the pixel fixture builds only) and a source file with such a name stay refused.
+  { file: 'packages/sdk/contract-schemas/vitest.endpoints.config.mjs', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/fixtures/timeline-pixels/vite.config.ts', code: `import { testLimits } from '../../../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/src/vitest.config.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
 
   // --- hand-built query strings in menus (42-55) ---
   { file: MENU, code: `<a href="/equipment?v=1" />`, rule: 'ap/no-hand-built-url', token: 'query string' },
@@ -1196,6 +1231,27 @@ rows.push(
   { file: 'packages/sdk/contracts/src/values/number.ts', code: `export const a = (n: number) => n.toLocaleString('ko-KR');`, rule: '' },
   { file: 'packages/sdk/components/src/table/zonedInstant.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: '' },
   { file: 'packages/sdk/components/src/table/other.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: LOCALE },
+);
+
+// #4971: «nobody holds the focus» is asked of the ui package, however the comparison is written.
+const RAW_FOCUS = 'ap/no-raw-focus-body';
+rows.push(
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS, token: 'isFocusUnclaimed()' },
+  { file: 'packages/sdk/ui/src/x.ts', code: `export const a = (e: Element) => e.ownerDocument.body !== e.ownerDocument.activeElement;`, rule: RAW_FOCUS },
+  { file: 'packages/sdk/shell/src/x.ts', code: `export const a = (e: Element) => { const { activeElement, body } = e.ownerDocument; return activeElement === body; };`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => { const { activeElement: held } = document; return () => held !== document.body; };`, rule: RAW_FOCUS },
+  { file: 'menus/bravo/metrics/src/x.ts', code: `export const a = () => { const held = document.activeElement; const last = held; return last === document.body; };`, rule: RAW_FOCUS },
+  { file: 'packages/feature/bridge/src/x.ts', code: `export const a = (e?: Element) => e?.ownerDocument.activeElement === e?.ownerDocument.body;`, rule: RAW_FOCUS },
+  { file: 'apps/platform-web/src/x.ts', code: `export const a = () => document['activeElement'] == document.body;`, rule: RAW_FOCUS },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export const a = (e: Element) => [e, document.body].includes(document.activeElement as HTMLElement);`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => (document.activeElement ?? document.body) === document.body;`, rule: RAW_FOCUS },
+  { file: 'packages/host/app-host/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS },
+  // A variable that is set again may hold any element.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element) => { let held = document.activeElement; held = e; return held === document.body; };`, rule: '' },
+  // Another element, `null`, a request body and tests pass; so does the definition.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element, r: { body: unknown }) => document.activeElement === e || document.activeElement === null || r.body === e;`, rule: '' },
+  { file: 'packages/sdk/components/src/__tests__/support.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
+  { file: 'packages/sdk/ui/src/focusHome.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
 );
 
 describe('boundary + contract fixtures', () => {

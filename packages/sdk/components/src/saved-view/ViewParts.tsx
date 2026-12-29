@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type Ref } from 'react';
 import { canTransition, type DeniedSavedView, type SavedView, type SavedViewEntry, type SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, StatusBadge, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
+import { Button, StatusBadge, Textarea, useFormSurface, type FormExitRef, isFocusUnclaimed } from '@ap/ui';
 import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, contentLines, failureText, reasonText, visibilityText } from './text';
 import { APPROVAL_TONE, type ApprovalRequestInfo, type ViewActionOutcome, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
@@ -189,7 +189,7 @@ export function useVanishedLayers({ selectedId, reasonsId, visibleIds, reasonIds
     if (gone || reasonGone) {
       onVanish({ selected: gone, reasons: reasonGone });
       const active = document.activeElement;
-      if (!active || active === document.body || !active.isConnected) {
+      if (isFocusUnclaimed() || !active?.isConnected) {
         const id = (gone ? selectedId : reasonsId) ?? '';
         const at = before.current.indexOf(id);
         const near = [id, before.current[at + 1], before.current[at - 1]].filter((candidate): candidate is string => candidate !== undefined && visibleIds.includes(candidate));

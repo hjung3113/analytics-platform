@@ -1,24 +1,34 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatformSelector } from '@ap/kernel/host';
-import { Button, cn } from '@ap/ui';
-import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
+import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
+import { Button, cn, isFocusUnclaimed } from '@ap/ui';
+import { activateInTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
-import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
 import { SHELL_MESSAGES } from '../messages';
-import type { PanePlaces } from '../tabs/menuPick';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { GAP, MAIN_PANE, paneElementId } from './sideSplit';
+import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing';
+import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
-/** The dock's engine, without which a first drawing would have no places to tell. */
+export { draw };
+export function needsConfirmation(sheet: Sheet, pane: string) {
+  const base = effectiveTree(sheet);
+  return activateInTree(base, pane === MAIN_PANE ? sheet.panes[0].id : pane) !== base;
+}
+
+type Drawing = {
+  sheet: Sheet | null;
+  ids: readonly string[];
+  requested: string | null;
+  working: string;
+  layout: ReturnType<typeof draw>;
+};
+
+/** The dock engine must be ready before the frame can show a dock drawing. */
 export const ready = preloadDockEngine;
-/** Below this width the dock puts every pane in one group: two panes at their narrowest and the space between them. */
-const STACK_BELOW = 2 * PANE_MIN_WIDTH + GRID_GAP;
-const MIN_PANEL_SIZE = { width: PANE_MIN_WIDTH, height: PANE_HEADER_HEIGHT + PANE_BODY_MIN_HEIGHT };
 const TEXT = {
   ko: { panes: '한 탭의 화면', between: (a: string, b: string) => `${a} · ${b} 크기 조절` },
   en: { panes: 'Screens of this tab', between: (a: string, b: string) => `Resize ${a} and ${b}` },
@@ -33,14 +43,6 @@ const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc
 /** Under the tabs of a group, whose frame has the border and the working mark. */
 const GROUPED_CARD = 'rounded-t-none border-0 data-[working=true]:ring-0';
 export const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? LONE_CARD : GROUPED_CARD);
-
-const toId = (sheet: Sheet, pane: string) => (pane === MAIN_PANE ? sheet.panes[0].id : pane);
-/** The arrangement of `sheet` with `pane` in front in its group; null where it is so already. */
-function withInFront(sheet: Sheet, pane: string): LayoutNode | null {
-  const tree = effectiveTree(sheet);
-  const next = activateInTree(tree, toId(sheet, pane));
-  return next === tree ? null : next;
-}
 
 /** The other panes of `node`, the nearest to `id` first: of its group, then of the groups beside it, those that follow it first. */
 function nearestTo(node: LayoutNode, id: string): string[] {
@@ -60,7 +62,7 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     return () => {
       if (element !== document.activeElement) return;
       queueMicrotask(() => {
-        if (document.activeElement === document.body) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+        if (isFocusUnclaimed()) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
       });
     };
   }, [pane]);
@@ -68,40 +70,43 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
 }
 
+export function sizeButton({ sheet, layout }: Drawing, change: (cells: readonly string[] | null) => void) {
+  if (layout.narrow || groupsOf(layout.tree).length < 2) return null;
+  return (pane: string) => <PaneSizeButton pane={pane}
+    on={layout.enlarged?.includes(cellOf(pane === MAIN_PANE ? sheet?.panes[0].id ?? 'main' : pane)) ?? false}
+    onMaximized={next => {
+      const group = groupsOf(layout.tree).find(({ panes }) => panes.includes(next === MAIN_PANE ? sheet?.panes[0].id ?? 'main' : next ?? ''));
+      change(group ? group.panes.map(cellOf) : null);
+    }} />;
+}
+
 /**
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
- * follows the place that this gives its pane. `sheet` is null without a tab list, and the arrangement then lasts as long as this is drawn.
+ * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wanted, onPlaces, onCorner, onArrange, onWork, onClose }: {
+export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaximized, onArrange, onWork, onClose, onShown }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
-  /** The box that the panes share. */
-  area: RefObject<HTMLElement | null>;
-  sheet: Sheet | null;
-  /** The menu of each pane, the first screen (`MAIN_PANE`) first. */
+  drawing: Drawing;
   menus: readonly { pane: string; menuId: string }[];
   working: string; hidden: boolean;
-  /** A pane that waits to be in front. */
-  wanted: string | null;
-  onPlaces: (places: PanePlaces) => void;
-  /** Tells what draws the maximize button at the end of a page's head, null while no pane can be maximized. */
-  onCorner: (corner: ((pane: string) => ReactNode) | null) => void;
-  onArrange: (tree: LayoutNode) => void;
+  onMaximized: (cells: readonly string[] | null) => void;
+  onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
   onWork: (pane: string) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
+  onShown?: () => void;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { onShown?.(); });
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
   const { registry, canOpen } = useHostPlatformSelector(({ registry, canOpen }) => ({ registry, canOpen }), 'shallow');
-  // The list calls the first pane by an id of its own.
+  const { sheet, layout: { tree, narrow, enlarged }, requested } = drawing;
   const first = sheet?.panes[0].id ?? 'main';
-  const idOf = (pane: string) => (pane === MAIN_PANE ? first : pane);
-  const ids = menus.map(({ pane }) => idOf(pane));
-  const [own, setOwn] = useState<LayoutNode | null>(null);
-  const ownFits = own !== null && JSON.stringify(groupsOf(own).flatMap(({ panes }) => panes).sort()) === JSON.stringify([...ids].sort());
-  const tree = sheet ? effectiveTree(sheet) : own && ownFits ? own : defaultTree(ids);
-  const arrange = sheet ? onArrange : setOwn;
+  const idOf = (pane: string) => pane === MAIN_PANE ? first : pane;
+  const ids = sheet ? sheet.panes.map(({ id }) => id) : drawing.ids.map(idOf);
+  const arrange = (next: LayoutNode) => onArrange?.(sheet?.id ?? tab, next);
   // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
   const [copies] = useState(() => new Map<string, number>());
   const names = useMemo(() => tabNames(registry, sheet?.panes.flatMap(pane => (pane.screen ? [{ ...sheet, id: pane.id, name: '', panes: [pane] }] : [])) ?? [], copies, { lang, tx, unknown: tabsText(lang).unknown, canOpen }),
@@ -110,55 +115,38 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   const fullOf = (id: string) => names.get(id)?.full ?? menuNames.get(id) ?? id;
   const nameOf = ([id = '']: readonly string[]) => { const name = names.get(id); return name ? [name.title, name.parts[0]?.place, name.parts[0]?.period, name.copy].filter(Boolean).join(' ') : menuNames.get(id) ?? ''; };
 
-  // It belongs to the window and to this showing of the tab: no history step and no layout keeps it.
-  const [enlarged, setEnlarged] = useState<string | null>(null);
-  const width = useElementWidth(area, !hidden);
-  const wide = !(width > 0 && width < STACK_BELOW);
-  const maximized = wide && enlarged !== null && menus.some(({ pane }) => pane === enlarged) ? enlarged : null;
-  if (enlarged !== maximized) setEnlarged(maximized);
-  const canMaximize = wide && groupsOf(tree).length > 1;
-  useLayoutEffect(() => {
-    onCorner(canMaximize ? pane => <PaneSizeButton pane={pane} on={maximized === pane} onMaximized={setEnlarged} /> : null);
-  }, [canMaximize, maximized, onCorner]);
-  useLayoutEffect(() => () => { onCorner(null); }, [onCorner]);
+  const canMaximize = !narrow && groupsOf(tree).length > 1;
+  const maximized = enlargedPanel(tree, enlarged);
+  const loseFocus = useContext(LoseFocusContext);
+  const restored = useRef(false);
   const was = useRef<string | null>(null);
-  // Runs after the dock's own effect, which gives focus to the pane's tab.
+  // Runs after the dock's own effect, which gives a lost focus, and one in the dock, to the pane's tab.
   useEffect(() => {
     const before = was.current;
     was.current = maximized;
     if (before === null || maximized !== null) return;
-    const card = document.getElementById(paneElementId(before));
-    const { activeElement } = document;
-    if (!card || (activeElement !== document.body && !card.contains(activeElement) && !activeElement?.closest('[data-pane-dock]'))) return;
-    ((canMaximize && card.querySelector<HTMLElement>('[data-pane-maximize]')) || card).focus({ preventScroll: true });
-  }, [maximized, canMaximize]);
-  useLayoutEffect(() => {
-    if (wanted === null) return;
-    setEnlarged(now => (now === wanted ? now : null));
-    const fronted = sheet && withInFront(sheet, wanted);
-    if (fronted) onArrange(fronted);
-  }, [wanted, sheet, onArrange]);
-
+    const byPerson = restored.current;
+    restored.current = false;
+    const pane = before === first ? MAIN_PANE : before;
+    if (byPerson && canMaximize) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+  }, [maximized, canMaximize, first]);
   const outside = useMemo<DockOutside>(() => {
-    const paneOf = (id: string) => (id === first ? MAIN_PANE : id);
+    const paneOf = (id: string) => id === first ? MAIN_PANE : id;
     return {
       elementId: id => paneElementId(paneOf(id)),
       onPlaces: places => {
-        // Under a review the dock has no size to tell, and the cards keep the last one.
         if (hidden) return;
         for (const { panelId, left, top, width, height, visible } of places) {
           const card = document.getElementById(paneElementId(paneOf(panelId)));
-          if (!card || !visible) continue;
-          // Before the classes that read them: a card that is for a moment as high as its content loses where it was scrolled to.
-          const box = { left: left + GAP, top: top + GAP, width, height };
-          for (const [name, px] of Object.entries(box)) card.style.setProperty(`--pane-${name}`, `${px}px`);
+          if (!card || !visible || width === 0) continue;
+          for (const [name, px] of Object.entries(frameCardBox({ left, top, width, height }))) {
+            card.style.setProperty(`--pane-${name}`, `${px}px`);
+          }
         }
-        onPlaces(Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone }])));
       },
     };
-  }, [first, hidden, onPlaces]);
+  }, [first, hidden]);
 
-  const root = useRef<HTMLDivElement>(null);
   /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */
   const closing = useRef<string | null>(null);
   const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
@@ -168,7 +156,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     const gone = closing.current;
     if (gone === null || ids.includes(gone)) return;
     closing.current = null;
-    if (document.activeElement !== document.body && !root.current?.contains(document.activeElement)) return;
+    if (!isFocusUnclaimed() && !root.current?.contains(document.activeElement)) return;
     const next = nearestTo(drawn.current.tree, gone).find(id => ids.includes(id));
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
     const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);
@@ -185,12 +173,16 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
       // A question about the pane has had the focus since Delete, so its tab does not.
       const panelId = (el?.contains(at) ? at?.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId : closing.current) ?? undefined;
       const { tree, first } = drawn.current;
-      if (panelId !== undefined) queueMicrotask(() => {
-        if (!isShown() || document.activeElement !== document.body) return;
-        [panelId, ...nearestTo(tree, panelId)].map(id => document.getElementById(paneElementId(id === first ? MAIN_PANE : id))).find(card => card !== null)?.focus({ preventScroll: true });
+      const separator = el?.contains(at) ? at?.closest('[data-dock-separator]') : null;
+      const controls = separator?.getAttribute('aria-controls')?.split(' ');
+      const preferred = panelId !== undefined ? [panelId, ...nearestTo(tree, panelId)].map(id => id === first ? MAIN_PANE : id)
+        : controls?.flatMap(control => groupsOf(tree).flatMap(group =>
+          group.panes.filter(id => paneElementId(id === first ? MAIN_PANE : id) === control).map(id => id === first ? MAIN_PANE : id)));
+      if (preferred) queueMicrotask(() => {
+        if (isShown() && isFocusUnclaimed()) loseFocus(...preferred);
       });
     };
-  }, [isShown]);
+  }, [isShown, loseFocus]);
 
   return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.
@@ -209,7 +201,11 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
         if (id === first) return;
         onClose(id, () => { closing.current = id; });
       }}
-      maximizedPanelId={maximized === null ? null : idOf(maximized)} onMaximizedChange={id => { setEnlarged(id === null || id !== first ? id : MAIN_PANE); }}
+      maximizedPanelId={maximized} onMaximizedChange={id => {
+        restored.current = id === null;
+        const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));
+        onMaximized(group ? group.panes.map(cellOf) : null);
+      }}
       renderTab={id => {
         const name = names.get(id);
         return <span data-pane-tab data-pane-working={id === idOf(working) ? '' : undefined} title={fullOf(id)} className="flex min-w-0 items-center gap-1.5">
@@ -218,8 +214,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
         </span>;
       }}
       separatorLabel={({ before, after }) => text.between(nameOf(before), nameOf(after))}
-      currentPanelId={idOf(working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
+      currentPanelId={idOf(requested !== null && ids.includes(idOf(requested)) ? requested : drawing.working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
-      minPanelSize={MIN_PANEL_SIZE} stackBelow={STACK_BELOW} />
+      minPanelSize={MIN_PANEL_SIZE} narrow={narrow} />
   </div>;
 }

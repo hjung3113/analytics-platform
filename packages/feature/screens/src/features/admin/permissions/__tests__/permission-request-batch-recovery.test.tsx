@@ -240,9 +240,10 @@ it.each(['background', 'conflict'] as const)('preserves same-revision drafts and
   } else {
     fireEvent.click(screen.getByTestId('permission-decision-submit'));
     await waitFor(() => expect(posts).toHaveBeenCalledTimes(1));
-    expect(await screen.findByTestId('permission-request-stale-alert')).toBeInTheDocument();
   }
   expect(await screen.findByTestId('permission-decision-reset-notice')).toHaveTextContent('draft review reason');
+  // The new revision mounts the detail again, so read the alert after it.
+  if (mode === 'conflict') expect(screen.getByTestId('permission-request-stale-alert')).toBeInTheDocument();
   expect(screen.getByLabelText(/^사유/)).toHaveValue('');
   expect(screen.getByTestId('permission-decision-submit')).toBeDisabled();
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));

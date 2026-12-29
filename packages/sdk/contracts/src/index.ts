@@ -53,13 +53,22 @@ export {
 } from './values/theme-preference.js';
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
+export {
+  chunkParamsProblem,
+  packColumnarRows,
+  type ChunkSpec,
+  type ColumnarColumn,
+  type ColumnarDictionaryColumn,
+  type ColumnarRows,
+  type ColumnsSpec,
+} from './menu/columnar.js';
 export * from './values/measure.js';
 export * from './adapter/paging.js';
 export type { MatrixNode, MatrixColumn, MatrixWindowQuery, MatrixWindow, MatrixEmphasisRule, MatrixCell } from './adapter/matrix.js';
 export * from './adapter/column-filters.js';
 export * from './adapter/row-groups.js';
 export * from './values/period.js';
-export { formatWallClock, type CalendarPeriodPreset } from './values/period.js';
+export { formatPeriodLength, formatWallClock, type CalendarPeriodPreset } from './values/period.js';
 export * from './adapter/response.js';
 export { isLostRead } from './adapter/response.js';
 export { readQueryRecovery } from './adapter/query-recovery.js';

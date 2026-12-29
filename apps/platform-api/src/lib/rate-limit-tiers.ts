@@ -16,6 +16,8 @@ export type AddressStatePutTier = {
 
 const ATTACHMENT_MUTATION_MAX = 20;
 const RECEIVED_LOG_UPLOAD_MAX = 120;
+// One day in 30-minute chunks is 49 reads; downstream sources are protected by per-target concurrency.
+export const SESSION_MENU_QUERY_MAX = 600;
 
 export function buildRateLimitTiers(
   keyGenerator: (req: FastifyRequest) => Promise<string>,

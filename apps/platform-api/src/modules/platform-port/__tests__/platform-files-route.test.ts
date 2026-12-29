@@ -445,7 +445,7 @@ describe('POST /api/v1/platform/files and the /attachments cap (DB-free)', () =>
       admission.tryAcquire = tryAcquire;
       await app.server.close?.call(app.server);
     }
-  }, 15_000);
+  });
 
   describe('POST /attachments keeps its own 25 MiB cap under the 32 MiB ceiling', () => {
     it('accepts exactly 25 MiB and still rejects 25 MiB + 1 with the unchanged error body', async () => {

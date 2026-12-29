@@ -1059,7 +1059,11 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     } as unknown as Survey;
 
     function SurveyScreen() {
-      const builder = useSurveyBuilderController({ survey: SURVEY, canManage: true, onBack: () => undefined });
+      const builder = useSurveyBuilderController({
+        sharedRead: { state: 'known', value: SURVEY },
+        canManage: true,
+        onBack: () => undefined,
+      });
       return (
         <>
           <input aria-label="Draft" value={builder.title} onChange={event => builder.onTitleChange(event.target.value)} />
@@ -1083,9 +1087,15 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       );
     }
 
-    // Each sequence has its first save answered after the account changed; a second save follows from the same screen's code.
+    // Answer the first write after the account changes and verify that the screen sends no follow-up request.
     it.each([
-      { sequence: 'survey save', Screen: SurveyScreen, press: ['Add', 'Prompt', 'Save'], first: `PATCH /api/features/surveys/${SURVEY.id}`, answer: SURVEY },
+      {
+        sequence: 'survey save',
+        Screen: SurveyScreen,
+        press: ['Add', 'Prompt', 'Save'],
+        first: `PUT /api/features/surveys/${SURVEY.id}/draft`,
+        answer: { ...SURVEY, updated_at: '2026-10-20T00:00:00.001Z', outcome_task_link: null },
+      },
       { sequence: 'triage undo', Screen: TriageScreen, press: ['Confirm', 'Undo'], first: `PATCH /api/features/vocs/${VOC_ID}`, answer: { id: VOC_ID, triage_state: 'triaged', updated_at: 'rev-2' } },
     ])('ends a $sequence at the request already sent and opens the page again once', async ({ Screen, press, first, answer }) => {
       const app = await mountLiveApp({

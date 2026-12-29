@@ -1,13 +1,14 @@
 import type { PaneScreen } from '@ap/kernel/host';
+import { MAIN_PANE } from '../frame/sideSplit';
 import { boardVersionFor, samePane, type Board, type Sheet } from '../board/boardModel';
-import { closeTab, MAX_LIVE_TABS, openLinkTo, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
+import { closeTab, dockSheetOf, MAX_LIVE_TABS, openLinkTo, placesOf, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
  * answer out. The tables of its answers are `__tests__/tabTable.ts` and, for saved layouts, `__tests__/layoutTable.ts`.
  */
 /** `last`: the menu screens shown last, for the person who has no list yet and asks for a second tab from the board. */
-export type TabsState = { tabs: LiveTabs | null; shown: ShownTab; last: ShownTab | null };
+export type TabsState = { tabs: LiveTabs | null; shown: ShownTab; last: ShownTab | null; /** The first screen of the shown tab stands behind another one. */ firstBehind?: boolean };
 export type TabAction =
   /** A menu by its name. `row`: its row in the sidebar, which also stands for the detail screens without a row under it. */
   | { do: 'pick'; menuId: string; row?: boolean }
@@ -33,7 +34,7 @@ export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: strin
  */
 export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean };
 /**
- * `caller`: it stays with who asked. `{ side }`: the side screen with that pane id. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
+ * `caller`: it stays with who asked. `{ side }`: the screen with that pane id, the first one (`MAIN_PANE`) too when it stands behind another. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
  * `cards`: the card of the first of these other tabs that is still there and still hidden, else as `tab`.
  */
 export type FocusAim = 'caller' | { side: string } | 'tab' | { cards: readonly string[] };
@@ -101,12 +102,16 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
   const found = findOpen(now, shown.tab, Object.values(matches));
   if (found) {
     const { sheet, pane } = found;
-    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'caller', flash: true };
+    // The first screen can stand behind another one of its tab, and then has to come to the front.
+    const inDock = dockSheetOf(sheet);
+    const behind = inDock !== null && placesOf(inDock)[MAIN_PANE]?.visible === false;
+    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: pane !== null ? { side: pane } : behind ? { side: MAIN_PANE } : 'caller', flash: true };
     // From an address of no menu, such as the board, the tab comes back with both its screens.
-    if (shown.screens.length === 0) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'tab', flash: true };
+    if (shown.screens.length === 0) return { ...showing(sheet), focus: pane !== null ? { side: pane } : behind ? { side: MAIN_PANE } : 'tab', flash: true };
     if (pane !== null) return stay({ side: pane });
     // The menu the shown tab is on leads to its start, as in a shell without tabs. The address it is at leads nowhere.
-    return action.do === 'pick' ? { write: { do: 'here' }, list: same, focus: 'caller' } : stay('caller');
+    const focus: FocusAim = state.firstBehind ? { side: MAIN_PANE } : 'caller';
+    return action.do === 'pick' ? { write: { do: 'here' }, list: same, focus } : stay(focus);
   }
   // A tab whose record, open or closed, holds no screen has nothing to keep, and one that only ever showed the start screen gives way to a menu.
   // «새 탭» is always a tab of its own.
@@ -201,8 +206,8 @@ export type FocusSpot = { card: string } | { side: string } | 'title' | null;
  */
 export function landMove(move: TabMove, held: LiveTabs | null, tab: string, callerGone: boolean): { tabs: LiveTabs | null; focus: FocusSpot } {
   const tabs = move.list(held);
-  if (move.write.do === 'here' || move.write.do === 'open') return { tabs, focus: null };
   if (typeof move.focus === 'object' && 'side' in move.focus) return { tabs, focus: move.focus };
+  if (move.write.do === 'here' || move.write.do === 'open') return { tabs, focus: null };
   if (move.focus === 'caller' && !callerGone) return { tabs, focus: null };
   const sheets = tabs?.board.sheets ?? [];
   const { focus } = move;

@@ -120,7 +120,7 @@ it('shows the applied aggregation period beside the raw table count despite a he
   const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
   const region = within(screen.getByRole('region', { name: 'HW Time 동작시간 표' }));
   const caption = (expected: string) => (_text: string, element: Element | null) => element?.textContent === expected;
-  const currentPeriod = caption('조회 기간 2026-09-19 → 2026-09-27 (8일) 집계');
+  const currentPeriod = caption('조회 기간 2026-09-19 09:00 ~ 2026-09-26 09:00 (168시간) 집계');
   const crossYearPeriod = caption('조회 기간 2025-12-31 → 2026-01-01 (2일) 집계');
   expect((await region.findByText(currentPeriod)).closest('[data-table-status-line]'))
     .toBe(region.getByText('26건 · 1/2 페이지').closest('[data-table-status-line]'));

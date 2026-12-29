@@ -14,7 +14,7 @@ import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { actionNamed, endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
-// The real Kernel host renders the whole Round workbench per test (3–5 s under CI load); the 5 s default would end a test while its first lazy read is still pending.
+// The real Kernel host renders the whole Round workbench per test (3–5 s under CI load); the 5 s default of that time would end a test while its first lazy read is still pending.
 vi.setConfig({ testTimeout: 30_000 });
 import { manifests } from '../index';
 import { setRoundSourceView } from '../round-source-slot';
@@ -244,10 +244,11 @@ function selectWorkspaceRound(label: string) {
 const rulesRegion = () => element('section[aria-label="규칙 결과"]');
 const requestsRegion = () => element('section[aria-label="차수 검증 실행 요청"]');
 const query = () => new URLSearchParams(window.location.search);
-async function traverse(direction: 'back' | 'forward') {
+async function traverse(direction: 'back' | 'forward' | number) {
   await act(async () => {
     const arrived = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
-    window.history[direction]();
+    if (typeof direction === 'number') window.history.go(direction);
+    else window.history[direction]();
     await arrived;
   });
 }
@@ -1772,6 +1773,166 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     click(button('합성 진단'));
     await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
     expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
+  });
+  it.each(['verify', 'diagnostics'])('hands the focus from the rule filter that is cleared to the diagnostics below it, and leaves it alone afterwards (%s, #4819)', async view => {
+    mount(`&round=${ID}&stage=validate&view=${view}&request=${ID}&attempt=${ID}&diagnosticRule=${row.ruleResultId}`, 1, 'project', diagnosticRead);
+    await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    const frames = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+    await frames();
+    const clear = button('규칙 필터 해제');
+    clear.focus();
+    click(clear);
+    expect(clear.isConnected).toBe(false);
+    await act(async () => {});
+    const region = within(container).getByRole('region', { name: '진단' });
+    expect(document.activeElement === document.body).toBe(false);
+    expect(region.contains(document.activeElement)).toBe(true);
+    const jump = button('진단으로 이동');
+    jump.focus();
+    await frames();
+    expect(document.activeElement === jump).toBe(true);
+  });
+  it.each([['clears', 'forward'], ['restores', 'back']] as const)('hands the focus from a list row that leaves when browser history %s the rule filter, once (#4819)', async (_what, direction) => {
+    mount(`&round=${ID}&stage=validate&view=diagnostics&request=${ID}&attempt=${ID}&diagnosticRule=${row.ruleResultId}`, 1, 'project', diagnosticRead);
+    const frames = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+    await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    click(button('규칙 필터 해제'));
+    if (direction === 'forward') {
+      await traverse('back');
+      await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    }
+    await waitFor(() => expect(button('합성 진단')).toBeTruthy());
+    await frames();
+    const line = button('합성 진단');
+    line.focus();
+    expect(document.activeElement === line).toBe(true);
+    // Every place the focus goes, in order: the lost row must be answered once, by the part that holds the list.
+    const went: EventTarget[] = [];
+    const note = (event: FocusEvent) => { if (event.target) went.push(event.target); };
+    document.addEventListener('focusin', note);
+    try {
+      await traverse(direction);
+      await waitFor(() => expect(line.isConnected).toBe(false));
+      await frames();
+    } finally { document.removeEventListener('focusin', note); }
+    const region = within(container).getByRole('region', { name: '진단' });
+    expect(went).toHaveLength(1);
+    expect(went[0] === region).toBe(false);
+    expect(region.contains(document.activeElement)).toBe(true);
+  });
+  it.each([['forward', '진단'], ['back', '규칙 상세']] as const)('leaves the focus of a list row to where the address goes when history moves %s across the rule detail (#4819)', async (direction, owner) => {
+    mount(`&round=${ID}&stage=validate&view=verify&request=${ID}&attempt=${ID}&rule=${row.ruleResultId}`, 1, 'project', diagnosticRead);
+    const frames = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+    await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+    click(button('이 규칙의 진단 보기'));
+    await waitFor(() => expect(within(container).getByRole('region', { name: '진단' })).toHaveFocus());
+    if (direction === 'forward') {
+      await traverse('back');
+      await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+    }
+    await waitFor(() => expect(button('합성 진단')).toBeTruthy());
+    await frames();
+    const line = button('합성 진단');
+    line.focus();
+    expect(document.activeElement === line).toBe(true);
+    const went: EventTarget[] = [];
+    const note = (event: FocusEvent) => { if (event.target) went.push(event.target); };
+    document.addEventListener('focusin', note);
+    try {
+      await traverse(direction);
+      await waitFor(() => expect(line.isConnected).toBe(false));
+      await frames();
+    } finally { document.removeEventListener('focusin', note); }
+    expect(went).toHaveLength(1);
+    const region = within(container).getByRole('region', { name: '진단' });
+    if (owner === '진단') expect(went[0] === region).toBe(true);
+    else expect(within(container).getByRole('dialog').contains(went[0] as Node)).toBe(true);
+  });
+  it('leaves the focus of a list row to the Gate detail when history jumps to it past the cleared rule filter (#4819)', async () => {
+    mount(`&round=${ID}&stage=review&view=diagnostics&request=${ID}&attempt=${ID}&diagnosticRule=${row.ruleResultId}`, 1, 'project', diagnosticRead);
+    const frames = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+    await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    click(button('규칙 필터 해제'));
+    await waitFor(() => expect(query().get('diagnosticRule')).toBeNull());
+    click(button('Gate 결정'));
+    await waitFor(() => expect(within(container).getByRole('dialog')).toBeVisible());
+    expect(query().get('view')).toBe('gate');
+    await traverse(-2);
+    await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    await waitFor(() => expect(button('합성 진단')).toBeTruthy());
+    await frames();
+    const line = button('합성 진단');
+    line.focus();
+    expect(document.activeElement === line).toBe(true);
+    const went: EventTarget[] = [];
+    const note = (event: FocusEvent) => { if (event.target) went.push(event.target); };
+    document.addEventListener('focusin', note);
+    try {
+      await traverse(2);
+      await waitFor(() => expect(line.isConnected).toBe(false));
+      await frames();
+    } finally { document.removeEventListener('focusin', note); }
+    expect(went).toHaveLength(1);
+    expect(within(container).getByRole('dialog').contains(went[0] as Node)).toBe(true);
+  });
+  it('leaves the focus of a list row to the opinion history that opens again when history jumps back to the results (#4819)', async () => {
+    const opinion = { grade: { key: 'g1', label: '합성 등급' }, mark: null, hasNote: false, at: AT, count: 1 };
+    mount(`&round=${ID}&stage=review&view=verify&request=${ID}&attempt=${ID}`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.requestDetail') return ok({ ...request(ID), attempts: [{ ...attempt(ID), opinionCount: 1 }] });
+      if (q.endpoint === 'logLifecycle.ruleResults') return ok({ rows: [{ ...rules[1]!, opinion }], total: 1 });
+      if (q.endpoint === 'logLifecycle.opinions') return ok({ rows: [], total: 0 });
+      return diagnosticRead(q);
+    });
+    const frames = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+    await waitFor(() => expect(button(/R-002/)).toBeVisible());
+    click(button(/R-002/));
+    // The first press adds an entry, which drops whatever an earlier test left ahead; from here the length gives the position.
+    const start = window.history.length - 1;
+    await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+    click(button('이 규칙의 진단 보기'));
+    await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+    click(button(/합성 등급/));
+    await waitFor(() => expect(within(container).getByRole('dialog')).toHaveTextContent('의견 이력'));
+    click(button('Gate 결정'));
+    await waitFor(() => expect(within(container).getByRole('dialog')).toHaveTextContent('Gate 결정'));
+    await waitFor(() => expect(button('합성 진단')).toBeTruthy());
+    await frames();
+    const line = button('합성 진단');
+    line.focus();
+    expect(document.activeElement === line).toBe(true);
+    const went: EventTarget[] = [];
+    const note = (event: FocusEvent) => { if (event.target) went.push(event.target); };
+    document.addEventListener('focusin', note);
+    try {
+      await traverse(start - window.history.length);
+      await waitFor(() => expect(line.isConnected).toBe(false));
+      await frames();
+    } finally { document.removeEventListener('focusin', note); }
+    expect(query().get('diagnosticRule')).toBeNull();
+    expect(went).toHaveLength(1);
+    const history = within(container).getByRole('dialog');
+    expect(history).toHaveTextContent('의견 이력');
+    expect(history.contains(went[0] as Node)).toBe(true);
+  });
+  it('drops an arrival at the diagnostics that is still waiting when the rule filter is cleared (#4819)', async () => {
+    mount(`&round=${ID}&stage=validate&view=verify&request=${ID}&attempt=${ID}&rule=${row.ruleResultId}`, 1, 'project', diagnosticRead);
+    await waitFor(() => expect(button('이 규칙의 진단 보기')).toBeVisible());
+    const waiting = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { waiting.set(++last, callback); return last; });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { waiting.delete(id); });
+    try {
+      click(button('이 규칙의 진단 보기'));
+      await waitFor(() => expect(button('규칙 필터 해제')).toBeTruthy());
+      expect(waiting.size).toBeGreaterThan(0);
+      const clear = button('규칙 필터 해제');
+      clear.focus();
+      click(clear);
+      const jump = button('진단으로 이동');
+      jump.focus();
+      act(() => { for (const callback of [...waiting.values()]) callback(performance.now()); });
+      expect(document.activeElement === jump).toBe(true);
+    } finally { request.mockRestore(); cancel.mockRestore(); }
   });
   it('restores the selected diagnostic for the linked attempt', async () => {
     const selected = { ...row, itemKey: 'timing:second', title: 'Second synthetic diagnostic' };
@@ -5874,5 +6035,86 @@ describe('Page title across independent reads, retries and cached-negative refre
     await waitFor(() => expect(within(panel).getByText('이력 검증 메모')).toBeVisible());
     expect(within(panel).getByText('이름 확인 불가')).toBeVisible();
     expect(panel.textContent).not.toContain('99999999-9999-4999-8999-999999999999');
+  });
+});
+
+describe('a retry button that leaves outside a drawer hands its focus over (#4819)', () => {
+  const retryName = '같은 요청 다시 확인';
+  const answer = (t: ReturnType<typeof mount>, index: number, outcome: 'ok' | 'unknown' | 'forbidden') =>
+    act(async () => t.sent[index]!.resolve({ outcome, data: {}, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-focus' }));
+  async function pressRetry(t: ReturnType<typeof mount>) {
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
+    act(() => button(retryName).focus());
+    await userEvent.setup().keyboard('{Enter}');
+    await waitFor(() => expect(t.sent).toHaveLength(2));
+  }
+  const gone = () => waitFor(() => expect(within(container).queryByRole('button', { name: retryName })).toBeNull());
+
+  it('the workspace Gate: to its decision panel', async () => {
+    const t = mount('&view=verify', 1, 'project', twoRoundRead);
+    await openWorkspaceGate();
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    click(button('Gate 결정 기록'));
+    click(button('기록', element('[role="alertdialog"]')));
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    await answer(t, 0, 'unknown');
+    await pressRetry(t);
+    await answer(t, 1, 'ok');
+    await gone();
+    expect(document.activeElement === element('section[aria-label="Gate 결정"]')).toBe(true);
+  });
+
+  it('project materials: to the upload area', async () => {
+    const t = mount('&view=verify', 1, 'project', twoRoundRead, {
+      uploadFile: async file => ({
+        outcome: 'ok', data: { id: B, name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+        fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-upload',
+      }),
+    });
+    await ready();
+    fireEvent.change(element('input[accept*=".pdf"]'), { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    await answer(t, 0, 'unknown');
+    await pressRetry(t);
+    await answer(t, 1, 'ok');
+    await gone();
+    expect(document.activeElement === element('[data-testid="material-upload"]')).toBe(true);
+  });
+
+  it('project materials: «다시 선택» after a failed attach, to the upload area (#4971)', async () => {
+    const t = mount('&view=verify', 1, 'project', twoRoundRead, {
+      uploadFile: async file => ({
+        outcome: 'ok', data: { id: B, name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+        fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-upload',
+      }),
+    });
+    await ready();
+    fireEvent.change(element('input[accept*=".pdf"]'), { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button('다시 선택')).toBeTruthy());
+    const again = button('다시 선택');
+    act(() => again.focus());
+    await userEvent.setup().keyboard('{Enter}');
+    expect(again.isConnected).toBe(false);
+    expect(document.activeElement === element('[data-testid="material-upload"]')).toBe(true);
+  });
+
+  it.each([['refused', 'forbidden'], ['completed', 'ok']] as const)('kickoff %s: never to the page body', async (_what, outcome) => {
+    const workspace = (stage: 'registered' | 'kickoff'): RoundWorkspace => ({
+      project: { ...project, stage, version: stage === 'kickoff' ? '8' : project.version, openRound: null, softwareLabel: null }, materials: { rows: [] }, rounds: [],
+    });
+    let stage: 'registered' | 'kickoff' = 'registered';
+    const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok(workspace(stage)) : undefined);
+    await waitFor(() => expect(button('착수 시작')).toBeTruthy());
+    click(button('착수 시작'));
+    await waitFor(() => expect(t.sent).toHaveLength(1));
+    await answer(t, 0, 'unknown');
+    await pressRetry(t);
+    if (outcome === 'ok') stage = 'kickoff';
+    await answer(t, 1, outcome);
+    await gone();
+    await waitFor(() => expect(document.activeElement === document.body).toBe(false));
   });
 });

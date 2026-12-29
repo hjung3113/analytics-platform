@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useCarriedPeriod, useHostPlatformSelector } from '@ap/kernel/host';
 import { formatExactPeriod } from '@ap/contracts';
-import { cn } from '@ap/ui';
+import { cn, isFocusUnclaimed } from '@ap/ui';
 import type { PageFilterAppliedChip, QuerySummaryItem } from '@ap/components';
 import { CONDITION_CHIP } from './contextChip';
 import { CONDITION_MESSAGES } from './text';
@@ -30,7 +30,7 @@ export function CarriedPeriodMark({ item, onCleared }: { item: PageFilterApplied
   const pressed = useRef(false);
   const cleared = useRef(onCleared);
   useEffect(() => { cleared.current = onCleared; });
-  useEffect(() => () => { if (pressed.current && document.activeElement === document.body) cleared.current(); }, []);
+  useEffect(() => () => { if (pressed.current && isFocusUnclaimed()) cleared.current(); }, []);
   return <span title={item.title} className={cn(CONDITION_CHIP.page, 'shrink-0 gap-1 pr-1')}>
     <span><span className="text-text-secondary">{item.label}</span>{' '}<span className="font-medium">{item.value}</span></span>
     <button type="button" aria-label={item.clearLabel} title={item.clearLabel} onClick={() => { pressed.current = true; item.onClear?.(); }}

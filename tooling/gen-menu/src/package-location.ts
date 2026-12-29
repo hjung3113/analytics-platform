@@ -24,6 +24,17 @@ export function locationPath(root: PlacementRoot, space: string | null, folder: 
   return `menus/${space}/${folder}`;
 }
 
+/** Folders between a package root and the workspace root for each placement, read from the location shape itself. */
+const DEPTH: Record<PlacementRoot, number> = {
+  menus: locationPath('menus', 'space', 'folder').split('/').length,
+  platform: locationPath('platform', null, 'folder').split('/').length,
+};
+
+/** The specifier a file at a package's root uses for `target`, a workspace-root path: the placement decides the `../` run. */
+export function workspaceImport(root: PlacementRoot, target: string): string {
+  return `${'../'.repeat(DEPTH[root])}${target}`;
+}
+
 /** Shape check only (root, depth, segment form). Group/space correspondence is the caller's job. Throws on one-level menus and nested platform folders. */
 export function parseLocation(path: string): PackageLocation {
   const parts = path.split('/');

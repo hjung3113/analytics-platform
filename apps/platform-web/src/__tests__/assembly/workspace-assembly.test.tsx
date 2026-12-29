@@ -24,7 +24,6 @@ describe('workspace assembly (#260)', () => {
   });
   it.each([
     ['rcc', 'RCC', '프로세스 시간 분석 (예정)', 'Process time (planned)'],
-    ['mcc', 'MCC', '설비 사이클 분석 (예정)', 'Equipment cycle (planned)'],
     ['wpt', 'WPT', '웨이퍼 사이클 분석 (예정)', 'Wafer cycle (planned)'],
   ])('registers %s as a planned MARS menu', (id, label, ko, en) => {
     const entry = registry.menuById(id);
@@ -33,6 +32,18 @@ describe('workspace assembly (#260)', () => {
     expect(entry.moduleScreen).toBeUndefined();
     expect(entry.features).toEqual({ ...NO_FEATURES, savedView: false });
     expect(entry.query).toEqual({ mode: 'live' });
+    expect(registry.spaceOf(entry)?.id).toBe('mars');
+  });
+  it('registers MCC as a Scope-bound MARS analysis screen', () => {
+    const entry = registry.menuById('mcc');
+    expect(entry).toMatchObject({
+      group: 'mcc', path: '/mars/mcc', aliases: ['/mcc'], label: { ko: 'MCC', en: 'MCC' },
+      description: { ko: '설비 사이클 분석', en: 'Equipment cycle analysis' },
+      permission: 'analytics:view', requiresScope: true, pageKeys: ['basis'], query: { mode: 'apply' },
+    });
+    expect(entry.component).toBeDefined();
+    expect(entry.moduleScreen).toBeUndefined();
+    expect(entry.features).toEqual({ ...NO_FEATURES, savedView: false });
     expect(registry.spaceOf(entry)?.id).toBe('mars');
   });
   it('registers configuration as a live MARS screen with Apply and saved views (#2434)', () => {

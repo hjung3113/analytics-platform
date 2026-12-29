@@ -2,14 +2,15 @@ import type { ReactNode } from 'react';
 import type { DockDropPosition } from './percent';
 import type { Target } from './engine/edit';
 import type { Limits } from './engine/draw';
+import type { StoredPx } from './engine/rowLimit';
 import type { FreeNode, LayoutAddress } from './engine/tree';
-import type { DockNode, DockFloatingPanel } from './schema';
+import type { DockNode, DockFloatingPanel, PanelEdge } from './schema';
 
 export type DockEdit =
   | { kind: 'drop'; panels: string[]; whole: boolean; target: Target; tabIndex?: number }
   | { kind: 'resize'; path: LayoutAddress; px: number[]; index: number; limits: Limits[] }
   | { kind: 'resizeBoundary'; path: LayoutAddress; index: number; delta: number; minimums: [number, number] }
-  | { kind: 'resizeRow'; index: number; heights: number[] }
+  | { kind: 'resizeRow'; index: number; heights: StoredPx[] }
   | { kind: 'activate'; panelId: string; user?: true }
   | { kind: 'float'; panel: DockFloatingPanel }
   | { kind: 'structure'; root: FreeNode };
@@ -18,6 +19,8 @@ export type DockEdit =
 export type DockFloating = {
   panels: readonly DockFloatingPanel[];
   peekId?: string;
+  /** The edge the peek opened from: `right` holds it to the right end of the dock, `bottom` to the bottom of what shows of it. */
+  peekEdge?: PanelEdge;
   /** Minimum outer peek height, including its single tabbar; still capped by available space and 440px. */
   peekHeightFloor?: number;
   onDismissPeek: () => void;
@@ -130,8 +133,8 @@ export type DockLayoutProps = {
   outside?: DockOutside;
   /** px, for Home/End and clamps. Default `{ width: 240, height: 160 }`. */
   minPanelSize?: { width: number; height: number };
-  /** Container px: below it every panel sits in ONE tab group (display only, nothing is reported or stored). */
-  stackBelow?: number;
+  /** Host-measured narrow projection. Shows all panels in one tab group without changing the stored layout. */
+  narrow?: boolean;
   /** Accessible name of the region. */
   label: string;
 };
@@ -151,6 +154,10 @@ export type DockRows = {
   /** px most a user resize may give a row (the visible area). */
   maximum: number;
   dropBelowLabel?: string;
+  /** px the host keeps at the bottom of the visible area; the drop strip and a bottom peek stand above it. Default 0. */
+  bottomInset?: number;
+  /** px cap on the height of a bottom peek (visible height above bottom chips, less an eligible primary strip). Absent = no extra cap. */
+  bottomPeekMaxHeight?: number;
   /** px: while a panel is maximized the box is this tall instead of `sum(heights)` + gaps (the visible height under the toolbar); rows keep their px. */
   maximizedHeight?: number;
 };

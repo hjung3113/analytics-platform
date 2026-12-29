@@ -38,7 +38,7 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 - **대상(`targets`):** id → `{ kind, … }`. `kind`는 `http`·`sql` 둘이다(결정 7·8). 비밀(토큰·DB 접속 문자열)은 묶음에 쓰지 않고 파일 경로로 가리키며, 기동 때 읽고 실패하면 기동 실패다. 오류·로그에 비밀과 접속 문자열을 싣지 않는다.
 - **값 대응표(선택, 대상 또는 경로에):** 플랫폼의 site·room 값 ↔ 그 시스템의 표기. 나가는 바인딩과 들어오는 행 확인에 같은 표를 쓴다. 표를 둔 대상에서 표에 없는 값은 닫힌 쪽이다(나가는 값이면 요청 실패, 들어오는 행이면 Scope 위반으로 본다). 이유: 플랫폼 Scope 값이 한 시스템의 표기에 맞춰지지 않게 한다.
 - **문자열 행은 지금 그대로다.** `"endpointId": "/path"`는 기본 상류(`MENU_UPSTREAM_BASE_URL`)의 envelope 전달이다. `targets`를 쓰지 않는 묶음은 지금과 같은 바이트로 동작한다(기본 동작 불변). `MENU_UPSTREAM_BASE_URL`·`MENU_IDENTITY_KEY_FILE`·`MENU_IDENTITY_KEY_ID`는 envelope로 가는 행(문자열 행이나 envelope 대상)이 하나라도 있을 때만 필수다.
-- **라우팅 객체:** `{ routes, call, scopeCheck, merge?, unroutedRooms? }`.
+- **라우팅 객체:** `{ routes, call, scopeCheck, versionCheck?, merge?, unroutedRooms? }`.
   - `routes`: `{ sites?, rooms?, targets: [id, …] }`의 목록. 라우팅 키는 Scope 키(site, room)뿐이다 — 코어가 판정한 값이라서다.
   - **N site → 1 대상:** 한 경로가 `sites`에 여럿을 적는다. 대상은 요청의 site를 바인딩 값으로 받는다.
   - **1 site → N 대상(선언 키로 하나 고르기):** 같은 site의 경로를 `rooms`로 나눈다. 요청의 room들이 한 경로에만 걸치면 그 대상 하나에만 묻는다.
@@ -55,7 +55,10 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 - `unroutedRooms`: `"skip"` / `"error"`; 생략은 `"error"`다. `coverage` assessment kind와 구분하기 위해 누락 room 처리의 이름을 따로 둔다. `"skip"`은 이 엔드포인트의 데이터가 선언된 room에만 있다는 배포자의 선언이다.
 - 라우팅 객체의 `call`은 자기 `call`이 없는 경로의 기본값이다. 그런 경로가 있는데 기본값이 없거나, 모든 경로가 덮어써 기본값이 쓰이지 않으면 기동 실패다. 쓰이지 않는 기본값은 대상이 없어 판정할 dialect도 없기 때문이다.
 - `merge.sort`: `{ field, direction: "asc" | "desc", unique?: boolean }[]`. 마지막 항목에 `unique: true`가 필수다. 행 식별자의 이름을 플랫폼이 추측하지 않도록 배포자가 동률 깨기 키를 명시한다.
-- HTTP `mapped`: 경로 조각 `{name}`의 바인딩 표는 `pathParams`다. 이름 집합은 경로 변수와 정확히 같아야 한다. `arrayStyle`은 `{ mode: "repeat" }` 또는 `{ mode: "join", separator }`다. `response.fields`는 `{ out: { from: "/pointer", type?: "number" | "string" | "wallclock" } }`다.
+- HTTP `mapped`: 경로 조각 `{name}`의 바인딩 표는 `pathParams`다. 이름 집합은 경로 변수와 정확히 같아야 한다. `arrayStyle`은 `{ mode: "repeat" }` 또는 `{ mode: "join", separator }`다. `response.fields`는 `{ out: { from: "/pointer", type?: "number" | "string" | "wallclock" | "wallclockMs" } }`다. `wallclockMs`는 시간대 없는 `YYYY-MM-DD[ T]HH:mm:ss[.소수]`를 UTC 자릿수 기준 정수 epoch ms로 바꾸며 밀리초보다 가는 소수는 반올림하지 않고 자른다. 없는 날짜나 시간대가 붙은 값은 `wallclock`과 같이 거부한다.
+- `versionCheck`는 `{ lookup, field }`를 받는다. 코어가 응답을 만드는 `chunk` 엔드포인트에 필수이고 그 밖에서 선언하면 기동을 거부한다. `lookup`은 비 envelope 호출이며 대상 종류·바인딩·SQL 규칙을 본 호출과 같이 검사한다. 각 데이터 호출은 `params.from`과 `params.to`를 바인딩하고, 원천은 반개구간 `[from, to)`에 드는 기록만 고른다. 시작만 볼지, 앞에서 시작해 이 조각에 걸친 기록도 담을지는 그 엔드포인트의 계약이 정한다. 조회 호출은 필요한 경우에 이 두 값을 바인딩한다. `from`·`to`·`version`의 `paramTypes`는 `enum` 없는 `string`이어야 하며, `from`·`to`의 `maxLength`는 19 이상이어야 한다.
+- 조각 조회는 Site당 경로와 대상의 조합 하나만 허용하고 `merge`와 `scopeCheck.mode: "drop-rows"`를 거부한다. 코어가 응답하는 조각 조회는 `unroutedRooms: "skip"`도 거부한다. 요청에서 조회할 경로를 고르지 못하면 `error`로 답한다.
+- 두 버전 조회는 본 호출과 같은 마감과 취소 신호를 쓴다. 첫 조회는 `resolve-keys`보다 먼저, 둘째는 마지막 행을 읽은 뒤에 실행한다. Scope 밖의 키는 버전과 관계없이 `forbidden`으로 답한다. 정확히 한 행의 `field`가 문자열이고 `params.version`과 같아야 통과한다. 수는 도달 전에 자릿수를 잃을 수 있어 안전한 정수도 받지 않으며, 숫자 버전을 쓰는 원천은 SQL 캐스트나 JSON 문자열처럼 텍스트로 내보낸다. 값의 형식이 틀리면 `unavailable`로 답한다. 조회 실패와 시간 초과는 데이터 호출과 같은 방식으로 처리한다. 조각 선언·버전 변경 응답·원천 불변식은 [Kernel §5 (6)](../contract/kernel/05-06-chunked-and-columnar-queries.md)에 있다.
 - SQL 프로시저의 `listJoin`은 인자 이름 → 구분자 표다. 대상 `pool`은 `{ max, concurrency }`, DB 응용 이름은 `applicationName`이다. SQL도 `response.fields`를 사용한다.
 - `paramTypes`의 `maxLength`·`maxItems`·`enum`은 선택 필드이며, 주어지면 양의 상한과 선언 형에 맞는 enum 값이어야 한다. 문자열 배열은 `maxLength`를 항목 길이, `maxItems`를 항목 수에 쓴다. `kinds` 생략은 빈 kind 목록이다.
 - 비밀 파일은 선언 검증 뒤 읽는다. setup의 `targetSecrets`는 JSON·로그 검사에 내용이 드러나지 않는 값이며 연결기만 명시적으로 꺼낸다. 단일 대상 라우팅은 연결기 factory가 있을 때만 기동하며, factory 없는 종류는 `connector kind <k> is not available`로 거부한다. fan-out·`merge.partial`·페이지의 지원 조건은 아래 병합 계약을 따른다.
@@ -87,7 +90,7 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 1. 형태·params·권한·Scope·한도 판정은 지금 순서 그대로 코어가 끝낸다(체크리스트 §3 1~6단계). 라우팅은 그 뒤 `handle` 안에서만 일어난다.
 2. **허용 room 집합 R:** 엔드포인트가 `roomNames`를 적용하고 요청 값이 배열이면 그 배열(이미 부여의 부분집합으로 판정됨). 적용하지 않거나 요청 값이 `null`(제약 없음)이면 그 site에서 부여받은 room 전체. **R은 언제나 유한한 명시적 목록이다** — 대상에 «room 제약 없음»(`null`·빈 목록)을 넘기는 경우는 없다. 빈 R은 데이터 없이 `empty`이고 대상을 부르지 않는다.
 3. 요청 site가 `sites`에 있고 `rooms`가 없거나 R과 겹치는 경로를 고른다. 각 대상에는 **site와 R ∩ 경로 rooms만** 넘긴다. 부여 집합 전체·다른 site는 넘기지 않는다.
-4. **덮이지 않는 범위:** 요청 site에 맞는 경로가 없으면 데이터 없이 `error`(설정 결함)다. R의 room 중 어느 경로에도 없는 것이 있으면 — `unroutedRooms: "skip"`이면 그 room은 «데이터가 없는 room»으로 묻지 않고 건너뛴다(남는 room이 없으면 `empty`, 물은 대상이 없으므로 선언한 모든 kind를 `unknown`/`source_unavailable`로 싣는다), 기본(`"error"`)이면 데이터 없이 `error`다. 이유: 선언 없는 누락은 조용한 부분 답이고, 선언이 있으면 부여 변경(이 시스템에 없는 room을 받은 사용자)이 장애가 되지 않는다. 공용 패널과 표는 Trust가 없는 답의 상태를 기본으로 보이지 않고([18](../contract/components/18-data-trust.md)) 켜는 설정도 없어 «결과 0건»만 보인다. `skip`을 쓰는 메뉴는 응답의 `trust`와 `assessments`를 넘긴 `DataTrustIndicator`에 `showWithoutTrust`를 켜서 페이지의 `dataTrustSummary`나 패널의 `titleNote`에 둔다. `query`를 넘기면 빈 답의 상태가 보이지 않는다.
+4. **덮이지 않는 범위:** 요청 site에 맞는 경로가 없으면 데이터 없이 `error`(설정 결함)다. R의 room 중 어느 경로에도 없는 것이 있으면 — `unroutedRooms: "skip"`이면 그 room은 «데이터가 없는 room»으로 묻지 않고 건너뛴다(남는 room이 없으면 `empty`, 물은 대상이 없으므로 선언한 모든 kind를 `unknown`/`source_unavailable`로 싣는다), 기본(`"error"`)이면 데이터 없이 `error`다. 이유: 선언 없는 누락은 조용한 부분 답이고, 선언이 있으면 부여 변경(이 시스템에 없는 room을 받은 사용자)이 장애가 되지 않는다. 공용 패널과 표는 Trust가 없는 답의 상태를 기본으로 보이지 않고([18](../contract/components/18-data-trust.md)) 켜는 설정도 없어 «결과 0건»만 보인다. `skip`을 쓰는 메뉴는 응답의 `trust`와 `assessments`를 넘긴 `DataTrustIndicator`에 `showWithoutTrust`를 켜서 페이지의 `dataTrustSummary`나 패널의 `titleNote`에 둔다. 보드 칸은 페이지 머리를 그리지 않아 `dataTrustSummary`가 보이지 않으므로 칸에 놓이는 화면은 `titleNote`를 쓴다. `query`를 넘기면 빈 답의 상태가 보이지 않는다.
    `loadMenuDeclarationSetup`에 기동 시 고정된 `scopeCatalog`가 주어지면 room으로 나눈 site의 `unroutedRooms: "error"` 엔드포인트는 카탈로그의 모든 room을 경로가 덮어야 하며, 빠지면 endpoint·site·room을 이름으로 기동 실패한다(카탈로그가 없으면 검사 생략).
 5. **신원 토큰을 검증하지 못하는 대상(`http` 변환형, `sql`):** 권한·Scope 판정은 코어에서 끝나고(fail-closed), 대상은 플랫폼의 서비스 계정으로만 접근된다. 대상 쪽 감사는 사용자를 모르므로 코어가 요청마다 행위자·correlation id·대상 id를 로그에 남긴다(행·바인딩 값·비밀은 남기지 않는다).
 6. **envelope 대상의 토큰:** 문자열 행(기본 상류)은 지금 그대로다. 라우팅 객체로 고른 envelope 대상의 토큰 `scopes` claim에는 요청 site와 그 경로 몫의 room만 싣고(ADR-0148 결정 4 개정), `aud`는 대상 선언값이다(기본 `analytics`, ADR-0095 결정 5 개정) — 한 대상이 받은 토큰을 30초 안에 다른 대상에 다시 쓰지 못하게 한다.
@@ -105,7 +108,8 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
   - 대상의 **판정 제한 초과**(문장·요청 시간 제한)는 코어가 판정자이므로 200 `timeout` envelope다(화면은 «범위를 좁혀 다시»). **코어 마감 초과**는 504, 연결 실패·비 2xx·모양 오류는 502다(지금 `MenuUpstreamError`와 같다).
 - **부분 실패:** 기본은 **전부 아니면 실패**다. 대상 하나라도 실패하면 나머지 요청을 끊고 데이터 없이 실패한다 — 대상 실패 중 가장 강한 것을 고른다(502 > 504 > `timeout`). 이유: 06 §19에 부분 outcome이 없고, 조용히 빠진 대상의 행은 틀린 숫자다.
   - 선택(`merge.partial: "coverage"`): 이 엔드포인트의 `kinds`에 `coverage`가 있어야 한다. 그러면 응답에 `coverage` assessment를 **항상** 한 개 싣는다 — 모든 대상이 성공하면 `state: clear`, 일부가 실패하면 성공한 대상의 행으로 `ok`/`empty`를 내고 `state: confirmed`(`statusSource: "upstream-routing"`, `observedAt`, `detail`에 빠진 대상 수 — 대상 id·주소는 싣지 않는다). 모든 대상이 실패하면 기본처럼 실패다. 페이지 엔드포인트에는 쓰지 못한다(`total`이 틀어진다).
-  - `kinds`의 나머지 kind(원천 의존)는 코어가 원천 상태를 모르므로 `state: unknown`, `reason: source_unavailable`로 싣는다(06 §19: 선언한 kind마다 정확히 하나).
+  - `kinds`의 나머지 kind(원천 의존)는 코어가 원천 상태를 모르므로 `state: unknown`, `reason: source_unavailable`로 싣는다. `merge.partial` 없이 선언한 `coverage`도 같다(06 §19: 선언한 kind마다 정확히 하나).
+  - 코어는 받은 행을 적용된 Scope 방식에 따라 판정한다(방식별 규칙은 [결정 6](#6-scope-집행-방식--원본-행이-새지-않게)). 오류·마감·취소로 도착하지 않은 행은 판정하지 않으며(PostgreSQL은 한 번의 `FETCH` 묶음을 모두 만든 뒤 보내기 때문이다), 응답은 읽기가 끝난 사유를 따른다. 어느 경우에도 그 대상의 행은 응답에 싣지 않는다.
 - **정렬:** `merge.sort`(필드·방향 목록, 마지막 필드는 행마다 유일한 동률 깨기 키)가 있으면 합친 뒤 코어가 정렬한다. 비교는 숫자는 수치, 문자열은 코드포인트, `null`은 끝. 대상 사이에 동률 깨기 키가 겹치면(경계에서 같은 행을 두 대상이 냄) 실패다. 정렬 선언이 없으면 경로 선언 순서 → 대상 안의 행 순서다.
 - **행 상한(`limits.maxRows`, 비페이지):** 대상마다 `maxRows + 1`행째가 오면 그 대상의 읽기를 끊는다(스트림 취소 — 문장에 `LIMIT`을 끼우지 않는다). 합친 행이 `maxRows`를 넘으면 데이터 없이 `too_large`. 이 판정은 코어의 것이다(금지 7 개정, 결정 10).
 - **페이지:** 페이지 엔드포인트(`page`·`pageSize`·`sorting` 계약, `{ rows, total }`)도 fan-out 할 수 있다. 첫 판은 대상마다 `maxWindow + 1`행까지 그대로 읽어 코어가 정렬하고 해당 페이지를 자르며, `total`은 합친 행 수다. 어느 대상이든 `maxWindow`를 넘으면 `too_large`. 요청 `sorting`은 묶음에 선언된 정렬 가능 필드 안에서만, 코어 정렬에만 쓴다(대상 문장에 `ORDER BY`·`LIMIT`·`COUNT`를 덧붙이지 않는다 — 요청 값으로 SQL을 짜지 않고, DB 정렬 규칙과 코어 비교의 차이로 틀린 행을 자르지 않는다). 열 필터 `filters`(체크리스트 §3)는 코어가 응답을 만드는 엔드포인트에서 기동 거부다(Deferred).
@@ -152,7 +156,8 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 ### 연결기의 구체 모양 (1839b)
 
 - PostgreSQL 대상별 기본 풀 상한 4, 동시 조회 2(실효값은 풀 상한 이하). 운영 중인 DB 부담을 작게 두면서 한 조회의 대기가 다른 조회를 모두 막지 않게 한다. 취소는 조회별 별도 제어 연결 하나(기본 최대 2개)를 쓰며 즉시 닫는다. 기본 `application_name`에 시스템 이름을 추측하지 않으며 배포자가 `applicationName`을 정한다.
-- 설치된 `pg`의 확장 프로토콜로 `DECLARE … NO SCROLL CURSOR` / `FETCH FORWARD 1` / `CLOSE`를 실행한다. 추가 커서 의존성 없이 서버 커서로 행 상한에서 읽기를 멈추며, 중단·iterator 반환은 별도 연결의 `pg_cancel_backend`와 롤백·연결 해제로 이어진다. 원래 문장에는 값·정렬·행 제한을 삽입하지 않는다.
+- 설치된 `pg`의 확장 프로토콜로 `DECLARE … NO SCROLL CURSOR` / `FETCH FORWARD N` / `CLOSE`를 실행한다. 처음에는 최대 20행을 요청한다. 이후 커서 왕복을 줄이기 위해 한 번에 최대 500행을 요청하되, 배치 메모리를 줄이기 위해 지금까지 받은 가장 넓은 행을 기준으로 약 4 MiB에 맞게 행 수를 줄인다. 매번 최소 1행을 요청하고 남은 행 상한을 넘지 않는다. 추가 커서 의존성 없이 서버 커서로 행 상한에서 읽기를 멈추며, 중단·iterator 반환은 별도 연결의 `pg_cancel_backend`와 롤백·연결 해제로 이어진다. 원래 문장에는 값·정렬·행 제한을 삽입하지 않는다.
+- 묶음 `FETCH` 도중 오류·마감·취소가 일어난 경우의 판정과 행 제외 규칙은 [결정 5](#5-fan-out과-병합)를 따른다.
 - 풀에만 적용한 text parser로 `int8`·`numeric`·`timestamp`·`date`를 원문 문자열로 받는다. 전역 parser는 바꾸지 않으며 벽시계 투영은 기존 `fields.type: wallclock`이 맡는다.
 
 ### 연결기의 구체 모양 (1839b2)

@@ -128,10 +128,12 @@ describe('useOpenBeside().open with multiple side panes (#4523)', () => {
   it('replaces when zero or one side screen is open (as today)', () => {
     mount();
     act(() => { expect(beside!.open('m1', range)).toBe(true); });
-    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([['side', 'm1']]);
+    const firstId = tabs.sides[0]!.id;
+    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^(side~)?s[a-z0-9]+$/), 'm1']]);
 
     act(() => { expect(beside!.open('m2', range)).toBe(true); });
-    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([['side', 'm2']]);
+    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^(side~)?s[a-z0-9]+$/), 'm2']]);
+    expect(tabs.sides[0]!.id).not.toBe(firstId);
   });
 
   it('with several side screens replaces the one of the same menu, else adds a pane up to the cap of seven sides', () => {

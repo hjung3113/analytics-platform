@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useRef, type CSSProperties } from 'react';
 import type { ECharts } from 'echarts/core';
 import { drillEntryPage, useMessages, type DrillNavigationOptions, type DrillTrailStep, type MenuPlatform } from '@ap/kernel';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, isFocusUnclaimed } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
 
@@ -110,7 +110,7 @@ export function ChartDrillBasisMenu({ anchor, choices, current, onPick, onClose,
       onCloseAutoFocus={event => {
         event.preventDefault();
         // A refused pick navigates nowhere, so no destination takes focus.
-        if (escaped.current || (picked.current && document.activeElement === document.body)) onCancel();
+        if (escaped.current || (picked.current && isFocusUnclaimed())) onCancel();
         escaped.current = picked.current = false;
       }}>
       <DropdownMenuRadioGroup value={current ?? ''}>

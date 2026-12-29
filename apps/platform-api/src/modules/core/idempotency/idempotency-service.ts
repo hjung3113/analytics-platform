@@ -147,7 +147,7 @@ export function createIdempotencyService() {
     key: string,
     requestHash: string,
     handler: () => Promise<IdempotentResult<TBody>>,
-    options?: {
+    options?: RecordOptions & {
       beforeReplay?: (stored: IdempotentResult<TBody>) => Promise<TBody | undefined> | Promise<void>;
       toStoredBody?: (body: TBody) => unknown;
     },
@@ -174,7 +174,7 @@ export function createIdempotencyService() {
 
     const response = await handler();
     const bodyToStore = options?.toStoredBody ? options.toStoredBody(response.body) : response.body;
-    await record(tx, actorId, key, requestHash, response.status, bodyToStore);
+    await record(tx, actorId, key, requestHash, response.status, bodyToStore, options);
     return response;
   }
 

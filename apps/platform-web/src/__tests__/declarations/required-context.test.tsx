@@ -11,12 +11,12 @@ import { ENDPOINT_PARAMS, sampleContext, SAMPLE_CONTEXT } from './endpoint-sampl
 import { registry } from '../../menus';
 
 type Sample = { spec: AnyEndpointSpec; params: Record<string, unknown>; context?: Partial<GlobalContext> };
-const TIMEOUT_MS = 12_000;
 const READY_TIMEOUT_MS = 2_000;
 
 // These 17 endpoints need a gesture or a successful prerequisite response on the ready screen.
 // The hook witnesses their ready request because this suite exercises neither of those steps.
 const HOOK_ONLY = new Set([
+  'mcc.bars',
   'analytics.cycle.export',
   'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix',
   'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution', 'hwTime.motionDays', 'hwTime.runRows', 'hwTime.equipmentDays', 'hwTime.boundHistory',
@@ -117,7 +117,7 @@ function describeRequiredContext(samples: readonly Sample[], applied: Partial<Gl
       await inspect(full, <EndpointProbe spec={spec} params={params} />, () =>
         waitFor(() => expect(calls(), 'adapter requests with required Context').not.toHaveLength(0),
           { timeout: READY_TIMEOUT_MS, onTimeout: error => error }));
-    }, TIMEOUT_MS);
+    });
   });
 }
 

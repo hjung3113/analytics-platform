@@ -3,7 +3,7 @@ export { drillEntryPage, useDrill, type DrillInvalid, type DrillLevelState, type
 export { ANALYSIS_SELECTION_MAX_VALUES, AnalysisSelectionInstances, analysisSelectionParam, parseAnalysisSelection, useAnalysisSelectionChips, useAnalysisSelectionInputs, useAnalysisSelectionReader, useAnalysisSelectionOutput, HeldAnalysisSelections, type HeldAnalysisSelection, type AnalysisSelectionChip, type AnalysisSelectionOutputOptions, type AppliedAnalysisSelection, type ChipSelectionEditor, type ReplaceChipSelection } from './context/analysisSelection';
 export type { AnalysisSelectionAvailability, AnalysisSelectionCompare } from './context/analysisSelectionAvailability';
 export type { AddressTransition } from './platform/contexts';
-export { contractErrorSentence, errorGuidance, formatText, I18nProvider, invalidValueSentence, objectParticle, parseFixedEquipmentLimit, queryMissingSentence, topicParticle, useI18n, useMessages, type ErrorGuidance, type Key, type Lang, type Text, type TextParams } from './i18n';
+export { contractErrorSentence, errorGuidance, formatText, I18nProvider, invalidValueSentence, objectParticle, parseFixedEquipmentLimit, queryMissingSentence, subjectParticle, topicParticle, useI18n, useMessages, type ErrorGuidance, type Key, type Lang, type Text, type TextParams } from './i18n';
 export { formatFeedTime, formatListTime, formatSummaryTime, type TimeNotationOptions } from './notation/time';
 export { formatFileSize } from './notation/size';
 export { useTimeNotation, type TimeNotation } from './notation/useTimeNotation';
@@ -26,6 +26,7 @@ export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, 
 export { useProtectedPlatformQuery, type ProtectedPlatformQueryOptions } from './query/protected-query';
 export { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from './query/protected-read';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';
+export { useProtectedChunks, type ProtectedChunkDescriptor, type ProtectedChunkPart, type ProtectedChunks, type ProtectedChunksOptions } from './query/chunks';
 export { CONTEXT_LABELS } from './context/contextLabels';
 export {
   CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,

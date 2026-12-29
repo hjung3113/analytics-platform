@@ -16,6 +16,8 @@ interface EndpointRow {
   paramTypes?: Record<string, ParamType> | undefined;
   limits?: { maxRows?: number | undefined } | undefined;
   kinds?: readonly string[] | undefined;
+  chunk?: { maxMinutes: number } | undefined;
+  columns?: { dictionary: readonly string[] } | undefined;
 }
 
 function mappedScalarProblems(call: Call): string[] {
@@ -101,6 +103,7 @@ export function routingProblems(bundle: {
     const calls = owner.routes.map((route) => routeCall(owner, route));
     const core = calls.some((call) => !isEnvelope(call));
     const paged = endpoint.paramKeys.some((key) => ['page', 'pageSize', 'cursor'].includes(key));
+    const isChunk = endpoint.chunk !== undefined;
     if (core) {
       if (endpoint.requiresScope && !owner.scopeCheck) add('requiresScope core-answered endpoint needs scopeCheck');
       if (paged) {
@@ -111,6 +114,32 @@ export function routingProblems(bundle: {
       } else if (endpoint.limits?.maxRows === undefined) add('non-paged core-answered endpoint needs limits.maxRows');
       if (endpoint.paramKeys.includes('filters')) add('filters is refused on a core-answered endpoint');
     }
+    if (isChunk && core) {
+      if (!owner.versionCheck) add('core-answered chunk endpoint needs versionCheck');
+      if (owner.unroutedRooms === 'skip') add('unroutedRooms skip is refused on a core-answered chunk endpoint');
+      for (const key of ['from', 'to', 'version']) {
+        const param = endpoint.paramTypes?.[key];
+        if (param?.type !== 'string' || param.enum !== undefined) add(`chunk paramTypes.${key} must be string without an enum`);
+      }
+    }
+    if ((!isChunk || !core) && owner.versionCheck) add('versionCheck is only allowed on a core-answered chunk endpoint');
+    if (isChunk) {
+      if (owner.merge !== undefined) add('merge is refused on a chunk endpoint');
+      if (owner.scopeCheck?.mode === 'drop-rows') add('scopeCheck.mode drop-rows is refused on a chunk endpoint');
+      for (const key of ['from', 'to']) {
+        const param = endpoint.paramTypes?.[key];
+        if (param?.type === 'string' && param.maxLength !== undefined && param.maxLength < 19) {
+          add(`chunk paramTypes.${key}.maxLength must be at least 19`);
+        }
+      }
+      const chunkSites = endpoint.requiresScope ? [...new Set(owner.routes.flatMap((route) => route.sites ?? []))] : [null];
+      for (const site of chunkSites) {
+        const siteRoutes = owner.routes.filter((route) => site === null || route.sites?.includes(site));
+        const pairs = siteRoutes.reduce((sum, route) => sum + route.targets.length, 0);
+        if (pairs > 1) add(`chunk endpoint may select only one target${site === null ? '' : ` for site ${site}`}`);
+      }
+    }
+    if (endpoint.columns !== undefined && paged) add('columns is refused on a paged endpoint');
     if (paged && owner.scopeCheck?.mode === 'drop-rows') add('scopeCheck.mode drop-rows is refused on a paged endpoint');
     if (paged && owner.merge?.partial !== undefined) add('merge.partial is refused on a paged endpoint');
     if (endpoint.limits?.maxRows !== undefined && calls.some(isEnvelope)) add('limits.maxRows is refused on an envelope destination');
@@ -133,10 +162,21 @@ export function routingProblems(bundle: {
       if (isEnvelope(owner.scopeCheck.lookup)) add('scopeCheck.lookup must be a non-envelope call');
       for (const problem of resolveKeysFanOutProblems(owner)) add(problem);
     }
+    if (owner.versionCheck) {
+      for (const problem of bindingProblems(callBindings(owner.versionCheck.lookup), endpoint)) add(problem);
+      for (const problem of mappedScalarProblems(owner.versionCheck.lookup)) add(problem);
+      if (isEnvelope(owner.versionCheck.lookup)) add('versionCheck.lookup must be a non-envelope call');
+    }
 
     for (const [index, route] of owner.routes.entries()) {
       const prefix = `route ${index}`;
       const call = routeCall(owner, route);
+      if (isChunk && !isEnvelope(call)) {
+        const bindings = callBindings(call);
+        for (const bound of ['params.from', 'params.to']) {
+          if (!bindings.includes(bound)) add(`${prefix}: chunk data call must bind ${bound}`);
+        }
+      }
       const check = owner.scopeCheck;
       if (check?.mode === 'resolve-keys' && !isEnvelope(call)) {
         const keyless = typeof check.keys !== 'string' && Array.isArray(check.keys.const) && check.keys.const.length === 0;
@@ -152,10 +192,14 @@ export function routingProblems(bundle: {
         if (!target) { add(`${prefix}: unknown target id ${id}`); continue; }
         if (callKind(call) !== target.kind) add(`${prefix}: call kind does not match target ${id}`);
         if (owner.scopeCheck?.mode === 'resolve-keys' && callKind(owner.scopeCheck.lookup) !== target.kind) add(`${prefix}: scopeCheck.lookup kind does not match target ${id}`);
+        if (owner.versionCheck && callKind(owner.versionCheck.lookup) !== target.kind) add(`${prefix}: versionCheck.lookup kind does not match target ${id}`);
         if (target.kind === 'sql') {
           for (const problem of statementProblems(call, target.dialect)) add(`${prefix}: target ${id}: call ${problem}`);
           if (owner.scopeCheck?.mode === 'resolve-keys') {
             for (const problem of statementProblems(owner.scopeCheck.lookup, target.dialect)) add(`${prefix}: target ${id}: scopeCheck.lookup ${problem}`);
+          }
+          if (owner.versionCheck) {
+            for (const problem of statementProblems(owner.versionCheck.lookup, target.dialect)) add(`${prefix}: target ${id}: versionCheck.lookup ${problem}`);
           }
         }
         if (!isEnvelope(call) && endpoint.requiresScope && owner.scopeCheck) {

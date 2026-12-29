@@ -140,6 +140,12 @@ describe('Page condition layer (#2339)', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: '페이지 조건 닫기' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('says in one sentence that a missing required category is needed, with the particle of its name (#5059)', async () => {
+    mount({ required: true });
+    const layer = await screen.findByRole('dialog');
+    expect(within(layer).getByText('검색이 필요합니다')).toBeVisible();
+    expect(within(layer).queryByText(/선택하세요|\([가이]\)/)).toBeNull();
+  });
   it('hands treeSources from the page options to a declared tree category and shows its S2-style header', async () => {
     pageOptions = { loadOptions: async () => { throw new Error('unused'); }, inputsKey: 'k', treeSources: { tree: createSyntheticHierarchySource() } };
     mount({ tree: true });

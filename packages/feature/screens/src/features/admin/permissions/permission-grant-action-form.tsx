@@ -8,7 +8,17 @@ import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 
-import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import {
+  useWorkspaceSettings,
+  type PermissionSelfApproval,
+  type WorkspaceSettings,
+} from '../settings/use-workspace-settings.js';
+import {
+  judgeSelfTargetedPermissionAction,
+  useConfirmedSessionActor,
+  WORKSPACE_SETTINGS_QUERY_KEY,
+} from './self-targeted-permission-policy.js';
 import { useRevokePermission } from './useRevokePermission.js';
 
 export function PermissionGrantActionForm({
@@ -36,16 +46,43 @@ export function PermissionGrantActionForm({
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const mutation = useRevokePermission(onGrantRevoked);
   const me = useMeBridge();
+  const { signedInActorId, identityPending } = useConfirmedSessionActor(me);
   const workspaceSettings = useWorkspaceSettings();
+  const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
+    WORKSPACE_SETTINGS_QUERY_KEY,
+    (settings) => settings.permission_self_approval,
+  );
   const submitLabel =
     kind === 'grants' ? copy.revokeGrant : copy.liftDeny;
-  const selfDenyLiftBlocked =
-    kind === 'denies' &&
-    actorId === me.data?.actor.id &&
-    workspaceSettings.data?.permission_self_approval === 'forbidden';
+  const selfDenyDecision =
+    kind === 'denies'
+      ? judgeSelfTargetedPermissionAction(
+          {
+            kind: 'compare',
+            targetActorId: actorId,
+            signedInActorId,
+            identityPending,
+          },
+          { currentPolicy: confirmedSelfApproval },
+        )
+      : { verdict: 'allowed' as const, isSelf: false };
+  const selfDenyBlockedReason =
+    selfDenyDecision.verdict === 'blocked'
+      ? copy.selfDenyLiftForbidden
+      : selfDenyDecision.verdict === 'unknown'
+        ? selfDenyDecision.cause === 'identity_pending'
+          ? copy.selfDenyLiftIdentityPending
+          : selfDenyDecision.cause === 'identity_failed'
+            ? copy.selfDenyLiftIdentityUnavailable
+            : selfDenyDecision.cause === 'policy_pending'
+              ? copy.selfDenyLiftPolicyPending
+              : copy.selfDenyLiftPolicyUnavailable
+        : undefined;
+  const selfDenyRetryTarget =
+    selfDenyDecision.verdict === 'unknown' ? selfDenyDecision.retry : null;
   // Why the action is disabled, named once under the button (#2574 variant b); the policy block first, as it outlasts any typing.
   const blockers: readonly [boolean, string][] = [
-    [selfDenyLiftBlocked, copy.selfDenyLiftForbidden],
+    [selfDenyBlockedReason !== undefined, selfDenyBlockedReason ?? ''],
     [reason.trim().length === 0, copy.reasonRequired],
   ];
   const blockedReason = blockers.find(([blocking]) => blocking)?.[1];
@@ -110,6 +147,26 @@ export function PermissionGrantActionForm({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
+      {selfDenyRetryTarget !== null && selfDenyBlockedReason !== undefined ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+          <span>{selfDenyBlockedReason}</span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              if (selfDenyRetryTarget === 'identity') {
+                void me.refetch();
+                if (workspaceSettings.isError) void workspaceSettings.refetch();
+              } else {
+                void workspaceSettings.refetch();
+              }
+            }}
+          >
+            {copy.retry}
+          </Button>
+        </div>
+      ) : null}
       {kind === 'grants' ? (
         <DecisionImpactConfirmDialog
           kind="irreversible"

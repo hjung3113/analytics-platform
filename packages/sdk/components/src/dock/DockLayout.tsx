@@ -3,21 +3,20 @@ import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
-import { stackedTree, visiblePanelIds } from './displayModel';
+import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
 import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
-import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
 import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
@@ -136,7 +135,7 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
       if (focus === trigger) {
         const target = tab.isConnected ? tab : Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === tab.dataset.tabPanelId && tabOf(item, root));
         if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); }, 'recovery');
-      } else if ((focus === document.body || focus === null || focus.closest('[role="menu"]')) && attempt < 10) {
+      } else if ((isFocusUnclaimed() || focus?.closest('[role="menu"]')) && attempt < 10) {
         pending.later(() => { settle(attempt + 1); }, 30);
       }
     };
@@ -198,7 +197,6 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
-  narrow?: boolean;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
@@ -217,9 +215,9 @@ function drawingFor(layout: Layout, rows?: DockRows): Layout {
   return { mode: 'stack', rows: measured };
 }
 
-/** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
+/** Internal workspace capabilities: rows, reveal and floating. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
-  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt, outside } = props;
+  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, narrow = false, label, currentPanelId, tabA11y, canDropAt, outside } = props;
   const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
   const { t } = useI18n();
   const instanceId = useId();
@@ -233,16 +231,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // Only the side of `stackBelow` is state: a resize that stays on one side re-renders nothing (#823).
-  const [belowStack, setBelowStack] = useState(false);
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || stackBelow === undefined) return;
-    const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) setBelowStack(entry.contentRect.width < stackBelow); });
-    observer.observe(element);
-    return () => { observer.disconnect(); };
-  }, [stackBelow]);
-  const narrow = props.narrow ?? (stackBelow !== undefined && belowStack);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
 
@@ -259,25 +247,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo<Layout>(() => narrow
-    ? { mode: 'fit', root: stackedTree(layout, shown, panels.map(panel => panel.id)) } : addressLayout,
-  [narrow, layout, shown, panels, addressLayout]);
-  const displayedLayout = useMemo(() => {
-    let displayed = projection;
-    if (!previewTabs) return displayed;
-    for (const group of dockGroups(dockRoot(projection))) {
-      const first = group.panels[0];
-      if (first === undefined) continue;
-      const selected = previewSelection.get(first);
-      if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
-    }
-    return displayed;
-  }, [projection, previewTabs, previewSelection]);
-  const display = useMemo(() => dockRoot(displayedLayout), [displayedLayout]);
-  const maximized = !narrow && maximizedPanelId !== null && known.has(maximizedPanelId) ? maximizedPanelId : null;
+  const stackedPanel = narrow ? shown : undefined;
+  const stackedPanels = narrow ? panels : undefined;
+  const selection = previewTabs ? previewSelection : undefined;
+  const projection = useMemo(() => projectDockLayout(addressLayout, {
+    narrow, panelIds: stackedPanels?.map(panel => panel.id),
+    currentPanelId: stackedPanel, maximizedPanelId, selection,
+  }), [addressLayout, narrow, stackedPanels, stackedPanel, maximizedPanelId, selection]);
+  const { layout: displayedLayout, tree: display, maximized } = projection;
   // Workspace edges have their own breakpoint; a compact dock can still host a peek above that edge breakpoint.
   const floating = props.floating;
-  const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
+  const visible = useMemo(() => new Set([...projection.visible, ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [projection.visible, floating]);
 
   const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
@@ -355,7 +335,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     if (!previous.maximized || maximized || previous.layoutScope !== layoutScope || previous.scrollScope !== scrollScope) return;
     if (reveal && (reveal.seq !== previous.reveal?.seq || reveal.panelId !== previous.reveal.panelId)) return;
     const focus = document.activeElement;
-    if (!focus || focus === document.body || focus.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
+    if (isFocusUnclaimed() || focus?.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
   }, [maximized, reveal, layoutScope, scrollScope, focusTab]);
 
   /**

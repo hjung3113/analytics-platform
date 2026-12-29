@@ -7,7 +7,8 @@ import { I18nProvider, PlatformProvider, createRegistry, type PlatformMenuEntry 
 import { PaneScreenProvider } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { ObjectLinks } from '../ObjectLinks';
-import { HeaderOverflowItem, PlatformPage } from '../PlatformPage';
+import { HeaderOverflowItem } from '../HeaderOverflowItem';
+import { PlatformPage } from '../PlatformPage';
 
 const menu = (id: string, path: string, extra: Partial<PlatformMenuEntry> = {}): PlatformMenuEntry => ({
   id, path, group: groupId('objects'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,

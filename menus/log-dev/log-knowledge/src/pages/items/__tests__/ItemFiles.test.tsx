@@ -57,7 +57,7 @@ function QueryScope() {
 function fileRow(id: string, fileName: string): FixtureFile {
   return { id, fileName, sizeBytes: CSV.length, uploadedBy: ACTOR, uploadedAt: AT };
 }
-function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, revision = '', options: { newerAttachmentEvents?: number } = {}) {
+function mount(role: 'admin' | 'engineer' | 'viewer' | 'deleter', id = ITEM, revision = '', options: { newerAttachmentEvents?: number } = {}) {
   const attached: FixtureFile[] = id === SEEDED ? [fileRow(SEED_ID, 'chamber-pressure-rows.csv')] : [];
   const archivedAttachmentIds: string[] = [];
   const newerActivity = Array.from({ length: options.newerAttachmentEvents ?? 0 }, (_, index): ItemActivityEntry => ({
@@ -68,7 +68,8 @@ function mount(role: 'admin' | 'engineer' | 'viewer', id = ITEM, revision = '', 
     kind: 'attachment', id: file.id, attachmentId: file.id, fileName: file.fileName, sizeBytes: file.sizeBytes,
     action: 'attached', reason: null, actorId: ACTOR, at: AT,
   }));
-  const rights = role === 'viewer' ? [] : [ITEM_PUBLISH_PERMISSION, ...(role === 'admin' ? ['console:access' as const] : [])];
+  // `deleter`: a person granted the console without the right to publish Items, who deletes files but attaches none.
+  const rights = role === 'viewer' ? [] : role === 'deleter' ? ['console:access' as const] : [ITEM_PUBLISH_PERMISSION, ...(role === 'admin' ? ['console:access' as const] : [])];
   const session = testSession(['platform:view', ...rights], { user: { id: ACTOR } });
   const adapter = testAdapter({
     session: () => session,
@@ -182,6 +183,23 @@ async function citeFile(name = FILE) {
 }
 
 describe('Knowledge Item attachment files in Strict Mode', () => {
+  it('keeps the focus in the Item body when the last file and its section leave, for a person who cannot attach (#5063)', async () => {
+    mount('deleter', SEEDED);
+    const region = within(await attachmentRegion());
+    expect(region.queryByRole('button', { name: '파일 첨부' })).toBeNull();
+    const trigger = region.getByRole('button', { name: 'chamber-pressure-rows.csv 삭제' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const confirm = within(await screen.findByRole('dialog', { name: '파일 삭제' }, wait));
+    fireEvent.change(confirm.getByRole('textbox'), { target: { value: 'synthetic reason' } });
+    const submit = confirm.getByRole('button', { name: '삭제' });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => { expect(screen.queryByRole('region', { name: '첨부' })).toBeNull(); }, wait);
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); }, wait);
+    await waitFor(() => { expect(document.activeElement === screen.getByTestId('knowledge-item-body')).toBe(true); }, { timeout: 2000 });
+  });
+
   it('clears the attachment failure and preview only on Scope change while keeping both drafts', async () => {
     const { actions, visit, queries } = mount('admin', SEEDED, '&scopeId=MEM');
     const seeded = 'chamber-pressure-rows.csv';

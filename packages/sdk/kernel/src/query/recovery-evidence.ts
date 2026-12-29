@@ -17,13 +17,13 @@ export function queryRecoveryEvidence(response: ApiResponse<unknown>, host: Curr
   return registration?.matches(host) ? registration.evidence : undefined;
 }
 
-export async function bindQueryRecovery<T>(
-  response: ApiResponse<T>,
+export async function bindQueryRecovery<R extends ApiResponse<unknown>>(
+  response: R,
   context: MenuQueryContext,
   inputs: MenuRequestInputs,
   matchesContext: (host: Current) => boolean,
   signal?: AbortSignal,
-): Promise<ApiResponse<T>> {
+): Promise<R> {
   const rawRecovery = response.recovery;
   const recovery = readQueryRecovery(rawRecovery);
   if (!recovery || (!recovery.deniedScope && recovery.maxHours === undefined && !recovery.affectedEquipmentIds && !recovery.authorizedEquipmentIds)) return response;

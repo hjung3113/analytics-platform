@@ -8,6 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { wakesBeforePaint } from '../dock/wakeBeforePaint';
 import { dockPanelRevealDeferred, observeDockPanelGeometry } from '../dock/panelGeometry';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
@@ -878,7 +879,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
-    draw({ flush: shown });
+    // A panel that rested comes into view, or is printed, in this very frame.
+    const paint = applied.current && wakesBeforePaint() ? chart.current?.paint : undefined;
+    if (paint) paint.settled(() => { draw({ flush: true }); });
+    else draw({ flush: shown });
   }, [draw, visible, settled, themeRevision]);
 
   // After the draw above, which already took the font if it ran. A size, an option or a dock reveal that waits has its own draw.

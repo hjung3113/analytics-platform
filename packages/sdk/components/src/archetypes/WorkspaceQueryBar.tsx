@@ -4,7 +4,7 @@ import { Info, Pin, PinOff, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
+import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost, isFocusUnclaimed } from '@ap/ui';
 import type { PageFilterAppliedChip, PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import type { PageHeadFocus } from './usePageHeadFocus';
@@ -29,6 +29,8 @@ type ContextLinePage = {
   registerToolbar: () => () => void;
 };
 
+type ChipsWatch = { watch: (lane: HTMLElement | null) => void; list: RefObject<HTMLDivElement | null> };
+
 /** Page-owned controls reach the shell's query-bar region without a reverse package dependency. */
 export const WorkspaceQueryBarContext = createContext<{
   status: ReactNode;
@@ -39,6 +41,8 @@ export const WorkspaceQueryBarContext = createContext<{
   legacyFolded?: boolean;
   /** Carries keyboard focus over a place change of the page head. */
   focus?: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'>;
+  /** The page watches the applied chips and their `+n` list: focus there must outlive the whole line, which draws both. */
+  chips?: ChipsWatch;
   live?: { pinnedTarget: HTMLDivElement | null };
   line?: ContextLinePage;
 } | null>(null);
@@ -99,13 +103,16 @@ function ClearChip({ item, watch }: { item: Chip; watch: (node: HTMLElement | nu
     className={cn('grid size-6 shrink-0 place-items-center rounded-xs hover:bg-surface-row-hover', FOCUS)}><X className="size-3" aria-hidden /></button>;
 }
 
+type ChipFit = { count: number; short: readonly number[] };
+const sameChipFit = (a: ChipFit, b: ChipFit) => a.count === b.count && a.short.length === b.short.length && a.short.every((item, index) => item === b.short[index]);
+
 /** Read the real chip widths and reserve the correct width for the eventual +n count. */
 function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number, changed: boolean) => void) {
   const lane = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(count);
-  const committedFit = useRef(fit);
-  useLayoutEffect(() => { committedFit.current = fit; }, [fit]);
+  const [fit, setFit] = useState<ChipFit>({ count, short: [] });
+  const committedFit = useRef(fit.count);
+  useLayoutEffect(() => { committedFit.current = fit.count; }, [fit.count]);
   useLayoutEffect(() => {
     const container = lane.current;
     const measure = probe.current;
@@ -114,16 +121,39 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
       const nodes = Array.from(measure.children);
       const width = container.getBoundingClientRect().width;
       const gap = parseFloat(getComputedStyle(measure).columnGap) || 0;
+      const shortNodes = new Map<number, Element>();
+      for (const node of nodes.slice(count)) {
+        const shortIndex = node.getAttribute('data-context-chip-short');
+        if (shortIndex !== null) shortNodes.set(Number(shortIndex), node);
+      }
       let used = 0;
       let visible = 0;
+      const short: number[] = [];
       for (const [index, node] of nodes.slice(0, count).entries()) {
-        used += node.getBoundingClientRect().width + (index > 0 ? gap : 0);
+        const lead = index > 0 ? gap : 0;
+        const full = node.getBoundingClientRect().width;
         const remaining = count - index - 1;
         const more = remaining > 0 ? itemAt(nodes, count + String(remaining).length - 1).getBoundingClientRect().width + gap : 0;
-        if (used + more <= width) visible = index + 1;
+        if (used + lead + full + more <= width) {
+          used += lead + full;
+          visible = index + 1;
+          continue;
+        }
+        const shortNode = shortNodes.get(index);
+        if (shortNode) {
+          const narrow = shortNode.getBoundingClientRect().width;
+          if (used + lead + narrow + more <= width) {
+            used += lead + narrow;
+            visible = index + 1;
+            short.push(index);
+            continue;
+          }
+        }
+        used += lead + full;
       }
+      const next: ChipFit = { count: visible, short };
       beforeFit(visible, visible !== committedFit.current);
-      setFit(visible);
+      setFit(current => sameChipFit(current, next) ? current : next);
     };
     update();
     if (typeof ResizeObserver === 'undefined') {
@@ -135,17 +165,31 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
     for (const node of measure.children) observer.observe(node);
     return () => observer.disconnect();
   }, [beforeFit, count, keys]);
-  return { lane, probe, measuredFit: fit };
+  return { lane, probe, measuredFit: fit.count, shortChips: fit.short };
+}
+
+function focusFirstButton(within: Element | null | undefined) {
+  for (const button of within?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []) {
+    if (button.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
+    button.focus({ preventScroll: true });
+    if (document.activeElement === button) return true;
+  }
+  return false;
+}
+
+/**
+ * The line left with its focus: go to the button that opens the query conditions, which is drawn in the same commit, or to page content.
+ * A live page draws a new line in place of the old one, and there the page head's buttons can come before that button.
+ */
+export function focusQueryBarFallback(page: HTMLElement | null) {
+  if (focusFirstButton(page?.querySelector('[data-query-conditions-handle]'))) return;
+  if (!focusFirstButton(page?.querySelector('[data-query-bar]'))) focusPageFallback(page);
 }
 
 /** Return to the first usable action in the owning query row or to page content. */
 export function focusQueryRowFallback(source: HTMLElement | null) {
   const row = source?.closest('[data-workspace-query-row]') ?? source?.querySelector('[data-workspace-query-row]');
-  for (const button of row?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []) {
-    if (button.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
-    button.focus({ preventScroll: true });
-    if (document.activeElement === button) return;
-  }
+  if (focusFirstButton(row)) return;
   focusPageFallback(source?.closest<HTMLElement>('[data-platform-page]') ?? source);
 }
 
@@ -176,7 +220,7 @@ export function WorkspaceQueryBarRow({ render, line }: {
     </div>;
   }
   return <ContextLine {...(line ?? EMPTY_LINE)} page={workspace.line} status={workspace.status}
-    setParameterTarget={workspace.setParameterTarget} setToolbarTarget={workspace.setToolbarTarget} focus={workspace.focus} />;
+    setParameterTarget={workspace.setParameterTarget} setToolbarTarget={workspace.setToolbarTarget} focus={workspace.focus} chips={workspace.chips} />;
 }
 
 function ContextLine(props: LineProps & {
@@ -185,6 +229,7 @@ function ContextLine(props: LineProps & {
   setParameterTarget: (node: HTMLDivElement | null) => void;
   setToolbarTarget: (node: HTMLDivElement | null) => void;
   focus: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'> | undefined;
+  chips: ChipsWatch | undefined;
 }) {
   const head = useContext(PageLineHeadContext);
   const oneLine = head !== null;
@@ -217,7 +262,8 @@ function ContextLine(props: LineProps & {
   const queryId = props.liveEditor ? live.id : props.queryEditorId;
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const previewMoreTrigger = useRef<HTMLSpanElement>(null);
-  const moreContent = useRef<HTMLDivElement>(null);
+  const ownList = useRef<HTMLDivElement>(null);
+  const moreContent = props.chips?.list ?? ownList;
   const visibleChips = useRef<HTMLDivElement>(null);
   const localMenu = useRef<HTMLButtonElement>(null);
   const pageMenu = props.focus?.controls.lineMenu ?? localMenu;
@@ -254,7 +300,7 @@ function ContextLine(props: LineProps & {
     if (overflowLoss.current || !(active instanceof HTMLElement)) return;
     if (!node.contains(active) && !(withList && moreContent.current?.contains(active))) return;
     overflowLoss.current = { from: active, kind, index: (visibleChips.current?.children.length ?? 1) - 1, node };
-  }, []);
+  }, [moreContent]);
   const setMoreTrigger = useCallback((node: HTMLButtonElement | null) => {
     if (!node && moreTrigger.current) noteOverflowDetach(moreTrigger.current, true);
     moreTrigger.current = node;
@@ -278,7 +324,7 @@ function ContextLine(props: LineProps & {
     return () => {
       if (moreContent.current?.contains(item)) noteOverflowDetach(item, false);
     };
-  }, [noteOverflowDetach]);
+  }, [moreContent, noteOverflowDetach]);
   // The page conditions trigger, the line's first enabled button, or the page fallback when no button remains (#3600, #3684).
   const focusLineFallback = () => {
     if (previewGestures) {
@@ -302,7 +348,7 @@ function ContextLine(props: LineProps & {
     pendingFocus.current = null;
     const active = document.activeElement;
     const lost = overflowLoss.current;
-    if (lost && !lost.from.isConnected && active === document.body) {
+    if (lost && !lost.from.isConnected && isFocusUnclaimed()) {
       // A shorter chip list drops +n or a visible chip in the commit that renders it, before any measurement can see the focus there.
       pendingFocus.current = { ...lost, expectedFit };
       return;
@@ -313,7 +359,7 @@ function ContextLine(props: LineProps & {
     } else if (active.hasAttribute('data-context-chip') && visibleChips.current?.contains(active)) {
       pendingFocus.current = { from: active, kind: 'chip', index: 0, expectedFit };
     }
-  }, []);
+  }, [moreContent]);
   // Clearing turns the chip into a plain one, so its button leaves with the focus.
   const watchClear = useDetachFocusFallback(() => {
     const first = visibleChips.current?.querySelector<HTMLElement>('[data-context-chip]');
@@ -327,7 +373,13 @@ function ContextLine(props: LineProps & {
     if (next) next.focus({ preventScroll: true });
     else focusLineFallback();
   });
-  const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
+  const { lane, probe, measuredFit, shortChips } = useChipFit(chips.length, JSON.stringify(chips.map(item => [chipKey(item), item.shortValue !== undefined])), beforeFit);
+  const shortSet = new Set(shortChips);
+  const watchChips = props.chips?.watch;
+  const setLane = useCallback((node: HTMLDivElement | null) => {
+    lane.current = node;
+    watchChips?.(node);
+  }, [lane, watchChips]);
   const fit = Math.min(chips.length, measuredFit);
   useLayoutEffect(() => {
     overflowLoss.current = null;
@@ -335,7 +387,7 @@ function ContextLine(props: LineProps & {
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
     pendingFocus.current = null;
-    if (previous.from.isConnected || document.activeElement !== document.body) return;
+    if (previous.from.isConnected || !isFocusUnclaimed()) return;
     if (previewGestures) {
       focusLineFallback();
       return;
@@ -354,7 +406,7 @@ function ContextLine(props: LineProps & {
   const overflowFocusReturnOwner = useRef<WeakRef<EventTarget> | null>(null);
   const dismissPreviewDisclosure = useCallback((target: Node) => {
     if (!previewMoreTrigger.current?.contains(target) && !moreContent.current?.contains(target)) setOverflowOpen(false);
-  }, []);
+  }, [moreContent]);
   useReadOnlyPreviewDisclosureDismissal(overflowOpen ? dismissPreviewDisclosure : null);
   useLayoutEffect(() => {
     if (remaining > 0) return;
@@ -434,7 +486,7 @@ function ContextLine(props: LineProps & {
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>
         {liveEditor.icon}
       </LineEditor> : props.queryHandle}
-      <div ref={lane} data-context-chip-lane className="relative flex min-w-min flex-1 items-center overflow-hidden">
+      <div ref={setLane} data-context-chip-lane className="relative flex min-w-min flex-1 items-center overflow-hidden">
         {/* Keep enough inline space to show +n even when every chip folds, and a chip to clear in any case. */}
         {chips[0]?.onClear && !folded.has('clear') && <span aria-hidden className={cn(chipClass(chips[0]), 'invisible mr-1')}><ChipText item={chips[0]} /><span className="size-6 shrink-0" /></span>}
         {overflowDigits > 0 && <span aria-hidden className={cn(overflowClass, 'invisible')}>+{'0'.repeat(overflowDigits)}</span>}
@@ -443,14 +495,17 @@ function ContextLine(props: LineProps & {
             {chips.map(item => <span key={chipKey(item)} className={chipClass(item)}><ChipText item={item} />{item.onClear && <span className="size-6 shrink-0" />}</span>)}
             {Array.from({ length: overflowDigits }, (_, index) =>
               <span key={index} className={overflowClass}>+{'0'.repeat(index + 1)}</span>)}
+            {chips.map((item, index) => item.shortValue !== undefined &&
+              <div key={`short:${chipKey(item)}`} data-context-chip-short={index} className={chipClass(item)}><ChipText item={{ ...item, value: item.shortValue }} />{item.onClear && <span className="size-6 shrink-0" />}</div>)}
           </div>
         </div>
         <div ref={visibleChips} className={cn(LANE, 'absolute inset-0')}>
-          {chips.slice(0, fit).map(item => {
+          {chips.slice(0, fit).map((item, index) => {
             const key = chipKey(item);
             const label = `${item.label} ${item.value}`;
+            const shown = shortSet.has(index) && item.shortValue !== undefined ? { ...item, value: item.shortValue } : item;
             const queryChip = item.tone === 'query';
-            if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={item} /></span>;
+            if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={shown} /></span>;
             const open = <button key={key} ref={visibleChip} data-context-chip type="button" className={item.onClear ? cn('min-w-0 truncate rounded-xs', FOCUS) : chipClass(item)} title={item.title ?? label}
               aria-label={!queryChip && pageState ? `${label} · ${pageState}` : label}
               aria-haspopup={!queryChip && pageEditor.inline ? false : 'dialog'} aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
@@ -459,7 +514,7 @@ function ContextLine(props: LineProps & {
                 if (!queryChip) pageEditor.toggle(event.currentTarget);
                 else if (props.liveEditor) live.toggle(event.currentTarget);
                 else props.onQueryChip(event);
-              }}><ChipText item={item} /></button>;
+              }}><ChipText item={shown} /></button>;
             if (!item.onClear) return open;
             return <span key={key} className={chipClass(item)}>{open}
               <ClearChip item={item} watch={watchClear} />
@@ -650,7 +705,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
     <Popover open={state === 'popover'} onOpenChange={open => { if (open) return; if (extension) extension.dismiss(); else setState('closed'); }}>
-      {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span className="flex shrink-0">
+      {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span data-query-conditions-handle={handleRef ? '' : undefined} className="flex shrink-0">
         <button ref={setTrigger} type="button" className={cn(className, FOCUS)} title={handle}
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>

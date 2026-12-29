@@ -2599,7 +2599,7 @@ describe('another view opens behind a save that waits for the user (#4592)', () 
     expect(store.rows.get(B.id)).toEqual(B);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expectOnB();
-  }, 15_000);
+  });
 
   it.each([['new', 'B'], ['update', 'B'], ['new', 'saved copy']] as const)('a save dialog opened before it stores the screen it opened on (%s, %s)', async (mode, next) => {
     const { user, store, arrive } = await open(A.draft, next);
@@ -2616,7 +2616,7 @@ describe('another view opens behind a save that waits for the user (#4592)', () 
       expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`);
       expect(screen.getByText('패널: first')).toBeInTheDocument();
     }
-  }, 15_000);
+  });
 
   it('a share step opened before it stores and shares the screen it was started on', async () => {
     const { user, store, arrive } = await open(A.draft);
@@ -2628,7 +2628,7 @@ describe('another view opens behind a save that waits for the user (#4592)', () 
     expect(store.rows.get(B.id)).toEqual(B);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expectOnB();
-  }, 15_000);
+  });
 
   it('a save dialog still stores the screen when the other view could not be opened', async () => {
     const { user, store, release } = await open(A.draft);
@@ -2639,7 +2639,7 @@ describe('another view opens behind a save that waits for the user (#4592)', () 
     await waitFor(() => expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
     await user.click(dialog.getByRole('button', { name: '저장' }));
     await waitFor(() => expect([...store.rows.values()].find(row => row.name === '내 편집')).toMatchObject({ panels: panelsOf('edited') }));
-  }, 15_000);
+  });
 
   it.each([['현재 뷰', true, '저장하고 이동'], ['내 복사본', false, null]] as const)('save-and-switch asked for the first view saves that one and moves on (%s)', async (_name, canEdit, label) => {
     const { user, store, arrive } = await open(A.draft, 'B', canEdit);
@@ -2661,7 +2661,7 @@ describe('another view opens behind a save that waits for the user (#4592)', () 
     expect(store.calls).toEqual([canEdit ? 'update' : 'save']);
     expect(canEdit ? store.rows.get(L1.id) : named(store, '내 편집')).toMatchObject({ panels: panelsOf('edited') });
     expect(store.rows.get(B.id)).toEqual(B);
-  }, 15_000);
+  });
 });
 
 describe('the address changes behind a save that waits for the user (#4592)', () => {
@@ -2721,7 +2721,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(selector()).not.toHaveAccessibleName('저장된 뷰: ETCH 화면');
     expect(platform.global.roomNames).toEqual([move === 'Back' ? 'PHOTO' : 'ETCH']);
-  }, 15_000);
+  });
 
   it('a period the user applied is not taken for one filled in after the save was named', async () => {
     const user = userEvent.setup();
@@ -2740,7 +2740,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(store.calls).toEqual(['save', 'setVisibility']));
     expect([...store.rows.values()][0]).toMatchObject({ name: '기간 없음', context: { roomNames: ['PHOTO'] } });
     expect([...store.rows.values()][0]?.kind === 'menu-view' && [...store.rows.values()][0]).not.toHaveProperty('context.from');
-  }, 15_000);
+  });
 
   it.each(['menu', 'dialog'] as const)('a newer version saved by someone else while the question is open sends nothing and asks again for the newer version (%s, #4745)', async route => {
     const { user, store } = await open(unreadable, registry, [viewOf({ ...L1, id: 'l2', name: '둘째 뷰' } as never)]);
@@ -2775,7 +2775,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect(store.rows.get(L1.id)).toEqual(theirs);
     await user.click(within(reasked).getByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited, context: { roomNames: ['PHOTO'] } }));
-  }, 15_000);
+  });
 
   /** Saves over the open view by the menu, or by one dialog that stays open through its conflicts. */
   const overwriteBy = (user: ReturnType<typeof userEvent.setup>, route: 'menu' | 'dialog') => async () => {
@@ -2863,7 +2863,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(REASON));
       else expect(await within(await screen.findByRole('dialog')).findByText(REASON)).toBeVisible();
       expect(store.rows.get(stored.id)).toEqual(stored);
-    }, 15_000);
+    });
 
     it.each(['selector', '내 메뉴'] as const)('opens when its selected row is picked again, after the question, and is saved over from then on (%s)', async from => {
       const { user, store } = await renewed('패널 바꾸기');
@@ -2878,7 +2878,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await shows('first');
       expect(store.rows.get(stored.id)).toEqual(stored);
       await saveOver(user, store);
-    }, 15_000);
+    });
 
     /** What the save dialog lets the user store besides a new menu view. */
     const choices = (dialog: ReturnType<typeof within>) => dialog.queryAllByRole('radio', { name: /현재 뷰 갱신|조건 세트/ }).map((radio: HTMLElement) => radio.id);
@@ -2896,7 +2896,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       expect(selector()).toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
       expect([...store.rows.values()].find(view => view.name === '갱신 뒤 화면')).toMatchObject({ panels: edited });
       expect(store.rows.get(stored.id)).toEqual(stored);
-    }, 15_000);
+    });
 
     it('offers no update from the question while it was not taken again, and a condition set only where no panels are at stake', async () => {
       const { user } = await renewed('저장본과 같게 만들기');
@@ -2904,7 +2904,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await pickRow(user);
       await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
       expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual(['save-unit-condition-set']);
-    }, 15_000);
+    });
 
     it('counts the panels at the press where no save could start when the question opened', async () => {
       const user = userEvent.setup();
@@ -2920,7 +2920,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       press('저장 막기');
       await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
       expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual([]);
-    }, 15_000);
+    });
 
     /** The panels tell at once what holds them, as HW Time's do. */
     function Held() {
@@ -2978,7 +2978,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await retry();
       await user.click(screen.getByRole('button', { name: '내 복사본으로 저장하고 이동' }));
       expect(choices(within(await screen.findByRole('dialog', { name: '뷰 저장' })))).toEqual(['save-unit-condition-set']);
-    }, 15_000);
+    });
 
     it('a pick that waited for the list offers only a menu view when the list tells that the view of the panels is gone', async () => {
       const { user, store, retry } = await waiting(<Held />, async () => {});
@@ -2990,7 +2990,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await user.type(dialog.getByLabelText('뷰 이름'), '남긴 화면');
       await user.click(dialog.getByRole('button', { name: '저장' }));
       await waitFor(() => expect([...store.rows.values()].find(view => view.name === '남긴 화면')).toMatchObject({ kind: 'menu-view', panels: first }));
-    }, 15_000);
+    });
 
     it('keeps every choice of the save menu, also after a save the question started was cancelled', async () => {
       const { user } = await renewed('패널 바꾸기');
@@ -3000,7 +3000,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
       await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('button', { name: '취소' }));
       expect(choices(await openDialog(user))).toEqual(ALL_CHOICES);
-    }, 15_000);
+    });
 
     it.each(['a condition set', 'no view'] as const)('a switch from %s with panels made on it stores them in a new menu view before the other view opens', async from => {
       const user = userEvent.setup();
@@ -3023,7 +3023,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await shows('first');
       expect([...store.rows.values()].find(view => view.name === '만든 화면')).toMatchObject({ kind: 'menu-view', panels: edited });
       expect(store.rows.get(set.id)).toEqual(set);
-    }, 15_000);
+    });
 
     describe('a switch whose new view is shared waits for the share step too (#4755)', () => {
       const set = viewOf({ id: 'set', name: '내 조건', kind: 'condition-set', context: L1.kind === 'menu-view' ? L1.context : {} } as never);
@@ -3089,7 +3089,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         expect(store.rows.get(stored.id)).toEqual(stored);
         expect(screen.getByRole('button', { name: '저장' })).toHaveFocus();
         await expectOver(user, '패널 바꾸기', set);
-      }, 15_000);
+      });
 
       it.each(['나만', '공식 신청'] as const)('opens the picked view after «%s» is chosen in the share step', async mode => {
         const { user, store } = await asked();
@@ -3097,7 +3097,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await share(user);
         await expectSwitched();
         expect(made(store)).toMatchObject({ panels: edited, approval: mode === '공식 신청' ? 'pending' : 'none' });
-      }, 15_000);
+      });
 
       it('opens the picked view when a conflict finds the share already in place', async () => {
         const { user, store } = await asked();
@@ -3106,7 +3106,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await share(user);
         await expectSwitched();
         expect(made(store)).toMatchObject({ visibility: { kind: 'groups', groupIds: ['g1'] } });
-      }, 15_000);
+      });
 
       it.each(['before saving', 'after a refused save'] as const)('stays when the share step is cancelled %s: nothing is stored', async when => {
         const { user, store } = await asked();
@@ -3120,7 +3120,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await expectStayed(set.name);
         expect([...store.rows.keys()]).toEqual([stored.id, set.id]);
         await expectOver(user, '패널 바꾸기');
-      }, 15_000);
+      });
 
       it('stays when the share is refused and the step cancelled: the new view is stored', async () => {
         const { user, store } = await asked();
@@ -3131,7 +3131,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await expectStayed(NAME);
         expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
         await expectOver(user, '저장본과 같게 만들기');
-      }, 15_000);
+      });
 
       it('opens the picked view when the retry of a refused share succeeds', async () => {
         const { user, store } = await asked();
@@ -3144,7 +3144,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         await expectSwitched();
         expect(store.calls.filter(call => call === 'save')).toHaveLength(1);
         expect(made(store)).toMatchObject({ visibility: { kind: 'groups', groupIds: ['g1'] } });
-      }, 15_000);
+      });
 
       it('stays when panels were changed again while the share step was open', async () => {
         const { user, store } = await asked();
@@ -3155,7 +3155,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${stored.name}`);
         expect(screen.getByText('패널: first')).toBeInTheDocument();
         await expectOver(user, '저장본과 같게 만들기');
-      }, 15_000);
+      });
 
       describe('another tab stores the new view again before the share is done', () => {
         const theirs = { version: 1 as const, instances: [{ id: 'theirs', source: { kind: 'declared' as const, panel: 'theirs' }, inputs: [], outputs: [] }] };
@@ -3185,7 +3185,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await expectStayed(NAME);
           expect(toasts()).toContain(`"${NAME}" 뷰를 저장하고 공유 대상을 정했습니다.`);
           expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
-        }, 15_000);
+        });
 
         it('stays when the conflict finds the share in place on other panels', async () => {
           const { user, store } = await asked();
@@ -3194,7 +3194,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await share(user);
           await expectStayed(NAME);
           expect(made(store)).toMatchObject({ panels: theirs, visibility: SHARED });
-        }, 15_000);
+        });
 
         it.each([
           ['its conditions', { context: { roomNames: ['ETCH'] } }],
@@ -3204,7 +3204,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await share(user);
           await expectSwitched();
           expect(made(store)).toMatchObject({ ...change, panels: edited, visibility: SHARED });
-        }, 15_000);
+        });
 
         /** The first share is refused for a reason other than a conflict, so no write has met the other tab's version yet; the person then keeps the view private. */
         async function keptPrivate(change?: object) {
@@ -3224,7 +3224,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(toasts()).toContain(`"${NAME}" 뷰를 저장했습니다.`);
           expect(made(store)).toMatchObject({ panels: theirs, visibility: { kind: 'private' } });
           expect(store.calls).toEqual(['save', 'setVisibility']);
-        }, 15_000);
+        });
 
         it('opens the picked view when «나만» ends the step and no other tab stored the view', async () => {
           const { user, store } = await keptPrivate();
@@ -3232,7 +3232,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await expectSwitched();
           expect(made(store)).toMatchObject({ panels: edited, visibility: { kind: 'private' } });
           expect(store.calls).toEqual(['save', 'setVisibility']);
-        }, 15_000);
+        });
 
         it.each([
           ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '잠시 뒤 다시 시도하세요.'],
@@ -3249,7 +3249,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await share(user);
           await expectSwitched();
           expect(store.calls).toEqual(['save', 'setVisibility']);
-        }, 15_000);
+        });
 
         it('reads nothing again when «나만» stores the view itself', async () => {
           const { user, store } = await asked();
@@ -3261,7 +3261,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await expectSwitched();
           // The switch itself reads the picked view.
           expect(read).not.toContain(made(store)?.id);
-        }, 15_000);
+        });
       });
 
       describe('«나만» after a share whose answer was lost (#4799)', () => {
@@ -3318,7 +3318,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(toasts()).toContain(DONE);
           expect(toasts()).not.toContain(SAVED);
           expect(await listed(user)).toHaveTextContent('나만');
-        }, 15_000);
+        });
 
         it('leaves the sharing as it is on Cancel: the picker says it, the list shows it, and closing stays on the screen', async () => {
           const { user, store } = await lost();
@@ -3328,10 +3328,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           const read = gateOf();
           store.getHold.set(made(store)?.id ?? '', read.promise);
           await share(user);
-          // A browser takes the focus from a button that becomes disabled; jsdom leaves it there, and blurs only an enabled one.
-          const pressed = sharePicker().getByRole<HTMLButtonElement>('button', { name: '공유 대상 저장' });
-          act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
-          expect(document.body).toHaveFocus();
+          // The pressed button is off while the view is read: the picker holds the focus for it (#4968).
+          await waitFor(() => expect(screen.getByRole('dialog', { name: '공유 대상' })).toHaveFocus());
           read.release();
           expect((await question()).getByText(fact)).toBeVisible();
           await answer(user, '취소');
@@ -3348,7 +3346,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(shown).toHaveTextContent('1명');
           expect(shown).not.toHaveTextContent('야간조');
           expect(shown).not.toHaveTextContent('나만');
-        }, 15_000);
+        });
 
         const REQUESTED = `"${NAME}" 뷰는 지금 공식 등록 승인을 기다리고 있습니다. «나만»으로 바꾸면 공식 등록 신청이 취소됩니다.`;
         it.each([
@@ -3366,7 +3364,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(store.calls).toEqual(calls);
           expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
           expect(toasts()).toContain(DONE);
-        }, 15_000);
+        });
 
         it('asks nothing and writes nothing over an approved view: the picker says why', async () => {
           const { user, store } = await lost({ visibility: { kind: 'official' }, approval: 'approved' });
@@ -3377,7 +3375,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await expectStayed(NAME);
           expect(store.calls).toEqual([]);
           expect(toasts()).not.toContain(SAVED);
-        }, 15_000);
+        });
 
         it('refuses the answer when another tab changed the sharing behind the question, and asks again about the new state', async () => {
           const { user, store } = await lost();
@@ -3393,7 +3391,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await answer(user, '«나만»으로 바꾸기');
           await expectSwitched();
           expect(made(store)).toMatchObject({ visibility: { kind: 'private' } });
-        }, 15_000);
+        });
 
         it('keeps the sharing when the withdrawal went through and the sharing could not be changed', async () => {
           const { user, store } = await lost({ approval: 'pending' });
@@ -3409,7 +3407,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await answer(user, '«나만»으로 바꾸기');
           await expectSwitched();
           expect(made(store)).toMatchObject({ visibility: { kind: 'private' }, approval: 'none' });
-        }, 15_000);
+        });
 
         describe('what is said after a write comes from the store', () => {
           const NOT_SAVED = '잠시 뒤 다시 시도하세요.';
@@ -3498,7 +3496,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             expect(toasts()).not.toContain(SAVED);
             expect(store.calls).toEqual(calls);
             expect(answers).toEqual([!open]);
-          }, 15_000);
+          });
 
           it('says that a view deleted before the question does not exist any more: no question, no write, and the list drops it', async () => {
             const { user, store } = await lost();
@@ -3514,7 +3512,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             await user.click(selector());
             await screen.findByRole('button', row(stored.name));
             await waitFor(() => expect(screen.queryByRole('button', row(NAME))).toBeNull());
-          }, 15_000);
+          });
 
           it.each([
             ['fails', undefined, 'setVisibility', (store: FakeViewStore) => { store.failGet = true; }, `${UNREAD} ${NOT_SAVED}`],
@@ -3528,7 +3526,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             await waitFor(() => expect(said()).toBe(text));
             expect(toasts()).not.toContain(DONE);
             expect(made(store)).toMatchObject(PRIVATE);
-          }, 15_000);
+          });
 
           it('says that the view became official behind the question, and asks no more', async () => {
             const { user, store } = await lost(pending);
@@ -3537,7 +3535,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             await answer(user, '«나만»으로 바꾸기');
             await waitFor(() => expect(said()).toBe(`"${NAME}" 뷰는 공식 뷰로 등록되어 있어 여기서 «나만»으로 바꿀 수 없습니다.`));
             expect(store.calls).toEqual(['withdraw']);
-          }, 15_000);
+          });
 
           it('ends without the switch when the tab that made the view private also stored other panels', async () => {
             const theirs = { version: 1, instances: [{ id: 'theirs', source: { kind: 'declared', panel: 'theirs' }, inputs: [], outputs: [] }] };
@@ -3548,7 +3546,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
             await expectStayed(NAME);
             expect(toasts()).toContain(DONE);
             expect(made(store)).toMatchObject({ ...PRIVATE, panels: theirs });
-          }, 15_000);
+          });
         });
 
         type User = ReturnType<typeof userEvent.setup>;
@@ -3589,7 +3587,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           });
           await share(user);
           expect((await question()).getByText(`"${NAME}" 뷰는 지금 그룹(심야조)과 공유 중입니다.`)).toBeVisible();
-        }, 15_000);
+        });
 
         it.each(['without the group', 'with its first name'] as const)('names a group made and renamed in the picker when an older list %s answers after it', async snapshot => {
           const { user, store } = await asked();
@@ -3615,7 +3613,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await renameGroup(user, '새 교대', '심야 교대');
           await act(async () => { older.release(); });
           await expectAskedFor(user, store, '심야 교대');
-        }, 15_000);
+        });
 
         it('keeps the names of this picker when a group write of an earlier one answers late', async () => {
           const { user, store } = await asked();
@@ -3635,7 +3633,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await user.click(sharePicker().getByRole('checkbox', { name: /^심야조/ }));
           await act(async () => { late.release(); });
           await expectAskedFor(user, store, '심야조');
-        }, 15_000);
+        });
 
         it.each([
           ['fails', (store: FakeViewStore) => { store.failGet = true; }],
@@ -3649,7 +3647,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(screen.queryByRole('alertdialog')).toBeNull();
           expect(toasts()).not.toContain(SAVED);
           expect(store.calls).toEqual([]);
-        }, 15_000);
+        });
 
         it('asks nothing when the stored view is private: one read ends the step', async () => {
           const { user, store } = await lost({ visibility: { kind: 'private' } });
@@ -3660,7 +3658,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(get.mock.calls.filter(([read]) => read === id)).toHaveLength(1);
           expect(store.calls).toEqual([]);
           expect(toasts()).toContain(SAVED);
-        }, 15_000);
+        });
 
         it('writes nothing when the menu is left with the question open, and the waiting switch never happens', async () => {
           const answers: unknown[] = [];
@@ -3675,7 +3673,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           expect(store.calls).toEqual([]);
           expect(made(store)).toMatchObject({ visibility: SHARED });
           expect(answers).toEqual([false]);
-        }, 15_000);
+        });
       });
 
       it('never switches once the menu was left with the share step open', async () => {
@@ -3692,14 +3690,14 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         expect(platform.route?.menu.id).toBe('live');
         // Not only no switch: the save that the question waits for has ended.
         expect(answers).toEqual([false]);
-      }, 15_000);
+      });
     });
 
     it.each([['the same row', stored], ['another row', other]] as const)('offers no save that would be refused, and none where a copy is not allowed (%s)', async (_name, target) => {
       const { user } = await renewed('패널 바꾸기', false);
       await pickRow(user, 'selector', target);
       expect(await offered()).toEqual(['취소', '버리고 이동']);
-    }, 15_000);
+    });
 
     it('opens without a question when the panels made since equal the stored ones', async () => {
       const { user, store } = await renewed('저장본과 같게 만들기');
@@ -3707,7 +3705,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       await pickRow(user);
       expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull();
       await saveOver(user, store);
-    }, 15_000);
+    });
 
     it.each(['selector', '내 메뉴'] as const)('does nothing once the view is open again: its row is the current one (%s)', async from => {
       const { user, store } = await renewed('저장본과 같게 만들기');
@@ -3720,7 +3718,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull();
       expect(get).not.toHaveBeenCalled();
       expect(await shows('trend')).toBeInTheDocument();
-    }, 15_000);
+    });
   });
 
   it.each(['menu', 'dialog'] as const)('an overwrite after a conflict waits while the list is read and then asks with the newer version losses (%s, #4725, #4745)', async route => {
@@ -3756,7 +3754,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, savedScopeId: 'FDRY', context: { roomNames: ['ETCH'] } }));
     expect(store.rows.get(L1.id)).not.toHaveProperty('context.lineNames');
     expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, theirs.version]);
-  }, 15_000);
+  });
 
   it.each(['menu', 'dialog'] as const)('with nothing to ask, a save pressed while the list is read after a conflict waits and then asks before overwriting (%s, #4725, #4745)', async route => {
     const OVERWRITE_CONFLICT = /이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다/;
@@ -3780,7 +3778,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
     expect(sent).toEqual([L1.version, theirs.version]);
-  }, 15_000);
+  });
 
   it('a conflict that answers after its dialog was closed asks on the next save before writing over the newer version (#4725, #4745)', async () => {
     const { user, store } = await open(L1);
@@ -3803,7 +3801,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect(store.rows.get(L1.id)).toEqual(theirs);
     await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
-  }, 15_000);
+  });
 
   it('starts no save while the page that holds the panels is away: no dialog, no write, the existing failure text', async () => {
     const user = userEvent.setup();
@@ -3825,7 +3823,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       expect(screen.queryByRole('dialog')).toBeNull();
     }
     expect(store.calls).toEqual([]);
-  }, 15_000);
+  });
 
   it('a switch question with unsaved panels kept in tab memory reports the reason while the body is away and saves once the body returns', async () => {
     const user = userEvent.setup();
@@ -3892,7 +3890,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${C.name}`));
     expect(store.calls).toEqual(['save']);
     expect([...store.rows.values()].find(v => v.name === '돌아온 패널 뷰')).toMatchObject({ kind: 'menu-view', panels: edited });
-  }, 15_000);
+  });
 
   it('a switch question opened while saving is blocked saves the screen of its press once the reason clears', async () => {
     const user = userEvent.setup();
@@ -3917,7 +3915,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(screen.getByRole('button', { name: '저장하고 이동' }));
     await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${C.name}`));
     expect(store.rows.get(L1.id)).toMatchObject({ version: 2, panels: edited, context: { roomNames: ['ETCH'] } });
-  }, 15_000);
+  });
 
   it('Back that only closes a detail does not refuse the overwrite', async () => {
     const menus = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [menu('home', '/', { pageKeys: ['focus'] })] });
@@ -3931,7 +3929,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(within(question).getByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(store.calls).toEqual(['update']));
     expect(store.rows.get(L1.id)).toMatchObject({ panels: edited });
-  }, 15_000);
+  });
 
   it('a Scope checked again while the save dialog is open does not refuse the save', async () => {
     const { user, store } = await open();
@@ -3941,7 +3939,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await user.click(dialog.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(store.calls).toEqual(['save']));
-  }, 15_000);
+  });
 
   it('a screen that ignores handed panels asks on the first direct save, sends nothing until confirmed, and saves without asking afterwards (#4523, #4745)', async () => {
     const user = userEvent.setup();
@@ -3966,5 +3964,5 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await press();
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 2, panels: edited }));
     expect(screen.queryByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' })).toBeNull();
-  }, 15_000);
+  });
 });

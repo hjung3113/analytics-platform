@@ -110,6 +110,9 @@ describe('findStartOffenders (#4380)', () => {
     ['component words', '/repo/packages/sdk/components/src/dock/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/state/statCardMessages.ts'],
     ['component words', '/repo/packages/sdk/components/src/workspace/panels/messages.ts'],
+    // The page frame loads with the first page; the shell reads only the contexts of `pageHost.ts`.
+    ['page frame', '/repo/packages/sdk/components/src/archetypes/PlatformPage.tsx'],
+    ['page frame', 'C:\\repo\\packages\\sdk\\components\\src\\archetypes\\DrillLayout.tsx'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
@@ -125,6 +128,8 @@ describe('findStartOffenders (#4380)', () => {
     expect(findStartOffenders({ ...entry, modules: [
       { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/pageHost.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/HeaderOverflowItem.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },

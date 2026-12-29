@@ -96,16 +96,62 @@ it('marks the screen being worked in and moves there when a screen is opened', a
 it('marks the side screen that keeps the focus when Back goes to another tab', async () => {
   mount();
   await open();
-  const first = tab.tab!, card = side()!;
-  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  const first = tab.tab!, { id } = tab.sides[0]!, card = side()!;
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   act(() => { side()!.focus(); });
   expect([tab.tab, working()]).toEqual(['copy', ['false', 'true']]);
   await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
   expect([tab.tab, side() === card, document.activeElement === card, working()]).toEqual([first, true, true, ['false', 'true']]);
   fireEvent.pointerDown(await screen.findByRole('button', { name: 'first work' }));
   act(() => { screen.getByRole('button', { name: 'first work' }).focus(); });
-  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   expect(working()).toEqual(['true', 'false']);
+});
+
+// Every tab has a cell `side`.
+it.each(['elsewhere', 'side~other'])('moves the focus to the first screen when Back goes to a tab with another side screen: %s', async id => {
+  mount();
+  await open();
+  const first = tab.tab!;
+  await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
+  act(() => { side()!.focus(); });
+  await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect([tab.tab, document.activeElement === main(), working()]).toEqual([first, true, ['true', 'false']]);
+});
+
+it.each(['first', 'second'])('keeps the focus on the screen being worked in when Back jumps to an earlier opening of the same menu: %s', async pane => {
+  mount();
+  await open();
+  const [{ id }] = tab.sides;
+  await act(async () => { tab.setSide(null); });
+  await open();
+  const work = await screen.findByRole('button', { name: `${pane} work` });
+  act(() => { work.focus(); });
+  await act(async () => { window.history.go(-2); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect(tab.sides[0].id).toBe(id);
+  expect([document.activeElement === work, side()!.contains(document.activeElement)]).toEqual(pane === 'first' ? [true, false] : [false, true]);
+});
+
+it('leaves the focus on a link of the shell when Back jumps to an earlier opening of the same menu', async () => {
+  mount();
+  await open();
+  const [{ id }] = tab.sides;
+  await act(async () => { tab.setSide(null); });
+  await open();
+  act(() => { side()!.focus(); });
+  const link = screen.getByRole('link', { name: '본문으로 건너뛰기' });
+  act(() => { link.focus(); });
+  await act(async () => { window.history.go(-2); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect([tab.sides[0].id, document.activeElement === link]).toEqual([id, true]);
+});
+
+it('leaves the focus alone for an edit of a side screen whose id is also a name every object has', async () => {
+  mount();
+  await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id: 'toString', screen: beside('second') }]); });
+  const work = await screen.findByRole('button', { name: 'first work' });
+  act(() => { work.focus(); });
+  await act(async () => { tab.setSide({ ...beside('second'), query: '?v=1&from=2026-01-01T00:00:00Z' }, { replace: true }); });
+  expect([tab.sides[0].id, document.activeElement === work]).toEqual(['toString', true]);
 });
 
 /** What a card draws: the pane border, and the accent border with its ring, which one rule ties to the working mark. */

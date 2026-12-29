@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { groupId, spaceId, type MenuMeta } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { PlatformPage, useFocusContextEditor } from '@ap/components';
@@ -619,4 +619,141 @@ it('returns focus on Escape and pins the editor in flow outside the sticky heade
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(pinned).not.toBeInTheDocument();
   expect(opener).toHaveFocus();
+});
+
+for (const strict of [false, true]) it(`moves focus from a chip of a live line that another Scope replaces to the new line's conditions button${strict ? ' in Strict Mode' : ''} (#4819)`, async () => {
+  mount({ scopeId: 'S1', strict });
+  const old = bar();
+  within(old).getByRole('button', { name: '집계 단위 시간' }).focus();
+  expect(old).toContainElement(document.activeElement as HTMLElement);
+  act(() => {
+    window.history.pushState(null, '', window.location.href.replace('scopeId=S1', 'scopeId=S2'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(() => { expect(old.isConnected).toBe(false); });
+  expect(within(bar()).getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+describe('short period chip on the live line (#5059)', () => {
+  const fullValue = '2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
+  const shortValue = '09-25 09:00 ~ 09-26 09:00';
+  const fullLabel = `기간 ${fullValue}`;
+  const shortLabel = `기간 ${shortValue}`;
+
+  function mockPeriodWidths(initialWidth: number) {
+    laneWidth = initialWidth;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      let width = 0;
+      if (this.hasAttribute('data-context-chip-lane')) width = laneWidth;
+      else if (this.parentElement?.hasAttribute('data-context-chip-measure')) {
+        const text = this.textContent ?? '';
+        if (text.startsWith('+')) width = 30;
+        else if (text.includes('2026-') || text.includes('2025-')) width = 260;
+        else if (text.startsWith('기간 ')) width = 160;
+        else width = 100;
+      }
+      return { width, height: 32, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 32, toJSON() {} };
+    });
+  }
+
+  it('switches between full, short and +n by measured width, keeps full title/name and focus on the same button, and is stable across 1px borders', async () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    mockPeriodWidths(290);
+    mount();
+    const chip = period();
+    expect(chip).toHaveTextContent(fullLabel);
+    expect(chip).toHaveAttribute('title', fullLabel);
+    expect(chip).toHaveAccessibleName(fullLabel);
+
+    chip.focus();
+    const check = (width: number, expected: 'full' | 'short' | 'folded') => {
+      laneWidth = width;
+      fireEvent(window, new Event('resize'));
+      if (expected === 'folded') {
+        expect(within(bar()).queryByRole('button', { name: fullLabel })).toBeNull();
+        expect(within(bar()).getByRole('button', { name: /^조건 \d+개 더 보기$/ })).toBeVisible();
+      } else {
+        const current = within(bar()).getByRole('button', { name: fullLabel });
+        expect(current).toHaveTextContent(expected === 'full' ? fullLabel : shortLabel);
+        expect(current).toHaveAttribute('title', fullLabel);
+        expect(current).toHaveAccessibleName(fullLabel);
+      }
+    };
+
+    // Narrower over full/short border, back wider, narrower again: same DOM button keeps focus.
+    check(289, 'short');
+    expect(within(bar()).getByRole('button', { name: fullLabel })).toBe(chip);
+    expect(chip).toHaveFocus();
+    check(290, 'full');
+    expect(within(bar()).getByRole('button', { name: fullLabel })).toBe(chip);
+    expect(chip).toHaveFocus();
+    check(289, 'short');
+    expect(within(bar()).getByRole('button', { name: fullLabel })).toBe(chip);
+    expect(chip).toHaveFocus();
+
+    // Cross short/fold border by 1px in both directions.
+    check(190, 'short');
+    check(189, 'folded');
+    const more = within(bar()).getByRole('button', { name: /^조건 \d+개 더 보기$/ });
+    fireEvent.click(more);
+    const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+    expect(within(list).getByRole('button', { name: fullLabel })).toHaveTextContent(fullValue);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+    check(190, 'short');
+    check(289, 'short');
+    check(290, 'full');
+  });
+
+  it('folds a period from another year into +n instead of shortening it', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    mockPeriodWidths(250);
+    window.history.replaceState(null, '', '/?v=1&from=2025-09-25T09:00:00&to=2025-09-26T09:00:00');
+    render(<I18nProvider><PlatformProvider registry={registry} slots={{ contextBar: <GlobalContextBar /> }}
+      equipmentAxes={equipmentAxes} adapter={testAdapter({})}>
+      <LinePage summary={[{ key: 'grain', label: '집계 단위', value: '시간' }]} />
+    </PlatformProvider></I18nProvider>);
+    expect(within(bar()).queryByRole('button', { name: /^기간 / })).toBeNull();
+    expect(within(bar()).getByRole('button', { name: /^조건 \d+개 더 보기$/ })).toBeVisible();
+  });
+
+  it.each([
+    ['of the server year', '2025', '2025-12-31T00:00:00', true],
+    ['of the browser year', '2026', '2025-12-31T00:00:00', false],
+    ['without a server time', '2025', null, false],
+    ['of the browser year without a server time', '2026', null, false],
+  ] as const)('takes the current year from the server, not from the browser: a period %s', (_case, year, reference, short) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T00:00:00') });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.stubGlobal('ResizeObserver', undefined);
+    mockPeriodWidths(250);
+    window.history.replaceState(null, '', `/?v=1&from=${year}-09-25T09:00:00&to=${year}-09-26T09:00:00`);
+    render(<I18nProvider><PlatformProvider registry={registry} slots={{ contextBar: <GlobalContextBar /> }}
+      equipmentAxes={equipmentAxes} adapter={testAdapter({ defaultRangeTo: () => reference })}>
+      <LinePage summary={[{ key: 'grain', label: '집계 단위', value: '시간' }]} />
+    </PlatformProvider></I18nProvider>);
+    expect(within(bar()).queryByRole('button', { name: /^기간 / })?.textContent ?? null).toBe(short ? shortLabel : null);
+  });
+
+  it.each([
+    ['unsupported', '이 화면에서 미사용'],
+    ['reference', '참조만'],
+  ] as const)('keeps the %s suffix on the short period text', (timeCap, suffix) => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    mockPeriodWidths(250);
+    const capRegistry = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: [{ ...home!, context: { ...noContext, time: timeCap, condition: 'apply' } }],
+    });
+    window.history.replaceState(null, '', '/?v=1&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
+    render(<I18nProvider><PlatformProvider registry={capRegistry} slots={{ contextBar: <GlobalContextBar /> }}
+      equipmentAxes={equipmentAxes} adapter={testAdapter({})}>
+      <LinePage summary={[{ key: 'grain', label: '집계 단위', value: '시간' }]} />
+    </PlatformProvider></I18nProvider>);
+    const fullWithSuffix = `${fullLabel} · ${suffix}`;
+    const chip = within(bar()).getByRole('button', { name: fullWithSuffix });
+    expect(chip).toHaveTextContent(`${shortLabel} · ${suffix}`);
+    expect(chip).toHaveAttribute('title', fullWithSuffix);
+  });
 });

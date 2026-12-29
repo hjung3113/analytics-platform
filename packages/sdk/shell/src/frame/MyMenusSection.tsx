@@ -3,7 +3,7 @@ import { Bookmark, ChevronDown, ChevronRight, Users, type LucideIcon } from 'luc
 import type { MenuView } from '@ap/contracts';
 import { PlatformLink, useActorLabels, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, useMyMenus, useMyMenuSelectionChange } from '@ap/kernel/host';
-import { Button, cn, navRowVariants, useIsTruncated } from '@ap/ui';
+import { Button, cn, navRowVariants, useIsTruncated, isFocusUnclaimed } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
 import { useSavedViewPickWarning } from '../saved-view/useSavedViewPickWarning';
 import { SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
@@ -103,8 +103,8 @@ function MyMenusRow({ view, owner, href, Icon, source, open, onOutcome }: Row) {
         focusOrigin: () => { if (row.isConnected && row.ownerDocument.activeElement === row) row.focus(); },
         // Focus on the body is reclaimed only from the discard dialog this pick opened; any other body focus is the user's (#3249).
         focusOriginAfterDialog: () => {
-          const { activeElement, body } = row.ownerDocument;
-          if (row.isConnected && (activeElement === row || activeElement === body)) row.focus();
+          const { activeElement } = row.ownerDocument;
+          if (row.isConnected && (activeElement === row || isFocusUnclaimed(row.ownerDocument))) row.focus();
         },
         onOutcome,
       });

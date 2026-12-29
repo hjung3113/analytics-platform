@@ -1189,7 +1189,8 @@
     "id": "hwTime.matrix",
     "menuId": "hw-time",
     "paramKeys": [
-      "moduleType"
+      "moduleType",
+      "runCounts"
     ],
     "permission": "analytics:view",
     "requiresScope": true,
@@ -1302,6 +1303,7 @@
       "motionEquipment",
       "fromDate",
       "toDate",
+      "runId",
       "page",
       "pageSize",
       "sorting"
@@ -2679,6 +2681,69 @@
     "requiresScope": false,
     "context": {},
     "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "mcc.bars",
+    "menuId": "mcc",
+    "paramKeys": [
+      "from",
+      "to",
+      "version"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 30000,
+      "maxEquipment": 1
+    },
+    "mergeTimeDomain": false,
+    "chunk": {
+      "maxMinutes": 30
+    },
+    "columns": {
+      "dictionary": [
+        "type",
+        "moduleId",
+        "motion",
+        "fromId",
+        "toId"
+      ]
+    }
+  },
+  {
+    "id": "mcc.summary",
+    "menuId": "mcc",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxEquipment": 1
+    },
     "mergeTimeDomain": false
   },
   {

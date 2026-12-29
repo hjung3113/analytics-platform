@@ -8,3 +8,4 @@ export { dockTabElements, isActiveDockTab, dockStripElement } from './tabElement
 export { useDockChartMerge, type DockChartLayoutActions, type DockChartCloseFocus } from './DockChartHead';
 export { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions, useDockMenuInline } from './DockMenuItem';
 export { focusSoon } from './focusTab';
+export { projectDock } from './projectDock';

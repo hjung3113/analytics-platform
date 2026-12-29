@@ -161,3 +161,21 @@ it('says that a tab is dragged from the moment after the browser took it until i
   fireEvent.dragEnd(tab('a'));
   expect(root.hasAttribute('data-dock-dragging')).toBe(false);
 });
+
+it.each([
+  { narrow: true, visible: ['b'] },
+  { narrow: false, visible: ['a', 'b'] },
+])('reports places for narrow=$narrow before observer delivery', async ({ narrow, visible }) => {
+  await preloadDockEngine();
+  sizes.restore();
+  sizes = installResizeObserver({ deferred: true });
+  const reports: string[][] = [];
+  mountDock({
+    layout: row([50, 50], group(['a']), group(['b'])),
+    ids: ['a', 'b'],
+    props: { narrow, currentPanelId: 'b', outside: { ...outside, onPlaces: next => { reports.push(next.filter(place => place.visible).map(place => place.panelId)); } } },
+  });
+  expect(reports[0]).toEqual(visible);
+  sizes.resize(0, 500);
+  expect(reports.at(-1)).toEqual(visible);
+});

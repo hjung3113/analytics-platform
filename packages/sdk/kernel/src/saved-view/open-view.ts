@@ -108,15 +108,14 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
       if (open.closed && byPlace.get(open.place) === open) byPlace.delete(open.place);
     },
     drop(place: string) { byPlace.delete(place); },
-    closePlace(place: string) {
-      const open = byPlace.get(place);
-      if (open) closeOpen(open);
-      openings.drop(place);
-    },
-    /** A live tab was closed: opened again, it starts as after a reload. */
-    close(tab: string) {
-      for (const open of [...byPlace.values()]) if (open.tab === tab) closeOpen(open);
-      openings.close(tab);
+    /** A closed tab may finish its overwrite; eviction retires the open record even if the write is still running. */
+    end(ends: (tab: string) => boolean, closing: boolean) {
+      for (const open of byPlace.values()) {
+        if (!ends(open.tab)) continue;
+        if (closing) closeOpen(open);
+        else byPlace.delete(open.place);
+      }
+      openings.dropTabs(ends);
     },
   };
   return records;
