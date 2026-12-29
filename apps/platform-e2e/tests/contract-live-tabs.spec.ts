@@ -80,6 +80,15 @@ test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완�
     .getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
   await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
 
+  // The link moves the focus only: a step in the address of its own would carry none of the screens beside the first.
+  const skip = page.getByRole('link', { name: '본문으로 건너뛰기', exact: true });
+  const address = page.url();
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#platform-main')).toBeFocused();
+  expect(page.url()).toBe(address);
+  await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
+
   let releaseDock = () => {};
   const dockReady = new Promise<void>(resolve => { releaseDock = resolve; });
   let dockRequested = false;
@@ -97,7 +106,7 @@ test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완�
     await expect(cover).toBeVisible();
     await expect(main).toBeVisible();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: '본문으로 건너뛰기', exact: true })).toBeFocused();
+    await expect(skip).toBeFocused();
     await page.keyboard.press('Enter');
     expect(await main.evaluate(element => element.contains(document.activeElement))).toBe(false);
     // Read Chromium's accessibility tree, which reflects native inert behavior.
@@ -118,6 +127,7 @@ test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완�
   }
   await expect(cover).toHaveCount(0);
   await expect(main).toBeFocused();
+  await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
 });
 
 test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는다', async ({ page }, testInfo) => {
