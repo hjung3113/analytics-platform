@@ -61,6 +61,7 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { HostLink, useHostLang, useHostSeam, useOptionalHostNavigate } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
+import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
 import { useDirectPermissionGrant, useDirectPermissionGrantBatch } from './useDirectPermissionGrant.js';
 import { PermissionGrantScopeSelect, type GrantScopeKind } from './permission-grant-scope-selects';
 
@@ -632,7 +633,6 @@ function DirectGrantFields({
   const copy = PERMISSION_GRANTS_COPY[lang];
   const directGrant = copy.directGrant;
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
-  const actorId = me.data?.actor.id ?? null;
   const [selectedCandidateKeys, setSelectedCandidateKeys] = React.useState<string[]>(initialCandidateKey ? [initialCandidateKey] : []);
   const [submittedCandidates, setSubmittedCandidates] = React.useState<DirectGrantCandidate[]>([]);
   const [grantScopeKind, setGrantScopeKind] = React.useState<GrantScopeKind>(initialScope?.kind ?? 'managed_system');
@@ -737,10 +737,30 @@ function DirectGrantFields({
     const grant = matchingGrants(candidate).find(item => item.authorizes === false);
     return grant ? [{ grant, candidate }] : [];
   });
-  const isSelfGrant = actorId !== null && options.recipient.id === actorId;
-  const selfGrantForbidden = isSelfGrant && options.self_policy === 'forbidden';
+  const selfPolicyConfirmed =
+    options.self_policy === 'allowed' ? options.self_approval_required : true;
+  const selfGrantDecision = judgeSelfTargetedPermissionAction(
+    {
+      kind: 'compare',
+      targetActorId: options.recipient.id,
+      signedInActorId: me.data?.actor.id,
+      identityPending: me.isPending || me.isFetching,
+      identityFailed: me.isError && !me.isFetching,
+    },
+    {
+      currentPolicy: selfPolicyConfirmed ? options.self_policy : undefined,
+      policyPending: false,
+      policyFailed: !selfPolicyConfirmed,
+    },
+  );
+  const isSelfGrant = selfGrantDecision.isSelf === true;
+  const selfGrantForbidden = selfGrantDecision.verdict === 'blocked';
+  const selfIdentityPending =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_pending';
+  const selfIdentityFailed =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_failed';
   const selfPolicyUnconfirmed =
-    isSelfGrant && options.self_policy === 'allowed' && !options.self_approval_required;
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'policy_failed';
   const selfEnvelopeRequired = isSelfGrant && options.self_policy === 'allowed';
   const selfEnvelopeReady =
     !selfEnvelopeRequired ||
@@ -752,13 +772,13 @@ function DirectGrantFields({
   const expirationReady = expirationDate === '' || expiration !== undefined;
   // A denied voc.read prerequisite only shows its guidance and deny-list link: the grant itself stays allowed, as before #2420.
   const preflightBlocked = selectedCandidates.some(candidate => candidate.preflight.state !== 'available');
-  const sessionReady = actorId !== null;
   const reasonReady = reason.trim().length > 0 && reason.trim().length <= 2000;
   const blocked = directGrant.blocked;
   // The one source of «권한 부여» being disabled: every blocking condition names itself, so a new condition cannot disable the
   // button without a reason (#2574). Order follows the form, top to bottom.
   const blockers: readonly [boolean, string][] = [
-    [!sessionReady, directGrant.sessionLoading],
+    [selfIdentityPending, directGrant.sessionLoading],
+    [selfIdentityFailed, directGrant.sessionUnavailable],
     [optionsUnconfirmed, directGrant.optionLoading],
     [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length || !scopeReady, blocked.select],
     [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
@@ -1125,8 +1145,16 @@ function DirectGrantFields({
             </label>
           </section>
         ) : null}
-        {actorId === null ? (
+        {selfIdentityPending ? (
           <p className="text-xs text-text-muted">{directGrant.sessionLoading}</p>
+        ) : null}
+        {selfIdentityFailed ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+            <span>{directGrant.sessionUnavailable}</span>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void me.refetch()}>
+              {directGrant.retry}
+            </Button>
+          </div>
         ) : null}
         {mappedError && !rejectedCandidate ? (
           <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">

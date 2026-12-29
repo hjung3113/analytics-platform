@@ -10,6 +10,7 @@ import type { WorkspaceSettings } from '../../settings/use-workspace-settings';
 import { PermissionGrantActionForm } from '../permission-grant-action-form';
 
 const ADMIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const OTHER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const DENY_ID = '99999999-2222-4222-8222-222222222222';
 const VOC_TASK_EDIT_INDEX = 2;
 
@@ -215,9 +216,124 @@ describe('PermissionGrantActionForm self-deny policy gate (C8, #4989)', () => {
 
     // Once policy read succeeds with 'allowed', self-deny lift becomes enabled.
     settingsResponse = () => jsonResponse(makeSettings({ permission_self_approval: 'allowed' }));
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: ['workspace-settings'] });
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it('keeps deny lift disabled while /me is held even when settings already forbid self-approval (C8)', async () => {
+    const pendingMe = createDeferred<Response>();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          return jsonResponse(makeSettings({ permission_self_approval: 'forbidden' }));
+        }
+        if (url.includes('/me')) return pendingMe.promise;
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
     });
+    const submit = screen.getByTestId('permission-grants-submit');
+
+    // While /me is pending, the target cannot be told apart from the signed-in person.
+    expect(submit).toBeDisabled();
+
+    // Once /me resolves as the same Admin, the forbidden policy keeps it disabled.
+    await act(async () => {
+      pendingMe.resolve(
+        jsonResponse({
+          workspace_id: 'ws-1',
+          actor: {
+            id: ADMIN_ID,
+            external_id: 'admin-1',
+            display_name: 'Admin One',
+            email: 'admin@example.test',
+            role_level: 'admin',
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+      ),
+    );
+    expect(submit).toBeDisabled();
+  });
+
+  it('shows reason and retry when /me fails, and enables another person deny lift once identity arrives even while settings are pending', async () => {
+    const pendingSettings = createDeferred<Response>();
+    let meFails = true;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) return pendingSettings.promise;
+        if (url.includes('/me')) {
+          if (meFails) return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={OTHER_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '다른 사용자 차단 해제 사유입니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+
+    // When /me fails, identity is unknown so the action stays disabled with a visible alert and retry.
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    // Retry /me -> resolves as ADMIN_ID (not OTHER_ID). Even though settings are still pending,
+    // lifting another person's deny becomes enabled immediately.
+    meFails = false;
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
     await waitFor(() => expect(submit).toBeEnabled());
   });
 });

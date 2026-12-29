@@ -9,6 +9,7 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 
 import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
 import { useRevokePermission } from './useRevokePermission.js';
 
 export function PermissionGrantActionForm({
@@ -39,23 +40,40 @@ export function PermissionGrantActionForm({
   const workspaceSettings = useWorkspaceSettings();
   const submitLabel =
     kind === 'grants' ? copy.revokeGrant : copy.liftDeny;
-  const isSelfDeny = kind === 'denies' && actorId === me.data?.actor.id;
-  const selfApprovalPolicy = workspaceSettings.data?.permission_self_approval;
-  const selfDenyLiftBlocked = isSelfDeny && selfApprovalPolicy === 'forbidden';
-  const selfDenyLiftPolicyPending =
-    isSelfDeny &&
-    selfApprovalPolicy === undefined &&
-    (workspaceSettings.isPending || workspaceSettings.isFetching);
-  const selfDenyLiftPolicyUnavailable =
-    isSelfDeny &&
-    selfApprovalPolicy !== 'allowed' &&
-    !selfDenyLiftBlocked &&
-    !selfDenyLiftPolicyPending;
+  const selfDenyDecision =
+    kind === 'denies'
+      ? judgeSelfTargetedPermissionAction(
+          {
+            kind: 'compare',
+            targetActorId: actorId,
+            signedInActorId: me.data?.actor.id,
+            identityPending: me.isPending || me.isFetching,
+            identityFailed: me.isError && !me.isFetching,
+          },
+          {
+            currentPolicy: workspaceSettings.data?.permission_self_approval,
+            policyPending: workspaceSettings.isPending || workspaceSettings.isFetching,
+            policyFailed: workspaceSettings.isError && !workspaceSettings.isFetching,
+          },
+        )
+      : { verdict: 'allowed' as const, isSelf: false };
+  const selfDenyBlockedReason =
+    selfDenyDecision.verdict === 'blocked'
+      ? copy.selfDenyLiftForbidden
+      : selfDenyDecision.verdict === 'unknown'
+        ? selfDenyDecision.cause === 'identity_pending'
+          ? copy.selfDenyLiftIdentityPending
+          : selfDenyDecision.cause === 'identity_failed'
+            ? copy.selfDenyLiftIdentityUnavailable
+            : selfDenyDecision.cause === 'policy_pending'
+              ? copy.selfDenyLiftPolicyPending
+              : copy.selfDenyLiftPolicyUnavailable
+        : undefined;
+  const selfDenyRetryTarget =
+    selfDenyDecision.verdict === 'unknown' ? selfDenyDecision.retry : null;
   // Why the action is disabled, named once under the button (#2574 variant b); the policy block first, as it outlasts any typing.
   const blockers: readonly [boolean, string][] = [
-    [selfDenyLiftBlocked, copy.selfDenyLiftForbidden],
-    [selfDenyLiftPolicyPending, copy.selfDenyLiftPolicyPending],
-    [selfDenyLiftPolicyUnavailable, copy.selfDenyLiftPolicyUnavailable],
+    [selfDenyBlockedReason !== undefined, selfDenyBlockedReason ?? ''],
     [reason.trim().length === 0, copy.reasonRequired],
   ];
   const blockedReason = blockers.find(([blocking]) => blocking)?.[1];
@@ -120,6 +138,26 @@ export function PermissionGrantActionForm({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
+      {selfDenyRetryTarget !== null && selfDenyBlockedReason !== undefined ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+          <span>{selfDenyBlockedReason}</span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              if (selfDenyRetryTarget === 'identity') {
+                void me.refetch();
+                if (workspaceSettings.isError) void workspaceSettings.refetch();
+              } else {
+                void workspaceSettings.refetch();
+              }
+            }}
+          >
+            {copy.retry}
+          </Button>
+        </div>
+      ) : null}
       {kind === 'grants' ? (
         <DecisionImpactConfirmDialog
           kind="irreversible"

@@ -68,6 +68,8 @@ export const ADMIN_PERMISSIONS_COPY = {
   revokeSuccess: '권한을 취소했습니다.',
   liftSuccess: '차단을 해제했습니다.',
   selfDenyLiftForbidden: '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+  selfDenyLiftIdentityPending: '현재 사용자 정보를 확인하는 중입니다.',
+  selfDenyLiftIdentityUnavailable: '현재 사용자 정보를 확인할 수 없어 차단을 해제할 수 없습니다.',
   selfDenyLiftPolicyPending: '직접 승인 정책을 확인하는 중입니다.',
   selfDenyLiftPolicyUnavailable: '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
   selfApprovalCapture: {
@@ -83,6 +85,8 @@ export const ADMIN_PERMISSIONS_COPY = {
     peerReviewerAbsence: '동료 검토자 부재 사유',
     required: '— (필수)',
     forbidden: '운영 정책에서 직접 승인을 금지합니다. 다른 관리자가 이 요청을 승인해야 합니다.',
+    policyPending: '직접 승인 정책을 확인하는 중입니다.',
+    policyUnavailable: '직접 승인 정책을 확인할 수 없어 본인 요청을 승인할 수 없습니다.',
     /** Why «직접 승인 확정» is disabled while the two audit fields are short (#2574). */
     incomplete: '정책 근거와 동료 검토자 부재 사유를 각각 8자 이상 입력하면 승인할 수 있습니다.',
   },
@@ -197,6 +201,7 @@ export const ADMIN_PERMISSIONS_COPY = {
     success: '권한을 부여했습니다.',
     error: '권한을 부여하지 못했습니다. 입력한 내용을 확인하고 다시 시도해 주세요.',
     sessionLoading: '세션 정보를 확인하는 중입니다.',
+    sessionUnavailable: '현재 사용자 정보를 확인할 수 없어 권한을 부여할 수 없습니다.',
     // Why «권한 부여» is disabled, named on the button (#2574). One reason at a time, in the order the form is filled.
     blocked: {
       select: '부여할 권한과 범위를 선택하세요.',
@@ -339,6 +344,8 @@ export const PERMISSION_SELF_APPROVAL_CAPTURE_TEXT = {
     peerReviewerAbsence: 'Reason a peer reviewer is unavailable',
     required: '— (Required)',
     forbidden: 'Workspace policy forbids self-approval. Another administrator must approve this request.',
+    policyPending: 'Checking the self-approval policy.',
+    policyUnavailable: 'Could not verify the self-approval policy to approve your own request.',
     incomplete: 'Enter at least 8 characters for both the policy reference and the peer reviewer absence reason to approve.',
   },
 } as const;
