@@ -377,4 +377,35 @@ describe('compare core — property tests (seeded)', () => {
       }
     }
   });
+
+  it.each(['outside', 'unknown'] as const)('keeps every prefix total unknown when the exit is %s', leftState => {
+    const rng = makeRng(1001);
+    const place = { moduleType: 'PM', visit: 1, motion: 'Purge', occurrence: 1 };
+    const closed = [20, 40].map(ms => buildCompareRow({
+      visitId: `closed-${ms}`, lotId: 'L1', enteredState: 'known', enteredAt: 0,
+      bars: [{ id: 'purge', start: 0, end: ms, moduleId: 'PM1', motion: 'Purge', fromId: null, toId: null }],
+      leftState: 'known', leftAt: ms, notKnown: [], holes: [],
+    }));
+    const prefixes: ReturnType<typeof buildCompareRow>[] = [];
+    for (let trial = 0; trial < 30; trial++) {
+      const input = generateValidWafer(rng, `V${trial}`, 'L1', 0, { extraRepeats: true });
+      const motions = new Set([...input.bars.map(bar => bar.motion), 'NeverRan']);
+      // The observed prefix changes only when a bar finishes, even if bars overlap.
+      for (const cut of [-1, ...new Set(input.bars.map(bar => bar.end))]) {
+        const prefix = buildCompareRow({
+          ...input, visitId: `${input.visitId}/${cut}`, leftState, leftAt: null,
+          bars: input.bars.filter(bar => bar.end <= cut),
+        });
+        prefixes.push(prefix);
+        for (const motion of motions) {
+          expect(compareValueOfRow(prefix, { ...place, motion }, 'all-occurrences'), `${prefix.input.visitId} ${motion}`)
+            .toEqual({ kind: 'unknown' });
+        }
+      }
+    }
+    const stats = summarizeCompare([...closed, ...prefixes], place, 'all-occurrences');
+    expect(stats.lotMedians).toEqual([{ lotId: 'L1', rowCount: closed.length + prefixes.length, valueCount: 2, medianMs: 30 }]);
+    expect([stats.minMs, stats.maxMs]).toEqual([20, 40]);
+    expect([stats.minVisitIds, stats.maxVisitIds]).toEqual([['closed-20'], ['closed-40']]);
+  });
 });

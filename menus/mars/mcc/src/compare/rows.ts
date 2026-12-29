@@ -30,6 +30,7 @@ type Stay = {
 type CountedStay = {
   readonly moduleId: string; readonly moduleType: string; readonly visit: number;
   readonly from: number; readonly to: number; readonly complete: boolean;
+  readonly transfer: boolean;
   readonly hidden: ReadonlyMap<string, number>;
 };
 export type CompareRow = {
@@ -172,7 +173,7 @@ export function buildCompareRow(
     const visit = (visits.get(moduleType) ?? 0) + 1;
     visits.set(moduleType, visit);
     stays.push({ moduleId: stay.moduleId, from: stay.from, to: stay.to, moduleType, visit,
-      complete: stay.complete && stay.to <= cutoff, hidden });
+      complete: stay.complete && stay.to <= cutoff, transfer: stay.move !== undefined, hidden });
     const occurrences = new Map<string, number>();
     for (const bar of stay.bars) {
       if (bar.start >= cutoff || bar.start >= (hidden.get(bar.motion) ?? Infinity)) continue;

@@ -63,6 +63,7 @@ const steps = { prevMotion: ChevronLeft, nextMotion: ChevronRight, prevWafer: Ch
 const groupId = (seed: string) => `pass:${seed}`;
 const sortFor = (mode: CompareState['mode']) => mode === 'lot' ? 'route' : 'entry';
 const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
+const stayKey = ({ moduleType, visit }: Pick<ComparePlace, 'moduleType' | 'visit'>) => JSON.stringify([moduleType, visit]);
 
 export default function ComparePanel({
   state, setState, lots, source, knownVisits, sameLot, onAdd, onJump, onReloadSummary, summary, owner, domain, opening,
@@ -171,9 +172,13 @@ export default function ComparePanel({
     setState(current => ({ ...current, chosen: ref && { ...ref, place: bar?.place ?? undefined } }));
     if (ref && reveal) view.revealBar(compareTimelineId(ref));
   };
-  const seconds = useCallback((ms: number, signed = false) => m('seconds', {
-    seconds: formatNumber(ms / 1_000, lang, { maximumFractionDigits: 3, ...(signed && { signDisplay: 'always' }) }),
+  const seconds = useCallback((ms: number, maximumFractionDigits = Math.abs(ms) < 1_000 ? 3 : 1) => m('seconds', {
+    seconds: formatNumber(ms / 1_000, lang, { maximumFractionDigits }),
   }), [m, lang]);
+  const deltaText = (ms: number) => {
+    const magnitude = formatNumber(Math.abs(ms) / 1_000, lang, { maximumFractionDigits: 1 });
+    return magnitude === '0' ? null : m('seconds', { seconds: `${ms > 0 ? '+' : '-'}${magnitude}` });
+  };
   const valueText = useCallback((value: CompareCellValue | undefined) => value?.kind === 'value'
     ? count === 'all-occurrences' ? m('countTime', { time: seconds(value.ms), count: value.count }) : seconds(value.ms)
     : m(value?.kind ?? 'unknown'), [m, count, seconds]);
@@ -225,15 +230,16 @@ export default function ComparePanel({
   };
   const ticks = useMemo<TimelineProps['ticks']>(() => {
     if (!align) return undefined;
+    const transfers = new Set(rows.flatMap(toRow).flatMap(row => row.stays.filter(stay => stay.transfer).map(stayKey)));
     const seen = new Set<string>();
     const labels = layers.lanes.flatMap(({ place, startMs }) => {
-      const key = JSON.stringify([place.moduleType, place.visit]);
-      if (seen.has(key)) return [];
+      const key = stayKey(place);
+      if (transfers.has(key) || seen.has(key)) return [];
       seen.add(key);
       return [{ time: startMs, text: m('lane', { type: place.moduleType, visit: place.visit }) }];
     });
     return () => labels;
-  }, [align, layers.lanes, m]);
+  }, [align, layers.lanes, m, rows]);
 
   const denied = source.status === 'denied' || lots.some(lot => lot.denied);
   if (denied) return <p role="alert" className="p-3 text-text-warning-label">{m('forbidden')}</p>;
@@ -280,12 +286,13 @@ export default function ComparePanel({
     else next.add(id);
     return { ...current, out: next };
   });
-  const difference = a != null && b != null && (b === a ? m('equalLots') : m('medianDiff', { delta: seconds(b - a, true) }));
-  const waferResult = selectedRow && selectedBar && (activeValue?.kind === 'value' && activeMedian != null && activeLot && activeValue.ms !== activeMedian
-    ? m('waferDiff', { wafer: selectedRow.label, module: moduleName, time: valueText(activeValue),
-      lot: activeLot.label, delta: seconds(activeValue.ms - activeMedian, true) })
+  const lotDelta = a != null && b != null ? deltaText(b - a) : undefined;
+  const difference = lotDelta === undefined ? null : lotDelta === null ? m('equalLots') : m('medianDiff', { delta: lotDelta });
+  const waferDelta = activeValue?.kind === 'value' && activeMedian != null ? deltaText(activeValue.ms - activeMedian) : undefined;
+  const waferResult = selectedRow && selectedBar && (waferDelta && activeLot
+    ? m('waferDiff', { wafer: selectedRow.label, module: moduleName, time: valueText(activeValue), lot: activeLot.label, delta: waferDelta })
     : [m('waferValue', { wafer: selectedRow.label, module: moduleName, time: place ? valueText(activeValue) : seconds(selectedBar.durationMs) }),
-      activeValue?.kind === 'value' && activeValue.ms === activeMedian && m('equalMedian')].filter(Boolean).join(' · '));
+      waferDelta === null && m('equalMedian')].filter(Boolean).join(' · '));
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
     <div data-compare-controls className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
@@ -409,7 +416,10 @@ export default function ComparePanel({
           const name = bar.place ? placeText(bar.place) : m('unknownPlace', { motion: bar.motion });
           const rowValueRepeatsDuration = count === 'same-place' && place && bar.place &&
             placeKey(place) === placeKey(bar.place) && stats?.values.get(ref.visitId)?.kind === 'value';
-          return [row?.label, module, name, !rowValueRepeatsDuration && seconds(bar.durationMs)].filter(Boolean).join(' · ');
+          const time = seconds(bar.durationMs);
+          const exact = seconds(bar.durationMs, 3);
+          return [row?.label, module, name, !rowValueRepeatsDuration && time, exact !== time && m('exactDuration', { time: exact })]
+            .filter(Boolean).join(' · ');
         }} describeBarAsName leastSpan={1_000} fill showBarTable={false} showSelectionSummary={false} />
     </div>}
     {!rows.length && lots.some(lot => lot.loading) && <LoadingBlock />}

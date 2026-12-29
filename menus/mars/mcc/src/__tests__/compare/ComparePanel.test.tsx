@@ -261,7 +261,7 @@ it('draws each mode at its own height and restores the heights changed with the 
   await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(73.6));
 });
 
-it('draws short route labels and keeps the full chosen place', async () => {
+it('draws short stay labels without transfer groups and keeps the full chosen place', async () => {
   const frames = recordCompareFrames(850);
   const route: MccVisitMotionRow[] = [
     { ...bars[0]!, end: origin + 6_000, visitId: 'first' },
@@ -281,10 +281,51 @@ it('draws short route labels and keeps the full chosen place', async () => {
   });
   await open(); await selected();
   click('시작 맞춤');
-  await wait(() => expect(frames.labels().filter(text => /^(PM|VTM) /u.test(text))).toEqual(['PM 1', 'VTM 1', 'PM 2', 'VTM 2', 'PM 3']));
+  await wait(() => expect(frames.labels().filter(text => /^(PM|VTM) /u.test(text))).toEqual(['PM 1', 'PM 2', 'PM 3']));
   click('다음 Motion');
   click('다음 Motion');
   await wait(() => seen('PM 2번째 방문 · Purge 1번째'));
+});
+
+it('uses compact durations in the result, column, bar description and Motion menu', async () => {
+  const frames = recordCompareFrames();
+  load(async req => {
+    if (req.endpoint !== 'mcc.visitMotions') return reply(req);
+    const requested = (req.params as { visitIds: string[] }).visitIds;
+    const rows: MccVisitMotionRow[] = requested.includes('third')
+      ? [{ ...bars[2]!, end: bars[2]!.start + 2_590, visitId: 'third' }]
+      : [
+        { ...bars[0]!, end: bars[0]!.start + 2_551, visitId: 'first' },
+        { ...bars[1]!, end: bars[1]!.start + 1, visitId: 'first' },
+        { ...bars[2]!, id: 'second-purge', end: bars[2]!.start + 2_590, visitId: 'second' },
+      ];
+    return accepted(packColumnarRows(rows, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+  });
+  await open(); await selected();
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const result = () => host.querySelector('[data-compare-result]')?.textContent;
+  await wait(() => {
+    expect(result()).toContain('Lot B는 A 중앙값과 같음');
+    expect(result()).toContain('L1 중앙값 2.6초 (2/2)');
+    expect(result()).toContain('W1 · PM1 · 2.6초 · 중앙값과 같음');
+    expect(frames.labels()).toEqual(expect.arrayContaining(['0–2.6초', '2.6초']));
+  });
+  act(() => compare()?.focus());
+  key(compare(), 'ArrowRight');
+  key(compare(), 'ArrowLeft');
+  await wait(() => {
+    const description = compare()?.querySelector('p[role="status"].sr-only')?.textContent;
+    expect(description).toContain('2.6초');
+    expect(description).toContain('2.551초');
+  });
+  key(named('Motion 고르기'), 'Enter');
+  await wait(() => expect(!!named('W1')).toBe(true));
+  act(() => named('W1')?.focus());
+  key(named('W1'), 'ArrowRight');
+  await wait(() => {
+    expect(!!named('PM 1번째 방문 · Purge 1번째 · 2.6초')).toBe(true);
+    expect(!!named('PM 1번째 방문 · Purge 2번째 · 0.001초')).toBe(true);
+  });
 });
 
 it('gives the fill Timeline a flex column with available height', async () => {

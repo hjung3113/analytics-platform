@@ -105,6 +105,7 @@ export const MCC_COMPARE_MESSAGES = {
   candidate: { ko: 'Motion 고르기', en: 'Choose a Motion' },
   countTime: { ko: '{time} · {count}번', en: '{time} · {count} occurrences' },
   seconds: { ko: '{seconds}초', en: '{seconds} s' },
+  exactDuration: { ko: '정확히 {time}', en: 'Exactly {time}' },
   median: { ko: '{lot} 중앙값 {time} ({count}/{total})', en: '{lot} median {time} ({count}/{total})' },
   medianDiff: { ko: 'Lot B − A {delta}', en: 'Lot B − A {delta}' },
   waferDiff: { ko: '{wafer} · {module} · {time} · {lot} 중앙값보다 {delta}', en: '{wafer} · {module} · {time} · {delta} from {lot} median' },
