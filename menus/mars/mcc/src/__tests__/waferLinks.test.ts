@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { packColumnarRows, type ColumnarRows } from '@ap/contracts';
 import type { TimelineChunk } from '@ap/components';
 import {
-  MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
-  type MccWaferLinkRow, type MccWaferVisitRow,
+  MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
+  type MccVisitMotionRow, type MccWaferLinkRow, type MccWaferVisitRow,
 } from '../endpoints';
-import { decodeMccWaferLinks, MCC_LINK_STATE, mccModuleStays, readMccWaferVisits, type MccStayBar, type MccWaferLinks, type MccWaferVisits } from '../waferLinks';
+import {
+  decodeMccVisitMotions, decodeMccWaferLinks, MCC_LINK_STATE, MCC_VISIT_MOTION_TYPE, mccModuleStays, readMccWaferVisits,
+  type MccStayBar, type MccVisitMotions, type MccWaferLinks, type MccWaferVisits,
+} from '../waferLinks';
 
 const at = (text: string) => Date.parse(`${text}Z`);
 const DAY_FROM = at('2026-09-25T09:00:00');
@@ -245,5 +248,127 @@ describe('mccModuleStays', () => {
   it('leaves overlapping transfers of the same visit as unknown without a negative length', () => {
     const overlap = transfer('overlap', second(0, 5), second(0, 15), 'PM1', 'LL1');
     expect(mccModuleStays([get, overlap], [], [])[1]).toEqual({ state: 'unknown', moduleId: null, from: second(0, 10), to: second(0, 5), ms: null });
+  });
+});
+
+describe('decodeMccVisitMotions', () => {
+  const motionsPacked = (rows: readonly MccVisitMotionRow[]) => packColumnarRows(rows, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })!;
+  const summaryModules = {
+    modules: [
+      { id: 'LL1', name: 'LL1', type: 'LL' },
+      { id: 'VTM1', name: 'VTM1', type: 'VTM' },
+      { id: 'PM1', name: 'PM1', type: 'PM' },
+    ],
+  };
+  const motionRow = (over: Partial<MccVisitMotionRow> = {}): MccVisitMotionRow => ({
+    visitId: 'v1',
+    type: 'bar',
+    id: 'b1',
+    start: DAY_FROM,
+    end: DAY_FROM + 10_000,
+    moduleId: 'PM1',
+    motion: 'Process',
+    fromId: null,
+    toId: null,
+    ...over,
+  });
+
+  const barIdsOf = (decoded: MccVisitMotions, visitId: string): (string | null)[] => {
+    const v = decoded.visitIndexOf.get(visitId)!;
+    return Array.from(decoded.barRows.subarray(decoded.barOffset[v]!, decoded.barOffset[v + 1]!), row => decoded.id[row]!);
+  };
+  const notKnownTypesOf = (decoded: MccVisitMotions, visitId: string): number[] => {
+    const v = decoded.visitIndexOf.get(visitId)!;
+    return Array.from(decoded.notKnownRows.subarray(decoded.notKnownOffset[v]!, decoded.notKnownOffset[v + 1]!), row => decoded.type[row]!);
+  };
+
+  it('decodes per-visit bars and not-known intervals into typed columns without objects per bar', () => {
+    const rows: MccVisitMotionRow[] = [
+      // Shared Pumping bar on two visits, ordered by visitId
+      motionRow({ visitId: 'v1', id: 'b-pump', start: DAY_FROM, end: DAY_FROM + 22_000, moduleId: 'LL1', motion: 'Pumping' }),
+      motionRow({ visitId: 'v2', id: 'b-pump', start: DAY_FROM, end: DAY_FROM + 22_000, moduleId: 'LL1', motion: 'Pumping' }),
+      // Transfer for v1
+      motionRow({ visitId: 'v1', id: 'b-get', start: DAY_FROM + 25_000, end: DAY_FROM + 33_000, moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM1' }),
+      // Gap (id: null) sorts before non-null id at same start
+      motionRow({ visitId: 'v1', type: 'gap', id: null, start: DAY_FROM + 35_000, end: DAY_FROM + 40_000, moduleId: 'PM1', motion: null }),
+      motionRow({ visitId: 'v1', type: 'unlinked', id: 'b-unlinked', start: DAY_FROM + 35_000, end: DAY_FROM + 38_000, moduleId: 'PM1', motion: 'Purge' }),
+      // Whole-equipment unknown interval on v2
+      motionRow({ visitId: 'v2', type: 'unknown', id: null, start: DAY_FROM + 50_000, end: DAY_FROM + 60_000, moduleId: null, motion: null }),
+    ];
+    const result = decodeMccVisitMotions(motionsPacked(rows), ['v2', 'v1'], summaryModules);
+    expect(result.kind).toBe('motions');
+    if (result.kind !== 'motions') return;
+    const { motions } = result;
+    expect(motions.rowCount).toBe(6);
+    expect(motions.visitIds).toEqual(['v2', 'v1']);
+    expect(barIdsOf(motions, 'v1')).toEqual(['b-pump', 'b-get']);
+    expect(barIdsOf(motions, 'v2')).toEqual(['b-pump']);
+    expect(notKnownTypesOf(motions, 'v1')).toEqual([MCC_VISIT_MOTION_TYPE.gap, MCC_VISIT_MOTION_TYPE.unlinked]);
+    expect(notKnownTypesOf(motions, 'v2')).toEqual([MCC_VISIT_MOTION_TYPE.unknown]);
+    // Check route dictionary indices on b-get (row 2)
+    expect(motions.moduleDict[motions.fromId[2]!]).toBe('LL1');
+    expect(motions.moduleDict[motions.toId[2]!]).toBe('PM1');
+    expect(motions.moduleId[5]).toBe(-1);
+    expect(motions.motion[5]).toBe(-1);
+  });
+
+  it('reads an empty answer as zero rows for every requested visit', () => {
+    const result = decodeMccVisitMotions({ count: 0, columns: {} }, ['v1', 'v2'], summaryModules);
+    expect(result.kind).toBe('motions');
+    if (result.kind !== 'motions') return;
+    expect(result.motions.rowCount).toBe(0);
+    expect(barIdsOf(result.motions, 'v1')).toEqual([]);
+    expect(notKnownTypesOf(result.motions, 'v2')).toEqual([]);
+  });
+
+  it('returns missing_module when a row names a Module absent from the summary, but still refuses a malformed answer first', () => {
+    const missing = decodeMccVisitMotions(
+      motionsPacked([motionRow({ moduleId: 'PM99' })]),
+      ['v1'],
+      summaryModules,
+    );
+    expect(missing).toEqual({ kind: 'missing_module' });
+
+    const missingRoute = decodeMccVisitMotions(
+      motionsPacked([motionRow({ moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM99' })]),
+      ['v1'],
+      summaryModules,
+    );
+    expect(missingRoute).toEqual({ kind: 'missing_module' });
+
+    // Malformed answer with an unknown module must throw, never return missing_module.
+    expect(() => decodeMccVisitMotions(
+      motionsPacked([motionRow({ moduleId: 'PM99', end: DAY_FROM - 1 })]),
+      ['v1'],
+      summaryModules,
+    )).toThrow(/end|before|start/i);
+  });
+
+  it.each<{ label: string; requested?: readonly string[]; rows: () => unknown; pattern: RegExp; secret?: string }>([
+    { label: 'empty requested visitIds', requested: [], rows: () => ({ count: 0, columns: {} }), pattern: /visit/i },
+    { label: 'more than 50 requested visitIds', requested: Array.from({ length: 51 }, (_, i) => `v${i}`), rows: () => ({ count: 0, columns: {} }), pattern: /50|visit/i },
+    { label: 'duplicate requested visitIds', requested: ['SECRET_DUP', 'SECRET_DUP'], rows: () => ({ count: 0, columns: {} }), pattern: /duplicate/i, secret: 'SECRET_DUP' },
+    { label: 'blank requested visitId', requested: [' '], rows: () => ({ count: 0, columns: {} }), pattern: /visit/i },
+    { label: 'a visit not asked for', rows: () => motionsPacked([motionRow({ visitId: 'SECRET_OTHER' })]), pattern: /requested|asked|visit/i, secret: 'SECRET_OTHER' },
+    { label: 'end before start', rows: () => motionsPacked([motionRow({ start: DAY_FROM + 100, end: DAY_FROM })]), pattern: /end|start|before/i },
+    { label: 'fractional start', rows: () => motionsPacked([motionRow({ start: DAY_FROM + 0.5 })]), pattern: /whole|integer/i },
+    { label: 'out-of-order start', rows: () => motionsPacked([motionRow({ id: 'b1', start: DAY_FROM + 10 }), motionRow({ id: 'b2', start: DAY_FROM })]), pattern: /order/i },
+    { label: 'out-of-order id at same start', rows: () => motionsPacked([motionRow({ id: 'b2' }), motionRow({ id: 'b1' })]), pattern: /order/i },
+    { label: 'out-of-order visitId at same start and id', requested: ['v1', 'v2'], rows: () => motionsPacked([motionRow({ visitId: 'v2' }), motionRow({ visitId: 'v1' })]), pattern: /order/i },
+    { label: 'same bar id and visit twice', rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR' }), motionRow({ id: 'SECRET_BAR' })]), pattern: /duplicate|twice/i, secret: 'SECRET_BAR' },
+    { label: 'same bar id as bar and unlinked for one visit', rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR', type: 'bar' }), motionRow({ id: 'SECRET_BAR', type: 'unlinked' })]), pattern: /duplicate|twice/i, secret: 'SECRET_BAR' },
+    { label: 'invalid row type', rows: () => motionsPacked([motionRow({ type: 'SECRET_TYPE' as never })]), pattern: /type/i, secret: 'SECRET_TYPE' },
+    { label: 'bar without id', rows: () => motionsPacked([motionRow({ id: null })]), pattern: /id/i },
+    { label: 'unlinked without moduleId', rows: () => motionsPacked([motionRow({ type: 'unlinked', moduleId: null })]), pattern: /module/i },
+    { label: 'bar without motion', rows: () => motionsPacked([motionRow({ motion: null })]), pattern: /motion/i },
+    { label: 'incomplete route (fromId without toId)', rows: () => motionsPacked([motionRow({ fromId: 'LL1', toId: null })]), pattern: /route/i },
+    { label: 'gap with non-null id', rows: () => motionsPacked([motionRow({ type: 'gap', id: 'SECRET_ID', motion: null })]), pattern: /gap|unknown|id|null/i, secret: 'SECRET_ID' },
+    { label: 'unknown with non-null motion', rows: () => motionsPacked([motionRow({ type: 'unknown', id: null, motion: 'SECRET_MOTION' })]), pattern: /gap|unknown|motion|null/i, secret: 'SECRET_MOTION' },
+    { label: 'missing column', rows: () => { const { visitId: _v, ...columns } = motionsPacked([motionRow()]).columns; return { count: 1, columns }; }, pattern: /column/i },
+  ])('refuses $label without echoing values', ({ requested = ['v1'], rows, pattern, secret }) => {
+    const error = refusal(() => decodeMccVisitMotions(rows() as ColumnarRows, requested, summaryModules));
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toMatch(pattern);
+    if (secret) expect(error.message).not.toContain(secret);
   });
 });

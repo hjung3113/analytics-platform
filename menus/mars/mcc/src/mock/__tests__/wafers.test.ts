@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal, packColumnarRows } from '@ap/contracts';
 import {
+  MCC_VISIT_MOTIONS_DICTIONARY, MCC_VISIT_MOTIONS_MAX_ROWS, MCC_LOT_VISITS_MAX_ROWS,
   MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_LINKS_MAX_ROWS, MCC_WAFER_VISITS_DICTIONARY, MCC_WAFER_VISITS_MAX_ROWS,
   splitMccChunks, type MccBarRow, type MccWaferLinkRow, type MccWaferLinkState,
 } from '../../endpoints';
-import { generateMccBars, generateMccWaferLinks, generateMccWaferVisits, MCC_MEASURING_EQUIPMENT, mccMock, mccWaferSource } from '../index';
+import {
+  generateMccBars, generateMccLotVisits, generateMccVisitMotions, generateMccWaferLinks, generateMccWaferVisits,
+  MCC_MEASURING_EQUIPMENT, mccMock, mccWaferSource,
+} from '../index';
 import { baseChunkVersion } from '../version';
 
 const at = (text: string) => Date.parse(`${text}Z`);
@@ -111,4 +115,225 @@ describe('synthetic wafer story', () => {
     } as never);
     expect(fresh.length).toBeGreaterThan(0);
   });
+
+  it('reads a chunk of visits alone with the same visit rows it has inside a longer period (with period-edge state)', () => {
+    const from = at('2026-09-25T00:00:00'), to = at('2026-09-25T04:00:00');
+    const longVisits = generateMccWaferVisits(ORDINARY, from, to, mccWaferSource);
+    const byId = new Map(longVisits.map(v => [v.visitId, v]));
+    for (const chunk of splitMccChunks(from, to)) {
+      const chunkVisits = generateMccWaferVisits(ORDINARY, chunk.fromMs, chunk.toMs, mccWaferSource);
+      for (const v of chunkVisits) {
+        const inLong = byId.get(v.visitId);
+        expect(inLong).toBeDefined();
+        expect(v.waferName).toBe(inLong?.waferName);
+        expect(v.lotId).toBe(inLong?.lotId);
+        if (v.enteredState === 'known' && inLong?.enteredState === 'known') expect(v.enteredAt).toBe(inLong.enteredAt);
+        if (v.leftState === 'known' && inLong?.leftState === 'known') expect(v.leftAt).toBe(inLong.leftAt);
+      }
+    }
+  });
+
+  it('serves mcc.lotVisits across the period edge, separates comeback passes, and isolates lotless visits', () => {
+    const from = at('2026-09-25T09:00:00');
+    const shortTo = from + 30 * 60_000;
+    const visits = generateMccWaferVisits(ORDINARY, from, shortTo, mccWaferSource);
+    // Find a visit that entered before the period or left after the period and has a lotId
+    const crossing = visits.find(v => v.lotId !== null && (v.enteredState === 'outside' || v.leftState === 'outside' || (v.enteredAt !== null && v.enteredAt < from) || (v.leftAt !== null && v.leftAt > shortTo)));
+    expect(crossing).toBeDefined();
+    const lotRows = generateMccLotVisits(ORDINARY, crossing!.visitId, mccWaferSource);
+    expect(lotRows.length).toBeGreaterThanOrEqual(20);
+    expect(lotRows.length).toBeLessThanOrEqual(MCC_LOT_VISITS_MAX_ROWS);
+    expect(lotRows.some(r => r.visitId === crossing!.visitId)).toBe(true);
+    // No 'outside' state in lotVisits: known times stay exact outside the period.
+    expect(lotRows.every(r => r.enteredState !== 'outside' && r.leftState !== 'outside')).toBe(true);
+    expect(lotRows.every(r => r.lotId === crossing!.lotId)).toBe(true);
+    // Packs cleanly into columnar shape
+    expect(packColumnarRows(lotRows, { dictionary: MCC_WAFER_VISITS_DICTIONARY })).not.toBeNull();
+
+    // Comeback Lot: find two passes with the same lotId over 24 h
+    const dayVisits = generateMccWaferVisits(ORDINARY, from, from + DAY, mccWaferSource);
+    const byLot = new Map<string, typeof dayVisits>();
+    for (const v of dayVisits) {
+      if (v.lotId !== null) byLot.set(v.lotId, [...(byLot.get(v.lotId) ?? []), v]);
+    }
+    const comebackEntry = [...byLot.values()].find(group => group.length > 25);
+    expect(comebackEntry).toBeDefined();
+    const firstPass = generateMccLotVisits(ORDINARY, comebackEntry![0]!.visitId, mccWaferSource);
+    const laterVisit = comebackEntry!.find(v => !firstPass.some(p => p.visitId === v.visitId));
+    expect(laterVisit).toBeDefined();
+    const secondPass = generateMccLotVisits(ORDINARY, laterVisit!.visitId, mccWaferSource);
+    expect(secondPass.some(p => firstPass.some(f => f.visitId === p.visitId))).toBe(false);
+
+    // Visit without a known Lot answers itself only
+    const lotless = dayVisits.find(v => v.lotId === null);
+    expect(lotless).toBeDefined();
+    expect(generateMccLotVisits(ORDINARY, lotless!.visitId, mccWaferSource)).toHaveLength(1);
+    expect(generateMccLotVisits(ORDINARY, lotless!.visitId, mccWaferSource)[0]?.visitId).toBe(lotless!.visitId);
+  });
+
+  it('serves mcc.visitMotions whole outside the period, with unlinked and gap rows only during stays, and refuses missing/cross-equipment visits uniformly', () => {
+    const from = at('2026-09-25T09:00:00');
+    const shortTo = from + 30 * 60_000;
+    const visits = generateMccWaferVisits(ORDINARY, from, shortTo, mccWaferSource);
+    const crossing = visits.find(v => v.lotId !== null && (v.enteredState === 'outside' || v.leftState === 'outside' || (v.enteredAt !== null && v.enteredAt < from) || (v.leftAt !== null && v.leftAt > shortTo)));
+    expect(crossing).toBeDefined();
+    const lot = generateMccLotVisits(ORDINARY, crossing!.visitId, mccWaferSource);
+    const ids = lot.slice(0, 5).map(v => v.visitId);
+    const rows = generateMccVisitMotions(ORDINARY, ids, mccWaferSource);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThanOrEqual(MCC_VISIT_MOTIONS_MAX_ROWS);
+    // At least one bar starts before `from` or ends after `shortTo` (not cut by period)
+    expect(rows.some(r => r.type === 'bar' && (r.start < from || r.end > shortTo))).toBe(true);
+    // Multi-visit Pumping bar appears once per requested visit
+    const pumpingVisits = new Set(rows.filter(r => r.type === 'bar' && r.motion === 'Pumping').map(r => r.visitId));
+    expect(pumpingVisits).toEqual(new Set(ids));
+    // Packs cleanly into columnar shape
+    expect(packColumnarRows(rows, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })).not.toBeNull();
+
+    // Gap and unlinked rows appear only during the visit's stay
+    const dayVisits = generateMccWaferVisits(ORDINARY, from, from + DAY, mccWaferSource);
+    const duringPlantGap = dayVisits.find(v => {
+      const gapStart = at('2026-09-26T07:24:00');
+      const gapEnd = at('2026-09-26T07:36:00');
+      return v.enteredAt !== null && v.leftAt !== null && v.enteredAt < gapEnd && v.leftAt > gapStart;
+    });
+    expect(duringPlantGap).toBeDefined();
+    const gapMotions = generateMccVisitMotions(ORDINARY, [duringPlantGap!.visitId], mccWaferSource);
+    expect(gapMotions.some(r => r.type === 'gap')).toBe(true);
+    for (const row of gapMotions) {
+      if (row.type === 'gap' || row.type === 'unknown') {
+        expect(row.start).toBeLessThan(duringPlantGap!.leftAt!);
+        expect(row.end).toBeGreaterThan(duringPlantGap!.enteredAt!);
+      }
+    }
+
+    // Unlinked rows appear only during the visit's stay in that Module, never outside it.
+    const lotMotions = generateMccVisitMotions(ORDINARY, lot.map(v => v.visitId), mccWaferSource);
+    const unlinkedRow = lotMotions.find(r => r.type === 'unlinked');
+    expect(unlinkedRow).toBeDefined();
+    const ownerBars = lotMotions.filter(r => r.type === 'bar' && r.visitId === unlinkedRow!.visitId);
+    const arrive = ownerBars.find(b => b.toId === unlinkedRow!.moduleId && b.end <= unlinkedRow!.start);
+    const leave = ownerBars.find(b => b.fromId === unlinkedRow!.moduleId && b.start >= unlinkedRow!.end);
+    expect(arrive).toBeDefined();
+    expect(leave).toBeDefined();
+
+    // Measuring equipment PHOTO0108 also serves mcc.lotVisits and mcc.visitMotions
+    const measVisit = generateMccWaferVisits(MCC_MEASURING_EQUIPMENT, from, shortTo, mccWaferSource).find(v => v.lotId !== null);
+    expect(measVisit).toBeDefined();
+    const measLot = generateMccLotVisits(MCC_MEASURING_EQUIPMENT, measVisit!.visitId, mccWaferSource);
+    expect(measLot.length).toBeGreaterThan(0);
+    const measMotions = generateMccVisitMotions(MCC_MEASURING_EQUIPMENT, [measVisit!.visitId], mccWaferSource);
+    expect(measMotions.length).toBeGreaterThan(0);
+
+    // Missing visit and visit of another equipment both throw identical visit_not_found without echoing the id
+    const lotEndpoint = mccMock.find(e => e.spec.id === 'mcc.lotVisits')!;
+    const motionsEndpoint = mccMock.find(e => e.spec.id === 'mcc.visitMotions')!;
+    const otherVisit = generateMccWaferVisits('PHOTO0105', from, shortTo, mccWaferSource)[0]!;
+    for (const badId of ['SECRET_NO_SUCH_VISIT', otherVisit.visitId]) {
+      let lotErr: Error | undefined;
+      try {
+        lotEndpoint.handle({ equipment: [{ equipmentId: ORDINARY } as never], context: emptyGlobal, params: { visitId: badId }, actor: 'engineer' } as never);
+      } catch (e) { lotErr = e as Error; }
+      expect(lotErr?.message).toBe('visit_not_found');
+      expect(lotErr?.message).not.toContain(badId);
+
+      let motErr: Error | undefined;
+      try {
+        motionsEndpoint.handle({ equipment: [{ equipmentId: ORDINARY } as never], context: emptyGlobal, params: { visitIds: [badId] }, actor: 'engineer' } as never);
+      } catch (e) { motErr = e as Error; }
+      expect(motErr?.message).toBe('visit_not_found');
+      expect(motErr?.message).not.toContain(badId);
+    }
+  });
+
+  it('obeys physical rules over 48 hours on ordinary equipment (single-wafer chamber, single-move robot, connected routes, Lot structure, 1-3% unknown)', () => {
+    const from = at('2026-09-25T09:00:00');
+    const to = from + 2 * DAY;
+    const bars = generateMccBars(ORDINARY, from, to);
+    const links = generateMccWaferLinks(ORDINARY, from, to, mccWaferSource);
+    const barById = new Map<string, MccBarRow>();
+    const gaps: MccBarRow[] = [];
+    for (const row of bars) {
+      if (row.type === 'bar') barById.set(row.id!, row);
+      else gaps.push(row);
+    }
+
+    // 1. Unknown link share is ~1 to 3%
+    const barLinks = new Map<string, MccWaferLinkRow[]>();
+    for (const l of links) barLinks.set(l.barId, [...(barLinks.get(l.barId) ?? []), l]);
+    const unknownCount = [...barLinks.values()].filter(rows => rows[0]?.state === 'unknown').length;
+    const unknownRate = unknownCount / barLinks.size;
+    expect(unknownRate).toBeGreaterThanOrEqual(0.008);
+    expect(unknownRate).toBeLessThanOrEqual(0.035);
+
+    // 2. Chamber holds at most one wafer at a time; transfer leaves only a full place and enters only an empty chamber
+    const transfers: { bar: MccBarRow; visitId: string }[] = [];
+    const byVisit = new Map<string, MccBarRow[]>();
+    for (const [barId, rows] of barLinks) {
+      const bar = barById.get(barId)!;
+      for (const r of rows) {
+        if (r.state !== 'wafer') continue;
+        byVisit.set(r.visitId!, [...(byVisit.get(r.visitId!) ?? []), bar]);
+        if (bar.fromId !== null && bar.toId !== null) transfers.push({ bar, visitId: r.visitId! });
+      }
+    }
+    transfers.sort((a, b) => a.bar.start - b.bar.start || (a.bar.id! < b.bar.id! ? -1 : 1));
+    const chamberOccupancy = new Map<string, string>();
+    const touchesGap = (start: number, end: number) => gaps.some(g => g.start < end && g.end > start);
+    let stay1 = 0, stay2 = 0, stay3 = 0, extraPurge = 0, slowPurge = 0;
+
+    const visits48 = generateMccWaferVisits(ORDINARY, from, to, mccWaferSource);
+    const visitById = new Map(visits48.map(v => [v.visitId, v]));
+
+    for (const [visitId, vBars] of byVisit) {
+      const sorted = [...vBars].sort((a, b) => a.start - b.start);
+      const visit = visitById.get(visitId);
+      const spanStart = visit?.enteredAt ?? sorted[0]!.start;
+      const spanEnd = visit?.leftAt ?? sorted[sorted.length - 1]!.end;
+      // Only check full interior visits that do not touch a gap or the 48h edges
+      if (spanStart <= from + 60 * 60_000 || spanEnd >= to - 60 * 60_000) continue;
+      if (touchesGap(spanStart - 60_000, spanEnd + 60_000)) continue;
+
+      const vTransfers = sorted.filter(b => b.fromId !== null && b.toId !== null);
+      expect(vTransfers.length, `visit ${visitId} transfers`).toBeGreaterThanOrEqual(2);
+      expect(vTransfers[0]!.fromId?.startsWith('LL')).toBe(true);
+      expect(vTransfers[vTransfers.length - 1]!.toId?.startsWith('LL')).toBe(true);
+      for (let i = 1; i < vTransfers.length; i++) {
+        expect(vTransfers[i]!.fromId, `visit ${visitId} connected route`).toBe(vTransfers[i - 1]!.toId);
+      }
+      const chamberStays = vTransfers.length - 1;
+      if (chamberStays === 1) stay1 += 1;
+      else if (chamberStays === 2) stay2 += 1;
+      else if (chamberStays === 3) stay3 += 1;
+
+      const purges = sorted.filter(b => b.motion === 'Purge');
+      if (purges.length > chamberStays) extraPurge += 1;
+      if (purges.some(b => b.end - b.start >= 10_000)) slowPurge += 1;
+    }
+    expect(stay2).toBeGreaterThan(stay1);
+    expect(stay1).toBeGreaterThan(0);
+    expect(stay3).toBeGreaterThan(0);
+    expect(extraPurge).toBeGreaterThan(0);
+    expect(slowPurge).toBeGreaterThan(0);
+
+    // Check chamber occupancy on interior non-gap transfers (middle 24h)
+    const midFrom = from + 12 * 3_600_000;
+    const midTo = from + 36 * 3_600_000;
+    for (const { bar, visitId } of transfers) {
+      if (bar.start < midFrom || bar.end > midTo) continue;
+      if (touchesGap(bar.start - 36 * 60_000, bar.end + 36 * 60_000)) {
+        chamberOccupancy.clear();
+        continue;
+      }
+      if (bar.fromId!.startsWith('PM')) {
+        const prev = chamberOccupancy.get(bar.fromId!);
+        if (prev !== undefined) expect(prev).toBe(visitId);
+        chamberOccupancy.delete(bar.fromId!);
+      }
+      if (bar.toId!.startsWith('PM')) {
+        expect(chamberOccupancy.has(bar.toId!), `${bar.toId} already occupied at ${bar.start}`).toBe(false);
+        chamberOccupancy.set(bar.toId!, visitId);
+      }
+    }
+  }, 60_000);
 });

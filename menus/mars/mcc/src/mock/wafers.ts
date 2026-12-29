@@ -1,10 +1,16 @@
 /**
- * Synthetic wafer story over the MCC bars (#4934). Every lock cycle brings a Lot in at Pumping; a robot's delivery from the lock carries a wafer of
- * that Lot into a chamber, its retrieval brings the chamber's wafer back, and Vent takes every wafer in the lock out.
- * Each bar's links follow from absolute lock cycle numbers and a fixed traced range around the bar, so a chunk read alone gives the same links
- * as inside a longer period. A delivery into an occupied chamber and a retrieval from an empty one cannot carry a wafer: the story links them `unknown`.
+ * Synthetic wafer story over the measuring equipment (`PHOTO0108`) bars (#4934, #4922).
+ * Ordinary equipment generates its own wafer story in `ordinaryStory.ts`; this module traces only
+ * the dense pool-mode measuring equipment without altering its bars.
  */
-import { splitMccChunks, type MccBarRow, type MccWaferLinkRow, type MccWaferVisitRow, type MccWaferVisitState } from '../endpoints';
+import {
+  splitMccChunks,
+  type MccBarRow,
+  type MccVisitMotionRow,
+  type MccWaferLinkRow,
+  type MccWaferVisitRow,
+  type MccWaferVisitState,
+} from '../endpoints';
 import { mccSeed } from './version';
 
 export type MccWaferSource = {
@@ -12,7 +18,7 @@ export type MccWaferSource = {
   readonly generateBars: (equipment: string, from: number, to: number) => readonly MccBarRow[];
   /** Length of one lock cycle in ms. */
   readonly lockCycleMs: number;
-  /** The measuring equipment makes about 70 deliveries a lock cycle: its cycle re-uses one pool of wafers instead of bringing a fresh Lot a delivery. */
+  /** Measuring equipment uses traced pool mode; ordinary equipment generates its own story. */
   readonly usesPool: (equipment: string) => boolean;
 };
 
@@ -23,7 +29,7 @@ const POOL_SIZE = 16;
 /** Lock cycles around the start of a read that name each lock and its timing. */
 const TIMING_CYCLES = 8;
 
-type Trip = { out: number; back: number | null };
+type Trip = { chamber: string; out: number; arrive: number; back: number | null; leave: number | null };
 type Wafer = { cycle: number; lock: string; index: number; enteredAt: number; trips: Trip[] };
 type Transfer = { bar: MccBarRow; chamber: string; delivery: boolean; cycle: number; wafer: Wafer | null };
 type Timing = { offsetMs: number; ventEndMs: number };
@@ -43,6 +49,7 @@ const isTransfer = (row: MccBarRow): boolean => isBar(row) && row.fromId !== nul
 const hex = (seed: number, width: number): string => (seed >>> 0).toString(16).padStart(width, '0').toUpperCase();
 const pick = (key: string, modulus: number): number => mccSeed(key) % modulus;
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const compareNullableId = (a: string | null, b: string | null): number => (a === b ? 0 : a === null ? -1 : b === null ? 1 : compareCodeUnits(a, b));
 
 /** Vent end of the lock cycle that holds `time`, or of the next one once this cycle's Vent is over. */
 function ventEndAfter(time: number, timing: Timing, cycleMs: number): number {
@@ -50,7 +57,7 @@ function ventEndAfter(time: number, timing: Timing, cycleMs: number): number {
   return start >= time ? start : start + cycleMs;
 }
 
-function traceRobot(id: string, rows: readonly MccBarRow[], lock: string, timing: Timing, cycleMs: number, pool: boolean): Robot {
+function tracePoolRobot(id: string, rows: readonly MccBarRow[], lock: string, timing: Timing, cycleMs: number): Robot {
   const cycleStart = (cycle: number): number => cycle * cycleMs + timing.offsetMs;
   const cycleOf = (time: number): number => Math.floor((time - timing.offsetMs) / cycleMs);
   const chambers = new Map<string, { wafer: Wafer; cycle: number }>();
@@ -81,9 +88,10 @@ function traceRobot(id: string, rows: readonly MccBarRow[], lock: string, timing
     if (resident) {
       chambers.delete(chamber);
       wafer = resident.wafer;
-      wafer.trips[wafer.trips.length - 1]!.back = row.end;
-      // Back before Vent ends, a pool wafer may go out again in the same cycle.
-      if (pool && wafer.cycle === cycle && row.end < cycleStart(cycle) + timing.ventEndMs) poolFor(cycle).push(wafer);
+      const lastTrip = wafer.trips[wafer.trips.length - 1]!;
+      lastTrip.leave = row.start;
+      lastTrip.back = row.end;
+      if (wafer.cycle === cycle && row.end < cycleStart(cycle) + timing.ventEndMs) poolFor(cycle).push(wafer);
     }
     out[i] = { bar: row, chamber, delivery: false, cycle, wafer };
   };
@@ -91,19 +99,11 @@ function traceRobot(id: string, rows: readonly MccBarRow[], lock: string, timing
     done[i] = 1;
     const row = rows[i]!;
     let wafer: Wafer | null = null;
-    if (!chambers.has(chamber)) {
-      if (pool) {
-        // The pool leaves the lock when Vent ends, so a delivery after that has no wafer to carry.
-        if (row.start < cycleStart(cycle) + timing.ventEndMs) wafer = poolFor(cycle).shift() ?? null;
-      } else {
-        const lot = lots.get(cycle);
-        wafer = { cycle, lock, index: lot?.length ?? 0, enteredAt: cycleStart(cycle), trips: [] };
-        if (lot) lot.push(wafer);
-        else lots.set(cycle, [wafer]);
-      }
+    if (!chambers.has(chamber) && row.start < cycleStart(cycle) + timing.ventEndMs) {
+      wafer = poolFor(cycle).shift() ?? null;
     }
     if (wafer) {
-      wafer.trips.push({ out: row.start, back: null });
+      wafer.trips.push({ chamber, out: row.start, arrive: row.end, back: null, leave: null });
       chambers.set(chamber, { wafer, cycle });
     }
     out[i] = { bar: row, chamber, delivery: true, cycle, wafer };
@@ -113,14 +113,12 @@ function traceRobot(id: string, rows: readonly MccBarRow[], lock: string, timing
     if (done[i]) continue;
     const row = rows[i]!;
     const cycle = cycleOf(row.start);
-    // A wafer delivered too many cycles back is not traced any more.
     for (const [chamber, resident] of chambers) if (resident.cycle < cycle - TRACE_CYCLES) chambers.delete(chamber);
     const chamber = (row.fromId === lock ? row.toId : row.fromId)!;
     if (row.fromId !== lock) {
       retrieve(i, chamber, cycle);
       continue;
     }
-    // A swap: the transfer that takes the old wafer out starts before this one lands the new wafer.
     for (let j = i + 1; j < rows.length && rows[j]!.start < row.end; j++) {
       if (!done[j] && rows[j]!.fromId !== lock && rows[j]!.fromId === chamber) retrieve(j, chamber, cycleOf(rows[j]!.start));
     }
@@ -129,7 +127,7 @@ function traceRobot(id: string, rows: readonly MccBarRow[], lock: string, timing
   return { id, lock, timing, transfers: out, lots };
 }
 
-/** Traces every robot over the lock cycles around `[from, to)`. */
+/** Traces every robot over the lock cycles around `[from, to)` for the measuring equipment. */
 function trace(equipment: string, from: number, to: number, source: MccWaferSource): Story {
   const cycleMs = source.lockCycleMs;
   const around = source.generateBars(equipment, from - TIMING_CYCLES * cycleMs, from + TIMING_CYCLES * cycleMs);
@@ -152,19 +150,17 @@ function trace(equipment: string, from: number, to: number, source: MccWaferSour
   const rows = new Map<string, MccBarRow[]>();
   for (const window of splitMccChunks(traceFrom, traceTo)) {
     for (const row of source.generateBars(equipment, window.fromMs, window.toMs)) {
-      // A row belongs to the window it starts in; the copy a carried row makes in the next window is left out.
       if (!isTransfer(row) || row.start < window.fromMs) continue;
       const robotRows = rows.get(row.moduleId!);
       if (robotRows) robotRows.push(row);
       else rows.set(row.moduleId!, [row]);
     }
   }
-  const pool = source.usesPool(equipment);
   const story: Story = { cycleMs, robots: [], byLock: new Map(), byChamber: new Map(), byBar: new Map(), chamberEvents: new Map() };
   for (const [id, robotRows] of rows) {
     const first = robotRows[0]!;
     const lock = timing.has(first.fromId!) ? first.fromId! : first.toId!;
-    const robot = traceRobot(id, robotRows, lock, timing.get(lock)!, cycleMs, pool);
+    const robot = tracePoolRobot(id, robotRows, lock, timing.get(lock)!, cycleMs);
     story.robots.push(robot);
     story.byLock.set(lock, robot);
     for (const transfer of robot.transfers) {
@@ -180,7 +176,6 @@ function trace(equipment: string, from: number, to: number, source: MccWaferSour
   return story;
 }
 
-/** First index in `events`, sorted by time, whose time is past `time`. */
 function after(events: readonly ChamberEvent[], time: number): number {
   let low = 0;
   let high = events.length;
@@ -192,7 +187,6 @@ function after(events: readonly ChamberEvent[], time: number): number {
   return low;
 }
 
-/** Arrivals and departures of one chamber as one robot moved them: a delivery lands at its end, a retrieval takes its wafer at its start. */
 function chamberEvents(story: Story, robot: Robot, chamber: string): readonly ChamberEvent[] {
   const key = `${robot.id}>${chamber}`;
   let events = story.chamberEvents.get(key);
@@ -209,7 +203,6 @@ function chamberEvents(story: Story, robot: Robot, chamber: string): readonly Ch
   return events;
 }
 
-/** The wafer one robot had in `chamber` throughout `[from, to]`, or null for an empty chamber; `unclear` when the content changes inside the bar. */
 function residentThroughout(events: readonly ChamberEvent[], from: number, to: number, cycle: number): { wafer: Wafer | null; unclear: boolean } {
   let arrival = -1;
   for (let i = after(events, from) - 1; i >= 0; i--) {
@@ -235,7 +228,6 @@ function residentThroughout(events: readonly ChamberEvent[], from: number, to: n
   return { wafer, unclear: false };
 }
 
-/** Whether the wafer sat in the lock for the whole `[from, to]`. */
 function inLockThroughout(wafer: Wafer, timing: Timing, cycleMs: number, from: number, to: number): boolean {
   let since = wafer.enteredAt;
   for (const trip of wafer.trips) {
@@ -248,7 +240,6 @@ function inLockThroughout(wafer: Wafer, timing: Timing, cycleMs: number, from: n
 
 const visitIdOf = (equipment: string, wafer: Wafer): string => `${equipment}:${wafer.lock}:C${wafer.cycle}:W${wafer.index}`;
 
-/** Link rows of one bar. */
 function linkRows(story: Story, equipment: string, bar: MccBarRow): MccWaferLinkRow[] {
   const barId = bar.id!;
   const ofWafer = (wafer: Wafer): MccWaferLinkRow => ({ barId, state: 'wafer', visitId: visitIdOf(equipment, wafer) });
@@ -279,13 +270,43 @@ function linkRows(story: Story, equipment: string, bar: MccBarRow): MccWaferLink
     if (resident.unclear) return [unknown()];
     if (resident.wafer !== null) wafers.add(resident.wafer);
   }
-  // Now and then the source could not read the wafer on a chamber Motion.
   if (pick(`${equipment}|${barId}`, 64) === 0) return [unknown()];
   return wafers.size > 0 ? [...wafers].map(ofWafer) : [{ barId, state: 'none', visitId: null }];
 }
 
-/** Link rows of every `bar` row in `[from, to)`, by `barId` then `visitId`. */
-export function generateMccWaferLinks(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferLinkRow[] {
+function buildPoolVisitRow(
+  equipment: string,
+  wafer: Wafer,
+  robot: Robot,
+  cycleMs: number,
+  period: { from: number; to: number } | null,
+): { row: MccWaferVisitRow; leftAt: number | null } {
+  const back = wafer.trips.at(-1)?.back;
+  const leftAt = wafer.trips.length === 0 ? ventEndAfter(wafer.enteredAt, robot.timing, cycleMs)
+    : back === undefined || back === null ? null : ventEndAfter(back, robot.timing, cycleMs);
+  const key = `${equipment}|${wafer.cycle}|${wafer.lock}|${wafer.index}`;
+  const lotCycle = ((wafer.cycle % 11) + 11) % 11 === 5 ? wafer.cycle - 4 : wafer.cycle;
+  const enteredState: MccWaferVisitState = pick(`${key}|entry`, 29) === 0 ? 'unknown'
+    : period !== null && wafer.enteredAt < period.from && pick(`${key}|entry-outside`, 2) === 0 ? 'outside' : 'known';
+  const leftState: MccWaferVisitState = leftAt === null ? 'outside'
+    : pick(`${key}|exit`, 31) === 0 ? 'unknown'
+      : period !== null && leftAt > period.to && pick(`${key}|exit-outside`, 2) === 0 ? 'outside' : 'known';
+  return {
+    leftAt,
+    row: {
+      visitId: visitIdOf(equipment, wafer),
+      waferName: pick(`${key}|name`, 37) === 0 ? null : `WF-${hex(mccSeed(`${equipment}|${lotCycle}|${wafer.index}`), 6)}`,
+      lotId: pick(`${key}|lot`, 37) === 0 ? null : `LOT-${hex(mccSeed(`${equipment}|${lotCycle}`), 8)}`,
+      enteredAt: enteredState === 'known' ? wafer.enteredAt : null,
+      enteredState,
+      leftAt: leftState === 'known' ? leftAt : null,
+      leftState,
+    },
+  };
+}
+
+/** Link rows of every `bar` row in `[from, to)` for the measuring equipment, by `barId` then `visitId`. */
+export function generatePoolWaferLinks(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferLinkRow[] {
   if (from >= to) return [];
   const story = trace(equipment, from, to, source);
   const rows: MccWaferLinkRow[] = [];
@@ -293,36 +314,164 @@ export function generateMccWaferLinks(equipment: string, from: number, to: numbe
   return rows.sort((a, b) => compareCodeUnits(a.barId, b.barId) || compareCodeUnits(a.visitId ?? '', b.visitId ?? ''));
 }
 
-/** Every visit that was inside the equipment during `[from, to)`, by entry time then `visitId`. */
-export function generateMccWaferVisits(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferVisitRow[] {
+/** Every visit that was inside the measuring equipment during `[from, to)`, by entry time then `visitId`. */
+export function generatePoolWaferVisits(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferVisitRow[] {
   if (from >= to) return [];
   const story = trace(equipment, from, to, source);
   const rows: MccWaferVisitRow[] = [];
   for (const robot of story.robots) {
     for (const lot of robot.lots.values()) {
       for (const wafer of lot) {
-        const back = wafer.trips.at(-1)?.back;
-        const leftAt = wafer.trips.length === 0 ? ventEndAfter(wafer.enteredAt, robot.timing, story.cycleMs)
-          : back === undefined || back === null ? null : ventEndAfter(back, robot.timing, story.cycleMs);
+        const { row, leftAt } = buildPoolVisitRow(equipment, wafer, robot, story.cycleMs, { from, to });
         if (!(wafer.enteredAt < to && (leftAt === null || leftAt >= from))) continue;
-        const key = `${equipment}|${wafer.cycle}|${wafer.lock}|${wafer.index}`;
-        // Every eleventh cycle brings back the Lot of four cycles before: same names, a new visit.
-        const lotCycle = ((wafer.cycle % 11) + 11) % 11 === 5 ? wafer.cycle - 4 : wafer.cycle;
-        const enteredState: MccWaferVisitState = pick(`${key}|entry`, 29) === 0 ? 'unknown'
-          : wafer.enteredAt < from && pick(`${key}|entry-outside`, 2) === 0 ? 'outside' : 'known';
-        const leftState: MccWaferVisitState = leftAt === null ? 'outside'
-          : pick(`${key}|exit`, 31) === 0 ? 'unknown' : leftAt > to && pick(`${key}|exit-outside`, 2) === 0 ? 'outside' : 'known';
-        rows.push({
-          visitId: visitIdOf(equipment, wafer),
-          waferName: pick(`${key}|name`, 37) === 0 ? null : `WF-${hex(mccSeed(`${equipment}|${lotCycle}|${wafer.index}`), 6)}`,
-          lotId: pick(`${key}|lot`, 37) === 0 ? null : `LOT-${hex(mccSeed(`${equipment}|${lotCycle}`), 8)}`,
-          enteredAt: enteredState === 'known' ? wafer.enteredAt : null,
-          enteredState,
-          leftAt: leftState === 'known' ? leftAt : null,
-          leftState,
-        });
+        rows.push(row);
       }
     }
   }
   return rows.sort((a, b) => (a.enteredAt ?? 0) - (b.enteredAt ?? 0) || compareCodeUnits(a.visitId, b.visitId));
+}
+
+const POOL_VISIT_PATTERN = /^([^:]+):(LL[1-4]):C(-?\d+):W(\d+)$/;
+
+function parsePoolVisitId(equipment: string, visitId: string): { lock: string; cycle: number; index: number } | null {
+  const match = POOL_VISIT_PATTERN.exec(visitId);
+  if (!match) return null;
+  const [, eq, lock, cycleStr, idxStr] = match;
+  if (eq !== equipment) return null;
+  const cycle = Number(cycleStr);
+  const index = Number(idxStr);
+  if (!Number.isSafeInteger(cycle) || !Number.isInteger(index) || index < 0 || index >= POOL_SIZE) return null;
+  return { lock: lock!, cycle, index };
+}
+
+/** Lot visits of one pool cycle pass on the measuring equipment, or `null` if not found on `equipment`. */
+export function generatePoolLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] | null {
+  const parsed = parsePoolVisitId(equipment, visitId);
+  if (!parsed) return null;
+  const center = parsed.cycle * source.lockCycleMs;
+  const story = trace(equipment, center, center + source.lockCycleMs, source);
+  const robot = story.byLock.get(parsed.lock);
+  const lot = robot?.lots.get(parsed.cycle);
+  const asked = lot?.[parsed.index];
+  if (!robot || !lot || !asked) return null;
+  const askedRow = buildPoolVisitRow(equipment, asked, robot, story.cycleMs, null).row;
+  if (askedRow.lotId === null) return [askedRow];
+  const rows = lot
+    .map(w => buildPoolVisitRow(equipment, w, robot, story.cycleMs, null).row)
+    .filter(r => r.lotId === askedRow.lotId);
+  return rows.sort((a, b) => (a.enteredAt ?? 0) - (b.enteredAt ?? 0) || compareCodeUnits(a.visitId, b.visitId));
+}
+
+/** Whole motions of requested visits on the measuring equipment, or `null` if any visit is not found on `equipment`. */
+export function generatePoolVisitMotions(
+  equipment: string,
+  visitIds: readonly string[],
+  source: MccWaferSource,
+): MccVisitMotionRow[] | null {
+  const parsed = visitIds.map(id => parsePoolVisitId(equipment, id));
+  if (parsed.some(p => p === null)) return null;
+  let minCycle = Infinity;
+  let maxCycle = -Infinity;
+  for (const p of parsed) {
+    if (p!.cycle < minCycle) minCycle = p!.cycle;
+    if (p!.cycle > maxCycle) maxCycle = p!.cycle;
+  }
+  const from = minCycle * source.lockCycleMs;
+  const to = (maxCycle + 2) * source.lockCycleMs;
+  const story = trace(equipment, from, to, source);
+
+  const requested = new Map<string, { wafer: Wafer; leftAt: number; stays: { moduleId: string; from: number; to: number }[] }>();
+  for (let i = 0; i < visitIds.length; i++) {
+    const p = parsed[i]!;
+    const robot = story.byLock.get(p.lock);
+    const wafer = robot?.lots.get(p.cycle)?.[p.index];
+    if (!robot || !wafer) return null;
+    const { leftAt } = buildPoolVisitRow(equipment, wafer, robot, story.cycleMs, null);
+    const endAt = leftAt ?? to;
+    const stays: { moduleId: string; from: number; to: number }[] = [];
+    let lockSince = wafer.enteredAt;
+    for (const trip of wafer.trips) {
+      stays.push({ moduleId: wafer.lock, from: lockSince, to: trip.out });
+      stays.push({ moduleId: trip.chamber, from: trip.arrive, to: trip.leave ?? endAt });
+      lockSince = trip.back ?? endAt;
+    }
+    stays.push({ moduleId: wafer.lock, from: lockSince, to: endAt });
+    requested.set(visitIds[i]!, { wafer, leftAt: endAt, stays });
+  }
+
+  let spanFrom = Infinity;
+  let spanTo = -Infinity;
+  for (const { wafer, leftAt } of requested.values()) {
+    if (wafer.enteredAt < spanFrom) spanFrom = wafer.enteredAt;
+    if (leftAt > spanTo) spanTo = leftAt;
+  }
+
+  const rows: MccVisitMotionRow[] = [];
+  const seenBar = new Set<string>();
+  for (const chunk of splitMccChunks(spanFrom, spanTo)) {
+    for (const bar of source.generateBars(equipment, chunk.fromMs, chunk.toMs)) {
+      if (bar.type === 'bar' && bar.id !== null) {
+        if (seenBar.has(bar.id)) continue;
+        seenBar.add(bar.id);
+        const links = linkRows(story, equipment, bar);
+        if (links[0]?.state === 'wafer') {
+          for (const link of links) {
+            if (link.visitId !== null && requested.has(link.visitId)) {
+              rows.push({
+                visitId: link.visitId,
+                type: 'bar',
+                id: bar.id,
+                start: bar.start,
+                end: bar.end,
+                moduleId: bar.moduleId,
+                motion: bar.motion,
+                fromId: bar.fromId,
+                toId: bar.toId,
+              });
+            }
+          }
+        } else if (links[0]?.state === 'unknown') {
+          for (const [vid, info] of requested) {
+            const touches = info.stays.some(
+              s => (s.moduleId === bar.moduleId || s.moduleId === bar.fromId || s.moduleId === bar.toId) && bar.start < s.to && bar.end > s.from,
+            );
+            if (touches) {
+              rows.push({
+                visitId: vid,
+                type: 'unlinked',
+                id: bar.id,
+                start: bar.start,
+                end: bar.end,
+                moduleId: bar.moduleId,
+                motion: bar.motion,
+                fromId: bar.fromId,
+                toId: bar.toId,
+              });
+            }
+          }
+        }
+      } else if (bar.type === 'gap' || bar.type === 'unknown') {
+        if (bar.start < chunk.fromMs) continue;
+        for (const [vid, info] of requested) {
+          const applies = bar.moduleId === null
+            ? bar.start < info.leftAt && bar.end > info.wafer.enteredAt
+            : info.stays.some(s => s.moduleId === bar.moduleId && bar.start < s.to && bar.end > s.from);
+          if (applies) {
+            rows.push({
+              visitId: vid,
+              type: bar.type,
+              id: null,
+              start: bar.start,
+              end: bar.end,
+              moduleId: bar.moduleId,
+              motion: null,
+              fromId: null,
+              toId: null,
+            });
+          }
+        }
+      }
+    }
+  }
+  return rows.sort((a, b) => a.start - b.start || compareNullableId(a.id, b.id) || compareCodeUnits(a.visitId, b.visitId));
 }

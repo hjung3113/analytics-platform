@@ -108,6 +108,50 @@ export type MccWaferVisitRow = {
 
 export const MCC_WAFER_VISITS_DICTIONARY = ['lotId', 'enteredState', 'leftState'] as const;
 
+export const MCC_VISIT_MOTIONS_MAX_VISITS = 50;
+
+/**
+ * Validates `visitIds` for `mcc.visitMotions` (1 to 50 non-blank strings, no duplicates).
+ * Returns a rule-naming message without echoing values, or `null` when valid.
+ */
+export function mccVisitIdsProblem(visitIds: unknown): string | null {
+  if (!Array.isArray(visitIds) || visitIds.length === 0 || visitIds.length > MCC_VISIT_MOTIONS_MAX_VISITS) {
+    return `visitIds must contain between 1 and ${MCC_VISIT_MOTIONS_MAX_VISITS} visit ids`;
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < visitIds.length; i++) {
+    const id = visitIds[i];
+    if (typeof id !== 'string' || id.trim().length === 0) return `visitIds[${i}] must be a non-blank visit id`;
+    if (seen.has(id)) return `visitIds[${i}] is a duplicate visit id`;
+    seen.add(id);
+  }
+  return null;
+}
+
+export type MccLotVisitsParams = {
+  visitId: string;
+};
+
+export type MccVisitMotionsParams = {
+  visitIds: readonly string[];
+};
+
+export type MccVisitMotionRowType = 'bar' | 'unlinked' | 'gap' | 'unknown';
+
+export type MccVisitMotionRow = {
+  visitId: string;
+  type: MccVisitMotionRowType;
+  id: string | null;
+  start: number;
+  end: number;
+  moduleId: string | null;
+  motion: string | null;
+  fromId: string | null;
+  toId: string | null;
+};
+
+export const MCC_VISIT_MOTIONS_DICTIONARY = ['visitId', 'type', ...MCC_KIND_FIELDS] as const;
+
 /**
  * Measured on synthetic 30-min chunks (24 h): PHOTO0103 max 985 rows, PHOTO0108 max 8,203 rows.
  * Multi-wafer bars emit one row per visit, so the cap is 2x `MCC_BARS_MAX_ROWS` (~7.3x PHOTO0108 peak).
@@ -118,6 +162,16 @@ export const MCC_WAFER_LINKS_MAX_ROWS = 60_000;
  * 100,000 leaves ~1.86x headroom over 48 h on PHOTO0108 (~7.7 MiB raw / ~530 KiB gzip worst-case).
  */
 export const MCC_WAFER_VISITS_MAX_ROWS = 100_000;
+/**
+ * Measured on synthetic Lots: PHOTO0103 24–25 visits (2,017 B raw / 430 B gzip); PHOTO0108 16 visits.
+ * 500 gives 20x headroom for large carriers.
+ */
+export const MCC_LOT_VISITS_MAX_ROWS = 500;
+/**
+ * Measured on synthetic 25 / 50 visits: PHOTO0103 265 / 524 rows (41 KiB raw / 6.5 KiB gzip);
+ * PHOTO0108 691 / 1,411 rows (106 KiB raw / 15.8 KiB gzip). 10,000 leaves ~7.1x headroom over 50 visits on PHOTO0108.
+ */
+export const MCC_VISIT_MOTIONS_MAX_ROWS = 10_000;
 
 const common = {
   menuId: 'mcc',
@@ -158,5 +212,19 @@ export const mcc = {
     paramKeys: {},
     limits: { maxEquipment: 1, maxRows: MCC_WAFER_VISITS_MAX_ROWS },
     columns: { dictionary: MCC_WAFER_VISITS_DICTIONARY },
+  }),
+  lotVisits: defineEndpoint<MccLotVisitsParams, ColumnarRows>({
+    ...common,
+    id: 'mcc.lotVisits',
+    paramKeys: { visitId: true },
+    limits: { maxEquipment: 1, maxRows: MCC_LOT_VISITS_MAX_ROWS },
+    columns: { dictionary: MCC_WAFER_VISITS_DICTIONARY },
+  }),
+  visitMotions: defineEndpoint<MccVisitMotionsParams, ColumnarRows>({
+    ...common,
+    id: 'mcc.visitMotions',
+    paramKeys: { visitIds: true },
+    limits: { maxEquipment: 1, maxRows: MCC_VISIT_MOTIONS_MAX_ROWS },
+    columns: { dictionary: MCC_VISIT_MOTIONS_DICTIONARY },
   }),
 } as const;

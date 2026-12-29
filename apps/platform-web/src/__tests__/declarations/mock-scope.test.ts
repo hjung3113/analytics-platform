@@ -25,7 +25,7 @@ const RESPONSE_FIELDS: Record<string, ReferenceFields> = {
 
 // These response contracts expose aggregates or other entities without equipment IDs.
 const NO_EQUIPMENT_IDS = new Set([
-  'mcc.summary', 'mcc.bars', 'mcc.waferLinks', 'mcc.waferVisits',
+  'mcc.summary', 'mcc.bars', 'mcc.waferLinks', 'mcc.waferVisits', 'mcc.lotVisits', 'mcc.visitMotions',
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
@@ -209,7 +209,7 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
   expect(visits.outcome).toBe('ok');
 
   const barsSpec = endpointSpec('mcc.bars');
-  for (const id of ['mcc.waferLinks', 'mcc.waferVisits'] as const) {
+  for (const id of ['mcc.waferLinks', 'mcc.waferVisits', 'mcc.lotVisits', 'mcc.visitMotions'] as const) {
     const spec = endpointSpec(id);
     expect(spec.permission).toBe(barsSpec.permission);
     expect(spec.requiresScope).toBe(barsSpec.requiresScope);
@@ -218,6 +218,72 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
     expect(spec.requiredContext).toEqual(barsSpec.requiredContext);
   }
 }));
+
+it('enforces permission, Scope, equipment-in-Scope, and per-equipment visitId on mcc.lotVisits and mcc.visitMotions', async () => {
+  const validContext = { scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-25T09:30:00', selection: ['PHOTO0103'] };
+  const validVisitId = 'PHOTO0103:LL1:S663084:W0';
+  const otherEquipmentVisitId = 'PHOTO0105:LL1:S663084:W0';
+
+  // 1. Authorized engineer on MEM succeeds.
+  await asRole('engineer', async () => {
+    const lotOk = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotOk.outcome).toBe('ok');
+    const motionsOk = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsOk.outcome).toBe('ok');
+  });
+
+  // 2. Without analytics:view permission (viewer): forbidden on both.
+  await asRole('viewer', async () => {
+    const lotDenied = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotDenied.outcome).toBe('forbidden');
+    const motionsDenied = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsDenied.outcome).toBe('forbidden');
+  });
+
+  // 3. Another Scope not granted to engineer: forbidden on both.
+  const adminScopes = await asRole('admin', async () => adapter.session().scopes.map(s => s.id));
+  const engineerScopes = await asRole('engineer', async () => new Set(adapter.session().scopes.map(s => s.id)));
+  const otherScope = adminScopes.find(id => !engineerScopes.has(id));
+  expect(otherScope).toBeDefined();
+  await asRole('engineer', async () => {
+    const otherScopeCtx = { ...validContext, scopeId: otherScope! };
+    const lotOtherScope = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: otherScopeCtx, params: { visitId: validVisitId } });
+    expect(lotOtherScope.outcome).toBe('forbidden');
+    const motionsOtherScope = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: otherScopeCtx, params: { visitIds: [validVisitId] } });
+    expect(motionsOtherScope.outcome).toBe('forbidden');
+  });
+
+  // 4. Equipment outside the chosen Scope (MEM): matches mcc.bars behavior (empty/refused, never ok).
+  const outsideEq = EQUIPMENT.find(e => e.site !== 'MEM');
+  expect(outsideEq).toBeDefined();
+  await asRole('engineer', async () => {
+    const outsideCtx = { ...validContext, selection: [outsideEq!.equipmentId] };
+    const barsOutside = await adapter.menuQuery({ endpoint: 'mcc.bars', context: outsideCtx, params: { from: validContext.from, to: validContext.to, version: 'v1-any' } });
+    const lotOutside = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: outsideCtx, params: { visitId: `${outsideEq!.equipmentId}:LL1:S663084:W0` } });
+    const motionsOutside = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: outsideCtx, params: { visitIds: [`${outsideEq!.equipmentId}:LL1:S663084:W0`] } });
+    expect(lotOutside.outcome).toBe(barsOutside.outcome);
+    expect(motionsOutside.outcome).toBe(barsOutside.outcome);
+    expect(lotOutside.outcome).not.toBe('ok');
+    expect(motionsOutside.outcome).not.toBe('ok');
+  });
+
+  // 5. Visit ID of another equipment answers the exact same visit_not_found error as a nonexistent visit, without echoing the ID.
+  await asRole('engineer', async () => {
+    const lotOther = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: otherEquipmentVisitId } });
+    const lotMissing = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: 'NO_SUCH_VISIT' } });
+    expect(lotOther.outcome).toBe('error');
+    expect(lotOther.message).toBe('visit_not_found');
+    expect(lotMissing.outcome).toBe(lotOther.outcome);
+    expect(lotMissing.message).toBe(lotOther.message);
+
+    const motionsOther = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [otherEquipmentVisitId] } });
+    const motionsMissing = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: ['NO_SUCH_VISIT'] } });
+    expect(motionsOther.outcome).toBe('error');
+    expect(motionsOther.message).toBe('visit_not_found');
+    expect(motionsMissing.outcome).toBe(motionsOther.outcome);
+    expect(motionsMissing.message).toBe(motionsOther.message);
+  });
+});
 
 it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {
   const spec = endpointSpec('hwTime.motionDays');
