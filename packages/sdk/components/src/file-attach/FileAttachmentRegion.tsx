@@ -101,7 +101,7 @@ function AttachmentRegion<T extends AttachmentFileRow>({
     return <section aria-label={tx(attachmentMessages.region)}
       className={cn('grid min-w-0 gap-2', card && 'rounded-md border border-border-subtle bg-surface-card p-3')}>
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <h3 ref={headingRef} tabIndex={-1} className={card ? 'flex items-center gap-2 text-xs font-semibold text-text-secondary' : 't-section-title'}>
+        <h3 ref={headingRef} tabIndex={-1} className={cn('rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', card ? 'flex items-center gap-2 text-xs font-semibold text-text-secondary' : 't-section-title')}>
           {tx(attachmentMessages.region)}
           {card && files.length > 0 && <span className="tabular font-normal text-text-muted">{files.length}</span>}
         </h3>
