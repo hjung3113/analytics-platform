@@ -524,7 +524,7 @@ it.each(['hidden', 'inert', 'disabled', 'display', 'visibility'])('holds focus w
   expect(hasFocus(screen.getByTestId('home'))).toBe(true);
 });
 
-it.each(['none', 'Shift', 'Tab', 'pointerdown', 'mousedown', 'focus'] as const)(
+it.each(['none', 'Shift', 'a held Enter', 'Tab', 'pointerdown', 'mousedown', 'focus'] as const)(
   'returns an enabled control only while its transferred hold stands (%s)', async interaction => {
     render(<><Home name="outer">
       <Home name="inner"><fieldset><button type="button">control</button></fieldset></Home>
@@ -542,13 +542,14 @@ it.each(['none', 'Shift', 'Tab', 'pointerdown', 'mousedown', 'focus'] as const)(
     await settle();
     expect(hasFocus(outer)).toBe(true);
     if (interaction === 'Shift' || interaction === 'Tab') fireEvent.keyDown(outer, { key: interaction });
+    if (interaction === 'a held Enter') fireEvent.keyDown(outer, { key: 'Enter', repeat: true });
     if (interaction === 'pointerdown') fireEvent.pointerDown(outer);
     if (interaction === 'mousedown') fireEvent.mouseDown(outer);
     if (interaction === 'focus') button('outside').focus();
     inner.removeAttribute('inert');
     fieldset.disabled = false;
     await settle();
-    expect(hasFocus(interaction === 'focus' ? button('outside') : interaction === 'none' || interaction === 'Shift' ? control : outer)).toBe(true);
+    expect(hasFocus(interaction === 'focus' ? button('outside') : ['none', 'Shift', 'a held Enter'].includes(interaction) ? control : outer)).toBe(true);
   },
 );
 
