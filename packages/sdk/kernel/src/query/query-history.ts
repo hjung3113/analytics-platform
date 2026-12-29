@@ -3,6 +3,7 @@ import { buildQuery, compareHistoryText, compareQueryHistory, emptyGlobal, parse
 import { useHostPlatform } from '../platform/hooks';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import type { Derive } from '../stable-derivation';
+import type { ScreenVisit } from '../platform/visit';
 import type { DraftStore, DraftInputs, DraftValues } from './draft-state';
 
 /** `key` tells the stored rows apart, also two with one `id`, and stays with its row while the list is read again, checked or reordered. It says nothing of the condition. */
@@ -16,7 +17,7 @@ export type QueryHistory = {
   restore: (entry: QueryHistoryRow) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
   clear: () => Promise<void>;
-  /** Opening the control validates the displayed selection union, once per logical screen. */
+  /** Opening the control validates the displayed selection union, once for each provider that opens it. */
   open: () => void;
 };
 export function useQueryHistory(): QueryHistory { return useHostPlatform().queryHistory; }
@@ -32,14 +33,17 @@ type HeldEntry = QueryHistoryEntry & { key: string };
  * about the Scope it was asked for, so no provider and no later answer can take it for its own. `end` aborts when the answer, or its provider, ends.
  */
 type Answer = { end: AbortController };
-/** What one answer found for one list; `rows` is null while it is under way. */
-type Check = { raw: readonly HeldEntry[]; opened: boolean; signal: AbortSignal; rows: readonly QueryHistoryRow[] | null };
-/** `raw` is the last read of the list that succeeded for `tag`; `reading` the newest one until it ends. `opened` holds the tags of the providers that show the list. */
-type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; opened: ReadonlySet<Tag>; reading: object | null; checks: ReadonlyMap<Answer, Check> };
+/** What the checks under one answer found for one list, by row key. A row that is not in it is still being checked. */
+type Check = { raw: readonly HeldEntry[]; opened: boolean; found: ReadonlyMap<string, QueryHistoryRow> };
+/**
+ * `raw` is the last read of the list that succeeded for `tag`; `reading` the newest one until it ends. `opened` holds the tags of the
+ * providers that show the list, `refused` the visits whose save or removal was refused since that read began.
+ */
+type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; opened: ReadonlySet<Tag>; reading: object | null; refused: ReadonlySet<ScreenVisit>; checks: ReadonlyMap<Answer, Check> };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
 let issued = 0;
 export function createHistoryState() {
-  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], opened: new Set(), reading: null, checks: new Map() };
+  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], opened: new Set(), reading: null, refused: new Set(), checks: new Map() };
   const listeners = new Set<() => void>();
   let owners = 0;
   let held = new Map<string, string>();
@@ -111,7 +115,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   const answer = derive<Answer>('query-history/answer', [tag, input.scope], () => ({ end: new AbortController() }));
   // An action and a notice belong to the visit they came from (Kernel §5); a read of the list belongs to its key.
   const acting = derive('query-history/acting', [historyCurrent, input], () => () => historyCurrent() && input.visit.isCurrent());
-  const refused = derive('query-history/refused', [acting, history], () => () => { if (acting()) history.put({ ...history.get(), status: 'unavailable' }); });
+  const refused = derive('query-history/refused', [acting, history, input], () => () => { if (acting()) history.put({ ...history.get(), refused: new Set(history.get().refused).add(input.visit) }); });
   const validate = derive('query-history/validate', [input, normalize, authorizedScope, historyCurrent, key], () => async (entries: readonly HeldEntry[], signal: AbortSignal): Promise<QueryHistoryRow[] | null> => {
     if (!entries.length) return [];
     const candidates = entries.map(entry => candidate(input, entry, normalize));
@@ -146,30 +150,30 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
       return { ...base(entry), status: 'ready', candidate: value };
     });
   });
-  const check = derive('query-history/check', [history, tag, answer, validate], () => () => {
-    const { raw, opened: openers } = history.get(); const opened = openers.has(tag); const { signal } = answer.end;
-    const write = (rows: Check['rows']) => {
-      const now = history.get();
-      history.put({ ...now, checks: new Map([...now.checks].filter(([other]) => !other.end.signal.aborted)).set(answer, { raw, opened, signal, rows }) });
-    };
-    write(null);
+  /** Keeps what a check found for my answer. A refusal stands until the list or the answer is new, whichever check ends last. */
+  const settle = derive('query-history/settle', [history, answer], () => (raw: readonly HeldEntry[], rows: readonly QueryHistoryRow[]) => {
+    const view = history.get(); const mine = view.checks.get(answer);
+    if (mine?.raw !== raw) return;
+    const found = new Map(mine.found);
+    for (const row of rows) if (found.get(row.key)?.status !== 'unavailable') found.set(row.key, row);
+    history.put({ ...view, checks: new Map(view.checks).set(answer, { ...mine, found }) });
+  });
+  const check = derive('query-history/check', [history, tag, answer, validate, settle], () => () => {
+    const view = history.get(); const { raw } = view; const opened = view.opened.has(tag); const { signal } = answer.end;
+    const mine = view.checks.get(answer);
+    history.put({ ...view, checks: new Map(view.checks).set(answer, { raw, opened, found: mine?.raw === raw ? mine.found : new Map() }) });
     // Revisit checks only the newest; opening checks every displayed entry in one batch.
-    void validate(opened ? raw : raw.slice(0, 1), signal).then(rows => {
-      const mine = history.get().checks.get(answer);
-      if (rows && !signal.aborted && mine?.raw === raw && mine.opened === opened) write(rows);
-    });
+    void validate(opened ? raw : raw.slice(0, 1), signal).then(rows => { if (rows && !signal.aborted) settle(raw, rows); });
   });
   const load = derive('query-history/load', [input, history, historyCurrent, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
     const reading = {};
-    history.put({ ...history.get(), status: 'loading', reading });
+    history.put({ ...history.get(), status: 'loading', reading, refused: new Set() });
     const newest = () => historyCurrent() && history.get().reading === reading;
     void Promise.resolve().then(() => store.list(key)).then(entries => {
       if (!newest()) return;
-      const view = history.get();
-      // A save or a removal that failed since this read began is still to be told.
-      history.put({ ...view, status: view.status === 'unavailable' ? 'unavailable' : 'ready', raw: history.hold([...entries].sort(compareQueryHistory).slice(0, 10)), reading: null });
+      history.put({ ...history.get(), status: 'ready', raw: history.hold([...entries].sort(compareQueryHistory).slice(0, 10)), reading: null });
     }).catch(() => { if (newest()) history.put({ ...history.get(), status: 'unavailable', reading: null }); });
   });
   function refresh() {
@@ -177,11 +181,11 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     const view = history.get();
     if (sameTag(view.tag, tag)) {
       const mine = view.checks.get(answer);
-      const due = mine?.raw !== view.raw || mine.opened !== view.opened.has(tag) || mine.signal !== answer.end.signal;
+      const due = mine?.raw !== view.raw || mine.opened !== view.opened.has(tag);
       if (view.reading === null && view.raw.length > 0 && due && input.scope.status !== 'validating' && (view.opened.has(tag) || historyEmpty(input))) check();
       return;
     }
-    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], opened: new Set(), reading: null, checks: new Map() });
+    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], opened: new Set(), reading: null, refused: new Set(), checks: new Map() });
     if (enabled) load();
   }
   function listen() {
@@ -196,7 +200,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   const visible = sameTag(snapshot.tag, tag) ? snapshot : null;
   function initializeDraft() {
     const state = store.get(); const view = history.get(); const mine = view.checks.get(answer);
-    const row = mine?.raw === view.raw ? mine.rows?.[0] : undefined;
+    const row = mine?.raw === view.raw ? mine.found.get(view.raw[0]?.key ?? '') : undefined;
     const unanswered = view.raw.length > 0 && historyEmpty(input) && row === undefined;
     if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || unanswered || !authorizedScope()) return;
     // No screen reads this mark. A restored row below is announced by `replace`.
@@ -204,37 +208,32 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     if (state.editRevision !== 0 || !historyEmpty(input)) return;
     if (row !== undefined && row.status === 'ready') replace(row.candidate);
   }
-  const status = enabled ? visible?.status ?? 'loading' : 'disabled';
+  const told = visible?.refused.has(input.visit) ? 'unavailable' : visible?.status ?? 'loading';
+  const status = enabled ? told : 'disabled';
   // A masked row keeps one identity while its inputs are equal, so the render converges (#824).
   const raw = visible?.raw; const mine = visible?.checks.get(answer);
-  const found = visible?.reading === null && mine?.raw === raw ? mine?.rows : undefined;
-  const entries = derive('query-history/entries', [enabled, raw, found], () => enabled ? (raw ?? []).map((entry, index) => found?.[index] ?? unchecked(entry)) : []);
-  const queryHistory = derive('query-history/queryHistory', [status, entries, tag, acting, refused, answer, enabled, history, load, authorizedScope, store, validate, replace, input.history, key], (): QueryHistory => ({
+  const found = visible?.reading === null && mine?.raw === raw ? mine?.found : undefined;
+  const entries = derive('query-history/entries', [enabled, raw, found], () => enabled ? (raw ?? []).map(entry => found?.get(entry.key) ?? unchecked(entry)) : []);
+  const queryHistory = derive('query-history/queryHistory', [status, entries, tag, acting, refused, answer, enabled, history, load, authorizedScope, store, validate, settle, replace, input.history, key], (): QueryHistory => ({
     status, entries,
     open() {
-      // A read under way is joined; one that failed is tried again when the control is opened again.
-      const view = history.get();
-      if (!acting() || !enabled || (view.opened.has(tag) && view.status !== 'unavailable')) return;
+      // The first one to open reads the list, or joins the read under way; a later one checks the same rows. After a failure each opening reads again.
+      const view = history.get(); const again = status === 'unavailable';
+      if (!acting() || !enabled || (view.opened.has(tag) && !again)) return;
       history.put({ ...view, opened: new Set(view.opened).add(tag) });
-      if (view.reading === null) load();
+      if (view.reading === null && (again || view.opened.size === 0)) load();
     },
     async restore(row) {
       const { signal } = answer.end; const { raw } = history.get();
       const entry = raw.find(held => held.key === row.key);
       const revision = store.get()?.editRevision; const addressGeneration = store.get()?.addressGeneration;
-      const may = () => acting() && authorizedScope() && !signal.aborted && history.get().reading === null && history.get().raw === raw
+      const refusedNow = () => { const mine = history.get().checks.get(answer); return mine?.raw === raw && mine.found.get(row.key)?.status === 'unavailable'; };
+      const may = () => acting() && authorizedScope() && !signal.aborted && history.get().reading === null && history.get().raw === raw && !refusedNow()
         && store.get()?.editRevision === revision && store.get()?.addressGeneration === addressGeneration;
       if (entry === undefined || row.status === 'unavailable' || !may()) return false;
       const next = (await validate([entry], signal))?.[0];
       if (next === undefined || !may()) return false;
-      if (next.status !== 'ready') {
-        const view = history.get(); const mine = view.checks.get(answer);
-        if (mine?.raw === raw && mine.rows) {
-          const rows = raw.map((held, i) => held === entry ? next : mine.rows?.[i] ?? unchecked(held));
-          history.put({ ...view, checks: new Map(view.checks).set(answer, { ...mine, rows }) });
-        }
-        return false;
-      }
+      if (next.status !== 'ready') { settle(raw, [next]); return false; }
       replace(next.candidate); return true;
     },
     async remove(id) {
@@ -254,8 +253,15 @@ export function useScreenHistoryEffects({ history, answer, refresh, listen, init
   useLayoutEffect(() => {
     // Strict Mode and a hidden screen that is shown again run this effect anew for an answer that still stands.
     if (answer.end.signal.aborted) answer.end = new AbortController();
-    return () => { answer.end.abort(); };
-  }, [answer]);
+    return () => {
+      answer.end.abort();
+      const view = history.get();
+      if (!view.checks.has(answer)) return;
+      const checks = new Map(view.checks);
+      checks.delete(answer);
+      history.put({ ...view, checks });
+    };
+  }, [answer, history]);
   useLayoutEffect(refresh);
   useLayoutEffect(listen);
   useLayoutEffect(initializeDraft);

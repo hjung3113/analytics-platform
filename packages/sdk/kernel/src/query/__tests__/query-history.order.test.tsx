@@ -1,4 +1,4 @@
-import { Activity, StrictMode, useState } from 'react';
+import { Activity, StrictMode, useLayoutEffect, useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ async function open(scope = 'MEM', mem = [saved('MEM', 'mem-1', 2), saved('MEM',
   let free = true;
   let scopeAnswer: Promise<void> | null = null;
   let checks = 0;
-  const grant = { rooms: ['PHOTO'] };
+  const grant: { rooms: string[]; ask?: () => Promise<string[]> } = { rooms: ['PHOTO'] };
   const listeners = new Set<() => void>();
   let session = testSession(['platform:view']);
   const hold = <T,>(calls: Call[], scopeId: string | null, answer: () => T) => new Promise<T>((resolve, reject) => {
@@ -42,7 +42,7 @@ async function open(scope = 'MEM', mem = [saved('MEM', 'mem-1', 2), saved('MEM',
     clear: ({ scopeId }) => hold(held.clears, scopeId, () => undefined),
   };
   window.history.replaceState(null, '', '/' + buildQuery(global(scope)));
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, validateScope: async () => { checks++; await scopeAnswer; return { status: 'valid', grantedRooms: grant.rooms }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, validateScope: async () => { checks++; await scopeAnswer; return { status: 'valid', grantedRooms: grant.ask ? await grant.ask() : grant.rooms }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(screen.scope.status).toBe('valid'));
   await act(async () => { history.open(); });
   await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: (lists[scope] ?? []).map(row => row.id) }));
@@ -256,6 +256,45 @@ describe('an action and its failure belong to the visit they came from (#5092)',
   });
 });
 
+describe('a refusal of a row stands until the list or the Scope answer is new (#5092)', () => {
+  /** Each check of the Scope waits; `answer` gives the rooms to the check with that number, counted from the call. */
+  async function asked() {
+    const page = await open('MEM', [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+    const waiting: ((rooms: string[]) => void)[] = [];
+    page.grant.ask = () => new Promise(resolve => { waiting.push(resolve); });
+    const [row] = history.entries;
+    if (!row) throw new Error('no row');
+    return { page, waiting, begin: async () => { let done!: Promise<boolean>; await act(async () => { done = history.restore(row); }); return { done }; }, answer: (at: number, rooms: string[]) => act(async () => { waiting[at]?.(rooms); }) };
+  }
+
+  it('two restores of one row: the late allowance of the first does not pass the refusal of the second', async () => {
+    const { begin, answer } = await asked();
+    const first = await begin();
+    const second = await begin();
+    await answer(1, []);
+    expect(await second.done).toBe(false);
+    await answer(0, ['PHOTO']);
+    expect(await first.done).toBe(false);
+    expect(shown().rows).toEqual(['unavailable', 'plain']);
+    expect(screen.queryDraft.draft.page).toEqual([]);
+  });
+
+  it.each(['the check of the list', 'the restore'] as const)('a restore during the check of a new list: %s is refused first', async refused => {
+    const { page, begin, answer, waiting } = await asked();
+    await page.reread([saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+    await last(page.held.reads).settle('ok');
+    expect(waiting).toHaveLength(1);
+    const { done } = await begin();
+    expect(waiting).toHaveLength(2);
+    const [first, second] = refused === 'the restore' ? [1, 0] : [0, 1];
+    await answer(first, []);
+    await answer(second, ['PHOTO']);
+    expect(await done).toBe(false);
+    expect(shown().rows).toEqual(['unavailable', 'plain']);
+    expect(screen.queryDraft.draft.page).toEqual([]);
+  });
+});
+
 it('opening joins the first read, and opening again tries a failed one again (#5092)', async () => {
   const reads: ((how: 'ok' | 'fail') => void)[] = [];
   const session = testSession(['platform:view']);
@@ -280,19 +319,29 @@ const statuses = (seen: Seen) => seen.history.entries.map(row => row.status);
 
 describe('two providers of one pane share the stored rows and nothing else (#5092)', () => {
   /** The body of a board pane and its Context bar: one draft store, two answers about the Scope. `validate` gets the number of the call. */
-  async function pane(validate: (call: number) => Promise<string[]>) {
+  async function pane(validate: (call: number) => Promise<string[]>, remove: () => Promise<void> = async () => {}) {
     let calls = 0;
+    let reads = 0;
     const seen: Partial<Record<Side, Seen>> = {};
     let show!: (first: boolean) => void;
+    let setMode!: (mode: 'visible' | 'hidden') => void;
+    const committed: string[][] = [];
     const session = testSession(['platform:view']);
-    const store: QueryHistoryStore = { list: async () => [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')], record: async () => {}, remove: async () => {}, clear: async () => {} };
+    const store: QueryHistoryStore = { list: async () => { reads++; return [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]; }, record: async () => {}, remove, clear: async () => {} };
     const shownScreen = { menuId: 'home', params: {}, query: buildQuery(global('MEM')) };
-    function Watch({ side }: { side: Side }) { seen[side] = { history: useQueryHistory(), screen: useHostPlatform() }; return null; }
+    function Watch({ side }: { side: Side }) {
+      const now = { history: useQueryHistory(), screen: useHostPlatform() };
+      seen[side] = now;
+      useLayoutEffect(() => { if (side === 'first') committed.push(statuses(now)); });
+      return null;
+    }
     function Two() {
       const [first, setFirst] = useState(true);
+      const [mode, set] = useState<'visible' | 'hidden'>('visible');
       show = setFirst;
+      setMode = set;
       const one = (side: Side) => <PaneScreenProvider paneId="p" screen={shownScreen} onChange={() => {}} onLeave={() => {}}><Watch side={side} /></PaneScreenProvider>;
-      return <PaneQueryDraftProvider screens={{ p: shownScreen }}>{first && one('first')}{one('second')}</PaneQueryDraftProvider>;
+      return <PaneQueryDraftProvider screens={{ p: shownScreen }}>{first && <Activity mode={mode}>{one('first')}</Activity>}{one('second')}</PaneQueryDraftProvider>;
     }
     window.history.replaceState(null, '', '/' + buildQuery(global('MEM')));
     render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: await validate(++calls) }) })} queryHistory={store}><Two /></PlatformProvider></I18nProvider>);
@@ -300,7 +349,9 @@ describe('two providers of one pane share the stored rows and nothing else (#509
     const scopes = () => [of('first').screen.scope.status, of('second').screen.scope.status];
     await waitFor(() => { expect(scopes()).not.toContain('validating'); expect(of('second').history.status).toBe('ready'); });
     return {
-      of, scopes,
+      of, scopes, committed,
+      reads: () => reads,
+      mode: (mode: 'visible' | 'hidden') => act(async () => { setMode(mode); }),
       open: (side: Side) => act(async () => { of(side).history.open(); }),
       show: (first: boolean) => act(async () => { show(first); }),
     };
@@ -335,6 +386,45 @@ describe('two providers of one pane share the stored rows and nothing else (#509
     await page.show(false);
     await page.open('second');
     await waitFor(() => expect(statuses(page.of('second'))).toEqual(['ready', 'ready']));
+  });
+
+  it('tells a refused removal only where it was sent', async () => {
+    const page = await pane(async () => ['PHOTO'], async () => { throw new Error('refused'); });
+    await page.open('first');
+    await page.open('second');
+    await waitFor(() => expect([...statuses(page.of('first')), ...statuses(page.of('second'))]).toEqual(['ready', 'ready', 'ready', 'ready']));
+    const [row] = page.of('first').history.entries;
+    await act(async () => { await page.of('first').history.remove(row?.id ?? ''); });
+    expect([page.of('first').history.status, page.of('second').history.status]).toEqual(['unavailable', 'ready']);
+  });
+
+  it('the second one that opens checks the rows without reading the list again', async () => {
+    const page = await pane(async () => ['PHOTO']);
+    await page.open('first');
+    await waitFor(() => expect(statuses(page.of('first'))).toEqual(['ready', 'ready']));
+    const before = page.reads();
+    await page.open('second');
+    await waitFor(() => expect(statuses(page.of('second'))).toEqual(['ready', 'ready']));
+    expect(page.reads()).toBe(before);
+    expect(statuses(page.of('first'))).toEqual(['ready', 'ready']);
+  });
+
+  it('one that was hidden shows nothing of its ended check, from the first commit on', async () => {
+    let rooms = ['PHOTO'];
+    let hold: Promise<void> | null = null;
+    const page = await pane(async () => { await hold; return rooms; });
+    await page.open('first');
+    await waitFor(() => expect(statuses(page.of('first'))).toEqual(['ready', 'ready']));
+    await page.mode('hidden');
+    rooms = [];
+    let answer!: () => void;
+    hold = new Promise(resolve => { answer = resolve; });
+    page.committed.length = 0;
+    await page.mode('visible');
+    expect(page.committed.length).toBeGreaterThan(0);
+    expect(page.committed.flat()).not.toContain('ready');
+    await act(async () => { answer(); });
+    await waitFor(() => expect(statuses(page.of('first'))).toEqual(['unavailable', 'ready']));
   });
 
   it('one that comes back after a room was taken away shows no value of that room', async () => {
