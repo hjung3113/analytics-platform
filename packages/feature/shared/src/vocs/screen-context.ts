@@ -16,7 +16,7 @@ export const VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH = VOC_SCREEN_CONTEXT_PATH_MAX_L
 // and in 3-byte text values and address still leave room for the description under 1 MiB.
 export const VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH = 2 * VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH;
 
-const FIXED_ORIGIN = 'https://screen-context.invalid';
+const FIXED_ORIGIN = 'https://platform.invalid';
 // Reject C0/DEL/C1 control characters (including \t, \n, \r, \0 which browsers strip before resolving URLs).
 // eslint-disable-next-line no-control-regex -- explicit security check rejecting control chars in relative paths
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
