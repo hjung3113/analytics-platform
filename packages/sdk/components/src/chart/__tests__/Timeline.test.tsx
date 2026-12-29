@@ -2600,13 +2600,225 @@ describe('whole-period strip', () => {
     expect(failures).toEqual([]);
   });
 
+  const gridCellCount = 16_384n;
+  // Use a denominator fine enough for the grid of the smallest positive double.
+  const gridBits = new DataView(new ArrayBuffer(8));
+  const gridNumerator = (time: number) => {
+    gridBits.setFloat64(0, time);
+    const bits = gridBits.getBigUint64(0);
+    const exponent = (bits >> 52n) & 2047n;
+    const fraction = bits & ((1n << 52n) - 1n);
+    const unsigned = exponent === 0n ? fraction : ((1n << 52n) | fraction) << (exponent - 1n);
+    return (bits >> 63n ? -unsigned : unsigned) << 39n;
+  };
+  type GridBar = readonly [start: number, end: number, kind: number];
+  type GridWindow = { from: number; to: number; bars: readonly GridBar[] };
+  function checkGrid(domain: [number, number], width: number, windows: readonly GridWindow[], copies = 1) {
+    const min = (a: bigint, b: bigint) => a < b ? a : b;
+    const max = (a: bigint, b: bigint) => a > b ? a : b;
+    const [start, end] = domain;
+    const elapsed = gridNumerator(end) - gridNumerator(start);
+    const limit = 1n << 39n;
+    const minimum = (elapsed + limit - 1n) / limit;
+    let step = 1n << BigInt(Math.max(0, minimum.toString(2).length - 1));
+    if (step < minimum) step *= 2n;
+    const nearest = (value: number) => {
+      const doubled = 2n * gridNumerator(value) + step;
+      const denominator = 2n * step;
+      return (doubled - (doubled % denominator + denominator) % denominator) / denominator;
+    };
+    const span = max(1n, nearest(end) - nearest(start));
+    const coordinate = (time: number) => (nearest(time) - nearest(start)) * gridCellCount;
+    const raster = new OverviewCells(copies, 4, domain, 1);
+    const weights = Array.from({ length: width }, () => [0n, 0n, 0n, 0n]);
+    const points = new Int32Array(width).fill(-1);
+    const intervals = new Map<bigint, [bigint, bigint][]>();
+    const denominator = BigInt(width);
+    for (const { from, to, bars } of windows) {
+      const part = { ...chunk, from, to, start: Float64Array.from(bars, ([a]) => a), end: Float64Array.from(bars, ([, b]) => b) };
+      raster.add([{
+        chunk: part,
+        placement: {
+          row: Uint32Array.from({ length: bars.length * copies }, (_, i) => i % copies),
+          bar: Uint32Array.from({ length: bars.length * copies }, (_, i) => Math.floor(i / copies)),
+        },
+        colors: Uint8Array.from(bars, ([, , color]) => color),
+      }]);
+      for (const [a, b, kind] of bars) {
+        const left = Math.max(start, from, a), right = Math.min(end, to, b);
+        const instant = a === b && a === left && a === right && (a === end ? from < end : a < to);
+        if (elapsed <= 0n || (right <= left && !instant)) continue;
+        const first = coordinate(left), last = coordinate(right);
+        if (first === last) {
+          const x = a === end && instant ? width - 1 : Number(min(denominator - 1n, first * denominator / (span * gridCellCount)));
+          points[x] = Math.max(itemAt(points, x), kind);
+          continue;
+        }
+        for (let cell = first / span; cell * span < last; cell++) {
+          const begin = max(first, cell * span), finish = min(last, (cell + 1n) * span);
+          const ranges = intervals.get(cell) ?? [];
+          ranges.push([begin, finish]);
+          intervals.set(cell, ranges);
+          const cellLeft = cell * denominator, cellRight = cellLeft + denominator;
+          for (let x = cellLeft / gridCellCount; x * gridCellCount < cellRight; x++) {
+            const overlap = min(cellRight, (x + 1n) * gridCellCount) - max(cellLeft, x * gridCellCount);
+            const pixel = itemAt(weights, Number(x));
+            pixel[kind] = itemAt(pixel, kind) + (finish - begin) * overlap * BigInt(copies);
+          }
+        }
+      }
+    }
+    const coverage = new Float64Array(width);
+    const pixel = span * gridCellCount;
+    for (const ranges of intervals.values()) {
+      ranges.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      const [first] = itemAt(ranges, 0);
+      let last = first, occupied = 0n;
+      for (const [left, right] of ranges) {
+        occupied += max(0n, right - max(left, last));
+        last = max(last, right);
+      }
+      for (let x = first * denominator / pixel; x * pixel < last * denominator; x++) {
+        const overlap = min(last * denominator, (x + 1n) * pixel) - max(first * denominator, x * pixel);
+        const column = Number(x);
+        coverage[column] = itemAt(coverage, column) + Number(occupied * overlap) / Number((last - first) * pixel);
+      }
+    }
+    const actual = new Int32Array(width).fill(-1);
+    const strength = new Float64Array(width);
+    raster.paint(width, (_lane, x, color, opacity) => { actual[x] = color; strength[x] = opacity; });
+    const differences = weights.flatMap((cellWeights, x) => {
+      const occupied = itemAt(coverage, x);
+      const color = occupied > 0 ? cellWeights.lastIndexOf(cellWeights.reduce(max, 0n)) : itemAt(points, x);
+      const opacity = occupied > 0 ? Math.sqrt(Math.min(1, occupied)) : color >= 0 ? 0.25 : 0;
+      return actual[x] === color && Math.abs(itemAt(strength, x) - opacity) < 1e-12
+        ? [] : [{ x, actual: actual[x], expected: color, strength: strength[x], opacity }];
+    });
+    expect(differences.slice(0, 8), JSON.stringify({ domain, width, copies, windows })).toEqual([]);
+  }
+
+  it.each([1, 16])('agrees with the exact time grid for the C23 example (%s placements per bar)', copies => {
+    const from = 1_800_000_000_000, to = from + 144_000_000 + 1 / 4096;
+    checkGrid([from, to], 424, [{ from, to, bars: [
+      [from + 8_386_552, from + 8_393_552, 3],
+      [from + 8_386_553, from + 8_393_553, 0],
+    ] }], copies);
+  });
+
+  it.each([
+    { name: 'whole ms', unit: 1, length: 172_800_000 },
+    { name: 'half a millisecond', unit: 2 ** -16, length: 32_768 },
+    { name: '4096th of a millisecond', unit: 2 ** -14, length: 4 },
+    { name: 'below the former limit', unit: 2 ** -16, length: 4 },
+    { name: 'one epoch ULP', unit: 2 ** -12, length: 1 },
+    { name: 'zero period', unit: 1, length: 0 },
+    { name: 'reversed period', unit: 1, length: -1 },
+    { name: 'about 17 years', unit: 2 ** -12, length: 2 ** 51 },
+  ])('agrees with the seeded exact time grid for $name', ({ unit, length }) => {
+    let state = 4934;
+    const random = (limit: number) => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return (state >>> 8) % limit;
+    };
+    for (const epoch of [-1_800_000_000_000, -1000.125, 0, 1000.125, 1_800_000_000_000]) {
+      const from = epoch, to = epoch + length * unit;
+      if (length > 0 && from === to) continue; // This period cannot be expressed at this epoch.
+      for (const copies of [1, 16]) {
+        const midpoint = from + Math.floor(length / 2) * unit;
+        const bars: GridBar[] = Array.from({ length: 16 }, () => {
+          const left = random(Math.max(1, length - 1));
+          const right = Math.min(length, left + random(12));
+          return [from + left * unit, from + right * unit, random(4)];
+        });
+        bars.push([from, from, 1], [to, to, 2], [midpoint, midpoint, 3]);
+        const windows = length <= 0
+          ? [{ from: to - 1, to: from + 1, bars }]
+          : [{ from: midpoint, to, bars }, { from, to: midpoint, bars }];
+        checkGrid([from, to], 23 + random(546), windows, copies);
+      }
+    }
+  });
+
+  it.each([1, 4, 2 ** 39, 2 ** 39 + 1, 2 ** 52])('keeps a period of %s smallest doubles finite', steps => {
+    const unit = Number.MIN_VALUE, to = steps * unit;
+    checkGrid([0, to], 7, [{ from: 0, to, bars: [
+      [0, unit, 0], [unit, Math.min(to, 2 * unit), 3], [to, to, 2],
+    ] }]);
+  });
+
+  it.each(['below', 'at', 'above', 'rounded to'] as const)('chooses the exact grid %s each period limit', side => {
+    for (let power = side === 'rounded to' ? -1020 : -1035; power <= 1023; power++) {
+      const border = 2 ** power, step = 2 ** (power - 39);
+      const from = side === 'rounded to' ? -border * 2 ** -54 : 0;
+      const to = border + (side === 'below' ? -step : side === 'above' ? step : 0);
+      // The two ranges tie on the fine grid. On the coarser grid the later palette entry collapses.
+      const bars: GridBar[] = [[0, step, 0], [0, step / 2, 3]];
+      checkGrid([from, to], 5 + Math.abs(power % 31), [{ from, to, bars }]);
+    }
+  });
+
+  it('chooses the grid when the difference of finite endpoints overflows', () => {
+    const from = -Number.MAX_VALUE, to = Number.MAX_VALUE, step = 2 ** 986;
+    checkGrid([from, to], 37, [{ from, to, bars: [[0, step, 0], [0, step / 2, 3], [to, to, 1]] }]);
+  });
+
+  it('distinguishes only times that round to distinct grid points', () => {
+    const step = 2 ** -12, from = 0, to = step * 2 ** 39, middle = to / 2;
+    checkGrid([from, to], 4, [{ from, to, bars: [
+      [0, step / 4, 3], [step / 8, step / 8, 2],
+      [middle, middle + 2 * step, 1], [middle + step / 8, middle + 2 * step - step / 8, 2],
+    ] }]);
+  });
+
+  it('rounds both fractional period ends on the same grid as the bars', () => {
+    const step = 2 ** -12, from = 3 * step / 4, to = step * 2 ** 39 - step / 4;
+    const quarter = step * 2 ** 37, half = step * 2 ** 38;
+    checkGrid([from, to], 4, [{ from, to, bars: [
+      [from, from, 0], [quarter, quarter, 1], [half, half, 2], [to, to, 3],
+    ] }]);
+  });
+
+  it('keeps the exact side of a wide pixel cut for an instant', () => {
+    const from = 0, to = 549_755_764_225, instant = 549_722_208_772;
+    // 32765 * to = 32767 * instant + 1. A rounded product loses that one step.
+    checkGrid([from, to], 32_767, [{ from, to, bars: [[instant, instant, 1]] }]);
+  });
+
+  it('refreshes the blocks on both sides of a rounded chunk edge', () => {
+    const from = 0, to = 2 ** 27, boundary = 2 ** 21, seam = boundary + 2 ** -13;
+    const bars: GridBar[] = [[boundary - 0.25, boundary + 1, 0], [boundary + 0.5, boundary + 1, 3]];
+    checkGrid([from, to], 129, [{ from: seam, to, bars }, { from, to: seam, bars }]);
+  });
+
+  it('keeps a one-unit lead in a promoted cell on the time grid', () => {
+    const cell = 16_382, step = 4, period = 2 ** 41 - step;
+    const at = (edge: number) => (edge * 2 ** 25 - 1) * step;
+    // The floored right boundary is exactly one time unit short of a full cell.
+    const perKind = 32_769;
+    const ends = new Float64Array(perKind * 2).fill(at(cell + 1) + step);
+    ends[ends.length - 1] = at(cell + 1);
+    const part = { ...chunk, from: 0, to: period, start: new Float64Array(ends.length).fill(at(cell)), end: ends };
+    const pixels = new OverviewCells(1, 2, [0, period]);
+    pixels.add([{ chunk: part, placement: { row: new Uint32Array(ends.length) }, colors: new Uint8Array(ends.length).fill(1, perKind) }]);
+    const found = vi.fn();
+    pixels.paint(16_384, (row, column, color, strength) => { if (column === cell) found(row, column, color, strength); });
+    expect(found.mock.calls).toEqual([[0, cell, 0, 1]]);
+  });
+
+  it('keeps a one-step lead when the prefix overflows but its cells fit', () => {
+    const to = 2 ** 41, step = 4;
+    checkGrid([0, to], 1, [{ from: 0, to, bars: [
+      [0, to, 0], [0, to, 0], [0, to, 1], [0, to - step, 1],
+    ] }]);
+  });
+
   it.each([false, true])('keeps a one-unit lead when duration exceeds the exact Number range (one cell=%s)', oneCell => {
-    const period = 2 ** 41, last = period - 2 ** -11;
+    const period = 2 ** 41, step = period / 2 ** 39, last = period - step;
     const upper = oneCell ? period / 16_384 : period;
     const perKind = oneCell ? 32_769 : 2;
     const pixels = new OverviewCells(1, 2, [0, period]);
     const ends = new Float64Array(perKind * 2).fill(upper);
-    ends[ends.length - 1] = oneCell ? upper - 2 ** -11 : last;
+    ends[ends.length - 1] = oneCell ? upper - step : last;
     const part = {
       ...chunk, from: 0, to: period,
       start: new Float64Array(ends.length), end: ends,
@@ -2619,7 +2831,7 @@ describe('whole-period strip', () => {
 
   it('breaks a fractional-time tie after converting to whole strip units', () => {
     const pixels = new OverviewCells(1, 2, [0, 16_384]);
-    const part = { ...chunk, from: 0, to: 16_384, start: Float64Array.of(0, 0), end: Float64Array.of(1.000001, 0.999999) };
+    const part = { ...chunk, from: 0, to: 16_384, start: Float64Array.of(0, 0), end: Float64Array.of(1 + 2 ** -27, 1 - 2 ** -27) };
     pixels.add([{ chunk: part, placement: { row: Uint32Array.of(0, 0) }, colors: Uint8Array.of(0, 1) }]);
     const found = vi.fn();
     pixels.paint(1, found);

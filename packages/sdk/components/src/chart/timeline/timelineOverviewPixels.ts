@@ -84,6 +84,8 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
 
 // At 1860 and 3840 device pixels this gives about 8.8 and 4.3 cells per pixel.
 const TIME_CELLS = 16_384;
+const MAX_GRID_STEPS = 2 ** 53 / TIME_CELLS;
+const PERIOD_BITS = new DataView(new ArrayBuffer(8));
 const BLOCK_SHIFT = 7;
 const BLOCK_CELLS = 1 << BLOCK_SHIFT;
 const CELL_MASK = BLOCK_CELLS - 1;
@@ -314,26 +316,49 @@ function instantEdge(column: number, span: number, width: number) {
 export class OverviewCells {
   readonly #rows: (Row | undefined)[] = [];
   readonly #span: number;
-  readonly #unitsPerMs: number;
+  readonly #timeScale: number;
+  readonly #gridScale: number;
+  readonly #gridStart: number;
   #columns?: ReturnType<typeof pixelColumns>;
   readonly rowCount: number;
 
   constructor(readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number], backingHeight = laneCount) {
     this.rowCount = Math.min(laneCount, backingHeight);
-    const period = domain[1] - domain[0];
-    // A unit is normally 1/16384 ms. Leave more room for fractional periods, or shrink
-    // the grid for very long periods, while keeping every offset exactly representable.
-    const scale = Math.min(Number.isInteger(period) ? 1 : 2 ** 30, 2 ** Math.floor(Math.log2(MAX_EXACT / TIME_CELLS / period)));
-    this.#span = Math.max(1, Math.round(period * scale));
-    this.#unitsPerMs = this.#span * TIME_CELLS / period;
+    const [start, end] = domain;
+    if (end <= start) {
+      this.#timeScale = this.#gridScale = this.#span = 1;
+      this.#gridStart = 0;
+      return;
+    }
+    const elapsed = end - start;
+    // Lift tiny periods so their reciprocal grid step fits, and halve the
+    // endpoints when the difference would overflow.
+    this.#timeScale = elapsed < 2 ** -984 ? 2 ** 128 : Number.isFinite(elapsed) ? 1 : 0.5;
+    const left = start * this.#timeScale, right = end * this.#timeScale;
+    const period = right - left, back = right - period;
+    // The exponent gives the lower power of two exactly. At equality,
+    // TwoDiff resolves which side the exact difference lies on.
+    PERIOD_BITS.setFloat64(0, period);
+    const limit = 2 ** ((PERIOD_BITS.getUint32(0) >>> 20) - 1023);
+    const error = (right - (period + back)) + (back - left);
+    this.#gridScale = MAX_GRID_STEPS / limit / (period > limit || error > 0 ? 2 : 1);
+    // Scaling by a power of two preserves the significand. Round each absolute
+    // timestamp once, then subtract the grid origin; the difference is at most 2^39 steps.
+    this.#gridStart = this.#round(start);
+    this.#span = Math.max(1, this.#round(end) - this.#gridStart);
+  }
+
+  #round(at: number) {
+    return Math.round(at * this.#timeScale * this.#gridScale);
   }
 
   #offset(at: number) {
-    return Math.min(this.#span * TIME_CELLS, Math.round((at - this.domain[0]) * this.#unitsPerMs));
+    return Math.min(this.#span, this.#round(at) - this.#gridStart) * TIME_CELLS;
   }
 
   add(parts: readonly OverviewChunk[]) {
     const [start, end] = this.domain, span = this.#span;
+    if (end <= start) return;
     const instants = new Set<number[]>();
     const touchedTimes = new Set<RunningTime>();
     let from = end, to = start;
@@ -351,7 +376,6 @@ export class OverviewCells {
   #countChunk({ chunk, placement, colors }: OverviewChunk, instants: Set<number[]>, touchedTimes: Set<RunningTime>) {
     const [start, end] = this.domain, span = this.#span;
     const intervals = new Map<RunningTime, number[]>();
-    // In these units an integral or fractional timestamp is offset once, and each cell is exactly span units wide.
     for (let i = 0; i < placement.row.length; i++) {
       const lane = itemAt(placement.row, i);
       if (lane >= this.laneCount) continue;
@@ -369,7 +393,8 @@ export class OverviewCells {
       const first = this.#offset(left), last = this.#offset(right);
       if (first === last) {
         const points = kind.instants ??= [];
-        points.push(first);
+        // The final instant belongs to the last column.
+        points.push(point && left === end ? span * TIME_CELLS : first);
         instants.add(points);
         continue;
       }
