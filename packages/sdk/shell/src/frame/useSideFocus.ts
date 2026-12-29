@@ -48,13 +48,13 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
     const pointers = new Set<number>();
-    let nativeDrag: HTMLElement | null = null;
+    let detachDrag: (() => void) | undefined;
     let afterRelease: ReturnType<typeof setTimeout> | undefined;
     const finish = (afterEvent = false) => {
-      if (pointers.size || nativeDrag || !held.current) return;
+      if (pointers.size || detachDrag || !held.current) return;
       clearTimeout(afterRelease);
       const flush = () => {
-        if (pointers.size || nativeDrag) return;
+        if (pointers.size || detachDrag) return;
         held.current = false;
         layoutFocus?.current?.finishHold();
       };
@@ -63,13 +63,8 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
       else flush();
     };
     const clearDrag = () => {
-      nativeDrag?.removeEventListener('dragend', endDrag);
-      nativeDrag = null;
-    };
-    const endDrag = () => {
-      if (!nativeDrag) return;
-      clearDrag();
-      finish(true);
+      detachDrag?.();
+      detachDrag = undefined;
     };
     const onBlur = () => { lastKey.current = false; pointers.clear(); finish(true); };
     const onPointerDown = (event: PointerEvent) => {
@@ -86,14 +81,14 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
       if (pointers.delete(event.pointerId)) finish(true);
     };
     const onDragStart = (event: DragEvent) => {
-      const source = event.target;
-      if (!(source instanceof HTMLElement) || !source.draggable || !source.closest('[data-pane-dock] [data-dock-group]')) return;
+      const detach = layoutFocus?.current?.trackNativeDrag(event, () => {
+        clearDrag();
+        finish(true);
+      });
+      if (!detach) return;
       clearDrag();
-      nativeDrag = source;
+      detachDrag = detach;
       held.current = true;
-      // Native dragstart is followed by pointercancel. Dragend can target the detached source.
-      source.addEventListener('dragend', endDrag);
-      queueMicrotask(() => { if (event.defaultPrevented && nativeDrag === source) endDrag(); });
     };
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
@@ -115,7 +110,6 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
     document.addEventListener('pointerup', onRelease, true);
     document.addEventListener('pointercancel', onRelease, true);
     document.addEventListener('dragstart', onDragStart, true);
-    document.addEventListener('drop', endDrag, true);
     window.addEventListener('blur', onBlur);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
@@ -125,7 +119,6 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
       document.removeEventListener('pointerup', onRelease, true);
       document.removeEventListener('pointercancel', onRelease, true);
       document.removeEventListener('dragstart', onDragStart, true);
-      document.removeEventListener('drop', endDrag, true);
       clearDrag();
       clearTimeout(afterRelease);
       held.current = false;

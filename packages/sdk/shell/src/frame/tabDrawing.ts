@@ -5,6 +5,7 @@ import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } fr
 import type { LayoutNode, Sheet } from '../board/boardTypes';
 import type { PanePlaces } from '../tabs/menuPick';
 import { GAP, MAIN_PANE } from './sideSplit';
+import type { Box as FrameBox, Drawn, Picture } from './usePanes';
 
 /** The inner dock stacks below 692px, corresponding to 708px across the padded frame. */
 const STACK_BELOW = 2 * PANE_MIN_WIDTH + GRID_GAP;
@@ -95,6 +96,64 @@ export function refit(
   const enlarged = before ? followEnlarged(before, tree, null) : null;
   const asked = requested === MAIN_PANE ? first : requested;
   return project(first, ids, box, { tree, narrow, enlarged }, asked !== null && groupHolding(tree, asked) ? asked : working);
+}
+
+type DockPicture = Extract<Picture, { kind: 'dock' }>;
+
+export function drawPicture(kept: Picture | null, owner: string, tab: string | null, box: FrameBox, sheet: Sheet | null,
+  ids: readonly string[], requested: string | null, working: string, part: DockPicture['part']): DockPicture {
+  if (kept?.kind === 'dock' && !kept.fitted && kept.box === box && kept.sheet === sheet
+    && kept.requested === requested && kept.working === working) return kept;
+  const before = kept?.kind === 'dock' ? kept.layout : null;
+  const paneIds = [MAIN_PANE, ...ids];
+  return { owner, tab, kind: 'dock', box, sheet, ids: paneIds, requested, working, part,
+    layout: draw({ sheet, paneIds }, box, before, requested, working) };
+}
+
+export function fitPicture(rollback: DockPicture, measured: FrameBox | null, ids: readonly string[], requested: string | null, working: string): DockPicture {
+  // The committed dock supplies its arrangement and projector even if a download failed.
+  const box = measured ?? rollback.box;
+  const paneIds = [MAIN_PANE, ...ids];
+  return { ...rollback, box, ids: paneIds, requested, working, fitted: true,
+    layout: refit(rollback, paneIds, box, requested, working) };
+}
+
+export function showPicture(dock: DockPicture, part: DockPicture['part'] | null, canWrite: boolean,
+  setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
+  closePane?: (pane: string, onWritten?: () => void) => void) {
+  const redraw = (patch: Partial<Pick<DockPicture['layout'], 'tree' | 'enlarged'>>) => {
+    if (!part || !canWrite) return;
+    setDrawn(now => {
+      const view = now.view;
+      if (now.failure || view?.kind !== 'dock' || view.box.key !== dock.box.key) return now;
+      const { sheet, ids, box, layout, requested, working } = view;
+      return { ...now, view: { ...view, layout: draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
+    });
+  };
+  const onMaximized = (enlarged: readonly string[] | null) => { redraw({ enlarged }); };
+  const writeDock = canWrite ? (tab: string | null, tree: LayoutNode) => {
+    if (!dock.sheet) redraw({ tree });
+    else if (tab === dock.sheet.id) arrange?.(tab, tree);
+  } : undefined;
+  return {
+    kind: dock.kind, places: dock.layout.places, scrollArea: dock.layout.scrolls ? scrollArea(dock.layout.width) : undefined,
+    cardBox: dock.layout.cardBoxes, cardOf: (pane: string) => dock.part.placedCard(dock.layout.places[pane]?.lone),
+    corner: (!dock.fitted && part?.sizeButton(dock, onMaximized)) || null, writeDock, onMaximized, closePane: canWrite ? closePane : undefined,
+  };
+}
+
+export function dockHeight(area: HTMLElement, borderHeight: number) {
+  // The border width alone decides whether we scroll. A classic scrollbar only changes the drawing height.
+  const clientHeight = area.clientHeight;
+  return area.offsetHeight > clientHeight ? clientHeight : borderHeight;
+}
+
+function scrollArea(width: number) {
+  return {
+    // Leave the same floor before and after the drawing.
+    width: `${width + 2 * GAP}px`,
+    className: 'overflow-x-auto overflow-y-hidden scrollbar-pane-floor before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-px before:w-(--pane-scroll-width)',
+  };
 }
 
 function project(first: string, ids: readonly string[], box: Box, arrangement: Arrangement, working: string): TabDrawing {

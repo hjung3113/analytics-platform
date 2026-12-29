@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type RefObject, type UIEvent } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -12,8 +12,9 @@ import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
+import type { LayoutReveal, PaneLayoutFocus, Picture } from './usePanes';
 
-export { draw, refit } from './tabDrawing';
+export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
 
 /** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
 export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
@@ -31,6 +32,102 @@ export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Elemen
     else if (left >= end) area.scrollLeft += Math.ceil(left - start);
   } else if (left <= start - 1) area.scrollLeft += Math.floor(left - start);
   else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
+}
+
+function paneAround(area: HTMLElement, element: Element) {
+  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
+  if (card?.parentElement === area) return card;
+  const dock = element.closest('[data-pane-dock]');
+  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
+  return null;
+}
+
+function horizontallyVisible(area: HTMLElement, element: Element, width: number) {
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + width;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 || width <= 0) return false;
+  return rect.width > width ? rect.right > start && rect.left < end : rect.left > start - 1 && rect.right < end + 1;
+}
+
+const clampOffset = (area: HTMLElement, offset: number) => Math.min(offset, Math.max(0, area.scrollWidth - area.clientWidth));
+
+export function snapshotReveal(area: HTMLElement, before: Picture, next: Picture, held: boolean, pending: LayoutReveal | null) {
+  if (before.kind === 'dock' && next.kind === 'dock' && before.box.width === next.box.width && before.layout.width === next.layout.width
+    && before.layout.placesKey === next.layout.placesKey) return null;
+  if (!held && (next.kind !== 'dock' || !next.layout.scrolls)) return null;
+  if (pending) {
+    checkRevealScroll(area, pending);
+    return pending;
+  }
+  const at = area.ownerDocument.activeElement;
+  const pane = at && paneAround(area, at);
+  // ResizeObserver reports after the viewport resized. The old cards still stand in their previous places.
+  const width = before.kind === 'dock' && before.box.width > 0 && area.offsetWidth > 0
+    ? area.clientWidth + before.box.width - area.offsetWidth : area.clientWidth;
+  const target = at && pane && !pane.closest('[hidden], [inert]') && (before.kind !== 'dock' || horizontallyVisible(area, at, width)) ? at : null;
+  return { target, offset: before.kind === 'dock' ? area.scrollLeft : 0 };
+}
+
+function checkRevealScroll(area: HTMLElement, pending: LayoutReveal) {
+  if (pending.target && area.scrollLeft !== clampOffset(area, pending.offset)) pending.target = null;
+}
+
+export function keepReveal(area: HTMLElement, snapshot: LayoutReveal) {
+  if (area.ownerDocument.activeElement !== snapshot.target) snapshot.target = null;
+  // Resizing can clamp scrollLeft without a manual scroll.
+  snapshot.offset = clampOffset(area, snapshot.offset);
+}
+
+export function revealLayout(area: HTMLElement, picture: Extract<Picture, { kind: 'dock' }>, dockCommitted: () => boolean, at: Element | null) {
+  if (!at || !picture.layout.scrolls || !dockCommitted() || area.ownerDocument.activeElement !== at
+    || horizontallyVisible(area, at, area.clientWidth)) return;
+  const pane = paneAround(area, at);
+  if (pane && !pane.closest('[hidden], [inert]')) revealPane(area, pane, at);
+}
+
+export function revealForFocus(area: HTMLElement, pending: LayoutReveal | null, pane: HTMLElement, focused?: Element) {
+  if (pending) checkRevealScroll(area, pending);
+  revealPane(area, pane, focused);
+  if (pending) pending.offset = area.scrollLeft;
+}
+
+export function focusEvents(picture: Extract<Picture, { kind: 'dock' }>, focus: RefObject<PaneLayoutFocus | null>, lastInputIsKey: () => boolean) {
+  return {
+    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => {
+      const pending = focus.current?.pending;
+      if (pending) checkRevealScroll(currentTarget, pending);
+    },
+    onFocusCapture: picture.layout.scrolls ? ({ currentTarget, target }: FocusEvent<HTMLElement>) => {
+      if (!lastInputIsKey()) return;
+      const pane = paneAround(currentTarget, target);
+      if (pane) revealForFocus(currentTarget, focus.current?.pending ?? null, pane, target);
+    } : undefined,
+  };
+}
+
+export function finishReveal(area: HTMLElement, picture: Extract<Picture, { kind: 'dock' }>, dockCommitted: () => boolean, pending: LayoutReveal) {
+  checkRevealScroll(area, pending);
+  revealLayout(area, picture, dockCommitted, pending.target);
+}
+
+export function isPointerDragging(area: HTMLElement) {
+  return !!area.querySelector('[data-pane-dock] [data-dock-shield]');
+}
+
+export function trackNativeDrag(event: DragEvent, endDrag: () => void) {
+  const source = event.target;
+  if (!(source instanceof HTMLElement) || !source.draggable || !source.closest('[data-pane-dock] [data-dock-group]')) return;
+  let active = true;
+  // Native dragstart is followed by pointercancel. Dragend can target the detached source.
+  source.addEventListener('dragend', endDrag);
+  document.addEventListener('drop', endDrag, true);
+  queueMicrotask(() => { if (active && event.defaultPrevented) endDrag(); });
+  return () => {
+    active = false;
+    source.removeEventListener('dragend', endDrag);
+    document.removeEventListener('drop', endDrag, true);
+  };
 }
 
 export function needsConfirmation(sheet: Sheet, pane: string) {

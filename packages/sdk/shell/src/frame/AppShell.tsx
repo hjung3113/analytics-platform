@@ -10,7 +10,7 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
-import { GAP, LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
+import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { PaneLayoutFocus, usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
@@ -200,6 +200,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { shown } = panes;
   const pair = shown?.kind === 'pair' ? shown : null;
   const dock = shown?.kind === 'dock' ? shown : null;
+  const dockPicture = panes.picture?.kind === 'dock' ? panes.picture : null;
   const cornerOf = (pane: string) => dock?.corner?.(pane) ?? null;
   const several = pair !== null || dock !== null;
   const mainBox = dock?.cardBox[MAIN_PANE];
@@ -247,17 +248,14 @@ function ShellLayout({ children }: { children: ReactNode }) {
       {menuTabs.strip(pair?.stacked ?? false, inFront)}
       {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <PaneLayoutFocus ref={layoutFocus} area={mainArea} picture={panes.picture} held={held} dockCommitted={panes.dockCommitted}>
-      <div ref={mainArea} data-board-window-area onScroll={() => layoutFocus.current?.checkScroll()} onBlurCapture={event => layoutFocus.current?.leaveFocus(event.target)}
-        onFocusCapture={panes.onFocusCapture && (event => {
-        if (lastInputIsKey()) panes.onFocusCapture?.(event);
-      })} style={{
+      <PaneLayoutFocus ref={layoutFocus} area={mainArea} picture={panes.picture} held={held} dockPart={panes.dockPart} dockCommitted={panes.dockCommitted}>
+      <div ref={mainArea} data-board-window-area onBlurCapture={event => layoutFocus.current?.leaveFocus(event.target)}
+        {...dockPicture?.part.focusEvents(dockPicture, layoutFocus, lastInputIsKey)} style={{
         '--split-basis': pair?.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px`,
-        // Leave the same floor before and after the drawing.
-        '--pane-scroll-width': dock?.scrolls ? `${dock.width + 2 * GAP}px` : undefined,
+        '--pane-scroll-width': dock?.scrollArea?.width,
       } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, pair?.stacked && 'flex-col overflow-y-auto',
-          dock?.scrolls && 'overflow-x-auto overflow-y-hidden scrollbar-pane-floor before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-px before:w-(--pane-scroll-width)')}>
+          dock?.scrollArea?.className)}>
         {/* Before the cards, which stand over it. */}
         {panes.dock}
         {panes.main(body => <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} style={mainBox ? {
