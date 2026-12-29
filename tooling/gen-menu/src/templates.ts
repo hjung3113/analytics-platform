@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { PACKAGE_PREFIX } from './prefix.ts';
-import type { PlacementRoot } from './package-location.ts';
+import { workspaceImport, type PlacementRoot } from './package-location.ts';
 
 export type PageType = 'overview' | 'analysis' | 'management' | 'catalog' | 'workflow';
 
@@ -78,7 +78,8 @@ export const renderFiles = (i: MenuInputs, date = new Date().toISOString().slice
   { relPath: 'eslint.config.js', content: `export { menu as default } from '${PACKAGE_PREFIX}eslint-config';\n` },
   {
     relPath: 'vitest.config.ts',
-    content: `import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { environment: 'node' } });\n`,
+    // #5053: the shared limit's import follows from where the package is written (`menus/<space>/<folder>` or `platform/<folder>`).
+    content: `import { defineConfig } from 'vitest/config';\nimport { testLimits } from '${workspaceImport(i.placement ?? 'menus', 'tooling/test-support/test-limits.mjs')}';\n\nexport default defineConfig({ test: { ...testLimits, environment: 'node' } });\n`,
   },
   { relPath: 'src/styles.css', content: `@source "./";\n` },
   { relPath: 'src/endpoints.ts', content: endpointsTs(i) },

@@ -197,7 +197,7 @@ it('inspects and opens a 1,000-entry batch and refuses a 1,001st entry in both p
   ] } });
   expect(await open(over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
   expect(await open(accepted)).toMatchObject({ outcome: 'ok' });
-}, 15_000);
+});
 
 it('resolves received-log citations with the same bounds and Round visibility as HTTP', async () => {
   resetLifecycle();

@@ -1479,6 +1479,5 @@ describe('분류 flow — integration (C6.3)', () => {
         unmount();
       }
     },
-    15000,
   );
 });

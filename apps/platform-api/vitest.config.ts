@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config';
+import { testLimits } from '../../tooling/test-support/test-limits.mjs';
 
 import { clonesTestDb } from './src/test-support/test-db-clone.js';
 
@@ -19,7 +20,7 @@ if (databaseEnv) delete process.env.VITEST_MAX_WORKERS;
 
 const include = ['src/**/*.test.ts'];
 // Run one at a time after the clone project. `artifact-boot` runs the package's own build, whose CPU load would slow every
-// file beside it. `mssql-debug` starts a Node process per test, about 4 s each even alone, and one passed the 5 s test
+// file beside it. `mssql-debug` starts a Node process per test, about 4 s each even alone, and one passed the old 5 s test
 // timeout beside three other files. `coverage` asserts that a query stays under 10 s; on a new clone, which has no planner
 // statistics, it takes 6 s alone and took 11 s beside three other files.
 const serialFiles = [
@@ -33,6 +34,7 @@ const serialFiles = [
 // (#4382). The gate is silent and free without a database in the environment.
 export default defineConfig({
   test: {
+    ...testLimits,
     environment: 'node',
     setupFiles: ['./src/test-support/suite-gate.ts'],
     globals: false,

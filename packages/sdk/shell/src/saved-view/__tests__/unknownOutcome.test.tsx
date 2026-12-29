@@ -190,7 +190,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     } else {
       expect(toasts()).toEqual([`"${NAME}" 뷰를 저장했습니다.`]);
     }
-  }, 15_000);
+  });
 
   it('another name on the second try: stores both views, and the first is already in the list', async () => {
     const { user, store } = await start();
@@ -202,7 +202,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     await noDialog();
     expect(made(store).map(view => view.name)).toEqual([NAME, `${NAME} 2`]);
     expect(await listed(user, NAME)).toHaveLength(2);
-  }, 15_000);
+  });
 
   it('dialog closed: the list shows the stored view before the save is started anew', async () => {
     const { user, store } = await start();
@@ -212,7 +212,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     await discard(user);
     expect(made(store)).toHaveLength(1);
     expect(await listed(user)).toHaveLength(1);
-  }, 15_000);
+  });
 
   it.each([
     ['save dialog', false],
@@ -234,7 +234,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     expect(made(store)).toHaveLength(1);
     expect(made(store)[0]?.id).not.toBe(first!.id);
     if (share) expect(made(store)[0]?.visibility).toEqual(SHARED);
-  }, 15_000);
+  });
 
   it.each([
     ['save dialog', false],
@@ -251,7 +251,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${picked.name}`);
     expect(screen.getByText('패널: trend')).toBeInTheDocument();
     expect(made(store)).toHaveLength(1);
-  }, 15_000);
+  });
 
   it.each([
     ['shared with a group', { visibility: SHARED }, GROUP_FACT, ['setVisibility']],
@@ -273,7 +273,7 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     expect(made(store)).toMatchObject([{ name: NAME, visibility: { kind: 'private' }, approval: 'none' }]);
     expect(store.calls.slice(writesBefore)).toEqual(['save', ...expectedWrites]);
     expect(toasts()).toEqual([`"${NAME}" 뷰는 이제 나만 볼 수 있습니다.`]);
-  }, 15_000);
+  });
 });
 
 describe.each(FORMS)('the share is stored and its answer lost (%s)', form => {
@@ -286,7 +286,7 @@ describe.each(FORMS)('the share is stored and its answer lost (%s)', form => {
     await noDialog();
     expect(made(store)).toMatchObject([{ visibility: SHARED }]);
     expect((await listed(user))[0]).toContain('야간조');
-  }, 15_000);
+  });
 });
 
 describe.each(FORMS)('the official request is stored and its answer lost, then the view is shared with a group (%s)', form => {
@@ -314,7 +314,7 @@ describe.each(FORMS)('the official request is stored and its answer lost, then t
     expect([...said, ...toasts()]).toEqual(texts);
     expect(made(store)).toMatchObject([{ approval: 'pending' }]);
     await expectSwitched();
-  }, 15_000);
+  });
 });
 
 const PERSON = { visibility: { kind: 'people', userIds: ['u7'] } };
@@ -363,7 +363,7 @@ describe.each(['people', 'groups', 'official'] as const)('what is said after a f
     expect(made(store)).toMatchObject([{ version: 2, ...applied }]);
     expect(store.calls).toEqual(['save', write]);
     expect((await listed(user))[0]).toContain(row);
-  }, 15_000);
+  });
 
   type Case = { fault: (store: FakeSavedViewStore, send: () => Promise<unknown>) => Promise<unknown>; text: string; stored: object | null; row: string | null };
   it.each<[string, Case]>([
@@ -385,7 +385,7 @@ describe.each(['people', 'groups', 'official'] as const)('what is said after a f
     const rows = await listed(user);
     expect(rows).toHaveLength(row === null ? 0 : 1);
     if (row !== null) expect(rows[0]).toContain(row);
-  }, 15_000);
+  });
 
   it('answered by the store: nothing is read again', async () => {
     const { user, store } = await sharing(mode);
@@ -395,7 +395,7 @@ describe.each(['people', 'groups', 'official'] as const)('what is said after a f
     expect(toasts()).toEqual([done]);
     // The switch itself reads the picked view.
     expect(get.mock.calls.filter(([id]) => id === made(store)[0]?.id)).toEqual([]);
-  }, 15_000);
+  });
 
   it('lost and applied on a copy with other panels: done, without the switch (#4755)', async () => {
     const { user, store } = await sharing(mode);
@@ -405,7 +405,7 @@ describe.each(['people', 'groups', 'official'] as const)('what is said after a f
     expect(toasts()).toEqual([done]);
     expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${picked.name}`);
     expect(screen.getByText('패널: trend')).toBeInTheDocument();
-  }, 15_000);
+  });
 
   it('the next press goes at the version just read', async () => {
     const { user, store } = await sharing(mode);
@@ -416,7 +416,7 @@ describe.each(['people', 'groups', 'official'] as const)('what is said after a f
     await expectSwitched();
     expect(toasts()).toEqual([done]);
     expect(made(store)).toMatchObject([{ version: 3, ...applied }]);
-  }, 15_000);
+  });
 });
 
 describe.each(['people', 'groups'] as const)('a request that waits is named with a share to %s', mode => {
@@ -430,7 +430,7 @@ describe.each(['people', 'groups'] as const)('a request that waits is named with
     await expectSwitched();
     expect(toasts()).toEqual([`${SHARE_DONE} ${REQUEST_FACT}`]);
     expect(made(store)).toMatchObject([{ ...applied, ...pending }]);
-  }, 15_000);
+  });
 
   it('when the share failed: alone, or after who the view is shared with', async () => {
     const { user, store } = await sharing(mode);
@@ -440,14 +440,14 @@ describe.each(['people', 'groups'] as const)('a request that waits is named with
     onNext(store, 'setVisibility', send => { change(store, other); return send(); });
     await pressShare(user);
     await expectStays(user, `${SHARE_FAILED} ${CONFLICT} ${otherFact} ${REQUEST_TOO}`);
-  }, 15_000);
+  });
 
   it('and once the view is official, only that is said', async () => {
     const { user, store } = await sharing(mode);
     onNext(store, 'setVisibility', send => { change(store, { visibility: { kind: 'official' }, approval: 'approved' }); return send(); });
     await pressShare(user);
     await expectStays(user, `"${NAME}" 뷰는 공식 뷰로 등록되어 있어 여기서 공유 대상을 바꿀 수 없습니다.`);
-  }, 15_000);
+  });
 });
 
 it('an official request that was granted meanwhile counts as done', async () => {
@@ -456,7 +456,7 @@ it('an official request that was granted meanwhile counts as done', async () => 
   await pressShare(user);
   await expectSwitched();
   expect(toasts()).toEqual([REQUEST_DONE]);
-}, 15_000);
+});
 
 describe('an official request that was submitted and then rejected', () => {
   const rejected = { visibility: { kind: 'private' }, approval: 'rejected' };
@@ -485,7 +485,7 @@ describe('an official request that was submitted and then rejected', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toContain('나만');
     expect(rows[0]).not.toContain('승인 대기');
-  }, 15_000);
+  });
 
   it('after a read that failed: the next press says it, and the one after that asks again', async () => {
     const { user, store } = await sharing('official');
@@ -503,7 +503,7 @@ describe('an official request that was submitted and then rejected', () => {
     expect(toasts()).toEqual([REQUEST_DONE]);
     expect(made(store)).toMatchObject([{ version: 4, approval: 'pending' }]);
     expect((await listed(user))[0]).toContain('승인 대기');
-  }, 15_000);
+  });
 
   it('and the next request that does not reach the store reads as not asked, not as rejected again', async () => {
     const { user, store } = await submittedAndRejected('unavailable');
@@ -512,7 +512,7 @@ describe('an official request that was submitted and then rejected', () => {
     await expectStays(user, `${REQUEST_FAILED} ${AGAIN} ${PRIVATE_FACT}`);
     expect(made(store)).toMatchObject([{ version: 3, ...rejected }]);
     expect((await listed(user))[0]).toContain('나만');
-  }, 15_000);
+  });
 });
 
 it('names the view as another tab renamed it, once and the same in every sentence', async () => {
@@ -520,4 +520,4 @@ it('names the view as another tab renamed it, once and the same in every sentenc
   onNext(store, 'setVisibility', send => { change(store, { name: '바뀐 이름' }); return send(); });
   await pressShare(user);
   await expectStays(user, `"바뀐 이름" 뷰는 저장했지만 공유 대상은 바꾸지 못했습니다. ${CONFLICT} "바뀐 이름" 뷰는 지금 나만 볼 수 있습니다.`);
-}, 15_000);
+});
