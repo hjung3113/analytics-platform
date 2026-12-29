@@ -1,5 +1,5 @@
-import { createContext, type RefObject } from 'react';
-import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useShownWidth } from '../board/layout';
+import { createContext } from 'react';
+import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH } from '../board/layout';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
 export const MAIN_PANE = '';
@@ -30,15 +30,13 @@ export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) 
  * width of the first one in percent, which the shown tab keeps (`useMenuTabs`). `pair` names the tab and side being resized so the splitter
  * ends a drag if either changes and reports each share to the pair it was made in. Without `onShare` nothing can keep a width, so there is no splitter.
  */
-export function useSideSplit(
-  area: RefObject<HTMLElement | null>,
+export function sideSplit(
+  width: number,
   pair: { tab: string; side: string } | null,
   share: number,
   onShare: ((tab: string, side: string, share: number) => void) | null,
 ) {
-  // The width inside the padding, so only the gap between the two is left to take off.
-  const width = useShownWidth(area, pair !== null) ?? 0;
-  const track = width - GAP;
+  const track = width - 3 * GAP;
   const stacked = track > 0 && drawnColumns(2, track + GRID_GAP) === 1;
   const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 0;
   const drawn = Math.max(least, Math.min(100 - least, share));

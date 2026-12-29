@@ -7,7 +7,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import type { PaneScreen } from '@ap/kernel/host';
 import { testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
-import { TabDock, ready as dockReady } from '../../frame/TabDock';
+import { TabDock, draw, ready as dockReady } from '../../frame/TabDock';
 import { MAIN_PANE } from '../../frame/sideSplit';
 import { liveTabsKey } from '../liveTabsSession';
 import { eachTabsApp, go, main, open, session, settle, start } from './test-support';
@@ -55,8 +55,8 @@ const firePointer = (element: HTMLElement, name: string, clientX: number, pointe
 
 describe('splitter drag and focus across Back/Forward in the real Shell and Kernel', () => {
   eachTabsApp();
-  // track = 1208 - 8 = 1200px, so PANE_MIN_WIDTH (340px) gives bounds [28.3%, 71.7%], allowing 30% and 70%.
-  beforeEach(() => { installResizeObserver(1208); });
+  // track = 1224 - 24 = 1200px, so PANE_MIN_WIDTH (340px) gives bounds [28.3%, 71.7%], allowing 30% and 70%.
+  beforeEach(() => { installResizeObserver(1224); });
 
   it('ends a drag when Back restores A/B, stores 40 on A/C, keeps A/B at 70, and ignores further moves', async () => {
     await start('/mars/a?v=1');
@@ -76,7 +76,7 @@ describe('splitter drag and focus across Back/Forward in the real Shell and Kern
     await settle();
     expect(readSplitShare()).toBe(30);
 
-    // Drag A/C splitter from 30% to 40% (track = 1208 - 8 = 1200px -> +120px = +10%).
+    // Drag A/C splitter from 30% to 40% (track = 1224 - 24 = 1200px -> +120px = +10%).
     const capture = attachPointerCapture(splitter);
     firePointer(splitter, 'pointerdown', 300);
     firePointer(splitter, 'pointermove', 420);
@@ -191,17 +191,19 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
     const dockSession = testSession(['platform:view']);
     const adapter = testAdapter({ session: () => dockSession });
     const noop = () => {};
-    const TOKEN = { ids: '' };
 
     function Harness({ sheet, address = sheet }: { sheet: Sheet; address?: Sheet }) {
       const area = useRef<HTMLDivElement>(null);
       const shownTab = useRef<string | null>(sheet.id);
       shownTab.current = sheet.id;
       const menus = address.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
+      const ids = sheet.panes.map((pane, index) => index === 0 ? MAIN_PANE : pane.id);
+      const layout = draw({ sheet, paneIds: ids }, { width: 1200, height: 700 }, null, null, MAIN_PANE);
+      const drawing = { sheet, ids, layout, requested: null, working: MAIN_PANE };
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
-          <TabDock tab={sheet.id} shownTab={shownTab} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
-            token={TOKEN} onPlaces={noop} onArrange={onArrange} onWork={noop} onClose={(_, onWritten) => { onWritten?.(); }} />
+          <TabDock tab={sheet.id} shownTab={shownTab} drawing={drawing} menus={menus} working={MAIN_PANE} hidden={false}
+            onMaximized={noop} onArrange={onArrange} onWork={noop} onClose={(_, onWritten) => { onWritten?.(); }} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;
     }

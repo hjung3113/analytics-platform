@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
-import { activateInTree, effectiveTree, reconcileSelection } from '../board/boardDockTree';
 import { isFocusUnclaimed } from '@ap/ui';
-import { setKeyOf, type Arranged, type ArrangementToken, type PanePlace, type PanePlaces } from '../tabs/menuPick';
-import { ALONE, heirOf, pairPlaces, settledOf, type DockAnswer, type Target } from './settled';
+import { setKeyOf, type Arranged, type PanePlace, type PanePlaces } from '../tabs/menuPick';
+import { ALONE, heirOf, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, type LoseFocus } from './sideSplit';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
@@ -15,30 +14,16 @@ export const tabDockModule = createScreenModule(async () => {
   return part;
 });
 
-type DockTarget = Extract<Target, { kind: 'dock' }>;
 const ignoreLayoutWrite = () => {};
-type Corner = (pane: string) => ReactNode;
-type Drawing = Extract<Target, { kind: 'one' | 'pair' }>
-  | (DockTarget & { token: ArrangementToken; places: PanePlaces; corner: Corner | null });
-
-/** Names the layout in view, including active group tabs and excluding geometry. */
-function dockName(dock: Arranged['dock'], ids: readonly string[]) {
-  return dock ? JSON.stringify([dock.sheet.panes.map(({ id }) => id), effectiveTree(dock.sheet)],
-    (key, value: unknown) => key === 'sizes' ? undefined : value) : JSON.stringify(ids);
-}
-
-function targetOf(owner: string, tab: string | null, ids: readonly string[], arranged: Arranged, gaveUp: boolean): Target {
-  const [side] = ids;
-  const scope = { owner, tab };
-  if (side === undefined) return { ...scope, kind: 'one', name: '' };
-  const matching = arranged.tab === tab && arranged.sides === setKeyOf(ids);
-  if (matching && arranged.dock) return { ...scope, kind: 'dock', dock: arranged.dock, name: dockName(arranged.dock, ids) };
-  if (ids.length === 1 && (matching || gaveUp)) {
-    return { ...scope, kind: 'pair', side, share: matching ? arranged.share : 50, name: side };
-  }
-  if (gaveUp) return { ...scope, kind: 'dock', dock: null, name: dockName(null, ids) };
-  return { ...scope, kind: 'unknown', several: ids.length > 1, name: JSON.stringify(ids) };
-}
+type Box = { key: string; width: number; height: number };
+type DockView = ReturnType<typeof import('./tabDrawing').draw>;
+type Scope = { owner: string; tab: string | null };
+type Picture = Scope & (
+  | { kind: 'one' }
+  | { kind: 'pair'; side: string; share: number; box: Box }
+  | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
+      ids: readonly string[]; requested: string | null; working: string; layout: DockView }
+);
 
 /** The pane whose card has the focus inside although it is not in front: a browser takes the focus out of it. */
 function hiddenWithFocus(settled: PanePlaces): string | undefined {
@@ -59,13 +44,14 @@ function answer(settled: PanePlaces, request: Request): boolean {
 /**
  * Which panes of the shown tab a person sees, and how. The arrangement comes from the tab list one commit after the screens, and the dock's code later still.
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
- * All that is done to the focus for an address is done here, and only with the places that `settledOf` gives.
+ * All that is done to the focus for an address uses the places of the current drawing.
  */
-export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, resize, arrange, closePane, onWork }: {
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, onWork }: {
   mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
   /** An approval review stands over the panes. */ covered: boolean;
   /** The code of the tab list could not be loaded. */ gaveUp: boolean;
   /** The address has a menu screen. */ page: boolean;
+  area: RefObject<HTMLElement | null>; working: string;
   resize?: ((tab: string, side: string, share: number) => void) | null;
   arrange?: (tab: string, tree: LayoutNode) => void;
   onWork?: (pane: string) => void;
@@ -75,81 +61,116 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, resi
   const ids = page ? (mainTab?.sides ?? []).map(({ id }) => id) : [];
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
-  const raw = targetOf(owner, tab, ids, arranged, gaveUp);
-  const listed = raw.kind === 'dock' ? raw.dock : null;
-  const requested = raw.kind === 'dock' && request && (request.pane === MAIN_PANE || ids.includes(request.pane)) ? request.pane : null;
-  const fronted = useMemo(() => {
-    if (!listed || requested === null) return listed;
-    const { sheet } = listed;
-    const tree = effectiveTree(sheet);
-    const next = activateInTree(tree, requested === MAIN_PANE ? sheet.panes[0].id : requested);
-    if (tree === next) return listed;
-    const updated = reconcileSelection({ ...sheet, tree: next });
-    const group = listed.places[requested]?.group;
-    const places = Object.fromEntries(Object.entries(listed.places).map(([pane, place]) =>
-      [pane, place.group === group ? { ...place, visible: pane === requested } : place]));
-    return { sheet: updated, places };
-  }, [listed, requested]);
-  const target = raw.kind === 'dock' && fronted !== listed ? { ...raw, dock: fronted, name: dockName(fronted, ids) } : raw;
-  const [waitingForReveal, setWaitingForReveal] = useState(false);
-  const [drawn, setDrawn] = useState<Drawing | null>(null);
-  const kept = drawn?.owner === owner && drawn.tab === tab ? drawn : null;
-  const measuring = target.kind === 'dock' ? target
-    : target.kind === 'unknown' && kept?.kind === 'dock' ? kept : null;
-  if (covered && !waitingForReveal) setWaitingForReveal(true);
-  else if (!covered && !measuring && waitingForReveal) setWaitingForReveal(false);
-  const latestDock = target.kind === 'unknown' && measuring && arranged.tab === tab && arranged.dock
-    && dockName(arranged.dock, ids) === measuring.name ? arranged.dock : measuring?.dock;
-  const needsDock = measuring !== null || (target.kind === 'unknown' && target.several);
-  const snapshot = useScreenModule(needsDock ? tabDockModule : undefined);
+  const set = setKeyOf(ids);
+  const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, set]);
+  const [box, setBox] = useState<Box | null>(null);
+  if (key === null && box !== null) setBox(null);
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (key === null || !element) return;
+    let live = true;
+    const measure = (entry?: ResizeObserverEntry) => {
+      if (!live) return;
+      const border = entry?.borderBoxSize?.[0];
+      const rect = border ? null : element.getBoundingClientRect();
+      const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
+      const height = border?.blockSize ?? (rect?.height || entry?.contentRect.height || 0);
+      setBox(previous => {
+        if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
+        return { key, width, height };
+      });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => measure(entries.at(-1)));
+    observer?.observe(element, { box: 'border-box' });
+    return () => { live = false; observer?.disconnect(); };
+  }, [area, key]);
+
+  const matching = arranged.tab === tab && arranged.sides === set;
+  const listed = matching ? arranged.dock : null;
+  const kind = ids.length === 0 ? 'one' : listed ? 'dock'
+    : matching || gaveUp ? (ids.length === 1 ? 'pair' : 'dock') : 'unknown';
+  const wantsDock = kind === 'dock' || (kind === 'unknown' && ids.length > 1);
+  const [drawn, setDrawn] = useState<{ view: Picture | null; before: Picture | null; failed: boolean }>(
+    { view: null, before: null, failed: false },
+  );
+  const kept = drawn.view?.owner === owner && drawn.view.tab === tab ? drawn.view : null;
+  const broke = drawn.failed && kept !== null && kind !== 'one';
+  const snapshot = useScreenModule(wantsDock || kept?.kind === 'dock' ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
-  const name = measuring?.name;
-  // The identity survives size, query and selection changes that leave the same group tabs in front.
-  const token = useMemo<ArrangementToken>(() => ({ ids: JSON.stringify([owner, tab, name]) }), [owner, tab, name]);
-  const committed = useRef<{ token: ArrangementToken; target: DockTarget } | null>(null);
-  useInsertionEffect(() => {
-    committed.current = measuring && part && !covered ? { token, target: { ...measuring, dock: latestDock ?? null } } : null;
-    return () => { committed.current = null; };
-  });
-  const [broke, setBroke] = useState<ArrangementToken | null>(null);
-  const onPlaces = useCallback((of: ArrangementToken, places: PanePlaces, corner: Corner | null = null) => {
-    const current = committed.current;
-    if (!current || current.token !== of) return;
-    setDrawn(now => now?.kind === 'dock' && now.token === of && now.corner === corner
-      && JSON.stringify(now.places) === JSON.stringify(places) ? now : { ...current.target, token: of, places, corner });
-    setWaitingForReveal(false);
-    setBroke(now => now === of ? null : now);
-  }, []);
-
-  const dockFailed = needsDock && snapshot.status === 'failed';
-  const failed = dockFailed || (measuring !== null && broke === token);
+  const dockFailed = wantsDock && snapshot.status === 'failed';
+  const measured = box !== null && box.key === key ? box : null;
+  const requested = request && (request.pane === MAIN_PANE || ids.includes(request.pane)) ? request.pane : null;
   let view = kept;
-  if (target.kind === 'one' || target.kind === 'pair') {
-    if (kept?.kind !== target.kind || kept.name !== target.name
-      || (target.kind === 'pair' && kept.kind === 'pair' && kept.share !== target.share)) view = target;
-  } else if (failed) {
-    view = kept ?? { kind: 'one', owner, tab, name: '' };
-  } else if (measuring && kept?.kind === 'dock' && kept.token === token && kept.dock !== latestDock) {
-    view = { ...kept, dock: latestDock ?? null };
+  let current = false;
+  if (kind === 'one' && (!covered || !page)) {
+    view = kept?.kind === 'one' ? kept : { owner, tab, kind };
+    current = true;
+  } else if (!covered && (broke || dockFailed)) {
+    view = kept ?? { owner, tab, kind: 'one' };
+  } else if (measured && !covered && !broke) {
+    if (kind === 'pair' && ids[0] !== undefined) {
+      const side = ids[0];
+      const share = matching ? arranged.share : 50;
+      const size = measured.width === 0 && kept?.kind === 'pair' && kept.box.key === measured.key ? kept.box : measured;
+      if (kept?.kind !== 'pair' || kept.box !== size || kept.share !== share) view = { owner, tab, kind, side, share, box: size };
+      current = true;
+    } else if (kind === 'dock' && part) {
+      const sheet = listed?.sheet ?? null;
+      if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
+        || kept.requested !== requested || kept.working !== working) {
+        const before = kept?.kind === 'dock' ? kept.layout : null;
+        view = { owner, tab, kind, box: measured, sheet, ids: [MAIN_PANE, ...ids], requested, working,
+          layout: part.draw({ sheet, paneIds: [MAIN_PANE, ...ids] }, measured, before, requested, working) };
+      }
+      current = true;
+    }
   }
-  if (view !== drawn) setDrawn(view);
+  if (view !== drawn.view) setDrawn({ view, before: view?.kind === 'dock' ? kept : null, failed: broke });
 
-  const places = view?.kind === 'dock' ? view.places : view?.kind === 'pair' ? pairPlaces(view.side) : view ? ALONE : null;
+  const concealed = covered || (box === null && view !== null && view.kind !== 'one');
+  const places = view?.kind === 'dock' ? view.layout.places : view?.kind === 'pair' ? pairPlaces(view.side) : view ? ALONE : null;
   const placeOf = (pane: string): PanePlace | undefined => places
     ? places[pane] ?? { visible: false, lone: true, group: 0 }
-    : pane === MAIN_PANE ? latestDock?.places[pane] : undefined;
+    : pane === MAIN_PANE ? listed?.places[pane] : undefined;
   const shown = Object.fromEntries([MAIN_PANE, ...ids].flatMap(pane => {
     const place = placeOf(pane);
     return place ? [[pane, place]] : [];
   }));
   const inFront = Object.keys(shown).filter(pane => shown[pane].visible);
-  let answered: DockAnswer = { kind: view?.kind === 'dock' ? 'old' : 'coming' };
-  if (dockFailed) answered = { kind: 'failed' };
-  else if (failed) answered = { kind: 'broke' };
-  else if (view?.kind === 'dock' && view.token === token) answered = { kind: 'now', places: view.places };
-  // Keep the covered cards concealed until the dock answers for the newly visible box.
-  const revealing = !covered && waitingForReveal && measuring !== null && !failed;
-  const settled = revealing ? null : settledOf(target, answered, page, shown);
+  const settled = !concealed && (!page || current || broke || dockFailed) ? shown : null;
+  const dock = view?.kind === 'dock' ? view : null;
+  const canWrite = current && !concealed && !broke && !dockFailed;
+
+  // A boundary can fail on an unrelated update while the same drawing is still in place.
+  const lastDock = useRef<Picture | null>(null);
+  const onDockShown = useCallback((drawing: Picture) => { lastDock.current = drawing; }, []);
+  const onDockBroke = useCallback(() => {
+    const last = lastDock.current;
+    setDrawn(now => {
+      if (now.failed || !now.view) return now;
+      const { owner, tab } = now.view;
+      const view = last === now.view ? last : now.before ?? { owner, tab, kind: 'one' };
+      return { view, before: null, failed: true };
+    });
+  }, []);
+  const onDockRetry = useCallback(() => { setDrawn(now => ({ ...now, failed: false })); }, []);
+  const onMaximized = (enlarged: readonly string[] | null) => {
+    if (!dock || !part || !canWrite) return;
+    const layout = part.draw({ sheet: dock.sheet, paneIds: dock.ids }, dock.box, { ...dock.layout, enlarged }, dock.requested, dock.working);
+    setDrawn({ view: { ...dock, layout }, before: dock, failed: false });
+  };
+  const writeDock = canWrite && dock ? (tab: string | null, tree: LayoutNode) => {
+    if (dock.sheet) {
+      if (tab === dock.sheet.id) arrange?.(tab, tree);
+    } else if (part) {
+      const layout = part.draw({ sheet: null, paneIds: dock.ids }, dock.box, { ...dock.layout, tree }, dock.requested, dock.working);
+      setDrawn(now => {
+        if (now.failed || now.view?.kind !== 'dock' || now.view.box.key !== dock.box.key) return now;
+        return { view: { ...dock, layout }, before: dock, failed: false };
+      });
+    }
+  } : undefined;
 
   /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
   const lost = useRef<readonly string[] | null>(null);
@@ -169,39 +190,35 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, resi
     if (isLost) programmaticFocus(() => document.getElementById(paneElementId(heirOf(places, prefer ?? [])))?.focus({ preventScroll: true }));
   });
   // The list stores the tab that was drawn. Its report must catch up before the request can end.
-  const differs = fronted !== listed;
-  const canConfirm = !covered && view?.kind === 'dock' && view.token === token && settled !== null && !failed;
+  const sheet = dock?.sheet;
+  const tree = dock?.layout.tree;
+  const differs = !!(sheet && tree && requested !== null && part?.needsConfirmation(sheet, requested));
   useEffect(() => {
-    if (differs && canConfirm && fronted && sideFocus?.get() === request) arrange?.(fronted.sheet.id, fronted.sheet.tree);
-  }, [differs, canConfirm, fronted, arrange, request, sideFocus]);
+    if (differs && canWrite && sheet && tree && sideFocus?.get() === request) arrange?.(sheet.id, tree);
+  }, [differs, canWrite, sheet, tree, arrange, request, sideFocus]);
 
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {
-    if (request && sideFocus?.get() === request && settled && !covered && answer(settled, request) && (!differs || failed)) {
+    if (request && sideFocus?.get() === request && settled && !covered && answer(settled, request) && (!differs || broke || dockFailed)) {
       onWork?.(request.pane);
       sideFocus.end(request);
     }
   });
 
-  const dock = latestDock;
-  // A kept drawing is still focusable, but only the answer to the current target can edit its layout.
-  const canWrite = target.kind === 'pair'
-    || (target.kind === 'dock' && !failed && !revealing && view?.kind === 'dock' && view.token === token);
-
   return {
     resize: resize && !canWrite ? ignoreLayoutWrite : resize ?? null,
-    arrange: canWrite ? arrange : undefined,
+    arrange: writeDock,
     closeDockPane: (canWrite && closePane) || ignoreLayoutWrite,
     kind: view?.kind ?? 'one',
-    /** Identity of the currently drawn plain pair (tab and side id), null when no plain pair is shown. */
-    pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side, share: view.share } : null,
-    placeOf, inFront, revealing,
-    dock: part && measuring ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, requested, onPlaces } : null,
-    token, onDockBroke: setBroke, loseFocus, onPersonActs,
-    /** Of the card of a pane that the dock places. */
-    cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner: view?.kind === 'dock' ? view.corner : null,
+    pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side, share: view.share, width: view.box.width } : null,
+    placeOf, inFront, concealed,
+    dock: part && dock ? { Dock: part.TabDock, drawing: dock } : null,
+    dockBoundary: part && (dock !== null || broke),
+    onDockBroke, onDockShown, onDockRetry, onMaximized, loseFocus, onPersonActs,
+    cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone),
+    cardBox: (pane: string) => dock?.layout.cardBoxes[pane],
+    sizeButton: dock && part && !broke ? part.sizeButton(dock, onMaximized) : null,
     loading: view === null,
-    /** This tab needs the dock, and its code did not load. */
     dockFailed,
   };
 }

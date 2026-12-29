@@ -1,24 +1,14 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { useMainTabOptional } from '@ap/kernel/host';
 import { groupsOf } from '../../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
-import { setKeyOf, type Arranged, type ArrangementToken, type PanePlaces } from '../../tabs/menuPick';
+import { setKeyOf, type Arranged, type PanePlaces } from '../../tabs/menuPick';
 import { MAIN_PANE } from '../sideSplit';
 
-type StubDockProps = {
-  sheet: Sheet | null;
-  working: string;
-  menus: readonly { pane: string }[];
-  token: ArrangementToken;
-  onPlaces: (of: ArrangementToken, places: PanePlaces) => void;
-};
-
 let stubNarrow = false;
-let holdReports = false;
 let instanceCount = 0;
-let report: (places: PanePlaces) => void;
 
 /** Computes places from `sheet` the way TabDock + DockLayout do (wide: each group's active; narrow: one group with working active). */
 function placesOfSheet(sheet: Sheet, narrow: boolean, working: string): PanePlaces {
@@ -38,28 +28,14 @@ function placesOfSheet(sheet: Sheet, narrow: boolean, working: string): PanePlac
   return out;
 }
 
-vi.mock('../TabDock', () => ({
+vi.mock('../TabDock', async () => ({
+  ...(await import('../tabDrawing')),
   ready: async () => {},
   placedCard: () => '',
-  TabDock: ({ sheet, menus, working, token, onPlaces }: StubDockProps) => {
+  sizeButton: () => null,
+  TabDock: ({ drawing }: { drawing: { sheet: Sheet | null; ids: readonly string[] } }) => {
     const [instance] = useState(() => ++instanceCount);
-    const [maximized, setMaximized] = useState<string | null>(null);
-    const active = !stubNarrow && sheet && groupsOf(sheet.tree).length > 1 && sheet.panes.some(({ id }) => id === maximized) ? maximized : null;
-    if (active !== maximized) setMaximized(active);
-    const tell = useCallback((places: PanePlaces) => { onPlaces(token, places); }, [onPlaces, token]);
-    // Reports whenever the sheet or onPlaces identity changes (just like TabDock + useOutsidePlaces).
-    useLayoutEffect(() => {
-      report = tell;
-      if (!sheet || holdReports) return;
-      const places = placesOfSheet(sheet, stubNarrow, working);
-      const group = active && groupsOf(sheet.tree).find(({ panes }) => panes.includes(active));
-      const front = group && (group.active === sheet.panes[0].id ? MAIN_PANE : group.active);
-      report(!group ? places : Object.fromEntries(Object.entries(places).map(([pane, place]) => [pane, { ...place, visible: pane === front }])));
-    }, [sheet, active, working, tell]);
-    return <span data-dock-instance={instance} data-dock-panes={JSON.stringify(sheet ? sheet.panes.map(({ id }) => id) : menus.map(({ pane }) => pane))}>
-      {sheet?.panes.map(({ id }) => <button type="button" key={id} data-maximize-pane={id} aria-pressed={id === active}
-        onClick={() => { setMaximized(id === active ? null : id); }}>{id}</button>)}
-    </span>;
+    return <span data-dock-instance={instance} data-dock-panes={JSON.stringify(drawing.sheet?.panes.map(({ id }) => id) ?? drawing.ids)} />;
   },
 }));
 
@@ -72,7 +48,7 @@ const makeSheet = (tab: string, first: string, sideIds: readonly string[], tree:
   id: tab,
   name: '',
   panes: [first, ...sideIds].map(id => ({ id, screen: { menuId: id, params: {}, query: '' }, previous: null })),
-  selectedPaneId: first,
+  selectedPaneId: groupsOf(tree).find(group => group.panes.includes(first))?.active ?? first,
   tree,
 });
 
@@ -106,7 +82,7 @@ const makeMainTab = (tab: string, sideIds: readonly string[]) => ({
 
 type Snapshot = { kind: string; loading: boolean; inFront: string[]; share?: number; places: (PanePlaces[string] | undefined)[] };
 
-/** Drives the real `usePanes` with the real `StubTabDock` reporting from a layout effect. */
+/** Drives the real drawing with a dock stub that displays the received pane IDs. */
 function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false }: {
   step: { tab: string; sideIds: readonly string[] };
   arranged: Arranged;
@@ -115,7 +91,9 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   owner?: string;
   gaveUp?: boolean;
 }) {
+  const area = useRef<HTMLDivElement>(null);
   const panes = usePanes({
+    area, working,
     mainTab: makeMainTab(step.tab, step.sideIds),
     arranged,
     page: true,
@@ -134,20 +112,21 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   });
 
   const Dock = panes.dock?.Dock;
-  return Dock ? <Dock
+  return <div ref={element => {
+    area.current = element;
+    if (element) element.getBoundingClientRect = () => new DOMRect(0, 0, stubNarrow ? 500 : 1208, 700);
+  }}>{Dock && <Dock
     tab={step.tab}
     shownTab={{ current: step.tab }}
-    sheet={panes.dock!.sheet}
+    drawing={panes.dock!.drawing}
     menus={[MAIN_PANE, ...step.sideIds].map(pane => ({ pane, menuId: pane }))}
     working={working}
     hidden={false}
-    requested={panes.dock!.requested}
-    token={panes.token}
-    onPlaces={panes.dock!.onPlaces}
+    onMaximized={panes.onMaximized}
     onArrange={() => {}}
     onWork={() => {}}
     onClose={() => {}}
-  /> : null;
+  />}</div>;
 }
 
 beforeAll(async () => {
@@ -157,7 +136,6 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   stubNarrow = false;
-  holdReports = false;
 });
 
 // Grouped 3-pane sheet where saved tree has s1 & s2 active (hiding main), while narrow shows working (main).
@@ -338,7 +316,7 @@ describe('usePanes warm handoffs at every commit (#4978 C3)', () => {
 
     // Clear initial mount commits; record every commit of the handoff:
     // 1. Address (mainTab) changes while WindowTabs' arranged is still one commit behind.
-    // 2. WindowTabs reports the new arranged, then TabDock measures and reports the new sheet's places.
+    // 2. WindowTabs reports the new arrangement and the drawing uses the box read for the address.
     log.length = 0;
 
     act(() => {
@@ -402,7 +380,7 @@ it.each([
 ])('$name', ({ sides, arranged, front, kind }) => {
   const view = drawing(sides, arranged);
   expect(view.current()).toMatchObject({ kind, loading: false, inFront: front });
-  if (kind === 'pair') expect(view.log[0].share).toBe(30);
+  if (kind === 'pair') expect(view.log.find(entry => entry.kind === 'pair')?.share).toBe(30);
   if (kind === 'dock') expect(view.log[0].loading).toBe(true);
 });
 
@@ -467,20 +445,17 @@ it.each(['23 Back from one to the grouped pair', '41 Back from the board to a do
   const ids = sheet.panes.slice(1).map(({ id }) => id);
   const arranged = dockArranged(tab, sheet);
   const view = drawing(ids, arranged);
-  act(() => { report({ [MAIN_PANE]: { visible: false, lone: true, group: 0 }, s1: { visible: true, lone: true, group: 0 } }); });
   view.step([], one);
-  holdReports = true;
   view.step(ids, one);
   view.step(ids, arranged);
   expect(view.log.every(({ inFront }) => inFront.includes(MAIN_PANE))).toBe(true);
-  act(() => { report(placesOfSheet(sheet, false, MAIN_PANE)); });
   expect(view.current()?.inFront).toContain(MAIN_PANE);
 });
 
-it('a pair stays drawn until the grouped sheet reports', () => {
+it('a grouped sheet replaces the pair as soon as the list reports', () => {
   const view = drawing(['s1'], pair);
   view.step(['s1'], dockArranged(tab, grouped));
-  expect(view.log[0]).toMatchObject({ kind: 'pair', share: 30, inFront: [MAIN_PANE, 's1'] });
+  expect(view.log[0]).toMatchObject({ kind: 'dock', inFront: [MAIN_PANE] });
   expect(view.current()).toMatchObject({ kind: 'dock', inFront: [MAIN_PANE] });
 });
 
@@ -490,18 +465,12 @@ it('a plain width returns in the first commit after a grouped pair', () => {
   expect(view.log[0]).toMatchObject({ kind: 'pair', share: 30 });
 });
 
-it('changing only the active tab retires reports from the old target', () => {
+it('changing only the active tab draws that tab in the first commit', () => {
   const initial = { ...sheet3, selectedPaneId: 's2' };
   const view = drawing(['s1', 's2'], dockArranged(tab, initial));
-  const late = report;
   const selected = { ...initial, tree: branch('row', [50, 50], { type: 'group', panes: ['s1', 'p0'], active: 'p0' }, group('s2')) };
-  holdReports = true;
   view.step(['s1', 's2'], dockArranged(tab, selected));
-  expect(view.current()?.inFront).toEqual(['s1', 's2']);
-  act(() => { late({ [MAIN_PANE]: { visible: true, lone: true, group: 0 } }); });
-  expect(view.current()?.inFront).toEqual(['s1', 's2']);
-  act(() => { report(placesOfSheet(selected, false, MAIN_PANE)); });
-  expect(view.current()?.inFront).toEqual([MAIN_PANE, 's2']);
+  expect(view.log[0].inFront).toEqual([MAIN_PANE, 's2']);
 });
 
 it('resizing a pair draws the new share at once', () => {
@@ -523,14 +492,12 @@ it.each([{ name: 'another tab', options: { tab: 't2' } }, { name: '35 another ow
   expect(view.current()).toMatchObject({ loading: true, inFront: [] });
 });
 
-it.each(['38 condition edit', '44 split size edit'])('%s inside a target keeps its report callback', name => {
+it.each(['38 condition edit', '44 split size edit'])('%s inside a target keeps the visible panes', name => {
   const view = drawing(['s1', 's2'], dock);
-  const before = report;
   const sheet = name.startsWith('38')
     ? { ...sheet3, panes: sheet3.panes.map(pane => ({ ...pane, screen: { ...pane.screen!, query: '?v=1' } })) }
     : { ...sheet3, tree: branch('row', [60, 40], group('s1', 'p0'), group('s2')) };
   view.step(['s1', 's2'], dockArranged(tab, sheet));
-  expect(report).toBe(before);
   expect(view.current()?.inFront).toEqual(['s1', 's2']);
 });
 
@@ -598,4 +565,12 @@ it('Back waits for the arrangement of the requested set', () => {
   expect(view.dock()?.dataset.dockPanes).toBe(JSON.stringify(['p0', 's1', 's2']));
   view.step(['s1'], pair);
   expect(view.current()).toMatchObject({ kind: 'pair', share: 30 });
+});
+
+it('a freshly addressed dock waits for its own frame box', () => {
+  const view = drawing(['s1', 's2'], dock);
+  stubNarrow = true;
+  view.step(['s1', 's2', 's3'], dockArranged(tab, sheet4));
+  expect(view.log[0].inFront).toEqual(['s1', 's2']);
+  expect(view.current()?.inFront).toEqual([MAIN_PANE]);
 });

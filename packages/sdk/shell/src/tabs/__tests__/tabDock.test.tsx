@@ -476,7 +476,7 @@ describe('maximize', () => {
     [691, 1, false],
     [692, 3, true],
   ])('matches the dock fold boundary at %d px of dock content (groups=%d, maximize=%s)', async (px, groups, offered) => {
-    width = px;
+    width = px + 16; // The frame box includes two 8px insets around the dock.
     await openLayout(THREE);
     expect([groupsNow().length, button('') !== null]).toEqual([groups, offered]);
   });

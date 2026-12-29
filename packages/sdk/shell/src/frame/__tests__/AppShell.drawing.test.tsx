@@ -1,8 +1,8 @@
-import { useContext, type ContextType } from 'react';
+import { Profiler, useContext, type ContextType } from 'react';
 import { testSavedView } from '@ap/kernel/testing';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
@@ -10,7 +10,16 @@ import * as shell from '../../tabs/__tests__/test-support';
 import { tabDockModule } from '../usePanes';
 import type { PanePlaces } from '../../tabs/menuPick';
 
-const probe = vi.hoisted(() => ({ reports: [] as PanePlaces[], holdList: false, breakDock: false, releaseList: undefined as (() => void) | undefined }));
+const probe = vi.hoisted(() => ({ shellCommits: 0, reports: [] as PanePlaces[], holdList: false, breakDock: false, breakForPane: null as string | null, releaseList: undefined as (() => void) | undefined }));
+vi.mock('../usePanes', async importOriginal => {
+  const actual = await importOriginal<typeof import('../usePanes')>();
+  const { useLayoutEffect } = await import('react');
+  return { ...actual, usePanes: (...args: Parameters<typeof actual.usePanes>) => {
+    const panes = actual.usePanes(...args);
+    useLayoutEffect(() => { probe.shellCommits += 1; });
+    return panes;
+  } };
+});
 vi.mock('../../tabs/WindowTabs', async importOriginal => {
   const actual = await importOriginal<typeof import('../../tabs/WindowTabs')>();
   const React = await import('react');
@@ -26,14 +35,14 @@ vi.mock('../../tabs/WindowTabs', async importOriginal => {
 vi.mock('../TabDock', async importOriginal => {
   const actual = await importOriginal<typeof import('../TabDock')>();
   const React = await import('react');
-  return { ...actual, TabDock: function ReportedDock(props: Parameters<typeof actual.TabDock>[0]) {
-    const tell = props.onPlaces;
-    const onPlaces = React.useCallback((...args: Parameters<typeof tell>) => {
-      probe.reports.push(args[1]);
-      tell(...args);
-    }, [tell]);
-    if (probe.breakDock) throw new Error('fixture dock render failed');
-    return <actual.TabDock {...props} onPlaces={onPlaces} />;
+  return { ...actual, TabDock: function ObservedDock(props: Parameters<typeof actual.TabDock>[0]) {
+    React.useLayoutEffect(() => {
+      if (!props.hidden) probe.reports.push(props.drawing.layout.places);
+    }, [props.drawing, props.hidden]);
+    if (probe.breakDock || (probe.breakForPane !== null && props.drawing.ids.includes(probe.breakForPane))) {
+      throw new Error('fixture dock render failed');
+    }
+    return <actual.TabDock {...props} />;
   } };
 });
 
@@ -75,6 +84,7 @@ beforeEach(async () => {
   probe.reports.length = 0;
   probe.holdList = false;
   probe.breakDock = false;
+  probe.breakForPane = null;
   probe.releaseList = undefined;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 700));
   vi.stubGlobal('ResizeObserver', class {
@@ -92,18 +102,18 @@ beforeEach(async () => {
 });
 afterEach(() => { tidy(); vi.restoreAllMocks(); });
 
-function seed(tree: LayoutNode, ids: string[], arrangements?: LayoutNode[], selectedPaneId = 'p0') {
+function seed(tree: LayoutNode, ids: string[], arrangements?: LayoutNode[], selectedPaneId = 'p0', secondTab = false) {
   const panes = ['p0', ...ids].map((id, index) => ({ id, screen: address(['a', 'b', 'c', 'b-detail'][index]), previous: null }));
   const sheet: Sheet = { id: 'tab', name: '', panes, selectedPaneId, tree, arrangements };
   const origin = `${window.location.origin}/`;
   sessionStorage.setItem(`platform:tabs:${origin} ${shell.session.user.id}`, JSON.stringify({
-    v: 1, board: { v: 2, activeSheetId: sheet.id, sheets: [sheet] }, closed: [],
+    v: 1, board: { v: 2, activeSheetId: sheet.id, sheets: secondTab ? [sheet, { ...sheet, id: 'other' }] : [sheet] }, closed: [],
   }));
   window.history.replaceState({
     apIdx: 0,
     apTab: { v: 1, owner: JSON.stringify([origin, shell.session.user.id]), tab: sheet.id, side: panes.slice(1).map(pane => ({ id: pane.id, ...pane.screen })) },
   }, '', '/mars/a?v=1');
-  return shell.mount();
+  return commits ? render(<Profiler id="shell" onRender={recordDrawing}>{shell.app()}</Profiler>) : shell.mount();
 }
 
 function watch(element: Element, attribute: string) {
@@ -202,10 +212,6 @@ it.each([
   deferObserver = true;
   resize(0);
   width = after;
-  // A separate reader on the area would still have its pre-review width.
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    return new DOMRect(0, 0, this.hasAttribute('data-board-window-area') ? before : width, 700);
-  });
   probe.reports.length = 0;
   fireEvent.click(close);
   await waitFor(() => { expect(probe.reports.length).toBeGreaterThan(0); });
@@ -640,6 +646,227 @@ it.each([false, true])('keeps the addressed cards of a drawn dock beside its ren
   expect(side('s2')).toBeNull();
   expect(side('new')).not.toBeVisible();
   probe.breakDock = false;
+  await userEvent.click(retry);
+  await waitFor(() => { expect(side('new')).toBeVisible(); });
+});
+
+const MAIN_CARD_ID = 'platform-main';
+const FIRST_TAB_ID = 'p0';
+const SIDE_CARD_ID = 'platform-side-s1';
+const ADDED_TAB_ID = 's3';
+
+function recordDrawing() {
+  const root = dock();
+  const groups = [...root?.querySelectorAll<HTMLElement>('[data-dock-group]') ?? []];
+  const cards = [...document.querySelectorAll<HTMLElement>('#platform-main, [data-side-screen]')].map(card => ({
+    id: card.id,
+    hidden: Boolean(card.hidden) || !!card.querySelector(':scope > *[hidden]:not([data-side-scroll])') && card.id === MAIN_CARD_ID,
+    place: card.className,
+    box: ['left', 'top', 'width', 'height'].map(edge => card.style.getPropertyValue(`--pane-${edge}`)),
+    mounted: !!card.querySelector('input'),
+  }));
+  commits?.push({
+    dockHidden: root ? Boolean(root.hidden) : undefined,
+    groups: groups.map(element => ({
+      element,
+      hidden: Boolean(element.hidden),
+      tabs: [...element.querySelectorAll<HTMLElement>('[role="tab"]')].map(tab => ({
+        id: tab.getAttribute('aria-controls') ?? undefined, pane: tab.dataset.tabPanelId, active: tab.getAttribute('aria-selected') === 'true',
+      })),
+    })),
+    handles: [...root?.querySelectorAll<HTMLElement>('[data-dock-separator]') ?? []].map(handle => handle.getAttribute('aria-controls')),
+    cards,
+  });
+}
+type Commit = {
+  dockHidden: boolean | undefined;
+  groups: { element: HTMLElement; hidden: boolean; tabs: { id?: string; pane?: string; active: boolean }[] }[];
+  handles: (string | null)[];
+  cards: { id: string; hidden: boolean; place: string; box: string[]; mounted: boolean }[];
+};
+let commits: Commit[] | undefined;
+afterEach(() => { commits = undefined; });
+
+function countDrawingChanges(log: Commit[]) {
+  let previous = '';
+  return log.filter(({ dockHidden, groups, handles, cards }) => {
+    const picture = JSON.stringify([dockHidden, groups.map(({ hidden, tabs }) => [hidden, tabs.map(({ id, active }) => [id, active])]), handles,
+      cards.map(({ id, hidden, place }) => [id, hidden, place])]);
+    const changed = picture !== previous;
+    previous = picture;
+    return changed;
+  }).length;
+}
+
+function expectMatchingDrawing(log: Commit[], keep: string[] = []) {
+  expect(log.length).toBeGreaterThan(0);
+  for (const { dockHidden, groups, cards } of log) {
+    if (dockHidden === undefined) continue;
+    const visible = cards.filter(card => !card.hidden);
+    const active = groups.filter(group => !group.hidden).flatMap(group => group.tabs
+      .filter(tab => tab.active && cards.some(card => card.id === tab.id)).map(tab => ({ id: tab.id, lone: group.tabs.length === 1 })));
+    expect(visible.map(card => card.id).sort()).toEqual(dockHidden ? [] : active.map(tab => tab.id).sort());
+    for (const card of visible) {
+      expect(card.place.includes('rounded-t-none')).toBe(!active.find(tab => tab.id === card.id)?.lone);
+      expect(card.box.every(Boolean)).toBe(true);
+    }
+    if (!dockHidden) for (const id of keep) expect(visible.some(card => card.id === id)).toBe(true);
+  }
+}
+
+it.each([12, 13, 15, 19, 21, 24, 29, 42])('row %i draws dock chrome and cards together in each Shell commit', async row => {
+  commits = [];
+  const three = split(group(['p0', 's1']), group(['s2']));
+  const four = split(group(['p0', 's1']), group(['s2', 's3'], 's3'));
+  const pair = group(['p0', 's1']);
+  if (row === 21) {
+    seed({ type: 'branch', dir: 'column', sizes: [50, 50], children: [group(['p0']), group(['s1'])] }, ['s1']);
+    await screen.findByRole('textbox', { name: 'a note' });
+    await act(async () => { addThird(); });
+    fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  } else if (row === 42) {
+    seed(pair, ['s1']);
+    await screen.findByRole('textbox', { name: 'a note' });
+    await act(async () => { pushSides([{ id: 's2', screen: address('c') }, { id: 's3', screen: address('b-detail') }]); });
+    await act(async () => { pushSides([...shell.main.sides, { id: 's4', screen: address('b') }]); });
+  } else {
+    seed(row === 13 ? four : three, row === 13 ? ['s1', 's2', 's3'] : ['s1', 's2'], [pair],
+      row === 13 ? 's3' : FIRST_TAB_ID);
+    await screen.findByRole('textbox', { name: 'a note' });
+  }
+  await shell.settle();
+  commits.length = 0;
+  probe.shellCommits = 0;
+  if (row === 29) await userEvent.click(dockTab('s1'));
+  else if (row === 13) await act(async () => { shell.main.closeSide('s3'); });
+  else if (row === 19) await act(async () => { pushSides([shell.main.sides[0], { id: 's3', screen: address('b-detail') }]); });
+  else if (row === 15) await act(async () => { pushSides(shell.main.sides.slice(0, 1)); });
+  else if (row === 21) await shell.go(() => history.back());
+  else if (row === 42) await shell.go(() => history.go(-2));
+  else if (row === 24) {
+    await act(async () => { pushSides([...shell.main.sides, { id: 's3', screen: address('b-detail') }]); });
+    await shell.go(() => history.back());
+    commits.length = 0;
+    await shell.go(() => history.forward());
+  } else await act(async () => { pushSides([...shell.main.sides, { id: 's3', screen: address('b-detail') }]); });
+  if (row === 12) console.info(`dock-to-dock Shell commits: ${probe.shellCommits}. Drawing changes: ${countDrawingChanges(commits)}`);
+  expectMatchingDrawing(commits, row === 29 ? ['platform-side-s2'] : [MAIN_CARD_ID]);
+});
+
+it.each([[500, 500, false], [500, 1208, false], [1208, 500, false], [1208, 1208, true]] as const)(
+  'review keeps one drawing from %i to %i (maximized %s)', async (before, after, maximize) => {
+    commits = [];
+    const review = reviewer();
+    width = before;
+    seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+    await screen.findByRole('textbox', { name: 'a note' });
+    if (maximize) fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+    const original = [...dock()!.querySelectorAll('[data-dock-group]')];
+    const expectOriginalGroups = ({ groups }: Commit) => {
+      expect(groups).toHaveLength(original.length);
+      for (const [index, group] of groups.entries()) expect(group.element).toBe(original[index]);
+    };
+    commits.length = 0;
+    const close = await review();
+    for (const commit of commits) expectOriginalGroups(commit);
+    deferObserver = true;
+    resize(0);
+    width = after;
+    fireEvent.click(close);
+    await shell.settle();
+    expectMatchingDrawing(commits);
+    const exposed = commits.filter(commit => commit.dockHidden === false);
+    expect(exposed.length).toBeGreaterThan(0);
+    for (const commit of exposed) expect(commit.groups).toHaveLength(after === 500 ? 1 : 3);
+    if (before === after) {
+      for (const commit of commits) expectOriginalGroups(commit);
+    }
+    expect(side('s1').hidden).toBe(after === 500 || maximize);
+  },
+);
+
+it.each([true, false])('first narrow drawing uses the measured side (dock %s)', async isDock => {
+  commits = [];
+  width = 500;
+  const ids = isDock ? ['s1', 's2'] : ['s1'];
+  seed(isDock ? split(group(['p0']), group(['s1']), group(['s2'])) : split(group(['p0']), group(['s1'])), ids);
+  await screen.findByRole('textbox', { name: 'a note' });
+  expectMatchingDrawing(commits);
+  for (const commit of commits) {
+    if (isDock) expect(commit.cards.filter(card => card.id !== MAIN_CARD_ID && card.mounted)).toEqual([]);
+    else for (const card of commit.cards.filter(card => card.id === SIDE_CARD_ID && !card.hidden)) expect(card.place).toContain('--stacked-min-height');
+  }
+});
+
+it('reads the width of the pair after the sidebar folds', async () => {
+  commits = [];
+  width = 600;
+  seed(group(['p0']), []);
+  await screen.findByRole('textbox', { name: 'a note' });
+  const expanded = !!document.getElementById('platform-nav');
+  expect(expanded).toBe(true);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, document.getElementById('platform-nav') ? 600 : 840, 700));
+  deferObserver = true;
+  commits.length = 0;
+  await act(async () => { pushSides([{ id: 's1', screen: address('b') }]); });
+  expect(document.getElementById('platform-nav')).toBeNull();
+  const visibleSides = commits.flatMap(commit => commit.cards.filter(card => card.id === SIDE_CARD_ID && !card.hidden));
+  expect(visibleSides.length).toBeGreaterThan(0);
+  for (const card of visibleSides) expect(card.place).not.toContain('--stacked-min-height');
+});
+
+it('records Shell commits on a warm switch between dock tabs', async () => {
+  commits = [];
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2'], undefined, FIRST_TAB_ID, true);
+  await screen.findByRole('textbox', { name: 'a note' });
+  await shell.settle();
+  const before = commits.at(-1);
+  commits.length = 0;
+  probe.shellCommits = 0;
+  await act(async () => { shell.main.open('other', '/mars/a?v=1', { side: shell.main.sides }); });
+  await shell.settle();
+  expect(shell.main.tab).toBe('other');
+  expect(dock()).not.toBeNull();
+  console.info(`tab switch Shell commits: ${probe.shellCommits}. Drawing changes: ${countDrawingChanges(before ? [before, ...commits] : commits) - (before ? 1 : 0)}`);
+  expectMatchingDrawing(commits);
+});
+
+it('uses the new frame box before exposing a new dock set', async () => {
+  commits = [];
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  await shell.settle();
+  width = 500;
+  deferObserver = true;
+  commits.length = 0;
+  await act(async () => { pushSides([...shell.main.sides, { id: 's3', screen: address('b-detail') }]); });
+  const withNewTab = commits.filter(commit => commit.groups.some(group => group.tabs.some(tab => tab.pane === ADDED_TAB_ID)));
+  expect(withNewTab.length).toBeGreaterThan(0);
+  for (const { groups } of withNewTab) expect(groups).toHaveLength(1);
+  expectMatchingDrawing(commits, [MAIN_CARD_ID]);
+});
+
+it('provides the first card boxes before the dock can measure them', async () => {
+  commits = [];
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.closest('[data-pane-dock]') ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, width, 700);
+  });
+  seed(split(group(['p0', 's1']), group(['s2'])), ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  expectMatchingDrawing(commits);
+});
+
+it('restores the previous drawing when only the incoming dock throws', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(side('s2').querySelector('[data-pane-maximize]')).toBeTruthy(); });
+  fireEvent.click(side('s2').querySelector('[data-pane-maximize]')!);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakForPane = 'new';
+  await act(async () => { pushSides([shell.main.sides[0], { id: 'new', screen: address('b-detail') }]); });
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect([first().hidden, side('s1').hidden, side('new').hidden]).toEqual([true, true, true]);
+  expect(side('s2')).toBeNull();
+  probe.breakForPane = null;
   await userEvent.click(retry);
   await waitFor(() => { expect(side('new')).toBeVisible(); });
 });

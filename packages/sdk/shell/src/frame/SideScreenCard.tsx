@@ -1,5 +1,5 @@
 import { Ban, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
 import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
@@ -18,8 +18,8 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
  * with the focus inside. What brings the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
  * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, onWork, onClose, onFocusLeft }: {
-  id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onClose, onFocusLeft }: {
+  id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean; corner: ReactNode; className?: string; box?: { left: number; top: number; width: number; height: number };
   onWork: (id: string) => void; onClose: (id: string) => void; onFocusLeft: () => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -37,7 +37,9 @@ export function SideScreenCard({ id, screen, tab, hidden, working, corner, class
     return () => { if (card?.contains(document.activeElement)) onFocusLeft(); };
   }, [onFocusLeft]);
   const work = () => { onWork(id); };
-  return <section ref={root} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
+  return <section style={box ? {
+    '--pane-left': `${box.left}px`, '--pane-top': `${box.top}px`, '--pane-width': `${box.width}px`, '--pane-height': `${box.height}px`,
+  } as CSSProperties : undefined} ref={root} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
     onFocus={work} onPointerDownCapture={work} className={cn(SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <Button type="button" variant="ghost" size="icon-sm" aria-label={m('sideScreenClose')} title={m('sideScreenClose')} onClick={() => { onClose(id); }}
       className="absolute right-2 top-2 z-30"><X className="size-3.5" aria-hidden /></Button>

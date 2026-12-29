@@ -13,7 +13,7 @@ import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
-import { LoseFocusContext, MAIN_PANE, paneElementId, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
+import { LoseFocusContext, MAIN_PANE, paneElementId, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, sideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
@@ -22,7 +22,7 @@ import { SettingsWindowHost } from '../settings/SettingsWindowHost';
 import { MotionPreferenceHost } from './MotionPreference';
 import { ThemePreferenceHost } from './ThemePreference';
 import { UndeclaredProvider } from './undeclared';
-import { MenuTabsProvider, type ArrangementToken } from '../tabs/menuPick';
+import { MenuTabsProvider } from '../tabs/menuPick';
 import { useMenuTabs } from '../tabs/menuTabs';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
 import { BoardRestoreChip } from '../board/BoardRestoreChip';
@@ -52,11 +52,15 @@ const SCOPE_CHIP = <PageScopeChip />;
 const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = [];
 
 /** In place of a dock that fails as it is drawn. What waits for its arrangement goes on. */
-function DockGone({ token, onGone, onRetry, notice }: { token: ArrangementToken; onGone: (token: ArrangementToken) => void; onRetry: () => void; notice: RefObject<HTMLDivElement | null> }) {
+function DockGone({ onGone, onRetry, notice }: { onGone: () => void; onRetry: () => void; notice: RefObject<HTMLDivElement | null> }) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { onGone(token); }, [token, onGone]);
+  useLayoutEffect(() => { onGone(); }, [onGone]);
   useLayoutEffect(() => { setSlot(notice.current); }, [notice]);
   return slot && createPortal(<RegionRetry onRetry={onRetry} />, slot);
+}
+function DockShown({ onShown, children }: { onShown: () => void; children: ReactNode }) {
+  useLayoutEffect(onShown);
+  return children;
 }
 /**
  * Says that the code of the dock did not load, above the screens that are drawn without it. It comes with the first tab that needs the dock, so the
@@ -216,21 +220,23 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking });
+    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking });
   useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
   const split = panes.kind === 'pair' && !review;
-  const concealCards = !!review || panes.revealing;
+  const concealCards = panes.concealed;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
   const several = split || docked;
-  const halves = useSideSplit(mainArea, split ? panes.pair : null, panes.pair?.share ?? 50, panes.resize);
+  const halves = sideSplit(panes.pair?.width ?? 0, split ? panes.pair : null, panes.pair?.share ?? 50, panes.resize);
   const mainPlace = panes.placeOf(MAIN_PANE);
-  const mainHidden = !concealCards && !mainPlace?.visible;
+  const dock = panes.dock;
+  const mainBox = docked ? panes.cardBox(MAIN_PANE) : undefined;
+  const mainHidden = !mainPlace?.visible;
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
-  if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
-  const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
+  if (!concealCards && !mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
+  const mainMounted = tab === null || mainSeenIn === tab || (!concealCards && !mainHidden);
   /** The maximize button of a pane, at the end of its page's head. */
-  const cornerOf = (pane: string) => (docked ? panes.corner?.(pane) : null);
+  const cornerOf = (pane: string) => (docked ? panes.sizeButton?.(pane) : null);
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -274,15 +280,21 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <DockFailure shown={panes.dockFailed && !review} />
       <div ref={dockNotice} hidden={!!review} />
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
+      <div ref={mainArea} data-board-window-area style={{ '--split-basis': panes.pair ? halves.basis : undefined, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockBroke} onRetry={retry} notice={dockNotice} />}><panes.dock.Dock key={JSON.stringify([menuTabs.owner, tab])} tab={tab} shownTab={drawnTab} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
-          menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
-          onPlaces={panes.dock.onPlaces} onArrange={panes.arrange} onWork={setWorking} onClose={panes.closeDockPane} /></ShellBoundary>}
-        <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
+        {panes.dockBoundary && route && <ShellBoundary key={JSON.stringify([menuTabs.owner, tab])}
+          fallback={({ retry }) => <DockGone onGone={panes.onDockBroke} onRetry={() => { panes.onDockRetry(); retry(); }} notice={dockNotice} />}>
+          {dock && <DockShown onShown={() => panes.onDockShown(dock.drawing)}><dock.Dock tab={tab} shownTab={drawnTab} drawing={dock.drawing} hidden={concealCards} working={working}
+            menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
+            onMaximized={panes.onMaximized} onArrange={panes.arrange} onWork={setWorking} onClose={panes.closeDockPane} /></DockShown>}
+        </ShellBoundary>}
+        <main id="platform-main" style={mainBox ? {
+          '--pane-left': `${mainBox.left}px`, '--pane-top': `${mainBox.top}px`,
+          '--pane-width': `${mainBox.width}px`, '--pane-height': `${mainBox.height}px`,
+        } as CSSProperties : undefined} ref={bindMainScrollReset} tabIndex={-1} hidden={mainHidden && !copy} inert={mainHidden && !copy} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
           onFocus={beside ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={beside ? () => { setWorking(MAIN_PANE); } : undefined}
-          className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
+          className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && !copy && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!concealCards && !mainHidden}>
@@ -300,7 +312,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {split && halves.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {mainTab && sides.map(({ id, screen }) => {
           const place = several && !concealCards ? panes.placeOf(id) : undefined;
-          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
+          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} hidden={!place?.visible} box={docked ? panes.cardBox(id) : undefined} working={working === id} corner={cornerOf(id)}
             className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} onFocusLeft={panes.loseFocus} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}

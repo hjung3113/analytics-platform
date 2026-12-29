@@ -73,10 +73,14 @@ it('the dock without a list keeps the requested tab in its own arrangement', asy
   const reports: string[][] = [];
   vi.doMock('../../frame/TabDock', async importOriginal => {
     const actual = await importOriginal<typeof import('../../frame/TabDock')>();
-    return { ...actual, TabDock: (props: Parameters<typeof actual.TabDock>[0]) => <actual.TabDock {...props} onPlaces={(token, places, corner) => {
-      reports.push(Object.keys(places).filter(id => places[id].visible));
-      props.onPlaces(token, places, corner);
-    }} /> };
+    const { useLayoutEffect } = await import('react');
+    return { ...actual, TabDock: function ObservedDock(props: Parameters<typeof actual.TabDock>[0]) {
+      useLayoutEffect(() => {
+        const { places } = props.drawing.layout;
+        reports.push(Object.keys(places).filter(id => places[id].visible));
+      }, [props.drawing]);
+      return <actual.TabDock {...props} />;
+    } };
   });
   await load();
   await shell.start('/mars/a?v=1');
