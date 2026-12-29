@@ -329,7 +329,10 @@ export function readMccSummary(
   return { chunks, modules, kinds, kindOf, revision };
 }
 
-/** Binds `decodeTimelineChunk` to one `mcc.bars` chunk answer using wall-clock UTC ms and the summary's `kindOf` and `modules`. */
+/**
+ * Binds `decodeTimelineChunk` to one `mcc.bars` chunk answer using wall-clock UTC ms and the summary's `kindOf` and `modules`.
+ * Refuses a `gap` or `unknown` row whose Module the summary does not declare, then returns only the gaps with length.
+ */
 export function decodeMccBars(
   rows: ColumnarRows,
   params: MccBarsParams,
@@ -362,5 +365,8 @@ export function decodeMccBars(
     }
   }
 
-  return decoded;
+  // Left out only after the check above saw every row: a gap without length (a row ending exactly at the chunk's
+  // `from`) must not reach `Timeline`, which reads gaps for the hatching, the legend and the table.
+  const gaps = decoded.gaps.filter(g => g.from < g.to);
+  return gaps.length === decoded.gaps.length ? decoded : { ...decoded, gaps };
 }

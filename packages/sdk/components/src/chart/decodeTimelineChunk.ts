@@ -20,6 +20,7 @@ export type TimelineChunkDecodeSpec = {
   readonly kindOf: (values: readonly unknown[]) => number | undefined;
 };
 
+/** One accepted `gap` or `unknown` row clipped to the chunk window. `from` can equal `to`: a row ending exactly at the window's `from` has no length. */
 export type TimelineChunkGap = {
   readonly state: 'gap' | 'unknown';
   readonly from: number;
@@ -280,16 +281,16 @@ export function decodeTimelineChunk(
       barIds.push(id);
       barCount++;
     } else {
+      // Every accepted gap or unknown row gives exactly one gap, clipped to the window. One ending exactly at
+      // from has no length (from === to): a caller that checks a row's values sees it, and leaves it out itself.
       const gapFrom = s < from ? from : s;
       const gapTo = e > to ? to : e;
-      if (gapTo > gapFrom || s >= from) {
-        gaps.push({
-          state: tCode === TYPE_GAP ? 'gap' : 'unknown',
-          from: gapFrom,
-          to: gapTo,
-          values: resolveKindValues(kindValues, kindIdxBuf),
-        });
-      }
+      gaps.push({
+        state: tCode === TYPE_GAP ? 'gap' : 'unknown',
+        from: gapFrom,
+        to: gapTo,
+        values: resolveKindValues(kindValues, kindIdxBuf),
+      });
     }
   }
 

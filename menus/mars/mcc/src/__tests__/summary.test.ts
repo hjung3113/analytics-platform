@@ -275,6 +275,54 @@ describe('readMccSummary & decodeMccBars', () => {
     expect(decoded.columns.kind[0]).toBe(0);
   });
 
+  it.each(['gap', 'unknown'] as const)('refuses a %s row ending exactly at the chunk from when it names an undeclared Module, and accepts a declared one with no gap', (rowType) => {
+    // A query beginning at 00:30: a source can answer one row from 00:29:59 to 00:30:00, which the window clips away.
+    const boundaryPeriod = { from: '2026-09-25T00:30:00', to: '2026-09-25T01:00:00' };
+    const summary = readMccSummary(
+      [
+        row({
+          from: boundaryPeriod.from,
+          to: boundaryPeriod.to,
+          moduleId: 'm-pm2',
+          moduleName: 'PM2',
+          moduleType: 'PM',
+          motion: 'Purge',
+          started: 0,
+          busyMs: 0,
+        }),
+      ],
+      { period: boundaryPeriod, previous: null },
+    );
+    const fromMs = Date.UTC(2026, 8, 25, 0, 30, 0);
+
+    let caught: unknown;
+    try {
+      decodeMccBars(
+        packColumnarRows(
+          [{ type: rowType, id: null, start: fromMs - 1000, end: fromMs, moduleId: 'SECRET_GHOST_MOD', motion: null, fromId: null, toId: null }],
+          { dictionary: MCC_BARS_DICTIONARY },
+        )!,
+        summary.chunks[0]!.params,
+        summary,
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toMatch(/unknown module/i);
+    expect((caught as Error).message).not.toContain('SECRET_GHOST_MOD');
+
+    const decoded = decodeMccBars(
+      packColumnarRows(
+        [{ type: rowType, id: null, start: fromMs - 1000, end: fromMs, moduleId: 'm-pm2', motion: null, fromId: null, toId: null }],
+        { dictionary: MCC_BARS_DICTIONARY },
+      )!,
+      summary.chunks[0]!.params,
+      summary,
+    );
+    expect(decoded.gaps).toEqual([]);
+  });
+
   it.each<{ label: string; period?: { from: string; to: string }; rows: () => MccSummaryRow[]; pattern: RegExp; secret?: string }>([
     {
       label: 'one chunk with two versions',

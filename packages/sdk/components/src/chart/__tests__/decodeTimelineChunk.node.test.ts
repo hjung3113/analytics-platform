@@ -169,7 +169,7 @@ describe('decodeTimelineChunk', () => {
     }
   });
 
-  it('keeps a carried bar ending exactly at from and accepts a carried gap/unknown ending at from without emitting a gap', () => {
+  it('keeps a carried bar ending exactly at from and gives a gap without length for a carried gap/unknown ending at from', () => {
     const rows = pack([
       { type: 'gap', id: null, start: 600, end: 1000, mod: 'PM1', act: null },
       { type: 'unknown', id: null, start: 700, end: 1000, mod: null, act: null },
@@ -184,8 +184,10 @@ describe('decodeTimelineChunk', () => {
     expect(Array.from(decoded.columns.kind)).toEqual([0, 1]);
     expect(decoded.chunk.barId(0)).toBe('b-end-at-from');
     expect(decoded.chunk.barId(1)).toBe('b-inside');
-    // Carried gap/unknown ending at from produce no gap; an in-window gap keeps existing behavior.
+    // Every accepted gap/unknown row gives exactly one gap clipped to the window: one ending exactly at from comes back with from === to.
     expect(decoded.gaps).toEqual([
+      { state: 'gap', from: 1000, to: 1000, values: ['PM1', null] },
+      { state: 'unknown', from: 1000, to: 1000, values: [null, null] },
       { state: 'gap', from: 1000, to: 1000, values: ['PM1', null] },
     ]);
   });
