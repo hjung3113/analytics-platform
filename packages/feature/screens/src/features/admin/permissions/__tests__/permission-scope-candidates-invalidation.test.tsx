@@ -1,5 +1,5 @@
 // #4873 — a write that changes who holds what makes the Site·process candidates of every right stale.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -41,4 +41,24 @@ it.each(writes)('makes the candidates of every right stale after %s', async (_na
   const { result } = renderHook(useWrite, { wrapper });
   await act(async () => { await result.current(); });
   expect(keys.map(key => client.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+});
+
+it.each(writes)('never holds %s for a later connection', async (_name, useWrite) => {
+  const client = new QueryClient();
+  approveWorkspaceAdmin(client);
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><HostSeamProvider value={seam}>{children}</HostSeamProvider></QueryClientProvider>
+  );
+  const { result } = renderHook(useWrite, { wrapper });
+  const wasOnline = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    await act(async () => {
+      void result.current();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(client.getMutationCache().getAll().map(write => write.state.isPaused)).toEqual([false]);
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
 });

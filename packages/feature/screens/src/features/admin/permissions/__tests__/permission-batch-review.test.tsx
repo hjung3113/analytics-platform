@@ -118,6 +118,24 @@ it('offers only approval scopes shared by checked batch members', () => {
   expect(screen.queryByRole('combobox', { name: '승인 범위' })).not.toBeInTheDocument();
 });
 
+it('asks for the narrowed scope again when the approval was withdrawn meanwhile', () => {
+  const systemId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const offered = { ...first, requested_capability: 'survey.export', approval_scope_candidates: [{ managed_system_id: null }, { managed_system_id: systemId }] };
+  const names = { [systemId]: '합성 시스템' };
+  const view = render(<PermissionRequestDecisionForm scopeRadios request={offered} approvalSystemNames={names} />);
+  fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+  fireEvent.click(screen.getByRole('radio', { name: '합성 시스템' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /사유/ }), { target: { value: '범위 검토' } });
+  view.rerender(<PermissionRequestDecisionForm scopeRadios request={{ ...offered, allowed_actions: ['reject'], approval_scope_candidates: [] }} approvalSystemNames={names} />);
+  view.rerender(<PermissionRequestDecisionForm scopeRadios request={offered} approvalSystemNames={names} />);
+  fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+  expect(screen.getByRole('radio', { name: '합성 시스템' })).not.toBeChecked();
+  const submit = screen.getByTestId('permission-decision-submit');
+  expect(submit).toBeDisabled();
+  fireEvent.click(submit);
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
 it('unchecks a member that becomes held during a fresh access read', () => {
   const view = render(<PermissionRequestDecisionForm request={first} batch={{ id: batchId, items }} />);
   fireEvent.click(screen.getByRole('radio', { name: '승인' }));

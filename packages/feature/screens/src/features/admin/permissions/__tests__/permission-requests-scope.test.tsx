@@ -269,20 +269,21 @@ it('holds a narrowed approval after Site removed from the detail', async () => {
   expect(mocks.mutate).not.toHaveBeenCalled();
 });
 
-it('restores the picked approval and its draft when the same detail offers it again', async () => {
-  const { scope, reason, submit, user, dropSite, restoreSite } = await openSiteApproval(true);
-  await user.click(screen.getByRole('radio', { name: /^만료 없음$/ }));
+it('asks for the decision again when a withdrawn approval is offered again', async () => {
+  const { reason, submit, user, dropSite, restoreSite } = await openSiteApproval(true);
   reason.focus();
   dropSite();
   expect(reason).toHaveFocus();
-  expect(scope).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '패널 닫기' }));
-  await user.click(screen.getByRole('button', { name: '계속 작성' }));
   restoreSite();
-  expect(screen.getByRole('radio', { name: '승인' })).toBeChecked();
-  expect(screen.getByRole('radio', { name: /^만료 없음$/ })).toBeChecked();
-  expect(screen.getByRole('combobox', { name: '승인 범위' })).toHaveTextContent('Site SITE-A · 공정 RA2');
+  const approve = screen.getByRole('radio', { name: '승인' });
+  expect(approve).not.toBeChecked();
+  await user.click(submit);
+  expect(submit).toBeDisabled();
+  expect(mocks.mutate).not.toHaveBeenCalled();
   expect(reason).toHaveValue(APPROVAL_REASON);
+
+  await user.click(approve);
+  expect(screen.getByRole('combobox', { name: '승인 범위' })).toHaveTextContent('Site SITE-A · 공정 RA2');
   await user.click(submit);
   expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     action: 'approve',
@@ -337,10 +338,10 @@ it('only submits the batch approval while current rows offer it and sends the cu
   expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   expect(submit).toBeDisabled();
   expect(submit).toHaveAccessibleName(PICK_DECISION);
-  await user.click(screen.getByRole('button', { name: '패널 닫기' }));
-  await user.click(screen.getByRole('button', { name: '계속 작성' }));
   act(() => { client.setQueryData(permissionRequestAdminDetailKey(second.id), second); });
-  expect(await screen.findByRole('radio', { name: '승인' })).toBeChecked();
+  const offered = await screen.findByRole('radio', { name: '승인' });
+  expect(offered).not.toBeChecked();
+  await user.click(offered);
   expect(screen.getAllByRole('checkbox').filter(box => box.getAttribute('aria-checked') === 'true')).toHaveLength(1);
   fireEvent.change(reason, { target: { value: APPROVAL_REASON } });
   await user.click(submit);

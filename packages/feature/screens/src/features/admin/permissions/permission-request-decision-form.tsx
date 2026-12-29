@@ -196,6 +196,8 @@ export function PermissionRequestDecisionForm({
   const [pickedAction, setPickedAction] = React.useState<PermissionRequestDecisionAction | null>(DECISION_DRAFT_START.action);
   const selectedAction = availableActions.find(({ value }) => value === pickedAction);
   const action = selectedAction?.value ?? null;
+  // A withdrawn decision is not picked any more: offered again, it needs a new choice, and the reason stays.
+  if (pickedAction !== action) setPickedAction(action);
   const [reason, setReason] = React.useState(DECISION_DRAFT_START.reason);
   const [reasonAttempted, setReasonAttempted] = React.useState(false);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
@@ -216,7 +218,7 @@ export function PermissionRequestDecisionForm({
     candidate => candidateValue(candidate.managed_system_id) === pickedScope,
   );
   // Require another explicit choice even if a later checklist change or refresh brings this candidate back.
-  if (action === 'approve' && pickedScopeUnsupported) setScopeChoice({ kind: 'unavailable', value: pickedScope });
+  if (pickedScopeUnsupported) setScopeChoice({ kind: 'unavailable', value: pickedScope });
   const scopeUnavailable = scopeChoice.kind === 'unavailable' || pickedScopeUnsupported;
   const scope = scopeUnavailable ? '' : pickedScope ?? REQUESTED_SCOPE;
   const hasManagedScope = approvedItems.some(item => requestedScopeTargetLabel(item, lang) === null);
@@ -269,7 +271,7 @@ export function PermissionRequestDecisionForm({
     onDraftChanged?.({
       revision: request.revision,
       nonEmpty:
-        pickedAction !== DECISION_DRAFT_START.action ||
+        action !== DECISION_DRAFT_START.action ||
         reason !== DECISION_DRAFT_START.reason ||
         policyCitation !== DECISION_DRAFT_START.policyCitation ||
         peerReviewerAbsence !== DECISION_DRAFT_START.peerReviewerAbsence ||
@@ -284,7 +286,7 @@ export function PermissionRequestDecisionForm({
     request.revision,
     initialExpirationDate,
     request.requested_managed_system_id,
-    pickedAction,
+    action,
     reason,
     policyCitation,
     peerReviewerAbsence,
@@ -311,7 +313,7 @@ export function PermissionRequestDecisionForm({
     (result) => onDecisionSucceeded?.(result),
   );
   const hasDraft =
-    pickedAction !== DECISION_DRAFT_START.action ||
+    action !== DECISION_DRAFT_START.action ||
     reason.trim() !== DECISION_DRAFT_START.reason ||
     policyCitation.trim() !== DECISION_DRAFT_START.policyCitation ||
     peerReviewerAbsence.trim() !== DECISION_DRAFT_START.peerReviewerAbsence ||
@@ -320,7 +322,7 @@ export function PermissionRequestDecisionForm({
     scopeChoice.kind !== DECISION_DRAFT_START.scopeChoice.kind ||
     scopeNarrow !== DECISION_DRAFT_START.scopeNarrow;
   const surface = useFormSurface({
-    values: { pickedAction, reason, policyCitation, peerReviewerAbsence, expirationMode, expirationDate, scopeChoice, scopeNarrow },
+    values: { action, reason, policyCitation, peerReviewerAbsence, expirationMode, expirationDate, scopeChoice, scopeNarrow },
     dirty: hasDraft && !reviewBlocked && !mutation.isSuccess,
     active: true,
     modal: true,

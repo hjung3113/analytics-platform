@@ -32,6 +32,8 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
   const { notify } = useHostNotice();
   const copy = PERMISSION_GRANTS_COPY[useHostLang()].directGrant;
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: ({ body, idempotencyKey }: { body: DirectPermissionGrantBatch; idempotencyKey: string }) =>
       createDirectPermissionGrantBatch(body, idempotencyKey),
     retry: false,
@@ -58,6 +60,8 @@ export function useDirectPermissionGrant(
   const copy = PERMISSION_GRANTS_COPY[lang].directGrant;
 
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: ({ body, idempotencyKey }) => createDirectPermissionGrant(body, idempotencyKey),
     retry: false,
     onMutate: () => adminDataBoundary(queryClient),

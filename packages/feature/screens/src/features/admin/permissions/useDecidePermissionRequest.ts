@@ -50,6 +50,8 @@ export function useDecidePermissionRequest(
   const decisionCopy = PERMISSION_DECISION_TEXT[lang];
 
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: async ({
       batch,
       id,
