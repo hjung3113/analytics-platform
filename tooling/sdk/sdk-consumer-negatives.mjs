@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { releaseTarball, writeKitProject } from './sdk-consumer-check.mjs';
-import { scanBuildOutput } from './sdk-kit-check.mjs';
+import { scanBuildOutput } from './build-output-scan.mjs';
 import { checkManifests, readTarEntry } from './sdk-bundle-check.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');

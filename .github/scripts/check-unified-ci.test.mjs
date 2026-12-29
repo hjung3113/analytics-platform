@@ -176,7 +176,11 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
   const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
   const steps = staticJob.split('\n      - ');
   const step = (text) => { const found = steps.filter((s) => s.includes(text)); assert.equal(found.length, 1, text); return found[0]; };
-  const onPr = step('run: pnpm --filter @ap/platform-web check:start-size');
+  const onPr = step('pnpm --filter @ap/platform-web check:start-size');
+  // #5083: the scan reads the real bundle right after its build, in the same step.
+  assert.match(onPr, /check:start-size\n {10}node ops\/platform-api\/scripts\/release\/web-image-output-check\.mjs --dir apps\/platform-web\/dist(\n|$)/);
+  const scan = readFileSync(new URL('../../tooling/sdk/build-output-scan.mjs', import.meta.url), 'utf8');
+  assert.ok([...scan.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('node:')), 'the classifier names this one file, so the scan imports nothing else of the repository');
   assert.match(onPr, /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name == 'pull_request' && \(needs\.changes\.result == 'success' && needs\.changes\.outputs\.bundle \|\| ''\) != 'false' \}\}/);
   // Only the size gate and the guards inside that build. The marker check on the real output stays with the main push.
   assert.match(step('check-lazy-chunks.mjs apps/platform-web/dist'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
