@@ -10,10 +10,10 @@ const SPACING = 160;
 const millis = (time: number) => `.${String(new Date(time).getUTCMilliseconds()).padStart(3, '0')}`;
 
 /** The ticks of an analysis timeline, down to single milliseconds. */
-export function timelineTicks(view: readonly [number, number], width: number, format: ((time: number) => string) | undefined, spacing = SPACING): AxisTick[] {
-  const span = view[1] - view[0], wanted = span / Math.max(1, Math.floor(width / spacing));
+export function timelineTicks(view: readonly [number, number], width: number, format: ((time: number) => string) | undefined): AxisTick[] {
+  const span = view[1] - view[0], wanted = span / Math.max(1, Math.floor(width / SPACING));
   // The minutes of a lane timeline, unless none of them falls in the view.
-  const coarse = wanted > 30 * SECOND_MS ? niceTicks([view[0], view[1]], width, spacing) : [];
+  const coarse = wanted > 30 * SECOND_MS ? niceTicks([view[0], view[1]], width, SPACING) : [];
   const step = coarse.length ? undefined : FINE_STEPS.find(each => each >= wanted && each <= span) ?? FINE_STEPS.filter(each => each <= span).at(-1) ?? 1;
   const times = [...coarse];
   if (step !== undefined) for (let time = Math.ceil(view[0] / step) * step; time <= view[1]; time += step) times.push(time);

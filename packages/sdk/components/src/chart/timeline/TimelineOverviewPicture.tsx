@@ -92,12 +92,10 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
           const [left, right] = part;
           const next = Math.min(right, left + PAINT_BATCH);
           context.clearRect(left, 0, next - left, height);
-          pixels.paint(left, next, (lane, x, color, opacity) => {
+          pixels.paint(left, next, (lane, x, color) => {
             context.fillStyle = colors[color] ?? fallback;
-            context.globalAlpha = opacity;
             context.fillRect(x, lane * pitch, 1, laneHeight);
           });
-          context.globalAlpha = 1;
           if (next === right) dirty.shift(); else part[0] = next;
         }
       } while (performance.now() < deadline);

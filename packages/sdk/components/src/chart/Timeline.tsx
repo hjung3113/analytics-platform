@@ -364,33 +364,37 @@ export function Timeline(props: TimelineProps) {
       {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
-    {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative scrollbar-panel overflow-x-auto', props.fill && 'min-h-0 flex-1 overflow-y-hidden')}>
-      <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
-        {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
-        <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
-        <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
-          <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
-            onDoubleClick={event => {
-              const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
-              if (place) at?.showBar(place);
-            }}
-            onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
-            onPointerMove={event => {
-              const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
-              const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
-              event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
-              showGutterName(event.currentTarget, hit?.name, hit?.drawn);
-            }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
-          <div className="pointer-events-none sticky top-0 h-0">
-            <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+    <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
+      <div className={cn('min-w-[352px]', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+        {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
+          <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
+            {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
+            <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
+            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+              <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
+                onDoubleClick={event => {
+                  const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
+                  if (place) at?.showBar(place);
+                }}
+                onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
+                onPointerMove={event => {
+                  const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
+                  const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
+                  event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
+                  showGutterName(event.currentTarget, hit?.name, hit?.drawn);
+                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+              <div className="pointer-events-none sticky top-0 h-0">
+                <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+              </div>
+              <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
+            </div>
           </div>
-          <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
-        </div>
+        </div>}
+        {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
+          view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan}
+          wheelGesture={event => state.gestureOf(event, 'plot')} />}
       </div>
-    </div>}
-    {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
-      view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan}
-      wheelGesture={event => state.gestureOf(event, 'plot')} />}
+    </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">

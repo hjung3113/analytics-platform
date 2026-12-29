@@ -217,6 +217,7 @@ export class TimelineViewStore implements TimelineView {
       this.end('overview');
       this.begin('overview');
       if (this.#run) this.#run.release = release;
+      this.refreshSteps();
       return this.#run;
     });
     const owns = () => this.#run === run && this.#target === target;
@@ -265,7 +266,7 @@ export class TimelineViewStore implements TimelineView {
   refreshSteps() {
     const run = this.#run;
     let now: TimelineViewState | undefined;
-    const differs = (saved: TimelineViewState) => changed(this.#effective(saved), now ??= this.#effective(), true);
+    const differs = (saved: TimelineViewState) => run?.kind !== 'overview' && changed(this.#effective(saved), now ??= this.#effective(), true);
     this.steps.refresh(differs, run?.kind === 'reveal' && run.by === 'person' && differs(run.before));
   }
   back(): Partial<TimelineViewState> | undefined {

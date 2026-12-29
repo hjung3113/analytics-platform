@@ -1888,7 +1888,7 @@ describe('timeline replacement place handover', () => {
 });
 
 describe('whole-period strip', () => {
-  it('picks the greatest accumulated time in each lane and pales a mostly idle pixel', () => {
+  it('picks the greatest accumulated time in each lane', () => {
     const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
     const bars = { ...chunk, from: 0, to: 200,
       start: Float64Array.of(0, 10, 15, 30, 100), end: Float64Array.of(10, 15, 30, 38, 200) };
@@ -1896,8 +1896,21 @@ describe('whole-period strip', () => {
     const found = vi.fn();
     pixels.paint(0, 2, found);
     expect(found.mock.calls.map(([lane, x, color]) => [lane, x, color])).toEqual([[0, 0, 0], [1, 0, 1], [1, 1, 0]]);
-    expect(found.mock.calls[0]?.[3]).toBeCloseTo(0.2 + 0.8 * 0.33);
-    expect(found.mock.calls[2]?.[3]).toBe(1);
+  });
+
+  it('paints a barely busy overview pixel at full strength and leaves its idle neighbour empty', () => {
+    const sparse = { ...chunk, start: Float64Array.of(10 * S), end: Float64Array.of(10 * S + 10) };
+    shown({
+      overview: true, data: { ...data, chunks: [sparse] },
+      rows: { rows: [rows.rows[0]!], placements: new Map([[sparse.key, { row: Uint32Array.of(0) }]]) },
+    });
+    const picture = screen.getByRole('slider').querySelector('canvas')!;
+    let alpha = 1;
+    const drawn = logs.get(picture)?.flatMap(([op, x]) => {
+      if (op === '=globalAlpha') alpha = Number(x);
+      return op === 'fillRect' ? [[x, alpha]] : [];
+    });
+    expect(drawn).toEqual([[10, 1]]);
   });
 
   function setup(time: [number, number] = [100 * S, 110 * S]) {
@@ -1911,6 +1924,96 @@ describe('whole-period strip', () => {
     const up = (x: number) => { fireEvent.pointerUp(track, { ...at(x), buttons: 0 }); flush(); };
     return { ...rendered, view, strip, track, down, move, up, time };
   }
+
+  it('extends both resize targets outside a 24 px window and leaves its middle movable', () => {
+    const { view, strip, track, down, up } = setup();
+    const window = strip.querySelector<HTMLElement>('[data-timeline-window]')!;
+    const start = window.querySelector<HTMLElement>('[data-timeline-edge="start"]')!;
+    const end = window.querySelector<HTMLElement>('[data-timeline-edge="end"]')!;
+    expect(track.style.getPropertyValue('--timeline-window-width')).toBe('24px');
+    expect(start).toHaveClass('w-[16px]', 'left-0', '-translate-x-1/2');
+    expect(end).toHaveClass('w-[16px]', 'right-0', 'translate-x-1/2');
+    for (const edge of [start, end]) {
+      expect(edge.firstElementChild).toHaveClass('w-px');
+      expect(edge.lastElementChild).toHaveClass('h-4', 'w-1');
+    }
+    down(89, start); up(91);
+    expect(view.get().time).toEqual([102 * S, 110 * S]);
+    down(123, end); up(125);
+    expect(view.get().time).toEqual([102 * S, 112 * S]);
+    down(107, window); up(110);
+    expect(view.get().time).toEqual([105 * S, 115 * S]);
+  });
+
+  it('places keyboard focus styling on the window and keeps focus through a pointer drag', () => {
+    const { view, strip, down, up } = setup();
+    const window = strip.querySelector<HTMLElement>('[data-timeline-window]')!;
+    act(() => { strip.focus(); });
+    expect(document.activeElement === strip).toBe(true);
+    expect(strip.className).not.toContain('focus-visible:outline-2');
+    expect(window.className).toContain('group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2');
+    expect(strip).not.toHaveAttribute('data-pointer-focus');
+    act(() => { region().focus(); });
+    down(105, window); up(109);
+    expect(document.activeElement === strip).toBe(true);
+    expect(strip).toHaveAttribute('data-pointer-focus');
+    fireEvent.keyDown(strip, { key: 'ArrowRight', code: 'ArrowRight' });
+    fireEvent.keyUp(strip, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(view.get().time).toEqual([106_500, 116_500]);
+    expect(strip).not.toHaveAttribute('data-pointer-focus');
+  });
+
+  it('centres the duration beside the 64 px picture', () => {
+    const { strip, track } = setup([0, 20 * S]);
+    const duration = within(strip).getByText('화면 20초');
+    expect(duration.parentElement === track).toBe(true);
+    expect(duration).toHaveClass('end-full', 'top-1/2', '-translate-y-1/2');
+    expect(track.querySelector('canvas')?.height).toBe(64);
+  });
+
+  it.each([false, true])('shares the plot origin after narrow horizontal scrolling (fill=%s)', fill => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('overflow-x-auto')) return 260;
+      // The shared 352 px content includes the overview inset and the row scrollbar.
+      return this.classList.contains('overflow-y-auto') ? 329 : 0;
+    });
+    shown({ overview: true, fill });
+    const plot = canvas();
+    const viewport = plot.closest<HTMLElement>('.overflow-x-auto')!;
+    const track = screen.getByRole('slider').querySelector<HTMLElement>('[data-timeline-track]')!;
+    viewport.scrollLeft = 47;
+    fireEvent.scroll(viewport);
+    // jsdom does not lay out descendants. The scroll displacement applies only inside its content box.
+    const left = (element: HTMLElement, inset: number) => inset - (viewport.contains(element) ? viewport.scrollLeft : 0);
+    expect(left(track, GUTTER)).toBe(left(plot, 0) + GUTTER);
+    expect(track.style.getPropertyValue('--timeline-window-width')).toBe(`${329 - GUTTER}px`);
+  });
+
+  it.each(['pointer', 'key'] as const)('enables toolbar undo at the end of a %s move', input => {
+    const { view, strip, down, move, up, time } = setup();
+    const undo = screen.getByRole('button', { name: '보기 되돌리기' });
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
+    if (input === 'pointer') {
+      // A previous step is held while the pointer owns the view.
+      act(() => { view.set({ time: [95 * S, 105 * S] }); });
+      act(() => { view.set({ time }, { by: 'person' }); }); flush();
+      expect(undo).toHaveAttribute('aria-disabled', 'false');
+      down(105, strip.querySelector<HTMLElement>('[data-timeline-window]')!);
+      expect(undo).toHaveAttribute('aria-disabled', 'true');
+      move(127);
+      expect(undo).toHaveAttribute('aria-disabled', 'true');
+      up(127);
+    } else {
+      act(() => { strip.focus(); });
+      fireEvent.keyDown(strip, { key: 'ArrowRight', code: 'ArrowRight' });
+      expect(undo).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.keyUp(strip, { key: 'ArrowRight', code: 'ArrowRight' });
+    }
+    expect(undo).toHaveAttribute('aria-disabled', 'false');
+    if (input === 'pointer') fireEvent.click(undo);
+    else fireEvent.keyDown(strip, { key: 'z', code: 'KeyZ', ctrlKey: true });
+    expect(view.get().time).toEqual(time);
+  });
 
   it('keeps the exact width and grab offset inside a widened window', () => {
     const { view, strip, track, down, move, up, time } = setup();

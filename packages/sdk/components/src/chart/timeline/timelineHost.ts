@@ -161,7 +161,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // Layout of the rows can add or remove the scrollbar before the outer box changes.
     if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
     if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
-    const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
+    const nextWidth = scroll.clientWidth || scroll.getBoundingClientRect().width || 600;
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
     if (key === sizeKey) return;
     sizeKey = key; width = nextWidth; height = nextHeight;

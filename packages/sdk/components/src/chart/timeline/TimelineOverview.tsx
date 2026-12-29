@@ -15,19 +15,18 @@ import type { TimelineViewStore } from './timelineView';
 import { panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 const backgrounds = {
-  gap: 'surface-hatched',
+  gap: 'surface-hatched [--surface-sunken:var(--chart-no-data)] [--border-subtle:var(--chart-no-data-pattern)]',
   failed: 'border border-dashed border-text-muted bg-surface-sunken',
   loading: 'border border-dotted border-chart-remainder bg-surface-sunken',
 } as const;
 
 export const TIMELINE_OVERVIEW_END_INSET = 'pe-2';
 const shortTime = (time: number) => exactTime(time).replace(/:00$/u, '');
-const TICK_PITCH = 160;
 const LABEL_GAP = 12;
 // The diagonal hatch repeats roughly every 11px along the time axis.
 const STATUS_MIN_WIDTH = '12px';
 /** Height of the picture; the time marks above it add their own line. */
-const OVERVIEW_HEIGHT = 44;
+const OVERVIEW_HEIGHT = 64;
 const MIN_WINDOW_WIDTH = 24;
 const KEY_STEP = 0.25;
 
@@ -68,6 +67,7 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
   const slider = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
+  const [pointerFocus, setPointerFocus] = useState(false);
   const current = useSyncExternalStore(
     useCallback(change => view.subscribe(change, { when: 'frame' }), [view]),
     () => view.get().time,
@@ -88,7 +88,7 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
     const measure = (text: string) => measureChartText(text, font);
     let occupied = measure(startText) + LABEL_GAP;
     const limit = plotWidth - measure(endText) - LABEL_GAP;
-    const placed = timelineTicks([from, to], plotWidth, formatTick, TICK_PITCH).filter(({ time, text }) => {
+    const placed = timelineTicks([from, to], plotWidth, formatTick).filter(({ time, text }) => {
       if (time <= from || time >= to) return false;
       const center = (time - from) / (to - from) * plotWidth, half = measure(text) / 2;
       if (center - half < occupied || center + half > limit) return false;
@@ -163,6 +163,7 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
       : moveOverviewRange(base, center - (base[0] + (base[1] - base[0]) / 2), 'window', domain);
     drag.current = { pointer, buttons, x, base: origin, grip, hold };
     setHeld({ time: base, grip });
+    setPointerFocus(true);
     slider.current?.focus({ preventScroll: true });
     track.current?.setPointerCapture?.(pointer);
     event.preventDefault();
@@ -185,6 +186,7 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
     }
     const arrow = overviewArrow(event.nativeEvent);
     if (!arrow || !width) return;
+    setPointerFocus(false);
     const time = view.get().time ?? domain;
     const delta = Math.max(1, (time[1] - time[0]) * KEY_STEP) * arrow.direction;
     view.moveTimeByKey(moveOverviewRange(time, delta, arrow.grip, domain, minimum), event.code);
@@ -198,11 +200,11 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
   return <div ref={slider} role="slider" tabIndex={0} aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`}
     aria-describedby={hint} aria-valuemin={from} aria-valuemax={Math.max(from, to - (spoken[1] - spoken[0]))} aria-valuenow={spoken[0]}
     aria-valuetext={`${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
-    onKeyDown={keyDown} onBlur={() => { finish(true); view.endKey(); view.end('wheel'); }}
-    className={`relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring ${TIMELINE_OVERVIEW_END_INSET}`}
+    data-pointer-focus={pointerFocus || undefined}
+    onKeyDown={keyDown} onBlur={() => { setPointerFocus(false); finish(true); view.endKey(); view.end('wheel'); }}
+    className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}
     style={{ '--timeline-gutter': `${gutter}px`, '--timeline-overview-height': `${OVERVIEW_HEIGHT}px` } as CSSProperties}>
     <div id={hint} className="sr-only">{m('timelineOverviewKeys')}</div>
-    <div aria-hidden className="absolute bottom-0.5 start-2 text-text-secondary">{length}</div>
     <div aria-hidden className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
       <div ref={labelLine} className="relative flex shrink-0 justify-between gap-2 text-text-secondary">
         <span className="truncate" title={startText}>{startText}</span><span className="truncate" title={endText}>{endText}</span>
@@ -216,13 +218,17 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
         onPointerDown={press} onPointerMove={moveEvent => move(moveEvent)} onPointerUp={upEvent => move(upEvent, true)}
         onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) finish(true); }}
         onLostPointerCapture={event => { if (drag.current?.pointer === event.pointerId) finish(true); }}>
+        <div className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{length}</div>
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} />
         {segments}
-        <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken/45" />
-        <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken/45" />
-        <div data-timeline-window className="absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) cursor-grab rounded border-2 border-chart-selection-outline active:cursor-grabbing">
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken/25" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken/25" />
+        <div data-timeline-window className="absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) cursor-grab border-y border-chart-selection-outline outline-0 -outline-offset-2 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2 active:cursor-grabbing">
           {(['start', 'end'] as const).map(edge => <div key={edge} data-timeline-edge={edge}
-            className={`absolute inset-y-0 w-1.5 cursor-ew-resize rounded-sm border-2 border-chart-selection-outline bg-chart-selection-outline ${edge === 'start' ? 'left-0' : 'right-0'}`} />)}
+            className={`absolute -inset-y-px grid w-[16px] cursor-ew-resize place-items-center ${edge === 'start' ? 'left-0 -translate-x-1/2' : 'right-0 translate-x-1/2'}`}>
+            <div className="absolute inset-y-0 w-px bg-chart-selection-outline" />
+            <div className="h-4 w-1 rounded-full bg-chart-selection-outline" />
+          </div>)}
         </div>
       </div>
     </div>

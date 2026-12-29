@@ -40,17 +40,16 @@ export class OverviewPixels {
     }
   }
 
-  paint(from: number, to: number, visit: (lane: number, x: number, color: number, opacity: number) => void) {
+  paint(from: number, to: number, visit: (lane: number, x: number, color: number) => void) {
     for (let row = 0; row < this.laneCount; row++) {
       const lane = itemAt(this.#lanes, row);
       for (let x = from; x < to; x++) {
-        let winner = 0, best = 0, total = 0;
+        let winner = 0, best = 0;
         for (let color = 0; color < lane.length; color++) {
           const cover = lane[color]?.[x] ?? 0;
-          total += cover;
           if (cover > 0 && cover >= best) { winner = color; best = cover; }
         }
-        if (best > 0) visit(row, x, winner, 0.2 + 0.8 * Math.min(1, total));
+        if (best > 0) visit(row, x, winner);
       }
     }
   }
