@@ -9,9 +9,11 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "ap-tsc --noEmit"
+    "typecheck": "ap-tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@ap/components": "workspace:*",
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
     "lucide-react": "^1.96.0"
@@ -28,6 +30,7 @@
     "eslint": "^10.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

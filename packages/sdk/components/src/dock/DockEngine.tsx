@@ -12,7 +12,7 @@ import { DockSeparators } from './DockSeparators';
 import { DockSurface } from './DockSurface';
 import { useOutsidePlaces } from './outsideContent';
 import { PanelHost } from './PanelHost';
-import { RetainedPanel } from './RetainedPanel';
+import { RetainedPanels } from './RetainedPanel';
 import { DOCK_SURFACE_CLASS } from './dockPresentation';
 import { dockTabById, DOCK_MOVE_POSITIONS, movableDockTab, ownedDockElements, type MoveEdit } from './dockMoveGeometry';
 import { topLevelRows } from './displayModel';
@@ -85,6 +85,7 @@ export default function DockEngine(props: DockEngineProps) {
   const m = useMessages(DOCK_MESSAGES);
   const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
+  const parking = useRef<HTMLDivElement>(null);
   const size = useRef<{ width: number; height: number } | null>(null);
   const wasMaximized = useRef<string | null>(maximizedPanelId);
   const shownReveal = useRef<DockEngineProps['reveal']>(null);
@@ -117,6 +118,10 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry, floating?.peekEdge),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, floating?.peekEdge, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
+  const { floatingGroups, floatingSlots } = useMemo(() => {
+    const floatingGroups = groups.filter(entry => entry.float);
+    return { floatingGroups, floatingSlots: floatingGroups.map(entry => entry.key) };
+  }, [groups]);
   useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -289,6 +294,14 @@ export default function DockEngine(props: DockEngineProps) {
     const tab = targetId && dockTabById(root, targetId);
     if (tab) revealDockGroup(tab);
   };
+  const bodies = new Map<string, { slot: string; body: ReactNode; groupHidden?: boolean }>();
+  if (!outside) for (const panel of panels) {
+    const owner = owners.get(panel.id);
+    if (!owner) continue;
+    bodies.set(panel.id, { slot: owner.key, groupHidden: owner.hidden, body: <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)}
+      mergeChartHead={mergeChartHead} geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
+      fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} /> });
+  }
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
       className={`${DOCK_SURFACE_CLASS} ${rows ? 'h-(--dock-rows-box)' : 'h-full'} w-full`}
@@ -308,17 +321,10 @@ export default function DockEngine(props: DockEngineProps) {
         if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
         setFocusedGroup(undefined);
       }}>
+      {!outside && <div ref={parking} data-dock-parking aria-hidden="true" />}
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
-      {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
-      {!outside && panels.map(panel => {
-        const owner = owners.get(panel.id);
-        if (owner === undefined) return null;
-        return <RetainedPanel key={panel.id} slot={() => slots.current.get(owner.key)}>
-          <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)} mergeChartHead={mergeChartHead}
-            geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
-            fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} />
-        </RetainedPanel>;
-      })}
+      {!!floatingGroups.length && <div data-dock-floats>{floatingGroups.map(renderGroup)}</div>}
+      {!outside && <RetainedPanels floatingSlots={floatingSlots} parking={parking} slot={key => slots.current.get(key)} panels={bodies} />}
       <div ref={native.preview} data-dock-native-target hidden />
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below style={rows.bottomInset ? { '--dock-drop-bottom': `${rows.bottomInset}px` } as CSSProperties : undefined}
