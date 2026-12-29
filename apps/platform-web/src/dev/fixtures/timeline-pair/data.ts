@@ -20,7 +20,7 @@ export type Bars = {
   /** The source has no data here, for one Module or (`null`) for all; bars that would start inside are missing. */
   gaps: { module: string | null; from: number; to: number }[];
 };
-const HOUR = 3_600_000;
+export const HOUR = 3_600_000;
 type Raw = { s: number; e: number; module: string; motion: number; route: string; w: number[]; link: number };
 
 export function makeBars(hours: number): Bars {

@@ -9,7 +9,7 @@ import type { ViewHold } from './timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 /** The time, size and scroll one frame is drawn with. */
-export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number };
+export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number; rasterOrigin?: number };
 /** A tick of the time axis. */
 export type AxisTick = { time: number; text: string };
 export type TimelineElements = {
@@ -28,6 +28,8 @@ export type TimelineHover = { text: string | null; ofFrame: boolean | 'recheck' 
 export type TimelineScene = {
   /** Width kept for the row names. */
   gutter: number;
+  /** Aligns the plot clip and pointer boundary to the first raster column. */
+  pixelPlot?: boolean;
   /** Which gesture an event starts. Omitted, a drag moves the time and Ctrl+wheel zooms it. */
   gestureOf?: GestureOf;
   /** What an analysis timeline has beyond that. With it, a drag that is cancelled puts back what was there before it. Omitted, only the brush picks a range. */
@@ -49,10 +51,12 @@ export type TimelineScene = {
   };
   /** The shortest time the view goes to, 1 ms when omitted. A shorter one is widened around its middle. */
   leastSpan?: () => number | undefined;
-  /** Whether a frame is so full that it is drawn with one canvas px per CSS px while the view moves, and sharp once it rests. Omitted, always sharp. */
-  coarse?: () => boolean;
-  /** Makes a part of the sharp frame that follows a coarse one, and says whether it is ready. Asked again until then, so that no single frame has all of it to do. */
-  sharpen?: (frame: TimelineFrame) => boolean;
+  /** Drops the exact strip being prepared for the previous view. */
+  moved?: () => void;
+  /** Advances the exact strip after movement stops and requests a draw when it is ready. */
+  sharpen?: (frame: TimelineFrame) => 'draw' | 'done' | 'continue';
+  /** Prepares another slice of window records and reports whether work remains. */
+  warm?: () => boolean;
   domain: () => readonly [number, number];
   /** Height of all rows. */
   contentHeight: () => number;
@@ -89,14 +93,17 @@ export type TimelineScene = {
 };
 
 /** Clips to the plot while `draw` runs. */
-export function inPlot(ctx: CanvasRenderingContext2D, { gutter, plotWidth, height }: TimelineFrame, draw: () => void) {
-  ctx.save(); ctx.beginPath(); ctx.rect(gutter, 0, plotWidth, height); ctx.clip();
+const plotStart = ({ gutter, rasterOrigin, ratio }: TimelineFrame) => rasterOrigin === undefined ? gutter : rasterOrigin / ratio;
+export function inPlot(ctx: CanvasRenderingContext2D, frame: TimelineFrame, draw: () => void) {
+  const { plotWidth, height, rasterOrigin, ratio } = frame;
+  const wide = rasterOrigin === undefined ? plotWidth : Math.round(plotWidth * ratio) / ratio;
+  ctx.save(); ctx.beginPath(); ctx.rect(plotStart(frame), 0, wide, height); ctx.clip();
   draw();
   ctx.restore();
 }
 /** The height of the rows in a timeline of this height (360 px when it is not given), its axis taken off. */
 export const plotHeight = (boxHeight: number | undefined) => Math.max(24, (boxHeight !== undefined && Number.isFinite(boxHeight) ? boxHeight : 360) - HEADER_HEIGHT);
-/** How long the view must rest before a coarse frame is drawn again sharp. */
+/** How long the view must rest before drawing the exact picture. */
 const REST_MS = 120;
 /** One px of a drag that zooms. */
 const DRAG_ZOOM = 0.01;
@@ -152,7 +159,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (!scene.box?.visible()) { boxOpen = false; return null; }
     if (boxOpen) return undefined;
     if (!restore) return null;
-    boxOpen = true;
+    boxOpen = true; stand();
     const offset = scene.box.restore();
     schedule();
     return offset;
@@ -173,23 +180,51 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
     scene.onResize?.(width - gutter);
+    stand();
     restyle(appearanceChanged);
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
-  /** The view moved: a full frame stays coarse until nothing has moved for a while. */
-  function moved() {
-    if (destroyed) return;
+  let moving = false, prepares = false, lastMoveAt = 0;
+  function stopWork() {
     if (resting !== null) clearTimeout(resting);
-    resting = scene.coarse?.() ? setTimeout(sharpen, REST_MS) : null;
+    resting = null;
+  }
+  function stand() {
+    stopWork();
+    moving = false;
+  }
+  function moved() {
+    if (destroyed || !scene.sharpen) return;
+    stopWork();
+    moving = true;
+    lastMoveAt = performance.now();
+    scene.moved?.();
   }
   function sharpen() {
-    const offset = scene.look?.();
-    if (offset === null) { resting = null; return; }
-    if (scene.sharpen?.({ ...nextFrame(offset), ratio: sharp() }) === false) { resting = setTimeout(sharpen, 0); return; }
-    resting = null; schedule();
+    resting = null;
+    const offset = scene.look?.(false);
+    if (offset === null) { stand(); return; }
+    const result = scene.sharpen?.(nextFrame(offset));
+    if (result === 'continue') resting = setTimeout(sharpen, 0);
+    else {
+      moving = false;
+      if (result === 'draw') schedule();
+      else prepare(prepares);
+    }
+  }
+  function warm() {
+    resting = null;
+    if (scene.look?.(false) !== null && scene.warm?.()) resting = setTimeout(warm, 0);
+  }
+  function prepare(needed: boolean) {
+    prepares = needed;
+    if (!needed) { stand(); return; }
+    if (resting === null) {
+      if (moving) resting = setTimeout(sharpen, Math.max(0, Math.ceil(REST_MS - (performance.now() - lastMoveAt))));
+      else if (scene.warm) resting = setTimeout(warm, 0);
+    }
   }
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
-  const rowsRatio = () => resting !== null && scene.coarse?.() ? 1 : sharp();
   /** An empty canvas of this size, or one full of `ground`. The whole surface is painted once, as that is most of what a frame costs without a graphics card. */
   function setup(target: HTMLCanvasElement, h: number, dpr: number, ground?: ThemeColorToken) {
     const [wide, high] = [Math.round(width * dpr), Math.round(h * dpr)], ctx = target.getContext('2d'), fits = target.width === wide && target.height === high;
@@ -201,9 +236,13 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (ground) { ctx.fillStyle = color(ground); ctx.fillRect(0, 0, width, h); } else ctx.clearRect(0, 0, width, h);
     return ctx;
   }
-  const nextFrame = (offset = scene.look?.() ?? 0): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: offset, ratio: rowsRatio() });
+  function nextFrame(offset = scene.look?.() ?? 0): TimelineFrame {
+    const ratio = sharp();
+    return { view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: offset, ratio,
+      rasterOrigin: scene.pixelPlot ? Math.round(gutter * ratio) : undefined };
+  }
   function discardFrame() {
-    drawn = null; scene.drawnNothing();
+    stand(); drawn = null; scene.drawnNothing();
     if (lastHover !== null) dropHover();
   }
   function frame() {
@@ -254,7 +293,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (hoverOfFrame === true || (!changed && !resized)) return;
     if (!hoverPoint || drag) { dropHover(); return; }
     const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
-    const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
+    const hit = x >= plotStart(next) && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
     if (!hit || hit.text === null) { dropHover(); return; }
     hoverOfFrame = hit.ofFrame;
     const renewed = lastHover !== hit.text;
@@ -317,7 +356,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     setView(zoomTimeRange(from, factor, anchor, scene.domain(), scene.leastSpan?.()));
   }
   const partAt = (event: MouseEvent): TimelinePart | null => {
-    const inNames = event.clientX - canvas.getBoundingClientRect().left < gutter;
+    const start = drawn && event.currentTarget === canvas ? plotStart(drawn) : gutter;
+    const inNames = event.clientX - canvas.getBoundingClientRect().left < start;
     return event.currentTarget === axis ? inNames ? null : 'axis' : inNames ? 'names' : 'plot';
   };
   function wheel(event: WheelEvent) {
@@ -413,7 +453,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (event.currentTarget !== canvas) return;
     const bounds = canvas.getBoundingClientRect();
     const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
-    hoverPoint = drawn && x >= gutter && x < drawn.width && y >= 0 && y < drawn.height ? { clientX: event.clientX, clientY: event.clientY } : null;
+    hoverPoint = drawn && x >= plotStart(drawn) && x < drawn.width && y >= 0 && y < drawn.height ? { clientX: event.clientX, clientY: event.clientY } : null;
     const { text, ofFrame } = drawn ? scene.hoverAt(x, y) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
     if (lastHover !== text) { lastHover = text; scene.onHover(text); }
@@ -500,7 +540,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     watchResolution();
   } else resize();
   return {
-    color, font, schedule,
+    color, font, schedule, moved, stand, prepare, moving: () => moving,
     plotWidth: () => width - gutter,
     /** Paint synchronously when an export needs the first frame. */
     drawNow() {
@@ -529,7 +569,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       boxOpen = false; sizeKey = ''; resize();
     },
     destroy() {
-      destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
+      destroyed = true; stand(); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
       canvas.removeEventListener('wheel', onWheel); spacer.removeEventListener('wheel', onWheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
       canvas.removeEventListener('pointerleave', pointerLeave);
       scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', viewportResized); window.removeEventListener('blur', onBlur);

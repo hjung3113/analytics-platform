@@ -216,17 +216,17 @@ it('goes to no shorter time than that by a view given to it either', () => {
   const plain = timeline(); plain.host.setView([500, 510]); expect(plain.host.view()).toEqual([500, 510]);
 });
 
-it('stays coarse after the last move until the sharp frame is made, part by part', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); vi.stubGlobal('devicePixelRatio', 2);
+it('keeps full resolution while the resting frame is made part by part', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }); vi.stubGlobal('devicePixelRatio', 2);
   try {
-    let parts = 0; const sharpen = vi.fn((_: TimelineFrame) => ++parts % 3 === 0), { host, frames } = timeline(null, { coarse: () => true, sharpen }); flush();
-    host.zoom(0.5); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    let parts = 0; const sharpen = vi.fn((_: TimelineFrame) => ++parts % 3 === 0 ? 'draw' as const : 'continue' as const), { host, frames } = timeline(null, { sharpen }); flush(); host.prepare(true);
+    host.zoom(0.5); flush(); host.prepare(true); expect(frames.at(-1)?.ratio).toBe(2);
     vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(1); expect(sharpen.mock.calls[0]?.[0].ratio).toBe(2);
     // Something else asks for a frame meanwhile: it does not have to do the rest at once.
-    host.schedule(); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    host.schedule(); flush(); expect(frames.at(-1)?.ratio).toBe(2);
     vi.advanceTimersByTime(5); expect(sharpen).toHaveBeenCalledTimes(3); flush(); expect(frames.at(-1)?.ratio).toBe(2);
     // A move in the middle begins again, and nothing goes on once the timeline is gone.
-    host.zoom(0.5); vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(4); host.zoom(0.5); vi.advanceTimersByTime(100); expect(sharpen).toHaveBeenCalledTimes(4);
+    host.zoom(0.5); flush(); host.prepare(true); vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(4); host.zoom(0.5); flush(); host.prepare(true); vi.advanceTimersByTime(100); expect(sharpen).toHaveBeenCalledTimes(4);
     host.destroy(); vi.advanceTimersByTime(500); expect(sharpen).toHaveBeenCalledTimes(4);
   } finally { vi.useRealTimers(); }
 });
@@ -326,4 +326,49 @@ it('re-judges with the current canvas rect on resize, closes when outside the pl
   getRect.mockClear();
   changed = true; host.schedule(); flush();
   expect(getRect).not.toHaveBeenCalled();
+});
+
+it('suspends preparation while hidden and cancels it on destroy', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let hidden = false;
+    const warm = vi.fn(() => true), sharpen = vi.fn(() => 'draw' as const);
+    const { host } = timeline(null, { look: () => hidden ? null : 0, warm, sharpen });
+    flush();
+    host.prepare(true);
+    vi.advanceTimersByTime(2);
+    expect(warm).toHaveBeenCalled();
+    warm.mockClear();
+    host.zoom(0.5); flush(); host.prepare(true);
+    hidden = true;
+    vi.advanceTimersByTime(120);
+    expect(sharpen).not.toHaveBeenCalled();
+    expect(warm).not.toHaveBeenCalled();
+    hidden = false;
+    host.schedule(); flush();
+    host.prepare(true);
+    host.destroy();
+    vi.advanceTimersByTime(120);
+    expect(warm).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('settles after a held time drag stops changing the view', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const sharpen = vi.fn(() => 'draw' as const);
+    const { host, point, held, frames } = timeline(null, { sharpen, gestureOf: () => 'time.zoom' });
+    flush();
+    point('pointerdown', 250);
+    point('pointermove', 350);
+    flush(); host.prepare(true);
+    expect(held.has(1)).toBe(true);
+    expect(host.view()).not.toEqual([0, 1000]);
+    const before = frames.length;
+    vi.advanceTimersByTime(120); flush();
+    expect(held.has(1)).toBe(true);
+    expect(sharpen).toHaveBeenCalledTimes(1);
+    expect(frames).toHaveLength(before + 1);
+    host.destroy();
+  } finally { vi.useRealTimers(); }
 });
