@@ -1,4 +1,5 @@
 import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
+import { TOOLTIP_SURFACE } from '../tooltipSurface';
 import * as React from 'react';
 import { Slot, Slottable } from '@radix-ui/react-slot';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
@@ -91,7 +92,7 @@ export const TooltipContent = React.forwardRef<
     sideOffset={sideOffset}
     collisionPadding={collisionPadding}
     className={cn(
-      'z-50 overflow-hidden rounded-md border border-border-subtle bg-surface-popover px-3 py-1.5 text-sm text-text-primary shadow-md',
+      TOOLTIP_SURFACE,
       TOOLTIP_CONTENT_MOTION,
       size === 'sm' && 'text-xs',
       className,

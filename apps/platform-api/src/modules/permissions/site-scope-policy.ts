@@ -3,7 +3,7 @@ import { and, eq, or } from 'drizzle-orm';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import type { CapabilityRegistry } from './capability-registry.js';
+import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
 import { activeGrantPredicate } from './grant-predicates.js';
 import type { ScopeCatalog } from './scope-catalog.js';
@@ -24,15 +24,17 @@ export function validateSiteScope(
   capability: CapabilityName, scope: GrantScope, managedSystemId: string | null,
   objectType: string | null, objectId: string | null,
   catalog: ScopeCatalog | undefined, prefix: string,
+  capabilities: CapabilityRegistry = PLATFORM_CAPABILITY_REGISTRY,
 ): void {
+  const isSiteRoom = capabilities.meta(capability).grantScope === 'site_room';
   if (scope.kind === 'managed_system') {
-    if (capability === 'scope.read') invalid(`${prefix}scope_kind`, 'scope.read requires site or site_room');
+    if (isSiteRoom) invalid(`${prefix}scope_kind`, `${capability} requires site or site_room`);
     if (scope.site !== null) invalid(`${prefix}scope_site`, 'managed_system cannot carry a site');
     if (scope.room !== null) invalid(`${prefix}scope_room`, 'managed_system cannot carry a room');
     return;
   }
-  if (capability !== 'scope.read' || !['site', 'site_room'].includes(scope.kind))
-    invalid(`${prefix}scope_kind`, 'only scope.read supports site or site_room');
+  if (!isSiteRoom || !['site', 'site_room'].includes(scope.kind))
+    invalid(`${prefix}scope_kind`, 'only site_room capabilities support site or site_room');
   if (!catalog) invalid(`${prefix}scope_kind`, 'scope catalog is not configured');
   if (managedSystemId !== null) invalid(`${prefix}managed_system_id`, 'site scope cannot carry a Managed System');
   if (objectType !== null || objectId !== null) invalid(`${prefix}object_type`, 'site scope cannot carry object authorization');
@@ -82,27 +84,43 @@ export function inScopeCatalog(scope: GrantScope, catalog?: ScopeCatalog): boole
 }
 
 /** Recipient/workspace isolation is shared by coverage checks and candidate annotations. */
-export async function activeSiteGrants(tx: Tx, workspaceId: string, actorId: string, capabilities: CapabilityRegistry) {
+export async function activeSiteGrants(
+  tx: Tx,
+  workspaceId: string,
+  actorId: string,
+  capabilities: CapabilityRegistry,
+  capability: CapabilityName = 'scope.read',
+) {
   const rows = await tx.select().from(permissionGrants).where(and(
     eq(permissionGrants.workspaceId, workspaceId), eq(permissionGrants.actorId, actorId),
-    eq(permissionGrants.capability, 'scope.read'),
+    eq(permissionGrants.capability, capability),
     or(eq(permissionGrants.scopeKind, 'site'), eq(permissionGrants.scopeKind, 'site_room')),
     activeGrantPredicate(new Date()),
   ));
   return rows.filter((row) => isGrantEligibleForAuthorization(row, row.capability, capabilities));
 }
 export async function findCoveringSiteGrant(
-  tx: Tx, workspaceId: string, actorId: string, scope: GrantScope, capabilities: CapabilityRegistry,
+  tx: Tx,
+  workspaceId: string,
+  actorId: string,
+  scope: GrantScope,
+  capabilities: CapabilityRegistry,
+  capability: CapabilityName = 'scope.read',
 ) {
-  const rows = await activeSiteGrants(tx, workspaceId, actorId, capabilities);
+  const rows = await activeSiteGrants(tx, workspaceId, actorId, capabilities, capability);
   return rows.find(row => row.scopeSite === scope.site && (row.scopeKind === 'site' ||
     (scope.kind === 'site_room' && row.scopeKind === 'site_room' && row.scopeRoom === scope.room)));
 }
 export async function scopeCatalogCandidates(
-  tx: Tx, workspaceId: string, actorId: string, capabilities: CapabilityRegistry, catalog?: ScopeCatalog,
+  tx: Tx,
+  workspaceId: string,
+  actorId: string,
+  capabilities: CapabilityRegistry,
+  catalog?: ScopeCatalog,
+  capability: CapabilityName = 'scope.read',
 ): Promise<PermissionScopeCatalogCandidate[]> {
   if (!catalog) return [];
-  const grants = await activeSiteGrants(tx, workspaceId, actorId, capabilities);
+  const grants = await activeSiteGrants(tx, workspaceId, actorId, capabilities, capability);
   return catalog.sites.map(entry => {
     const siteGranted = grants.some(row => row.scopeKind === 'site' && row.scopeSite === entry.site);
     return { site: entry.site, label: entry.label, siteGranted, rooms: entry.rooms.map(room => ({

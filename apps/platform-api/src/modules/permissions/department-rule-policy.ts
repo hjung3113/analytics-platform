@@ -14,6 +14,9 @@ export function departmentRuleCapability(capability: string, registry: Capabilit
   if (registry.meta(capability).sensitive) {
     return { error: { code: 'sensitive_capability', message: 'department rules cannot grant sensitive capabilities' } };
   }
+  if (capability !== 'scope.read' && registry.meta(capability).grantScope === 'site_room') {
+    return { error: { code: 'unsupported_site_room_capability', message: 'department rules do not support site_room capabilities other than scope.read' } };
+  }
   return { capability };
 }
 

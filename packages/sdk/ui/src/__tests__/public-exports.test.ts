@@ -1,15 +1,16 @@
 import { expect, it } from 'vitest';
 import * as ui from '../index';
+import type { IconButtonProps } from '../index';
 import type { ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, PersonLabelOption, RequiredMarkProps, ShortHashProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, StepperProps, UseValidatedSubmitOptions, UseValidatedSubmitResult, ValidateLinesOptions, ValidationErrors } from '../index';
 
 // Types are erased at runtime, so `Object.keys(ui)` cannot see them: this alias fails `tsc` if one stops being exported.
-export type PublicTypes = [ButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions<{ field: string }>, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, PersonLabelOption, RequiredMarkProps, ShortHashProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, StepperProps, UseValidatedSubmitOptions<{ field: string }>, UseValidatedSubmitResult<{ field: string }>, ValidateLinesOptions, ValidationErrors<{ field: string }>];
+export type PublicTypes = [ButtonProps, IconButtonProps, CreateDecisionUndoToastActionOptions, DecisionImpactConfirmDialogProps, DecisionReasonFieldProps, DecisionRuleKind, DecisionUndoToastAction, FormFieldProps, FormLayoutProps, FormSurfaceGuardProps, FormSurfaceOptions<{ field: string }>, GroupedSelectionGroup, GroupedSelectionItem, GroupedSelectionListProps, GroupedSelectionMessages, GroupedSelectionOptionMessages, GroupedSelectionPreset, KeyboardShortcutProps, LineErrorListMessages, LineErrorListProps, LineValidationError, LineValidationRule, PersonLabelOption, RequiredMarkProps, ShortHashProps, SkeletonBlock, SkeletonBlocksProps, SkeletonRowsProps, StepperProps, UseValidatedSubmitOptions<{ field: string }>, UseValidatedSubmitResult<{ field: string }>, ValidateLinesOptions, ValidationErrors<{ field: string }>];
 
 // An accidental drop or addition changes the platform's public primitive API (06 §13); change this list on purpose.
 const PUBLIC_EXPORTS = [
   'Alert', 'AlertDescription', 'AlertTitle',
   'Badge', 'badgeVariants',
-  'Button', 'buttonVariants',
+  'Button', 'buttonVariants', 'IconButton',
   'DECISION_RULE_KINDS', 'DecisionImpactConfirmDialog', 'DecisionReasonField', 'createDecisionUndoToastAction', 'requiredDecisionReasonError',
   'navRowVariants', 'NavCurrentMarker', 'navDrillAffordance',
   'Checkbox',

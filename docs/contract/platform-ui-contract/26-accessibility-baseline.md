@@ -18,6 +18,7 @@
 - Chart title / unit / textual summary 제공
 - Chart와 동일 데이터의 Table 접근 경로 제공
 - icon-only action에는 accessible label
+- WCAG 1.4.13의 Dismissible 예외. 대화상자나 팝오버 안에서 Esc를 누르면 이름표와 레이어가 함께 닫혀 포커스가 옮겨지므로 문구 그대로의 요건은 충족하지 않는다. Esc가 항상 레이어에 닿도록 한 동작이며 마우스로 연 이름표에도 이미 같은 규칙이 적용된다.
 - 오류 메시지는 원인/행동을 텍스트로 제공
 - fill 페이지 머리 접기의 토글 이름·포커스 이동·안내 규칙은 §12.8이 소유한다
 - 작업 영역 높이 방식(§12.8): 라디오 묶음 이름 `높이 방식`(도구줄 끝 `⋯` 메뉴의 `DropdownMenuRadioGroup`, 호스트 메뉴에서는 보이는 이름표에 `aria-labelledby`, [ADR-0130](../../adr/0130-workspace-stack-default-and-declared-stack-layout.md))과 옵션 `화면 맞춤`/`아래로 쌓기`, 좁은 폭에서 비활성이면 이유(`좁은 폭에서는 화면 맞춤으로 보입니다`)를 `aria-describedby`로 읽는다. 줄 경계 `role=separator`의 이름(줄 사이·마지막 줄 아래 두 형태)과 px 값은 §12.8 "경계"가 정하고, 그룹 `⋯`의 `아래 새 줄로 옮기기`는 끌지 않고 새 줄을 만드는 키보드 경로이며 아래 띠(`여기에 놓으면 아래에 새 줄`)는 해당 작업 영역의 탭을 끄는 동안에만 나타난다. 평소 높이 산정은 [§12.8 줄 모델과 한 줄 시작](../layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822)을 따른다

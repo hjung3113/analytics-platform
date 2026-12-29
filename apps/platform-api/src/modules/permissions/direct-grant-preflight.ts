@@ -44,7 +44,7 @@ export async function directGrantPreflight(
       request_id: request.id,
       review_route: `/admin/permissions/requests?selected=${request.id}`,
     };
-  if (scope.kind === 'site' || scope.kind === 'site_room') return { state: 'available' };
+  if (capability === 'scope.read') return { state: 'available' };
   const denies = await overlappingDenies(tx, workspaceId, actorId, capability, managedSystemId);
   if (denies.length > 0)
     return {

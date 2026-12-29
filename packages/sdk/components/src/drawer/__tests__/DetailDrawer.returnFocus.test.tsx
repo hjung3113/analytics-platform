@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
-import { DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle, isFocusUnclaimed, useDetailPanelSlotHost, useFocusHome } from '@ap/ui';
+import { DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle, IconButton, isFocusUnclaimed, useDetailPanelSlotHost, useFocusHome } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { House } from 'lucide-react';
@@ -36,6 +36,35 @@ function Slot({ name, children }: { name: string; children?: ReactNode }) {
 const tree = (ui: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>{ui}</PlatformProvider></I18nProvider>;
 const tabs = (label: string) => [{ id: 'a', label, content: <p>{label}</p> }];
 
+it.each(['Escape', 'Enter', 'pointer'])('returns to an IconButton without opening a tag after %s', async action => {
+  const outsideEscape = vi.fn();
+  function Fixture() {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    return <Slot name="Tools">
+      <IconButton label="Open detail" ref={trigger} onClick={() => setOpen(true)}
+        onKeyDown={event => { if (event.key === 'Escape') outsideEscape(); }}><House aria-hidden /></IconButton>
+      {open && <DetailDrawer title="Detail" returnFocusRef={trigger} onClose={() => setOpen(false)}
+        tabs={tabs('Body')} />}
+    </Slot>;
+  }
+  render(tree(<Fixture />));
+  const trigger = screen.getByRole('button', { name: 'Open detail' });
+  fireEvent.click(trigger);
+  const close = screen.getByRole('button', { name: /닫기|Close/ });
+  expect(close).toHaveFocus();
+  if (action === 'Escape') fireEvent.keyDown(close, { key: 'Escape' });
+  else if (action === 'Enter') {
+    // A native button's Enter default dispatches click. jsdom does not implement that default.
+    fireEvent.keyDown(close, { key: 'Enter' });
+    fireEvent.click(close, { detail: 0 });
+  } else fireEvent.click(close, { detail: 1 });
+  act(() => vi.runAllTimers());
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument();
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expect(outsideEscape).toHaveBeenCalledOnce();
+});
 
 /** The trigger is swapped for a new element (a card that re-renders its button) while the drawer is open; the ref follows the live one. */
 function Replaceable({ fallback }: { fallback?: boolean }) {

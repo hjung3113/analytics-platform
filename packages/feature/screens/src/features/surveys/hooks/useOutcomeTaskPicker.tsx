@@ -8,11 +8,13 @@ import { useOutcomeTaskSearch } from './useOutcomeTaskSearch';
 
 function PickerStatus({
   onShowingChange,
+  selectionError,
   loading,
   failed,
   empty,
 }: {
   onShowingChange: (open: boolean) => void;
+  selectionError?: string | undefined;
   loading: boolean;
   failed: boolean;
   empty: boolean;
@@ -23,17 +25,17 @@ function PickerStatus({
     return () => onShowingChange(false);
   }, [onShowingChange]);
 
-  if (failed) {
-    return <p role="alert" className="px-3 py-2 text-sm text-text-muted">{COPY.taskLoadError}</p>;
-  }
-  if (loading || empty) {
-    return (
-      <p role="status" className="px-3 py-2 text-sm text-text-muted">
-        {loading ? '불러오는 중…' : COPY.taskSearchEmpty}
-      </p>
-    );
-  }
-  return null;
+  const error = selectionError ?? (failed ? COPY.taskLoadError : undefined);
+  return (
+    <>
+      {error && <p role="alert" className="px-3 py-2 text-sm text-text-muted">{error}</p>}
+      {(loading || empty) && (
+        <p role="status" className="px-3 py-2 text-sm text-text-muted">
+          {loading ? '불러오는 중…' : COPY.taskSearchEmpty}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function useOutcomeTaskPicker({
@@ -41,11 +43,13 @@ export function useOutcomeTaskPicker({
   scope,
   systemId,
   taskId,
+  selectionError,
 }: {
   enabled: boolean;
   scope: string;
   systemId: string;
   taskId: string | null;
+  selectionError?: string | undefined;
 }) {
   const { term, waiting, setDraft } = useOutcomeTaskSearch(scope);
   const pickerId = React.useId();
@@ -92,6 +96,7 @@ export function useOutcomeTaskPicker({
     emptyContent: (
       <PickerStatus
         onShowingChange={onShowingChange}
+        selectionError={selectionError}
         loading={loading}
         failed={failure !== null}
         empty={settled && query.isSuccess && candidates.length === 0}

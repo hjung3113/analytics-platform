@@ -141,8 +141,8 @@ export const permissionGrants = permissionSchema.table(
     // indexes; this index is replaced/normalised by hand in the generated SQL.
     scopeKindCheck: check('permission_grants_scope_kind_check', sql`(
       (${t.scopeKind} = 'managed_system' AND ${t.scopeSite} IS NULL AND ${t.scopeRoom} IS NULL AND ${t.scopeSpace} IS NULL AND ${t.capability} NOT IN ('scope.read', 'saved_view.approve'))
-      OR (${t.scopeKind} = 'site' AND ${t.scopeSpace} IS NULL AND ${t.capability} = 'scope.read' AND ${t.managedSystemId} IS NULL AND ${t.scopeRoom} IS NULL AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> '')
-      OR (${t.scopeKind} = 'site_room' AND ${t.scopeSpace} IS NULL AND ${t.capability} = 'scope.read' AND ${t.managedSystemId} IS NULL AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> '' AND ${t.scopeRoom} IS NOT NULL AND btrim(${t.scopeRoom}) <> '')
+      OR (${t.scopeKind} = 'site' AND ${t.scopeSpace} IS NULL AND (${t.capability} = 'scope.read' OR left(${t.capability}, 4) = 'ext.') AND ${t.managedSystemId} IS NULL AND ${t.scopeRoom} IS NULL AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> '')
+      OR (${t.scopeKind} = 'site_room' AND ${t.scopeSpace} IS NULL AND (${t.capability} = 'scope.read' OR left(${t.capability}, 4) = 'ext.') AND ${t.managedSystemId} IS NULL AND ${t.scopeSite} IS NOT NULL AND btrim(${t.scopeSite}) <> '' AND ${t.scopeRoom} IS NOT NULL AND btrim(${t.scopeRoom}) <> '')
       OR (${t.scopeKind} = 'space' AND ${t.capability} = 'saved_view.approve' AND ${t.scopeSpace} IS NOT NULL AND btrim(${t.scopeSpace}) <> ''
         AND ${t.managedSystemId} IS NULL AND ${t.scopeSite} IS NULL AND ${t.scopeRoom} IS NULL AND ${t.objectType} IS NULL AND ${t.objectId} IS NULL)
     )`),
@@ -232,8 +232,8 @@ export const permissionRequests = permissionSchema.table(
     // tuple in hand-edited generated SQL.
     scopeKindCheck: check('permission_requests_scope_kind_check', sql`(
       (${t.requestedScopeKind} = 'managed_system' AND ${t.requestedScopeSite} IS NULL AND ${t.requestedScopeRoom} IS NULL AND ${t.requestedCapability} <> 'scope.read')
-      OR (${t.requestedScopeKind} = 'site' AND ${t.requestedCapability} = 'scope.read' AND ${t.requestedManagedSystemId} IS NULL AND ${t.requestedScopeRoom} IS NULL AND ${t.requestedScopeSite} IS NOT NULL AND btrim(${t.requestedScopeSite}) <> '')
-      OR (${t.requestedScopeKind} = 'site_room' AND ${t.requestedCapability} = 'scope.read' AND ${t.requestedManagedSystemId} IS NULL AND ${t.requestedScopeSite} IS NOT NULL AND btrim(${t.requestedScopeSite}) <> '' AND ${t.requestedScopeRoom} IS NOT NULL AND btrim(${t.requestedScopeRoom}) <> '')
+      OR (${t.requestedScopeKind} = 'site' AND (${t.requestedCapability} = 'scope.read' OR left(${t.requestedCapability}, 4) = 'ext.') AND ${t.requestedManagedSystemId} IS NULL AND ${t.requestedScopeRoom} IS NULL AND ${t.requestedScopeSite} IS NOT NULL AND btrim(${t.requestedScopeSite}) <> '')
+      OR (${t.requestedScopeKind} = 'site_room' AND (${t.requestedCapability} = 'scope.read' OR left(${t.requestedCapability}, 4) = 'ext.') AND ${t.requestedManagedSystemId} IS NULL AND ${t.requestedScopeSite} IS NOT NULL AND btrim(${t.requestedScopeSite}) <> '' AND ${t.requestedScopeRoom} IS NOT NULL AND btrim(${t.requestedScopeRoom}) <> '')
     )`),
     activeUniq: uniqueIndex('permission_requests_active_uq')
       .on(t.workspaceId, t.requesterActorId, t.requestedCapability, t.requestedScopeKind, t.requestedScopeSite, t.requestedScopeRoom)

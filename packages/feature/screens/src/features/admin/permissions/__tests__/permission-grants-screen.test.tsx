@@ -2901,6 +2901,82 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     expect(posted(api)).toBe(false);
   });
 
+  test.each(['offered', 'removed'] as const)('opens a declared Site·process link once and waits for its first catalog (%s)', async (outcome) => {
+    const capability = 'ext.sample.edit';
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, {
+      candidates: [{ ...DEFAULT_GRANT_CANDIDATE, capability, managed_system_id: null, scope_kinds: ['site', 'site_room'] }],
+    }) } });
+    let release!: () => void;
+    const catalogWait = new Promise<void>(resolve => { release = resolve; });
+    const respond = apiRequestMock.getMockImplementation();
+    if (!respond) throw new Error('API response fixture was not installed');
+    const path = `/permission-requests/scope-candidates?capability=${capability}`;
+    const catalog = vi.fn(async () => {
+      await catalogWait;
+      return { sites: [{
+        site: outcome === 'offered' ? 'S1' : 'S2', label: '', siteGranted: false, rooms: [{ room: 'R1', granted: false }],
+      }] };
+    });
+    apiRequestMock.mockImplementation(async (method, url, parser, options) => {
+      if (url === path) return { data: await parseWith(parser, await catalog()) };
+      if (url === '/me/permissions/declared-capabilities') {
+        return { data: await parseWith(parser, { items: [{ id: capability, display_name: '샘플 편집', sensitive: false, requestable: true, grant_scope: 'site_room' }] }) };
+      }
+      return respond(method, url, parser, options);
+    });
+    const { router } = renderScreen(`/admin/permissions/grants?grantCapability=${capability}&grantSite=S1&grantRoom=R1`);
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    const form = within(dialog);
+    expect(await form.findByRole('radio', { name: /샘플 편집/ })).toBeChecked();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(catalog).toHaveBeenCalledTimes(1);
+    const submit = form.getByTestId('direct-grant-submit');
+    const footer = form.getByTestId('direct-grant-selected');
+    const reason = form.getByLabelText('사유 · 필수');
+    if (outcome === 'removed') {
+      for (const field of [reason, form.getByLabelText('정책 근거 · 필수'), form.getByLabelText('동료 검토자 부재 사유 · 필수')]) {
+        fireEvent.change(field, { target: { value: '검토를 마쳤습니다.' } });
+      }
+    }
+    const loading = 'Site·공정 후보를 불러오는 중입니다.';
+    expect(form.getByText(loading, { exact: true })).toBeVisible();
+    expect(footer).toHaveTextContent(`샘플 편집 (ext.sample.edit) · ${loading}`);
+    expect(submit).toHaveAccessibleDescription(footer.textContent ?? '');
+    expect(submit).toBeDisabled();
+    await act(async () => { fireEvent.click(submit); });
+    expect(posted(api)).toBe(false);
+    await act(async () => { release(); });
+    const site = await form.findByRole('combobox', { name: 'Site' });
+    if (outcome === 'offered') {
+      expect(site).toHaveTextContent('S1');
+      expect(form.getByRole('combobox', { name: '공정' })).toHaveTextContent('R1');
+      await userEvent.setup().keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+      expect(grantKeys(router)).toEqual([]);
+      expect(catalog).toHaveBeenCalledTimes(1);
+    } else {
+      expect(site).toHaveTextContent('Site 선택');
+      expect(footer).toHaveTextContent('샘플 편집 (ext.sample.edit) · Site와 공정을 선택하세요.');
+      expect(submit).toHaveAccessibleDescription(footer.textContent ?? '');
+      expect(submit).toBeDisabled();
+      expect(reason).toHaveValue('검토를 마쳤습니다.');
+      await act(async () => { fireEvent.click(submit); });
+    }
+    expect(posted(api)).toBe(false);
+  });
+
+  test('explains a Site link for a declared workspace-wide right using the grant options', async () => {
+    const capability = 'ext.sample.note';
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, {
+      candidates: [{ ...DEFAULT_GRANT_CANDIDATE, capability, managed_system_id: null }],
+    }) } });
+    const { router } = renderScreen(`/admin/permissions/grants?grantCapability=${capability}&grantSite=S1`);
+    expect(await screen.findByText(/본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다/)).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
   test.each([
     ['a target the reader cannot be granted', `grantCapability=voc.triage&grantSystem=${MANAGED_SYSTEM_ID}`, 'allowed', /본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다/],
     ['a workspace that forbids self approval', `grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`, 'forbidden', /자기 승인을 허용하지 않아/],

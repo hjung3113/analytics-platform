@@ -1,4 +1,5 @@
 import type {
+  EntityLinkDto,
   SurveyType as SharedSurveyType,
   SurveyDto,
   SurveyQuestionDto,
@@ -17,7 +18,9 @@ export type QuestionKind = SurveyQuestionKind;
  * drifting from what the backend actually sends.
  */
 export type SurveyQuestion = SurveyQuestionDto;
-export type Survey = SurveyDto;
+export type Survey = SurveyDto & {
+  outcome_task_link?: EntityLinkDto | null | undefined;
+};
 
 export interface CreateSurveyInput {
   starting_point?: SurveyStartingPoint;
@@ -31,28 +34,23 @@ export interface CreateSurveyInput {
   outcome_task_id?: string;
 }
 
-export type SurveyPatchInput = Partial<
-  Omit<CreateSurveyInput, 'starting_point' | 'outcome_task_id'>
-> & {
-  outcome_task_id?: string | null;
-};
-
-/**
- * Strict question-route input: absent optional fields must be omitted, never
- * null. `branch_parent_question_id` is the one exception — the route reads
- * `undefined` as "leave as is" and an explicit `null` as "clear the branch"
- * (#192), so clearing a branch is the only case that may send a null.
- */
-export interface QuestionInput {
+export interface DraftQuestionInput {
+  id: string;
   kind: QuestionKind;
   prompt: string;
   is_required?: boolean;
-  options?: Array<{ key: string; label: string }>;
-  rating_min?: number;
-  rating_max?: number;
-  rating_low_label?: string;
-  rating_high_label?: string;
-  sort_order?: number;
+  options?: Array<{ key: string; label: string }> | null;
+  rating_min?: number | null;
+  rating_max?: number | null;
+  rating_low_label?: string | null;
+  rating_high_label?: string | null;
   branch_parent_question_id?: string | null;
-  branch_trigger_option_key?: string;
+  branch_trigger_option_key?: string | null;
+}
+
+export interface DraftSaveInput {
+  title: string;
+  description: string | null;
+  questions: DraftQuestionInput[];
+  outcome_task_id?: string | null;
 }

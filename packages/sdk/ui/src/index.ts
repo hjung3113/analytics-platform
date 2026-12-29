@@ -1,4 +1,5 @@
 export { Button, buttonVariants, type ButtonProps } from './components/Button';
+export { IconButton, type IconButtonProps } from './components/IconButton';
 export { Dot, StatusBadge, type Tone } from './components/StatusBadge';
 export { Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell } from './components/Table';
 export * from './components/shadcn/alert';

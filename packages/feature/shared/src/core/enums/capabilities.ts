@@ -82,6 +82,8 @@ export type Capability = (typeof CAPABILITIES)[number];
  *   `modules/task-requests/service.ts`.
  */
 export type AdminModuleBypass = 'none' | 'unless_denied' | 'always';
+/** Grant unit of a capability: workspace (default, including Managed System scopes) or site_room (Site / Site·room only). */
+export type CapabilityGrantScope = 'workspace' | 'site_room';
 
 export const FINDING_SCREEN_ROLE_FLOOR = 'developer' satisfies RoleLevel;
 
@@ -352,6 +354,13 @@ export function isSessionOnlyCapability(cap: Capability): boolean {
 
 export function isTokenOnlyCapability(cap: Capability): boolean {
   return CAPABILITY_META[cap].tokenOnly === true;
+}
+
+/** Platform capabilities granted per Site or process (ADR-0192): they take only `site`/`site_room` grants and never open a menu. */
+const SITE_ROOM_CAPABILITIES: ReadonlySet<Capability> = new Set<Capability>(['scope.read']);
+
+export function grantScopeFor(cap: Capability): CapabilityGrantScope {
+  return SITE_ROOM_CAPABILITIES.has(cap) ? 'site_room' : 'workspace';
 }
 
 /** Capability names an API token may carry as scopes: non-session-only capabilities. */
