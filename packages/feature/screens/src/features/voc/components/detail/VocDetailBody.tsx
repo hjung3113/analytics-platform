@@ -18,6 +18,7 @@ import { NextActionFooter } from './NextActionFooter';
 import { NoFollowUpSection } from './NoFollowUpSection';
 import { PublicUpdateReviewModal } from './PublicUpdateReviewModal';
 import { type RereadFailure, RereadFailedNotice } from './RereadFailedNotice';
+import { ScreenInfoSection } from './ScreenInfoSection';
 import { SimilarVocSection } from './SimilarVocSection';
 import { TriageBlock } from './TriageBlock';
 import type { DetailCloseGuard } from './useDetailCloseGuard';
@@ -156,6 +157,7 @@ export function VocDetailBody({
         <DescriptionSection voc={voc} isReporterOnOwnVoc={isReporterOnOwnVoc} />
         {/* Managed System and source context remain visible below the body. */}
         <IdentityMetadataStrip voc={voc} />
+        <ScreenInfoSection key={voc.id} voc={voc} className="mt-8" />
       </div>
       {!isReporterArm && (
         <NoFollowUpSection
