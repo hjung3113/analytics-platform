@@ -49,6 +49,7 @@ export function createTimelineMoving(limit = LIMIT) {
     first = visible.first;
     last = visible.last;
     input.frame = frame;
+    if (grid) grid.width = Math.round(frame.width * frame.dpr);
   }
   function heightClass(row: number) {
     return rowClass(rowBars(input.layout, row), input.frame.rowHeight);
@@ -65,7 +66,7 @@ export function createTimelineMoving(limit = LIMIT) {
     const resting = place.level === RESTING_LEVEL;
     const dpr = resting ? frame.dpr : frame.dpr / Math.SQRT2, edge = edgeOf(grid, place.level);
     return { ...frame, view: windowTime(grid, place).made, viewOrigin: originOf(grid, place.level), width: (WINDOW_STEPS + 2 * edge) / dpr, dpr,
-      viewPixels: resting ? { columns: grid.width, span: restingOf(grid).span, offset: place.index * WINDOW_STEPS - edge } : undefined };
+      viewPixels: resting ? { columns: restingOf(grid).width, span: restingOf(grid).span, offset: place.index * WINDOW_STEPS - edge } : undefined };
   }
   function work(place: WindowPlace, records = windows.get(place)): Work {
     const { made } = windowTime(grid, place), origin = originOf(grid, place.level), rows: Work['rows'] = [];
@@ -116,7 +117,7 @@ export function createTimelineMoving(limit = LIMIT) {
   /** Rebinds data and paint, retiring records whose steps or ranks have changed. */
   function update(revision: string, domain: WindowGrid['domain'], layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
     const width = Math.round(frame.width * frame.dpr), old = input;
-    const reset = !old || old.revision !== revision || !same(grid.domain, domain) || grid.width !== width || old.frame.dpr !== frame.dpr
+    const reset = !old || old.revision !== revision || !same(grid.domain, domain) || old.frame.dpr !== frame.dpr
       || (old.layout.rows !== layout.rows && (old.layout.rows.length !== layout.rows.length || old.layout.rows.some((row, i) => {
         const next = layout.rows[i];
         return row.id !== next?.id || row.group !== next.group || row.heading?.folded !== next.heading?.folded;
@@ -180,12 +181,13 @@ export function createTimelineMoving(limit = LIMIT) {
       return { kind: 'exact', weighed: exact + extra };
     }
 
-    let level = atRestingScale(grid, frame.view) ? RESTING_LEVEL : levelFor(grid, frame.view), jobs: Work[], cost: number;
+    const own = levelFor(grid, frame.view), coarsest = levelFor(grid, grid.domain);
+    let level = atRestingScale(grid, frame.view) ? RESTING_LEVEL : own, jobs: Work[], cost: number;
     for (;;) {
       jobs = windowsIn(grid, level, frame.view).map(place => work(place));
       cost = jobs.reduce((total, job) => total + job.rows.reduce((sum, row) => sum + row.weight, 0), 0);
-      if (cost <= limit || level === 0) break;
-      level = level === RESTING_LEVEL ? levelFor(grid, frame.view) : level - 1;
+      if (cost <= limit || level <= coarsest) break;
+      level = level === RESTING_LEVEL ? own : level - 1;
     }
     const places = jobs.map(job => job.place);
     windows.show(places);
@@ -195,7 +197,7 @@ export function createTimelineMoving(limit = LIMIT) {
     const firstEdge = level === RESTING_LEVEL
       ? firstIndex * WINDOW_STEPS - origin * width / restingOf(grid).span
       : (firstIndex * WINDOW_STEPS * stepOf(grid, level) - origin) * width / span;
-    const stepPx = level === RESTING_LEVEL ? 1 : (grid.domain[1] - grid.domain[0]) / (span * 2 ** level);
+    const stepPx = level === RESTING_LEVEL ? 1 : (grid.domain[1] - grid.domain[0]) * (width / WINDOW_STEPS) / (span * 2 ** level);
     // Add the whole source width outside rounding so a step of exactly one pixel cannot disappear.
     const edgeAt = (index: number) => {
       const steps = (index - firstIndex) * WINDOW_STEPS;
@@ -227,10 +229,10 @@ export function createTimelineMoving(limit = LIMIT) {
     if (!heavy()) return false;
     // The whole time cannot be panned, so only the levels are prepared for it.
     if (!wholeDomain(view)) {
-      const shift = grid.resting ? (view[0] - grid.resting.origin) * grid.width / grid.resting.span : NaN;
+      const shift = grid.resting ? (view[0] - grid.resting.origin) * grid.resting.width / grid.resting.span : NaN;
       // Epoch ms hold a pan by whole pixels only to about a millionth of a pixel.
       if (!atRestingScale(grid, view) || !(Math.abs(shift - Math.round(shift)) <= 0.001)) {
-        windows.setResting({ origin: view[0], span, edge: Math.max(WINDOW_EDGE, Math.round(1.5 * dpr)) });
+        windows.setResting({ origin: view[0], span, width: grid.width, edge: Math.max(WINDOW_EDGE, Math.round(1.5 * dpr)) });
       }
     }
     return prepare(true, Infinity, [], enough).remaining;

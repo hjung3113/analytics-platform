@@ -55,7 +55,7 @@ it('samples the finished steps for pointer ownership and draws an exact standing
 it.each([
   ['row height of an unsplit row', { rowHeight: 48, height: 48 }, false],
   ['box height with the same visible row', { height: 23 }, false],
-  ['plot width', { width: 3096 }, true],
+  ['plot width', { width: 3096 }, false],
   ['device pixel ratio', { dpr: 2 }, true],
 ] as const)('retains compatible records after changing %s', (_, change, dropped) => {
   const { layout, paint } = fixture(150);
@@ -163,7 +163,7 @@ it('samples independent winners for seeded overlapping bars over zoom, pan and s
     expect(owners).toEqual(results);
     expect(Array.from(shown.pixels)).toEqual(results.map(i => i < 0 ? 0 : itemAt(bars, i).color + 1));
     const exact = drawStrip(layout, paint, frame);
-    const reach = Math.ceil(3 * (domain[1] - domain[0]) / (length * 2 ** plan.level));
+    const reach = Math.ceil(3 * (domain[1] - domain[0]) * (grid.width / WINDOW_STEPS) / (length * 2 ** plan.level));
     for (let x = reach; x < grid.width - reach; x++) {
       if (exact.pixels[x] === 3) expect(shown.pixels.subarray(x - reach, x + reach + 1).includes(3)).toBe(true);
     }
@@ -205,6 +205,16 @@ it('draws adjacent windows without smoothing and clips the transparent pass to w
     expect(mock).toHaveBeenLastCalledWith('2d', { alpha: true });
     const image = putImageData.mock.lastCall?.[0] as Image;
     expect(new Uint32Array(image.data.buffer)).toContain(0);
+
+    const resized = { ...frame, width: frame.width - 1 };
+    const resizedPlan = moving.plan(resized, true);
+    if (resizedPlan.kind !== 'windows') throw new Error('Expected resized windows');
+    putImageData.mockClear();
+    drawImage.mockClear();
+    sheets.draw(destination as unknown as CanvasRenderingContext2D, origin, resized, resizedPlan.windows,
+      { bars: colors.bars.slice(), ground: colors.ground }, 0, resized.width, false);
+    expect(drawImage).toHaveBeenCalled();
+    expect(putImageData).not.toHaveBeenCalled();
   } finally {
     globalThis.ImageData = saved;
     mock.mockRestore();
@@ -235,10 +245,11 @@ it.each(['add', 'replace', 'remove'] as const)('invalidates carried time on chun
 it.each([1, 1.25, 2, 3, 6])('keeps an own-level least-width bar within the step bounds at DPR %s', dpr => {
   const { layout, paint } = fixture(1);
   const moving = createTimelineMoving(0);
-  const frame: StripFrame = { ...base, view: [0, 2304], width: 3072 / dpr, dpr };
+  const frame: StripFrame = { ...base, view: [0, 2304], width: 2048 / dpr, dpr };
   moving.update('r', domain, layout, paint, frame);
   const plan = moving.plan(frame, true);
   if (plan.kind !== 'windows') throw new Error('Expected windows');
+  expect(plan.level).toBe(1);
   const shown = plan.row(0), exact = drawStrip(layout, paint, frame);
   const start = shown.pixels.indexOf(1), end = shown.pixels.lastIndexOf(1) + 1;
   const k = Math.max(1, Math.round(1.5 * dpr / Math.SQRT2));
@@ -408,7 +419,7 @@ function checkRemovedOverlap(offset: number) {
 }
 
 const commands = ['zoom', 'pan', 'scroll', 'height', 'all', 'add', 'replace', 'remove', 'same colors', 'colors',
-  'emphasis', 'tokens', 'order', 'domain', 'width', 'DPR', 'box', 'slice', 'rest', 'pan pixels', 'pan fraction'] as const;
+  'emphasis', 'tokens', 'order', 'domain', 'width', 'DPR', 'box height', 'slice', 'rest', 'pan pixels', 'pan fraction'] as const;
 
 it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colors, hits and work through randomized timeline commands (seed %s)', seed => {
   fc.assert(fc.property(
@@ -471,10 +482,10 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
       });
       const sheets = createWindowSheets();
       let prior: ReturnType<typeof drawStrip> | undefined;
-      let rest: { start: number; span: number } | undefined;
+      let rest: { start: number; span: number; width: number } | undefined;
       const testedPans = new Set<string>();
       try {
-        for (const command of ['initial', 'add', 'replace', 'remove', 'rest scale', 'rest', 'pan pixels', 'pan fraction', ...ordered, ...extra] as const) {
+        for (const command of ['initial', 'add', 'replace', 'remove', 'rest scale', 'rest', 'pan pixels', 'pan fraction', 'width', 'rest', 'box height', 'rest', ...ordered, ...extra] as const) {
           const previousLayout = layout, oldPaint = paint;
           switch (command) {
             case 'rest scale': frame = { ...frame, view: absolute(150, 150 + Math.round(frame.width * frame.dpr) / 8) }; break;
@@ -499,7 +510,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
             case 'domain': domain = absolute(0, domain[1] - epoch === 768 ? 832 : 768); break;
             case 'width': frame = { ...frame, width: frame.width === cssWidth ? cssWidth + 480 : cssWidth }; break;
             case 'DPR': frame = { ...frame, dpr: frame.dpr === ratio ? (ratio === 2 ? 1.1 : 2) : ratio }; break;
-            case 'box': frame = { ...frame, height: frame.height === 33 ? 19 : 33 }; break;
+            case 'box height': frame = { ...frame, height: frame.height === 33 ? 19 : 33 }; break;
             default: break;
           }
           if (!previousLayout || command === 'add' || command === 'replace' || command === 'remove' || command === 'order' || command === 'domain') {
@@ -512,7 +523,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
           }
           if (!layout) throw new Error('Expected a layout');
           if (oldPaint !== paint || previousLayout !== layout) prior = undefined;
-          if (command === 'domain' || command === 'width' || command === 'DPR' || command === 'order') rest = undefined;
+          if (command === 'domain' || command === 'DPR' || command === 'order') rest = undefined;
           moving.update('r', domain, layout, paint, frame);
           const standing = command === 'rest' || command === 'slice';
           const bars = order.map(id => (b ? [a, b] : [a]).flatMap(source => source.bars.flatMap((bar, i) =>
@@ -542,7 +553,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
               if (span >= domain[1] - epoch || weight <= limit) rest = undefined;
               else {
                 const shift = rest && (relative[0] - rest.start) * width / rest.span;
-                if (!rest || rest.span !== span || shift !== Math.round(shift!)) rest = { start: relative[0], span };
+                if (!rest || rest.span !== span || rest.width !== width || shift !== Math.round(shift!)) rest = { start: relative[0], span, width };
               }
               let boundaries = 0;
               moving.warm(() => command === 'slice' && ++boundaries > 3);
@@ -560,7 +571,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
             const referenceWindows = (level: number) => {
               const resting = level === RESTING_LEVEL ? rest : undefined;
               const start = resting?.start ?? 0;
-              const step = resting ? resting.span / width : span / (width * 2 ** level);
+              const step = resting ? resting.span / width : span / (1024 * 2 ** level);
               const windowMs = 1024 * step;
               const dpr = frame.dpr / (resting ? 1 : Math.SQRT2);
               const edge = Math.max(4, Math.round(1.5 * dpr));
@@ -578,9 +589,9 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
               }
               return result;
             };
-            let own = 0;
-            while (viewSpan * 2 ** (own + 1) <= span) own++;
-            let level = rest && Math.abs(viewSpan - rest.span) * width <= 0.001 * rest.span ? RESTING_LEVEL : own;
+            const own = Math.floor(Math.log2(span * width / (1024 * viewSpan)));
+            const coarsest = Math.floor(Math.log2(width / 1024));
+            let level = rest?.width === width && Math.abs(viewSpan - rest.span) * width <= 0.001 * rest.span ? RESTING_LEVEL : own;
             let shown = referenceWindows(level);
             const cost = () => shown.reduce((total, { index, made }) => {
               const kept = previousWindows.get(`${level}:${index}`);
@@ -589,20 +600,20 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
               }
               return total;
             }, 0);
-            while (level !== 0 && cost() > limit) {
+            while (level !== coarsest && cost() > limit) {
               level = level === RESTING_LEVEL ? own : level - 1;
               shown = referenceWindows(level);
             }
             expect(plan.level).toBe(level);
             expect(plan.windows.map(({ left, right }) => [left, right])).toEqual(shown.map(({ left, right }) => [left, right]));
             if (weighted > limit) {
-              expect(plan.level).toBe(0);
+              expect(plan.level).toBe(coarsest);
               const expectedTimes = shown.map(({ made }) => made);
               const jobs = new Set<string>();
               for (const [, , at, , , row] of planned) {
                 const index = expectedTimes.findIndex(([from, to]) => from === at.view[0] && to === at.view[1]);
                 expect(index).toBeGreaterThanOrEqual(0);
-                const kept = previousWindows.get(`0:${shown[index]!.index}`)?.get(row!);
+                const kept = previousWindows.get(`${coarsest}:${shown[index]!.index}`)?.get(row!);
                 const rowBars = bars[row!]!;
                 const overlaps = rowBars.some((bar, i) => rowBars.slice(0, i).some(other => other.to > bar.from));
                 const heightClass = overlaps ? Math.max(1, Math.floor(frame.rowHeight / 4)) : 1;
@@ -657,7 +668,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
               }
               testedPans.add(integral ? 'whole' : 'fractional');
             }
-            const step = level === RESTING_LEVEL ? 1 : span / (viewSpan * 2 ** level);
+            const step = level === RESTING_LEVEL ? 1 : span * width / (1024 * viewSpan * 2 ** level);
             const reach = Math.ceil(3 * step), edge = Math.max(reach, Math.round(1.5 * frame.dpr));
             for (let y = 0; y < height; y++) for (let x = edge; x < width - edge; x++) {
               if (exact.slice(first, last).some(read => flags[read(x, y)?.color ?? -1])) {
@@ -708,15 +719,15 @@ it('keeps every source step at the least spans of a wide epoch plot', () => {
   const layout = layoutTimeline({ revision: 'r', domain, chunks: [chunk] }, {
     rows: [rows[0]!], placements: new Map([[chunk.key, { row: new Uint32Array(100) }]]),
   });
-  const frame: StripFrame = { ...base, width: 2500, dpr: 2, view: [epoch + 1 / 4096, epoch + 1] };
+  const frame: StripFrame = { ...base, width: 2048, dpr: 2, view: [epoch + 1 / 4096, epoch + 1] };
   const moving = createTimelineMoving(20);
   moving.update('r', domain, layout, { colorOf: new Map(), palette: [] }, frame);
   moving.plan(frame, false);
   moving.warm(() => false);
   const plan = moving.plan({ ...frame, view: [epoch, epoch + 1] }, true);
   if (plan.kind !== 'windows') throw new Error('Expected moving windows');
-  expect(plan.level).toBe(20);
-  expect(plan.windows.map(({ left, right }) => right - left)).toEqual(Array(5).fill(1024));
+  expect(plan.level).toBe(22);
+  expect(plan.windows.map(({ left, right }) => right - left)).toEqual(Array(4).fill(1024));
 });
 
 it.each([0, 0.5])('keeps pan gaps at DPR 2 for a %s-column fractional offset', fraction => {
@@ -779,7 +790,7 @@ it('falls back within budget on a long pan and weighs a newly visible oversized 
   expect(moving.plan(far, true).weighed).toBeLessThanOrEqual(20);
   const scrolled = { ...far, scroll: 24 };
   const cold = moving.plan(scrolled, true);
-  expect(cold).toMatchObject({ kind: 'windows', level: 0 });
+  expect(cold).toMatchObject({ kind: 'windows', level: 1 });
   expect(cold.weighed).toBeGreaterThan(20);
   expect(moving.plan(scrolled, true).weighed).toBeLessThanOrEqual(20);
   expect(moving.plan({ ...frame, view: [400, 650] }, true)).not.toMatchObject({ level: RESTING_LEVEL });
@@ -885,7 +896,15 @@ it.each(['scroll', 'row height', 'all rows', 'box height', 'tokens', 'colors', '
     if (event === 'DPR') at.dpr = 1.5;
     moving.update(event === 'query' ? 'r2' : 'r', event === 'domain' ? [0, 8192] : domain, changedLayout, nextPaint, at);
     const after = picture(at);
-    if (event === 'scroll' || event === 'row height' || event === 'all rows' || event === 'box height' || event === 'tokens') {
+    if (event === 'width') {
+      expect(after.level).not.toBe(RESTING_LEVEL);
+      expect(after.weighed).toBeLessThanOrEqual(20);
+      expect(picture(standing).windows.map(window => window.records)).toEqual(before.windows.map(window => window.records));
+      moving.plan(at, false);
+      moving.warm(() => false);
+      expect(picture(at).level).toBe(RESTING_LEVEL);
+      expect(picture(standing).level).not.toBe(RESTING_LEVEL);
+    } else if (event === 'scroll' || event === 'row height' || event === 'all rows' || event === 'box height' || event === 'tokens') {
       expect(after.level).toBe(RESTING_LEVEL);
       expect(after.windows).toHaveLength(before.windows.length);
       after.windows.forEach((window, index) => expect(window.records).toBe(before.windows[index]?.records));

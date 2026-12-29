@@ -5,6 +5,8 @@ import { WINDOW_STEPS } from './timelineWindows';
 
 export function createWindowSheets() {
   type Colors = { bars: Uint32Array; ground: number };
+  const sameColors = (a: Colors, b: Colors) => a === b
+    || (a.ground === b.ground && a.bars.length === b.bars.length && a.bars.every((color, i) => color === b.bars[i]));
   type Sheet = { canvas: HTMLCanvasElement; key: string; colors: Colors };
   type Geometry = { rowHeight: number; scroll: number; dpr: number; bands: Band[]; key: string };
   type Kept = { geometry?: Geometry; sheets: [Sheet?, Sheet?] };
@@ -39,7 +41,7 @@ export function createWindowSheets() {
       value.geometry = geometry;
       const pair = value.sheets;
       let sheet = pair[mode];
-      if (!sheet || sheet.key !== key || sheet.colors !== colors) {
+      if (!sheet || sheet.key !== key || !sameColors(sheet.colors, colors)) {
         const canvas = document.createElement('canvas');
         canvas.width = WINDOW_STEPS;
         canvas.height = bands.length;

@@ -2,8 +2,9 @@
 export const WINDOW_STEPS = 1024, WINDOW_EDGE = 4;
 
 export type WindowPlace = { level: number; index: number };
-export const RESTING_LEVEL = -1;
-type RestingScale = { origin: number; span: number; edge: number };
+export const RESTING_LEVEL = Infinity;
+type RestingScale = { origin: number; span: number; width: number; edge: number };
+/** Width is the current frame's device columns. Only the resting scale uses width to define its steps. */
 export type WindowGrid = { domain: readonly [number, number]; width: number; edge?: number; resting?: RestingScale };
 type Span = readonly [number, number];
 
@@ -16,23 +17,24 @@ export function restingOf(grid: WindowGrid) {
 export const originOf = (grid: WindowGrid, level: number) =>
   level === RESTING_LEVEL ? restingOf(grid).origin : grid.domain[0];
 export const stepOf = (grid: WindowGrid, level: number) => level === RESTING_LEVEL
-  ? restingOf(grid).span / grid.width : (grid.domain[1] - grid.domain[0]) / (grid.width * 2 ** level);
+  ? restingOf(grid).span / restingOf(grid).width : (grid.domain[1] - grid.domain[0]) / (WINDOW_STEPS * 2 ** level);
 export const edgeOf = (grid: WindowGrid, level: number) =>
   (level === RESTING_LEVEL ? restingOf(grid).edge : grid.edge) ?? WINDOW_EDGE;
 
 /** A span change of less than a thousandth of a device pixel uses the same resting scale. */
 export function atRestingScale(grid: WindowGrid, [from, to]: Span) {
-  return grid.resting !== undefined && Math.abs((to - from) / grid.resting.span - 1) * grid.width <= 0.001;
+  return grid.resting?.width === grid.width && Math.abs((to - from) / grid.resting.span - 1) * grid.width <= 0.001;
 }
 
-/** The finest level whose steps are still at least one px wide in this view; never below 0. */
+/** The finest level whose steps are at least one device pixel wide in this view. */
 export function levelFor(grid: WindowGrid, view: Span): number {
-  const span = grid.domain[1] - grid.domain[0], viewSpan = view[1] - view[0];
-  if (span <= 0 || viewSpan <= 0 || viewSpan >= span) return 0;
-  // `Math.log2` can round onto the wrong side of a power of two, so correct against exact power-of-two scaling.
-  let level = Math.max(0, Math.floor(Math.log2(span / viewSpan)));
-  while (level > 0 && viewSpan * 2 ** level > span) level--;
-  while (viewSpan * 2 ** (level + 1) <= span) level++;
+  const scaledDomain = (grid.domain[1] - grid.domain[0]) * (grid.width / WINDOW_STEPS);
+  const viewSpan = view[1] - view[0];
+  if (scaledDomain <= 0 || viewSpan <= 0) return 0;
+  // Correct log2 rounding at powers of two against the same pixel-width comparison used for drawing.
+  let level = Math.floor(Math.log2(scaledDomain / viewSpan));
+  while (viewSpan * 2 ** level > scaledDomain) level--;
+  while (viewSpan * 2 ** (level + 1) <= scaledDomain) level++;
   return level;
 }
 
@@ -87,11 +89,13 @@ function wantedFor(grid: WindowGrid, view: Span, resting: boolean, most: number)
   if (atRestScale) {
     const span = restingOf(grid).span;
     add(fromMiddle(grid, RESTING_LEVEL, [view[0] - span, view[1] + span]));
-    add(ownWindows);
   }
+  const whole = levelFor(grid, grid.domain);
+  if (resting) add(windowsIn(grid, whole - 1, grid.domain));
+  if (atRestScale) add(ownWindows);
   add(fromMiddle(grid, own + 1, view));
-  if (own > 0) add(fromMiddle(grid, own - 1, view));
-  if (resting) for (let level = 0; level <= 2 && list.length < allowed; level++) add(windowsIn(grid, level, grid.domain));
+  add(fromMiddle(grid, own - 1, view));
+  if (resting) for (let level = whole; level <= whole + 2 && list.length < allowed; level++) add(windowsIn(grid, level, grid.domain));
   return { list, allowed };
 }
 
@@ -135,7 +139,7 @@ export function createWindows<T>(grid: WindowGrid, most: number, whole: (value: 
     get(place: WindowPlace): T | null {
       return entries.get(keyOf(place))?.value ?? null;
     },
-    /** The window to work on now and what there is of it already; null when nothing is missing. `resting` also prepares the levels 0 to 2 over the whole domain. */
+    /** The window to work on now and what there is of it already; null when nothing is missing. `resting` also prepares the whole-domain level and its neighbours. */
     next(view: Span, resting: boolean, showing?: readonly WindowPlace[]): { place: WindowPlace; value: T | null } | null {
       const { list, allowed: capacity } = wantedFor(grid, view, resting, most);
       pinned = new Set(showing?.map(keyOf));

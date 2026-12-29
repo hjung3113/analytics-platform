@@ -12,6 +12,7 @@ import { barAt, barBox, drawStrip, type BarPlace } from '../timeline/timelineStr
 import { TimelineViewStore, type TimelineViewState } from '../timeline/timelineView';
 import * as strips from '../timeline/timelineStrip';
 import * as windowSheets from '../timeline/timelineWindowSheets';
+import { RESTING_LEVEL } from '../timeline/timelineWindows';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 import { installTimelineScrollBox } from './timelineScrollBox.helpers';
@@ -3303,7 +3304,7 @@ it('keeps the resting scale over a hidden panel and releases it on unmount', () 
   flush();
   const first = plans.mock.results.at(-1)?.value;
   if (first?.kind !== 'windows') throw new Error('Expected a moving picture');
-  expect(first.level).toBe(-1);
+  expect(first.level).toBe(RESTING_LEVEL);
   visible = false;
   fireEvent(window, new Event('resize'));
   flush();
@@ -3327,7 +3328,7 @@ it('keeps the resting scale over a hidden panel and releases it on unmount', () 
   fireEvent.pointerDown(on, pointer);
   fireEvent.pointerMove(on, { ...pointer, clientX: 292 });
   flush();
-  expect(plans.mock.results.at(-1)?.value).toMatchObject({ kind: 'windows', level: -1 });
+  expect(plans.mock.results.at(-1)?.value).toMatchObject({ kind: 'windows', level: RESTING_LEVEL });
   act(() => { vi.advanceTimersByTime(120); });
   flush();
   expect(plans.mock.results.at(-1)?.value.kind).toBe('exact');

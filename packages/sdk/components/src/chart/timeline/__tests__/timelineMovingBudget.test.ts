@@ -33,6 +33,37 @@ it.each([1, 2, 4])('keeps warm frame preparation within 40000 bars at %ix densit
   }
 });
 
+it.each([1, 0.9])('bounds work across width drags with %s of the domain in view', fraction => {
+  const count = 460_000, rowCount = 344, limit = 40_000;
+  const start = Float64Array.from({ length: count }, (_, i) => 4090 * i / count);
+  const chunk: TimelineChunk = { key: 'a', from: 0, to: 4096, carried: 0, start, end: start.map(from => from + 0.001), barId: String };
+  const layout = layoutTimeline({ revision: 'r', domain, chunks: [chunk] }, {
+    rows: Array.from({ length: rowCount }, (_, row) => ({ id: String(row), label: String(row) })),
+    placements: new Map([['a', { row: Uint32Array.from(start, (_, i) => i % rowCount) }]]),
+  });
+  const paint: TimelinePaint = { palette: [], colorOf: new Map() };
+  const frame: StripFrame = { ...wide, view: [0, 4096 * fraction] };
+  const moving = createTimelineMoving();
+  const plan = (width: number) => {
+    const at = { ...frame, width };
+    moving.update('r', domain, layout, paint, at);
+    return moving.plan(at, true);
+  };
+  moving.update('r', domain, layout, paint, frame);
+  moving.plan(frame, false);
+  expect(moving.warm(() => false)).toBe(false);
+
+  for (const scale of [0.5, 4]) for (let i = 1; i <= 60; i++) {
+    const width = Math.round(frame.width * (1 + (scale - 1) * i / 60));
+    expect(plan(width).weighed, `width ${width}`).toBeLessThanOrEqual(limit);
+  }
+  // A single large drag step gets there before moving preparation can fill the new level.
+  const narrow = Math.round(frame.width / 10);
+  const cold = plan(narrow);
+  expect(cold).toMatchObject({ kind: 'windows', level: -4, weighed: 64_224 });
+  for (let i = 0; i < 59; i++) expect(plan(narrow + i % 4).weighed).toBeLessThanOrEqual(limit);
+});
+
 it.each([0.9, 0.25])('keeps the windows for a %s-domain rest within the shared cap', fraction => {
   const rowCount = 344, count = 200 * rowCount;
   const start = Float64Array.from({ length: count }, (_, i) => 4090 * i / count);

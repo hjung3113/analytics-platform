@@ -284,12 +284,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const { layout, paint, data } = state, at = stripFrame(frame), width = Math.round(at.width * at.dpr);
     const origin = frame.rasterOrigin ?? Math.round(frame.gutter * frame.ratio);
     const changed = moving.update(data.revision, data.domain, layout, paint, at);
-    if (changed || !last || last.frame.height !== at.height) { host.stand(); fine = undefined; }
+    if (changed || !last) { host.stand(); fine = undefined; }
     // A theme-only redraw recolors the picture already on screen without advancing preparation.
     const previous = last?.frame;
     const recolor = needsSwatches && !changed && host.moving() && previous
       && previous.view[0] === at.view[0] && previous.view[1] === at.view[1] && previous.scroll === at.scroll
-      && previous.rowHeight === at.rowHeight && previous.height === at.height;
+      && previous.rowHeight === at.rowHeight && previous.height === at.height && previous.width === at.width;
     needsSwatches = false;
     const plan = (recolor && last.window) || moving.plan(at, host.moving(), past);
     windowSheets.retain(plan.kind === 'windows' ? plan.windows : []);
@@ -826,7 +826,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (!focus && next.selectedId !== last.selectedId && next.selectedId !== chosen?.id) chosen = null;
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
-    if (next.layout !== last.layout || timeBoundsChanged || heightChanged) {
+    if (next.layout !== last.layout || timeBoundsChanged) {
       host.stand(); fine = undefined;
     }
     if (next.paint !== last.paint) { needsSwatches = true; colors = null; host.schedule(); }

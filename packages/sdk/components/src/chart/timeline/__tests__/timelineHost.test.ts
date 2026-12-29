@@ -372,3 +372,45 @@ it('settles after a held time drag stops changing the view', () => {
     host.destroy();
   } finally { vi.useRealTimers(); }
 });
+
+it.each(['width', 'height', 'both', 'height with fitted rows'])('moves on a visible %s resize and sharpens after the last resize', dimension => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    let boxHeight = 200, contentHeight = 300, width = 600;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const resize = () => {
+      if (dimension !== 'width') boxHeight += 10;
+      if (dimension === 'width' || dimension === 'both') width += 20;
+      if (dimension === 'height with fitted rows') contentHeight += 10;
+      host.resize();
+      flush();
+    };
+    const sharpen = vi.fn(() => 'draw' as const);
+    const moved = vi.fn();
+    const look = () => host.openBox(true) ?? 0;
+    let host: ReturnType<typeof createTimelineHost>;
+    ({ host } = timeline(null, {
+      boxHeight: () => boxHeight, contentHeight: () => contentHeight,
+      box: { visible: () => true, restore: () => 0 }, look, moved, sharpen,
+    }));
+    flush();
+    expect(host.moving()).toBe(false);
+    resize();
+    expect(host.moving()).toBe(true);
+    host.prepare(true);
+    vi.advanceTimersByTime(100);
+    resize();
+    host.prepare(true);
+    vi.advanceTimersByTime(119);
+    expect(sharpen).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sharpen).toHaveBeenCalledTimes(1);
+    expect(host.moving()).toBe(false);
+    contentHeight += 10;
+    host.resize();
+    expect(moved).toHaveBeenCalledTimes(2);
+    expect(host.moving()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

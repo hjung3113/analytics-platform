@@ -123,7 +123,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const whole = (): [number, number] => { const [from, to] = scene.domain(); return [from, to]; };
   let view = whole();
   let width = 600; let height = 320; let raf: number | null = null; let destroyed = false;
-  let axisDirty = true; let dataDirty = true; let overlayDirty = true; let sizeKey = '';
+  let axisDirty = true; let dataDirty = true; let overlayDirty = true;
+  let size: { ratio: number; contentHeight: number } | undefined;
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
   let hoverOfFrame: TimelineHover['ofFrame'] = false;
@@ -164,23 +165,30 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     schedule();
     return offset;
   }
-  /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
+  /**
+   * A visible panel resize moves the picture. Mount, reopen, restart, DPR and changes to content height stand.
+   * An unchanged measurement leaves the pending frame alone.
+   */
   function resize(appearanceChanged = false) {
     const contentHeight = scene.contentHeight(); const nextHeight = plotHeight(scene.boxHeight());
     // Layout of the rows can add or remove the scrollbar before the outer box changes.
-    if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
+    if (nextHeight !== height || !size) scroll.style.height = `${nextHeight}px`;
     if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
     const nextWidth = scroll.clientWidth || scroll.getBoundingClientRect().width || 600;
-    const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
-    if (key === sizeKey) {
+    const ratio = sharp(), widthChanged = nextWidth !== width, heightChanged = nextHeight !== height;
+    const sameRatio = size?.ratio === ratio, sameContent = size?.contentHeight === contentHeight;
+    if (!widthChanged && !heightChanged && sameRatio && sameContent) {
       if (appearanceChanged) restyle(true);
       return;
     }
-    sizeKey = key; width = nextWidth; height = nextHeight;
+    size = { ratio, contentHeight }; width = nextWidth; height = nextHeight;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
     scene.onResize?.(width - gutter);
-    stand();
+    // A height resize can also change fitted row heights. Content alone can change width through the scrollbar.
+    const panelResized = heightChanged || (widthChanged && sameContent);
+    if (panelResized && sameRatio && drawn && (!scene.box || (boxOpen && scene.box.visible()))) moved();
+    else stand();
     restyle(appearanceChanged);
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
@@ -566,7 +574,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
     restart(at: readonly [number, number] = whole()) {
       letDragGo(); view = inBounds(at); discardFrame();
-      boxOpen = false; sizeKey = ''; resize();
+      boxOpen = false; size = undefined; resize();
     },
     destroy() {
       destroyed = true; stand(); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();

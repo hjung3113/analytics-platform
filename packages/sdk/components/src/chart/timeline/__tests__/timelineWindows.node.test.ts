@@ -18,7 +18,7 @@ const keyOf = (p: WindowPlace) => `${p.level}:${p.index}`;
 function scanWindows(grid: WindowGrid, level: number, view: readonly [number, number]): WindowPlace[] {
   const from = Math.max(grid.domain[0], view[0]) - grid.domain[0], to = Math.min(grid.domain[1], view[1]) - grid.domain[0];
   if (to <= from) return [];
-  const count = Math.ceil((grid.width * 2 ** level) / WINDOW_STEPS), found: WindowPlace[] = [];
+  const count = Math.ceil(2 ** level), found: WindowPlace[] = [];
   for (let index = 0; index < count; index++) {
     const place = { level, index }, { shown } = windowTime(grid, place);
     if (shown[1] > from && shown[0] < to) found.push(place);
@@ -44,16 +44,16 @@ describe('Rule 1: levelFor keeps steps at least 1 px and under 2 px', () => {
       if (v1 <= v0) continue;
 
       const level = levelFor(grid, [v0, v1]);
-      expect(Number.isInteger(level) && level >= 0).toBe(true);
+      expect(Number.isInteger(level)).toBe(true);
 
       const actualView = v1 - v0;
-      const stepPx = span / (actualView * 2 ** level);
+      const stepPx = (grid.domain[1] - grid.domain[0]) * width / (WINDOW_STEPS * actualView * 2 ** level);
       expect(stepPx).toBeGreaterThanOrEqual(1);
-      if (actualView < span) expect(stepPx).toBeLessThan(2);
+      expect(stepPx).toBeLessThan(2);
 
       // Independent nearest-neighbour check on smaller widths so 2,000 trials stay well under 1 s.
       if (trial < 400) {
-        const steps = width * 2 ** level, step = span / steps;
+        const steps = WINDOW_STEPS * 2 ** level, step = span / steps;
         const firstWhole = Math.ceil((v0 - origin) / step);
         const lastWhole = Math.floor((v1 - origin) / step) - 1;
         if (lastWhole >= firstWhole) {
@@ -68,7 +68,17 @@ describe('Rule 1: levelFor keeps steps at least 1 px and under 2 px', () => {
     }
   });
 
-  it('uses level 0 for views as long as or longer than the domain, and corrects log2 rounding near powers of two', () => {
+  it.each([1, 1.25, 2])('keeps every whole-domain step at plot widths 176–3000 CSS px at DPR %s', dpr => {
+    const domain = [0, 4096] as const;
+    for (let cssWidth = 176; cssWidth <= 3000; cssWidth++) {
+      const width = Math.round(cssWidth * dpr), grid = { domain, width };
+      const level = levelFor(grid, domain), steps = WINDOW_STEPS * 2 ** level;
+      expect(width / steps).toBeGreaterThanOrEqual(1);
+      expect(width / steps).toBeLessThan(2);
+    }
+  });
+
+  it('uses the same scale for views as long as or longer than the domain and at power-of-two boundaries', () => {
     const origin = 1_770_000_000_000, span = 86_400_000;
     const grid: WindowGrid = { domain: [origin, origin + span], width: 1200 };
     expect(levelFor(grid, [origin, origin + span])).toBe(0);
@@ -76,18 +86,18 @@ describe('Rule 1: levelFor keeps steps at least 1 px and under 2 px', () => {
     expect(levelFor(grid, [origin, origin + span * (1 + 1e-12)])).toBe(0);
 
     // Views right at and just above/below exact powers of two, at both 0 and 2026 epoch ms.
-    const zeroGrid: WindowGrid = { domain: [0, span], width: 1200 };
+    const zeroGrid: WindowGrid = { domain: [0, span], width: 1024 };
     for (let k = 1; k <= 24; k++) {
       const exact = span / 2 ** k;
       expect(levelFor(zeroGrid, [0, exact])).toBe(k);
       for (const v1 of [origin + exact, origin + exact * (1 + 1e-15)]) {
         const lvl = levelFor(grid, [origin, v1]);
-        const stepPx = span / ((v1 - origin) * 2 ** lvl);
+        const stepPx = span * grid.width / (WINDOW_STEPS * (v1 - origin) * 2 ** lvl);
         expect(stepPx).toBeGreaterThanOrEqual(1);
       }
     }
     // 1 ULP below 2**k makes Math.log2(span / viewSpan) round up to k, which would put stepPx < 1 without correction.
-    const almostEight: WindowGrid = { domain: [0, 8 - 2 ** -50], width: 1000 };
+    const almostEight: WindowGrid = { domain: [0, 8 - 2 ** -50], width: 1024 };
     expect(levelFor(almostEight, [0, 1])).toBe(2);
   });
 });
@@ -101,7 +111,7 @@ describe('Rule 2: windowsIn and windowTime', () => {
       const span = 1000 + Math.floor(next() * 1_000_000);
       const width = 500 + Math.floor(next() * 2500);
       const grid: WindowGrid = { domain: [origin, origin + span], width };
-      const level = Math.floor(next() * 4);
+      const level = Math.floor(next() * 7) - 3;
 
       // Include views that extend past the domain or land on window boundaries.
       let v0: number, v1: number;
@@ -121,23 +131,23 @@ describe('Rule 2: windowsIn and windowTime', () => {
 
   it('excludes windows that only meet the view at a point and cuts the view to the domain', () => {
     const grid: WindowGrid = { domain: [0, 4096], width: 2048 };
-    // At level 0, width = 2048 -> 2 windows: [0, 2048] and [2048, 4096].
-    expect(windowsIn(grid, 0, [0, 2048])).toEqual([{ level: 0, index: 0 }]);
-    expect(windowsIn(grid, 0, [2048, 4096])).toEqual([{ level: 0, index: 1 }]);
+    // At level 1 there are 2 windows: [0, 2048] and [2048, 4096].
+    expect(windowsIn(grid, 1, [0, 2048])).toEqual([{ level: 1, index: 0 }]);
+    expect(windowsIn(grid, 1, [2048, 4096])).toEqual([{ level: 1, index: 1 }]);
     expect(windowsIn(grid, 0, [-500, 0])).toEqual([]);
     expect(windowsIn(grid, 0, [4096, 5000])).toEqual([]);
     expect(windowsIn(grid, 0, [2048, 2048])).toEqual([]);
 
     // Last window reaching past domain end still spans WINDOW_STEPS steps, with WINDOW_EDGE on both sides.
     const odd: WindowGrid = { domain: [100, 1100], width: 1000 };
-    const { shown, made } = windowTime(odd, { level: 0, index: 0 });
-    expect(shown).toEqual([0, WINDOW_STEPS]);
-    expect(made).toEqual([-WINDOW_EDGE, WINDOW_STEPS + WINDOW_EDGE]);
+    const { shown, made } = windowTime(odd, { level: -1, index: 0 });
+    expect(shown).toEqual([0, 2000]);
+    expect(made).toEqual([-WINDOW_EDGE * 2000 / WINDOW_STEPS, 2000 + WINDOW_EDGE * 2000 / WINDOW_STEPS]);
   });
 });
 
 describe('Rules 3 to 6: wanted list, next, put, showing and eviction', () => {
-  it('orders wanted windows from view middle outwards, then finer, then coarser, then resting 0..2', () => {
+  it('orders wanted windows from view middle outwards, then the whole-domain coarser level, then finer and coarser view levels, then the remaining whole-domain levels', () => {
     // width = 1024 -> level 0 has 1 window, level 1 has 2, level 2 has 4, level 3 has 8.
     const grid: WindowGrid = { domain: [0, 8192], width: 1024 };
     // View [2500, 5600] has length 3100 -> levelFor = 1 (stepPx = 8192 / (3100 * 2) = 1.32).
@@ -145,7 +155,7 @@ describe('Rules 3 to 6: wanted list, next, put, showing and eviction', () => {
     // Level 1 windows: index 0 [0, 4096] (mid 2048, dist 2002), index 1 [4096, 8192] (mid 6144, dist 2094) -> 0, 1.
     // Level 2 windows in [2500, 5600]: index 1 [2048, 4096] (mid 3072, dist 978), index 2 [4096, 6144] (mid 5120, dist 1070) -> 1, 2.
     // Level 0 windows in [2500, 5600]: index 0 [0, 8192] -> 0.
-    // Resting adds remaining of levels 0..2 over whole domain in time order: (2, 0), (2, 3).
+    // Resting adds the whole-domain neighbour (-1, 0) first and fills the remaining whole-domain levels after the view neighbours.
     const view: [number, number] = [2500, 5600];
     const cache = createWindows<string>(grid, 20, () => true);
     const seen: WindowPlace[] = [];
@@ -158,6 +168,7 @@ describe('Rules 3 to 6: wanted list, next, put, showing and eviction', () => {
     expect(seen).toEqual([
       { level: 1, index: 0 },
       { level: 1, index: 1 },
+      { level: -1, index: 0 },
       { level: 2, index: 1 },
       { level: 2, index: 2 },
       { level: 0, index: 0 },
@@ -167,7 +178,7 @@ describe('Rules 3 to 6: wanted list, next, put, showing and eviction', () => {
   });
 
   it('never cuts the view own level even when most is smaller', () => {
-    // width = 4096 -> level 0 has 4 windows. View = whole domain -> own level 0 needs all 4.
+    // The whole domain at width 4096 uses level 2, which needs all 4 windows.
     const grid: WindowGrid = { domain: [0, 4096], width: 4096 };
     const cache = createWindows<number>(grid, 2, () => true);
     const made: WindowPlace[] = [];
@@ -218,8 +229,9 @@ describe('Rules 3 to 6: wanted list, next, put, showing and eviction', () => {
           list.push(p);
         }
       };
+      if (resting) push(scanWindows(grid, -1, grid.domain));
       push(modelFromMiddle(own + 1, view));
-      if (own > 0) push(modelFromMiddle(own - 1, view));
+      push(modelFromMiddle(own - 1, view));
       if (resting) for (let l = 0; l <= 2 && list.length < allowed; l++) push(scanWindows(grid, l, grid.domain));
       modelPinned = new Set(list.map(keyOf));
       modelAllowed = allowed;
@@ -546,7 +558,7 @@ describe('Whole-value rules 1 to 5', () => {
 it('returns to the cap as soon as a smaller picture is shown', () => {
   const grid: WindowGrid = { domain: [0, 4096], width: 4096 };
   const cache = createWindows<number>(grid, 2, () => true);
-  const wide = windowsIn(grid, 0, grid.domain);
+  const wide = windowsIn(grid, 2, grid.domain);
   cache.show(wide);
   wide.forEach((place, index) => cache.put(place, index));
   expect(cache.size()).toBe(4);
