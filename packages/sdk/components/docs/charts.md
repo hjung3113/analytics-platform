@@ -135,6 +135,12 @@ const drawn = data.chunks.filter(chunk => rows.placements.has(chunk.key));
 const sums = sumTimelineRange(drawn, columnsByKey, basis, [from, to]);
 ```
 
+### 시간선 조각 해독 (`decodeTimelineChunk`)
+
+열 묶음 조각 응답(`ColumnarRows`) 하나를 `TimelineChunk`·`TimelineColumns`·창에 자른 `gaps`로 바꾸는 순수 함수다(#4934). 고정 열은 `type`(사전: `bar`·`gap`·`unknown`), `id`, `start`, `end`(정수 ms)이며, `count: 0`과 빈 열 객체는 유효한 빈 조각이다. `bar`는 응답 순서대로 typed array에 담고 `start < from`인 앞쪽 막대 수(끝이 정확히 `from`인 막대 포함)를 `carried`로 센다. `gap`·`unknown`은 막대에서 빼고 `[from, to)`로 잘라 돌려주므로 여러 조각에 걸친 결측이 겹치지 않는다. 받아들인 `gap`·`unknown` 행은 행마다 구간 하나를 내므로 `end === from`이라 잘랐을 때 길이가 없는 행도 `from === to`인 구간으로 돌아온다. 길이가 없는 구간은 메뉴가 `Timeline`에 넘기기 전에 뺀다(해칭·범례·표가 `gaps`를 읽는다). `kindOf`는 사전 번호 조합마다 한 번만 부른다. `barId`는 id 열만 잡아 전체 응답을 붙잡지 않는다.
+
+다음 입력은 깨진 조각이 빈 시간으로 보이지 않게(훅이 실패 조각으로 다루도록) 데이터 값을 되풀이하지 않고 규칙과 행 번호를 담아 예외를 던진다: 열 누락·모양·길이 불일치, 알 수 없는 `type`, 막대 `id` 누락·중복, 비정수 시각, `end < start`, 비단조 `start`, 창 `[from, to)`에 닿지 않는 행(`start < to && end >= from` 밖), `kindOf`가 `undefined`이거나 `0..65535` 정수가 아닌 값.
+
 ## 플랫폼 밖의 Chart Frame (`AnalysisChartFrame`, #1953 C)
 
 `PlatformProvider` 없이 `I18nProvider`와 `@ap/ui` CSS만으로 `AnalysisChartFrame`을 그린다. Zoom·Brush·로컬 선택·지점 선택(`pointActivation`·`pointActions`·`isPointSelectable`)·툴팁·같은 데이터 표·`selectionActions`·`초기화`는 플랫폼 안과 같다. Compare는 숨기고 Annotate와 `분석 구간으로 적용`은 비활성화 사유를 표시한다. 구간 선택은 Chart Local State라 페이지가 `selectionActions`로 자기 동작을 붙인다.
@@ -196,3 +202,5 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다.
 
 2026-12-28 / #4934: 추가(기존 동작 불변). 시간선 데이터 타입 `TimelineChunk`·`TimelineData`·`TimelinePlacement`·`TimelineRows`·`TimelinePaint`·`TIMELINE_NO_ROW`와 순수 계산 함수 `placeTimelineBars`·`paintTimelineBars`·`sumTimelineRange` 및 타입 `TimelineColumns`·`TimelineRowBasis`·`TimelineRangeSums`.
+
+2026-12-28 / #4934: 추가(기존 동작 불변). 열 묶음 시간선 조각 해독 함수 `decodeTimelineChunk`와 타입 `TimelineChunkDecodeSpec`·`TimelineChunkGap`·`DecodedTimelineChunk`.

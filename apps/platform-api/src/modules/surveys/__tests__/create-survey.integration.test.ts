@@ -372,6 +372,35 @@ describe.skipIf(!runIntegration)('POST /surveys (#184)', () => {
     );
   });
 
+  it('allows creating a survey with the same Idempotency-Key after a rejected request when the body is corrected', async () => {
+    const managedSystemId = await seedManagedSystem();
+    const idempotencyKey = randomUUID();
+
+    const rejected = await postSurvey(
+      adminCookie,
+      surveyBody(managedSystemId, { title: '' }),
+      idempotencyKey,
+    );
+    expect(rejected.statusCode).toBe(422);
+
+    const created = await postSurvey(
+      adminCookie,
+      surveyBody(managedSystemId, { title: 'Corrected survey title' }),
+      idempotencyKey,
+    );
+    expect(created.statusCode).toBe(201);
+    const createdId = created.json<{ id: string }>().id;
+    const rows = await migrateHandle.pool.query<{ count: number }>(
+      `select count(*)::int as count from survey.surveys where primary_managed_system_id = $1`,
+      [managedSystemId],
+    );
+    expect(rows.rows[0]).toEqual({ count: 1 });
+    expect(created.json<{ id: string; title: string }>()).toMatchObject({
+      id: createdId,
+      title: 'Corrected survey title',
+    });
+  });
+
   it('assigns strictly increasing display ids across distinct creates', async () => {
     const managedSystemId = await seedManagedSystem();
     const first = await postSurvey(adminCookie, surveyBody(managedSystemId, { title: 'First' }));

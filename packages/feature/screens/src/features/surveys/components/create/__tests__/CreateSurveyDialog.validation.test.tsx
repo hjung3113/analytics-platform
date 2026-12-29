@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ getQueryCache: () => ({ findAll: () => [] }) }),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => mocks.queries[String(queryKey[0])] ?? { data: undefined },
 }));
 

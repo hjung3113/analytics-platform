@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@ap/eslint-config": "workspace:*",
+    "@ap/mock-server": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

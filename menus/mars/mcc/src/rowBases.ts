@@ -1,4 +1,4 @@
-import type { TimelineRowBasis, TimelineRows } from '@ap/components';
+import { TIMELINE_NO_ROW, type TimelineRowBasis, type TimelineRows } from '@ap/components';
 
 export type MccModule = { id: string; name: string; type: string };
 export type MccKind = { moduleId: string; motion: string; route?: { fromId: string; toId: string } };
@@ -69,7 +69,7 @@ function buildWaferBasis(wafers: readonly MccWafer[]): { rows: TimelineRows['row
 
 export function mccRowBasis(
   id: MccRowBasisId,
-  source: { modules: readonly MccModule[]; kinds: readonly MccKind[]; wafers: readonly MccWafer[] },
+  source: { modules: readonly MccModule[]; kinds: readonly (MccKind | null)[]; wafers: readonly MccWafer[] },
 ): { rows: TimelineRows['rows']; groups?: TimelineRows['groups']; basis: TimelineRowBasis } {
   const moduleById = new Map<string, ModuleEntry>();
   const typeOrder = new Map<string, number>();
@@ -88,6 +88,7 @@ export function mccRowBasis(
   if (id === 'wafer') {
     // The wafer rows do not read the kinds, but a broken answer is refused on every basis alike.
     for (const kind of source.kinds) {
+      if (!kind) continue;
       requireModule(moduleById, kind.moduleId);
       if (kind.route) {
         requireModule(moduleById, kind.route.fromId);
@@ -98,7 +99,7 @@ export function mccRowBasis(
   }
 
   const draftById = new Map<string, KindRowDraft>();
-  const kindRowIds: string[] = [];
+  const kindRowIds: (string | null)[] = new Array<string | null>(source.kinds.length).fill(null);
 
   for (let i = 0; i < source.kinds.length; i++) {
     const kind = source.kinds[i];
@@ -166,7 +167,16 @@ export function mccRowBasis(
     if (!draftById.has(draft.id)) {
       draftById.set(draft.id, draft);
     }
-    kindRowIds.push(draft.id);
+    kindRowIds[i] = draft.id;
+  }
+
+  if (id === 'module') {
+    // A Module the answer names without bars (missing data, a route end) keeps its row: absent would look like not there.
+    for (const { mod, order } of moduleById.values()) {
+      const rowId = JSON.stringify([id, mod.id]);
+      if (draftById.has(rowId)) continue;
+      draftById.set(rowId, { id: rowId, label: mod.name, majorOrder: order, motion: '', hasRoute: 0, fromOrder: -1, toOrder: -1 });
+    }
   }
 
   const sorted = [...draftById.values()].sort(compareKindRow);
@@ -191,7 +201,7 @@ export function mccRowBasis(
   const rowOf = new Uint32Array(source.kinds.length);
   for (let i = 0; i < kindRowIds.length; i++) {
     const rowId = kindRowIds[i];
-    rowOf[i] = rowId !== undefined ? (rowIndexById.get(rowId) ?? 0) : 0;
+    rowOf[i] = rowId !== null && rowId !== undefined ? (rowIndexById.get(rowId) ?? TIMELINE_NO_ROW) : TIMELINE_NO_ROW;
   }
 
   const basis: TimelineRowBasis = { by: 'kind', rowOf, rowCount: rows.length };

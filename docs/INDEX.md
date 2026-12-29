@@ -28,6 +28,7 @@
 | 코어 서버 배포판 실행·업그레이드·롤백 | [배포판 실행 안내](../ops/platform-api/docs/release/run-guide.md) | [운영 도구](../ops/platform-api/README.md) | `ops/platform-api/scripts/release` |
 | 메뉴 화면 추가·수정 | [06 플랫폼 계약](contract/platform-ui-contract.md)(§5·§29) | [menus](../menus/AGENTS.md) | `menus/<space>/<group>/src/index.ts` |
 | HW Time 계층·행렬·분석 차트 | [차트 §16](contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) | [hw-time](../menus/mars/hw-time/AGENTS.md) | `menus/mars/hw-time/src/pages/analysis` |
+| MCC 시간 조각 조회·원천 계약 | [MCC 원천 계약](../menus/mars/mcc/docs/mcc.md) | [menus](../menus/AGENTS.md) | `menus/mars/mcc/src/endpoints.ts` |
 | Kernel 동작(Registry·Context·URL·Scope·조회) | [Kernel §4–6](contract/kernel.md) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/platform/platform.tsx` |
 | 서버 계약·어댑터(실서버 전환 포함) | [실서버 연결 체크리스트](integration/real-server-checklist.md) | [http-adapter](../packages/host/http-adapter/AGENTS.md) | `packages/host/http-adapter/src` |
 | 현재 조건 공유·짧은 공유 링크 | [Cross-menu §22](contract/cross-menu-links.md#22-cross-menu-context-link) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/contracts/src/links` |
