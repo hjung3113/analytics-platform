@@ -38,6 +38,28 @@ type FocusFrameProps = {
 };
 export type LayoutReveal = { target: Element | null; offset: number };
 
+export function paneAround(area: HTMLElement, element: Element) {
+  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
+  if (card?.parentElement === area) return card;
+  const dock = element.closest('[data-pane-dock]');
+  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
+  return null;
+}
+
+export function horizontallyVisible(area: HTMLElement, element: Element, width = area.clientWidth) {
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + width;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 || width <= 0) return false;
+  return rect.width > width ? rect.right > start && rect.left < end : rect.left > start - 1 && rect.right < end + 1;
+}
+
+const clampOffset = (area: HTMLElement, offset: number) => Math.min(offset, Math.max(0, area.scrollWidth - area.clientWidth));
+
+export function checkRevealScroll(area: HTMLElement, pending: LayoutReveal) {
+  if (pending.target && area.scrollLeft !== clampOffset(area, pending.offset)) pending.target = null;
+}
+
 /** Reads the live scroll position just before the draw, then checks focus after cards and dock have been placed. */
 export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutReveal | null> {
   pending: LayoutReveal | null = null;
@@ -49,26 +71,33 @@ export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutRe
       this.pending = null;
       return null;
     }
-    if (before === next) return null;
-    const part = next.kind === 'dock' ? next.part : before.kind === 'dock' ? before.part : null;
-    if (part) return part.snapshotReveal(area, before, next, held.current, this.pending);
-    if (!held.current || (before.kind === 'one' && next.kind === 'one') || (before.kind === 'pair' && next.kind === 'pair'
-      && before.box.width === next.box.width && before.share === next.share && before.side === next.side)) return null;
-    // A hold can start changing the layout before the dock loads. Simple cards have no horizontal scrolling.
+    if (before === next || (before.kind === 'one' && next.kind === 'one')) return null;
+    if (before.kind === 'pair' && next.kind === 'pair' && before.box.width === next.box.width
+      && before.share === next.share && before.side === next.side) return null;
+    if (before.kind === 'dock' && next.kind === 'dock' && before.box.width === next.box.width
+      && before.layout.width === next.layout.width && before.layout.placesKey === next.layout.placesKey) return null;
+    if (!held.current && (next.kind !== 'dock' || !next.layout.scrolls)) return null;
+    if (this.pending) {
+      checkRevealScroll(area, this.pending);
+      return this.pending;
+    }
     const at = area.ownerDocument.activeElement;
-    const card = at?.closest('#platform-main, [data-side-screen]');
-    return this.pending ?? { target: card?.parentElement === area && !card.closest('[hidden], [inert]') ? at : null, offset: 0 };
+    const pane = at && paneAround(area, at);
+    // ResizeObserver can report the new viewport before the old cards have been placed again.
+    const width = before.kind !== 'one' && before.box.width > 0 && area.offsetWidth > 0
+      ? area.clientWidth + before.box.width - area.offsetWidth : area.clientWidth;
+    const target = at && pane && !pane.closest('[hidden], [inert]') && horizontallyVisible(area, at, width) ? at : null;
+    return { target, offset: area.scrollLeft };
   }
 
-  componentDidUpdate(previous: FocusFrameProps, _state: object, snapshot: LayoutReveal | null) {
+  componentDidUpdate(_previous: FocusFrameProps, _state: object, snapshot: LayoutReveal | null) {
     const { area: { current: area }, picture, held, dockCommitted } = this.props;
     if (!snapshot || !area) return;
     if (held.current) {
       this.pending = snapshot;
-      const before = previous.picture;
-      const part = picture?.kind === 'dock' ? picture.part : before?.kind === 'dock' ? before.part : null;
-      if (part) part.keepReveal(area, snapshot);
-      else if (area.ownerDocument.activeElement !== snapshot.target) snapshot.target = null;
+      if (area.ownerDocument.activeElement !== snapshot.target) snapshot.target = null;
+      // Resizing can clamp scrollLeft without a manual scroll.
+      snapshot.offset = clampOffset(area, snapshot.offset);
     } else if (picture?.kind === 'dock') picture.part.revealLayout(area, picture, dockCommitted, snapshot.target);
   }
 
@@ -78,11 +107,6 @@ export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutRe
   };
 
   componentWillUnmount() { this.pending = null; }
-
-  isPointerDragging() {
-    const { area: { current: area }, dockPart } = this.props;
-    return area && dockPart?.isPointerDragging(area);
-  }
 
   trackNativeDrag(event: DragEvent, endDrag: () => void) {
     return this.props.dockPart?.trackNativeDrag(event, endDrag);

@@ -43,6 +43,7 @@ const actions = [
   'Back', 'Forward', 'size', 'size without focus', 'Escape', 'scroll', 'resize',
   'delay list', 'list arrives', 'code arrives', 'dock fails', 'Retry',
   'drag divider', 'drag tab', 'drop', 'pointercancel', 'blur', 'resize under hold', 'scroll under hold',
+  'press dock tab', 'move dock tab', 'operation key', 'lose release', 'new primary press',
 ] as const;
 type Action = typeof actions[number];
 const stepArb = fc.record({
@@ -166,12 +167,12 @@ function picture(area: HTMLElement) {
   };
 }
 
-function pointer(target: HTMLElement, type: 'pointerdown' | 'pointerup' | 'pointermove' | 'pointercancel', button = 0, dx = 0) {
+function pointer(target: HTMLElement, type: 'pointerdown' | 'pointerup' | 'pointermove' | 'pointercancel',
+  button = 0, dx = 0, pointerType = 'mouse', pointerId = 1) {
   const { left, top, width, height } = target.getBoundingClientRect();
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, buttons: type === 'pointerup' ? 0 : button === 2 ? 2 : 1,
     clientX: left + width / 2 + dx, clientY: top + Math.min(height / 2, 20) });
-  Object.defineProperty(event, 'pointerId', { value: 1 });
-  fireEvent(target, event);
+  fireEvent(target, Object.assign(event, { pointerId, pointerType, isPrimary: true }));
 }
 
 function nativeFocus(target: HTMLElement) {
@@ -229,6 +230,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       { weight: 1, arbitrary: shuffled(['press', 'Tab', 'scroll', 'Back', 'delay list', 'hold', 'list arrives', 'release']) },
       { weight: 1, arbitrary: shuffled(['right button with no release', 'Tab', 'Escape', 'resize', 'choose', 'Back']) },
       { weight: 2, arbitrary: shuffled(['drag divider', 'drag tab', 'Escape', 'resize under hold', 'scroll under hold', 'release', 'drop', 'blur', 'pointercancel']) },
+      { weight: 2, arbitrary: shuffled(['press', 'press dock tab', 'operation key', 'move dock tab', 'resize under hold', 'release', 'hold', 'lose release', 'new primary press', 'release']) },
       { weight: 2, arbitrary: recoverySteps },
     ),
   });
@@ -245,14 +247,18 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
     const outside = document.createElement('button');
     outside.textContent = 'Outside the pane area';
     document.body.append(outside);
+    const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
     installGeometry();
     const view = mountTab(withHistory);
     try {
       const area = getArea();
       const scrollport = installScrollport(area);
-      let held: { target: HTMLElement; kind: 'pointer' | 'missing release' | 'divider' | 'cancelled divider' | 'tab' } | undefined;
+      let held: { target: HTMLElement; kind: 'pointer' | 'missing release' | 'divider' | 'cancelled divider' | 'tab' | 'dock pointer';
+        pointerType?: 'touch' | 'pen'; id?: number } | undefined;
       let firstHeldChange: { target: HTMLElement | null } | undefined;
       let claimedFocus: HTMLElement | undefined;
+      let waitingChoice: string | undefined;
       let furthest = withHistory ? 1 : 0;
       let sawMaximized = false;
       let retired = false;
@@ -269,7 +275,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         if (probe.holdList && reportedSides !== sideSet() && (action === 'size' || action === 'size without focus' || action === 'Escape')) continue;
         // A press ends older requests. A new request can still arrive while
         // the pointer is held, just like a layout change or async delivery.
-        if (held && !(['release', 'Tab', 'Escape', 'resize', 'resize under hold', 'scroll under hold', 'drop', 'pointercancel', 'blur', 'choose', 'list arrives', 'code arrives', 'dock fails', 'Back', 'Forward'] as Action[]).includes(action)) continue;
+        if (held && !(['release', 'Tab', 'Escape', 'resize', 'resize under hold', 'scroll under hold', 'drop', 'pointercancel', 'blur', 'choose', 'list arrives', 'code arrives', 'dock fails', 'Back', 'Forward', 'operation key', 'move dock tab', 'lose release', 'new primary press'] as Action[]).includes(action)) continue;
         if (!held && (action === 'resize under hold' || action === 'scroll under hold')) continue;
         if (held?.kind === 'tab' && (action === 'Tab' || action === 'Escape' || action === 'choose')) continue;
         const heldBefore = held !== undefined;
@@ -296,6 +302,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
             case 'press without focus':
             case 'hold':
             case 'right button with no release': {
+              waitingChoice = undefined;
               const pressTarget = pick([...controls.filter(control => inView(control, area)), outside], choice)!;
               const lostRelease = action === 'right button with no release';
               pointer(pressTarget, 'pointerdown', lostRelease ? 2 : 0);
@@ -310,8 +317,38 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
             }
             case 'release':
               if (held && held.kind !== 'missing release' && held.kind !== 'tab') {
-                pointer(held.target.isConnected ? held.target : document.body, 'pointerup');
+                pointer(held.target.isConnected ? held.target : document.body, 'pointerup', 0, 24, held.pointerType, held.id);
                 held = undefined;
+              }
+              break;
+            case 'press dock tab': {
+              const target = pick([...area.querySelectorAll<HTMLElement>('[data-pane-dock] [data-tab-panel-id]')].filter(item => inView(item, area)), choice);
+              if (!target) break;
+              waitingChoice = undefined;
+              const pointerType = choice % 2 === 0 ? 'touch' : 'pen';
+              pointer(target, 'pointerdown', 0, 0, pointerType);
+              held = { target, kind: 'dock pointer', pointerType };
+              detail = pointerType;
+              break;
+            }
+            case 'move dock tab':
+              if (held?.kind === 'dock pointer' && held.target.isConnected) {
+                pointer(held.target, 'pointermove', 0, 24, held.pointerType);
+              }
+              break;
+            case 'operation key':
+              waitingChoice = undefined;
+              fireEvent.keyDown(before.active ?? document.body, { key: 'x' });
+              break;
+            case 'lose release':
+              if (held?.kind === 'pointer') held = { ...held, kind: 'missing release' };
+              break;
+            case 'new primary press':
+              if (held?.kind === 'missing release') {
+                waitingChoice = undefined;
+                const id = held.id === 2 ? 3 : 2;
+                pointer(outside, 'pointerdown', 0, 0, 'touch', id);
+                held = { target: outside, kind: 'pointer', pointerType: 'touch', id };
               }
               break;
             case 'drag divider':
@@ -319,6 +356,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               const selector = action === 'drag divider' ? '[data-dock-separator]' : '[data-tab-panel-id][draggable="true"]';
               const target = pick([...area.querySelectorAll<HTMLElement>(`[data-pane-dock] ${selector}`)].filter(item => inView(item, area)), choice);
               if (!target) break;
+              waitingChoice = undefined;
               pointer(target, 'pointerdown');
               if (action === 'drag divider') {
                 pointer(target, 'pointermove', 0, 24);
@@ -340,8 +378,8 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               }
               break;
             case 'pointercancel':
-              if (held && held.kind !== 'tab') {
-                pointer(held.target.isConnected ? held.target : document.body, 'pointercancel');
+              if (held && held.kind !== 'tab' && held.kind !== 'missing release') {
+                pointer(held.target.isConnected ? held.target : document.body, 'pointercancel', 0, 0, held.pointerType, held.id);
                 held = undefined;
               }
               break;
@@ -354,6 +392,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               if (held?.kind !== 'tab') held = undefined;
               break;
             case 'Tab': {
+              waitingChoice = undefined;
               const dockStops = [...area.querySelectorAll<HTMLElement>('[data-pane-dock] [role="tab"][tabindex="0"], [data-pane-dock] [data-dock-separator]')].filter(visible);
               const stops = [...dockStops, ...controls, outside];
               const shiftKey = choice % 2 !== 0;
@@ -362,7 +401,6 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               focusIntent = stops[to];
               fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
               nativeFocus(focusIntent);
-              if (held?.kind !== 'divider') held = undefined;
               detail = `${focusIntent.closest(cardSelector)?.id ?? 'outside'}${shiftKey ? ' backwards' : ''}`;
               break;
             }
@@ -395,6 +433,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
             case 'Back':
             case 'Forward': {
               if (action === 'Back' ? historyIndex <= 0 : historyIndex >= furthest) break;
+              waitingChoice = undefined;
               shellMayFocus = true;
               await shell.go(() => { if (action === 'Back') history.back(); else history.forward(); });
               break;
@@ -421,7 +460,6 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
                 held = { ...held, kind: 'cancelled divider' };
                 break;
               }
-              held = undefined;
               const target = before.active ?? document.body;
               const card = enlarged?.closest<HTMLElement>(cardSelector);
               if (!card?.contains(target)) {
@@ -507,10 +545,15 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         const keyboardFocus = action === 'Tab' && after.active !== before.active;
         const focusedByShell = shellMayFocus && after.active !== before.active && area.contains(after.active);
         const restoreFocus = buttonRestore?.querySelector<HTMLElement>(sizeSelector);
-        const chosenCard = chosen === undefined ? null : chosen === '' ? first() : side(chosen);
+        // A choice made while the dock or list is unavailable can give focus when it arrives.
+        const arrivingChoice = action === 'code arrives' || action === 'list arrives' ? waitingChoice : undefined;
+        const expectedChoice = chosen ?? arrivingChoice;
+        const chosenCard = expectedChoice === undefined ? null : expectedChoice === '' ? first() : side(expectedChoice);
         const choiceTarget = chosenCard?.contains(after.active)
           ? chosenCard.getBoundingClientRect().width <= after.width ? chosenCard : after.active
           : null;
+        if (chosen !== undefined) waitingChoice = chosen;
+        if (choiceTarget || focusIntent || addressChanged) waitingChoice = undefined;
         const revealChoice = choiceTarget !== null && !inView(choiceTarget, area, previousOffset);
         if (pointerHeld && changed && !firstHeldChange) firstHeldChange = { target: before.inView ? before.active : null };
         if ((manualOffset !== undefined && manualOffset !== before.offset) || !retained) {
@@ -536,7 +579,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         if (manualOffset === undefined && !pointerHeld && (keptInView || deferredReveal)) {
           expect(after.inView, `retained focus clipped: ${context}`).toBe(true);
         }
-        const otherShellFocus = focusedByShell && chosen === undefined;
+        const otherShellFocus = focusedByShell && expectedChoice === undefined;
         if (manualOffset === undefined && !(keyboardFocus || otherShellFocus || revealChoice || restoreFocus || ((keptInView || deferredReveal) && wouldClip && !pointerHeld))) {
           expect(wrote, `unexpected horizontal scroll ${before.offset} → ${after.offset}: ${context}`).toBe(false);
           expect(after.offset, context).toBe(previousOffset);
@@ -580,14 +623,24 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       view.unmount();
       view.container.remove();
       outside.remove();
+      if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+      else Reflect.deleteProperty(document, 'elementFromPoint');
     }
-  }), { seed: randomSeed, numRuns: runs + 2, path: replay, endOnFailure: replay !== undefined, examples: [
+  }), { seed: randomSeed, numRuns: runs + 4, path: replay, endOnFailure: replay !== undefined, examples: [
     [{ width: 1060, lateCode: false, withHistory: true, steps: [
       { action: 'press', choice: 4 }, { action: 'drag divider', choice: 0 }, { action: 'Escape', choice: 0 },
       { action: 'resize under hold', choice: 1 }, { action: 'release', choice: 0 },
     ] }],
     [{ width: 810, lateCode: false, withHistory: false, steps: [
       { action: 'Tab', choice: 1 }, { action: 'Tab', choice: 1 },
+    ] }],
+    [{ width: 1060, lateCode: false, withHistory: true, steps: [
+      { action: 'press', choice: 4 }, { action: 'press dock tab', choice: 0 }, { action: 'operation key', choice: 0 },
+      { action: 'move dock tab', choice: 0 }, { action: 'resize under hold', choice: 1 }, { action: 'release', choice: 0 },
+    ] }],
+    [{ width: 1060, lateCode: false, withHistory: true, steps: [
+      { action: 'press', choice: 4 }, { action: 'hold', choice: 1 }, { action: 'lose release', choice: 0 },
+      { action: 'resize under hold', choice: 1 }, { action: 'new primary press', choice: 0 }, { action: 'release', choice: 0 },
     ] }],
   ] });
 }, Math.max(120_000, runs * 1_000));

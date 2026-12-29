@@ -50,40 +50,40 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
     const pointers = new Set<number>();
     let detachDrag: (() => void) | undefined;
     let afterRelease: ReturnType<typeof setTimeout> | undefined;
-    const finish = (afterEvent = false) => {
+    const finish = () => {
       if (pointers.size || detachDrag || !held.current) return;
       clearTimeout(afterRelease);
-      const flush = () => {
+      // Pointerup and drop handlers still need the old hit positions, as does the click that follows pointerup.
+      afterRelease = setTimeout(() => {
         if (pointers.size || detachDrag) return;
         held.current = false;
         layoutFocus?.current?.finishHold();
-      };
-      // Pointerup and drop handlers still need the old hit positions, as does the click that follows pointerup.
-      if (afterEvent) afterRelease = setTimeout(flush, 0);
-      else flush();
+      }, 0);
     };
     const clearDrag = () => {
       detachDrag?.();
       detachDrag = undefined;
     };
-    const onBlur = () => { lastKey.current = false; pointers.clear(); finish(true); };
+    const onBlur = () => { lastKey.current = false; pointers.clear(); finish(); };
     const onPointerDown = (event: PointerEvent) => {
       lastKey.current = false;
       clearTimeout(afterRelease);
       // Native drag suppresses pointer input. A new press retires a drag
       // whose detached source never sent dragend.
       clearDrag();
+      // A new primary press replaces any presses whose release never reached the page.
+      if (event.button === 0 && event.isPrimary !== false) pointers.clear();
       pointers.add(event.pointerId);
       held.current = true;
       onPress(event);
     };
     const onRelease = (event: PointerEvent) => {
-      if (pointers.delete(event.pointerId)) finish(true);
+      if (pointers.delete(event.pointerId)) finish();
     };
     const onDragStart = (event: DragEvent) => {
       const detach = layoutFocus?.current?.trackNativeDrag(event, () => {
         clearDrag();
-        finish(true);
+        finish();
       });
       if (!detach) return;
       clearDrag();
@@ -93,10 +93,6 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocu
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
       lastKey.current = true;
-      // A key can end a press whose release was lost. A dock drag that is still
-      // running owns its pointer until release or cancellation.
-      if (pointers.size && !layoutFocus?.current?.isPointerDragging()) pointers.clear();
-      finish();
       if (!event.repeat) onPress(event);
     };
     const onFocus = () => {
