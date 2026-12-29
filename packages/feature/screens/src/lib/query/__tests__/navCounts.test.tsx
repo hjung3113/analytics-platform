@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../test/confirmed-fixture';
 import { useTriageOwnWrites } from '../../../features/voc/hooks/useTriageOwnWrites';
 import { QueryClient, QueryClientProvider, type UseMutationResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -112,27 +113,27 @@ const mutationCases: MutationCase[] = [
     { vocId: '10000000-0000-4000-8000-000000000001' } as never,
   ),
   mutationCase('Create VOC Cluster', useCreateVocCluster, {} as never),
-  mutationCase('Confirm VOC Cluster', useConfirmCluster, '10000000-0000-4000-8000-000000000002'),
+  mutationCase('Confirm VOC Cluster', useConfirmCluster, confirmedFixture('10000000-0000-4000-8000-000000000002')),
   mutationCase('Add VOC Cluster member', useAddClusterMember, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     vocId: '10000000-0000-4000-8000-000000000001',
   }),
   mutationCase('Remove VOC Cluster member', useRemoveClusterMember, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     vocId: '10000000-0000-4000-8000-000000000001',
   }),
   mutationCase('Link Finding to VOC Cluster', useLinkExistingFindingToVocCluster, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     findingId: '10000000-0000-4000-8000-000000000003',
   }),
   mutationCase('Create Finding from VOC Cluster', useCreateFindingFromCluster, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     body: {} as never,
   }),
   mutationCase(
     'Request Task from VOC Cluster',
-    () => useRequestTaskFromCluster({ clusterId: '10000000-0000-4000-8000-000000000002', idempotencyKey: 'key' }),
-    {} as never,
+    () => useRequestTaskFromCluster({ idempotencyKey: 'key' }),
+    { cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'), body: {} as never },
   ),
   mutationCase(
     'Create Finding from Survey Response',

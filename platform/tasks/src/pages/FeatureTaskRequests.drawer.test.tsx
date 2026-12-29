@@ -580,6 +580,61 @@ it('keeps the retained decision header links bound to the visible request during
   await act(async () => refreshed.resolve(Response.json({ items: [next], page: { has_more: false } })));
 });
 
+it('opens the conversion draft from an approval receipt and waits for a confirmed point read to send', async () => {
+  const pending = { ...request, source_type: 'voc' };
+  const approved = { ...pending, status: 'approved' };
+  const approvedPoint = deferred<Response>();
+  const refreshedPage = deferred<Response>();
+  const pointRead = vi.fn(() => approvedPoint.promise);
+  const convertWrite = vi.fn(() => Response.json({}));
+  const fetch = vi.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation()!;
+  let decided = false;
+  fetch.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://test');
+    if (url.pathname.endsWith('/approve')) {
+      decided = true;
+      return Response.json(approved);
+    }
+    if (url.pathname.endsWith('/convert')) return convertWrite();
+    if (url.pathname.endsWith('/task-requests')) {
+      return decided && url.searchParams.has('status')
+        ? refreshedPage.promise.then((response) => response.clone())
+        : Response.json({ items: [pending], page: { has_more: false, total: 1 } });
+    }
+    if (url.pathname.endsWith(`/task-requests/${REQUEST}`)) {
+      return decided ? pointRead() : Response.json(pending);
+    }
+    return original(input, init);
+  });
+
+  mountAt(`/flow/task-requests?v=1&focus=${REQUEST}`);
+  const drawer = await screen.findByRole('dialog', { name: TITLE }, LAZY_MOUNT_WAIT);
+  fireEvent.click(within(drawer).getByRole('button', { name: '승인' }));
+  const decision = await screen.findByRole('dialog', { name: 'Task 요청 승인' });
+  fireEvent.change(within(decision).getByRole('textbox', { name: '본인 승인 사유' }), { target: { value: '검토 완료' } });
+  fireEvent.click(within(decision).getByRole('button', { name: '승인' }));
+
+  const opener = await within(drawer).findByRole('button', { name: 'Task로 전환' });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  fireEvent.click(opener);
+  const submit = await within(drawer).findByTestId('task-request-convert-submit');
+  await waitFor(() => expect(pointRead).toHaveBeenCalledTimes(1));
+  expect(submit.hasAttribute('disabled')).toBe(true);
+  const form = submit.closest('form');
+  if (!form) throw new Error('Expected a mounted conversion draft');
+  fireEvent.submit(form);
+  expect(convertWrite).not.toHaveBeenCalled();
+
+  await act(async () => {
+    refreshedPage.resolve(Response.json({ items: [], page: { has_more: false, total: 0 } }));
+    approvedPoint.resolve(Response.json(approved));
+  });
+  await waitFor(() => expect(submit.hasAttribute('disabled')).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(convertWrite).toHaveBeenCalledTimes(1));
+});
+
 it('keeps the approved drawer open for conversion after the pending queue settles', async () => {
   const next = { ...request, id: MISSING, display_id: 'REQ-2537', requested_outcome: '다른 요청' };
   const fetch = vi.mocked(globalThis.fetch);

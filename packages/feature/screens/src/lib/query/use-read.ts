@@ -1,6 +1,7 @@
 import {
   type DefaultError,
   type InfiniteData,
+  notifyManager,
   type QueryKey,
   type RefetchOptions,
   type UseInfiniteQueryOptions,
@@ -10,7 +11,10 @@ import {
   useInfiniteQuery,
   useQueries,
   useQuery,
+  useQueryClient,
 } from '@tanstack/react-query';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { hasFetchedAnswer, ownsReadRetention } from './refused-read';
 
 export type ReadResult<T, E = DefaultError> =
   Pick<UseQueryResult<T, E>, 'error' | 'isFetching' | 'isPending' | 'fetchStatus' | 'errorUpdateCount'> & {
@@ -48,10 +52,10 @@ export type PagedRead<T, E = DefaultError> = ReadResult<T, E> &
   };
 
 /** Keep TanStack's property tracking as consumers read the narrower result. */
-export function readResult<T, E>(read: UseQueryResult<T, E>): ReadResult<T, E> {
+export function readResult<T, E>(read: UseQueryResult<T, E>, fetched = true): ReadResult<T, E> {
   return {
     get shown() { return read.data; },
-    get confirmed() { return read.isSuccess && !read.isPlaceholderData ? read.data : undefined; },
+    get confirmed() { return fetched && read.isSuccess && !read.isPlaceholderData ? read.data : undefined; },
     get failed() { return read.isError && read.data === undefined; },
     get rereadFailed() { return read.isRefetchError; },
     get error() { return read.error; },
@@ -63,19 +67,51 @@ export function readResult<T, E>(read: UseQueryResult<T, E>): ReadResult<T, E> {
   };
 }
 
+function useFetchedAnswers(hashes: readonly string[]): string {
+  const client = useQueryClient();
+  const snapshot = () => hashes.map((hash) => hasFetchedAnswer(client, hash) ? '1' : '0').join('');
+  const subscribe = useCallback((changed: () => void) => {
+    if (hashes.length === 0) return () => {};
+    const notify = notifyManager.batchCalls(changed);
+    return client.getQueryCache().subscribe((event) => {
+      if ((event.type === 'updated' || event.type === 'removed') && hashes.includes(event.query.queryHash)) {
+        notify();
+      }
+    });
+  }, [client, hashes]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+type ReadOptions<Key extends QueryKey> = {
+  queryKey: Key;
+  queryKeyHashFn?: (key: Key) => string;
+  queryHash?: string;
+};
+
+export function useQueryReadResult<T, E, Key extends QueryKey>(
+  read: UseQueryResult<T, E>,
+  options: ReadOptions<Key>,
+  withConfirmation = true,
+): ReadResult<T, E> {
+  const client = useQueryClient();
+  const tracked = withConfirmation && ownsReadRetention(client);
+  const hash = tracked ? client.defaultQueryOptions<unknown, DefaultError, unknown, unknown, Key>(options).queryHash : undefined;
+  const hashes = useMemo(() => hash === undefined ? [] : [hash], [hash]);
+  const fetched = useFetchedAnswers(hashes);
+  return readResult(read, !tracked || fetched === '1');
+}
+
 export function useCheckQuery<TQuery, E = DefaultError, T = TQuery, Key extends QueryKey = QueryKey>(
   options: UseQueryOptions<TQuery, E, T, Key>,
 ): ReadResult<T, E> {
-  return readResult(useQuery(options));
+  return useQueryReadResult(useQuery(options), options);
 }
 
-export function useCheckInfiniteQuery<
-  Page, E = DefaultError, T = InfiniteData<Page>, Key extends QueryKey = QueryKey, Cursor = unknown,
->(
-  options: UseInfiniteQueryOptions<Page, E, T, Page, Key, Cursor>,
+function usePagedQueryReadResult<T, E, Key extends QueryKey>(
+  read: UseInfiniteQueryResult<T, E>,
+  options: ReadOptions<Key>,
 ): PagedRead<T, E> {
-  const read = useInfiniteQuery(options);
-  return Object.defineProperties(readResult(read), {
+  return Object.defineProperties(useQueryReadResult(read, options), {
     hasNextPage: { get: () => read.hasNextPage },
     hasPreviousPage: { get: () => read.hasPreviousPage },
     isFetchingNextPage: { get: () => read.isFetchingNextPage },
@@ -87,6 +123,18 @@ export function useCheckInfiniteQuery<
   }) as PagedRead<T, E>;
 }
 
+export function useCheckInfiniteQuery<
+  Page, E = DefaultError, T = InfiniteData<Page>, Key extends QueryKey = QueryKey, Cursor = unknown,
+>(
+  options: UseInfiniteQueryOptions<Page, E, T, Page, Key, Cursor>,
+): PagedRead<T, E> {
+  return usePagedQueryReadResult(useInfiniteQuery(options), options);
+}
+
 export function useCheckQueries<T>(options: { queries: readonly UseQueryOptions<T>[] }): ReadResult<T>[] {
-  return useQueries(options).map(readResult);
+  const client = useQueryClient();
+  const reads = useQueries(options);
+  const tracked = ownsReadRetention(client);
+  const fetched = useFetchedAnswers(tracked ? options.queries.map((query) => client.defaultQueryOptions(query).queryHash) : []);
+  return reads.map((read, index) => readResult(read, !tracked || fetched[index] === '1'));
 }

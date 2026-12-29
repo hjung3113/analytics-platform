@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -38,7 +39,7 @@ it('refreshes cluster detail and filtered lists after creating a Finding', async
   const keys = [['voc-cluster', id], ['voc-clusters', { managedSystemId: other }]];
   for (const key of keys) client.setQueryData<unknown>(key, { items: [] });
   const { result } = renderHook(() => useCreateFindingFromCluster(), { wrapper });
-  await act(async () => { await result.current.mutateAsync({ clusterId: id, body: { title: 'Synthetic Finding', summary: 'Summary', severity: 'medium' } }); });
+  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), body: { title: 'Synthetic Finding', summary: 'Summary', severity: 'medium' } }); });
   for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
 it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as const)('refreshes cluster lists after member %s', async (_name, useMutation) => {
@@ -46,6 +47,6 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
   const key = ['voc-clusters', { managedSystemId: other }];
   client.setQueryData<unknown>(key, { items: [] });
   const { result } = renderHook(() => useMutation(), { wrapper });
-  await act(async () => { await result.current.mutateAsync({ clusterId: id, vocId: other }); });
+  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), vocId: other }); });
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });

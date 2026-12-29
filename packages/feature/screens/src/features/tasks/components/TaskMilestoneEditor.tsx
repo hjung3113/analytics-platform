@@ -6,9 +6,9 @@ import { TASK_MILESTONE_COPY } from '../../../lib/copy/tasks';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { ReadAgainButton, rereadFailure } from '../../../components/RereadFailedNotice';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
-import { fromConfirmed, readResult, type Decided } from '../../../lib/query/use-read';
+import { fromConfirmed, useCheckQuery, type Decided } from '../../../lib/query/use-read';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { MILESTONE_STATUS_LABELS } from './MilestoneStatusBadge';
 
@@ -84,7 +84,7 @@ export function TaskMilestoneEditor({
 
   // Same cache segment as the Milestones route (['milestones', …]) so
   // ['milestones'] invalidations reach it; loads only while open.
-  const choices = useQuery({
+  const choices = useCheckQuery({
     queryKey: ['milestones', 'task-options', managedSystemId] as const,
     queryFn: ({ signal }) => listMilestones({ managed_system_id: managedSystemId, signal }),
     enabled: editing,
@@ -99,12 +99,12 @@ export function TaskMilestoneEditor({
 
   const choicesError = choices.error;
   const choicesDenied = choicesError !== null && isPermissionDenied(choicesError);
-  const choiceItems = withdrawsRecord(choicesError) ? [] : (choices.data?.items ?? []);
+  const choiceItems = withdrawsRecord(choicesError) ? [] : (choices.shown?.items ?? []);
   const heldChoiceUnavailable = value !== NO_MILESTONE &&
-    (choices.isError || choices.isSuccess) && !choiceItems.some((choice) => choice.id === value);
+    (choices.error !== null || choices.shown !== undefined) && !choiceItems.some((choice) => choice.id === value);
   const destination = value === NO_MILESTONE
     ? fromConfirmed({}, () => null)
-    : fromConfirmed({ choices: readResult(choices) }, ({ choices }) =>
+    : fromConfirmed({ choices }, ({ choices }) =>
         choices.items.find((choice) => choice.id === value)?.id);
   const choiceFailure = rereadFailure(choices);
 

@@ -41,6 +41,7 @@ import {
   updateManagedSystem,
 } from '../../../lib/api/registry-writes';
 import { ApiError } from '../../../lib/api/types';
+import { fromConfirmed } from '../../../lib/query/use-read';
 import { armWrite } from '../../../lib/query/armWrite';
 import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 import { ArchiveConfirmButton } from '../lib/ArchiveConfirmButton';
@@ -551,7 +552,8 @@ function EditForm({
       setError(reservedKey ? null : envelopeMessage(err));
     },
   });
-  const save = armWrite({ target: confirmedTarget }, ({ target }) =>
+  const editTarget = fromConfirmed({ target: { confirmed: confirmedTarget } }, ({ target }) => target);
+  const save = armWrite({ target: editTarget }, ({ target }) =>
     target.archived_at === null && !isArchived && staleReload === 'idle'
       ? () => updateMutation.mutateAsync().catch(() => {})
       : undefined,
@@ -591,13 +593,14 @@ function EditForm({
       setError(envelopeMessage(err));
     },
   });
-  const archive = armWrite({ target: confirmedTarget }, ({ target }) =>
+  const archive = armWrite({ target: editTarget }, ({ target }) =>
     target.archived_at === null && !archiveMutation.isPending && !edit.pending
       ? () => archiveMutation.mutate()
       : undefined,
   );
   const confirmedArchived = reloadNotice?.kind === 'loaded' && base.archived_at !== null ? base : undefined;
-  const reregister = armWrite({ target: confirmedArchived ?? confirmedTarget }, ({ target }) =>
+  const reregisterTarget = fromConfirmed({ target: { confirmed: confirmedArchived ?? confirmedTarget } }, ({ target }) => target);
+  const reregister = armWrite({ target: reregisterTarget }, ({ target }) =>
     target.archived_at !== null ? () => onReregister(target) : undefined,
   );
 

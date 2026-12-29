@@ -203,9 +203,9 @@ export function useTaskDetailParts({
     enabled: milestoneId !== null,
     staleTime: 30 * 1000,
   });
-  const session = useMeBridge();
+  const session = useMeBridge(true);
   const me = session.data;
-  const confirmedRole = session.isSuccess ? me?.actor.role_level : undefined;
+  const confirmedRole = session.confirmed?.actor.role_level;
   // Team candidates for the assignee picker: Managed System defaults (FO ADR-0067).
   const managedSystems = useTaskManagedSystems();
   // #377: backend gates Task comment GET+POST behind finding.manage + elevated

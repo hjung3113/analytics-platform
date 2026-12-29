@@ -98,12 +98,13 @@ it('removes the drawing copy when the listener learns of a role change', async (
 it('does not publish a point answer that started before the role change', async () => {
   const client = createFeatureQueryClient();
   recordTaskRequestDenial(client, row.id);
-  const delayed = Promise.withResolvers<TaskRequestDto>();
-  const read = pointRead(client, () => delayed.promise);
+  let resolveDelayed!: (item: TaskRequestDto) => void;
+  const delayed = new Promise<TaskRequestDto>((resolve) => { resolveDelayed = resolve; });
+  const read = pointRead(client, () => delayed);
   const { result } = observe(client);
 
   await learnRoleChange(client);
-  delayed.resolve(redacted);
+  resolveDelayed(redacted);
   await read;
 
   await waitFor(() => expect(result.current?.denied).toBe(true));

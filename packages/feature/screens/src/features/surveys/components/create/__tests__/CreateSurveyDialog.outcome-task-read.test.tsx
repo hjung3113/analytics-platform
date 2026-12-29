@@ -1065,7 +1065,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
       if (url.pathname.endsWith('/templates')) return json(surveyTemplateVisualFixture);
       if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
         exactReads += 1;
-        return exactReads === 1 ? json(OUTCOME_TASK) : nextExactRead.promise;
+        return exactReads === 1 ? json(OUTCOME_TASK) : (await nextExactRead.promise).clone();
       }
       if (url.pathname.endsWith('/tasks')) {
         if (url.searchParams.has('q')) return json(refusal, 403);
@@ -1084,7 +1084,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     await user.click(picker());
     await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
 
-    await waitFor(() => expect(exactReads).toBe(2));
+    await waitFor(() => expect(exactReads).toBe(3));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
     expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
     await act(async () => nextExactRead.resolve(json(refusal, 403)));

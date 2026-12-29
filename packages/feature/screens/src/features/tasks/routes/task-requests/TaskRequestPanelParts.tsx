@@ -1,4 +1,5 @@
 import { assignTaskRequestReviewer } from '../../../../lib/api/task-requests';
+import { fromConfirmed } from '../../../../lib/query/use-read';
 import { armWrite } from '../../../../lib/query/armWrite';
 import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
@@ -67,6 +68,8 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   onDecisionCloseComplete?: () => void;
   decisionRecovery?: React.ReactNode;
   readReady: boolean;
+  confirmedItem?: TaskRequestDto | undefined;
+  approvalHandoff?: boolean;
   detailRetry?: (() => void) | null;
   /**
    * #2530: the open request is not a row of the shown list (another status tab, a reviewer filter, a page not loaded
@@ -111,6 +114,8 @@ export function TaskRequestPanelBody({
   onDecisionCloseComplete,
   decisionRecovery,
   readReady,
+  confirmedItem = item,
+  approvalHandoff = false,
   detailRetry,
   titleInHeader,
   outsideList = false,
@@ -138,6 +143,7 @@ export function TaskRequestPanelBody({
   const decision = useTaskRequestDecision({
     item,
     readReady: readReady && !outsideList,
+    confirmedItem,
     currentActorId,
     currentRole,
     onReopen: onReopenRequest,
@@ -158,8 +164,10 @@ export function TaskRequestPanelBody({
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole, readReady: readReady && !outsideList });
-  const assign = armWrite({ request: readReady && conversion.canAssign ? item : undefined }, ({ request }) =>
+    useTaskRequestPanelController({ item, currentRole, readReady: readReady && !outsideList, confirmedItem, approvalHandoff });
+  const reviewerRequest = fromConfirmed({ request: { confirmed: readReady ? confirmedItem : undefined } },
+    ({ request }) => conversion.canAssign ? request : undefined);
+  const assign = armWrite({ request: reviewerRequest }, ({ request }) =>
     (actorId: string | null, teamId: string | null, key: string) => assignTaskRequestReviewer(request.id, {
       assigned_reviewer_actor_id: actorId, assigned_reviewer_team_id: teamId,
     }, key),

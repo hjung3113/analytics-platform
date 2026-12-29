@@ -1,3 +1,4 @@
+import { fromConfirmed, useCheckQuery, type Decided } from '../../../../lib/query/use-read';
 import { armWrite } from '../../../../lib/query/armWrite';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -8,7 +9,7 @@ import type { ApiError } from '../../../../lib/api/types';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import type { TaskDto, TaskRequestDto } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { canLinkExistingTaskRequest } from './predicates';
@@ -17,6 +18,7 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 export interface UseTaskRequestLinkArgs {
   item: TaskRequestDto;
   readReady: boolean;
+  confirmedItem?: TaskRequestDto;
   currentRole: string | null;
 }
 
@@ -40,6 +42,7 @@ export function useTaskRequestLink({
   item,
   currentRole,
   readReady,
+  confirmedItem = item,
 }: UseTaskRequestLinkArgs): UseTaskRequestLinkResult {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -52,7 +55,7 @@ export function useTaskRequestLink({
     setLinkOpen(false);
   }, [item]);
 
-  const manageCheck = useQuery({
+  const manageCheck = useCheckQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {
@@ -62,9 +65,9 @@ export function useTaskRequestLink({
     enabled: currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canManage = currentRole === 'admin' || (manageCheck.isSuccess && manageCheck.data.state === 'approved');
+  const canManage = currentRole === 'admin' || (manageCheck.confirmed?.state === 'approved');
 
-  const tasksQuery = useQuery({
+  const tasksQuery = useCheckQuery({
     queryKey: ['tasks', 'backlog-picker', item.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: item.primary_managed_system_id, signal }),
@@ -73,14 +76,14 @@ export function useTaskRequestLink({
   });
   const inScopeTasks = React.useMemo(
     () =>
-      tasksQuery.data?.items.filter(
+      tasksQuery.shown?.items.filter(
         (task) => task.primary_managed_system_id === item.primary_managed_system_id,
       ),
-    [tasksQuery.data?.items, item.primary_managed_system_id],
+    [tasksQuery.shown?.items, item.primary_managed_system_id],
   );
 
-  const linkMutation = useMutation<TaskDto, ApiError, { taskId: string; taskRequestId: string }>({
-    mutationFn: async ({ taskId, taskRequestId }) => {
+  const linkMutation = useMutation<TaskDto, ApiError, Decided<{ taskId: string; taskRequestId: string }>>({
+    mutationFn: async ({ value: { taskId, taskRequestId } }) => {
       return linkExistingTask(taskRequestId, { task_id: taskId }, mintIdempotencyKey());
     },
     onSuccess: (task) => {
@@ -98,22 +101,26 @@ export function useTaskRequestLink({
     },
   });
 
-  const allowed = readReady && canManage && canLinkExistingTaskRequest(item.status);
-  const link = armWrite({ request: allowed ? item : undefined, tasks: tasksQuery.isSuccess ? inScopeTasks : undefined },
-    ({ request, tasks }) => !linkMutation.isPending ? (taskId: string) => {
-      if (tasks.some(task => task.id === taskId)) linkMutation.mutate({ taskId, taskRequestId: request.id });
-    } : undefined,
-  );
+  const requestRead = { confirmed: readReady && canManage && canLinkExistingTaskRequest(confirmedItem.status)
+    ? confirmedItem : undefined };
+  const request = fromConfirmed({ request: requestRead }, ({ request }) => request);
+  const tasks = fromConfirmed({ tasks: tasksQuery }, ({ tasks }) => tasks);
+  const link = armWrite({ request, tasks }, () => !linkMutation.isPending ? (taskId: string) => {
+    const target = fromConfirmed({ request: requestRead, tasks: tasksQuery }, ({ request, tasks }) =>
+      tasks.items.some((task) => task.id === taskId && task.primary_managed_system_id === request.primary_managed_system_id)
+        ? { taskId, taskRequestId: request.id } : undefined);
+    if (target) linkMutation.mutate(target);
+  } : undefined);
   return {
     open: linkOpen,
     setOpen: setLinkOpen,
-    isTasksLoading: tasksQuery.isLoading,
+    isTasksLoading: tasksQuery.isPending,
     inScopeTasks,
     isPending: linkMutation.isPending,
     result: linkMutation.data ?? null,
-    resultTaskRequestId: linkMutation.variables?.taskRequestId ?? null,
+    resultTaskRequestId: linkMutation.variables?.value.taskRequestId ?? null,
     error: linkMutation.error ?? null,
-    canLinkExisting: allowed,
+    canLinkExisting: request !== undefined,
     link,
   };
 }

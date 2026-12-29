@@ -192,7 +192,10 @@ vi.mock('../../../../lib/api/permission-reads', async (importOriginal) => ({
 }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => useMe(),
+  useMeBridge: () => {
+    const me = useMe();
+    return { ...me, confirmed: me.isSuccess ? me.data : undefined };
+  },
 }));
 
 function renderWithClient(ui: React.ReactElement) {

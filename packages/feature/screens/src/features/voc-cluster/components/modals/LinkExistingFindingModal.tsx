@@ -1,3 +1,5 @@
+import type { Decided } from '../../../../lib/query/use-read';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Link an existing Finding from the cluster Managed System. Without the cluster
 // system, disable the read instead of falling back to the unscoped inventory.
 
@@ -30,12 +32,14 @@ const NO_FINDING = '__none__';
 
 export function LinkExistingFindingModal({
   open,
-  clusterId,
+  writeTarget,
+  failure,
   managedSystemId,
   onClose,
 }: {
   open: boolean;
-  clusterId: string;
+  writeTarget: Decided<string> | undefined;
+  failure?: RereadFailure | null;
   managedSystemId?: string;
   onClose: () => void;
 }): React.ReactElement {
@@ -56,10 +60,10 @@ export function LinkExistingFindingModal({
   }
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSubmit || mutation.isPending) return;
+    if (!writeTarget || !canSubmit || mutation.isPending) return;
     setError(null);
     mutation.mutate(
-      { clusterId, findingId },
+      { cluster: writeTarget, findingId },
       {
         onSuccess: () => {
           markConsumed();
@@ -129,6 +133,7 @@ export function LinkExistingFindingModal({
             </p>
           )}
         </form>
+        {failure && <ReadAgainButton failure={failure} />}
         <DialogFooter spacing="compact">
           <Button
             type="button"
@@ -141,7 +146,7 @@ export function LinkExistingFindingModal({
           <Button
             type="submit"
             form="link-existing-finding-form"
-            disabled={mutation.isPending || !canSubmit}
+            disabled={!writeTarget || mutation.isPending || !canSubmit}
             data-testid="link-existing-finding-submit"
           >
             연결

@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../../../lib/query/use-read';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -52,7 +53,7 @@ describe('AddVocModal candidate identity', () => {
     const candidate = modalState.candidates[0];
     if (!candidate) throw new Error('fixture missing');
     candidate.display_id = 'VOC-1021';
-    render(<AddVocModal open clusterId="cluster-1" onClose={() => undefined} />);
+    render(<AddVocModal open clusterId="cluster-1" writeTarget={fromConfirmed({}, () => 'cluster-1')} onClose={() => undefined} />);
     expect(screen.getByText('VOC-1021')).toHaveClass('whitespace-nowrap', 'shrink-0');
     expect(screen.getByRole('button', { name: 'VOC-1021 추가' })).toBeInTheDocument();
   });
@@ -62,7 +63,7 @@ describe('AddVocModal candidate identity', () => {
     if (!candidate) throw new Error('fixture missing');
     const displayId = 'VOC-1234567890123456789';
     candidate.display_id = displayId;
-    render(<AddVocModal open clusterId="cluster-1" onClose={() => undefined} />);
+    render(<AddVocModal open clusterId="cluster-1" writeTarget={fromConfirmed({}, () => 'cluster-1')} onClose={() => undefined} />);
     const id = screen.getByText(displayId);
     expect(id).toHaveClass('inline-block', 'max-w-full', 'truncate', 'whitespace-nowrap');
     expect(id).toHaveAttribute('title', displayId);
@@ -72,7 +73,7 @@ describe('AddVocModal candidate identity', () => {
   });
 
   it('shows the VOC label with translated severity/status and a muted id fragment', () => {
-    render(<AddVocModal open clusterId="cluster-1" onClose={() => undefined} />);
+    render(<AddVocModal open clusterId="cluster-1" writeTarget={fromConfirmed({}, () => 'cluster-1')} onClose={() => undefined} />);
 
     expect(screen.getByText('VOC · 결제 실패 · 높음 · 접수됨')).toBeInTheDocument();
     expect(screen.getByText('60000000')).toHaveClass('font-mono', 'text-xs', 'text-text-muted');
@@ -85,7 +86,7 @@ describe('AddVocModal candidate identity', () => {
     const { severity: _omitted, ...withoutSeverity } = candidate;
     modalState.candidates.splice(0, 1, withoutSeverity);
 
-    render(<AddVocModal open clusterId="cluster-1" onClose={() => undefined} />);
+    render(<AddVocModal open clusterId="cluster-1" writeTarget={fromConfirmed({}, () => 'cluster-1')} onClose={() => undefined} />);
 
     expect(screen.getByText('VOC · 결제 실패 · 접수됨')).toBeInTheDocument();
     expect(screen.queryByText(/미지정/)).not.toBeInTheDocument();

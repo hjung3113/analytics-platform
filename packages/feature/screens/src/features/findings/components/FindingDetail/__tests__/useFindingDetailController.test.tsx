@@ -77,7 +77,10 @@ vi.mock('../../../../../lib/api/useIdempotencyKey', async (importOriginal) => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: (...args: Parameters<typeof useMe>) => useMe(...args),
+  useMeBridge: (...args: Parameters<typeof useMe>) => {
+    const me = useMe(...args);
+    return { ...me, confirmed: me.data };
+  },
 }));
 vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
   usePermissionCheckBridge: (...args: Parameters<typeof usePermissionCheck>) =>

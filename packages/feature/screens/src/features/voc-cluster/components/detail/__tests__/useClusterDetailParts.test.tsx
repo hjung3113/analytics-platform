@@ -43,7 +43,7 @@ vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: [] }),
 }));
 vi.mock('../../../../../lib/api/me', () => ({
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 function EmbeddedDetail() {

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DashboardScreen } from '../../../../operator-screens/dashboard';
 import { TaskRequestsScreen } from '../TaskRequestsScreen';
 import { TaskRequestPanelFrame } from '../task-requests/TaskRequestPanelParts';
 
@@ -53,7 +54,7 @@ function json(body: unknown, status = 200) {
 }
 
 function makeServer() {
-  let listResponse: () => Response | Promise<Response> = () =>
+  let listResponse: (url: URL) => Response | Promise<Response> = () =>
     json({ items: [taskRequest, otherTaskRequest], page: { has_more: false, total: 2 } });
   let detailResponse: (id: string) => Response | Promise<Response> = (id) =>
     json(id === REQUEST_2 ? otherTaskRequest : taskRequest);
@@ -87,7 +88,7 @@ function makeServer() {
         return json({ actors: [], teams: [] });
       }
       if (url.pathname === '/task-requests' && method === 'GET') {
-        return listResponse();
+        return listResponse(url);
       }
       if (url.pathname.startsWith('/task-requests/') && url.pathname.endsWith('/reject') && method === 'POST') {
         return rejectResponse();
@@ -102,7 +103,7 @@ function makeServer() {
   );
 
   return {
-    setListResponse(fn: () => Response | Promise<Response>) {
+    setListResponse(fn: (url: URL) => Response | Promise<Response>) {
       listResponse = fn;
     },
     setDetailResponse(fn: (id: string) => Response | Promise<Response>) {
@@ -127,8 +128,10 @@ const INVALID_TRANSITION_422 = () =>
     422,
   );
 
-function ListViewHost({ selectedParam }: { selectedParam: string }) {
-  const search = React.useMemo<HostSearch>(() => ({ view: 'requests', param: selectedParam }), [selectedParam]);
+function ListViewHost({ selectedParam, dashboard = false }: { selectedParam: string; dashboard?: boolean }) {
+  const search = React.useMemo<HostSearch>(() => ({
+    view: 'requests', param: selectedParam, ...(dashboard ? { reviewer: REVIEWER_ID } : {}),
+  }), [dashboard, selectedParam]);
   const seam = React.useMemo<HostSeam>(
     () => ({
       canLink: () => true,
@@ -150,6 +153,7 @@ function ListViewHost({ selectedParam }: { selectedParam: string }) {
         autoSelect
         renderDetail={(parts) => <TaskRequestPanelFrame parts={parts} />}
       />
+      {dashboard && <DashboardScreen />}
     </HostSeamProvider>
   );
 }
@@ -222,6 +226,50 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByText('Review the other candidate task')).toBeNull();
     expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
   });
+  it('retires mounted queue and dashboard pages independently when only the unfiltered summary reports role loss', async () => {
+    const server = makeServer();
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const starts = new Map<string, number>();
+    let downgraded = false;
+    server.setListResponse((url) => {
+      const size = url.searchParams.get('limit');
+      const reviewer = url.searchParams.get('reviewer');
+      const reader = size === '1' ? reviewer === null ? 'summary' : 'filtered' : size === '4' ? 'dashboard' : 'pages';
+      starts.set(reader, (starts.get(reader) ?? 0) + 1);
+      if (downgraded) {
+        if (reader === 'summary') {
+          return json({ code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } }, 403);
+        }
+        if (reader === 'filtered') return json({ items: [], page: { has_more: false, total: 0 } });
+        return json({ code: 'internal.unexpected', message: 'Unavailable' }, 503);
+      }
+      const items = reader === 'dashboard'
+        ? [{ ...otherTaskRequest, requested_outcome: 'Visible dashboard request' }]
+        : [taskRequest, otherTaskRequest];
+      return json({ items, page: { has_more: false, total: 2 } });
+    });
+
+    render(<QueryClientProvider client={client}>
+      <ListViewHost selectedParam={REQUEST_1} dashboard />
+    </QueryClientProvider>);
+    await screen.findByText('Review the other candidate task');
+    await screen.findByText(/Visible dashboard request/);
+    await waitFor(() => expect([...starts.keys()].sort()).toEqual(['dashboard', 'filtered', 'pages', 'summary']));
+
+    downgraded = true;
+    await act(() => client.refetchQueries({ queryKey: ['task-requests', undefined, 'summary'], exact: true }));
+    await waitFor(() => {
+      expect(screen.queryByText('Review the other candidate task')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Visible dashboard request/)).not.toBeInTheDocument();
+      expect(starts.get('filtered')).toBe(2);
+      expect(starts.get('pages')).toBe(2);
+      expect(starts.get('dashboard')).toBe(2);
+    });
+    expect(client.getQueriesData({ queryKey: ['task-requests', undefined, 'filtered-summary'] })[0]?.[1])
+      .toMatchObject({ page: { total: 0 } });
+  });
+
   it('closes reviewer assignment after a temporary queue reread failure and reopens it after recovery', async () => {
     const server = makeServer();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

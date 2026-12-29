@@ -57,6 +57,25 @@ describe('ReadContent and read hooks (#5016)', () => {
     for (const key of ['data', 'status', 'isError', 'isSuccess']) expect(result.current).not.toHaveProperty(key);
   });
 
+  it('draws a manual answer but requires a fetch to confirm it', async () => {
+    const { wrapper, client } = createWrapper();
+    const queryKey = ['manual-answer'];
+    client.setQueryData(queryKey, 'Receipt');
+    const { result } = renderHook(() => useCheckQuery({
+      queryKey,
+      queryFn: () => Promise.resolve('Server answer'),
+      enabled: false,
+    }), { wrapper });
+    expect(result.current.shown).toBe('Receipt');
+    expect(result.current.confirmed).toBeUndefined();
+
+    await act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.confirmed).toBe('Server answer'));
+    act(() => { client.setQueryData(queryKey, 'Another receipt'); });
+    await waitFor(() => expect(result.current.shown).toBe('Another receipt'));
+    expect(result.current.confirmed).toBeUndefined();
+  });
+
   it('keeps content on a failed reread, closes actions, and retries via one notice', async () => {
     const { client, wrapper } = createWrapper();
     const key = ['content', 'basic'];

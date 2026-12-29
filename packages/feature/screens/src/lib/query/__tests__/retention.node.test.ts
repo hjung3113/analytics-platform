@@ -123,7 +123,7 @@ it.each([1, 16, 101, 258, 1021])('retires independently read answers after a rol
     await settle();
     expect([identity, summary, filtered, dashboard, pages].map((source) => source.requests)).toEqual(requestCount);
   } finally {
-    stop.forEach((unsubscribe) => unsubscribe());
+    for (const unsubscribe of stop) unsubscribe();
     client.clear();
   }
 });
@@ -194,6 +194,48 @@ it('rechecks an older list when load more interrupts its full read', async () =>
   }
 });
 
+it('coalesces a repeatedly refused first read and a reset that replaces its recheck', async () => {
+  const client = createFeatureQueryClient();
+  const first = endpoint(() => { throw refused; });
+  let selectedRefused = false;
+  const selected = endpoint(() => {
+    if (selectedRefused) throw refused;
+    return 'selected';
+  });
+  const dashboard = endpoint(() => 'dashboard');
+  const watch = (key: string, source: typeof dashboard) =>
+    new QueryObserver(client, { queryKey: [key], queryFn: source.queryFn, retry: false })
+      .subscribe(() => {});
+  const stops = [watch('first', first), watch('selected', selected), watch('dashboard', dashboard)];
+  try {
+    selected.deliver();
+    dashboard.deliver();
+    await settle();
+
+    first.deliver();
+    await settle();
+    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 2, 2]);
+
+    dashboard.deliver();
+    first.deliver();
+    await settle();
+    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 2, 2]);
+
+    selectedRefused = true;
+    const reset = client.resetQueries({ queryKey: ['selected'], exact: true });
+    selected.deliver();
+    await reset;
+    await settle();
+    expect(client.getQueryData(['selected'])).toBeUndefined();
+    expect(client.getQueryData(['dashboard'])).toBe('dashboard');
+    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 3, 2]);
+    expect([first.waiting, selected.waiting, dashboard.waiting]).toEqual([0, 0, 0]);
+  } finally {
+    for (const stop of stops) stop();
+    client.clear();
+  }
+});
+
 it('keeps a current answer through routine refusals and a local patch cannot confirm it after an outage', async () => {
   const client = createFeatureQueryClient();
   const key = ['summary'];
@@ -201,7 +243,7 @@ it('keeps a current answer through routine refusals and a local patch cannot con
   const query = new QueryObserver(client, { queryKey: key, queryFn: summary.queryFn, retry: false });
   const stop = query.subscribe(() => {});
   try {
-    client.setQueryData(ME_QUERY_KEY, { actor: { role_level: 'user' } });
+    await client.fetchQuery({ ...meBridgeQueryOptions(), queryFn: () => ({ actor: { role_level: 'user' } }) });
     summary.deliver();
     await settle();
     for (const error of [refused, new ApiError(404, { code: 'not_found.record', message: 'Missing' })]) {
@@ -223,7 +265,7 @@ it('keeps a current answer through routine refusals and a local patch cannot con
 });
 
 type Answer = { startedAt: number; actor: { role_level: string } };
-const missing = new ApiError(404, { code: 'resource.not_found', message: 'Missing' });
+const missing = new ApiError(404, { code: 'not_found.record', message: 'Missing' });
 const scopeRefused = new ApiError(403, { code: 'permission.denied', message: 'Scope denied' });
 
 it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across generated events (seed %i)', async (seed) => {
@@ -295,7 +337,7 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
   };
 
   try {
-    allReaders.forEach((reader) => reader.mount());
+    for (const reader of allReaders) reader.mount();
     await drain();
     const routineCounts = counts();
     child.refresh();
@@ -347,7 +389,7 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
     await settle();
     expect(counts()).toEqual(stopped);
   } finally {
-    allReaders.forEach((reader) => reader.leave());
+    for (const reader of allReaders) reader.leave();
     client.clear();
   }
 });

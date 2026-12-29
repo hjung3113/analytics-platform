@@ -195,7 +195,10 @@ vi.mock('../../../../lib/auth/useMe', () => ({
 }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => useMe(),
+  useMeBridge: () => {
+    const me = useMe();
+    return { ...me, confirmed: me.data };
+  },
 }));
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: [] }),

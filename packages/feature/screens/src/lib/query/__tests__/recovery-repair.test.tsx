@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../test/confirmed-fixture';
 import { useFindingStatusMutation } from '../../../features/findings/hooks/useFindingStatusMutation';
 import { useTaskStatusTransition } from '../../../features/tasks/hooks/useTaskStatusTransition';
 import { useAddClusterMember } from '../../../features/voc-cluster/hooks/useAddClusterMember';
@@ -122,7 +123,7 @@ const repairs = [
       const mutation = useCreateFindingFromCluster();
       return () =>
         mutation.mutate({
-          clusterId: sourceId,
+          cluster: confirmedFixture(sourceId),
           body: { title: 'Repair Finding', summary: 'Summary', severity: 'high' },
         });
     },
@@ -133,7 +134,7 @@ const repairs = [
     name: 'Cluster link Finding',
     useRepair: () => {
       const mutation = useLinkExistingFindingToVocCluster();
-      return () => mutation.mutate({ clusterId: sourceId, findingId: sourceId });
+      return () => mutation.mutate({ cluster: confirmedFixture(sourceId), findingId: sourceId });
     },
     body: { finding_id: sourceId },
     response: { id: sourceId, display_id: 'FIN-1', status: 'active' },
@@ -142,7 +143,7 @@ const repairs = [
     name: 'Cluster add member',
     useRepair: () => {
       const mutation = useAddClusterMember();
-      return () => mutation.mutate({ clusterId: sourceId, vocId: sourceId });
+      return () => mutation.mutate({ cluster: confirmedFixture(sourceId), vocId: sourceId });
     },
     body: { voc_id: sourceId },
     response: { voc_id: sourceId, added_by: sourceId, added_at: task.created_at },
@@ -151,7 +152,7 @@ const repairs = [
     name: 'Cluster remove member',
     useRepair: () => {
       const mutation = useRemoveClusterMember();
-      return () => mutation.mutate({ clusterId: sourceId, vocId: sourceId });
+      return () => mutation.mutate({ cluster: confirmedFixture(sourceId), vocId: sourceId });
     },
     body: null,
     response: null,

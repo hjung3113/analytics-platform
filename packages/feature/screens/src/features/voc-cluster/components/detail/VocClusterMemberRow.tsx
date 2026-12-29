@@ -27,6 +27,7 @@ export function VocClusterMemberRow({
   member,
   last,
   canRemove,
+  removeDisabled,
   onRemove,
   isRemoving,
   removeButtonRef,
@@ -35,6 +36,7 @@ export function VocClusterMemberRow({
   member: VocClusterMemberPresentation;
   last: boolean;
   canRemove: boolean;
+  removeDisabled?: boolean;
   onRemove: () => void;
   isRemoving: boolean;
   removeButtonRef?: React.Ref<HTMLButtonElement>;
@@ -79,7 +81,7 @@ export function VocClusterMemberRow({
             variant="ghost"
             size="sm"
             onClick={onRemove}
-            disabled={isRemoving}
+            disabled={removeDisabled || isRemoving}
             data-testid={`cluster-member-remove-${member.voc_id}`}
             aria-label="VOC 제거"
           >

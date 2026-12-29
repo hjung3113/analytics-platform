@@ -1,6 +1,6 @@
 import { isCancelledError, type Query, type QueryClient, type QueryKey, type QueryOptions } from '@tanstack/react-query';
 
-import { ME_QUERY_KEY, type MeResponse } from '../api/me';
+import type { MeResponse } from '../api/me';
 import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
 
@@ -38,13 +38,31 @@ export function withdrawsRecord(error: unknown): boolean {
 
 declare const readStamp: unique symbol;
 export type ReadStamp = number & { readonly [readStamp]: true };
-type ReadRequest = { startedAt: ReadStamp; page: boolean; recheck: boolean };
+type ReadRequest = {
+  startedAt: ReadStamp;
+  page: boolean;
+  recheck: boolean;
+  previousUpdate: number | undefined;
+};
 
 const retentionByClient = new WeakMap<QueryClient, {
   requests: WeakMap<Query, ReadRequest>;
+  confirmedUpdates: WeakMap<Query, number>;
   lastRoleChange: ReadStamp;
   nextStamp: () => ReadStamp;
 }>();
+
+export function ownsReadRetention(client: QueryClient): boolean {
+  return retentionByClient.has(client);
+}
+
+/** A manual cache write changes the displayed value, but cannot confirm it. */
+export function hasFetchedAnswer(client: QueryClient, hash: string): boolean {
+  const retention = retentionByClient.get(client);
+  if (!retention) return true;
+  const query = client.getQueryCache().get(hash);
+  return query !== undefined && retention.confirmedUpdates.get(query) === query.state.dataUpdateCount;
+}
 
 /** The listener stamps a fetch once, including all retries and pages of a full list read. */
 export function startedRead(client: QueryClient, queryKey: QueryKey): ReadStamp | undefined {
@@ -71,35 +89,39 @@ export function retireRefusedAnswers(client: QueryClient): void {
   let sequence = 0;
   const retention = {
     requests: new WeakMap<Query, ReadRequest>(),
+    confirmedUpdates: new WeakMap<Query, number>(),
     lastRoleChange: 0 as ReadStamp,
     nextStamp: () => ++sequence as ReadStamp,
   };
   retentionByClient.set(client, retention);
-  const { requests, nextStamp } = retention;
+  const { requests, confirmedUpdates, nextStamp } = retention;
   let rechecking = false;
   let lastRole: string | undefined;
   const answers = new WeakMap<Query, ReadStamp>();
   const errors = new WeakMap<Query, Error>();
   const older = (query: Query) => query.state.data !== undefined && readPrecedes(answers.get(query) ?? (0 as ReadStamp), retention.lastRoleChange);
   const identity = (query: Query) => query.meta?.sessionIdentity === true;
-  const ask = (query: Query) => void query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
+  const ask = (query: Query) => {
+    // Every listener-owned fetch belongs to the current role recheck, including deferred ones.
+    rechecking = true;
+    try {
+      void query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
+    } finally {
+      rechecking = false;
+    }
+  };
   const askAgain = (query: Query) => queueMicrotask(() => {
     if (query.isActive() && query.state.fetchStatus === 'idle') ask(query);
   });
   const roleChanged = (source: Query) => {
     retention.lastRoleChange = nextStamp();
-    rechecking = true;
-    try {
-      for (const query of cache.getAll()) {
-        if (query === source || !requests.has(query) || !older(query)) continue;
-        if (query.isActive()) ask(query);
-        else if (!identity(query)) {
-          if (query.getObserversCount() === 0 && query.state.fetchStatus !== 'idle') dropAnswer(query);
-          else clearAnswer(client, query);
-        }
+    for (const query of cache.getAll()) {
+      if (query === source || !requests.has(query) || !older(query)) continue;
+      if (query.isActive()) ask(query);
+      else if (!identity(query)) {
+        if (query.getObserversCount() === 0 && query.state.fetchStatus !== 'idle') dropAnswer(query);
+        else clearAnswer(client, query);
       }
-    } finally {
-      rechecking = false;
     }
   };
 
@@ -113,17 +135,29 @@ export function retireRefusedAnswers(client: QueryClient): void {
     const { action } = event;
     const request = requests.get(query);
     if (action.type === 'fetch') {
-      requests.set(query, { startedAt: nextStamp(), page: Boolean(query.state.fetchMeta?.fetchMore), recheck: rechecking });
+      requests.set(query, {
+        startedAt: nextStamp(),
+        page: Boolean(query.state.fetchMeta?.fetchMore),
+        // A reset or silent cancellation can replace an unanswered recheck. It remains the same role change.
+        recheck: rechecking || request?.recheck === true,
+        previousUpdate: confirmedUpdates.get(query),
+      });
       return;
     }
     if (action.type === 'success') {
       if (action.manual) {
+        confirmedUpdates.delete(query);
         const error = errors.get(query);
         if (error) query.setState({ status: 'error', error });
         return;
       }
       errors.delete(query);
       if (!request) return;
+      if (request.recheck) requests.set(query, { ...request, recheck: false });
+      const update = query.state.dataUpdateCount;
+      if (!request.page || confirmedUpdates.get(query) === update - 1) {
+        confirmedUpdates.set(query, update);
+      }
       if (!request.page) answers.set(query, request.startedAt);
       if (identity(query)) {
         const role = (query.state.data as MeResponse | undefined)?.actor?.role_level;
@@ -140,7 +174,16 @@ export function retireRefusedAnswers(client: QueryClient): void {
 
     const error = action.type === 'error' || action.type === 'failed' ? action.error
       : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
-    if (!error || isCancelledError(error) || (action.type === 'setState' && error === errors.get(query))) return;
+    if (request?.recheck && (action.type === 'error' || (action.type === 'setState' && error))) {
+      requests.set(query, { ...request, recheck: false });
+    }
+    if (isCancelledError(error)) {
+      if (error.revert && request?.previousUpdate === query.state.dataUpdateCount) {
+        confirmedUpdates.set(query, request.previousUpdate);
+      }
+      return;
+    }
+    if (!error || (action.type === 'setState' && error === errors.get(query))) return;
     if (withdrawsRecord(error)) {
       const status = httpStatus(error);
       if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
@@ -151,13 +194,15 @@ export function retireRefusedAnswers(client: QueryClient): void {
       const hadAnswer = answers.has(query) || query.state.data !== undefined;
       answers.delete(query);
       errors.delete(query);
-      if (action.type === 'error' && !identity(query)) dropAnswer(query);
-      const heldRole = client.getQueryData<MeResponse>(ME_QUERY_KEY)?.actor?.role_level;
+      if (action.type === 'error') dropAnswer(query);
       if (request && !readPrecedes(request.startedAt, retention.lastRoleChange) && !request.recheck &&
-        status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required' &&
-        (hadAnswer || heldRole === undefined || heldRole === 'admin' || heldRole === 'developer')) {
-        roleChanged(query);
-        if (!hadAnswer) askAgain(query);
+        status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required') {
+        const heldIdentity = cache.getAll().find(identity)?.state.data as MeResponse | undefined;
+        const heldRole = heldIdentity?.actor?.role_level;
+        if (hadAnswer || heldRole === undefined || heldRole === 'admin' || heldRole === 'developer') {
+          roleChanged(query);
+          if (!hadAnswer) askAgain(query);
+        }
       }
       return;
     }
@@ -165,7 +210,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
     if (older(query) && !identity(query)) {
       dropAnswer(query);
       if (request?.page) askAgain(query);
-    } else if (!request?.page && query.state.data !== undefined) {
+    } else if (!request?.page) {
       errors.set(query, error);
     }
   });

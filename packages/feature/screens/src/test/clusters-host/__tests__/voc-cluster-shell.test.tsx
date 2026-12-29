@@ -446,7 +446,7 @@ vi.mock('../../../features/cross-system/request-task/TaskRequestDraftCard', () =
 
 vi.mock('../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: currentRole } }),
+  useMeBridge: () => ({ data: { actor: currentRole }, confirmed: { actor: currentRole } }),
 }));
 
 vi.mock('../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -838,8 +838,11 @@ describe('VOC cluster route shells', () => {
 
     expect(requestTaskMutate).toHaveBeenCalledWith(
       {
-        evidence_summary: '결제 관련 VOC가 반복됩니다.',
-        requested_outcome: 'Reduce repeated payment failures',
+        cluster: { value: firstCluster().id },
+        body: {
+          evidence_summary: '결제 관련 VOC가 반복됩니다.',
+          requested_outcome: 'Reduce repeated payment failures',
+        },
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
@@ -902,7 +905,7 @@ describe('VOC cluster route shells', () => {
       screen.getByTestId('cluster-member-remove-33333333-3333-3333-3333-333333333334'),
     );
     expect(removeMemberMutate).toHaveBeenCalledWith(
-      { clusterId: firstCluster().id, vocId: '33333333-3333-3333-3333-333333333334' },
+      { cluster: { value: firstCluster().id }, vocId: '33333333-3333-3333-3333-333333333334' },
       expect.any(Object),
     );
 
@@ -949,7 +952,7 @@ describe('VOC cluster route shells', () => {
     fireEvent.submit(linkExistingFindingForm());
     expect(linkFindingMutate).toHaveBeenCalledWith(
       {
-        clusterId: firstCluster().id,
+        cluster: { value: firstCluster().id },
         findingId: '55555555-5555-5555-5555-555555555555',
       },
       expect.any(Object),
@@ -1001,7 +1004,7 @@ describe('VOC cluster route shells', () => {
       fireEvent.submit(linkExistingFindingForm());
       expect(linkFindingMutate).toHaveBeenCalledWith(
         {
-          clusterId: firstCluster().id,
+          cluster: { value: firstCluster().id },
           findingId: '55555555-5555-5555-5555-555555555555',
         },
         expect.any(Object),
@@ -1045,7 +1048,7 @@ describe('VOC cluster route shells', () => {
 
     expect(addClusterMemberMutate).toHaveBeenCalledTimes(1);
     expect(addClusterMemberMutate).toHaveBeenCalledWith({
-      clusterId: '11111111-1111-1111-1111-111111111111',
+      cluster: { value: '11111111-1111-1111-1111-111111111111' },
       vocId: '44444444-4444-4444-4444-444444444444',
     });
     expect(await screen.findByRole('button', { name: 'VOC-444 추가됨' })).toBeDisabled();

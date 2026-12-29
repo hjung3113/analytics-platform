@@ -10,6 +10,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { apiRequest } from './client';
 import { ApiError, ApiParseError, retryAfterSeconds } from './types';
 import { UnauthenticatedError } from './unauthenticated';
+import { useQueryReadResult } from '../query/use-read';
 import { queryRetryDelay, shouldRetryRateLimit } from '../query/retry-policy';
 
 export interface MeResponse {
@@ -85,8 +86,11 @@ export function meBridgeQueryOptions() {
   } as const;
 }
 
-export function useMeBridge(): UseQueryResult<MeResponse> {
-  return useQuery<MeResponse>(meBridgeQueryOptions());
+export function useMeBridge(withConfirmation = false): UseQueryResult<MeResponse> & { readonly confirmed?: MeResponse | undefined } {
+  const options = meBridgeQueryOptions();
+  const query = useQuery<MeResponse>(options);
+  const read = useQueryReadResult(query, options, withConfirmation);
+  return withConfirmation ? Object.create(query, { confirmed: { get: () => read.confirmed } }) : query;
 }
 
 export function meCanOpenGrantedScreen(capability: string, role: string): boolean {

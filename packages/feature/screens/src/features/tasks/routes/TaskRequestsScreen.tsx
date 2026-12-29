@@ -353,14 +353,17 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                 item: panelItem,
                 names: queue.names,
                 currentActorId: queue.currentActorId,
-                currentRole: queue.currentRole,
+                currentRole: queue.confirmedRole,
                 // #2530: decisions only for a row of the shown list. The post-decision handoff keeps its own item.
                 outsideList:
                   !recentlyApproved &&
                   retainedPanel === null &&
                   (!selectedInQueue || queue.hasError || queue.retrySelectedDetail !== null),
-                readReady: queue.selectedReadReady && (detailOnly || !queue.hasError) &&
+                readReady: queue.confirmedSelected?.id === panelItem.id &&
+                  queue.confirmedSelected.status === panelItem.status && (detailOnly || !queue.hasError) &&
                   (selectedInQueue || recentlyApproved || detailOnly === true),
+                confirmedItem: queue.confirmedSelected,
+                approvalHandoff: recentlyApproved && !queue.hasError,
                 detailRetry: queue.retrySelectedDetail,
                 ...(titleInHeader ? { titleInHeader } : {}),
                 recentlyApproved,

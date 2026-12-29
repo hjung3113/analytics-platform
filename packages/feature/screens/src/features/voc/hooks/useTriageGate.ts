@@ -39,7 +39,7 @@ export interface TriageGateFailure {
  */
 export function useTriageGate(managedSystemId: string | undefined) {
   const target = managedSystemId ?? '';
-  const me = useMeBridge();
+  const me = useMeBridge(true);
   const check = usePermissionCheckBridge({
     capability: 'voc.triage',
     ...(managedSystemId !== undefined ? { managedSystemId } : {}),
@@ -92,5 +92,5 @@ export function useTriageGate(managedSystemId: string | undefined) {
       for (const read of unanswered) void read.refetch();
     },
   };
-  return { state, allowed, failure, check, me: me.data as MeResponse | undefined };
+  return { state, allowed, failure, check, me: me.data as MeResponse | undefined, confirmedMe: me.confirmed ?? null };
 }

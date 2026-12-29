@@ -1,3 +1,5 @@
+import type { Decided } from '../../../../lib/query/use-read';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Add existing VOCs to a VOC Cluster. Mounted only when the detail panel is canMutate and stays
 // mounted with open=false, so every piece of picker state lives in AddVocPicker, which exists only
 // while the dialog is open: any exit unmounts it, and a POST that settles afterwards writes into
@@ -55,10 +57,14 @@ function removeFromSet(set: ReadonlySet<string>, id: string): Set<string> {
 
 export function AddVocModal({
   open,
+  writeTarget,
+  failure,
   clusterId,
   onClose,
 }: {
   open: boolean;
+  writeTarget: Decided<string> | undefined;
+  failure?: RereadFailure | null;
   clusterId: string;
   onClose: () => void;
 }): React.ReactElement {
@@ -75,7 +81,8 @@ export function AddVocModal({
         <DialogHeader>
           <DialogTitle>VOC 추가</DialogTitle>
         </DialogHeader>
-        {open && <AddVocPicker clusterId={clusterId} onClose={onClose} />}
+        {failure && <ReadAgainButton failure={failure} />}
+        {open && <AddVocPicker clusterId={clusterId} writeTarget={writeTarget} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   );
@@ -83,9 +90,11 @@ export function AddVocModal({
 
 function AddVocPicker({
   clusterId,
+  writeTarget,
   onClose,
 }: {
   clusterId: string;
+  writeTarget: Decided<string> | undefined;
   onClose: () => void;
 }): React.ReactElement {
   const [draft, setDraft] = useState('');
@@ -137,7 +146,7 @@ function AddVocPicker({
 
   async function handleAdd(candidate: Candidate) {
     const vocId = candidate.voc_id;
-    if (inFlight.current.has(vocId) || added.has(vocId)) return;
+    if (!writeTarget || inFlight.current.has(vocId) || added.has(vocId)) return;
     inFlight.current.add(vocId);
     setPending((current) => addToSet(current, vocId));
     setErrors((current) => {
@@ -146,7 +155,7 @@ function AddVocPicker({
       return next;
     });
     try {
-      await mutateAsync({ clusterId, vocId });
+      await mutateAsync({ cluster: writeTarget, vocId });
       if (!mounted.current) return;
       setAdded((current) => addToSet(current, vocId));
       notifySuccess('VOC가 반복 VOC에 추가되었습니다.');
@@ -209,7 +218,7 @@ function AddVocPicker({
                       type="button"
                       size="sm"
                       variant={isAdded ? 'secondary' : 'outline'}
-                      disabled={isPending || isAdded}
+                      disabled={!writeTarget || isPending || isAdded}
                       aria-label={isAdded ? `${label} 추가됨` : `${label} 추가`}
                       onClick={() => void handleAdd(candidate)}
                       data-testid={`add-voc-add-${candidate.voc_id}`}

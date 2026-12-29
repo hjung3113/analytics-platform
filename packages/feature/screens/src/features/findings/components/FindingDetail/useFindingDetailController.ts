@@ -107,7 +107,7 @@ export function useFindingDetailController(
   );
   const { key: statusIdempotencyKey, markConsumed: markStatusKeyConsumed } = useIdempotencyKey();
   const { notify, notifyError, notifySuccess, dismiss } = useHostSeam();
-  const session = useMeBridge();
+  const session = useMeBridge(true);
   const me = session.data;
   const isAdmin = me?.actor.role_level === 'admin';
   const managePermissionQuery = usePermissionCheckBridge({
@@ -118,7 +118,7 @@ export function useFindingDetailController(
   // finding.manage gates both CTAs (display hint only — backend is authoritative).
   const approved = managePermissionQuery.data?.state === 'approved';
   const canManage = isAdmin || approved;
-  const canWrite = confirmed !== undefined && ((session.isSuccess && isAdmin) || (approved && managePermissionQuery.isSuccess));
+  const canWrite = confirmed !== undefined && ((session.confirmed?.actor.role_level === 'admin') || (approved && managePermissionQuery.isSuccess));
   const isSessionCurrent = captureApiSession();
   const statusMutation = useFindingStatusMutation({
     findingId: finding.id,

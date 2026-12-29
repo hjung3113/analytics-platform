@@ -26,10 +26,10 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - When the same override or hard-coded value repeats, add a shared token, variant or component instead of repeating it.
 - The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- The `createFeatureQueryClient` cache listener owns read retention. Each refusal withdraws its answer. A role change ages all fetched answers: an older answer stays only while watched and awaiting a full re-read. A successful full read started after the change renews it. Current answers and the session identity survive passing failures. Directional reads never renew an older list.
+- The query cache listener owns retention. Refusals withdraw their answers. A role change ages fetched data, kept only while watched and awaiting its own full read. A full fetch after the change renews it. Passing failures keep current data and identity. Only a fetch confirms data.
 - `apiRequest` checks the ID of parsed GET answers for UUID paths. Readers with opaque IDs check them in their parser.
-- Draw `shown` and group retry in `ReadContentRegion`. Keep links from shown records, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
-- Pass an armed action to both the control and its handler. It requires `confirmed` inputs and successful applicable permission checks. Undo uses the person's own write snapshot. Test write availability during failed re-reads.
+- Draw `shown` and group retry in `ReadContentRegion`. Preserve its links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
+- Controls and handlers share one armed action from confirmed reads and permissions. Undo uses the user's own write snapshot. Test writes during failed re-reads.
 
 ## Design rules
 

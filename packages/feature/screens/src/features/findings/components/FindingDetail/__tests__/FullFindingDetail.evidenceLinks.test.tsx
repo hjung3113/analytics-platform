@@ -27,7 +27,7 @@ vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (impor
 
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({

@@ -18,6 +18,7 @@ import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { startedRead, withdrawsRecord } from '../../../../lib/query/refused-read';
+import { useQueryReadResult } from '../../../../lib/query/use-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
 import type { NameMaps } from './TaskRequestRow';
 import { isPermissionDenied } from './predicates';
@@ -54,11 +55,12 @@ export interface UseTaskRequestsQueueResult {
   shown: TaskRequestDto[];
   names: NameMaps;
   selected: TaskRequestDto | null;
-  selectedReadReady: boolean;
+  confirmedSelected: TaskRequestDto | undefined;
   settledSelectedDetail: TaskRequestDto | undefined;
   retrySelectedDetail: (() => void) | null;
   currentActorId: string | null;
   currentRole: string | null;
+  confirmedRole: string | null;
   isLoading: boolean;
   queueSettled: boolean;
   hasReadAnswer: boolean;
@@ -103,7 +105,7 @@ export function useTaskRequestsQueue({
 }): UseTaskRequestsQueueResult {
   const queryClient = useQueryClient();
   const entryId = React.useId();
-  const meQuery = useMeBridge();
+  const meQuery = useMeBridge(true);
   const [activeTab, setActiveTab] = React.useState<TaskRequestTab>('pending_review');
   const [completedDecision, setCompletedDecision] = React.useState<{
     item: TaskRequestDto;
@@ -137,16 +139,15 @@ export function useTaskRequestsQueue({
       }),
     enabled: reviewerFiltersActive,
   });
+  const pagesKey = [
+    'task-requests',
+    managedSystem,
+    'pages',
+    activeTab,
+    ...reviewerKey,
+  ] as const;
   const taskRequestsQuery = useInfiniteQuery({
-    queryKey: [
-      'task-requests',
-      managedSystem,
-      'pages',
-      activeTab,
-      ...(reviewer === undefined && reviewerTeam === undefined
-        ? []
-        : [reviewer, reviewerTeam, reviewer === 'me' ? meQuery.data?.actor.id : null]),
-    ] as const,
+    queryKey: pagesKey,
     staleTime: 30_000,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam, queryKey }) => {
@@ -165,6 +166,7 @@ export function useTaskRequestsQueue({
     },
     getNextPageParam: (last) => (last.page?.has_more ? last.page.cursor : undefined),
   });
+  const confirmedPages = useQueryReadResult(taskRequestsQuery, { queryKey: pagesKey }).confirmed;
   const queueReadRefused =
     (!taskRequestsQuery.isFetchNextPageError && withdrawsRecord(taskRequestsQuery.error)) ||
     withdrawsRecord(summaryQuery.error);
@@ -201,14 +203,18 @@ export function useTaskRequestsQueue({
   );
   const detailId = detailOnly ? selectedParam ?? null : selectedId;
   const listedItem = items.find((item) => item.id === selectedId);
+  const confirmedListed = confirmedPages?.pages.flatMap((page) => page.items).find((item) => item.id === selectedId);
   const trackDetachedDenial = keepMissingSelection && !detailOnly;
   const readState = keepMissingSelection && detailId !== null
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
   const canReadDetached = taskRequestsQuery.data !== undefined &&
     (listedItem === undefined || readState !== undefined);
+  const approvalReceipt = completedDecision?.context === decisionContext &&
+    completedDecision.retained && completedDecision.item.id === detailId ? completedDecision.item : undefined;
+  const detailKey = detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId];
   const selectedDetail = useQuery({
-    queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
+    queryKey: detailKey,
     queryFn: async ({ signal, queryKey }) => {
       const id = detailId as string;
       const startedAt = startedRead(queryClient, queryKey);
@@ -226,17 +232,22 @@ export function useTaskRequestsQueue({
         throw error;
       }
     },
-    enabled: detailId !== null && (detailOnly || canReadDetached),
+    enabled: detailId !== null && (detailOnly || canReadDetached || approvalReceipt !== undefined),
     ...(detailOnly ? { gcTime: 0 } : {}),
-    staleTime: detachedReadDenied ? 0 : 30_000,
+    staleTime: detachedReadDenied || approvalReceipt !== undefined ? 0 : 30_000,
     retry: false,
   });
+  const confirmedDetail = useQueryReadResult(selectedDetail, { queryKey: detailKey }).confirmed;
   const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
   const detailItem = selectedDetail.data ?? null;
   const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
-  // Keep the freshest projection without opening a drawer from the session
-  // cache alone when neither current query has a record.
-  const selectedItem = availableItem && (recoveredItem ?? availableItem);
+  // Either read can acknowledge the receipt for display. Only the point read arms writes during the handoff.
+  const approvalAnswer = [confirmedListed, confirmedDetail].find(
+    (item) => item?.status === 'approved' || item?.status === 'converted',
+  );
+  const selectedItem = approvalReceipt
+    ? applyTaskRequestVocSource(approvalAnswer ?? approvalReceipt, readState)
+    : availableItem && (recoveredItem ?? availableItem);
   const scopeItem = recoveredItem ?? selectedDetail.data;
   const filteredOut =
     scopeItem?.id === detailId &&
@@ -581,13 +592,15 @@ export function useTaskRequestsQueue({
     shown,
     names,
     selected,
-    selectedReadReady: !selectedDetail.isError && !detachedReadDenied &&
-      (detailOnly ? selectedDetail.isSuccess : listedItem !== undefined || selectedDetail.isSuccess),
+    confirmedSelected: selectedDetail.isError || detachedReadDenied ? undefined
+      : detailOnly || approvalReceipt !== undefined ? confirmedDetail
+      : confirmedListed ?? confirmedDetail,
     settledSelectedDetail: !detachedReadDenied && selectedDetail.isSuccess && !selectedDetail.isFetching
       ? recoveredItem ?? selectedDetail.data : undefined,
     retrySelectedDetail: selectedDetail.isError && !unavailable && !detachedReadDenied ? () => { void selectedDetail.refetch(); } : null,
     currentActorId: meQuery.data?.actor.id ?? null,
     currentRole: meQuery.data?.actor.role_level ?? null,
+    confirmedRole: meQuery.confirmed?.actor.role_level ?? null,
     isLoading: taskRequestsQuery.isLoading || summaryQuery.isLoading,
     queueSettled:
       taskRequestsQuery.isSuccess &&
