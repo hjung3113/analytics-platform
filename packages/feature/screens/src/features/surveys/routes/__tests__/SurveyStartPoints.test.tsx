@@ -920,7 +920,7 @@ it('latches a 403 from 더 보기 while a snapshot is shown until refresh and re
   expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
 });
 
-it('replays the pinned token and key when a background snapshot refetch changes it after a lost response', async () => {
+it('retries with the refreshed snapshot token and the opening key when a background refetch updates it after a lost response', async () => {
   const user = userEvent.setup();
   const posts: RequestInit[] = [];
   let token = 'saved-definition-v1';

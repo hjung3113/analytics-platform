@@ -145,9 +145,15 @@ oriented (1–2 poor low band, FO ADR-0055); this starter makes no automatic
 before/after causality or Task-completion claim.
 
 #1073 supplies built-in creation and #1074 supplies existing-definition reuse.
-The creation dialog (#1075) consumes these parsed reads and creates with a retained
-Idempotency-Key for unchanged uncertain attempts. Creation errors never fall back
-to blank creation; the builder loads persisted questions from GET detail. Source/read/token/snapshot/retry decisions are in
+The creation dialog (#1075) consumes these parsed reads and keeps one
+`Idempotency-Key` per dialog opening regardless of edits, sending the request
+body as the screen shows it; reusing the same key with a different body answers
+`409 conflict.idempotency_key_reuse` while the receipt is kept (#4989; supersedes
+the edited-retry key clause in
+[FO ADR-0070](../../../adr/history/feedbackops/0070-survey-starting-templates-and-definition-reuse.md),
+recorded in [feature-history.md](../../../integration/feature-history.md#superseded-frozen-clauses)).
+Creation errors never fall back to blank creation; the builder loads persisted
+questions from GET detail. Other source/read/token/snapshot decisions are in
 [FO ADR-0070](../../../adr/history/feedbackops/0070-survey-starting-templates-and-definition-reuse.md).
 
 ### Existing Survey starting-point creation (#1074, FO ADR-0070)
