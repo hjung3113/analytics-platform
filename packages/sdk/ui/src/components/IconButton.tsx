@@ -27,28 +27,39 @@ type Hint = { source: HintSource; shown: boolean; close: (keepWarm?: boolean) =>
 type HintWindow = { current?: Hint; warmUntil: number };
 const hints = new WeakMap<Document, HintWindow>();
 
-function hold(event: React.SyntheticEvent) {
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function activates({ key, currentTarget }: React.KeyboardEvent<HTMLButtonElement>) {
-  return key === 'Enter' || key === ' '
-    || ((key === 'ArrowDown' || key === 'ArrowUp') && currentTarget.hasAttribute('aria-haspopup'));
+function isActivation(event: React.SyntheticEvent<HTMLButtonElement>) {
+  if ('key' in event && typeof event.key === 'string') {
+    return event.key === 'Enter' || event.key === ' '
+      || ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.currentTarget.hasAttribute('aria-haspopup'));
+  }
+  return true;
 }
 
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(({
   label, shortcut, disabledReason, children, className, 'aria-describedby': describedBy,
-  onFocus, onBlur, onPointerEnter, onPointerLeave, onPointerDownCapture, onClickCapture,
-  onKeyDownCapture, onKeyUpCapture, ...props
+  onFocus, onBlur, onPointerEnter, onPointerLeave, onPointerDownCapture, ...props
 }, ref) => {
   const reasonId = React.useId();
   const [portalDocument, setPortalDocument] = React.useState<Document | null>(null);
   const ownHint = React.useRef<Hint | null>(null);
   const unavailable = !!disabledReason;
-  const canShow = useOverlayVisible('tooltip') && props['aria-expanded'] !== true;
+  const canShow = useOverlayVisible() && props['aria-expanded'] !== true;
 
   React.useLayoutEffect(() => () => ownHint.current?.close(), [canShow]);
+
+  function gate<E extends React.SyntheticEvent<HTMLButtonElement>>(handler?: React.EventHandler<E>): React.EventHandler<E> {
+    return event => {
+      if (isActivation(event)) {
+        if (event.type !== 'keyup') ownHint.current?.close();
+        if (unavailable) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
+      handler?.(event);
+    };
+  }
 
   function show(button: HTMLButtonElement, source: HintSource) {
     if (!canShow || ownHint.current?.source === source || (source === 'pointer' && ownHint.current)) return;
@@ -66,8 +77,8 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
       close(keepWarm = false) {
         clearTimeout(timer);
         doc.removeEventListener('keydown', onEscape, true);
-        ownHint.current = null;
-        delete hintWindow.current;
+        if (ownHint.current === hint) ownHint.current = null;
+        if (hintWindow.current === hint) delete hintWindow.current;
         if (hint.shown) {
           if (keepWarm) hintWindow.warmUntil = Date.now() + SKIP_DELAY;
           setPortalDocument(null);
@@ -98,16 +109,16 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
         aria-describedby={[describedBy, unavailable && reasonId].filter(Boolean).join(' ') || undefined}
         className={cn(className, unavailable && 'cursor-default aria-disabled:hover:bg-transparent')}
         onFocus={event => {
-          onFocus?.(event);
           if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, 'focus');
+          onFocus?.(event);
         }}
         onBlur={event => {
           if (ownHint.current?.source === 'focus') ownHint.current.close();
           onBlur?.(event);
         }}
         onPointerEnter={event => {
-          onPointerEnter?.(event);
           if (event.pointerType !== 'touch') show(event.currentTarget, 'pointer');
+          onPointerEnter?.(event);
         }}
         onPointerLeave={event => {
           if (ownHint.current?.source === 'pointer') ownHint.current.close(true);
@@ -118,22 +129,11 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
           if (unavailable) event.preventDefault();
           onPointerDownCapture?.(event);
         }}
-        onClickCapture={event => {
-          ownHint.current?.close();
-          if (unavailable) hold(event);
-          else onClickCapture?.(event);
-        }}
-        onKeyDownCapture={event => {
-          if (activates(event)) {
-            ownHint.current?.close();
-            if (unavailable) return hold(event);
-          }
-          onKeyDownCapture?.(event);
-        }}
-        onKeyUpCapture={event => {
-          if (unavailable && activates(event)) hold(event);
-          else onKeyUpCapture?.(event);
-        }}>
+        onClickCapture={gate(props.onClickCapture)}
+        onDoubleClickCapture={gate(props.onDoubleClickCapture)}
+        onAuxClickCapture={gate(props.onAuxClickCapture)}
+        onKeyDownCapture={gate(props.onKeyDownCapture)}
+        onKeyUpCapture={gate(props.onKeyUpCapture)}>
         {unavailable ? <span className="inline-flex opacity-50">{children}</span> : children}
       </Button>
     </Popper.Anchor>

@@ -1,11 +1,13 @@
 import { Slottable } from '@radix-ui/react-slot';
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Button, type ButtonProps } from '../Button';
 import { IconButton } from '../IconButton';
+import { Dialog, DialogContent, DialogTitle } from '../shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../shadcn/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '../shadcn/popover';
 import { TransientOverlayScope } from '../TransientOverlayScope';
@@ -265,6 +267,134 @@ it('lets a focused popover close on the first Escape while a pointer tag is open
   escape(input);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(tags()).toHaveLength(0);
+});
+
+function trackDocumentKeydowns() {
+  const active = new Set<EventListenerOrEventListenerObject>();
+  const origAdd = document.addEventListener.bind(document);
+  const origRemove = document.removeEventListener.bind(document);
+  const add = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'keydown' && listener) active.add(listener);
+    origAdd(type, listener, options);
+  });
+  const remove = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'keydown' && listener) active.delete(listener);
+    origRemove(type, listener, options);
+  });
+  return {
+    count: () => active.size,
+    restore: () => { add.mockRestore(); remove.mockRestore(); },
+  };
+}
+
+it.each([
+  { keepModals: false, state: 'pending' },
+  { keepModals: false, state: 'open' },
+  { keepModals: true, state: 'pending' },
+  { keepModals: true, state: 'open' },
+] as const)('clears a $state tag, timer and keydown listener when scope (keepModals=$keepModals) hides', ({ keepModals, state }) => {
+  vi.useFakeTimers();
+  const tree = (active: boolean) => <TransientOverlayScope active={active} keepModals={keepModals}>
+    <IconButton label="시간 확대">{icon}</IconButton>
+  </TransientOverlayScope>;
+  const view = render(tree(true));
+  const keydowns = trackDocumentKeydowns();
+  try {
+    const button = screen.getByRole('button', { name: '시간 확대' });
+    hover(button);
+    tick(state === 'open' ? 400 : 200);
+    if (state === 'open') expect(tags()).toHaveLength(1);
+    expect(keydowns.count()).toBe(1);
+
+    view.rerender(tree(false));
+    tick(400);
+    expect(tags()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(keydowns.count()).toBe(0);
+
+    view.rerender(tree(true));
+    expect(tags()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(keydowns.count()).toBe(0);
+  } finally {
+    keydowns.restore();
+  }
+});
+
+it('still shows its tag inside an open dialog', () => {
+  vi.useFakeTimers();
+  render(<Dialog defaultOpen>
+    <DialogContent>
+      <DialogTitle>열린 대화상자</DialogTitle>
+      <IconButton label="시간 확대">{icon}</IconButton>
+    </DialogContent>
+  </Dialog>);
+  hover(screen.getByRole('button', { name: '시간 확대' }));
+  tick(400);
+  expect(tags()).toHaveLength(1);
+  expect(tags()[0]).toHaveTextContent('시간 확대');
+});
+
+it.each(['pointer', 'focus'] as const)('cleans up tag, timer and keydown listener when %s callback replaces the button synchronously', source => {
+  vi.useFakeTimers();
+  function Fixture() {
+    const [version, setVersion] = useState(0);
+    const replace = () => { flushSync(() => setVersion(v => v + 1)); };
+    return version === 0
+      ? <IconButton key="first" label="시간 확대"
+          onPointerEnter={source === 'pointer' ? replace : undefined}
+          onFocus={source === 'focus' ? replace : undefined}>{icon}</IconButton>
+      : <button key="second" type="button">대체 단추</button>;
+  }
+  render(<Fixture />);
+  const keydowns = trackDocumentKeydowns();
+  try {
+    const button = screen.getByRole('button', { name: '시간 확대' });
+    if (source === 'pointer') {
+      hover(button);
+      expect(vi.getTimerCount()).toBe(0);
+      tick(400);
+    } else {
+      act(() => button.focus());
+    }
+    expect(screen.getByRole('button', { name: '대체 단추' })).toBeInTheDocument();
+    expect(tags()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(keydowns.count()).toBe(0);
+  } finally {
+    keydowns.restore();
+  }
+});
+
+it('gates double click and middle click across own and slotted capture and bubble handlers', () => {
+  const outerDblCap = vi.fn(), outerDbl = vi.fn();
+  const innerDblCap = vi.fn(), innerDbl = vi.fn();
+  const outerAuxCap = vi.fn(), outerAux = vi.fn();
+  const innerAuxCap = vi.fn(), innerAux = vi.fn();
+  const tree = (disabledReason?: string) => <Button asChild
+    onDoubleClickCapture={outerDblCap} onDoubleClick={outerDbl}
+    onAuxClickCapture={outerAuxCap} onAuxClick={outerAux}>
+    <Slottable><IconButton label="되돌리기" disabledReason={disabledReason}
+      onDoubleClickCapture={innerDblCap} onDoubleClick={innerDbl}
+      onAuxClickCapture={innerAuxCap} onAuxClick={innerAux}>{icon}</IconButton></Slottable>
+  </Button>;
+  const view = render(tree(reason));
+  const button = screen.getByRole('button', { name: '되돌리기' });
+
+  fireEvent.doubleClick(button);
+  fireEvent(button, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+
+  for (const fn of [outerDblCap, outerDbl, innerDblCap, innerDbl, outerAuxCap, outerAux, innerAuxCap, innerAux]) {
+    expect(fn).not.toHaveBeenCalled();
+  }
+
+  view.rerender(tree());
+  fireEvent.doubleClick(button);
+  fireEvent(button, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+
+  for (const fn of [outerDblCap, outerDbl, innerDblCap, innerDbl, outerAuxCap, outerAux, innerAuxCap, innerAux]) {
+    expect(fn).toHaveBeenCalledOnce();
+  }
 });
 
 function forbiddenProps(spread: ButtonProps) {
