@@ -491,7 +491,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const firstRoomChip = first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true });
     await expect(firstHead).toContainText('생산성 개요');
     await expect(firstRoomChip).toBeVisible();
-    const originalPeriodChip = '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
+    const originalPeriodChip = '기간 2026-09-25 09:00 ~ 2026-09-26 09:00';
     const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' });
     await expect(originalPeriod).toBeVisible();
 
