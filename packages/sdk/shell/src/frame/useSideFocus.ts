@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { isProgrammaticFocus } from '@ap/components';
 import type { useMainTabOptional } from '@ap/kernel/host';
+import { isFocusUnclaimed } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
@@ -13,7 +14,7 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper
  */
 function focusedPane(working: string): string | null {
   const at = document.activeElement;
-  if (at === null || at === document.body) return working;
+  if (at === null || isFocusUnclaimed()) return working;
   const dockTab = at.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]');
   if (dockTab) return dockTab.dataset.tabPanelId ?? null;
   const card = at.closest<HTMLElement>(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`);

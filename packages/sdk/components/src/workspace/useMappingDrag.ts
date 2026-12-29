@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { sameChartConfig, type ChartConfig, type MappingChip, type MappingSlot, type Text } from '@ap/contracts';
+import { isFocusUnclaimed } from '@ap/ui';
 import { usePointerDrag, watchBox } from './usePointerDrag';
 
 const SLOT = '[data-mapping-slot]';
@@ -54,7 +55,7 @@ export function useMappingDrag(config: ChartConfig, assign: Assign) {
       },
       onRelease: () => {
         if (!hasSource()) return;
-        if (doc.activeElement === doc.body) (source.closest<HTMLElement>(SLOT) ?? source).focus({ preventScroll: true });
+        if (isFocusUnclaimed(doc)) (source.closest<HTMLElement>(SLOT) ?? source).focus({ preventScroll: true });
       },
     });
   }

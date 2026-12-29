@@ -307,6 +307,12 @@ describe('feature screens preset: the UI rules plus the restyled-component check
     expect(await lint(SCREENS, 'src/ui/probe.ts', 'export const k = () => crypto.randomUUID();\n')).toContain('ap/no-browser-random-uuid');
   }, 60_000);
 
+  it('asks the ui package whether nobody holds the focus, except in tests (#4971)', async () => {
+    const direct = 'export const a = () => document.activeElement === document.body;\n';
+    expect(await lint(SCREENS, 'src/probe.ts', direct)).toContain('ap/no-raw-focus-body');
+    expect(await lint(SCREENS, 'src/__tests__/probe.test.ts', direct)).not.toContain('ap/no-raw-focus-body');
+  }, 60_000);
+
   it('formats instants and numbers through the formatters, except the screens\' own formatter source and tests (#2181)', async () => {
     const direct = "export const a = new Intl.DateTimeFormat('ko-KR');\n";
     expect(await lint(SCREENS, 'src/probe.ts', direct)).toContain('ap/no-direct-locale-format');

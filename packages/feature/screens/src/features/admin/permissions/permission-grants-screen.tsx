@@ -1,7 +1,7 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -131,9 +131,9 @@ export function PermissionGrantsScreen({
     batchFocusDocument.current = null;
     if (admin.allowed || !doc) return;
     queueMicrotask(() => {
-      if (doc.activeElement !== doc.body) return;
+      if (!isFocusUnclaimed(doc)) return;
       doc.getElementById('platform-main')?.focus({ preventScroll: true });
-      if (doc.activeElement === doc.body) {
+      if (isFocusUnclaimed(doc)) {
         doc.getElementById(`permission-grant-tab-${activeTab}`)?.focus({ preventScroll: true });
       }
     });

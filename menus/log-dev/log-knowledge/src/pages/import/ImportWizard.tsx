@@ -8,6 +8,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   Button, Callout, ProgressMeter, StatusBadge, Stepper, copyText,
   Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import {
   importApply, importCancel, importDetailEndpoint, importPaste, importResolve, importValidate,
@@ -159,7 +160,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   /** The person's focus is on something outside the step and its buttons. */
   const focusElsewhere = useCallback(() => {
     const active = document.activeElement;
-    return active !== null && active !== document.body && !contentRef.current?.contains(active) && !footerRef.current?.contains(active);
+    return !isFocusUnclaimed() && !contentRef.current?.contains(active) && !footerRef.current?.contains(active);
   }, []);
   // Focus moves to the step heading on the first render and on every step change, unless the person is somewhere else by then.
   const shownStep = useRef<StepId | null>(null);
@@ -173,7 +174,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     if (last === null || last.own?.isConnected || (last.control.isConnected && !last.control.matches(':disabled'))) return;
     focused.current = null;
     const active = document.activeElement;
-    if (active === null || active === document.body || active === last.control) heading.current?.focus();
+    if (isFocusUnclaimed() || active === last.control) heading.current?.focus();
   });
   useLayoutEffect(() => {
     clearStaleDraft(owner);

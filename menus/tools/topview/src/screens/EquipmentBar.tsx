@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMenuQuery, usePlatform } from '@ap/kernel';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, isFocusUnclaimed } from '@ap/ui';
 import { millisToWallClock, parseWallClockRange, wallClockToMillis } from '@eqv/core';
 import { wallClockText } from '@eqv/replay';
 import { equipmentOptions, type EquipmentOptions } from '../endpoints.js';
@@ -55,7 +55,7 @@ export function EquipmentBar({ props, state, refreshing, retry }: { props: HostP
   useEffect(() => {
     if (state === null || refreshing || !restoreFocus.current) return;
     const active = document.activeElement;
-    if (active === document.body || active === statusRow.current || active === trigger.current) {
+    if (isFocusUnclaimed() || active === statusRow.current || active === trigger.current) {
       const target = trigger.current && !trigger.current.disabled ? trigger.current : retryButton.current ?? statusRow.current;
       target?.focus();
     }

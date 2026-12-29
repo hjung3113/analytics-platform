@@ -9,7 +9,7 @@ import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '
 import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useAfterPress, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, useScreenPlace, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone, PlatformPageHeadInLine } from '@ap/components';
-import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost, isFocusUnclaimed } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { CONDITION_MESSAGES } from './text';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
@@ -107,7 +107,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useLayoutEffect(() => {
     const lost = lostDisclosure.current;
     lostDisclosure.current = null;
-    if (!lost || lost.isConnected || document.activeElement !== document.body) return;
+    if (!lost || lost.isConnected || !isFocusUnclaimed()) return;
     disclosure.current?.focus({ preventScroll: true });
   });
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);
@@ -148,7 +148,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const shouldReturnCloseFocus = () => {
     if (!activeBar.current || !collapsed.current) return false;
     const active = document.activeElement;
-    return !active || active === document.body || active === document.documentElement || !active.isConnected;
+    return isFocusUnclaimed() || active === document.documentElement || !active?.isConnected;
   };
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const [popoverSurface, setPopoverSurface] = useState<HTMLDivElement | null>(null);
@@ -239,7 +239,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useLayoutEffect(() => {
     const previous = focusedApply.current;
     if (!expanded && previous) {
-      if (document.activeElement === document.body || document.activeElement === previous) disclosure.current?.focus();
+      if (isFocusUnclaimed() || document.activeElement === previous) disclosure.current?.focus();
       focusedApply.current = null;
     }
   }, [expanded, seenApply]);

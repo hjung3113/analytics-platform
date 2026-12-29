@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, us
 import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
-import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
+import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem, isFocusUnclaimed } from '@ap/ui';
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionScale, type Page, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, useIssueTableRead, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
@@ -680,7 +680,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       // React detaches the old ref before removing its button. Wait for the replacement to attach in this commit.
       queueMicrotask(() => {
         const replacement = issueRegisterRef.current;
-        if (replacement && !button.isConnected && doc.activeElement === doc.body) replacement.focus({ preventScroll: true });
+        if (replacement && !button.isConnected && isFocusUnclaimed(doc)) replacement.focus({ preventScroll: true });
       });
     };
   }, []);

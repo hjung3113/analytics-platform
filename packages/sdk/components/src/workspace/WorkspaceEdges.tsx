@@ -1,7 +1,7 @@
 import { Component, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { useMessages } from '@ap/kernel';
 import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
-import { Button, buttonVariants, cn, motionScroll, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useHorizontalOverflow } from '@ap/ui';
+import { Button, buttonVariants, cn, motionScroll, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useHorizontalOverflow, isFocusUnclaimed } from '@ap/ui';
 import { isRail, type PanelEdge } from '../dock/schema';
 import { focusTabSoon } from '../dock/focusTab';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -63,7 +63,7 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
     const { source } = snapshot;
     const lostFocus = () => {
       const active = source.ownerDocument.activeElement;
-      return active === source.ownerDocument.body || active === null
+      return isFocusUnclaimed(source.ownerDocument)
         || (active === source && source.matches(':disabled'));
     };
     // Let the dock, menu and parent effects settle before recovering focus.

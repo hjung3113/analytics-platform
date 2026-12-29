@@ -3,7 +3,7 @@ import { MY_ACTIVITY_MESSAGES } from '../messages';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { PlatformPage, StateMessage } from '@ap/components';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { PublicVocListScreen, VocReadingPane, type PublicVocInitialFocus, type PublicVocQuery } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
 import { pagePatch, parseVocPage } from '../feature/voc-query';
@@ -21,7 +21,7 @@ function PaneActions({ focusedIndex, paneRef, children }: { focusedIndex: RefObj
     const actions = ref.current;
     const held = focusedIndex.current;
     focusedIndex.current = -1;
-    if (held !== -1 && document.activeElement === document.body) {
+    if (held !== -1 && isFocusUnclaimed()) {
       const successor = actions?.children[held];
       (successor instanceof HTMLElement ? successor : paneRef.current)?.focus({ preventScroll: true });
     }

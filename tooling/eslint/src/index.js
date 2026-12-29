@@ -18,6 +18,7 @@ import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
 import imeEnterGuard from './ime-enter-guard.js';
 import formFieldAction from './form-field-action.js';
+import noRawFocusBody from './no-raw-focus-body.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
@@ -355,6 +356,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'ime-enter-guard': imeEnterGuard,
           'form-field-action': formFieldAction,
           'no-direct-locale-format': noDirectLocaleFormat,
+          'no-raw-focus-body': noRawFocusBody,
         },
       },
     },
@@ -478,6 +480,16 @@ const directLocaleFormat = (sources = {}) => ({
   rules: { 'ap/no-direct-locale-format': 'error' },
 });
 
+// #4971: `isFocusUnclaimed()` of the ui package is the one definition of «nobody holds the focus» (rule source: no-raw-focus-body.js).
+// On in every preset that draws UI and may import the ui package; tests are exempt. `sources` is the file allow-list of the
+// preset's package, path → why the file may compare directly.
+const focusUnclaimed = (sources = {}) => ({
+  files: ['**/*.{ts,tsx}'],
+  ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
+  rules: { 'ap/no-raw-focus-body': 'error' },
+});
+const OPEN_FOCUS_WORK = 'This file moves to isFocusUnclaimed() in the next PR of #4971.';
+
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
   BUILD_OUTPUT,
@@ -556,6 +568,7 @@ export const ui = [
   },
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
+  focusUnclaimed({ 'src/focusHome.ts': 'the definition itself.' }),
   directLocaleFormat(),  NON_NULL,
   switchExhaustiveness,
 ];
@@ -612,6 +625,11 @@ export const components = [
   ]),
   LANG_COPY,
   IME_ENTER_GUARD,
+  focusUnclaimed({
+    'src/dock/focusTab.ts': OPEN_FOCUS_WORK,
+    'src/filters/AnalysisSelectionChipZone.tsx': OPEN_FOCUS_WORK,
+    'src/state/pageFocus.ts': OPEN_FOCUS_WORK,
+  }),
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),
@@ -631,6 +649,12 @@ export const shell = [
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
+  focusUnclaimed({
+    'src/frame/AppShell.tsx': OPEN_FOCUS_WORK,
+    'src/frame/SideScreenCard.tsx': OPEN_FOCUS_WORK,
+    'src/frame/TabDock.tsx': OPEN_FOCUS_WORK,
+    'src/tabs/WindowTabs.tsx': OPEN_FOCUS_WORK,
+  }),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
@@ -647,6 +671,7 @@ export const appHost = [
   layerConfig({ restriction: APP_HOST_RESTRICTION }),
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
+  focusUnclaimed(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -733,6 +758,7 @@ export const eqvUi = [
   layerConfig({ restriction: EQV_UI_RESTRICTION }),
   designSystem({ eqvComponents: true }),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   switchExhaustiveness,
 ];
 
@@ -759,6 +785,7 @@ const menuPreset = (restriction) => [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   directLocaleFormat(),
   MENU_NON_NULL,
 ];
@@ -812,6 +839,7 @@ export const featureBridgePreset = [
     },
   },
   designSystem(),
+  focusUnclaimed(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
@@ -857,6 +885,7 @@ export const app = [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -877,6 +906,7 @@ export const storybook = [
   }),
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   switchExhaustiveness,
 ];
 
@@ -892,8 +922,8 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   files: ['**/*.{ts,tsx,js,mjs}'],
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
-  // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` likewise for the screens and shared presets.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'form-field-action': formFieldAction } } },
+  // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -942,7 +972,7 @@ export const featureScreensPreset = [...featureUi({
   rules: {
     'ap/no-browser-random-uuid': ['error'],
   },
-}, IME_ENTER_GUARD, directLocaleFormat({
+}, IME_ENTER_GUARD, focusUnclaimed(), directLocaleFormat({
   'src/lib/format/datetime.ts': "the screens' own Asia/Seoul formatter for hosts without the Kernel notation (standalone fallback).",
 }), {
   // #2211: src/ui is where the feature primitives are defined (the former feature-ui package): they style themselves, so restyle and

@@ -6,7 +6,7 @@ import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } 
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip } from '@ap/ui';
+import { Button, cn, InfoTip, isFocusUnclaimed } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -59,7 +59,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     else requestAnimationFrame(() => { // the empty state mounts after the state update
       const active = document.activeElement;
       // Focus is still where the click left it (the removed button, or BODY after it unmounted); otherwise the user moved it.
-      if (active && active !== document.body && active !== button) return;
+      if (!isFocusUnclaimed() && active !== button) return;
       noFavoritesRef.current?.focus();
     });
   }

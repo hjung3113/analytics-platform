@@ -6,7 +6,7 @@ import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { shortId } from '../../../lib/identity';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import { ManagedSystemPill } from '../../../ui/index';
-import { Button, PermissionBlockedPanel, cn, personFallbackLabel } from '@ap/ui';
+import { Button, PermissionBlockedPanel, cn, personFallbackLabel, isFocusUnclaimed } from '@ap/ui';
 import { EntityRelationRow } from './EntityRelationRow';
 import { LinkStatusBadge } from './LinkStatusBadge';
 
@@ -64,7 +64,7 @@ export function EntityLinksInventoryTable({
 
   useLayoutEffect(() => {
     if (prevHasLoadMoreRef.current && !hasLoadMoreControl) {
-      if (loadMoreFocusedRef.current && document.activeElement === document.body) {
+      if (loadMoreFocusedRef.current && isFocusUnclaimed()) {
         const firstAdded = items.find((item) => !prevIdsRef.current.has(item.id));
         if (firstAdded !== undefined) {
           rowRefs.current.get(firstAdded.id)?.focus();

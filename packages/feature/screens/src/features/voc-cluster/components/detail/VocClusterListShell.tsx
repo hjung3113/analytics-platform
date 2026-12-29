@@ -35,6 +35,7 @@ import {
   ObjectRow,
   SkeletonRows,
   requestFormExit,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import type { VocClusterDto } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -155,7 +156,7 @@ class SuggestionDenialFocus extends React.Component<SuggestionDenialFocusProps> 
     if (!focused) return;
     // The host detail slot removes its panel in a separate commit.
     queueMicrotask(() => {
-      if (focused.isConnected || document.activeElement !== document.body) return;
+      if (focused.isConnected || !isFocusUnclaimed()) return;
       focusListDenialCard(this.props.deniedRef.current, { preventScroll: true });
     });
   }
