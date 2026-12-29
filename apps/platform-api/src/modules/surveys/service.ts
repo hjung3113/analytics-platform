@@ -31,7 +31,7 @@ export interface SurveysServiceDeps {
   auditService: AuditService<SurveyAuditEvent>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
-  entityLinksService: Pick<EntityLinksService, 'getSurveyOutcomeTask' | 'setSurveyOutcomeTask'>;
+  entityLinksService: Pick<EntityLinksService, 'getSurveyOutcomeTask' | 'setSurveyOutcomeTask' | 'listLinks'>;
   resolveWorkspaceSettings: (
     dbOrTx: Db | Tx,
     workspaceId: string,

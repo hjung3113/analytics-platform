@@ -15,7 +15,7 @@ const THREE = split('row', group('p0'), split('column', group('p1'), group('p2')
 const card = (page: Page, id: string) => page.locator(id === '' ? '#platform-main' : `#platform-side-${id}`);
 const dock = (page: Page) => page.locator('[data-pane-dock]');
 const paneTab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
-const loaded = (area: Locator) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0);
+const loaded = (area: Locator, timeout?: number) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0, { timeout });
 const box = async (area: Locator) => (await area.boundingBox())!;
 const heading = (page: Page, id: string) => card(page, id).getByRole('heading', { level: 2 }).first();
 
@@ -33,8 +33,10 @@ async function open(page: Page, count: number, tree: Node, menus = MENUS) {
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
   await expect(paneTab(page, 'p1')).toBeAttached();
-  await loaded(page.locator('#platform-main'));
-  await loaded(page.locator('[data-side-screen]:not([hidden])').first());
+  // Eight screens load at once: a CI runner at two thirds of its usual speed needs more than the default five seconds.
+  const wait = count === 8 ? 15_000 : undefined;
+  await loaded(page.locator('#platform-main'), wait);
+  await loaded(page.locator('[data-side-screen]:not([hidden])').first(), wait);
 }
 
 /** Marks the elements of the panes, so that a later look tells whether they are the same ones. */

@@ -56,8 +56,10 @@ export const VALID_KEY_CODES: ReadonlySet<string> = new Set([
   'NumpadDecimal',
 ]);
 
+export const VIEW_UNDO_BINDING = 'Mod+KeyZ';
+
 const PLATFORM_BINDINGS: ReadonlySet<string> = new Set([
-  'Mod+KeyZ',
+  VIEW_UNDO_BINDING,
   'Mod+KeyK',
   'Mod+KeyC',
   'BracketLeft',
@@ -267,5 +269,6 @@ export function bindingLabel(binding: string, lang: 'ko' | 'en', mac: boolean = 
     return mods.length > 0 ? `${mods.join('+')}+${heldPart}` : heldPart;
   }
 
+  if (mac && binding === VIEW_UNDO_BINDING) return `⌘${target}`;
   return mods.length > 0 ? `${mods.join('+')}+${target}` : target;
 }

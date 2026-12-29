@@ -81,8 +81,8 @@ export function layoutTimeline(data: TimelineData, rows: TimelineRows): Timeline
   return { rows: rows.rows, chunks, ...splitMissing(missing, data.failed) };
 }
 
-/** Visits the bars of one row that touch `from`–`to`, in time order. A bar that several chunks hold comes once. */
-export function barsInRow({ chunks }: TimelineLayout, row: number, from: number, to: number, visit: (chunk: TimelineChunk, bar: number) => void) {
+/** Visits the bars of one row that touch `from`–`to`. Returns true if the visitor stops the search with false. */
+export function barsInRow({ chunks }: TimelineLayout, row: number, from: number, to: number, visit: (chunk: TimelineChunk, bar: number) => void | false): boolean {
   // Every chunk is asked, not only those in the window: a bar can run on for hours after the chunk it started in.
   for (const { chunk, index, elsewhere } of chunks) {
     const last = itemAt(index.from, row + 1); let low = itemAt(index.from, row);
@@ -91,9 +91,10 @@ export function barsInRow({ chunks }: TimelineLayout, row: number, from: number,
     for (let i = low; i < last; i++) {
       const bar = itemAt(index.bar, i);
       if (itemAt(chunk.start, bar) > to) break;
-      if (itemAt(chunk.end, bar) >= from && !elsewhere.has(bar)) visit(chunk, bar);
+      if (itemAt(chunk.end, bar) >= from && !elsewhere.has(bar) && visit(chunk, bar) === false) return true;
     }
   }
+  return false;
 }
 
 /** The shown bars that touch `from`–`to`, each once however many rows it is on, in start order. */

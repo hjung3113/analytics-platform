@@ -256,10 +256,38 @@ export const CHART_MESSAGES = {
     ko: 'Ctrl/⌘ + 휠: 확대 · 끌기: 이동 · 구간 선택을 켠 뒤 끌기 / Shift+←→ · 방향키: 탐색 · Enter: 선택 · Escape: 해제',
     en: 'Ctrl/⌘ + wheel: Zoom · Drag: Pan · Turn on range selection, then drag / Shift+arrows · Arrows: Navigate · Enter: Select · Escape: Clear',
   },
-  timelineHelp: {
-    ko: '끌기: 구간 선택\nShift+끌기, Shift+휠: 좌우 이동\nCtrl+휠: 시간 확대\nCtrl+Shift+휠: 행 높이\n방향키: 막대 이동 · Enter: 막대 선택 · Shift+←→: 구간 끝 이동 · Alt+↑↓: 행 높이 · + −: 확대, 축소 · Escape: 막대 선택 해제',
-    en: 'Drag: select a range\nShift+drag, Shift+wheel: move sideways\nCtrl+wheel: zoom in time\nCtrl+Shift+wheel: row height\nArrows: move between bars · Enter: select a bar · Shift+←→: move the range end · Alt+↑↓: row height · + −: zoom · Escape: clear the selected bar',
+  timelineHelpMouse: { ko: '마우스', en: 'Mouse' },
+  timelineHelpKeyboard: { ko: '키보드', en: 'Keyboard' },
+  timelineHelpTimeAxis: {
+    ko: '시간 축 끌기: 시간 확대·축소',
+    en: 'Drag time axis: Zoom time',
   },
+  timelineHelpRowNames: {
+    ko: '행 이름 끌기: 행 높이',
+    en: 'Drag row names: Row height',
+  },
+  timelineHelpDoubleClick: {
+    ko: '막대 두 번 누르기: 막대에 맞춤',
+    en: 'Double-click a bar: Fit bar',
+  },
+  timelineHelpNavigate: {
+    ko: '방향키, Home, End: 막대 이동',
+    en: 'Arrows, Home, End: Navigate bars',
+  },
+  timelineHelpEnter: {
+    ko: 'Enter: 막대 선택 · Enter 두 번: 막대에 맞춤',
+    en: 'Enter: Select bar · Enter twice: Fit bar',
+  },
+  timelineHelpRange: {
+    ko: 'Shift+←→: 구간 끝 이동',
+    en: 'Shift+←→: Move range end',
+  },
+  timelineHelpEscape: {
+    ko: 'Esc: 끌기 취소 또는 막대 선택 해제',
+    en: 'Esc: Cancel drag or clear bar selection',
+  },
+  timelineUndo: { ko: '보기 되돌리기', en: 'Undo view' },
+  timelineNoUndo: { ko: '되돌릴 확대나 이동이 없습니다', en: 'No zoom or pan to undo' },
   timelineAllRows: { ko: '모든 행 보기', en: 'Show all rows' },
   timelineClearRange: { ko: '구간 지우기', en: 'Clear range' },
   /** A time whose data could not be read; the menu offers to read it again. */

@@ -41,8 +41,8 @@ export type KindProjection = {
   seriesKeys: (string | undefined)[][];
   /** The value axes whose name says a unit, the one of the chart's unit first. Absent = none, so the unit goes to the legend row. */
   unitAxes?: () => UnitAxis[];
-  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. `axisNames` names each of `unitAxes`. */
-  option: (active: string[], fittedSplit?: FittedSplit, axisNames?: readonly string[]) => EChartsCoreOption;
+  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. `axisNames` names each of `unitAxes`. `plotWidth`: of the last drawing, for the ticks of a time axis. */
+  option: (active: string[], fittedSplit?: FittedSplit, axisNames?: readonly string[], plotWidth?: number) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
   /** Rounding makes the parts, which only the table shows, miss the total. */

@@ -1,7 +1,7 @@
 import type { ScatterSeriesOption } from 'echarts/charts';
 import { chartReferenceLineTheme, type chartTheme } from './EChart';
 import { chartMarkFontSize } from './chartMarks';
-import type { ScatterSpec } from './AnalysisChart';
+import type { ScatterSpec, TimeScatterSpec } from './AnalysisChart';
 import type { FitText } from './chartTextLayout';
 import { statusColor, type ChartStatus } from './chartStatus';
 
@@ -57,7 +57,7 @@ export function frameReferenceLines(lines: readonly FrameMarkLine[], axis: Chart
   return lines.map(({ y, ...line }) => ({ ...line, type: 'line', axis, value: y }));
 }
 
-export function scatterReferenceMarks(spec: ScatterSpec) {
+export function scatterReferenceMarks(spec: ScatterSpec | TimeScatterSpec) {
   return (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line' })))?.filter(isFiniteReferenceMark);
 }
 
