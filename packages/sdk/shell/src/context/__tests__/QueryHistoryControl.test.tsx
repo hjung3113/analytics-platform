@@ -230,6 +230,27 @@ it('restores the condition the person focused after rows with one stored id chan
   await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
 });
 
+it('keeps the rows and tells the failure beside them when a removal is refused (#5092)', async () => {
+  const store = mount();
+  vi.mocked(store.remove).mockRejectedValue(new Error('refused'));
+  await openHistory(userEvent.setup());
+  const row = await screen.findByRole('button', { name: historyPeriodName });
+  fireEvent.click(screen.getByRole('button', { name: '1번째 조건 삭제' }));
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toHaveAttribute('role', 'status');
+  expect(row).toBeVisible();
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+});
+
+it('does not say that a row is being checked after the read that would check it failed (#5092)', async () => {
+  const store = mount();
+  await waitFor(() => expect(store.list).toHaveBeenCalled());
+  await act(async () => {});
+  vi.mocked(store.list).mockRejectedValue(new Error('refused'));
+  await openHistory(userEvent.setup());
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /현재 사용할 수 없음/ })).toHaveLength(2));
+  expect(screen.queryByText('확인 중', { exact: false })).toBeNull();
+});
+
 it('removes one history row while Enter is held', async () => {
   let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
   const store = mount(true, current);

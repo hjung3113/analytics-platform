@@ -238,8 +238,10 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
         await event.port.record(event.key, event.entry);
         historyChanged(event.port, event.key);
       }).catch(() => {
+        // The failure is told where the condition was applied: another Scope has another list.
         const view = store.history.get();
-        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
+        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port
+          && view.tag.scope === JSON.stringify(event.key.scopeId)) store.history.put({ ...view, status: 'unavailable' });
       });
     }
   }

@@ -26,11 +26,12 @@ const changes = new WeakMap<QueryHistoryStore, Set<(key: QueryHistoryKey) => voi
 export function historyChanged(port: QueryHistoryStore, key: QueryHistoryKey) { changes.get(port)?.forEach(listener => listener(key)); }
 type Tag = { port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
 type HeldEntry = QueryHistoryEntry & { key: string };
-type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; checking: boolean };
+/** `raw` and `rows` are the last read that succeeded for `tag`. `read` is the newest read until its rows are checked; an older one lands nowhere. */
+type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; read: object | null };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
 let issued = 0;
 export function createHistoryState() {
-  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], rows: [], opened: false, checking: false };
+  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], rows: [], opened: false, read: null };
   const listeners = new Set<() => void>();
   let owners = 0;
   let held = new Map<string, string>();
@@ -134,36 +135,34 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
       });
     } finally { checks.delete(controller); }
   });
-  const fail = derive('query-history/fail', [historyCurrent, history], () => () => { if (historyCurrent()) history.put({ ...history.get(), status: 'unavailable', rows: [] }); });
+  // A failure is told beside the rows: they stay as the last read left them, and a read under way still lands.
+  const fail = derive('query-history/fail', [historyCurrent, history], () => () => { if (historyCurrent()) history.put({ ...history.get(), status: 'unavailable' }); });
   const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
-    // The same owner reads its list again: the rows stay, unchecked, so only the row that was removed leaves. A new owner starts empty (`refresh`).
-    const view = history.get();
-    const token = { ...view, status: 'loading' as const, rows: view.rows.map((row): QueryHistoryRow => ({ ...base(row), status: 'loading', reason: 'checking' })), raw: [] };
-    history.put(token);
-    let reading: HistorySnapshot = token;
+    const read = {};
+    const newest = () => historyCurrent() && history.get().read === read;
+    history.put({ ...history.get(), status: 'loading', read });
     void Promise.resolve().then(() => store.list(key)).then(async entries => {
-      if (!historyCurrent() || history.get() !== token) return;
+      if (!newest()) return;
       const raw = history.hold([...entries].sort(compareQueryHistory).slice(0, 10));
       const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
-      const pending = { ...token, status: 'ready' as const, raw, rows: checking, checking: true };
-      history.put(pending);
-      reading = pending;
+      const view = history.get();
+      // A save or a removal that failed since this read began is still to be told.
+      history.put({ ...view, status: view.status === 'unavailable' ? 'unavailable' : 'ready', raw, rows: checking });
       // Revisit checks only the newest; opening checks every displayed entry in one batch.
-      const rows = await validate(pending.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
-      if (!historyCurrent() || history.get() !== pending) return;
-      history.put({ ...pending, rows: [...rows, ...checking.slice(rows.length)], checking: false });
-    }).catch(() => { if (history.get() === reading) fail(); }); // An older read that fails leaves the newer list alone.
+      const rows = await validate(view.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
+      if (newest()) history.put({ ...history.get(), rows: [...rows, ...checking.slice(rows.length)], read: null });
+    }).catch(() => { if (newest()) history.put({ ...history.get(), status: 'unavailable', read: null }); });
   });
   function refresh() {
     if (!enabled) return;
     const view = history.get();
     if (sameTag(view.tag, tag)) {
-      if (view.status === 'ready' && !view.checking && view.rows[0]?.status === 'loading' && authorizedScope() && (view.opened || historyEmpty(input))) load();
+      if (view.status === 'ready' && view.read === null && view.rows[0]?.status === 'loading' && authorizedScope() && (view.opened || historyEmpty(input))) load();
       return;
     }
-    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], rows: [], opened: false, checking: false });
+    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], rows: [], opened: false, read: null });
     if (enabled) load();
   }
   function listen() {
@@ -189,7 +188,9 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   // A masked row keeps one identity while its inputs are equal, so the render converges (#824).
   const authorized = authorizedScope();
   const rows = visible?.rows;
-  const entries = derive('query-history/entries', [enabled, rows, authorized], () => enabled ? (rows ?? []).map(row => row.status !== 'ready' || authorized ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : []);
+  // The rows of the last read stay while the list is read again, unchecked, so only the row that was removed leaves.
+  const shown = authorized && visible?.read === null;
+  const entries = derive('query-history/entries', [enabled, rows, shown], () => enabled ? (rows ?? []).map(row => row.status !== 'ready' || shown ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : []);
   const queryHistory = derive('query-history/queryHistory', [status, entries, historyCurrent, enabled, history, load, authorizedScope, store, validate, replace, input.history, key, fail], (): QueryHistory => ({
     status, entries,
     open() {

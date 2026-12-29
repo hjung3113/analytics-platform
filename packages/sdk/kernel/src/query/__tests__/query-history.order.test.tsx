@@ -1,0 +1,114 @@
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildQuery, defineEndpoint, emptyGlobal, groupId, spaceId, type QueryHistoryEntry, type QueryHistoryStore } from '@ap/contracts';
+import { useMenuQuery } from '../query';
+import { PlatformProvider, useHostPlatform } from '../../platform/platform';
+import { historyChanged, useQueryHistory } from '../query-history';
+import { createRegistry } from '../../registry/registry';
+import { noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { I18nProvider } from '../../i18n';
+
+const menu = { id: 'home', group: groupId('overview'), primary: true, path: '/', icon: House, label: { ko: '조회', en: 'Query' }, description: { ko: '', en: '' }, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const }, pageType: 'analysis' as const, features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['filter'], query: { mode: 'apply' as const } };
+const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }], menus: [menu] });
+const endpoint = defineEndpoint<{}, null>({ id: 'fixture.history', menuId: 'home', permission: 'platform:view', requiresScope: true, context: { time: 'apply' }, paramKeys: {}, kinds: [], mergeTimeDomain: false });
+const global = (scopeId: string) => ({ ...emptyGlobal, scopeId, from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' });
+const saved = (scopeId: string, id: string, lastAppliedAt = 1): QueryHistoryEntry => ({ id, query: buildQuery(global(scopeId), [['filter', id]]), schemaVersion: 1, count: 1, lastAppliedAt });
+
+let history: ReturnType<typeof useQueryHistory>;
+let screen: ReturnType<typeof useHostPlatform>;
+function Probe() { history = useQueryHistory(); screen = useHostPlatform(); useMenuQuery(endpoint, {}); return null; }
+afterEach(cleanup);
+
+type Call = { scope: string | null; settle: (how: 'ok' | 'fail') => Promise<void> };
+/** A store whose answers come one at a time, in the order a case asks for. `free` answers every read at once. */
+async function open(scope = 'MEM') {
+  const lists: Record<string, QueryHistoryEntry[]> = { MEM: [saved('MEM', 'mem-1', 2), saved('MEM', 'mem-2')], DIE: [saved('DIE', 'die-1', 2), saved('DIE', 'die-2')] };
+  const held = { reads: [] as Call[], records: [] as Call[], removes: [] as Call[], clears: [] as Call[] };
+  let free = true;
+  const hold = <T,>(calls: Call[], scopeId: string | null, answer: () => T) => new Promise<T>((resolve, reject) => {
+    calls.push({ scope: scopeId, settle: how => act(async () => { if (how === 'ok') resolve(answer()); else reject(new Error('refused')); }) });
+  });
+  const store: QueryHistoryStore = {
+    list: ({ scopeId }) => { const now = lists[scopeId ?? ''] ?? []; return free ? Promise.resolve(now) : hold(held.reads, scopeId, () => now); },
+    record: ({ scopeId }) => hold(held.records, scopeId, () => undefined),
+    remove: ({ scopeId }) => hold(held.removes, scopeId, () => undefined),
+    clear: ({ scopeId }) => hold(held.clears, scopeId, () => undefined),
+  };
+  const session = testSession(['platform:view']);
+  window.history.replaceState(null, '', '/' + buildQuery(global(scope)));
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: [] }) })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(screen.scope.status).toBe('valid'));
+  await act(async () => { history.open(); });
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: [`${scope.toLowerCase()}-1`, `${scope.toLowerCase()}-2`] }));
+  free = false;
+  return {
+    held,
+    /** Another screen changed the list of MEM, so this one reads it again. */
+    reread: async (now: QueryHistoryEntry[]) => { lists.MEM = now; await act(async () => { historyChanged(store, { userId: session.user.id, menuId: 'home', scopeId: 'MEM' }); }); },
+    apply: async (filter: string) => { act(() => screen.queryDraft.setDraftPage({ filter })); await act(async () => { screen.queryDraft.apply(); }); await waitFor(() => expect(held.records).toHaveLength(1)); },
+    go: async (to: string) => { await act(async () => { screen.setGlobal({ scopeId: to }); }); await waitFor(() => expect(screen.scope.status).toBe('valid')); },
+  };
+}
+/** What the person can read: the values of the rows whose condition is shown, or the state of a row that shows none. */
+const shown = () => ({ status: history.status, rows: history.entries.map(row => row.status === 'ready' ? row.candidate.page[0]?.[1] : row.status) });
+const last = (calls: Call[]) => { const call = calls.at(-1); if (!call) throw new Error('nothing was asked'); return call; };
+
+/** Every order of the steps that keeps each pair of `before` in its order. */
+function orders<T extends string>(steps: readonly T[], before: readonly (readonly [T, T])[]): T[][] {
+  if (steps.length === 0) return [[]];
+  return steps.filter(step => !before.some(([first, then]) => then === step && steps.includes(first)))
+    .flatMap(step => orders(steps.filter(other => other !== step), before).map(rest => [step, ...rest]));
+}
+
+type Write = 'record' | 'remove' | 'clear';
+async function start(page: Awaited<ReturnType<typeof open>>, write: Write): Promise<Call> {
+  if (write === 'record') { await page.apply('new'); return last(page.held.records); }
+  await act(async () => { void (write === 'remove' ? history.remove('mem-1') : history.clear()); });
+  return last(write === 'remove' ? page.held.removes : page.held.clears);
+}
+
+describe.each(['record', 'remove', 'clear'] as const)('a %s that is answered late (#5092)', write => {
+  const moves = orders(['answer', 'switch', 'read'] as const, [['switch', 'read']]);
+  it.each((['ok', 'fail'] as const).flatMap(how => moves.map(order => [how, order.join(' → '), order] as const)))('leaves the list of the Scope the person changed to (%s: %s)', async (how, _name, order) => {
+    const page = await open();
+    const call = await start(page, write);
+    const steps = { answer: () => call.settle(how), switch: () => page.go('DIE'), read: () => last(page.held.reads).settle('ok') };
+    for (const step of order) await steps[step]();
+    expect(history.status).toBe('ready');
+    expect(history.entries.map(row => row.id)).toEqual(['die-1', 'die-2']);
+    expect(page.held.reads.filter(read => read.scope === 'DIE')).toHaveLength(1);
+  });
+
+  const rereads = orders(['fail', 'reread', 'read'] as const, [['reread', 'read']]);
+  it.each(rereads.map(order => [order.join(' → '), order] as const))('that fails keeps the rows, and is told until a later read (%s)', async (_name, order) => {
+    const page = await open();
+    const call = await start(page, write);
+    const steps = {
+      fail: async () => { await call.settle('fail'); expect(history.status).toBe('unavailable'); expect(history.entries).not.toHaveLength(0); },
+      reread: () => page.reread([saved('MEM', 'mem-2')]),
+      read: () => last(page.held.reads).settle('ok'),
+    };
+    for (const step of order) await steps[step]();
+    expect(shown()).toEqual({ status: order[0] === 'fail' ? 'ready' : 'unavailable', rows: ['mem-2'] });
+  });
+});
+
+it('a read that fails keeps the rows of the last one that succeeded, and the next one brings the current list (#5092)', async () => {
+  const page = await open();
+  await page.reread([saved('MEM', 'mem-2')]);
+  expect(shown()).toEqual({ status: 'loading', rows: ['loading', 'loading'] });
+  await last(page.held.reads).settle('fail');
+  expect(shown()).toEqual({ status: 'unavailable', rows: ['mem-1', 'mem-2'] });
+  await page.reread([saved('MEM', 'mem-2')]);
+  await last(page.held.reads).settle('ok');
+  expect(shown()).toEqual({ status: 'ready', rows: ['mem-2'] });
+});
+
+it.each([[0, 1], [1, 0]])('the newest of two reads decides when they are answered in the order %i, %i (#5092)', async (...order) => {
+  const page = await open();
+  await page.reread([saved('MEM', 'mem-1')]);
+  await page.reread([saved('MEM', 'mem-2')]);
+  for (const at of order) await page.held.reads[at]?.settle(at === 0 ? 'fail' : 'ok');
+  expect(shown()).toEqual({ status: 'ready', rows: ['mem-2'] });
+});
