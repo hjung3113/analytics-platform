@@ -186,7 +186,9 @@ Acceptance Criteria:
 - Finding can create Task Request.
 - Authorized Admin or same-scope Developer can link existing Task or future execution grouping when appropriate.
 - During a temporary Finding refresh failure, existing links remain usable and linked records continue to check access. A refusal removes the refused answer and navigation derived from it.
-- Opening or submitting a write requires successful reads for the records involved and a successful permission check for a non-Admin. Open drafts and their text stay through a temporary refresh failure. Undo uses the user's own write snapshot.
+- Opening or submitting a write requires successful reads for the records involved and a successful permission check for a non-Admin. Task linking requires the selected Task in the latest successful same-system candidate read.
+- An open draft stays through a temporary refresh failure or loss of manage permission. A refusal of the record the draft is editing removes it from view.
+- A successful write refreshes affected reads without publishing the write response as read data. The action stays in progress through the refresh. If the refresh fails, show `저장했습니다. 최신 내용을 불러오지 못했습니다.` and retry only the read. Undo uses the user's own write snapshot.
 - Simple VOC follow-up may bypass Finding and go directly to Task Request.
 ```
 
@@ -202,7 +204,7 @@ Acceptance Criteria:
 - A writer needs finding.manage on that Managed System. The composer is only a display hint.
 - A person posts a note (TipTap, mentions allowed, no attachments). The client cannot post a status change.
 - If a refresh fails temporarily, the timeline and open note draft stay visible. The detail shows one retry notice and posting resumes after the Finding, notes and applicable permission reads succeed.
-- If the server refuses the notes read, the previous timeline is withdrawn. A later outage cannot restore it.
+- If the server refuses the notes read, the timeline and draft are withdrawn. A later outage cannot restore them. If only manage permission is refused, the open draft stays and posting is disabled.
 - Notes are not editable or deletable. An archived parent Managed System still lists history and rejects a new note.
 - This timeline is not the VOC Internal Comment timeline.
 ```

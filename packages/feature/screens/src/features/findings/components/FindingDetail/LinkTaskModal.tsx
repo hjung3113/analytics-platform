@@ -5,6 +5,7 @@ import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateRecovery } from '../../../../lib/query/recovery';
+import { useRefreshSavedReads } from '../../../../lib/query/use-refresh-saved-reads';
 import type { FindingDto } from '@ap/feature-shared';
 import {
   Button,
@@ -33,6 +34,7 @@ interface LinkTaskModalProps {
 export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: LinkTaskModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
   const [selectedTaskId, setSelectedTaskId] = React.useState('');
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const tasksQuery = useQuery({
@@ -52,26 +54,30 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
   const mutation = useMutation({
     mutationFn: (taskId: string) =>
       linkTaskToFinding(finding.id, { task_id: taskId }, idempotencyKey),
-    onSuccess: () => {
+    onSuccess: async () => {
       void invalidateRecovery(queryClient);
       markConsumed();
-      notifySuccess('Task가 Finding에 연결되었습니다.');
-      void queryClient.invalidateQueries({ queryKey: ['finding', finding.id] });
-      void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      onClose();
+      await refreshSavedReads(
+        { queryKey: ['finding', finding.id] },
+        { queryKey: ['findings'] },
+        { queryKey: ['tasks'] },
+      );
     },
     onError: (err: ApiError) => {
       notifyError(errorMapper(err.envelope).message);
     },
   });
+  const canLinkSelection = canSubmit && tasksQuery.isSuccess && !mutation.isPending &&
+    candidates.some(task => task.id === selectedTaskId);
 
   React.useEffect(() => {
     if (!open) setSelectedTaskId('');
   }, [open]);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!next && !mutation.isPending) onClose();
+    }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Task 연결</DialogTitle>
@@ -121,8 +127,18 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
           </Button>
           <Button
             type="button"
-            onClick={() => canSubmit && selectedTaskId && mutation.mutate(selectedTaskId)}
-            disabled={!canSubmit || !selectedTaskId || mutation.isPending}
+            onClick={() => {
+              if (canLinkSelection) {
+                mutation.mutate(selectedTaskId, {
+                  onSuccess: () => {
+                    notifySuccess('Task가 Finding에 연결되었습니다.');
+                    onClose();
+                  },
+                });
+              }
+            }}
+            aria-busy={mutation.isPending}
+            disabled={!canLinkSelection}
             data-testid="link-task-submit"
           >
             연결

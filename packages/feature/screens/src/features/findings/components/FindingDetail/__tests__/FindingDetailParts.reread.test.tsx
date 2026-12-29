@@ -138,6 +138,12 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+function deferResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(finish => { resolve = finish; });
+  return { promise, resolve };
+}
+
 function makeSeam() {
   const title = vi.fn();
   const seam: HostSeam = {
@@ -310,7 +316,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
         </HostSeamProvider>
       </QueryClientProvider>,
     );
-    return { ...view, client, title };
+    return { ...view, client, title, seam };
   }
 
   it('200 then 503 keeps content, document title, and typed text, shows exactly one RereadFailedNotice, and recovers on retry', async () => {
@@ -550,12 +556,133 @@ describe('FindingDetailParts reread contract (#5016)', () => {
 
   async function typeNote() {
     const composer = await screen.findByTestId('progress-notes-composer');
-    const editorDom = composer.querySelector('.ProseMirror') as HTMLElement & {
+    const editorDom = await screen.findByRole('textbox', { name: '진행 메모 내용' }) as HTMLElement & {
       editor: { commands: { setContent: (value: string) => void } };
     };
     act(() => { editorDom.editor.commands.setContent('다음 주에 다시 확인'); });
     return { composer, submit: screen.getByRole('button', { name: '메모 추가' }) };
   }
+
+  it('keeps open drafts when only manage permission is denied', async () => {
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+    const owner = screen.getByRole('combobox', { name: '담당자' });
+    const save = screen.getByRole('button', { name: '저장' });
+    const { composer, submit } = await typeNote();
+
+    permissionState = 'denied';
+    await act(async () => { await client.invalidateQueries({ queryKey: ['permission-check'] }); });
+    await waitFor(() => expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled());
+    expect(composer).toBeInTheDocument();
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+    expect(screen.getByRole('combobox', { name: '담당자' })).toBe(owner);
+    expect(submit).toBeDisabled();
+    expect(save).toBeDisabled();
+
+    permissionState = 'approved';
+    await act(async () => { await client.invalidateQueries({ queryKey: ['permission-check'] }); });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(save).toBeEnabled();
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+  });
+
+  it('requires the selected Task in the latest successful candidate answer', async () => {
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    const open = await screen.findByTestId('link-task-btn');
+    await waitFor(() => expect(open).toBeEnabled());
+    await user.click(open);
+    const select = await screen.findByRole('combobox', { name: 'Task' });
+    select.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('option', { name: new RegExp(linkedTask.display_id) });
+    await user.keyboard('{Enter}');
+    const submit = screen.getByTestId('link-task-submit');
+    expect(submit).toBeEnabled();
+
+    const fetch = globalThis.fetch;
+    vi.mocked(fetch).mockImplementationOnce(async () => jsonResponse(outage.status, outage.body));
+    const refresh = () => client.invalidateQueries({ queryKey: ['tasks', 'finding-link-picker', SYSTEM_ID] });
+    await act(refresh);
+    await screen.findByText('Task 목록을 불러오지 못했습니다.');
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    vi.mocked(fetch).mockImplementationOnce(async () => jsonResponse(200, { items: [], page: { has_more: false } }));
+    await act(refresh);
+    await screen.findByText('연결 가능한 같은 시스템 Task가 없습니다.');
+    expect(submit).toBeDisabled();
+  });
+
+  it.each(['status', 'owner'] as const)('does not publish a late %s write after a Finding refusal', async (surface) => {
+    const fetch = globalThis.fetch;
+    const read = vi.mocked(fetch).getMockImplementation();
+    if (!read) throw new Error('Expected the scripted read transport');
+    const write = deferResponse();
+    vi.mocked(fetch).mockImplementation((input, init) => init?.method === 'PATCH' ? write.promise : read(input, init));
+    const { client } = renderFinding(new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }));
+    const user = userEvent.setup();
+    await screen.findByRole('link', { name: /CLU-9001/ });
+    if (surface === 'owner') await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+    const save = surface === 'owner' ? screen.getByRole('button', { name: '저장' }) : screen.getByTestId('mark-not-actionable-btn');
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true));
+
+    const key = ['finding', FINDING_ID];
+    findingQueue = [refusal, outage, outage];
+    await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }); });
+    await waitFor(() => expect(screen.queryByText(FINDING_DTO.summary)).not.toBeInTheDocument());
+    const republished = vi.fn();
+    const unsubscribe = client.getQueryCache().subscribe(event => {
+      if (event.type === 'updated' && client.getQueryData(key)) republished();
+    });
+    try {
+      await act(async () => { write.resolve(jsonResponse(200, FINDING_DTO)); });
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      await waitFor(() => expect(client.isFetching({ queryKey: key, exact: true })).toBe(0));
+      expect(republished).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link', { name: /CLU-9001|TREQ-401/ })).not.toBeInTheDocument();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps owner save pending through the read and distinguishes a read failure from a write failure', async () => {
+    const { client, seam } = renderFinding(new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+    const save = screen.getByRole('button', { name: '저장' });
+    const fetch = vi.mocked(globalThis.fetch);
+    const read = fetch.getMockImplementation();
+    if (!read) throw new Error('Expected the scripted read transport');
+    const refresh = deferResponse();
+    const refreshStarted = vi.fn();
+    fetch.mockImplementation((input, init) => {
+      if (new URL(String(input), 'http://localhost').pathname === `/findings/${FINDING_ID}` && init?.method !== 'PATCH') {
+        refreshStarted();
+        return refresh.promise.then(response => response.clone());
+      }
+      return read(input, init);
+    });
+    await user.click(save);
+    await waitFor(() => expect(refreshStarted).toHaveBeenCalled());
+    expect(save).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await act(async () => { refresh.resolve(jsonResponse(outage.status, outage.body)); });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(seam.notify).toHaveBeenCalledWith({
+      tone: 'warning',
+      message: '저장했습니다. 최신 내용을 불러오지 못했습니다.',
+    });
+    expect(seam.notifyError).not.toHaveBeenCalled();
+    expect(save).not.toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+  });
 
   async function failFinding(client: QueryClient) {
     findingQueue = [outage, outage];

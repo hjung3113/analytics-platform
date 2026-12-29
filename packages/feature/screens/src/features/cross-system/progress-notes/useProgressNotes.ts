@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
 import { withdrawAnswers } from '../../../lib/query/refused-read';
+import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import { extractMentions } from '../mentions/extractMentions';
 
 export type ProgressNotesResource = { kind: 'finding'; id: string } | { kind: 'task'; id: string };
@@ -70,6 +71,7 @@ export function useCreateProgressNote(
   } = {},
 ) {
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
 
   return useMutation({
     mutationFn: async (doc: TipTapDoc): Promise<{ comment: ProgressNoteDto }> => {
@@ -78,8 +80,10 @@ export function useCreateProgressNote(
         ? createFindingComment(resource.id, body)
         : createTaskComment(resource.id, body);
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey(resource) });
+    onSuccess: async () => {
+      const read = { queryKey: progressNotesQueryKey(resource) };
+      if (resource.kind === 'finding') await refreshSavedReads(read);
+      else void queryClient.invalidateQueries(read);
       args.onSuccess?.();
     },
     onError: (error) => args.onError?.(error as ApiError),

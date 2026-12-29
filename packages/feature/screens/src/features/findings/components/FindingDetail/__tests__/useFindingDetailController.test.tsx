@@ -300,7 +300,7 @@ describe('useFindingDetailController', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['finding', IDS.finding],
     });
-    expect(setDataSpy).toHaveBeenCalledWith(
+    expect(setDataSpy).not.toHaveBeenCalledWith(
       ['finding', IDS.finding],
       expect.objectContaining({ id: IDS.finding }),
     );

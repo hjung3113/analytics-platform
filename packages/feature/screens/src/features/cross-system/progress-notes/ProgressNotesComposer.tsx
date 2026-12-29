@@ -144,7 +144,7 @@ export function ProgressNotesComposer({
   const resolveMentionLabel = useMentionLabelResolver();
 
   function handleSubmit() {
-    if (!canSubmit || draftDoc === null || isTipTapDocBlank(draftDoc)) return;
+    if (!canSubmit || mutation.isPending || draftDoc === null || isTipTapDocBlank(draftDoc)) return;
     draftRevision.markSending({ body: draftDoc });
     mutation.mutate(draftDoc);
   }

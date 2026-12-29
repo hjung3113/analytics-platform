@@ -3,6 +3,7 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_INVENTORY_QUERY_KEY } from '../../../lib/query/evidence-inventory-key';
 import { invalidateRecovery } from '../../../lib/query/recovery';
+import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import {
   type AddEvidenceHighlightRequest,
   type AttachSurveyEvidenceRequest,
@@ -27,6 +28,7 @@ export function useAddEvidenceHighlightMutation(
 ): UseMutationResult<EvidenceHighlightDto, ApiError, AddEvidenceHighlightRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
 
   return useMutation<EvidenceHighlightDto, ApiError, AddEvidenceHighlightRequest>({
     mutationFn: async (body) => {
@@ -37,17 +39,13 @@ export function useAddEvidenceHighlightMutation(
       );
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
-      void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({
-        queryKey: ['finding', findingId, 'evidence-highlights'],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['entity-links', 'finding', findingId, 'evidence_of'],
-      });
-      void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+      await refreshSavedReads(
+        { queryKey: ['finding', findingId] },
+        { queryKey: ['findings'] },
+        { queryKey: ['entity-links'] },
+      );
       onSuccess?.(data);
     },
     ...(onError ? { onError } : {}),
@@ -73,6 +71,7 @@ export function useLinkEvidenceMutation(
 ): UseMutationResult<LinkEvidenceResponse, ApiError, LinkEvidenceRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
 
   return useMutation<LinkEvidenceResponse, ApiError, LinkEvidenceRequest>({
     mutationFn: async (body) => {
@@ -83,17 +82,13 @@ export function useLinkEvidenceMutation(
       );
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
-      void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({
-        queryKey: ['finding', findingId, 'evidence-highlights'],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['entity-links', 'finding', findingId, 'evidence_of'],
-      });
-      void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+      await refreshSavedReads(
+        { queryKey: ['finding', findingId] },
+        { queryKey: ['findings'] },
+        { queryKey: ['entity-links'] },
+      );
       onSuccess?.(data);
     },
     ...(onError ? { onError } : {}),
@@ -103,6 +98,7 @@ export function useLinkEvidenceMutation(
 // Metadata-only attachment; the authorized highlight query supplies content.
 export function useAttachSurveyEvidenceMutation(findingId: string) {
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
   return useMutation({
     mutationFn: async ({
       body,
@@ -121,14 +117,11 @@ export function useAttachSurveyEvidenceMutation(findingId: string) {
       ).data,
     onSuccess: async () => {
       void invalidateRecovery(queryClient);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['finding', findingId], refetchType: 'all' }),
-        queryClient.invalidateQueries({ queryKey: ['findings'], refetchType: 'all' }),
-        queryClient.invalidateQueries({
-          queryKey: EVIDENCE_INVENTORY_QUERY_KEY,
-          refetchType: 'all',
-        }),
-      ]);
+      await refreshSavedReads(
+        { queryKey: ['finding', findingId], refetchType: 'all' },
+        { queryKey: ['findings'], refetchType: 'all' },
+        { queryKey: EVIDENCE_INVENTORY_QUERY_KEY, refetchType: 'all' },
+      );
     },
   });
 }

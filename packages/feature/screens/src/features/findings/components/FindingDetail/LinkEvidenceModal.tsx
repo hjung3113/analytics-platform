@@ -64,7 +64,7 @@ export function LinkEvidenceModal({
   }
 
   function handleSubmit(values: LinkEvidenceRequest): void {
-    if (!canSubmit) return;
+    if (!canSubmit || mutation.isPending) return;
     mutation.mutate(values, {
       onSuccess: () => {
         markConsumed();

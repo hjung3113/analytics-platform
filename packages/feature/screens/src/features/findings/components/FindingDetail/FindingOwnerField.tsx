@@ -11,6 +11,7 @@ import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { shortId } from '../../../../lib/identity';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
+import { useRefreshSavedReads } from '../../../../lib/query/use-refresh-saved-reads';
 import {
   type FindingDto,
   findingOwnerCandidatesSchema,
@@ -112,12 +113,15 @@ export function FindingOwnerField({
     retry: false,
   });
   const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
-  const eligibleOwners = !writeDenied && !candidatesLoading && candidates.isSuccess
+  const eligibleOwners = canManage && !writeDenied && !candidatesLoading && candidates.isSuccess
     ? candidates.data.actors
     : [];
   const actorSelectionUnavailable =
     value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
   const teamId = finding.owner_team_id;
+  const selectionUnavailable = actorSelectionUnavailable ||
+    (value.startsWith('team:') && value !== `team:${teamId}`);
+  const refreshSavedReads = useRefreshSavedReads();
   const team = useQuery({
     queryKey: ['actors-resolve', [], teamId ? [teamId] : []],
     enabled: !!teamId,
@@ -154,17 +158,19 @@ export function FindingOwnerField({
           isSessionCurrent,
         })
       ).data,
-    onSuccess: (updated, { owner, displayName }) => {
+    onSuccess: async (_, { owner, displayName }) => {
       if (!isSessionCurrent()) return;
       markConsumed();
       setSavedOwner(owner.owner_actor_id && displayName
         ? { id: owner.owner_actor_id, displayName }
         : null);
-      if ('source_type' in updated) client.setQueryData(['finding', finding.id], updated);
-      void client.invalidateQueries({ queryKey: ['finding', finding.id] });
-      void client.invalidateQueries({ queryKey: ['findings'] });
-      void client.invalidateQueries({ queryKey: ['home'] });
       invalidateNavCounts(client);
+      await refreshSavedReads(
+        { queryKey: ['finding', finding.id] },
+        { queryKey: ['findings'] },
+        { queryKey: ['home'] },
+      );
+      if (!isSessionCurrent()) return;
       restoreFocusRef.current = true;
       setEditing(false);
     },
@@ -191,6 +197,7 @@ export function FindingOwnerField({
     restoreFocusRef.current = true;
     setEditing(false);
   }
+  const saveDisabled = !canSave || mutation.isPending || writeDenied || selectionUnavailable;
   return (
     <div data-testid="finding-owner-field">
       <FieldList>
@@ -221,7 +228,7 @@ export function FindingOwnerField({
           </span>
         </FieldRow>
       </FieldList>
-      {editing && (canManage || writeDenied) && (
+      {editing && (
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the focusable owner Select and buttons inside; the wrapper has no role because it is not itself interactive
         <div
           className="flex flex-col gap-2"
@@ -236,7 +243,7 @@ export function FindingOwnerField({
           }}
         >
           <Select
-            value={actorSelectionUnavailable ? '' : value}
+            value={selectionUnavailable ? '' : value}
             onValueChange={setValue}
             onOpenChange={setListOpen}
             disabled={mutation.isPending || writeDenied}
@@ -256,7 +263,7 @@ export function FindingOwnerField({
               {teamId && <SelectItem value={`team:${teamId}`}>{teamLabel}</SelectItem>}
             </SelectContent>
           </Select>
-          {writeDenied ? null : candidatesLoading ? (
+          {!canManage || writeDenied ? null : candidatesLoading ? (
             <output className="text-xs text-text-muted">{COPY.candidatesLoading}</output>
           ) : candidates.isError ? (
             <div className="flex items-center gap-2">
@@ -282,9 +289,10 @@ export function FindingOwnerField({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={!canSave || mutation.isPending || writeDenied || actorSelectionUnavailable}
+              aria-busy={mutation.isPending}
+              disabled={saveDisabled}
               onClick={() => {
-                if (!canSave) return;
+                if (saveDisabled) return;
                 const actorId = value.startsWith('actor:') ? value.slice(6) : null;
                 mutation.mutate({
                   owner: {

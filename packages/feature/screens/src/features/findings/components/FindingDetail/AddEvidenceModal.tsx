@@ -44,7 +44,7 @@ import {
   useAddEvidenceHighlightMutation,
   useAttachSurveyEvidenceMutation,
 } from '../../hooks/useEvidenceMutations';
-import { surveyEvidenceCandidatesKey } from '../../hooks/useSurveyEvidence';
+import { surveyEvidenceCandidatesKey, useSurveyEvidenceCandidates } from '../../hooks/useSurveyEvidence';
 import { SurveyEvidencePicker } from './SurveyEvidencePicker';
 import { VocSourcePicker } from './VocSourcePicker';
 
@@ -118,6 +118,10 @@ export function AddEvidenceModal({
   });
 
   const watchedSourceType = form.watch('source_type');
+  const surveyCandidates = useSurveyEvidenceCandidates(open && watchedSourceType === 'survey_response' ? surveyId : null);
+  const canAttachSurveyExcerpt = surveyCandidates.isSuccess &&
+    surveyCandidates.data.pages.every(page => page.response_state === 'visible') &&
+    surveyCandidates.data.pages.some(page => page.items.some(item => item.approved_excerpt_id === approvedExcerptId));
   const sourceIdError = form.formState.errors.source_id;
   const sourceIdErrorMessage =
     sourceIdError?.type === 'custom'
@@ -145,7 +149,7 @@ export function AddEvidenceModal({
   }
 
   function handleSubmit(values: AddEvidenceHighlightRequest): void {
-    if (!canSubmit) return;
+    if (!canSubmit || mutation.isPending) return;
     mutation.mutate(values, {
       onSuccess: () => {
         markConsumed();
@@ -188,7 +192,7 @@ export function AddEvidenceModal({
   }
 
   async function submitSurvey(): Promise<void> {
-    if (!canSubmit || approvedExcerptId === null || submitting.current) return;
+    if (!canSubmit || !canAttachSurveyExcerpt || approvedExcerptId === null || submitting.current) return;
     const body = {
       approved_excerpt_id: approvedExcerptId,
       sentiment: form.getValues('sentiment') ?? null,
@@ -316,6 +320,7 @@ export function AddEvidenceModal({
               <SurveyEvidencePicker
                 managedSystemId={managedSystemId}
                 surveyId={surveyId}
+                candidates={surveyCandidates}
                 value={approvedExcerptId}
                 disabled={isSubmitting}
                 onSurveyChange={(id) => {
@@ -425,7 +430,7 @@ export function AddEvidenceModal({
             form="add-evidence-form"
             disabled={
               !canSubmit || isSubmitting ||
-              (watchedSourceType === 'survey_response' && approvedExcerptId === null)
+              (watchedSourceType === 'survey_response' && !canAttachSurveyExcerpt)
             }
             data-testid="add-evidence-submit"
           >

@@ -3,6 +3,7 @@ import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
+import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import type { CreateTaskRequestFromFindingRequest, TaskRequestDto } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -18,6 +19,7 @@ export function useRequestTaskFromFinding(
 ): UseMutationResult<TaskRequestDto, ApiError, CreateTaskRequestFromFindingRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
 
   return useMutation<TaskRequestDto, ApiError, CreateTaskRequestFromFindingRequest>({
     mutationFn: async (body) => {
@@ -27,13 +29,15 @@ export function useRequestTaskFromFinding(
       });
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
-      void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+      await refreshSavedReads(
+        { queryKey: ['finding', findingId] },
+        { queryKey: ['findings'] },
+        { queryKey: ['task-requests'] },
+        { queryKey: ['entity-links'] },
+      );
       onSuccess?.(data);
     },
     ...(onError ? { onError } : {}),

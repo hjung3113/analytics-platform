@@ -739,9 +739,9 @@ editing again. An editor opened later keeps its own candidate and permission rea
 When the workspace directory cannot supply the saved person's name, the detail
 can retain the name from that successful selection for display.
 
-Finding owner and status saves apply their response only while the feature session
+Finding owner and status saves refresh Finding reads only while the feature session
 that started the save is current. Navigation within that session still allows the
-save to refresh Finding data when the response arrives.
+save to refresh Finding data. The edit stays pending until the refresh settles.
 
 Task responsibility UI (#1091) keeps assigned reviewers distinct from actual decision Actors.
 Task Request properties and Task detail edit the source Actor/team/null pair through their

@@ -58,6 +58,7 @@ function FindingRequestTaskDraftSubmission({
       onClose={onClose}
       leave={leave}
       onSubmit={(values) => {
+        if (!canSubmit || mutation.isPending) return;
         mutation.mutate(values, {
           onSuccess: (request) => {
             markConsumed();

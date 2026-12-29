@@ -7,16 +7,15 @@
 // is newest first with its control after the oldest entry.
 //
 // Copy is per-surface (brief copy table): the Finding panel is Korean, the
-// Task panel is English. The composer renders only with manage-level
-// permission; the timeline itself is a read surface (backend remains
-// authoritative — a denied read renders a permission-blocked panel).
+// Task panel is English. Manage permission opens the composer. For a Finding,
+// an open composer follows the notes read and submission checks permission.
 
 import { ReadContent } from '../../../lib/query/ReadContent';
 import { ApiError } from '../../../lib/api/types';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';
-import type * as React from 'react';
+import * as React from 'react';
 import { ProgressNoteEntry, type RenderStatusBadge } from './ProgressNoteEntry';
 import { ProgressNotesComposer } from './ProgressNotesComposer';
 import { useProgressNotesList } from './useProgressNotes';
@@ -117,6 +116,11 @@ function ProgressNotesBody({
   canSubmit: boolean;
 }) {
   const { resource, canCompose, actorNamesById, actorsPending } = props;
+  const [findingComposerOpened, setFindingComposerOpened] = React.useState(false);
+  if (resource.kind === 'finding' && canCompose && canSubmit && !findingComposerOpened) {
+    setFindingComposerOpened(true);
+  }
+  const showComposer = resource.kind === 'finding' ? findingComposerOpened : canCompose;
   const copy = COPY[resource.kind];
   // Server pages are newest-first (created_at DESC); render chronologically so
   // fetching an older page prepends it above, under the control at the top.
@@ -168,7 +172,7 @@ function ProgressNotesBody({
         ))
       )}
 
-      {canCompose && <ProgressNotesComposer resource={resource} canSubmit={canSubmit} />}
+      {showComposer && <ProgressNotesComposer resource={resource} canSubmit={canSubmit} />}
     </div>
   );
 }

@@ -124,7 +124,7 @@ export function useFindingDetailController(
   });
 
   function handleMarkNotActionable(): void {
-    if (!confirmed || !canWrite) return;
+    if (!confirmed || markNotActionableDisabled) return;
     const previousStatus = confirmed.status;
     statusMutation.mutate(
       { status: 'not_actionable' },

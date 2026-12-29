@@ -4,6 +4,7 @@ import { apiRequest, captureApiSession } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
+import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import { type PatchFindingResponse, type PatchFindingRequest, patchFindingResponseSchema } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -19,6 +20,7 @@ export function useFindingStatusMutation(
 ): UseMutationResult<PatchFindingResponse, ApiError, PatchFindingRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const refreshSavedReads = useRefreshSavedReads();
   const isSessionCurrent = captureApiSession();
 
   return useMutation<PatchFindingResponse, ApiError, PatchFindingRequest>({
@@ -30,15 +32,16 @@ export function useFindingStatusMutation(
       });
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       if (!isSessionCurrent()) return;
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      if ('source_type' in data) queryClient.setQueryData(['finding', findingId], data);
-      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
-      void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) });
-      onSuccess?.(data);
+      await refreshSavedReads(
+        { queryKey: ['finding', findingId] },
+        { queryKey: ['findings'] },
+        { queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) },
+      );
+      if (isSessionCurrent()) onSuccess?.(data);
     },
     onError: (error) => {
       if (isSessionCurrent()) onError?.(error);
