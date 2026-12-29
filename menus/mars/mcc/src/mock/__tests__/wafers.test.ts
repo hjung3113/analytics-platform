@@ -167,6 +167,16 @@ describe('synthetic wafer story', () => {
     expect(generateMccBars(ORDINARY, cutoff, cutoff + DAY)).toEqual([]);
   });
 
+  it('lists only the wafers of a Lot that had entered by the end of observation', () => {
+    const { from, to } = { from: ORDINARY_OBSERVED_THROUGH - 3_600_000, to: ORDINARY_OBSERVED_THROUGH };
+    const seeds = generateMccWaferVisits('PHOTO0103', from, to, mccWaferSource);
+    const lots = seeds.map(seed => generateMccLotVisits('PHOTO0103', seed.visitId, mccWaferSource));
+    const entered = lots.flat().map(visit => visit.enteredAt).filter(at => at !== null);
+    expect(entered.length).toBeGreaterThan(0);
+    expect(Math.max(...entered)).toBeLessThan(ORDINARY_OBSERVED_THROUGH);
+    expect(lots.some(lot => lot.length < 20 && lot[0]?.lotId !== null)).toBe(true);
+  });
+
   it('tracks every wafer through complete ordinary Lots for 48 hours before masking', () => {
     const until = ORDINARY_OBSERVED_THROUGH;
     const lastEnd = new Map<string, number>();

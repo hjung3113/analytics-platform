@@ -458,7 +458,9 @@ export function generateOrdinaryLotVisits(
   const parsed = parseOrdinaryVisitId(equipment, visitId);
   if (!parsed || !access.visit(visitId)) return [];
   const sim = simulateSlot(equipment, mccSeed(equipment), parsed.lane, parsed.slot, true, false);
-  return publishLot(sim.visits.filter(visit => access.visit(visit.visitId)).map(visit => visitRow(visit, access)), visitId);
+  // A wafer that enters after the end of observation has no recorded visit yet.
+  const recorded = sim.visits.filter(visit => visit.enteredAt < ORDINARY_OBSERVED_THROUGH && access.visit(visit.visitId));
+  return publishLot(recorded.map(visit => visitRow(visit, access)), visitId);
 }
 
 export function generateOrdinaryVisitMotions(
