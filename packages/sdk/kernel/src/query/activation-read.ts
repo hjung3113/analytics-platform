@@ -12,6 +12,7 @@ export type UseActivationReadOptions<T> = {
   run: (signal: AbortSignal) => Promise<T>;
   /** Converts a non-kernel-abort throw/rejection into an answer value. */
   onError: (error: unknown) => T;
+  onAccept?: (answer: T) => void;
 };
 
 export type ActivationReadState<T> = {
@@ -69,8 +70,11 @@ function createReader<T>() {
     restart: () => { if (committed?.enabled) publish({ read: {}, phase: 'pending' }); },
     wake: (read: object) => { if (isPending(read)) publish({ read, phase: 'pending' }); },
     cancel: (read: object) => { if (isPending(read)) publish({ read, phase: 'cancelled' }); },
-    settle: (read: object, answer: T) => {
-      if (isPending(read)) publish({ read, phase: 'answered', answer, completedAt: Date.now() });
+    settle: (read: object, answer: T, onAccept?: (answer: T) => void) => {
+      if (!isPending(read)) return;
+      state = { read, phase: 'answered', answer, completedAt: Date.now() };
+      onAccept?.(answer);
+      listeners.forEach(listener => listener());
     },
   };
 }
@@ -83,7 +87,7 @@ function createReader<T>() {
  * No TanStack Query cache entry is created.
  */
 export function useActivationRead<T>(options: UseActivationReadOptions<T>): ActivationReadState<T> {
-  const { identityHash, enabled, refreshEpoch = 0, run, onError } = options;
+  const { identityHash, enabled, refreshEpoch = 0, run, onError, onAccept } = options;
 
   const [reader] = useState(() => createReader<T>());
   const activation = useMemo<Activation<T>>(
@@ -96,9 +100,9 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
   const state = useSyncExternalStore(reader.subscribe, view, view);
   const pending = enabled && state.phase === 'pending';
 
-  const latestRef = useRef({ run, onError });
+  const latestRef = useRef({ run, onError, onAccept });
   useInsertionEffect(() => {
-    latestRef.current = { run, onError };
+    latestRef.current = { run, onError, onAccept };
   });
   useInsertionEffect(() => { reader.commit(activation); }, [reader, activation]);
 
@@ -130,7 +134,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
       }
       if (!live) return;
       done = true;
-      reader.settle(read, answer);
+      reader.settle(read, answer, latest.onAccept);
     };
     void start();
     return () => {

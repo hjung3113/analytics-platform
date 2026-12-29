@@ -1,9 +1,10 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 import type { ApiResponse } from '@ap/contracts';
 import type { MenuEntry, Registry } from '../registry/registry';
 import { AppContext, IsolatedReadContext, LentPanelPlatformContext } from './contexts';
-import { useHostPlatform } from './hooks';
+import { useHostPlatform, useScopeValidationId } from './hooks';
+import { useHostPlatformSelector } from './subscriptions';
 
 export type HierarchyRefresh =
   | { reason: 'tab-return' }
@@ -12,8 +13,6 @@ export type HierarchyRefresh =
 
 export function createHierarchyRefresh() {
   const listeners = new Set<(event: HierarchyRefresh) => void>();
-  const markers = new WeakMap<object, object>();
-  const reported = new WeakSet<object>();
   const publish = (event: HierarchyRefresh) => listeners.forEach(listener => listener(event));
   return {
     subscribe(listener: (event: HierarchyRefresh) => void) {
@@ -21,18 +20,19 @@ export function createHierarchyRefresh() {
       return () => { listeners.delete(listener); };
     },
     publish,
-    refusalMarker(answer: object) {
-      const existing = markers.get(answer);
-      if (existing) return existing;
-      // The marker stays valid across observers without owning the accepted answer.
-      const marker = Object.freeze({});
-      markers.set(answer, marker);
-      return marker;
-    },
-    refuse(menuId: string, marker: object) {
-      if (reported.has(marker)) return;
-      reported.add(marker);
-      publish({ reason: 'screen-refusal', menuId });
+    accept(response: ApiResponse<unknown>, menuId: string | undefined): boolean {
+      if (!menuId || !isHierarchyRefusal(response)) return false;
+      const event = { reason: 'screen-refusal', menuId } as const;
+      let told = false;
+      for (const listener of listeners) {
+        try {
+          listener(event);
+          told = true;
+        } catch {
+          // A sidebar subscriber cannot turn an accepted read into a transport failure.
+        }
+      }
+      return told;
     },
   };
 }
@@ -58,46 +58,45 @@ export function hierarchyReadOnline() {
   return onlineManager.isOnline();
 }
 
-export function screenReadRoute(route: ReturnType<typeof useHostPlatform>['route']): string | null {
-  return route ? JSON.stringify([route.menu.id, route.params]) : null;
+function isHierarchyRefusal(response: ApiResponse<unknown>): boolean {
+  return response.outcome === 'forbidden'
+    || (response.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'));
 }
 
-function useScreenHierarchy(endpointMenuId?: string, requestRoute?: string | null) {
+/** Capture the read's hierarchy at dispatch. The sidebar admits its own listeners. */
+export function useRefusalTarget(menuId: string | undefined) {
+  const app = useContext(AppContext);
+  const lent = useContext(LentPanelPlatformContext);
+  const isolated = useContext(IsolatedReadContext);
+  if (!app) throw new Error('Hierarchy refresh outside PlatformProvider');
+  const { registry, isCurrentGeneration } = app.pub;
+  const owner = menuId && !lent && !isolated && registry.has(menuId)
+    ? hierarchyOwner(registry, registry.menuById(menuId))
+    : undefined;
+  return {
+    menuId: owner?.id,
+    isCurrentGeneration,
+    channel: app.internal.hierarchyRefresh,
+  };
+}
+
+/** A direct read can keep its result across Scope changes. Its refusal signal still belongs to the dispatched Scope. */
+export function useRefusalScope() {
+  const scopeId = useHostPlatformSelector(({ global }) => global.scopeId);
+  const validationId = useScopeValidationId();
+  const scope = useMemo(() => ({ scopeId, validationId }), [scopeId, validationId]);
+  const committed = useRef(scope);
+  useInsertionEffect(() => { committed.current = scope; }, [scope]);
+  return () => committed.current === scope;
+}
+
+function useScreenHierarchy() {
   const { route, registry, canOpen, isCurrentGeneration } = useHostPlatform();
   const lent = useContext(LentPanelPlatformContext);
   const isolated = useContext(IsolatedReadContext);
   const menu = route?.menu;
   const owner = menu && !lent && !isolated && canOpen(menu.id) ? hierarchyOwner(registry, menu) : undefined;
-  const menuId = owner && canOpen(owner.id) && (requestRoute === undefined || requestRoute === screenReadRoute(route))
-    && (!endpointMenuId || (registry.has(endpointMenuId) && hierarchyOwner(registry, registry.menuById(endpointMenuId)) === owner))
-    ? owner.id : undefined;
-  return { channel: useRefreshChannel(), menuId, isCurrentGeneration };
-}
-
-/** Hold an eligible refusal's notice until its committed answer has invalidated the sidebar snapshot. */
-export function useScreenRefusalPending(response: ApiResponse<unknown> | null, answer: object | null, endpointMenuId?: string, requestRoute?: string | null) {
-  const { channel, menuId, isCurrentGeneration } = useScreenHierarchy(endpointMenuId, requestRoute);
-  const [published, setPublished] = useState<object | null>(null);
-  // The HTTP read adapter represents a missing resource as an error envelope.
-  const refused = response?.outcome === 'forbidden'
-    || (response?.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found'));
-  const marker = menuId && answer && refused ? channel.refusalMarker(answer) : null;
-  const pending = marker !== null && published !== marker;
-  useLayoutEffect(() => {
-    if (!pending || !menuId || !marker) return;
-    let committed = true;
-    const publish = () => {
-      if (!committed || !isCurrentGeneration()) return false;
-      // Release the notice after the sidebar subscriber has withheld its snapshot.
-      channel.refuse(menuId, marker);
-      setPublished(marker);
-      return true;
-    };
-    // On visibility reactivation, the Provider's layout setup can follow the reader's.
-    if (!publish()) queueMicrotask(publish);
-    return () => { committed = false; };
-  }, [channel, menuId, isCurrentGeneration, marker, pending]);
-  return pending;
+  return { channel: useRefreshChannel(), menuId: owner && canOpen(owner.id) ? owner.id : undefined, isCurrentGeneration };
 }
 
 /** Bind an existing read retry to a screen's explicit refresh control. */

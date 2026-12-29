@@ -3,8 +3,8 @@ import type { ApiResponse, EntityAuditPage } from '@ap/contracts';
 import type { CursorMore, CursorMoreError } from '../audit/cursor-pages';
 import { jsonHash } from '../json-hash';
 
-export type ReadResult<T, R extends ApiResponse<T> = ApiResponse<T>> = { response: R; notSent?: true; requestRoute?: string | null };
-export type QueryAnswer<T> = ReadResult<T> & { request: number };
+export type ReadResult<T, R extends ApiResponse<T> = ApiResponse<T>> = { response: R; notSent?: true };
+export type QueryAnswer<T> = ReadResult<T> & { request: number; refusalMenuId?: string };
 
 type AuditRead =
   | { status: 'denied'; after: number; more: CursorMore }
@@ -63,14 +63,22 @@ function createAuditReads(client: QueryClient) {
   };
 }
 
-export function createQueryClient(gcTime = 5 * 60 * 1000): QueryClient {
+export function createQueryClient(gcTime = 5 * 60 * 1000, acceptRefusal?: (response: ApiResponse<unknown>, menuId: string) => void): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({
       // Fetch success keeps reaching the committed store while Suspense hides the Provider.
       onSuccess(data, query) {
-        if (query.queryKey[0] !== 'audit') return;
         const engine = committedEngines.get(client);
-        if (engine && query.queryKey[1] === engine.gen) engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
+        if (!engine || query.queryKey[1] !== engine.gen) return;
+        if (query.queryKey[0] === 'audit') {
+          engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
+        } else if (acceptRefusal && query.isActive()) {
+          // Only envelope reads attach a dispatch target. Other cache entries can hold null or unwrapped data.
+          const answer = data as QueryAnswer<unknown> | null;
+          if (typeof answer?.refusalMenuId === 'string' && answer.response) {
+            acceptRefusal(answer.response, answer.refusalMenuId);
+          }
+        }
       },
     }),
     defaultOptions: {

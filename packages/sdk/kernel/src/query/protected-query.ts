@@ -1,5 +1,5 @@
 import { serializeGlobal, type ApiResponse } from '@ap/contracts';
-import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
+import { useRefusalScope, useRefusalTarget } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
@@ -8,8 +8,8 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
 
 export type ProtectedPlatformQueryOptions = PlatformQueryOptions & {
   /**
-   * The menu whose endpoint `run` reads. A refusal of another menu's endpoint then leaves the screen's sidebar hierarchy
-   * alone (contract §5.4). Omitted, a refusal counts as the screen's own.
+   * The menu whose endpoint `run` reads. An accepted refusal refreshes that menu's hierarchy (contract §5.4).
+   * Omitted, the menu is the screen's menu when the read starts.
    */
   endpointMenuId?: string;
 };
@@ -46,26 +46,28 @@ export function useProtectedPlatformQuery<T>(
   const { gen } = useQueryEngine();
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
-  const requestRoute = screenReadRoute(route);
+  const { channel, menuId, isCurrentGeneration } = useRefusalTarget(endpointMenuId ?? route?.menu.id);
+  const isCurrentScope = useRefusalScope();
   const reportedRun = useReportedRead(run);
   const read = useActivationRead({
     identityHash,
     enabled,
     refreshEpoch,
-    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null; endpointMenuId?: string }> => ({ response: await reportedRun(signal), requestRoute, endpointMenuId }),
-    onError: error => ({ response: errorEnvelope(error), requestRoute, endpointMenuId }),
+    run: reportedRun,
+    onError: errorEnvelope,
+    onAccept: response => {
+      if (menuId && isCurrentScope() && isCurrentGeneration()) channel.accept(response, menuId);
+    },
   });
 
-  // Classify by the menu the request was sent for: the option can change without starting a new read.
-  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, read.answer?.endpointMenuId, read.answer?.requestRoute);
-  const answer = refusalPending ? null : read.answer;
+  const { answer } = read;
   const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
   return {
     status,
-    response: answer?.response ?? null,
+    response: answer,
     missing: [],
-    completedAt: refusalPending ? null : read.completedAt,
+    completedAt: read.completedAt,
     refetch: read.restart,
     cancel: read.cancel,
     cancelled: read.cancelled || undefined,

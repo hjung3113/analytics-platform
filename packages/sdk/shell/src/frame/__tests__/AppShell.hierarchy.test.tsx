@@ -1,9 +1,9 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, Profiler, useContext, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
-import { groupId, spaceId, type HierarchySource, type Session } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
+import { groupId, spaceId, type ApiResponse, type HierarchySource, type Session } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
@@ -93,6 +93,98 @@ it('switches between declaring and plain groups without changing hook order', as
   fireEvent.click(screen.getByRole('button', { name: 'Other group' }));
   await waitFor(() => expect(window.location.pathname).toContain('fixture-plain'));
   expect(error.mock.calls.some(args => /order of Hooks|Rendered (more|fewer) hooks/.test(String(args[0])))).toBe(false);
+});
+
+describe('a refusal accepted away from its owning screen', () => {
+  const destinations = [
+    { name: 'another hierarchy', hasHierarchy: true, sameGroup: false },
+    { name: 'a plain section', hasHierarchy: false, sameGroup: false },
+    { name: 'a plain screen in the same section', hasHierarchy: false, sameGroup: true },
+  ];
+
+  it.each(destinations)('withholds former names on return from $name', async ({ hasHierarchy, sameGroup }) => {
+    subscriptions.received.mockClear();
+    const homeGroup = groupId('fixture-space');
+    const otherGroup = groupId('fixture-other');
+    const home = menu('fixture-home', homeGroup, '/fixture');
+    const other = { ...menu('fixture-other', sameGroup ? homeGroup : otherGroup, '/other'), primary: !sameGroup };
+    const navTree = { label: { ko: '계층 A', en: 'Hierarchy A' }, Source };
+    const originalName = 'Original A name';
+    const freshName = 'Reread A name';
+    const page = (label: string, menuId: string) => ({ nodes: [{ id: 'item', label, kind: 'leaf', hasChildren: false, target: { menuId } }] });
+    let finishReread!: (answer: Awaited<ReturnType<HierarchySource['listChildren']>>) => void;
+    const reread = new Promise<Awaited<ReturnType<HierarchySource['listChildren']>>>(resolve => { finishReread = resolve; });
+    const source: HierarchySource = {
+      listChildren: vi.fn<HierarchySource['listChildren']>().mockResolvedValueOnce(page(originalName, home.id)).mockReturnValue(reread),
+      resolveAncestors: async () => [],
+    };
+    const otherSource: HierarchySource = {
+      listChildren: async () => page('B name', other.id),
+      resolveAncestors: async () => [],
+    };
+    const registry = createRegistry({
+      spaces: [testSpace({ homeMenuId: home.id })],
+      groups: [
+        { id: homeGroup, space: spaceId('mars'), label: home.label, icon: House },
+        ...sameGroup ? [] : [{ id: otherGroup, space: spaceId('mars'), label: other.label, icon: House }],
+      ],
+      menus: [
+        { ...home, navTree },
+        { ...other, navTree: hasHierarchy ? { label: { ko: '계층 B', en: 'Hierarchy B' }, Source: ({ children }) => children(otherSource) } : undefined },
+      ],
+    });
+    let refuse!: (answer: ApiResponse<never>) => void;
+    const run = vi.fn(() => new Promise<ApiResponse<never>>(resolve => { refuse = resolve; }));
+    const refusalText = 'Fixture read refused';
+    function Reader() {
+      const { route, navigate, linkTo } = useHostPlatform();
+      const { response } = useProtectedPlatformQuery(run, { endpointMenuId: home.id });
+      return <>
+        <output aria-label="Reader menu">{route?.menu.id}</output>
+        <output>{response?.outcome === 'forbidden' ? refusalText : 'Waiting for fixture read'}</output>
+        <button onClick={() => navigate(linkTo(other.id))}>Go to B</button>
+        <button onClick={() => navigate(linkTo(home.id))}>Return to A</button>
+      </>;
+    }
+    const commits: { originalNameVisible: boolean; rereadShown: boolean }[] = [];
+    let returned = false;
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    render(<Profiler id="shell" onRender={() => {
+      if (!returned || screen.queryByLabelText('Reader menu')?.textContent !== home.id || !screen.queryByText(refusalText)) return;
+      commits.push({ originalNameVisible: screen.queryByRole('link', { name: originalName }) !== null, rereadShown: screen.queryByRole('link', { name: freshName }) !== null });
+    }}><SourceContext.Provider value={source}><I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <AppShell><Reader /></AppShell>
+    </PlatformProvider></I18nProvider></SourceContext.Provider></Profiler>);
+
+    await screen.findByRole('link', { name: originalName });
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Go to B' }));
+    await waitFor(() => expect(screen.getByLabelText('Reader menu')).toHaveTextContent(other.id));
+    if (hasHierarchy) await screen.findByRole('link', { name: 'B name' });
+    expect(screen.queryByRole('group', { name: '계층 B' }) !== null).toBe(hasHierarchy);
+    expect(screen.queryByRole('link', { name: originalName }) !== null).toBe(sameGroup);
+    await act(async () => refuse({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' }));
+    expect(screen.getByText(refusalText)).toBeVisible();
+    const atAccept = subscriptions.received.mock.calls.length;
+    if (sameGroup) {
+      expect(subscriptions.received.mock.calls.filter(([event]) => event.reason === 'screen-refusal')).toEqual([
+        [{ reason: 'screen-refusal', menuId: home.id }],
+      ]);
+    }
+
+    returned = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Return to A' }));
+    await waitFor(() => expect(screen.getByLabelText('Reader menu')).toHaveTextContent(home.id));
+    expect(commits.length).toBeGreaterThan(0);
+    expect(commits).not.toContainEqual({ originalNameVisible: true, rereadShown: false });
+    expect(source.listChildren).toHaveBeenCalledTimes(2);
+    expect(subscriptions.received.mock.calls.slice(atAccept).filter(([event]) => event.reason === 'screen-refusal')).toEqual([]);
+    await act(async () => finishReread(page(freshName, home.id)));
+    expect(await screen.findByRole('link', { name: freshName })).toBeVisible();
+    expect(commits).not.toContainEqual({ originalNameVisible: true, rereadShown: false });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('restores hidden page keys on a navHidden child and keeps its parent menu current', async () => {
