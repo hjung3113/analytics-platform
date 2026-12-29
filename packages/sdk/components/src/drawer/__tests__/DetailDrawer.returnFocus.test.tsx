@@ -3,7 +3,7 @@ import { StrictMode, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
-import { DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle, useDetailPanelSlotHost } from '@ap/ui';
+import { DetailPanelSlotProvider, Dialog, DialogContent, DialogTitle, isFocusUnclaimed, useDetailPanelSlotHost, useFocusHome } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { House } from 'lucide-react';
@@ -73,9 +73,18 @@ it('without a connected target the previous return focus behaviour stays', () =>
   expect(document.activeElement).toBe(first);
 });
 
-function ListLeaveHost({ isInList, onListLeave, withPortalDialog = false, withModal = false, outsideControl = false, otherList = false, focusOnOpen }: {
+/** A dialog the drawer opened that takes the focus of its own control when that goes. */
+function PortalHome() {
+  const [control, setControl] = useState(true);
+  return createPortal(<div role="dialog" aria-label="drawer home" {...useFocusHome<HTMLDivElement>()}>
+    {control && <button type="button" onClick={() => setControl(false)}>leaving action</button>}
+  </div>, document.body);
+}
+
+function ListLeaveHost({ isInList, onListLeave, withPortalHome = false, withPortalDialog = false, withModal = false, outsideControl = false, otherList = false, focusOnOpen }: {
   isInList: boolean;
   onListLeave?: (close: () => void) => void;
+  withPortalHome?: boolean;
   withPortalDialog?: boolean;
   withModal?: boolean;
   outsideControl?: boolean;
@@ -98,6 +107,7 @@ function ListLeaveHost({ isInList, onListLeave, withPortalDialog = false, withMo
         tabs={[{ id: 'a', label: 'Body', content: <>
           <button type="button">inside action</button>
           {withModal && <Dialog open><DialogContent><DialogTitle>modal</DialogTitle><button type="button">real modal action</button></DialogContent></Dialog>}
+          {withPortalHome && <PortalHome />}
           {withPortalDialog && createPortal(
             <div role="dialog" aria-label="drawer modal"><button type="button">modal action</button></div>,
             document.body,
@@ -248,5 +258,27 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     view.rerender(tree(<ListLeaveHost isInList={false} withPortalDialog />));
     await vi.runAllTimersAsync();
     expect(document.activeElement).toBe(screen.getByTestId('list-target'));
+  });
+
+  it.each([
+    { how: 'a key', act: (home: HTMLElement) => { fireEvent.keyDown(home, { key: 'ArrowRight' }); }, to: 'list-target' },
+    { how: 'a press in it', act: (home: HTMLElement) => { fireEvent.pointerDown(home); }, to: 'list-target' },
+    { how: 'a press outside', act: () => { fireEvent.pointerDown(screen.getByTestId('other')); }, to: null },
+  ])('decides whose focus a dialog of the drawer holds when $how claims it', async ({ act, to }) => {
+    const view = render(tree(<ListLeaveHost isInList={true} withPortalHome />));
+    const action = screen.getByRole('button', { name: 'leaving action' });
+    const home = screen.getByRole('dialog', { name: 'drawer home' });
+    action.focus();
+    fireEvent.click(action);
+    await vi.runAllTimersAsync();
+    expect(document.activeElement).toBe(home);
+    expect(isFocusUnclaimed()).toBe(true);
+
+    act(home);
+    expect(document.activeElement).toBe(home);
+    expect(isFocusUnclaimed()).toBe(false);
+    view.rerender(tree(<ListLeaveHost isInList={false} withPortalHome />));
+    await vi.runAllTimersAsync();
+    expect(document.activeElement).toBe(to === null ? document.body : screen.getByTestId(to));
   });
 });

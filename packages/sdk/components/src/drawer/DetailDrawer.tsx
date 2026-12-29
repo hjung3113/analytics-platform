@@ -153,6 +153,8 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
+  // The control that took focus inside, as React tells it, so also in a dialog the panel opened, which the panel's element does not contain.
+  const insideTarget = useRef<Element | null>(null);
   // A press in a dialog the panel opened reaches the document first, as an outside one; React then tells the panel, which takes the record back.
   const insideBeforePress = useRef(false);
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
@@ -284,9 +286,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       movingTo.current = null;
     };
     // Focus that lands outside after a loss (a removed control, `blur`) had no `relatedTarget` to say so. A dialog the panel
-    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it.
+    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it. A press
+    // or key can claim a held focus where it is, without a focus event: there the last `onFocus` still says whose it is.
     const onClaim = (target: Element) => {
-      if (panel.current?.contains(target)) return;
+      if (panel.current?.contains(target) || target === insideTarget.current) return;
       focusInside.current = false;
       movingTo.current = null;
     };
@@ -341,7 +344,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
-    onFocus={() => { focusInside.current = true; movingTo.current = null; }}
+    onFocus={e => { focusInside.current = true; insideTarget.current = e.target; movingTo.current = null; }}
     onPointerDownCapture={() => { focusInside.current = insideBeforePress.current; movingTo.current = null; }}
     onBlur={e => {
       const to = e.relatedTarget as Node | null;
