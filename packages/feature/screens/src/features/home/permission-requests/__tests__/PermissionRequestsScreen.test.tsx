@@ -210,7 +210,7 @@ describe('새 권한 요청', () => {
   it('blocks 51 requests visibly, including declared capabilities, then permits 50', async () => {
     declaredItems = Array.from({ length: 51 }, (_, index) => ({ id: `ext.example.cap${index}`, display_name: `Declared ${index}`, sensitive: false, requestable: true }));
     const { user } = mount();
-    await user.click(await screen.findByRole('checkbox', { name: '배포 선언 권한 모두 선택' }));
+    await user.click(await screen.findByRole('checkbox', { name: '추가 권한 모두 선택' }));
     await user.type(reasonBox(), 'Many requests');
     expect(screen.getByRole('alert')).toHaveTextContent('한 번에 50개까지');
     expect(submitButton()).not.toBeDisabled();
@@ -762,7 +762,7 @@ describe('기능 요청 요약', () => {
       id: `ext.example.cap${index}`, display_name: `Declared ${index}`, sensitive: false, requestable: true,
     }));
     mount();
-    fireEvent.click(await screen.findByRole('checkbox', { name: '배포 선언 권한 모두 선택' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: '추가 권한 모두 선택' }));
 
     const chips = screen.getByRole('group', { name: '선택 12개' });
     expect(chips).toHaveClass('max-h-60', 'overflow-y-auto');
@@ -795,10 +795,8 @@ describe('기능 요청 요약', () => {
 
     const choice = await screen.findByRole('checkbox', { name: `${name} (${id})` });
     const label = document.getElementById(choice.getAttribute('aria-labelledby') ?? '');
-    const description = document.getElementById(choice.getAttribute('aria-describedby') ?? '');
     expect(label).toHaveClass('min-w-0', 'wrap-anywhere');
-    expect(description).toHaveClass('wrap-anywhere');
-    expect(choice).toHaveAccessibleDescription(id);
+    expect(choice).not.toHaveAttribute('aria-describedby');
   });
 
   it('keeps the capability label and error in the short focus target above the list', async () => {

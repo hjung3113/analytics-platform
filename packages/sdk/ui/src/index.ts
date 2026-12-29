@@ -1,4 +1,5 @@
 export { Button, buttonVariants, type ButtonProps } from './components/Button';
+export { IconButton, type IconButtonProps } from './components/IconButton';
 export { Dot, StatusBadge, type Tone } from './components/StatusBadge';
 export { Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell } from './components/Table';
 export * from './components/shadcn/alert';
@@ -31,6 +32,7 @@ export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
 export { isFocusUnclaimed } from './focusHome';
 export { useFocusHome } from './useFocusHome';
+export { useRowFocus } from './useRowFocus';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).
 // `useDetailPanelContent` is the content registrant of the same slot; the feature screens' `DetailPanelSlotContext` is not moved (ADR-0047).

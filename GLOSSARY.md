@@ -603,7 +603,7 @@ _Avoid_: 세션 토큰, API 토큰
 site·room 데이터 읽기 부여를 운반하는 capability. 메뉴 권한이 아니며 플랫폼 부여 표에 site 또는 site_room 종류로 저장한다. Admin도 이 부여가 있어야 데이터를 본다([ADR-0154](docs/adr/0154-site-and-room-grants-are-platform-owned.md)).
 
 **선언 capability (Declared capability)** (`ext.<모듈>.<동작>`):
-배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 선언 capability는 workspace 범위로만 신청·부여되며 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md)).
+배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 기본은 `workspace` 범위로 신청·부여되며 `grantScope: 'site_room'`을 고르면 Site·공정 단위로 부여한다(메뉴는 열지 못함). 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, `workspace`, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md), [ADR-0192](docs/adr/0192-site-room-grant-scope-for-capabilities.md)).
 _Avoid_: 커스텀 권한, 사내 capability
 
 **Scope 카탈로그 (Scope catalog)** (`scopeCatalog`):
@@ -722,6 +722,10 @@ _Avoid_: 업무 시스템이라 부르지 않는다 — MARS가 업무 시스템
 **VOC 등록** / **신고자**:
 VOC를 처음 쓰는 동작은 `등록`이고, 등록한 사람은 `신고자`(Reporter)다. 신고자에게 보이는 담당자의 글은 `담당자 답변`이라 하며 VOC의 Public Update다. 그 글을 신고자에게 보이게 올리는 동작은 `답변 공개`다(소유자 2026-11-08; «게시»·«발행»이 아니다). 신고자가 다시 쓰는 글은 `신고자 답글`(Reporter Reply)이다.
 _Avoid_: 접수 — 등록과 같은 동작을 다른 말로 부르지 않는다.
+
+**화면 정보** (`screen_context`):
+VOC를 등록할 때 신고자 브라우저가 보낸 화면 이름·조건 항목·출처를 뺀 경로(`screen_context`, [ADR-0045](docs/adr/0045-feedbackops-entry-link-mapping-and-scope.md#개정-2026-12-28-4694-새-voc의-화면-정보는-따로-저장한다)). 등록할 때 한 번만 저장하며 신고자와 해당 VOC 열람 권한이 있는 담당자에게만 보인다. 신고자 브라우저가 보낸 값이므로 검증된 근거가 아니며, 경로를 열 때는 여는 사람의 권한으로 다시 판단한다.
+_Avoid_: `source_context` — `source_context`는 직접 사용·대리 등록 같은 VOC 유입 경로 열거값이다.
 
 ### 분석 조건과 분석 보드
 

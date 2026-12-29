@@ -37,7 +37,7 @@ Context 계약, URL·딥링크, 권한, Scope, 조회·쓰기 수명주기, 저�
 | [0138](0138-cross-site-guard-for-cookie-state-changing-requests.md) | 세션 쿠키 상태 변경 요청은 `Sec-Fetch-Site`가 `same-origin`이 아니면 거절 | Decided(2026-11-11, lane platform, 되돌릴 수 있음) — ADR-0071·0069 결정 4의 CSRF 문장을 고친다 |
 | [0147](0147-scope-grants-come-from-an-injected-resolver.md) | Scope 부여의 원천은 사내가 주입하는 resolver, 단위는 site·room부터 | Decided(2026-11-12) — 결정 1·2·4 일부는 0154가 대체 |
 | [0149](0149-domain-context-extends-through-namespaced-axes.md) | 도메인 Context는 `ContextKey`를 늘리지 않고 앱이 주입하는 네임스페이스 축으로 넓힌다 | Decided(2026-11-11) |
-| [0154](0154-site-and-room-grants-are-platform-owned.md) | Site·room 부여는 플랫폼 부여 표가 소유하고, 막힌 자리에서 바로 신청한다 | Decided(2026-11-12) |
+| [0154](0154-site-and-room-grants-are-platform-owned.md) | Site·room 부여는 플랫폼 부여 표가 소유하고, 막힌 자리에서 바로 신청한다 | Decided(2026-11-12) — 결정 2는 [0192](0192-site-room-grant-scope-for-capabilities.md)가 확장 |
 | [0155](0155-categorized-permission-list-checkbox-rows.md) | 분류된 권한 목록은 체크박스 행·프리셋, 부여는 다중 선택(#2420) | Decided(2026-11-12, 고문·소유자 위임, 되돌릴 수 있음) |
 | [0163](0163-permission-groups-replace-role-levels-as-templates.md) | 역할 단계는 늘리지 않고, 이름 있는 권한 묶음(권한 그룹)을 템플릿으로 둔다 | Decided(2026-11-16) |
 | [0164](0164-target-picker-dialog-and-custom-groups.md) | 조회 대상은 한 대화창에서 축을 나란히 좁히고, 커스텀 조회 그룹은 코어 서버에 저장해 조회 직전에 펼친다 | Decided(2026-11-16, 개념·배치·이름 소유자, 포트·저장 방식 레인, 되돌릴 수 있음), 개정 2026-11-17(#2464, 소유자): 조회 대상 묶음 이름 «커스텀 조회 그룹» |
@@ -169,7 +169,8 @@ Page Archetype, 셸 영역, 상세 패널, 분석 보드와 작업 영역, 페�
 | [0148](0148-minimal-forwarder-and-identity-token.md) | 전달기는 menu-query 경로와 신원 토큰만 먼저(요청마다 해석한 Scope 집합을 30초 토큰에) | Decided(2026-11-12) |
 | [0153](0153-upstream-target-routing-and-declared-connectors.md) | 코어 서버가 기존 시스템에 직접 붙는다: 상류 대상 표·Scope 키 라우팅·fan-out 병합·선언형 연결기 | Decided(2026-11-12) |
 | [0156](0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md) | 코어 서버는 선언 묶음을 앱 빌드가 낸 메뉴 선언 스냅샷과 대조한다 | Decided(2026-11-13, advisor·소유자 위임, 되돌릴 수 있음) |
-| [0157](0157-bundle-declares-menu-capabilities.md) | 선언 묶음이 자기 capability 행과 메타를 선언한다(ADR-0146 결정 3 개정) | Decided(2026-11-13, 소유자 «니추천대로», 고문 리뷰 반영, 되돌릴 수 있음) |
+| [0157](0157-bundle-declares-menu-capabilities.md) | 선언 묶음이 자기 capability 행과 메타를 선언한다(ADR-0146 결정 3 개정) | Decided(2026-11-13, 소유자 «니추천대로», 고문 리뷰 반영, 되돌릴 수 있음) — 결정 5는 [0192](0192-site-room-grant-scope-for-capabilities.md)가 확장 |
+| [0192](0192-site-room-grant-scope-for-capabilities.md) | 권한이 Site·공정 부여 단위를 골라 쓸 수 있다(`grantScope: 'site_room'`, `grantedRooms`) | Decided(2026-12-27, 리드 승인, 되돌릴 수 있음) · #4873 |
 
 ## 기능 (VOC·Task·FeedbackOps 합류 등)
 

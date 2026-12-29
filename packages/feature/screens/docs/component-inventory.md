@@ -126,12 +126,13 @@ Names in the primitive table and the composed list above are design-time names. 
 | Managed System square mark | `ManagedSystemMark` | `packages/feature/screens/src/ui/badges/ManagedSystemMark.tsx` |
 | Loading rows and panel blocks | `SkeletonRows`, `SkeletonBlocks` | `@ap/ui` |
 | Keyboard shortcut hint | `KeyboardShortcut` | `@ap/ui` |
+| Icon button with a name tag | `IconButton` | `@ap/ui` |
 | Workbench toolbar kicker | `ToolbarKicker` | `@ap/ui` |
 | Picker option grid | `PickerOptionGrid` (VOC triage) | `packages/feature/screens/src/features/voc/components/triage/PickerOptionGrid.tsx` |
 
 Built under the same name: `LinkedEntityTrail`, `ManagedSystemPicker`, and `AnalyticsAreaPicker`. `PermissionBlockedPanel` is forwarded from `@ap/ui` through its local compatibility module.
 
-Never built: `IconButton`, `Table` / `DataTable`, `InboxList`, `ScopeFilterBar`, `ReporterSummaryBlock`, `ActionToolbar`, `ReviewerPicker`, `AuditTimeline`.
+Never built: `Table` / `DataTable`, `InboxList`, `ScopeFilterBar`, `ReporterSummaryBlock`, `ActionToolbar`, `ReviewerPicker`, `AuditTimeline`.
 
 ## Implemented Shared Flow Components
 
@@ -254,11 +255,18 @@ permission-blocked and initial-error screens do not render the control.
 ### PermissionScopeTargetFields (Site·공정 permission target)
 
 `packages/feature/screens/src/components/PermissionScopeTargetFields.tsx` renders the
-Site and 공정 `Select`s of a `scope.read` target (ADR-0154 decision 6). The request
-dialog, the requester's 권한 요청 page and the 권한 부여 form consume it; each
-host owns its own scope-kind control. Choices come only from
+Site and 공정 `Select`s of the target of one capability (ADR-0154 decision 6):
+`scope.read`, or a declared capability granted per Site (ADR-0192). The request
+dialog, the requester's 권한 요청 page, the 권한 부여 form and department rules
+consume it. Each host owns its scope-kind control and passes the result of
+`evaluateScopeTarget` and a retry callback. Choices come only from
 `GET /permission-requests/scope-candidates` (decision 5): `request` mode offers
-what the caller does not hold yet, `grant` mode the whole catalog. Copy and
+what the caller does not hold yet, `grant` mode the whole catalog. The host
+reads coverage for the capability (`?capability=`, absent for `scope.read`).
+Grant forms require the result to be ready before sending. During refresh, an
+offered draft stays visible while sending waits for confirmation. The 권한
+요청 page and the 권한 부여 form put the shared `GroupedSelectionList` in single
+mode above these fields only when such a declared capability is offered. Copy and
 target labels live in `lib/copy/permission-scope.ts`.
 
 

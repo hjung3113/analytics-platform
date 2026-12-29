@@ -37,7 +37,9 @@ export type Arrival = ReadArrival & {
 export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp; window?: boolean; over?: ScreenOver; paired?: boolean };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
-const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
+const dialogSelector = (filter = '') => `dialog[open], [role="dialog"]${filter}, [role="alertdialog"]${filter}`;
+const focusStopsUndo = `${editableTarget}, ${dialogSelector()}`;
+const openOverlay = `${dialogSelector(':not([aria-modal="false"]):not([data-state="closed"])')}, [role="menu"][data-state="open"], [role="listbox"][data-state="open"]`;
 // `data-floating-window` marks a shown floating frame (window or fill), title bar included. The frame's mode attribute name is a
 // lazy-chunk marker (tooling/scripts/check-lazy-chunks.mjs), so this start-up module must not spell it.
 const boardOrWindow = '[data-pane-id], [data-board-host], [data-floating-window]';
@@ -50,7 +52,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
     || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return false;
   const focused = document.activeElement;
   if ((event.target instanceof Element && event.target.closest(boardOrWindow)) || focused?.closest(boardOrWindow)) return false;
-  if (focused instanceof HTMLElement && (focused.isContentEditable || focused.closest(`${editableTarget}, [role="dialog"], dialog[open]`))) return false;
+  if (focused?.closest(focusStopsUndo) || (focused instanceof HTMLElement && focused.isContentEditable)) return false;
   return !Array.from(document.querySelectorAll(openOverlay)).some(node => !node.closest('[hidden], [aria-hidden="true"]'));
 }
 

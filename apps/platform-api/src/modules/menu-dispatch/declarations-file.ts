@@ -12,7 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 
-import { DECLARED_CAPABILITY_DISPLAY_NAME_MAX, ROLE_LEVEL_VALUES, isCapability } from '@ap/feature-shared/core';
+import { DECLARED_CAPABILITY_DISPLAY_NAME_MAX, ROLE_LEVEL_VALUES, grantScopeFor, isCapability } from '@ap/feature-shared/core';
 import { z } from 'zod';
 
 import { declaredCapabilityProblems, parseScopeCatalog, type ScopeCatalog } from '../permissions/index.js';
@@ -105,6 +105,7 @@ const capabilitySchema = z.strictObject({
   sensitive: z.boolean().optional(),
   adminModuleBypass: z.enum(['none', 'unless_denied', 'always']).optional(),
   sessionOnly: z.boolean().optional(),
+  grantScope: z.enum(['workspace', 'site_room']).optional(),
   roleLevels: z.array(z.enum(ROLE_LEVEL_VALUES)).optional(),
 });
 
@@ -212,16 +213,19 @@ function crossProblems(bundle: z.infer<typeof bundleSchema>): string[] {
 
   const declaredCapabilities = bundle.capabilities ?? [];
   problems.push(...declaredCapabilityProblems(declaredCapabilities));
-  const declaredIds = new Set(declaredCapabilities.map((row) => row.id));
+  const declaredGrantScopes = new Map(declaredCapabilities.map((row) => [row.id, row.grantScope ?? 'workspace']));
   for (const row of bundle.permissions) {
     if (kernelPermission(row.permission)) {
       problems.push(`permission ${row.permission}: is a kernel permission, not a declared one's`);
     }
-    // ADR-0157 decision 1: a platform capability or one this bundle declares; `scope.read` never opens a menu permission
-    // (it has no workspace-wide grant). An unused declared capability is not a problem (transition and retire order).
-    if (row.capability === 'scope.read') {
-      problems.push(`permission ${row.permission}: scope.read cannot open a menu permission (it has no workspace-wide grant)`);
-    } else if (!isCapability(row.capability) && !declaredIds.has(row.capability)) {
+    // ADR-0157 decision 1: a platform capability or one this bundle declares; site_room capabilities never open a menu permission
+    // (they have no workspace-wide grant). An unused declared capability is not a problem (transition and retire order).
+    const isSiteRoom =
+      (isCapability(row.capability) && grantScopeFor(row.capability) === 'site_room') ||
+      declaredGrantScopes.get(row.capability) === 'site_room';
+    if (isSiteRoom) {
+      problems.push(`permission ${row.permission}: ${row.capability} cannot open a menu permission (it is a site_room capability with no workspace-wide grant)`);
+    } else if (!isCapability(row.capability) && !declaredGrantScopes.has(row.capability)) {
       problems.push(`permission ${row.permission}: ${row.capability} is not a platform capability nor declared in the bundle's capabilities`);
     }
   }

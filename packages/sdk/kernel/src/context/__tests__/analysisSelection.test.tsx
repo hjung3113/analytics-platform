@@ -770,6 +770,74 @@ it.each(['metaKey', 'ctrlKey'] as const)('undoes only consecutive selection step
   } finally { go.mockRestore(); }
 });
 
+it.each(['metaKey', 'ctrlKey'] as const)('blocks %s undo while an alertdialog is open and resumes after it closes', async modifier => {
+  const result = mount(useWriter);
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    act(() => result.current.output.select({ shape: 'set', values: ['A'] }));
+    act(() => result.current.output.select({ shape: 'set', values: ['B'] }));
+    const { unmount } = render(<div role="alertdialog"><button type="button">확인</button></div>);
+    const button = screen.getByRole('button', { name: '확인' });
+    button.focus();
+    fireEvent.keyDown(button, { key: 'z', [modifier]: true });
+    expect(go).not.toHaveBeenCalled();
+    expect(search().get(setKey)).toBe('B');
+    unmount();
+    fireEvent.keyDown(document.body, { key: 'z', [modifier]: true });
+    await waitFor(() => expect(search().get(setKey)).toBe('A'));
+  } finally { go.mockRestore(); }
+});
+
+it.each([
+  ['normal dialog', 'dialog', {}, false, false],
+  ['normal alertdialog', 'alertdialog', {}, false, false],
+  ['non-modal dialog, focus outside', 'dialog', { 'aria-modal': 'false' }, false, true],
+  ['non-modal dialog, focus inside', 'dialog', { 'aria-modal': 'false' }, true, false],
+  ['non-modal alertdialog, focus outside', 'alertdialog', { 'aria-modal': 'false' }, false, true],
+  ['non-modal alertdialog, focus inside', 'alertdialog', { 'aria-modal': 'false' }, true, false],
+  ['closing dialog, focus outside', 'dialog', { 'data-state': 'closed' }, false, true],
+  ['closing dialog, focus inside', 'dialog', { 'data-state': 'closed' }, true, false],
+  ['closing alertdialog, focus outside', 'alertdialog', { 'data-state': 'closed' }, false, true],
+  ['closing alertdialog, focus inside', 'alertdialog', { 'data-state': 'closed' }, true, false],
+] as const)('undo with %s', async (_label, role, attrs, focusInside, shouldUndo) => {
+  const result = mount(useWriter);
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    act(() => result.current.output.select({ shape: 'set', values: ['A'] }));
+    act(() => result.current.output.select({ shape: 'set', values: ['B'] }));
+    render(<>
+      <button type="button">Outside</button>
+      <div role={role} {...attrs}><button type="button">Inside</button></div>
+    </>);
+    const target = screen.getByRole('button', { name: focusInside ? 'Inside' : 'Outside' });
+    target.focus();
+    fireEvent.keyDown(target, { key: 'z', ctrlKey: true });
+    if (shouldUndo) {
+      await waitFor(() => expect(search().get(setKey)).toBe('A'));
+      expect(go).toHaveBeenCalledWith(-1);
+    } else {
+      expect(go).not.toHaveBeenCalled();
+      expect(search().get(setKey)).toBe('B');
+    }
+  } finally { go.mockRestore(); }
+});
+
+it('leaves undo alone when an SVG control inside a non-modal alertdialog has the focus', () => {
+  const result = mount(useWriter);
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    act(() => result.current.output.select({ shape: 'set', values: ['A'] }));
+    act(() => result.current.output.select({ shape: 'set', values: ['B'] }));
+    render(<div role="alertdialog" aria-modal="false"><svg role="button" aria-label="Mark" tabIndex={0} /></div>);
+    const mark = screen.getByRole('button', { name: 'Mark' });
+    mark.focus();
+    expect(mark).toHaveFocus();
+    fireEvent.keyDown(mark, { key: 'z', ctrlKey: true });
+    expect(go).not.toHaveBeenCalled();
+    expect(search().get(setKey)).toBe('B');
+  } finally { go.mockRestore(); }
+});
+
 it('runs undo through the Back guard and waits for discard confirmation', async () => {
   const result = mount(() => {
     const writer = useWriter();

@@ -1,21 +1,28 @@
+import { useId, useRef } from 'react';
 import type { Survey } from '../../types';
+import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
+import { SurveyOutcomeTaskSection } from '../SurveyOutcomeTaskSection';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
-import { listTasks } from '../../../../lib/api/tasks';
 import { Button, Combobox } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
-import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
+import { useOutcomeTaskPicker } from '../../hooks/useOutcomeTaskPicker';
+import { useSelectedOutcomeTask } from '../../hooks/useSelectedOutcomeTask';
+import { OutcomeTaskSummaryLine } from './OutcomeTaskSummaryLine';
 
 export function SurveySettings({
   survey,
   managedSystemName,
   managedSystemResolved,
   editable,
+  locked = false,
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
-  outcomeTaskLoading,
-  outcomeTaskLoadError,
+  outcomeTaskUnread = false,
+  outcomeTaskLoading = false,
+  outcomeTaskLoadError = false,
+  outcomeTaskError,
+  outcomeTaskSelection,
   onOutcomeTaskChange,
   onOutcomeTaskClear,
 }: {
@@ -23,35 +30,47 @@ export function SurveySettings({
   managedSystemName?: string | undefined;
   managedSystemResolved?: boolean | undefined;
   editable: boolean;
+  locked?: boolean;
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
-  outcomeTaskLoading: boolean;
-  outcomeTaskLoadError: boolean;
-  onOutcomeTaskChange: (task: { id: string; display_id: string; title: string }) => void;
+  outcomeTaskUnread?: boolean;
+  outcomeTaskLoading?: boolean;
+  outcomeTaskLoadError?: boolean;
+  outcomeTaskError?: string | undefined;
+  outcomeTaskSelection?: ReturnType<typeof useSelectedOutcomeTask> | undefined;
+  onOutcomeTaskChange: (taskId: string) => void;
   onOutcomeTaskClear: () => void;
 }) {
-  const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(`${survey.id}:${survey.primary_managed_system_id}`);
-  const tasks = useQuery({
-    queryKey: ['tasks', 'survey-outcome-picker', survey.primary_managed_system_id, taskSearch],
-    queryFn: ({ signal }) =>
-      listTasks({
-        managed_system_id: survey.primary_managed_system_id,
-        ...(taskSearch.trim() ? { q: taskSearch.trim() } : {}),
-        limit: 20,
-        signal,
-      }),
-    enabled: survey.type === 'outcome' && editable && !outcomeTaskLoadError,
-    retry: false,
+  const systemId = survey.primary_managed_system_id;
+  const scope = `${survey.id}:${systemId}`;
+  const enabled = survey.type === 'outcome' && editable && !outcomeTaskLoadError;
+  const taskPickerId = useId();
+  const taskPickerLabelRef = useRef<HTMLLabelElement>(null);
+  const storedSelection = useSelectedOutcomeTask(outcomeTaskSelection ? null : outcomeTaskId, {
+    enabled,
+    systemId,
   });
-  const taskOptions = [
-    ...(outcomeTaskId && outcomeTask && !tasks.data?.items.some((task) => task.id === outcomeTaskId)
-      ? [{ value: outcomeTaskId, label: `${outcomeTask.display_id} · ${outcomeTask.title}` }]
-      : []),
-    ...(tasks.data?.items ?? [])
-      .filter((task) => task.primary_managed_system_id === survey.primary_managed_system_id)
-      .map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
-  ];
+  const taskPicker = useOutcomeTaskPicker({
+    enabled: enabled && !locked,
+    scope,
+    systemId,
+    taskId: outcomeTaskId,
+    selectionError: storedSelection.errorMessage,
+  });
+  const taskOptions = taskPicker.candidates.map((task) => ({
+    value: task.id,
+    label: `${task.display_id} · ${task.title}`,
+  }));
+  const unavailableTaskLabel = outcomeTaskUnread ? OUTCOME_LINK_COPY.taskLinked : OUTCOME_LINK_COPY.taskHidden;
+  const outcomeTaskLabel = outcomeTask ? `${outcomeTask.display_id} · ${outcomeTask.title}` : null;
+  const pickerPlaceholder = outcomeTaskLoading
+    ? OUTCOME_LINK_COPY.taskLoading
+    : outcomeTaskError
+      ? OUTCOME_LINK_COPY.taskLoadError
+      : hasOutcomeTask && outcomeTaskId === null
+        ? unavailableTaskLabel
+        : OUTCOME_LINK_COPY.taskPickerPlaceholder;
   return (
     <aside className="border-l border-border-subtle p-4">
       <p className="text-xs uppercase text-text-muted">설문 설정</p>
@@ -64,10 +83,16 @@ export function SurveySettings({
           : '응답에 개인 식별자가 포함될 수 있으니 관련 정책을 확인하세요.'}
       </p>
       <p className="mt-5 text-xs text-text-muted">설문 응답 → VOC 생성은 금지됩니다.</p>
-      {survey.type === 'outcome' ? (
+      {survey.type === 'outcome' && (survey.status === 'open' || survey.status === 'closed') ? (
+        <SurveyOutcomeTaskSection
+          surveyId={survey.id}
+          managedSystemId={survey.primary_managed_system_id}
+          className="mt-5"
+        />
+      ) : survey.type === 'outcome' ? (
         <div className="mt-5 flex flex-col gap-2">
           {editable ? (
-            <label htmlFor="survey-builder-outcome-task" className="text-sm font-medium">
+            <label ref={taskPickerLabelRef} htmlFor={taskPickerId} className="text-sm font-medium">
               {OUTCOME_LINK_COPY.taskHeading}
             </label>
           ) : (
@@ -77,43 +102,43 @@ export function SurveySettings({
             <p role="alert" className="text-xs text-text-danger">
               {OUTCOME_LINK_COPY.taskLoadError} 다시 열어 확인해 주세요.
             </p>
+          ) : outcomeTaskError ? (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="text-xs text-text-danger">
+                {outcomeTaskError}
+              </p>
+              {outcomeTaskSelection?.retryFailure ? <ReadAgainButton failure={outcomeTaskSelection.retryFailure} /> : null}
+            </div>
           ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
-            <p className="text-xs text-text-muted">
-              {OUTCOME_LINK_COPY.taskHidden}
-            </p>
-          ) : hasOutcomeTask && outcomeTask ? (
-            <p className="text-sm text-text-secondary">
-              {outcomeTask.display_id} · {outcomeTask.title}
-            </p>
+            <OutcomeTaskSummaryLine label={unavailableTaskLabel} muted />
+          ) : hasOutcomeTask && outcomeTaskLabel ? (
+            <OutcomeTaskSummaryLine label={outcomeTaskLabel} />
           ) : (
             <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskUnlinked}</p>
           )}
           {editable ? (
             <>
               <Combobox
-                id="survey-builder-outcome-task"
-                value={outcomeTaskId}
+                key={scope}
+                id={taskPickerId}
+                value={outcomeTask ? outcomeTaskId : null}
+                getLabel={() => outcomeTaskLabel ?? undefined}
                 onChange={(id) => {
-                  const selected = tasks.data?.items.find((task) => task.id === id);
-                  if (selected) {
-                    onOutcomeTaskChange({
-                      id: selected.id,
-                      display_id: selected.display_id,
-                      title: selected.title,
-                    });
+                  if (taskPicker.candidates.some((task) => task.id === id)) {
+                    onOutcomeTaskChange(id);
                   }
                 }}
-                onSearchChange={setTaskSearch}
+                onSearchChange={taskPicker.onSearchChange}
                 filterOptions={false}
                 options={taskOptions}
-                disabled={!editable || outcomeTaskLoadError}
-                loading={tasks.isLoading || tasks.isFetching}
-                placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
+                disabled={locked || outcomeTaskLoadError}
+                loading={taskPicker.loading}
+                placeholder={pickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                 listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
-                emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
+                emptyContent={taskPicker.emptyContent}
               />
               {hasOutcomeTask ? (
                 <Button
@@ -121,8 +146,11 @@ export function SurveySettings({
                   variant="subtle"
                   size="sm"
                   className="self-start"
-                  disabled={outcomeTaskLoadError}
-                  onClick={onOutcomeTaskClear}
+                  disabled={locked || outcomeTaskLoadError}
+                  onClick={() => {
+                    taskPickerLabelRef.current?.control?.focus();
+                    onOutcomeTaskClear();
+                  }}
                 >
                   {OUTCOME_LINK_COPY.clearTask}
                 </Button>

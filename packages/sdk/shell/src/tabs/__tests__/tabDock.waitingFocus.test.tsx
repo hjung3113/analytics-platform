@@ -45,7 +45,16 @@ beforeEach(async () => {
     await screen.findByRole('button', { name: '다시 시도' });
   };
 });
-afterEach(() => { tidy(); reloadApp.mockClear(); vi.doUnmock('../../frame/reload'); vi.doUnmock('../../frame/TabDock'); vi.restoreAllMocks(); });
+afterEach(async () => {
+  // A download that a test leaves on its way would arrive in the next one, and draw the dock that is to fail there.
+  settleDownload(true);
+  await vi.dynamicImportSettled();
+  tidy();
+  reloadApp.mockClear();
+  vi.doUnmock('../../frame/reload');
+  vi.doUnmock('../../frame/TabDock');
+  vi.restoreAllMocks();
+});
 
 const beside = (id: string, menuId: string) => ({ id, menuId, params: {}, query: '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00' });
 /** One history step further, to these side screens. */

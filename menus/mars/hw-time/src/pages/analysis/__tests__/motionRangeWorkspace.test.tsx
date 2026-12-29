@@ -157,7 +157,7 @@ it('keeps the existing tree, trend and tabs while only the three answers await d
 });
 
 it.each([
-  ['', '2026-09-19 → 2026-09-27', 3],
+  ['', '2026-09-19 09:00 ~ 2026-09-26 09:00 \\(168시간\\)', 3],
   ['&trendRange=09-20/09-20', '2026-09-20', 2],
 ] as const)('names the population once above the panels for range %s', async (selection, label, runs) => {
   await renderOverview(moduleStep + selection, respond);
@@ -316,7 +316,7 @@ it.each(['error', 'empty', 'no candidates'] as const)('settles a shared Brush fo
     fireEvent.click(within(screen.getByRole('region', { name: 'panel default-trend' })).getByRole('button', { name: '다시 시도' }));
     await expectRuns('2026-09-20 ·', 2);
   } else {
-    await expectRuns('2026-09-19 → 2026-09-27', 3);
+    await expectRuns('2026-09-19 09:00 ~ 2026-09-26 09:00 (168시간)', 3);
   }
 });
 
@@ -367,7 +367,7 @@ it('clears trendRange from the range control while preserving a shared point mar
   await renderOverview(moduleStep + '&trendRange=09-20/09-20&' + new URLSearchParams([['markFrame', mark]]), respond);
   await expectRuns('2026-09-20 ·', 2);
   fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
-  await expectRuns('2026-09-19 → 2026-09-27', 3);
+  await expectRuns('2026-09-19 09:00 ~ 2026-09-26 09:00 (168시간)', 3);
   const search = new URLSearchParams(location.search);
   expect(search.has('trendRange')).toBe(false);
   expect(search.getAll('markFrame')).toEqual([mark]);

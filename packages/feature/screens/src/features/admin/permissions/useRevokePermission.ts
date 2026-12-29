@@ -13,6 +13,7 @@ import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
 import { BATCH_WRITE_UNCONFIRMED_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
@@ -96,7 +97,11 @@ class RevokeSendRefused extends CancelledError {
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
-  { feedback = 'toast' }: { feedback?: 'toast' | 'inline' } = {},
+  { feedback = 'toast', waitsForConnection = false }: {
+    feedback?: 'toast' | 'inline';
+    /** Only for a caller whose `beforeSend` checks again: the write can go out after its screen has changed or closed. */
+    waitsForConnection?: boolean;
+  } = {},
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -104,6 +109,7 @@ export function useRevokePermission(
   const copy = PERMISSION_GRANTS_COPY[lang];
 
   return useMutation({
+    networkMode: waitsForConnection ? 'online' : 'always',
     mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
       revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),
@@ -125,6 +131,7 @@ export function useRevokePermission(
         queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
         queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+        queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
       ]);
     },
@@ -142,6 +149,7 @@ export function useRevokePermission(
           queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
           queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
           queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+          queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         ]);
       }
     },
@@ -157,7 +165,7 @@ type BatchRevokeRequest = {
 
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
   const client = useQueryClient();
-  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
+  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline', waitsForConnection: true });
   const lang = useHostLang();
   const copy = PERMISSION_BATCH_REVOKE_COPY[lang];
 

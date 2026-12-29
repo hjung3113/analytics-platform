@@ -13,8 +13,10 @@ export async function supportedScopeCandidates(
   capability: CapabilityName,
   capabilities: CapabilityRegistry = PLATFORM_CAPABILITY_REGISTRY,
 ): Promise<PermissionScopeCandidate[]> {
-  // ADR-0157 decision 5: a declared capability is granted workspace-wide only. Judged before the platform scope declaration below,
-  // whose `required` branch (one candidate per Managed System) is the open answer a declared name must never reach.
+  if (!capabilities.has(capability)) throw new UnknownCapabilityError(capability);
+  if (capabilities.meta(capability).grantScope === 'site_room') return [];
+  // ADR-0157 decision 5: a workspace-scoped declared capability is granted workspace-wide only. Judged before the platform scope
+  // declaration below, whose `required` branch (one candidate per Managed System) is the open answer a declared name must never reach.
   if (capabilities.isDeclared(capability)) return [{ managed_system_id: null }];
   if (!isCapability(capability)) throw new UnknownCapabilityError(capability);
   const scope = managedSystemScopeOf(capability);
@@ -76,15 +78,9 @@ export async function validateSupportedScope(
       invalidSpaceGrant('scope_kind', 'space grants cannot carry another scope');
     return;
   }
-  validateSiteScope(capability, scope, managedSystemId, objectType, objectId, options.scopeCatalog, options.scopePrefix ?? 'requested_');
-  if (scope.kind !== 'managed_system') return;
-  if (!options.approval && capability === 'workspace.admin') {
-    throw new HttpError('validation.failed', 'ordinary workspace.admin requests are unsupported', {
-      fields: [{ path: ['requested_capability'], code: 'custom' }],
-    });
-  }
-  // ADR-0157 decision 6: a declared capability's allow-list is checked against the recipient's Role Level; an unknown
-  // recipient is refused (closed). The platform list keeps its User exclusion.
+  validateSiteScope(capability, scope, managedSystemId, objectType, objectId, options.scopeCatalog, options.scopePrefix ?? 'requested_', capabilities);
+  // ADR-0157 decision 6: Role Level checks run for every scope kind (including site and site_room) so a disallowed Role Level
+  // never receives a Site or room grant either.
   if (capabilities.isDeclared(capability) &&
       (options.recipientRole === undefined || capabilities.excludesRole(capability, options.recipientRole))) {
     throw new HttpError('validation.failed', 'capability is not available to this Role Level', {
@@ -97,6 +93,12 @@ export async function validateSupportedScope(
       : 'capability requires an Admin recipient';
     throw new HttpError('validation.failed', message, {
       fields: [{ path: [options.capabilityField ?? 'requested_capability'], code: 'custom' }],
+    });
+  }
+  if (scope.kind !== 'managed_system') return;
+  if (!options.approval && capability === 'workspace.admin') {
+    throw new HttpError('validation.failed', 'ordinary workspace.admin requests are unsupported', {
+      fields: [{ path: ['requested_capability'], code: 'custom' }],
     });
   }
   if (objectType !== null || objectId !== null) {
