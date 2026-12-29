@@ -41,18 +41,20 @@ export function SettingsWindowFallback({ children }: { children: ReactNode }) {
 export function SettingsWindowHost({ children }: { children: ReactNode }) {
   const { settingsOpen, setSettingsOpen } = useHostPlatformSelector(({ settingsOpen, setSettingsOpen }) => ({ settingsOpen, setSettingsOpen }), 'shallow');
   const covered = useRef<HTMLDivElement>(null);
-  const pressedHere = useRef(false);
+  const open = useRef(settingsOpen);
+  useLayoutEffect(() => { open.current = settingsOpen; }, [settingsOpen]);
   useEffect(() => {
-    // An Escape pressed in the window does one thing, however long it is held, also when that thing closed the window. Every open layer (a menu,
-    // a tooltip, the window, the screen below) listens on `document`, so `window` stops the repeats for all.
+    // An Escape pressed in the window does one thing, however long it is held, also when that thing closed the window. This listener stays for as long
+    // as the host, so it is ahead of every layer on `document` and of a drag that starts later on `window`, and ends the repeats for all of them.
+    let pressedHere = false;
     const stopHeld = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (!event.repeat) pressedHere.current = settingsOpen;
-      else if (pressedHere.current || settingsOpen) event.stopPropagation();
+      if (!event.repeat) pressedHere = open.current;
+      else if (pressedHere || open.current) event.stopImmediatePropagation();
     };
     window.addEventListener('keydown', stopHeld, true);
     return () => window.removeEventListener('keydown', stopHeld, true);
-  }, [settingsOpen]);
+  }, []);
   return <HostAbove value>
     <div ref={covered} className={settingsOpen ? 'contents *:isolate' : 'contents'}><TransientOverlayScope active={!settingsOpen} keepModals>{children}</TransientOverlayScope></div>
     {settingsOpen && <WindowFrame covered={covered} onClose={() => setSettingsOpen(false)} />}
