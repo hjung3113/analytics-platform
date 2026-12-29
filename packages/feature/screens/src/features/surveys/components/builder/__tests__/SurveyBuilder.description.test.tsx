@@ -149,10 +149,10 @@ describe('Survey builder description', () => {
         'PUT',
         `/surveys/${SURVEY_ID}/draft`,
         expect.anything(),
-        {
+        expect.objectContaining({
           ifMatch: survey.updated_at,
           body: { title: survey.title, description: '배포 맥락', questions: [] },
-        },
+        }),
       ),
     );
     expect(apiRequest.mock.calls.filter(([m]) => m === 'PUT')).toHaveLength(1);
@@ -170,10 +170,10 @@ describe('Survey builder description', () => {
         'PUT',
         `/surveys/${SURVEY_ID}/draft`,
         expect.anything(),
-        {
+        expect.objectContaining({
           ifMatch: survey.updated_at,
           body: { title: survey.title, description: null, questions: [] },
-        },
+        }),
       ),
     );
 

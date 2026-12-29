@@ -1,8 +1,10 @@
+import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import {
   SURVEY_BUILDER_COPY,
   SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY,
 } from '../../../../lib/copy/survey-builder';
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ap/ui';
+import * as React from 'react';
 import type { Survey, SurveyQuestion } from '../../types';
 import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
 import type { StoredTaskProjection } from './lib/draftState';
@@ -40,7 +42,10 @@ export function DraftComparisonDialog({
   mineOutcomeTask,
   mineOutcomeTaskLoading,
   mineOutcomeTaskError,
+  mineTaskUntouched = false,
   sendLocked,
+  rereadFailure,
+  returnFocusRef,
   onClose,
   onUseStored,
   onSaveMine,
@@ -53,11 +58,16 @@ export function DraftComparisonDialog({
   mineOutcomeTask: { display_id: string; title: string } | null;
   mineOutcomeTaskLoading: boolean;
   mineOutcomeTaskError: string | undefined;
+  mineTaskUntouched?: boolean;
   sendLocked: boolean;
+  rereadFailure?: RereadFailure;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   onUseStored: () => void;
   onSaveMine: () => void;
 }) {
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const openerRef = React.useRef<HTMLElement | null>(null);
   const storedQuestions = storedSurvey.questions ?? [];
   const storedDescription = storedSurvey.description ?? '';
   const storedTaskSummary =
@@ -68,13 +78,32 @@ export function DraftComparisonDialog({
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogContent
-        className="max-w-3xl"
+        ref={contentRef}
+        tabIndex={-1}
+        className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden"
         data-testid="survey-draft-comparison-dialog"
+        onOpenAutoFocus={() => {
+          const active = document.activeElement;
+          openerRef.current = active instanceof HTMLElement ? active : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const opener = openerRef.current;
+          openerRef.current = null;
+          if (opener && !opener.isConnected) {
+            event.preventDefault();
+            returnFocusRef?.current?.focus();
+          }
+        }}
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{SURVEY_BUILDER_COPY.compareTitle}</DialogTitle>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-4">
+        {rereadFailure && (
+          <div className="shrink-0">
+            <RereadFailedNotice failure={rereadFailure} detailRef={contentRef} framed />
+          </div>
+        )}
+        <div className="grid min-h-0 flex-1 grid-cols-2 gap-4 overflow-y-auto">
           <section
             data-testid="comparison-stored-draft"
             className="space-y-3 rounded border border-border-subtle p-3"
@@ -84,11 +113,11 @@ export function DraftComparisonDialog({
             </h3>
             <div>
               <p className="text-xs text-text-muted">제목</p>
-              <p className="text-sm font-medium">{storedSurvey.title}</p>
+              <p className="whitespace-pre-wrap text-sm font-medium">{storedSurvey.title}</p>
             </div>
             <div>
               <p className="text-xs text-text-muted">설명</p>
-              <p className="text-sm text-text-secondary">
+              <p className="whitespace-pre-wrap text-sm text-text-secondary">
                 {storedDescription.trim() || '없음'}
               </p>
             </div>
@@ -105,7 +134,7 @@ export function DraftComparisonDialog({
               <p className="mb-1 text-xs text-text-muted">질문 ({storedQuestions.length})</p>
               <SurveyQuestionsPreview
                 questions={storedQuestions}
-                className="flex max-h-60 flex-col gap-2 overflow-y-auto text-sm"
+                className="flex flex-col gap-2 text-sm"
               />
             </div>
           </section>
@@ -118,35 +147,39 @@ export function DraftComparisonDialog({
             </h3>
             <div>
               <p className="text-xs text-text-muted">제목</p>
-              <p className="text-sm font-medium">{mine.title}</p>
+              <p className="whitespace-pre-wrap text-sm font-medium">{mine.title}</p>
             </div>
             <div>
               <p className="text-xs text-text-muted">설명</p>
-              <p className="text-sm text-text-secondary">
+              <p className="whitespace-pre-wrap text-sm text-text-secondary">
                 {mine.description.trim() || '없음'}
               </p>
             </div>
             {storedSurvey.type === 'outcome' && (
               <div>
                 <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskHeading}</p>
-                <TaskSummary
-                  loading={mineOutcomeTaskLoading}
-                  error={mineOutcomeTaskError}
-                  hasTask={mineHasOutcomeTask}
-                  task={mineOutcomeTask}
-                />
+                {mineTaskUntouched ? (
+                  <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskKept}</p>
+                ) : (
+                  <TaskSummary
+                    loading={mineOutcomeTaskLoading}
+                    error={mineOutcomeTaskError}
+                    hasTask={mineHasOutcomeTask}
+                    task={mineOutcomeTask}
+                  />
+                )}
               </div>
             )}
             <div>
               <p className="mb-1 text-xs text-text-muted">질문 ({mine.questions.length})</p>
               <SurveyQuestionsPreview
                 questions={mine.questions}
-                className="flex max-h-60 flex-col gap-2 overflow-y-auto text-sm"
+                className="flex flex-col gap-2 text-sm"
               />
             </div>
           </section>
         </div>
-        <DialogFooter spacing="compact" className="items-center justify-between">
+        <DialogFooter spacing="compact" className="shrink-0 items-center justify-between">
           <span className="text-xs text-text-muted">
             {SURVEY_BUILDER_COPY.useStoredDraftWarning}
           </span>
@@ -154,7 +187,15 @@ export function DraftComparisonDialog({
             <Button type="button" variant="secondary" onClick={onClose}>
               취소
             </Button>
-            <Button type="button" variant="secondary" onClick={onUseStored}>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-disabled={sendLocked || undefined}
+              className="aria-disabled:opacity-50"
+              onClick={() => {
+                if (!sendLocked) onUseStored();
+              }}
+            >
               {SURVEY_BUILDER_COPY.useStoredDraft}
             </Button>
             <Button

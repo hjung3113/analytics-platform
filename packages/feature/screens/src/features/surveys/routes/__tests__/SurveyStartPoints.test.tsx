@@ -238,8 +238,9 @@ it('searches and loads another page, previews saved branches/rating, and loads p
   );
   await user.click(await screen.findByRole('button', { name: '더 보기' }));
   await user.click(await screen.findByRole('radio', { name: /지난 라운드 문항/ }));
-  expect(await screen.findByText(/분기: 리포트를 얼마나 자주 사용하시나요/)).toBeVisible();
-  expect(screen.getByText(/1–5/)).toBeVisible();
+  expect(await screen.findByText(/분기: Q1 · 리포트를 얼마나 자주 사용하시나요/)).toBeVisible();
+  expect(screen.getByText(/최소 점수 1/)).toBeVisible();
+  expect(screen.getByText(/최대 점수 5/)).toBeVisible();
   await user.clear(screen.getByLabelText('제목'));
   await user.type(screen.getByLabelText('제목'), '새 라운드');
   await choose(user, '응답 익명 보호', '보호함');
@@ -458,9 +459,9 @@ it('shows a search-specific empty line when no source matches the search', async
 });
 
 it.each([
-  ['keeps the labels when present', false, '· 도움이 되지 않음 / 매우 도움이 됨'],
-  ['drops the label line when absent', true, null],
-])('rating preview %s', async (_name, stripLabels, expected) => {
+  ['keeps the labels when present', false, '최소 점수 1 · 도움이 되지 않음', '최대 점수 5 · 매우 도움이 됨'],
+  ['drops the label line when absent', true, '최소 점수 1', '최대 점수 5'],
+])('rating preview %s', async (_name, stripLabels, expectedMin, expectedMax) => {
   const user = userEvent.setup();
   const source = {
     ...surveyCopySourceVisualFixture,
@@ -484,10 +485,16 @@ it.each([
   mountDialog();
   await existing(user);
   await user.click(await screen.findByRole('radio', { name: /지난 라운드 문항/ }));
-  const range = await screen.findByText(/1–5/);
-  expect(range).toBeVisible();
-  if (expected) expect(range).toHaveTextContent(expected);
-  else expect(range).not.toHaveTextContent('·');
+  const minLine = await screen.findByText(/최소 점수 1/);
+  const maxLine = screen.getByText(/최대 점수 5/);
+  expect(minLine).toBeVisible();
+  expect(maxLine).toBeVisible();
+  expect(minLine).toHaveTextContent(expectedMin);
+  expect(maxLine).toHaveTextContent(expectedMax);
+  if (stripLabels) {
+    expect(minLine).not.toHaveTextContent('·');
+    expect(maxLine).not.toHaveTextContent('·');
+  }
 });
 
 function PersistedBuilder({ id }: { id: string }) {

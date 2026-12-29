@@ -376,8 +376,8 @@ describe('D14 (rewritten for C): offline save tries one PUT immediately and reco
         expect(put.body.questions.map((q) => q.id)).toEqual([Q2_ID, Q1_ID]);
       }
 
-      // Draft stays on screen and counts as unsaved.
-      expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
+      // Draft stays on screen and reports that save confirmation failed while offline.
+      expect(screen.getByText('저장됐는지 확인하지 못했습니다')).toBeInTheDocument();
 
       // Reconnecting runs GET only, never replays PUT.
       const getsBeforeReconnect = server.gets;
@@ -450,7 +450,7 @@ describe('D15 (rewritten for C): stored PUT with dropped answer settles via re-r
     },
   );
 
-  it('recognizes last-sent value so typing the old value back after a dropped commit is kept without conflict', async () => {
+  it('locks input during the post-save confirming read and settles clean once the read finishes', async () => {
     const server = new FakeSurveyServer();
     const holdGet = deferred<Response>();
     let holdGets = false;
@@ -473,24 +473,21 @@ describe('D15 (rewritten for C): stored PUT with dropped answer settles via re-r
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // User types original title back while post-write re-read is still in flight.
+    // Input is locked (readOnly) while post-write confirming read is still in flight.
     await waitFor(() => expect(screen.getByText('확인하는 중')).toBeInTheDocument());
+    expect(titleInput).toHaveAttribute('readonly');
     fireEvent.change(titleInput, { target: { value: '초안 제목' } });
+    expect(titleInput).toHaveValue('보낸 제목');
+
     holdGets = false;
     await act(async () => {
       holdGet.resolve(new Response(null, { status: 200 }));
     });
 
-    // Wait for the re-read to settle and unlock Save before asserting the merge outcome.
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '초안 저장' })).not.toHaveAttribute(
-        'aria-disabled',
-        'true',
-      ),
-    );
-    // Comparison with unanswered keeps '초안 제목' as unsaved edit, with no false choice notice.
-    expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
-    expect(screen.getByLabelText('설문 제목')).toHaveValue('초안 제목');
+    // After the confirming read finishes, the editor unlocks clean at the saved title.
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+    expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();
+    expect(titleInput).toHaveValue('보낸 제목');
     expect(screen.queryByTestId('survey-builder-choice-notice')).toBeNull();
   });
 });
@@ -830,7 +827,7 @@ describe('E1-E9: Design C schedules', () => {
     expect(server.survey.title).toBe('다른 창에서 바꾼 제목');
   });
 
-  it('E9: re-read fails, type more while locked, retry -> all text kept and Save returns', async () => {
+  it('E9: re-read fails, text kept and locked, retry -> unlocks and Save returns', async () => {
     const server = new FakeSurveyServer();
     let failGet = false;
     server.onGet = () => {
@@ -849,25 +846,27 @@ describe('E1-E9: Design C schedules', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // Re-read failed -> notice appears, Save/Start are locked via aria-disabled, typing stays open.
+    // Re-read failed -> notice appears, Save/Start are locked via aria-disabled, text is kept and readOnly.
     const retryButton = await screen.findByRole('button', { name: '다시 시도' });
     const saveButton = screen.getByRole('button', { name: '초안 저장' });
     expect(saveButton).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: '설문 시작' })).toHaveAttribute('aria-disabled', 'true');
+    expect(titleInput).toHaveAttribute('readonly');
+    expect(titleInput).toHaveValue('첫 입력');
 
-    // Clicking locked Save does not send.
+    // Clicking locked Save does not send, and typing while locked is ignored.
     fireEvent.click(saveButton);
     expect(server.puts).toHaveLength(1);
+    fireEvent.change(titleInput, { target: { value: '잠긴 중 입력' } });
+    expect(titleInput).toHaveValue('첫 입력');
 
-    // Typing stays open!
-    fireEvent.change(titleInput, { target: { value: '첫 입력 + 추가 입력' } });
-    expect(titleInput).toHaveValue('첫 입력 + 추가 입력');
-
-    // Retry succeeds -> all text kept, Save returns and works.
+    // Retry succeeds -> unlocks, further typing works, Save returns and works.
     failGet = false;
     server.onPut = null;
     fireEvent.click(retryButton);
     await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+    fireEvent.change(titleInput, { target: { value: '첫 입력 + 추가 입력' } });
     expect(titleInput).toHaveValue('첫 입력 + 추가 입력');
     expect(saveButton).not.toHaveAttribute('aria-disabled', 'true');
 
@@ -1062,7 +1061,7 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     expect(server.puts).toHaveLength(0);
   });
 
-  it('F3: reorder, save, reorder back while pending, D added elsewhere -> my order stays and both drafts are shown', async () => {
+  it('F3: reorder, save while locked, D added elsewhere -> my order stays and both drafts are shown; reorder works after unlock', async () => {
     const server = new FakeSurveyServer({
       questions: [
         makeQuestion(Q1_ID, '질문 A', 0),
@@ -1093,8 +1092,8 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // While Save is pending, reorder back to A, B, C.
-    fireEvent.click(screen.getByRole('button', { name: 'Q2 위로 이동' }));
+    // Reorder buttons are locked while Save is pending.
+    expect(screen.getByRole('button', { name: 'Q2 위로 이동' })).toBeDisabled();
 
     await act(async () => {
       holdPut.resolve(new Response(null, { status: 200 }));
@@ -1103,6 +1102,9 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     expect(
       await screen.findByText('저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.'),
     ).toBeInTheDocument();
+
+    // After the confirming read unlocks the editor, reorder back to A, B, C.
+    fireEvent.click(screen.getByRole('button', { name: 'Q2 위로 이동' }));
 
     const rows = screen.getAllByTestId(/^survey-question-row-/);
     expect(rows.map((el) => el.getAttribute('data-testid'))).toEqual([
@@ -1207,8 +1209,7 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
 
     await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
     expect(server.opens).toHaveLength(1);
-    expect(screen.getByText('진행 중 상태 — 질문 변경은 잠겨 있습니다.')).toBeInTheDocument();
-    expect(onBack).not.toHaveBeenCalled();
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it('F7: another window changes question options and order -> comparison dialog shows both versions', async () => {
@@ -1244,10 +1245,12 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
     const storedCol = within(dialog).getByTestId('comparison-stored-draft');
     const mineCol = within(dialog).getByTestId('comparison-mine-draft');
-    expect(storedCol).toHaveTextContent('찬성 / 반대');
+    expect(storedCol).toHaveTextContent('옵션 1: 찬성');
+    expect(storedCol).toHaveTextContent('옵션 2: 반대');
     expect(storedCol).toHaveTextContent('1. 둘째 질문');
     expect(storedCol).toHaveTextContent('2. 찬반 질문');
-    expect(mineCol).toHaveTextContent('예 / 아니오');
+    expect(mineCol).toHaveTextContent('옵션 1: 예');
+    expect(mineCol).toHaveTextContent('옵션 2: 아니오');
     expect(mineCol).toHaveTextContent('1. 내가 고친 찬반 질문');
     expect(mineCol).toHaveTextContent('2. 둘째 질문');
   });

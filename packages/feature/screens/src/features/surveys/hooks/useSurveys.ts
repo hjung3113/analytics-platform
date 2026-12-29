@@ -10,7 +10,6 @@ import {
   type EntityLinkDto,
   type MySurveyResponsesResponse,
   type SurveyDetailDto,
-  type SurveyDraftDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
@@ -38,7 +37,6 @@ import { z } from 'zod';
 import {
   type SurveyRead,
   hasCurrentSurveyReadDenial,
-  nextSurveyReadOrder,
   surveyResultsReadDenialKeys,
   unwrapSurveyRead,
   useSurveyReadDenial,
@@ -277,6 +275,22 @@ export function useCreateSurvey() {
   }, [resetMutation]);
   return { ...mutation, clearError, reset };
 }
+export const SURVEY_WRITE_TIMEOUT_MS = 30_000;
+
+function createWriteTimeout(timeoutMs = SURVEY_WRITE_TIMEOUT_MS): {
+  signal: AbortSignal;
+  clear: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+  };
+}
+
 async function settleSurveyWrite(
   queryClient: ReturnType<typeof useQueryClient>,
   surveyId: string,
@@ -288,29 +302,22 @@ async function settleSurveyWrite(
 
 export function useSaveSurveyDraft(surveyId: string) {
   const queryClient = useQueryClient();
-  return useMutation<SurveyDraftDetailDto, ApiError, { body: DraftSaveInput; ifMatch: string }>({
+  return useMutation<undefined, ApiError, { body: DraftSaveInput; ifMatch: string }>({
     mutationKey: surveyKeys.write(surveyId),
     networkMode: 'always',
     mutationFn: async ({ body, ifMatch }) => {
-      const readStartedAt = nextSurveyReadOrder();
+      const { signal, clear } = createWriteTimeout();
       try {
-        const saved = (
-          await apiRequest(
-            'PUT',
-            apiPath`/surveys/${surveyId}/draft`,
-            withRequestedId(surveyDraftDetailDtoSchema, surveyId),
-            { body, ifMatch },
-          )
-        ).data;
-        await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
-        queryClient.setQueryData<SurveyRead<SurveyDetailWithOutcomeLink>>(
-          surveyKeys.detail(surveyId),
-          { data: saved, readStartedAt },
+        await apiRequest(
+          'PUT',
+          apiPath`/surveys/${surveyId}/draft`,
+          withRequestedId(surveyDraftDetailDtoSchema, surveyId),
+          { body, ifMatch, signal },
         );
-        return saved;
+        return undefined;
       } finally {
-        void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
-        void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+        clear();
+        await settleSurveyWrite(queryClient, surveyId);
       }
     },
   });
@@ -322,15 +329,16 @@ export function useOpenSurvey(surveyId: string) {
     mutationKey: surveyKeys.write(surveyId),
     networkMode: 'always',
     mutationFn: async (vars) => {
+      const { signal, clear } = createWriteTimeout();
       try {
         return (
-          await apiClient<Survey>(
-            'POST',
-            apiPath`/surveys/${surveyId}/open`,
-            vars?.ifMatch ? { ifMatch: vars.ifMatch } : undefined,
-          )
+          await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/open`, {
+            ...(vars?.ifMatch ? { ifMatch: vars.ifMatch } : {}),
+            signal,
+          })
         ).data;
       } finally {
+        clear();
         await settleSurveyWrite(queryClient, surveyId);
       }
     },

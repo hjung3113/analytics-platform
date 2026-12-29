@@ -22,6 +22,7 @@ export function QuestionEditor({
   question,
   questions,
   editable,
+  locked = false,
   showValidationErrors,
   returnFocusRef,
   onChange,
@@ -29,6 +30,7 @@ export function QuestionEditor({
   question: SurveyQuestion;
   questions: SurveyQuestion[];
   editable: boolean;
+  locked?: boolean;
   showValidationErrors: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
   onChange: (question: SurveyQuestion) => void;
@@ -68,7 +70,7 @@ export function QuestionEditor({
         <label htmlFor="question-kind">질문 유형</label>
         <Select
           value={question.kind}
-          disabled={!editable}
+          disabled={!editable || locked}
           onValueChange={(kind) => {
             if (
               question.kind === 'single_choice' &&
@@ -113,6 +115,7 @@ export function QuestionEditor({
           aria-invalid={promptIsBlank}
           {...(promptIsBlank ? { 'aria-describedby': promptErrorId } : {})}
           disabled={!editable}
+          readOnly={locked}
           onChange={(event) => set({ prompt: event.target.value })}
         />
         {promptIsBlank && (
@@ -125,6 +128,7 @@ export function QuestionEditor({
         <OptionsEditor
           question={question}
           editable={editable}
+          locked={locked}
           showValidationErrors={showValidationErrors}
           branchTriggerOptionKeys={branchTriggerOptionKeys}
           onChange={set}
@@ -146,6 +150,7 @@ export function QuestionEditor({
               step={1}
               value={Number.isNaN(question.rating_min) ? '' : (question.rating_min ?? 1)}
               disabled={!editable}
+              readOnly={locked}
               onChange={(event) =>
                 set({
                   rating_min: event.target.value === '' ? Number.NaN : Number(event.target.value),
@@ -167,6 +172,7 @@ export function QuestionEditor({
               step={1}
               value={Number.isNaN(question.rating_max) ? '' : (question.rating_max ?? 5)}
               disabled={!editable}
+              readOnly={locked}
               onChange={(event) =>
                 set({
                   rating_max: event.target.value === '' ? Number.NaN : Number(event.target.value),
@@ -189,7 +195,7 @@ export function QuestionEditor({
         <input
           type="checkbox"
           checked={question.is_required}
-          disabled={!editable}
+          disabled={!editable || locked}
           onChange={(event) => set({ is_required: event.target.checked })}
         />
         필수 질문
@@ -198,6 +204,7 @@ export function QuestionEditor({
         <BranchEditor
           question={question}
           parents={parents}
+          disabled={locked}
           onChange={set}
           {...(parent ? { parent } : {})}
         />

@@ -17,14 +17,21 @@ export interface Draft {
 
 export type DraftEdit = {
   basedOn: string;
+  baseLinkId: string | null;
   draft: Draft;
-  unanswered: Draft | null;
+  saveMayLand: boolean;
 } | null;
 
 export type StoredTaskProjection =
   | { kind: 'none' }
   | { kind: 'hidden' }
   | { kind: 'allowed'; id: string; display_id: string; title: string };
+
+export function storedLinkIdFromSurvey(survey: Survey): string | null {
+  const link = survey.outcome_task_link;
+  if (!link || link.status !== 'active') return null;
+  return link.id;
+}
 
 export function storedTaskFromSurvey(survey: Survey): StoredTaskProjection {
   const link = survey.outcome_task_link;
@@ -64,17 +71,25 @@ function sameQuestions(a: readonly SurveyQuestion[], b: readonly SurveyQuestion[
   });
 }
 
-function draftTaskMatchesSurvey(taskId: string | null | undefined, survey: Survey): boolean {
-  if (taskId === undefined) return true;
+function draftTaskMatchesSurvey(
+  taskId: string | null | undefined,
+  baseLinkId: string | null,
+  survey: Survey,
+): boolean {
+  if (taskId === undefined) return storedLinkIdFromSurvey(survey) === baseLinkId;
+  if (taskId === null) return storedLinkIdFromSurvey(survey) === null;
   const stored = storedTaskFromSurvey(survey);
-  if (taskId === null) return stored.kind === 'none';
   return stored.kind === 'allowed' && stored.id === taskId;
 }
 
-export function draftEqualsSurvey(draft: Draft, survey: Survey): boolean {
+export function draftEqualsSurvey(
+  draft: Draft,
+  baseLinkId: string | null,
+  survey: Survey,
+): boolean {
   if (draft.title !== survey.title) return false;
   if (draft.description !== (survey.description ?? '')) return false;
-  if (!draftTaskMatchesSurvey(draft.taskId, survey)) return false;
+  if (!draftTaskMatchesSurvey(draft.taskId, baseLinkId, survey)) return false;
   return sameQuestions(draft.questions, denseQuestions(survey.questions ?? []));
 }
 
@@ -84,29 +99,17 @@ export function draftEqualsSurvey(draft: Draft, survey: Survey): boolean {
  * For a non-draft survey, any existing edit is kept as-is so the person's text stays readable
  * until they discard it.
  * For a draft survey, in order:
- * 1. Stored draft equals mine, and the version moved or nothing is unanswered -> null (clean).
- * 2. Version has not moved -> keep edit.
- * 3. Stored draft equals unanswered -> it is my own save; advance basedOn to stored version,
- *    clear unanswered, keep my draft.
- * 4. Anything else -> keep edit (version differs, so choice is owed).
+ * 1. Stored draft equals mine, and not (same version and saveMayLand) -> null (clean).
+ * 2. Same version -> not stored yet; keep edit (unlocked, still unsaved).
+ * 3. Anything else -> keep edit (version differs, so choice is owed).
  */
 export function reconcileDraft(edit: DraftEdit, stored: Survey): DraftEdit {
   if (edit === null) return null;
   if (stored.status !== 'draft') return edit;
 
-  const versionMoved = stored.updated_at !== edit.basedOn;
-  if (draftEqualsSurvey(edit.draft, stored) && (versionMoved || edit.unanswered === null)) {
+  const sameVersion = stored.updated_at === edit.basedOn;
+  if (draftEqualsSurvey(edit.draft, edit.baseLinkId, stored) && !(sameVersion && edit.saveMayLand)) {
     return null;
-  }
-  if (!versionMoved) {
-    return edit;
-  }
-  if (edit.unanswered !== null && draftEqualsSurvey(edit.unanswered, stored)) {
-    return {
-      basedOn: stored.updated_at,
-      draft: edit.draft,
-      unanswered: null,
-    };
   }
   return edit;
 }

@@ -13,6 +13,7 @@ export function SurveySettings({
   managedSystemName,
   managedSystemResolved,
   editable,
+  locked = false,
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
@@ -27,6 +28,7 @@ export function SurveySettings({
   managedSystemName?: string | undefined;
   managedSystemResolved?: boolean | undefined;
   editable: boolean;
+  locked?: boolean;
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
@@ -120,7 +122,7 @@ export function SurveySettings({
                 onSearchChange={setTaskSearch}
                 filterOptions={false}
                 options={taskOptions}
-                disabled={!editable || outcomeTaskLoadError}
+                disabled={!editable || locked || outcomeTaskLoadError}
                 loading={tasks.isLoading || tasks.isFetching}
                 placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
@@ -133,7 +135,7 @@ export function SurveySettings({
                   variant="subtle"
                   size="sm"
                   className="self-start"
-                  disabled={outcomeTaskLoadError}
+                  disabled={locked || outcomeTaskLoadError}
                   onClick={onOutcomeTaskClear}
                 >
                   {OUTCOME_LINK_COPY.clearTask}

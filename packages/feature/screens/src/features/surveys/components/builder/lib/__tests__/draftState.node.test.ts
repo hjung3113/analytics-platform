@@ -6,6 +6,7 @@ import {
   type DraftEdit,
   isChoiceOwed,
   reconcileDraft,
+  storedLinkIdFromSurvey,
   storedTaskFromSurvey,
   toDraftSaveBody,
 } from '../draftState';
@@ -15,6 +16,7 @@ const Q1 = '11111111-1111-4111-8111-111111111101';
 const Q2 = '22222222-2222-4222-8222-222222222202';
 const TASK_1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const LINK_1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+const LINK_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
 const V1 = '2026-07-02T00:00:01.000Z';
 const V2 = '2026-07-02T00:00:02.000Z';
 
@@ -72,31 +74,35 @@ function makeDraft(overrides?: Partial<Draft>): Draft {
   };
 }
 
-const hiddenLink: EntityLinkDto = {
-  id: LINK_1,
-  source_type: 'survey',
-  target_type: 'task',
-  relation_type: 'measures_outcome_of',
-  status: 'active',
-  managed_system_id: '99999999-9999-9999-9999-999999999901',
-  created_by: '22222222-2222-4222-8222-222222222222',
-  created_at: '2026-07-01T00:00:00.000Z',
-  updated_at: null,
-  visibility_state: 'hidden',
-};
+function makeHiddenLink(id: string): EntityLinkDto {
+  return {
+    id,
+    source_type: 'survey',
+    target_type: 'task',
+    relation_type: 'measures_outcome_of',
+    status: 'active',
+    managed_system_id: '99999999-9999-9999-9999-999999999901',
+    created_by: '22222222-2222-4222-8222-222222222222',
+    created_at: '2026-07-01T00:00:00.000Z',
+    updated_at: null,
+    visibility_state: 'hidden',
+  };
+}
+
+const hiddenLink1 = makeHiddenLink(LINK_1);
+const hiddenLink2 = makeHiddenLink(LINK_2);
 
 describe('reconcileDraft (Rule 1 state table)', () => {
   type Case = {
     name: string;
     edit: DraftEdit;
     stored: Survey;
-    expected: 'null' | 'same' | 'advanced';
+    expected: 'null' | 'same';
     choiceOwed: boolean;
   };
 
   const draftA = makeDraft({ title: '제목 A' });
   const draftB = makeDraft({ title: '제목 B' });
-  const draftC = makeDraft({ title: '제목 C' });
 
   const cases: Case[] = [
     {
@@ -107,64 +113,71 @@ describe('reconcileDraft (Rule 1 state table)', () => {
       choiceOwed: false,
     },
     {
-      name: 'revert to stored draft at same version with nothing unanswered -> clean',
-      edit: { basedOn: V1, draft: draftA, unanswered: null },
+      name: 'revert to stored draft at same version with saveMayLand=false -> clean',
+      edit: { basedOn: V1, baseLinkId: null, draft: draftA, saveMayLand: false },
       stored: makeSurvey({ updated_at: V1, title: '제목 A' }),
       expected: 'null',
       choiceOwed: false,
     },
     {
-      name: 'revert to stored draft at same version while earlier save is unanswered -> stays dirty',
-      edit: { basedOn: V1, draft: draftA, unanswered: draftB },
+      name: 'revert to stored draft at same version while saveMayLand=true -> stays dirty (E2/F1/G13)',
+      edit: { basedOn: V1, baseLinkId: null, draft: draftA, saveMayLand: true },
       stored: makeSurvey({ updated_at: V1, title: '제목 A' }),
       expected: 'same',
       choiceOwed: false,
     },
     {
-      name: 'unanswered save committed and matches current draft -> clean',
-      edit: { basedOn: V1, draft: draftB, unanswered: draftB },
+      name: 'lost save committed and matches current draft at new version -> clean',
+      edit: { basedOn: V1, baseLinkId: null, draft: draftB, saveMayLand: true },
       stored: makeSurvey({ updated_at: V2, title: '제목 B' }),
       expected: 'null',
       choiceOwed: false,
     },
     {
-      name: 'unanswered save B committed after person reverted to A -> basedOn moves to V2, A stays unsaved (C1)',
-      edit: { basedOn: V1, draft: draftA, unanswered: draftB },
+      name: 'stored after the abort: late commit moves version while draft was changed -> choice owed',
+      edit: { basedOn: V1, baseLinkId: null, draft: draftA, saveMayLand: true },
       stored: makeSurvey({ updated_at: V2, title: '제목 B' }),
-      expected: 'advanced',
-      choiceOwed: false,
-    },
-    {
-      name: 'unanswered save B committed after person typed C -> basedOn moves to V2, C stays unsaved',
-      edit: { basedOn: V1, draft: draftC, unanswered: draftB },
-      stored: makeSurvey({ updated_at: V2, title: '제목 B' }),
-      expected: 'advanced',
-      choiceOwed: false,
+      expected: 'same',
+      choiceOwed: true,
     },
     {
       name: 'same version with local edit -> keep edit, no choice owed',
-      edit: { basedOn: V1, draft: draftB, unanswered: null },
+      edit: { basedOn: V1, baseLinkId: null, draft: draftB, saveMayLand: false },
       stored: makeSurvey({ updated_at: V1, title: '제목 A' }),
       expected: 'same',
       choiceOwed: false,
     },
     {
       name: 'another tab changed draft -> keep edit, choice owed',
-      edit: { basedOn: V1, draft: draftB, unanswered: null },
+      edit: { basedOn: V1, baseLinkId: null, draft: draftB, saveMayLand: false },
       stored: makeSurvey({ updated_at: V2, title: '제목 C' }),
       expected: 'same',
       choiceOwed: true,
     },
     {
+      name: 'untouched hidden link L1 stays L1 after title save -> clean',
+      edit: { basedOn: V1, baseLinkId: LINK_1, draft: draftB, saveMayLand: false },
+      stored: makeSurvey({ updated_at: V2, title: '제목 B', outcome_task_link: hiddenLink1 }),
+      expected: 'null',
+      choiceOwed: false,
+    },
+    {
+      name: 'untouched hidden link L1 replaced by L2 after title save -> keep edit, choice owed (C13)',
+      edit: { basedOn: V1, baseLinkId: LINK_1, draft: draftB, saveMayLand: true },
+      stored: makeSurvey({ updated_at: V2, title: '제목 B', outcome_task_link: hiddenLink2 }),
+      expected: 'same',
+      choiceOwed: true,
+    },
+    {
       name: 'cleared hidden Task while another tab replaced hidden Task (v2) -> keep edit, choice owed (C2)',
-      edit: { basedOn: V1, draft: makeDraft({ taskId: null }), unanswered: null },
-      stored: makeSurvey({ updated_at: V2, outcome_task_link: hiddenLink }),
+      edit: { basedOn: V1, baseLinkId: LINK_1, draft: makeDraft({ taskId: null }), saveMayLand: false },
+      stored: makeSurvey({ updated_at: V2, outcome_task_link: hiddenLink2 }),
       expected: 'same',
       choiceOwed: true,
     },
     {
       name: 'survey became open elsewhere -> keep edit readable, no choice owed',
-      edit: { basedOn: V1, draft: draftB, unanswered: null },
+      edit: { basedOn: V1, baseLinkId: null, draft: draftB, saveMayLand: false },
       stored: makeSurvey({ status: 'open', updated_at: V2, title: '제목 C' }),
       expected: 'same',
       choiceOwed: false,
@@ -175,29 +188,23 @@ describe('reconcileDraft (Rule 1 state table)', () => {
     const next = reconcileDraft(edit, stored);
     if (expected === 'null') {
       expect(next).toBeNull();
-    } else if (expected === 'same') {
-      expect(next).toBe(edit);
     } else {
-      expect(next).toEqual({
-        basedOn: stored.updated_at,
-        draft: edit?.draft,
-        unanswered: null,
-      });
+      expect(next).toBe(edit);
     }
     expect(isChoiceOwed(next, stored)).toBe(choiceOwed);
   });
 });
 
-describe('toDraftSaveBody and storedTaskFromSurvey', () => {
+describe('toDraftSaveBody, storedTaskFromSurvey, and storedLinkIdFromSurvey', () => {
   it('omits outcome_task_id when taskId is absent, sends null when cleared, sends UUID when set', () => {
     expect(toDraftSaveBody(makeDraft())).not.toHaveProperty('outcome_task_id');
     expect(toDraftSaveBody(makeDraft({ taskId: null })).outcome_task_id).toBeNull();
     expect(toDraftSaveBody(makeDraft({ taskId: TASK_1 })).outcome_task_id).toBe(TASK_1);
   });
 
-  it('maps hidden outcome_task_link into hidden projection', () => {
-    expect(storedTaskFromSurvey(makeSurvey({ outcome_task_link: hiddenLink }))).toEqual({
-      kind: 'hidden',
-    });
+  it('maps hidden outcome_task_link into hidden projection and exposes link id internally', () => {
+    const survey = makeSurvey({ outcome_task_link: hiddenLink1 });
+    expect(storedTaskFromSurvey(survey)).toEqual({ kind: 'hidden' });
+    expect(storedLinkIdFromSurvey(survey)).toBe(LINK_1);
   });
 });

@@ -877,4 +877,142 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     expect(detail.outcome_task_link).toMatchObject({ visibility_state: 'allowed', target_id: measured.id });
     expect(list.json<{ items: EntityLinkDto[] }>().items).toContainEqual(detail.outcome_task_link);
   });
+
+  it('G9: saving a draft with every field returns the exact submitted values on GET', async () => {
+    const measured = await task();
+    const draft = await createDraft();
+    const q1Id = randomUUID();
+    const q2Id = randomUUID();
+    const q3Id = randomUUID();
+    const q4Id = randomUUID();
+    const submitted = {
+      title: 'Full draft\nline 2',
+      description: 'Description line 1\nDescription line 2',
+      outcome_task_id: measured.id,
+      questions: [
+        {
+          id: q1Id,
+          kind: 'single_choice' as const,
+          prompt: 'Primary choice?\nSecond line',
+          is_required: true,
+          options: [
+            { key: 'opt-yes', label: 'Yes / sure' },
+            { key: 'opt-no', label: 'No' },
+          ],
+        },
+        {
+          id: q2Id,
+          kind: 'multiple_choice' as const,
+          prompt: 'Pick many',
+          is_required: false,
+          options: [
+            { key: 'm-1', label: 'Alpha' },
+            { key: 'm-2', label: 'Beta' },
+          ],
+        },
+        {
+          id: q3Id,
+          kind: 'rating' as const,
+          prompt: 'Rate usefulness',
+          is_required: true,
+          rating_min: 1,
+          rating_max: 5,
+          rating_low_label: 'Low end',
+          rating_high_label: 'High end',
+        },
+        {
+          id: q4Id,
+          kind: 'text' as const,
+          prompt: 'Follow-up note',
+          is_required: false,
+          branch_parent_question_id: q1Id,
+          branch_trigger_option_key: 'opt-yes',
+        },
+      ],
+    };
+
+    const res = await save(draft, submitted);
+    expect(res.statusCode, res.body).toBe(200);
+
+    const read = await get(draft.id);
+    expect(read.title).toBe(submitted.title);
+    expect(read.description).toBe(submitted.description);
+    expect(read.outcome_task_link).toMatchObject({
+      status: 'active',
+      visibility_state: 'allowed',
+      target_id: measured.id,
+    });
+    expect(read.questions).toEqual([
+      {
+        id: q1Id,
+        survey_id: draft.id,
+        kind: 'single_choice',
+        prompt: 'Primary choice?\nSecond line',
+        is_required: true,
+        options: [
+          { key: 'opt-yes', label: 'Yes / sure' },
+          { key: 'opt-no', label: 'No' },
+        ],
+        rating_min: null,
+        rating_max: null,
+        rating_low_label: null,
+        rating_high_label: null,
+        sort_order: 0,
+        branch_depth: 0,
+        branch_parent_question_id: null,
+        branch_trigger_option_key: null,
+      },
+      {
+        id: q2Id,
+        survey_id: draft.id,
+        kind: 'multiple_choice',
+        prompt: 'Pick many',
+        is_required: false,
+        options: [
+          { key: 'm-1', label: 'Alpha' },
+          { key: 'm-2', label: 'Beta' },
+        ],
+        rating_min: null,
+        rating_max: null,
+        rating_low_label: null,
+        rating_high_label: null,
+        sort_order: 1,
+        branch_depth: 0,
+        branch_parent_question_id: null,
+        branch_trigger_option_key: null,
+      },
+      {
+        id: q3Id,
+        survey_id: draft.id,
+        kind: 'rating',
+        prompt: 'Rate usefulness',
+        is_required: true,
+        options: null,
+        rating_min: 1,
+        rating_max: 5,
+        rating_low_label: 'Low end',
+        rating_high_label: 'High end',
+        sort_order: 2,
+        branch_depth: 0,
+        branch_parent_question_id: null,
+        branch_trigger_option_key: null,
+      },
+      {
+        id: q4Id,
+        survey_id: draft.id,
+        kind: 'text',
+        prompt: 'Follow-up note',
+        is_required: false,
+        options: null,
+        rating_min: null,
+        rating_max: null,
+        rating_low_label: null,
+        rating_high_label: null,
+        sort_order: 3,
+        branch_depth: 1,
+        branch_parent_question_id: q1Id,
+        branch_trigger_option_key: 'opt-yes',
+      },
+    ]);
+  });
 });

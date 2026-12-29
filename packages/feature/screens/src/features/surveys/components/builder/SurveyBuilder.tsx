@@ -19,7 +19,13 @@ import { QuestionList } from './QuestionList';
 import { SurveySettings } from './SurveySettings';
 import { useSurveyBuilderController } from './hooks/useSurveyBuilderController';
 
-function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => void }) {
+function FirstQuestionOnboarding({
+  disabled,
+  onAdd,
+}: {
+  disabled?: boolean;
+  onAdd: (kind: QuestionKind) => void;
+}) {
   return (
     <div className="flex min-h-full items-center justify-center px-6 py-8">
       <div className="w-full max-w-2xl text-center">
@@ -34,6 +40,7 @@ function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => voi
               <button
                 key={kind}
                 type="button"
+                disabled={disabled}
                 onClick={() => onAdd(kind)}
                 className="rounded-md border border-border-subtle bg-surface-detail p-4 text-left hover:border-border-strong hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-primary"
                 data-testid={`survey-question-kind-${kind}`}
@@ -88,6 +95,7 @@ export function SurveyBuilder({
     selectedId,
     select,
     editable,
+    inputLocked,
     dirty,
     hasLeftoverEditOnNonDraft,
     discardLeftoverEdit,
@@ -98,11 +106,14 @@ export function SurveyBuilder({
     useStoredDraft,
     saveMineFromComparison,
     savedAt,
+    isSaving,
+    waitingSaveConfirm,
     sendLocked,
     checking,
     saveFailed,
     saveError,
     startMovedNotice,
+    mineTaskUntouched,
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
@@ -182,6 +193,7 @@ export function SurveyBuilder({
                   // eslint-disable-next-line shadcn/no-restyle -- the editable survey title is styled as heading text inside the builder toolbar
                   'w-80 min-w-0 max-w-full border-transparent bg-transparent font-semibold'
                 }
+                readOnly={inputLocked}
                 value={title}
                 onChange={(event) => onTitleChange(event.target.value)}
               />
@@ -212,11 +224,17 @@ export function SurveyBuilder({
         {editable && (
           <>
             <span className="text-xs text-text-muted">
-              {checking
-                ? SURVEY_BUILDER_COPY.checking
-                : dirty
-                  ? '저장되지 않은 변경 사항'
-                  : savedStatus}
+              {isSaving
+                ? SURVEY_BUILDER_COPY.saving
+                : waitingSaveConfirm
+                  ? checking
+                    ? SURVEY_BUILDER_COPY.checking
+                    : SURVEY_BUILDER_COPY.saveConfirmFailed
+                  : checking
+                    ? SURVEY_BUILDER_COPY.checking
+                    : dirty
+                      ? '저장되지 않은 변경 사항'
+                      : savedStatus}
             </span>
             <Button
               variant="secondary"
@@ -323,6 +341,7 @@ export function SurveyBuilder({
               id="survey-builder-description"
               aria-label="설명 (선택)"
               className="mt-1 min-h-20"
+              readOnly={inputLocked}
               value={description}
               onChange={(event) => onDescriptionChange(event.target.value)}
             />
@@ -356,6 +375,7 @@ export function SurveyBuilder({
           <QuestionList
             questions={questions}
             editable={editable}
+            locked={inputLocked}
             selectedId={selectedId}
             onSelect={select}
             onRemove={remove}
@@ -370,12 +390,13 @@ export function SurveyBuilder({
               question={selected}
               questions={questions}
               editable={editable}
+              locked={inputLocked}
               showValidationErrors={showValidationErrors}
               returnFocusRef={editorRef}
               onChange={patch}
             />
           ) : questions.length === 0 && editable ? (
-            <FirstQuestionOnboarding onAdd={add} />
+            <FirstQuestionOnboarding disabled={inputLocked} onAdd={add} />
           ) : questions.length === 0 ? (
             <p className="text-sm text-text-muted">질문이 없습니다.</p>
           ) : (
@@ -387,6 +408,7 @@ export function SurveyBuilder({
           managedSystemName={managedSystemNamesById?.get(storedSurvey.primary_managed_system_id)}
           managedSystemResolved={managedSystemNamesById !== undefined}
           editable={editable}
+          locked={inputLocked}
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
@@ -406,10 +428,16 @@ export function SurveyBuilder({
         mineOutcomeTask={outcomeTask}
         mineOutcomeTaskLoading={outcomeTaskLoading}
         mineOutcomeTaskError={outcomeTaskError}
+        mineTaskUntouched={mineTaskUntouched}
         sendLocked={sendLocked}
+        {...(failure ? { rereadFailure: failure } : {})}
+        returnFocusRef={editorRef}
         onClose={closeComparison}
         onUseStored={useStoredDraft}
-        onSaveMine={saveMineFromComparison}
+        onSaveMine={() => {
+          setShowValidationErrors(true);
+          saveMineFromComparison();
+        }}
       />
       <SurveyStatusConfirmationDialog
         open={launchOpen}

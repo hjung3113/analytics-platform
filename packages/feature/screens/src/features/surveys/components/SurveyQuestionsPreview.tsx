@@ -1,8 +1,13 @@
+import { SURVEY_QUESTION_KIND_LABELS } from '../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY, SURVEY_START_COPY } from '../../../lib/copy/survey-builder';
 import type { SurveyCopySourceQuestion, SurveyTemplateQuestion } from '@ap/feature-shared';
 import type { SurveyQuestion } from '../types';
 
 type PreviewQuestion = SurveyQuestion | SurveyTemplateQuestion | SurveyCopySourceQuestion;
+
+function formatRatingBound(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : '–';
+}
 
 export function SurveyQuestionsPreview({
   questions,
@@ -18,49 +23,62 @@ export function SurveyQuestionsPreview({
     <ol className={className}>
       {questions.map((question, index) => {
         const prompt = question.prompt.trim() || SURVEY_BUILDER_COPY.questionTitleMissing;
-        const parentQuestion =
+        const parentIndex =
           'branch_parent_question_id' in question && question.branch_parent_question_id
-            ? questions.find(
+            ? questions.findIndex(
                 (candidate) =>
                   'id' in candidate && candidate.id === question.branch_parent_question_id,
               )
-            : undefined;
-        const parentOptionLabel =
+            : -1;
+        const parentQuestion = parentIndex >= 0 ? questions[parentIndex] : undefined;
+        const parentOptions =
           parentQuestion && 'options' in parentQuestion && parentQuestion.options
-            ? parentQuestion.options.find(
-                (option) =>
-                  'branch_trigger_option_key' in question &&
-                  option.key === question.branch_trigger_option_key,
-              )?.label ?? ''
-            : '';
+            ? parentQuestion.options
+            : [];
+        const parentOptionIndex =
+          'branch_trigger_option_key' in question && question.branch_trigger_option_key
+            ? parentOptions.findIndex(
+                (option) => option.key === question.branch_trigger_option_key,
+              )
+            : -1;
+        const parentOption = parentOptionIndex >= 0 ? parentOptions[parentOptionIndex] : undefined;
+        const branchParentText = parentQuestion
+          ? SURVEY_BUILDER_COPY.branchParentLabel(parentIndex + 1, parentQuestion.prompt)
+          : '';
+        const branchOptionText = parentOption
+          ? `${SURVEY_BUILDER_COPY.optionLabel(parentOptionIndex + 1)}${parentOption.label ? ` · ${parentOption.label}` : ''}`
+          : '';
 
         return (
           <li key={'key' in question ? question.key : question.id}>
-            <p>
-              {index + 1}. {prompt} ·{' '}
+            <p className="whitespace-pre-wrap">
+              {index + 1}. {prompt} · {SURVEY_QUESTION_KIND_LABELS[question.kind]} ·{' '}
               {question.is_required ? SURVEY_START_COPY.required : SURVEY_START_COPY.optional}
             </p>
-            {'options' in question && question.options && (
-              <p className="text-xs text-text-muted">
-                {question.options.map((option) => option.label).join(' / ')}
-              </p>
+            {'options' in question && question.options && question.options.length > 0 && (
+              <ol className="mt-1 space-y-0.5 text-xs text-text-muted">
+                {question.options.map((option, optionIndex) => (
+                  <li key={option.key} className="whitespace-pre-wrap">
+                    {SURVEY_BUILDER_COPY.optionLabel(optionIndex + 1)}: {option.label}
+                  </li>
+                ))}
+              </ol>
             )}
             {question.kind === 'rating' && (
-              <p className="text-xs text-text-muted">
-                {question.rating_min}–{question.rating_max}
-                {(question.rating_low_label || question.rating_high_label) && (
-                  <>
-                    {' · '}
-                    {question.rating_low_label}
-                    {question.rating_low_label && question.rating_high_label && ' / '}
-                    {question.rating_high_label}
-                  </>
-                )}
-              </p>
+              <div className="mt-1 space-y-0.5 text-xs text-text-muted">
+                <p className="whitespace-pre-wrap">
+                  {SURVEY_BUILDER_COPY.ratingMin} {formatRatingBound(question.rating_min)}
+                  {question.rating_low_label ? ` · ${question.rating_low_label}` : ''}
+                </p>
+                <p className="whitespace-pre-wrap">
+                  {SURVEY_BUILDER_COPY.ratingMax} {formatRatingBound(question.rating_max)}
+                  {question.rating_high_label ? ` · ${question.rating_high_label}` : ''}
+                </p>
+              </div>
             )}
             {'branch_parent_question_id' in question && question.branch_parent_question_id && (
-              <p className="text-xs text-text-muted">
-                {SURVEY_START_COPY.branch(parentQuestion?.prompt ?? '', parentOptionLabel)}
+              <p className="text-xs text-text-muted whitespace-pre-wrap">
+                {SURVEY_START_COPY.branch(branchParentText, branchOptionText)}
               </p>
             )}
           </li>

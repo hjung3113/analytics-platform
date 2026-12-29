@@ -7,6 +7,7 @@ import type { SurveyQuestion } from '../../types';
 export function QuestionList({
   questions,
   editable,
+  locked = false,
   selectedId,
   onSelect,
   onRemove,
@@ -15,6 +16,7 @@ export function QuestionList({
 }: {
   questions: SurveyQuestion[];
   editable: boolean;
+  locked?: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
@@ -24,12 +26,13 @@ export function QuestionList({
   const listMotion = useListMotion();
   const [dragId, setDragId] = React.useState<string | null>(null);
   const [overId, setOverId] = React.useState<string | null>(null);
+  const canMutate = editable && !locked;
   return (
     <section className="min-h-0 overflow-y-auto border-r border-border-subtle p-3">
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-medium">질문 {questions.length}</span>
         {editable && (
-          <Button size="sm" onClick={onAdd}>
+          <Button size="sm" disabled={locked} onClick={onAdd}>
             <Plus className="h-4 w-4" />새 질문 추가
           </Button>
         )}
@@ -38,24 +41,24 @@ export function QuestionList({
         {questions.map((question, index) => (
           <div
             key={question.id}
-            draggable={editable}
+            draggable={canMutate}
             data-testid={`survey-question-row-${question.id}`}
             data-drag-over={overId === question.id ? 'true' : undefined}
             onDragStart={(event) => {
-              if (!editable) return;
+              if (!canMutate) return;
               event.dataTransfer.effectAllowed = 'move';
               event.dataTransfer.setData('text/plain', question.id);
               setDragId(question.id);
             }}
             onDragOver={(event) => {
-              if (!editable) return;
+              if (!canMutate) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = 'move';
               setOverId(question.id);
             }}
             onDrop={(event) => {
               event.preventDefault();
-              if (dragId !== null) onReorder(dragId, question.id);
+              if (canMutate && dragId !== null) onReorder(dragId, question.id);
               setDragId(null);
               setOverId(null);
             }}
@@ -89,7 +92,7 @@ export function QuestionList({
                     if (target) onReorder(question.id, target.id);
                   }}
                   aria-label={`Q${index + 1} 위로 이동`}
-                  disabled={index === 0}
+                  disabled={locked || index === 0}
                 >
                   <ChevronUp className="h-3.5 w-3.5" />
                 </button>
@@ -100,7 +103,7 @@ export function QuestionList({
                     if (target) onReorder(question.id, target.id);
                   }}
                   aria-label={`Q${index + 1} 아래로 이동`}
-                  disabled={index === questions.length - 1}
+                  disabled={locked || index === questions.length - 1}
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
@@ -108,6 +111,7 @@ export function QuestionList({
                   type="button"
                   onClick={() => onRemove(question.id)}
                   aria-label={SURVEY_BUILDER_COPY.deleteQuestionLabel(index + 1)}
+                  disabled={locked}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

@@ -1094,7 +1094,12 @@ describe('설문 screens', () => {
 
   it('launches a manageable draft survey and returns to detail after success', async () => {
     const onBack = vi.fn();
-    apiClient.mockResolvedValue({ data: { ...survey, status: 'open' } });
+    apiClient.mockImplementation(async (method: string, path: string) => {
+      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open` && hostServerState) {
+        hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+      }
+      return { data: { ...survey, status: 'open' } };
+    });
     await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
@@ -1104,9 +1109,11 @@ describe('설문 screens', () => {
     );
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith('POST', `/surveys/${SURVEY_ID}/open`, {
-        ifMatch: survey.updated_at,
-      }),
+      expect(apiClient).toHaveBeenCalledWith(
+        'POST',
+        `/surveys/${SURVEY_ID}/open`,
+        expect.objectContaining({ ifMatch: survey.updated_at }),
+      ),
     );
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });
@@ -1148,6 +1155,9 @@ describe('설문 screens', () => {
               detail: { fields: [{ path: ['questions'], code: 'required' }] },
             },
           };
+        if (hostServerState) {
+          hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+        }
         return { data: { ...survey, status: 'open' } };
       }
       return { data: {} };
@@ -1182,9 +1192,11 @@ describe('설문 screens', () => {
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
     expect(savedQuestionCount).toBe(1);
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1);
-    expect(calls('POST', `/surveys/${SURVEY_ID}/open`)[0]?.[2]).toEqual({
-      ifMatch: '2026-07-20T00:00:01.000Z',
-    });
+    expect(calls('POST', `/surveys/${SURVEY_ID}/open`)[0]?.[2]).toEqual(
+      expect.objectContaining({
+        ifMatch: '2026-07-20T00:00:01.000Z',
+      }),
+    );
     expect(
       screen.queryByText('설문 시작 전에 질문을 하나 이상 추가해야 합니다.'),
     ).not.toBeInTheDocument();
@@ -1556,12 +1568,7 @@ describe('설문 screens', () => {
     expect(apiRequest.mock.calls.filter(([method]) => method !== 'GET')).toHaveLength(0);
   });
 
-  it('AC-2 saves one changed question once and marks the draft saved', async ({ onTestFinished }) => {
-    const savedAt = '2026-07-22T09:30:00.000Z';
-    vi.setSystemTime(new Date(savedAt));
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+  it('AC-2 saves one changed question once and marks the draft saved', async () => {
     await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.change(screen.getByDisplayValue('도움이 되었나요?'), {
       target: { value: '저장된 질문 프롬프트' },
@@ -1576,13 +1583,14 @@ describe('설문 screens', () => {
       id: QUESTION_ID_1,
       prompt: '저장된 질문 프롬프트',
     });
-    const stamp = await screen.findByText(`summary:${savedAt}`, { selector: 'time' });
-    expect(stamp).toHaveAttribute('datetime', savedAt);
-    expect(stamp.parentElement).toHaveTextContent(`저장 시각 summary:${savedAt}`);
+    const expectedSavedAt = '2026-07-20T00:00:02.000Z';
+    const stamp = await screen.findByText(`summary:${expectedSavedAt}`, { selector: 'time' });
+    expect(stamp).toHaveAttribute('datetime', expectedSavedAt);
+    expect(stamp.parentElement).toHaveTextContent(`저장 시각 summary:${expectedSavedAt}`);
     expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('keeps a title edit made during save dirty and sends it on the next save', async () => {
+  it('locks title input during save and unlocks after confirming read so the next edit can save', async () => {
     let resolveFirstSave!: (value: { data: Survey }) => void;
     const firstSave = new Promise<{ data: Survey }>((resolve) => {
       resolveFirstSave = resolve;
@@ -1598,7 +1606,8 @@ describe('설문 screens', () => {
     const { router } = renderBuilderRouteWithRouter();
     await screen.findByTestId('survey-builder');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    const titleInput = screen.getByRole('textbox', { name: '설문 제목' });
+    fireEvent.change(titleInput, {
       target: { value: '첫 번째 저장 제목' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
@@ -1606,12 +1615,18 @@ describe('설문 screens', () => {
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.title).toBe(
       '첫 번째 저장 제목',
     );
+    expect(titleInput).toHaveAttribute('readonly');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    fireEvent.change(titleInput, {
       target: { value: '저장 중 바꾼 제목' },
     });
+    expect(titleInput).toHaveValue('첫 번째 저장 제목');
     await act(async () => resolveFirstSave({ data: { ...survey, title: '첫 번째 저장 제목', updated_at: '2026-07-20T00:00:01.000Z' } }));
 
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+    fireEvent.change(titleInput, {
+      target: { value: '저장 후 바꾼 제목' },
+    });
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     await act(async () => {
       void router.navigate({ to: '/away' as never });
@@ -1624,7 +1639,7 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.title).toBe(
-      '저장 중 바꾼 제목',
+      '저장 후 바꾼 제목',
     );
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
@@ -1635,7 +1650,7 @@ describe('설문 screens', () => {
     expect(await screen.findByTestId('survey-builder-away')).toBeInTheDocument();
   });
 
-  it('re-saves a title edit left dirty by an earlier save before launching', async () => {
+  it('saves a subsequent title edit before launching after the earlier save confirms', async () => {
     let resolveFirstSave!: (value: { data: Survey }) => void;
     const firstSave = new Promise<{ data: Survey }>((resolve) => {
       resolveFirstSave = resolve;
@@ -1651,38 +1666,46 @@ describe('설문 screens', () => {
         if (draftSaveCount === 1) return firstSave;
         if (draftSaveCount === 2) return secondSave;
       }
-      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`)
+      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`) {
+        if (hostServerState) {
+          hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+        }
         return { data: { ...survey, status: 'open' } };
+      }
       return { data: survey };
     });
     const onBack = vi.fn();
     await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    const titleInput = screen.getByRole('textbox', { name: '설문 제목' });
+    fireEvent.change(titleInput, {
       target: { value: '시작 전 저장 제목' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(titleInput).toHaveAttribute('readonly');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
-      target: { value: '저장 중 수정한 제목' },
-    });
     await act(async () =>
       resolveFirstSave({
         data: { ...survey, title: '시작 전 저장 제목', updated_at: '2026-07-20T00:00:01.000Z' },
       }),
     );
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+
+    fireEvent.change(titleInput, {
+      target: { value: '저장 후 수정한 제목' },
+    });
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(0);
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.title).toBe(
-      '저장 중 수정한 제목',
+      '저장 후 수정한 제목',
     );
     await act(async () =>
       resolveSecondSave({
-        data: { ...survey, title: '저장 중 수정한 제목', updated_at: '2026-07-20T00:00:02.000Z' },
+        data: { ...survey, title: '저장 후 수정한 제목', updated_at: '2026-07-20T00:00:02.000Z' },
       }),
     );
     const dialog = await screen.findByTestId('survey-open-confirmation');
@@ -1691,10 +1714,10 @@ describe('설문 screens', () => {
     );
     fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
     await waitFor(() => expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });
 
-  it('keeps an edit made during a draft save dirty until the next save', async () => {
+  it('locks question edits during a draft save and allows editing after confirming read', async () => {
     let resolveFirstSave!: (value: { data: Survey }) => void;
     const firstSave = new Promise<{ data: Survey }>((resolve) => {
       resolveFirstSave = resolve;
@@ -1737,10 +1760,10 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
 
+    // Question selection still works while locked, and prompt is readOnly.
     fireEvent.click(screen.getByText('Q1'));
-    fireEvent.change(screen.getByDisplayValue('첫 질문 저장 값'), {
-      target: { value: '첫 질문 저장 중 수정 값' },
-    });
+    const q1Input = screen.getByDisplayValue('첫 질문 저장 값');
+    expect(q1Input).toHaveAttribute('readonly');
     await act(async () =>
       resolveFirstSave({
         data: {
@@ -1754,12 +1777,16 @@ describe('설문 screens', () => {
       }),
     );
 
+    await waitFor(() => expect(q1Input).not.toHaveAttribute('readonly'));
+    fireEvent.change(q1Input, {
+      target: { value: '첫 질문 저장 후 수정 값' },
+    });
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[0]).toMatchObject({
       id: QUESTION_ID_1,
-      prompt: '첫 질문 저장 중 수정 값',
+      prompt: '첫 질문 저장 후 수정 값',
     });
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
@@ -2935,7 +2962,7 @@ describe('설문 screens', () => {
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
-  it('keeps an edit made during a pending draft save as unsaved until the next save', async () => {
+  it('locks a new question prompt during a pending draft save and allows editing after confirming read', async () => {
     let resolveSave: ((value: { data: Survey }) => void) | undefined;
     let putCount = 0;
     apiClient.mockImplementation((method: string, path: string, opts?: { body?: { questions: SurveyQuestion[] } }) => {
@@ -2958,13 +2985,14 @@ describe('설문 screens', () => {
     });
     await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
-    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '임시 질문' } });
+    const promptInput = screen.getByLabelText('질문 제목');
+    fireEvent.change(promptInput, { target: { value: '임시 질문' } });
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(resolveSave).toBeDefined());
     const sentQuestions = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions;
-    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: 'POST 중 수정' } });
+    expect(promptInput).toHaveAttribute('readonly');
     await act(async () =>
       resolveSave?.({
         data: {
@@ -2978,12 +3006,14 @@ describe('설문 screens', () => {
         },
       }),
     );
+    await waitFor(() => expect(promptInput).not.toHaveAttribute('readonly'));
+    fireEvent.change(promptInput, { target: { value: '저장 후 수정' } });
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[1]).toMatchObject({
-      prompt: 'POST 중 수정',
+      prompt: '저장 후 수정',
     });
   });
 
@@ -3031,7 +3061,7 @@ describe('설문 screens', () => {
     expect(body).not.toHaveProperty('branch_trigger_option_key');
   });
 
-  it('stays editable through an unbranch and keeps in-flight edits dirty until next save', async () => {
+  it('keeps prompt read-only during unbranch save and allows editing after confirming read', async () => {
     let resolveSave: ((value: { data: Survey }) => void) | undefined;
     let putCount = 0;
     const parentQuestion = survey.questions?.[0] as SurveyQuestion;
@@ -3076,7 +3106,7 @@ describe('설문 screens', () => {
     await waitFor(() => expect(resolveSave).toBeDefined());
     const title = screen.getByDisplayValue('추가 질문');
     expect(title).not.toBeDisabled();
-    fireEvent.change(title, { target: { value: '언브랜치 중 수정' } });
+    expect(title).toHaveAttribute('readonly');
     await act(async () =>
       resolveSave?.({
         data: {
@@ -3094,13 +3124,15 @@ describe('설문 screens', () => {
         },
       }),
     );
+    await waitFor(() => expect(title).not.toHaveAttribute('readonly'));
+    fireEvent.change(title, { target: { value: '언브랜치 후 수정' } });
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[1]).toMatchObject({
       id: QUESTION_ID_2,
-      prompt: '언브랜치 중 수정',
+      prompt: '언브랜치 후 수정',
     });
   });
 

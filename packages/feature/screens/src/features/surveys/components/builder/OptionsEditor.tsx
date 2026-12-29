@@ -8,12 +8,14 @@ import { MAX, MIN } from './lib/optionValidation';
 export function OptionsEditor({
   question,
   editable,
+  locked = false,
   showValidationErrors,
   branchTriggerOptionKeys,
   onChange,
 }: {
   question: SurveyQuestion;
   editable: boolean;
+  locked?: boolean;
   showValidationErrors: boolean;
   branchTriggerOptionKeys: string[];
   onChange: (patch: Partial<SurveyQuestion>) => void;
@@ -23,13 +25,13 @@ export function OptionsEditor({
   const branchNoticeId = `survey-branch-option-reset-${question.id}`;
 
   const addOption = () => {
-    if (!editable || options.length >= MAX) return;
+    if (!editable || locked || options.length >= MAX) return;
     const key = createClientId('option-');
     onChange({ options: [...options, { key, label: '' }] });
   };
 
   const removeOption = (optionKey: string) => {
-    if (!editable || options.length <= MIN) return;
+    if (!editable || locked || options.length <= MIN) return;
     onChange({ options: options.filter((option) => option.key !== optionKey) });
   };
 
@@ -55,6 +57,7 @@ export function OptionsEditor({
                 placeholder={SURVEY_BUILDER_COPY.optionLabel(index + 1)}
                 value={option.label}
                 disabled={!editable}
+                readOnly={locked}
                 onChange={(event) =>
                   onChange({
                     options: options.map((item, current) =>
@@ -76,7 +79,7 @@ export function OptionsEditor({
                 size="icon-xs"
                 aria-label={SURVEY_BUILDER_COPY.optionDeleteLabel(index + 1)}
                 {...(isBranchTrigger ? { 'aria-describedby': branchNoticeId } : {})}
-                disabled={!editable || options.length <= MIN}
+                disabled={!editable || locked || options.length <= MIN}
                 onClick={() => removeOption(option.key)}
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -89,7 +92,7 @@ export function OptionsEditor({
         type="button"
         variant="outline"
         size="sm"
-        disabled={!editable || options.length >= MAX}
+        disabled={!editable || locked || options.length >= MAX}
         onClick={addOption}
       >
         <Plus className="h-4 w-4" aria-hidden="true" />
