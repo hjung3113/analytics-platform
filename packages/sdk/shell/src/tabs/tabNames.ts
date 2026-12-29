@@ -27,9 +27,10 @@ type Words = {
 /**
  * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
  * without and with the year, which carry the hours of a range that is not whole days (#5059), then the same two with the seconds.
- * The ones with the year are in the odd places.
+ * The ones with the year are in the odd places. `shown` is the text, and `ends` is it without the length: two periods that differ only in the
+ * length they show get the seconds, which say where the difference is.
  */
-type Period = { id: string; texts: readonly string[] };
+type Period = { id: string; texts: readonly { shown: string; ends: string }[] };
 /** `at`: where it is, whatever the language. */
 type Screen = { menu: MenuEntry | null; title: string; steps: readonly string[] | null; period: Period | null; at: string };
 
@@ -62,8 +63,11 @@ function screenOf(registry: Registry, { menuId, query }: { menuId: string; query
     const steps = drillPlace(menu.drill, page, lang);
     const at = JSON.stringify([menuId, drillPlace(menu.drill, page, 'ko'), from, to]);
     if (menu.context.time !== 'apply' || !from || !to) return { ...known, steps, period: null, at };
-    const seconds = [true, false].map(short => formatExactPeriod(from, to, lang, { short, precision: 'second' }));
-    return { ...known, steps, at, period: { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...seconds] } };
+    const texts = (['minute', 'second'] as const).flatMap(precision => [true, false].map(short => {
+      const ends = formatExactPeriod(from, to, lang, { short, precision });
+      return { shown: precision === 'minute' ? formatPeriod(from, to, lang, { short }) : ends, ends };
+    }));
+    return { ...known, steps, at, period: { id: `${from} ${to}`, texts } };
   } catch { return { ...known, steps: null, period: null }; }
 }
 
@@ -145,7 +149,7 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const number = copy > 1 ? `(${copy})` : null;
     const told = screens.map(({ menu, title: name, steps, period, place }, part) => {
       /** The shortest text of the period that no other one of `from` reads as. */
-      const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find((text, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at] === text));
+      const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find(({ ends }, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at]?.ends === ends))?.shown;
       const cards = part >= parts.length ? [] : [...onCard(one).map(other => other.screens[part]), ...parts.filter(other => other.period || (other.menu === menu && other.place === place))];
       return {
         part: { menu, title: name, place, period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
