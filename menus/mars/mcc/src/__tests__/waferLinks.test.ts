@@ -118,6 +118,12 @@ describe('decodeMccWaferLinks', () => {
     expect(result.kind === 'links' && result.links.barCount).toBe(0);
   });
 
+  it.each([[0, 1], [2, 3]])('refuses link rows %i and %i reversed', (a, b) => {
+    const rows = chunk();
+    [rows[a], rows[b]] = [rows[b]!, rows[a]!];
+    expect(() => decodeMccWaferLinks(linksPacked(rows), bars, visits)).toThrow(/order/i);
+  });
+
   it('keeps a visit missing from the list apart from a malformed chunk', () => {
     const missing = decodeMccWaferLinks(linksPacked([
       { barId: 'b-none', state: 'none', visitId: null },
@@ -128,8 +134,8 @@ describe('decodeMccWaferLinks', () => {
     expect(missing).toEqual({ kind: 'missing_visit' });
     // The same chunk with a bar that is not in it is refused: a malformed chunk never becomes "visit missing".
     expect(() => decodeMccWaferLinks(linksPacked([
-      { barId: 'b-one', state: 'wafer', visitId: 'v-not-listed' },
       { barId: 'b-none', state: 'none', visitId: null },
+      { barId: 'b-one', state: 'wafer', visitId: 'v-not-listed' },
       { barId: 'SECRET_GHOST', state: 'none', visitId: null },
     ]), barsOf(['b-one', 'b-none']), visits)).toThrow(/bar.*chunk/i);
   });
@@ -169,7 +175,7 @@ describe('decodeMccWaferLinks', () => {
     { label: 'an unknown row with a visit', rows: () => linksPacked([{ barId: 'b-unknown', state: 'unknown', visitId: 'SECRET_VISIT' }]), pattern: /visit|state/i, secret: 'SECRET_VISIT' },
     { label: 'a state outside the three', rows: () => linksPacked([{ barId: 'b-one', state: 'SECRET_STATE' as never, visitId: null }]), pattern: /state/i, secret: 'SECRET_STATE' },
     { label: 'a blank bar id', rows: () => linksPacked([{ barId: ' ', state: 'none', visitId: null }]), pattern: /bar/i },
-    { label: 'the same bar and visit twice', rows: () => linksPacked([...chunk(), { barId: 'b-one', state: 'wafer', visitId: 'SECRET_TWICE' }, { barId: 'b-one', state: 'wafer', visitId: 'SECRET_TWICE' }]), pattern: /duplicate|twice/i, secret: 'SECRET_TWICE' },
+    { label: 'the same bar and visit twice', rows: () => linksPacked([{ barId: 'b-one', state: 'wafer', visitId: 'SECRET_TWICE' }, { barId: 'b-one', state: 'wafer', visitId: 'SECRET_TWICE' }]), pattern: /duplicate|twice/i, secret: 'SECRET_TWICE' },
     { label: 'none twice on one bar', rows: () => linksPacked([{ barId: 'b-none', state: 'none', visitId: null }, { barId: 'b-none', state: 'none', visitId: null }]), pattern: /duplicate|twice/i },
     { label: 'a missing column', rows: () => { const { visitId: _visitId, ...columns } = linksPacked([{ barId: 'b-none', state: 'none', visitId: null }]).columns; return { count: 1, columns }; }, pattern: /column/i },
     { label: 'an unexpected column', rows: () => { const packed = linksPacked([{ barId: 'b-none', state: 'none', visitId: null }]); return { ...packed, columns: { ...packed.columns, SECRET_EXTRA: ['x'] } }; }, pattern: /column/i, secret: 'SECRET_EXTRA' },
@@ -322,6 +328,18 @@ describe('decodeMccVisitMotions', () => {
     { label: 'out-of-order visitId at same start and id', requested: ['v1', 'v2'], rows: () => motionsPacked([motionRow({ visitId: 'v2' }), motionRow({ visitId: 'v1' })]), pattern: /order/i },
     { label: 'non-null visitId before null visitId at same start and id', rows: () => motionsPacked([motionRow({ visitId: 'v1', type: 'unknown', id: null, moduleId: null, motion: null }), motionRow({ visitId: null, type: 'gap', id: null, moduleId: null, motion: null })]), pattern: /order/i },
     { label: 'same bar id and visit twice', rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR' }), motionRow({ id: 'SECRET_BAR' })]), pattern: /duplicate|twice/i, secret: 'SECRET_BAR' },
+    ...([
+      { start: DAY_FROM + 1 },
+      { end: DAY_FROM + 23_000 },
+      { moduleId: 'LL2' },
+      { motion: 'Vent' },
+      { fromId: 'LL1', toId: 'PM1' },
+    ] satisfies Partial<MccVisitMotionRow>[]).map(changes => ({
+      label: `a different ${Object.keys(changes).join('/')} for the same physical bar`,
+      requested: ['v1', 'v2'],
+      rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR' }), motionRow({ id: 'SECRET_BAR', visitId: 'v2', ...changes })]),
+      pattern: /conflict/i, secret: 'SECRET_BAR',
+    })),
     { label: 'same unlinked bar id twice', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_UNL' }), motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_UNL' })]), pattern: /duplicate|twice/i, secret: 'SECRET_UNL' },
     { label: 'same bar id as bar and unlinked', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_BAR' }), motionRow({ visitId: 'v1', type: 'bar', id: 'SECRET_BAR' })]), pattern: /duplicate|twice|conflict/i, secret: 'SECRET_BAR' },
     { label: 'invalid row type', rows: () => motionsPacked([motionRow({ type: 'SECRET_TYPE' as never })]), pattern: /type/i, secret: 'SECRET_TYPE' },

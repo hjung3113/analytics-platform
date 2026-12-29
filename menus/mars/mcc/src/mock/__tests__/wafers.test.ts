@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { emptyGlobal, packColumnarRows } from '@ap/contracts';
 import {
   MCC_VISIT_MOTIONS_DICTIONARY, MCC_VISIT_MOTIONS_MAX_ROWS, MCC_LOT_VISITS_MAX_ROWS,
@@ -10,6 +12,8 @@ import {
   MCC_MEASURING_EQUIPMENT, mccMock, mccWaferSource,
 } from '../index';
 import { baseChunkVersion } from '../version';
+import { completeOrdinaryLots, ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
+import { publishVisitMotions } from '../observations';
 
 const at = (text: string) => Date.parse(`${text}Z`);
 const DAY = 24 * 3_600_000;
@@ -17,6 +21,286 @@ const ORDINARY = 'PHOTO0103';
 const linksOf = (equipment: string, from: number, to: number) => generateMccWaferLinks(equipment, from, to, mccWaferSource);
 
 describe('synthetic wafer story', () => {
+  it.each(['mcc.bars', 'mcc.waferLinks'])('rejects the previously issued ordinary version at %s', id => {
+    const endpoint = mccMock.find(entry => entry.spec.id === id)!;
+    const params = { from: '2026-09-25T09:00:00', to: '2026-09-25T09:30:00', version: 'v1-eb9e5d60' };
+    expect(() => endpoint.handle({ equipment: [{ equipmentId: ORDINARY }], context: emptyGlobal, params, actor: 'engineer' } as never))
+      .toThrow('chunk_version_changed');
+  });
+
+  it.each([
+    [1, '7e4cf9484f8b7bf2cd3bd3a740ac02e155947459342b9adf99fe345011206867'],
+    [2, 'b804302d78a8b989706ce53b5a215ba1c867f7d6396d655a2726ec5f1cad1de0'],
+  ])('preserves the measuring bar payload over %i days', (days, original) => {
+    const from = at('2026-09-25T09:00:00');
+    const chunks = splitMccChunks(from, from + days * DAY);
+    const digest = createHash('sha256');
+    for (const chunk of chunks) {
+      digest.update(JSON.stringify(generateMccBars(MCC_MEASURING_EQUIPMENT, chunk.fromMs, chunk.toMs)));
+    }
+    expect(digest.digest('hex')).toBe(original);
+  });
+
+  it.each([ORDINARY, MCC_MEASURING_EQUIPMENT])('uses exact visit IDs on %s', equipment => {
+    const from = at('2026-09-25T09:00:00');
+    const visit = generateMccWaferVisits(equipment, from, from + 30 * 60_000, mccWaferSource).find(v => v.visitId.endsWith(':W0'))!;
+    const lot = generateMccLotVisits(equipment, visit.visitId, mccWaferSource);
+    expect(lot.some(v => v.visitId === visit.visitId)).toBe(true);
+    expect(generateMccLotVisits(equipment, visit.visitId.replace(/W0$/, 'W00'), mccWaferSource)).toEqual([]);
+  });
+
+  it('omits a plausible missing pool visit without scanning the intervening span', () => {
+    const from = at('2026-09-25T09:00:00');
+    const visit = generateMccWaferVisits(MCC_MEASURING_EQUIPMENT, from, from + 60_000, mccWaferSource)[0]!;
+    const cycleMs = mccWaferSource.lockCycleMs;
+    const missingCycle = Math.floor((from - 100 * DAY) / cycleMs);
+    const missing = `PHOTO0108:LL1:C${missingCycle}:W0`;
+    let reads = 0;
+    const read = (generate: typeof mccWaferSource.generateBars) => (equipment: string, start: number, end: number) => {
+      if (++reads > 40) throw new Error('read crossed the space between visit IDs');
+      return generate(equipment, start, end).filter(row =>
+        row.fromId !== 'LL1' || Math.floor(row.start / cycleMs) !== missingCycle);
+    };
+    const source = {
+      ...mccWaferSource,
+      generateBars: read(mccWaferSource.generateBars),
+      generateCompleteBars: read(mccWaferSource.generateCompleteBars),
+    };
+    const solo = generateMccVisitMotions(MCC_MEASURING_EQUIPMENT, [visit.visitId], mccWaferSource);
+    expect(solo.some(row => row.type === 'bar')).toBe(true);
+    expect(generateMccVisitMotions(MCC_MEASURING_EQUIPMENT, [visit.visitId, missing], source)).toEqual(solo);
+  });
+
+  it('resolves two distant pool visits locally and stops the shared scan at the cap', () => {
+    const later = at('2026-09-25T09:00:00');
+    const earlier = later - 100 * DAY;
+    const equipment = MCC_MEASURING_EQUIPMENT;
+    const ids = [earlier, later].map(from => generateMccWaferVisits(equipment, from, from + 60_000, mccWaferSource)[0]!.visitId);
+    const observed: number[] = [];
+    const source = {
+      ...mccWaferSource,
+      generateCompleteBars: (id: string, from: number, to: number) => {
+        assert.ok(Math.min(Math.abs(from - earlier), Math.abs(from - later)) < DAY);
+        observed.push(from);
+        return mccWaferSource.generateCompleteBars(id, from, to);
+      },
+    };
+    expect(() => generateMccVisitMotions(equipment, ids, source)).toThrow(/maxRows/);
+    expect(observed.some(from => Math.abs(from - earlier) < DAY)).toBe(true);
+    expect(observed.some(from => Math.abs(from - later) < DAY)).toBe(true);
+  });
+
+  it('counts authorized zero-bar bounds when finding shared rows', () => {
+    const visit = (visitId: string, enteredAt: number, leftAt: number) => ({
+      visitId, enteredAt, leftAt, enteredState: 'known' as const, leftState: 'known' as const, lotId: null, waferName: null,
+    });
+    const gap = { type: 'gap' as const, id: null, moduleId: 'PM1', start: 20, end: 30, motion: null, fromId: null, toId: null };
+    const bar = { ...gap, type: 'bar' as const, id: 'bar', start: 110, end: 120, motion: 'Process' };
+    const rows = publishVisitMotions([
+      { row: visit('without-bars', 10, 50), lock: 'LL1', bars: [] },
+      { row: visit('with-bars', 100, 130), lock: 'LL1', bars: [bar] },
+    ], (from, to) => {
+      expect([from, to]).toEqual([10, 130]);
+      return [{ bar: gap, visitIds: null }];
+    });
+    expect(rows).toContainEqual({ ...gap, visitId: null });
+    expect(rows).toContainEqual({ ...gap, type: 'unknown', visitId: 'without-bars', moduleId: null, start: 10, end: 50 });
+  });
+
+  it('stops shared-row reads as soon as the authorized cap is exceeded', () => {
+    const bar: MccBarRow = { type: 'bar', id: 'linked', start: 1, end: 2, moduleId: 'PM1', motion: 'Process', fromId: null, toId: null };
+    const visit = {
+      row: { visitId: 'v1', enteredAt: 1, leftAt: 120 * DAY, enteredState: 'known' as const, leftState: 'known' as const, lotId: null, waferName: null },
+      lock: 'PM1', bars: [bar],
+    };
+    let windows = 0;
+    expect(() => publishVisitMotions([visit], function* () {
+      assert.equal(++windows, 1);
+      for (let i = 0; i < MCC_VISIT_MOTIONS_MAX_ROWS; i++) {
+        yield { bar: { ...bar, id: `unlinked-${i}` }, visitIds: null };
+      }
+    })).toThrow(/maxRows/);
+    expect(windows).toBe(1);
+  });
+
+  it('masks the entire shared Pumping link when one membership is unknown', () => {
+    const from = at('2026-09-25T18:00:00');
+    const bars = generateMccBars(ORDINARY, from, from + DAY);
+    const bar = bars.find(row => row.motion === 'Pumping' && row.id?.endsWith(':663096:0'))!;
+    expect(linksOf(ORDINARY, from, from + DAY).filter(row => row.barId === bar.id))
+      .toEqual([{ barId: bar.id, state: 'unknown', visitId: null }]);
+  });
+
+  it.each([
+    ['entry', 'PHOTO0103:LL1:S663087:W0'],
+    ['between transfers', 'PHOTO0103:LL1:S663089:W0'],
+    ['exit', 'PHOTO0103:LL1:S663088:W1'],
+  ])('declares the exact %s hole from the observations of the visit', (kind, id) => {
+    const visit = generateMccLotVisits(ORDINARY, id, mccWaferSource).find(v => v.visitId === id)!;
+    const motions = generateMccVisitMotions(ORDINARY, [id], mccWaferSource);
+    const bars = motions.filter(row => row.type === 'bar');
+    let start: number | null, end: number | null;
+    if (kind === 'entry') {
+      start = visit.enteredAt;
+      end = bars[0]!.start;
+    } else if (kind === 'exit') {
+      start = Math.max(...bars.map(bar => bar.end));
+      end = visit.leftAt;
+    } else {
+      const transfers = bars.filter(bar => bar.fromId !== null);
+      const broken = transfers.findIndex((bar, i) => i > 0 && transfers[i - 1]!.toId !== bar.fromId);
+      expect(broken).toBeGreaterThan(0);
+      start = transfers[broken - 1]!.end;
+      end = transfers[broken]!.start;
+    }
+    expect(motions).toContainEqual({
+      type: 'unknown', visitId: id, start, end, id: null, moduleId: null, motion: null, fromId: null, toId: null,
+    });
+  });
+
+  it('stops observations at the source boundary with the final lock wafer still inside', () => {
+    const cutoff = ORDINARY_OBSERVED_THROUGH;
+    const open = 'PHOTO0103:LL1:S663115:W24';
+    const visits = generateMccWaferVisits(ORDINARY, cutoff - 1, cutoff, mccWaferSource);
+    expect(visits.find(visit => visit.visitId === open)).toMatchObject({ leftAt: null, leftState: 'outside' });
+    expect(generateMccWaferVisits(ORDINARY, cutoff, cutoff + DAY, mccWaferSource)).toEqual([]);
+    expect(generateMccBars(ORDINARY, cutoff, cutoff + DAY)).toEqual([]);
+  });
+
+  it('tracks every wafer through complete ordinary Lots for 48 hours before masking', () => {
+    const until = ORDINARY_OBSERVED_THROUGH;
+    const lastEnd = new Map<string, number>();
+    let lots = 0;
+    for (const lot of completeOrdinaryLots(ORDINARY, until - 2 * DAY, until)) {
+      lots++;
+      assert.ok(lot.slotStart >= (lastEnd.get(lot.lock) ?? -Infinity));
+      lastEnd.set(lot.lock, lot.slotEnd);
+      assert.equal(lot.visits.length, 25);
+      const lock = new Set<number>();
+      const admitted = new Set<number>();
+      const occupancy = new Map<string, number>();
+      let lockBusyUntil = -Infinity;
+      const moves = lot.bars.flatMap(bar => bar.fromId === null && bar.motion !== 'Vent'
+        ? [{ at: bar.start, end: false, bar }]
+        : [{ at: bar.start, end: false, bar }, { at: bar.end, end: true, bar }])
+        .sort((a, b) => a.at - b.at || Number(b.end) - Number(a.end));
+      for (const { at, end, bar } of moves) {
+        const wafer = bar.waferIndex;
+        if (bar.fromId === null) {
+          if (bar.moduleId !== lot.lock) {
+            assert.equal(occupancy.get(bar.moduleId), wafer >= 0 ? wafer : undefined);
+            continue;
+          }
+          const count = bar.waferCount!;
+          assert.ok(count === 1 || count === 2);
+          if (bar.motion === 'Pumping') {
+            assert.equal(lock.size, 0);
+            for (let i = wafer; i < wafer + count; i++) {
+              assert.equal(admitted.has(i), false);
+              assert.equal(lot.visits[i]!.enteredAt, at);
+              admitted.add(i);
+              lock.add(i);
+            }
+          } else if (end) {
+            for (let i = wafer; i < wafer + count; i++) {
+              if (lot.visits[i]!.leftAt === null) continue;
+              assert.equal(lot.visits[i]!.leftAt, at);
+              assert.equal(lock.delete(i), true);
+            }
+          } else {
+            assert.equal(lock.size, count);
+            for (let i = wafer; i < wafer + count; i++) assert.ok(lock.has(i));
+          }
+          lockBusyUntil = bar.end;
+          continue;
+        }
+        if (end) {
+          assert.equal(occupancy.get(bar.moduleId), wafer);
+          occupancy.delete(bar.moduleId);
+          if (bar.toId === lot.lock) {
+            assert.ok(at >= lockBusyUntil);
+            assert.ok(lock.size < 2);
+            assert.equal(lock.has(wafer), false);
+            lock.add(wafer);
+          } else {
+            assert.equal(occupancy.has(bar.toId!), false);
+            occupancy.set(bar.toId!, wafer);
+          }
+        } else {
+          if (bar.fromId === lot.lock) {
+            assert.ok(at >= lockBusyUntil);
+            assert.equal(lock.delete(wafer), true);
+          } else {
+            assert.equal(occupancy.get(bar.fromId), wafer);
+            occupancy.delete(bar.fromId);
+          }
+          assert.equal(occupancy.has(bar.moduleId), false);
+          occupancy.set(bar.moduleId, wafer);
+        }
+      }
+      assert.equal(occupancy.size, 0);
+      assert.equal(admitted.size, 25);
+      assert.equal(lock.size, lot.visits.filter(visit => visit.leftAt === null).length);
+    }
+    assert.equal(lots, 4 * 64);
+  });
+
+  it('gives a Lot short one- or two-wafer lock cycles and varies the second-stay Purge', () => {
+    const from = at('2026-09-25T09:00:00');
+    const durations: number[] = [];
+    const standardPurges = new Set<number>();
+    let slowLots = 0;
+    let ordinaryLots = 0;
+    for (const lot of completeOrdinaryLots(ORDINARY, from, from + DAY)) {
+      const pumps = lot.bars.filter(bar => bar.motion === 'Pumping');
+      const vents = lot.bars.filter(bar => bar.motion === 'Vent');
+      expect(pumps).toHaveLength(13);
+      expect(vents).toHaveLength(13);
+      for (const visit of lot.visits) {
+        if (visit.leftAt !== null) durations.push(visit.leftAt - visit.enteredAt);
+      }
+      const purges = lot.bars.filter(bar => bar.motion === 'Purge' && bar.waferIndex >= 0);
+      const slow = purges.filter(bar => bar.end - bar.start >= 6_000);
+      if (slow.length) slowLots++;
+      else ordinaryLots++;
+      for (const bar of purges) {
+        const duration = bar.end - bar.start;
+        if (duration >= 6_000) {
+          expect(duration).toBeLessThanOrEqual(8_000);
+          expect(bar.id.split(':').slice(-2)).toEqual(['1', '0']);
+        } else {
+          expect(duration).toBeGreaterThanOrEqual(2_000);
+          expect(duration).toBeLessThanOrEqual(4_000);
+          standardPurges.add(duration);
+        }
+      }
+    }
+    expect(standardPurges.size).toBeGreaterThan(10);
+    expect(slowLots).toBeGreaterThan(10);
+    expect(ordinaryLots).toBeGreaterThan(slowLots);
+    durations.sort((a, b) => a - b);
+    const quantiles = [0, 0.1, 0.5, 0.9, 0.99, 1].map(q => durations[Math.floor(q * (durations.length - 1))]);
+    expect(durations.filter(ms => 90_000 <= ms && ms <= 200_000).length / durations.length, `visit lengths in ms: ${quantiles.join(', ')}`).toBeGreaterThan(0.85);
+    expect(durations.filter(ms => ms > 200_000).length / durations.length).toBeGreaterThan(0.01);
+  });
+
+  it.each([ORDINARY, MCC_MEASURING_EQUIPMENT])('keeps whole-visit facts across both period edges on %s', equipment => {
+    const from = at('2026-09-25T09:00:00');
+    const to = from + 30 * 60_000;
+    const visits = generateMccWaferVisits(equipment, from, to, mccWaferSource);
+    const visit = visits.find(v => v.enteredAt !== null && v.leftAt !== null && v.leftAt - v.enteredAt > 60_000)!;
+    const start = visit.enteredAt! + 30_000;
+    const end = visit.leftAt! - 30_000;
+    expect(generateMccWaferVisits(equipment, start, end, mccWaferSource).find(v => v.visitId === visit.visitId)).toEqual(visit);
+    const bars = new Map(generateMccBars(equipment, visit.enteredAt!, visit.leftAt!).map(row => [row.id, row]));
+    const expected = linksOf(equipment, visit.enteredAt!, visit.leftAt!)
+      .filter(link => link.visitId === visit.visitId)
+      .map(link => ({ ...bars.get(link.barId)!, visitId: visit.visitId }))
+      .sort((a, b) => a.start - b.start || (a.id! < b.id! ? -1 : 1));
+    expect(expected.some(bar => bar.start < start)).toBe(true);
+    expect(expected.some(bar => bar.end > end)).toBe(true);
+    expect(generateMccVisitMotions(equipment, [visit.visitId], mccWaferSource).filter(row => row.type === 'bar')).toEqual(expected);
+  });
   const group = (rows: readonly MccWaferLinkRow[]) => {
     const byBar = new Map<string, MccWaferLinkRow[]>();
     for (const row of rows) byBar.set(row.barId, [...(byBar.get(row.barId) ?? []), row]);
@@ -75,7 +359,7 @@ describe('synthetic wafer story', () => {
     expect([...links.values()].some(rows => rows.filter(row => row.state === 'wafer').length >= 2)).toBe(true);
     expect([...links.values()].flat().some(row => row.state === 'none')).toBe(true);
     expect([...links.values()].flat().some(row => row.state === 'unknown')).toBe(true);
-    expect(new Set(visits.map(row => row.enteredState))).toEqual(new Set(['known', 'outside', 'unknown']));
+    expect(new Set(visits.map(row => row.enteredState))).toEqual(new Set(['known', 'unknown']));
     expect(new Set(visits.map(row => row.leftState))).toEqual(new Set(['known', 'outside', 'unknown']));
     expect(visits.some(row => row.waferName === null && row.lotId !== null)).toBe(true);
     expect(visits.some(row => row.lotId === null && row.waferName !== null)).toBe(true);
@@ -116,19 +400,18 @@ describe('synthetic wafer story', () => {
     expect(fresh.length).toBeGreaterThan(0);
   });
 
-  it('reads a chunk of visits alone with the same visit rows it has inside a longer period (with period-edge state)', () => {
+  it.each([ORDINARY, MCC_MEASURING_EQUIPMENT])('keeps every visit row identical in a chunk and a longer period (%s)', equipment => {
     const from = at('2026-09-25T00:00:00'), to = at('2026-09-25T04:00:00');
-    const longVisits = generateMccWaferVisits(ORDINARY, from, to, mccWaferSource);
+    const longVisits = generateMccWaferVisits(equipment, from, to, mccWaferSource);
     const byId = new Map(longVisits.map(v => [v.visitId, v]));
     for (const chunk of splitMccChunks(from, to)) {
-      const chunkVisits = generateMccWaferVisits(ORDINARY, chunk.fromMs, chunk.toMs, mccWaferSource);
+      const chunkVisits = generateMccWaferVisits(equipment, chunk.fromMs, chunk.toMs, mccWaferSource);
       for (const v of chunkVisits) {
         const inLong = byId.get(v.visitId);
         expect(inLong).toBeDefined();
         expect(v.waferName).toBe(inLong?.waferName);
         expect(v.lotId).toBe(inLong?.lotId);
-        if (v.enteredState === 'known' && inLong?.enteredState === 'known') expect(v.enteredAt).toBe(inLong.enteredAt);
-        if (v.leftState === 'known' && inLong?.leftState === 'known') expect(v.leftAt).toBe(inLong.leftAt);
+        expect(v).toEqual(inLong);
       }
     }
   });
@@ -300,8 +583,8 @@ describe('synthetic wafer story', () => {
   });
 
   it('obeys physical rules over 48 hours on ordinary equipment (single-wafer chamber, single-move robot, connected routes, Lot structure, 1-3% unknown)', () => {
-    const from = at('2026-09-25T09:00:00');
-    const to = from + 2 * DAY;
+    const to = ORDINARY_OBSERVED_THROUGH;
+    const from = to - 2 * DAY;
     const bars = generateMccBars(ORDINARY, from, to);
     const links = generateMccWaferLinks(ORDINARY, from, to, mccWaferSource);
     const barById = new Map<string, MccBarRow>();
@@ -369,7 +652,7 @@ describe('synthetic wafer story', () => {
 
       const purges = sorted.filter(b => b.motion === 'Purge');
       if (purges.length > chamberStays) extraPurge += 1;
-      if (purges.some(b => b.end - b.start >= 10_000)) slowPurge += 1;
+      if (purges.some(b => b.end - b.start >= 6_000)) slowPurge += 1;
     }
     expect(stay2).toBeGreaterThan(stay1);
     expect(stay1).toBeGreaterThan(0);
