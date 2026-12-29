@@ -22,6 +22,7 @@ import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
+import { lockWorkspaceActor } from '../auth/index.js';
 import { lockManagedSystem } from '../managed-systems/index.js';
 import {
   actorSurveyReadScope,
@@ -511,14 +512,29 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     input: SaveDraftInput;
     idempotency?: { key: string; requestHash: string };
   }) {
-    const { actor, input, idempotency } = a;
-    const workspaceId = actor.workspace_id;
+    const { input, idempotency } = a;
+    const workspaceId = a.actor.workspace_id;
+    const actorIdentity = { workspaceId, actorId: a.actor.actor_id };
 
-    async function write(tx: Tx, s: SurveyRow) {
+    async function lockForSave(tx: Tx) {
+      const survey = await lockSurvey(tx, workspaceId, a.surveyId);
+      if (!survey) throw new HttpError('not_found.record', 'survey not found');
+      const system = await lockManagedSystem(tx, workspaceId, survey.primary_managed_system_id);
+      if (!system) throw new HttpError('not_found.record', 'managed system not found');
+      // Wait for the operator's Actor update while allowing grant commands' NO KEY UPDATE lock.
+      const current = await lockWorkspaceActor(tx, actorIdentity, 'key share');
+      if (!current) throw new HttpError('auth.session_invalid', 'session actor not active');
+      const actor: SurveysActor = { workspace_id: workspaceId, actor_id: current.id, role_level: current.role_level };
+      await requireManage(deps, tx, actor, survey);
+      return { actor, survey, system };
+    }
+
+    async function write(tx: Tx, { actor, survey: s, system }: Awaited<ReturnType<typeof lockForSave>>) {
       draft(s);
       assertSurveyVersion(s, a.expectedUpdatedAt);
 
-      const rows = await lockQuestions(tx, workspaceId, s.id);
+      // Question mutations serialize on the locked parent Survey.
+      const rows = await listQuestions(tx, workspaceId, s.id);
       const previous = new Map(rows.map((q) => [q.id, q]));
       const entries = input.questions.map((question, sortOrder) => {
         const id = question.id.toLowerCase();
@@ -535,9 +551,6 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       if (input.outcome_task_id != null && s.type !== 'outcome') {
         validation('only Outcome Surveys may measure a Task', ['outcome_task_id']);
       }
-      const system = await lockManagedSystem(tx, workspaceId, s.primary_managed_system_id);
-      if (!system) throw new HttpError('not_found.record', 'managed system not found');
-      await requireManage(deps, tx, actor, s);
       if (system.archived_at)
         throw new HttpError('conflict.parent_archived', 'managed system archived');
 
@@ -603,24 +616,17 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     }
 
     return deps.db.transaction(async (tx) => {
-      async function lockManageableSurvey() {
-        const survey = await lockSurvey(tx, workspaceId, a.surveyId);
-        if (!survey) throw new HttpError('not_found.record', 'survey not found');
-        await requireManage(deps, tx, actor, survey);
-        return survey;
-      }
-
-      if (idempotency === undefined) return write(tx, await lockManageableSurvey());
+      if (idempotency === undefined) return write(tx, await lockForSave(tx));
       const result = await deps.idempotencyService.runIdempotent<SurveyDraftDetailDto>(
         tx,
-        actor.actor_id,
+        actorIdentity.actorId,
         idempotency.key,
         idempotency.requestHash,
-        async () => ({ status: 200, body: await write(tx, await lockManageableSurvey()) }),
+        async () => ({ status: 200, body: await write(tx, await lockForSave(tx)) }),
         {
           responseBodyMaxBytes: DRAFT_REPLAY_MAX_BYTES,
           beforeReplay: async ({ body }) => {
-            const survey = await lockManageableSurvey();
+            const { actor, survey } = await lockForSave(tx);
             const storedLink = body.outcome_task_link;
             if (!storedLink) return;
             const currentLink = await readOutcomeTaskLink(tx, actor, survey.id);

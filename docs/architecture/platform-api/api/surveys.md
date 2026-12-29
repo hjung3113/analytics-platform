@@ -292,8 +292,9 @@ A successful response is `200` with the draft detail described below. A
 successful save advances `updated_at` by at least one millisecond, including
 when every submitted value matches the stored draft. The Survey, question
 set, measured Task link, and the existing Survey, question, and Entity Link
-audit events are committed together. After the Managed System lock wait, the
-command rechecks Survey read and management access before writing.
+audit events are committed together. A save or matched replay checks Survey
+read and management access once, after locking the Survey, Managed System, and
+Actor in that order, using the current Role Level from the locked Actor row.
 
 ### Existing Survey list and mutation commands
 
@@ -353,8 +354,8 @@ Errors: `validation.failed`, `validation.malformed_idempotency_key`,
 `200` with the Survey DTO. Open also accepts optional `If-Match` with the same
 timestamp and error format as the versioned draft save. A transition key binds
 the action and Survey ID. A matching retry returns the stored response subject to
-current Survey read access. Open replays with an omitted `If-Match` or any valid
-timestamp, including for keys stored before the versioned draft API. On first
+current Survey read access. Open replays with an omitted `If-Match` or any timestamp
+in that format, including for keys stored before the versioned draft API. On first
 execution, Open checks any supplied version under the Survey lock before
 transitioning. A stale version returns
 `409 conflict.stale_write` and stores no receipt, so the same key can be retried

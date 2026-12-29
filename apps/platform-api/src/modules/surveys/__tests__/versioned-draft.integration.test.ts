@@ -5,16 +5,17 @@ import {
   surveyDetailDtoSchema,
 } from '@ap/feature-shared';
 import type { FastifyInstance, InjectOptions } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setActorRole } from '../../../cli/set-actor-role.js';
 import { loadConfig } from '../../../config.js';
-import { type DbHandle, createDb } from '../../../db/client.js';
+import { type DbHandle, createDb, dbOnClient } from '../../../db/client.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { defined } from '../../../test-support/defined.js';
 import { uid } from '../../../test-support/ids.js';
-import { afterLockWait } from '../../../test-support/lock-wait.js';
+import { LOCK_OBSERVATION_MS, afterLockWait, whileLockHeld } from '../../../test-support/lock-wait.js';
 import { expireCapabilityGrant, grantCapability } from '../../../test-support/permissions-fixtures.js';
 import {
   cleanupSystemRecoveryFixtures,
@@ -36,6 +37,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
   let app: FastifyInstance;
   let admin: string;
   let adminId: string;
+  let adminExternalId: string;
   let systemId: string;
   let slug: string;
   const actorIds: string[] = [];
@@ -50,11 +52,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
   });
 
   beforeEach(async () => {
-    const externalId = uid('mock-admin-draft');
-    const actor = await insertActorRow(migrate, { workspaceId, externalId, roleLevel: 'admin' });
+    adminExternalId = uid('mock-admin-draft');
+    const actor = await insertActorRow(migrate, { workspaceId, externalId: adminExternalId, roleLevel: 'admin' });
     adminId = actor.id;
     actorIds.push(adminId);
-    admin = await loginAs(app, externalId);
+    admin = await loginAs(app, adminExternalId);
   });
 
   afterAll(async () => {
@@ -68,6 +70,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
           or detail->>'survey_id' in (select id::text from (${surveys}) s)
           or subject_id in (select id from core.entity_links where source_id in (${surveys}))
           or actor_id=any($3::uuid[])
+          or (event_type='actor_role_changed' and subject_id=any($3::uuid[]))
         )`,
         [workspaceId, systemId, actorIds],
       );
@@ -188,6 +191,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     return result.rows;
   }
 
+  function demoteAdmin() {
+    return setActorRole(migrate, { workspaceId, externalId: adminExternalId, role: 'user' });
+  }
+
   it('replays the original committed draft save without advancing its version or auditing twice', async () => {
     const survey = await createDraft();
     const body = { ...draftBody, title: 'Stored save', questions: [question()] };
@@ -204,6 +211,56 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     expect(await get(survey.id)).toEqual(committed);
     expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
   });
+
+  it.each(['same draft', 'different drafts'] as const)(
+    'serializes concurrent UUID spellings for the %s',
+    async (target) => {
+      const firstDraft = await createDraft();
+      const secondDraft = target === 'same draft' ? firstDraft : await createDraft();
+      const key = `a${randomUUID().slice(1)}`;
+      const body = { ...draftBody, title: 'Saved with one key' };
+
+      const [first, second] = await whileLockHeld(
+        migrate.pool,
+        ['select id from survey.surveys where workspace_id=$1 and id=any($2::uuid[]) for update', [
+          workspaceId, [firstDraft.id, secondDraft.id],
+        ]],
+        async ({ waitForBlocked, release }) => {
+          const pending = [keyedSave(firstDraft, body, key)];
+          try {
+            await waitForBlocked(1);
+            pending.push(keyedSave(secondDraft, body, key.toUpperCase()));
+            // Both commands queue before either can write its receipt. A canonical key makes the second wait on the first.
+            await waitForBlocked(2);
+          } finally {
+            await release();
+            await Promise.allSettled(pending);
+          }
+          return [await defined(pending[0]), await defined(pending[1])] as const;
+        },
+      );
+
+      expect(first.statusCode, first.body).toBe(200);
+      const committed = first.json<DraftDetail>();
+      expect(await get(firstDraft.id)).toEqual(committed);
+      expect(await surveyUpdateAudits(firstDraft.id)).toHaveLength(1);
+      if (target === 'same draft') {
+        expect(second.statusCode, second.body).toBe(200);
+        expect(second.json()).toEqual(committed);
+      } else {
+        expect(second.statusCode, second.body).toBe(409);
+        expect(second.json()).toMatchObject({ code: 'conflict.idempotency_key_reuse' });
+        expect(await get(secondDraft.id)).toMatchObject({
+          title: draftBody.title, updated_at: secondDraft.updated_at,
+        });
+        expect(await surveyUpdateAudits(secondDraft.id)).toEqual([]);
+      }
+      const receipts = await migrate.pool.query(
+        'select 1 from core.idempotency_keys where actor_id=$1 and key=$2', [adminId, key],
+      );
+      expect(receipts.rowCount).toBe(1);
+    },
+  );
 
   it('replays a draft detail larger than the default 16 KiB response bound', async () => {
     const survey = await createDraft();
@@ -312,6 +369,123 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
       [workspaceId, defined(body.questions[0]).id],
     );
     expect(questionAudits.rows).toEqual([]);
+  });
+
+  it.each(['keyed', 'unkeyed'] as const)(
+    'refuses a %s draft save after Admin demotion during the Managed System lock wait',
+    async (mode) => {
+      const survey = await createDraft();
+      const observer = await developer(false);
+      const before = await get(survey.id, observer);
+      const audits = await surveyUpdateAudits(survey.id);
+      const response = await afterLockWait(
+        migrate.pool,
+        ['select id from core.managed_systems where workspace_id=$1 and id=$2 for update', [workspaceId, systemId]],
+        () => request('PUT', `/surveys/${survey.id}/draft`, {
+          body: { ...draftBody, title: 'Must not persist' }, version: survey.updated_at, key: mode === 'keyed',
+        }),
+        demoteAdmin,
+      );
+
+      expect(response.statusCode, response.body).toBe(404);
+      expect(response.json()).toMatchObject({ code: 'not_found.record' });
+      expect(await get(survey.id, observer)).toEqual(before);
+      expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+      const receipts = await migrate.pool.query(
+        'select 1 from core.idempotency_keys where actor_id=$1', [adminId],
+      );
+      // Only the create command owns a receipt before this attempt.
+      expect(receipts.rowCount).toBe(1);
+    },
+  );
+
+  it('refuses a matched draft replay after Admin demotion during the Survey lock wait', async () => {
+    const survey = await createDraft();
+    const body = { ...draftBody, title: 'Stored success' };
+    const key = randomUUID();
+    const first = await keyedSave(survey, body, key);
+    expect(first.statusCode, first.body).toBe(200);
+    const observer = await developer(false);
+    const before = await get(survey.id, observer);
+    const audits = await surveyUpdateAudits(survey.id);
+
+    const replay = await afterLockWait(
+      migrate.pool,
+      ['select id from survey.surveys where workspace_id=$1 and id=$2 for update', [workspaceId, survey.id]],
+      () => keyedSave(survey, body, key),
+      demoteAdmin,
+    );
+
+    expect(replay.statusCode, replay.body).toBe(404);
+    expect(replay.json()).toMatchObject({ code: 'not_found.record' });
+    expect(replay.body).not.toContain(body.title);
+    expect(await get(survey.id, observer)).toEqual(before);
+    expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+  });
+
+  it('waits for an in-flight Admin demotion before judging a draft save', async () => {
+    const survey = await createDraft();
+    const observer = await developer(false);
+    const before = await get(survey.id, observer);
+    const audits = await surveyUpdateAudits(survey.id);
+    const client = await migrate.pool.connect();
+    let pending: ReturnType<typeof save> | undefined;
+    try {
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const pid = defined(rows[0]).pid;
+      await setActorRole(
+        { ...migrate, db: dbOnClient(client) },
+        { workspaceId, externalId: adminExternalId, role: 'user' },
+        {
+          afterUpdate: async () => {
+            pending = save(survey, { ...draftBody, title: 'Must not persist' });
+            pending.catch(() => undefined);
+            await vi.waitFor(async () => {
+              const blocked = await migrate.pool.query(
+                'select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [pid],
+              );
+              expect(blocked.rowCount, 'save blocked by the role change').toBe(1);
+            }, { timeout: LOCK_OBSERVATION_MS, interval: 20 });
+          },
+        },
+      );
+    } finally {
+      client.release();
+      await pending;
+    }
+
+    const response = await defined(pending);
+    expect(response.statusCode, response.body).toBe(404);
+    expect(response.json()).toMatchObject({ code: 'not_found.record' });
+    expect(await get(survey.id, observer)).toEqual(before);
+    expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+  });
+
+  it('saves with retained Survey grants and hides the Task link after Admin demotion', async () => {
+    const measured = await task();
+    const survey = await createDraft(measured.id);
+    expect((await get(survey.id)).outcome_task_link).toMatchObject({
+      visibility_state: 'allowed', target_id: measured.id,
+    });
+    await grantCapability(migrate, workspaceId, adminId, 'survey.read', systemId, adminId);
+    await grantCapability(migrate, workspaceId, adminId, 'survey.manage', systemId, adminId);
+
+    const response = await afterLockWait(
+      migrate.pool,
+      ['select id from core.managed_systems where workspace_id=$1 and id=$2 for update', [workspaceId, systemId]],
+      () => save(survey, { ...draftBody, title: 'Saved with Survey grants' }),
+      demoteAdmin,
+    );
+
+    expect(response.statusCode, response.body).toBe(200);
+    const committed = response.json<DraftDetail>();
+    expect(committed).toMatchObject({
+      title: 'Saved with Survey grants',
+      outcome_task_link: { visibility_state: 'hidden' },
+    });
+    expect(response.body).not.toContain(measured.id);
+    expect(await get(survey.id)).toEqual(committed);
+    expect(await surveyUpdateAudits(survey.id)).toHaveLength(1);
   });
 
   it('allows only one competing save for a version and returns the winning version to the stale writer', async () => {
