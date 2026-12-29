@@ -1015,3 +1015,94 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
   assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
   assert.deepEqual(violations, []);
 });
+
+// #5083: PR turbo test/typecheck result reuse is restricted to platform-typecheck and platform-test,
+// skipped on cold runs (TURBO_FORCE) and docs-only runs, and keeps least permissions.
+function checkPrTurboResultsWorkflow(yaml) {
+  const doc = parse(yaml);
+  assert.deepEqual(doc.permissions, { contents: 'read' }, 'top-level permissions must stay contents: read');
+
+  const allowedJobs = new Set(['platform-typecheck', 'platform-test']);
+  const allowedPerms = { contents: 'read', actions: 'read', 'pull-requests': 'read' };
+
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    const steps = job.steps ?? [];
+    const touchesPrTurbo = steps.filter((step) =>
+      String(step.run ?? '').includes('pr-turbo-results.mjs')
+      || String(step.with?.name ?? '').startsWith('pr-turbo-'),
+    );
+
+    if (!allowedJobs.has(id)) {
+      assert.equal(touchesPrTurbo.length, 0, `${id} must not use pr-turbo-results or pr-turbo-* artifacts`);
+      continue;
+    }
+
+    assert.deepEqual(job.permissions, allowedPerms, `${id} permissions must stay at most contents/actions/pull-requests: read`);
+
+    const restore = steps.filter((s) => String(s.run ?? '').includes('pr-turbo-results.mjs restore'));
+    const stage = steps.filter((s) => String(s.run ?? '').includes('pr-turbo-results.mjs stage'));
+    const upload = steps.filter((s) => String(s.with?.name ?? '').startsWith('pr-turbo-'));
+    assert.equal(restore.length, 1, `${id}: expected 1 restore step`);
+    assert.equal(stage.length, 1, `${id}: expected 1 stage step`);
+    assert.equal(upload.length, 1, `${id}: expected 1 upload step`);
+
+    for (const [label, step] of [['restore', restore[0]], ['stage', stage[0]], ['upload', upload[0]]]) {
+      const cond = String(step.if ?? '');
+      assert.ok(cond.includes("env.TURBO_FORCE != 'true'"), `${id} ${label} must skip cold runs (TURBO_FORCE)`);
+      assert.ok(cond.includes("env.DOCS_ONLY != 'true'"), `${id} ${label} must skip docs-only runs`);
+    }
+
+    for (const [label, step] of [['stage', stage[0]], ['upload', upload[0]]]) {
+      const cond = String(step.if ?? '');
+      assert.ok(cond.includes('!cancelled()'), `${id} ${label} must still run after a task failure`);
+      assert.ok(cond.includes("github.event_name == 'pull_request'"), `${id} ${label} must run on pull_request only`);
+      assert.ok(cond.includes('github.event.pull_request.head.repo.full_name == github.repository'), `${id} ${label} must refuse forks`);
+    }
+
+    assert.equal(upload[0].uses, 'actions/upload-artifact@v7', `${id} upload must use pinned upload-artifact@v7`);
+    assert.equal(upload[0].with?.['retention-days'], 3, `${id} upload retention-days must be 3`);
+    assert.equal(upload[0].with?.['if-no-files-found'], 'ignore', `${id} upload must ignore empty stage dir`);
+    assert.equal(upload[0]['continue-on-error'], true, `${id}: a failed upload must not fail the job`);
+
+    // Restore must run after main's cache restore and before the turbo command.
+    const cacheRestoreIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('actions/cache/restore@'));
+    const prRestoreIdx = steps.indexOf(restore[0]);
+    const prStageIdx = steps.indexOf(stage[0]);
+    const prUploadIdx = steps.indexOf(upload[0]);
+    assert.ok(cacheRestoreIdx >= 0 && cacheRestoreIdx < prRestoreIdx, `${id}: PR restore must follow main cache restore`);
+    assert.ok(prRestoreIdx < prStageIdx && prStageIdx < prUploadIdx, `${id}: restore < stage < upload`);
+  }
+}
+
+test('PR turbo result reuse stays on platform-typecheck and platform-test only, off cold runs, with least permissions', () => {
+  checkPrTurboResultsWorkflow(workflow);
+
+  // Mutation 1: another job gets the step.
+  const leaked = workflow.replace(
+    '      - run: pnpm build\n',
+    '      - run: node .github/scripts/pr-turbo-results.mjs restore --slot static\n      - run: pnpm build\n',
+  );
+  assert.notEqual(leaked, workflow);
+  assert.throws(() => checkPrTurboResultsWorkflow(leaked), /platform-static must not use pr-turbo-results/);
+
+  // Mutation 2: a cold run would use it.
+  const coldLeak = workflow.replace(
+    "if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}",
+    "if: ${{ env.DOCS_ONLY != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}",
+  );
+  assert.notEqual(coldLeak, workflow);
+  assert.throws(() => checkPrTurboResultsWorkflow(coldLeak), /must skip cold runs/);
+
+  // Mutation 3: top-level permissions grow.
+  const topPerm = workflow.replace('permissions:\n  contents: read\n', 'permissions:\n  contents: read\n  actions: read\n');
+  assert.notEqual(topPerm, workflow);
+  assert.throws(() => checkPrTurboResultsWorkflow(topPerm), /top-level permissions must stay contents: read/);
+
+  // Mutation 4: job permissions grow.
+  const jobPerm = workflow.replace(
+    '    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n',
+    '    permissions:\n      contents: write\n      actions: read\n      pull-requests: read\n',
+  );
+  assert.notEqual(jobPerm, workflow);
+  assert.throws(() => checkPrTurboResultsWorkflow(jobPerm), /permissions must stay at most/);
+});
