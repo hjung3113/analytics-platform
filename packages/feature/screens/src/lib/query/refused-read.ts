@@ -36,23 +36,58 @@ export function withdrawsRecord(error: unknown): boolean {
   return isFinalAnswer(error) && !isUnauthenticated(error);
 }
 
+declare const readStamp: unique symbol;
+export type ReadStamp = number & { readonly [readStamp]: true };
+type ReadRequest = { startedAt: ReadStamp; page: boolean; recheck: boolean };
+
+const retentionByClient = new WeakMap<QueryClient, {
+  requests: WeakMap<Query, ReadRequest>;
+  lastRoleChange: ReadStamp;
+  nextStamp: () => ReadStamp;
+}>();
+
+/** The listener stamps a fetch once, including all retries and pages of a full list read. */
+export function startedRead(client: QueryClient, queryKey: QueryKey): ReadStamp | undefined {
+  const query = client.getQueryCache().find({ queryKey });
+  return query && retentionByClient.get(client)?.requests.get(query)?.startedAt;
+}
+
+/** Order a withdrawal with the reads which can recover that record. */
+export function readBoundary(client: QueryClient): ReadStamp | undefined {
+  return retentionByClient.get(client)?.nextStamp();
+}
+
+export function roleChangeStamp(client: QueryClient): ReadStamp {
+  return retentionByClient.get(client)?.lastRoleChange ?? (0 as ReadStamp);
+}
+
+export function readPrecedes(read: ReadStamp, boundary: ReadStamp): boolean {
+  return read < boundary;
+}
+
 /** Retire a refused response at the cache, for all readers of the key and future mounts. */
 export function retireRefusedAnswers(client: QueryClient): void {
   const cache = client.getQueryCache();
-  let generation = 0;
+  let sequence = 0;
+  const retention = {
+    requests: new WeakMap<Query, ReadRequest>(),
+    lastRoleChange: 0 as ReadStamp,
+    nextStamp: () => ++sequence as ReadStamp,
+  };
+  retentionByClient.set(client, retention);
+  const { requests, nextStamp } = retention;
   let rechecking = false;
   let lastRole: string | undefined;
-  const requests = new WeakMap<Query, { generation: number; page: boolean; recheck: boolean }>();
-  const answers = new WeakMap<Query, number>();
+  const answers = new WeakMap<Query, ReadStamp>();
   const errors = new WeakMap<Query, Error>();
-  const older = (query: Query) => query.state.data !== undefined && (answers.get(query) ?? 0) < generation;
+  const older = (query: Query) => query.state.data !== undefined && readPrecedes(answers.get(query) ?? (0 as ReadStamp), retention.lastRoleChange);
   const identity = (query: Query) => query.meta?.sessionIdentity === true;
   const ask = (query: Query) => void query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
   const askAgain = (query: Query) => queueMicrotask(() => {
     if (query.isActive() && query.state.fetchStatus === 'idle') ask(query);
   });
   const roleChanged = (source: Query) => {
-    generation++;
+    retention.lastRoleChange = nextStamp();
     rechecking = true;
     try {
       for (const query of cache.getAll()) {
@@ -78,7 +113,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
     const { action } = event;
     const request = requests.get(query);
     if (action.type === 'fetch') {
-      requests.set(query, { generation, page: Boolean(query.state.fetchMeta?.fetchMore), recheck: rechecking });
+      requests.set(query, { startedAt: nextStamp(), page: Boolean(query.state.fetchMeta?.fetchMore), recheck: rechecking });
       return;
     }
     if (action.type === 'success') {
@@ -89,13 +124,13 @@ export function retireRefusedAnswers(client: QueryClient): void {
       }
       errors.delete(query);
       if (!request) return;
-      if (!request.page) answers.set(query, request.generation);
+      if (!request.page) answers.set(query, request.startedAt);
       if (identity(query)) {
         const role = (query.state.data as MeResponse | undefined)?.actor?.role_level;
         const previousRole = lastRole;
         lastRole = role;
         if (previousRole !== undefined && role !== previousRole) roleChanged(query);
-        answers.set(query, generation);
+        answers.set(query, retention.lastRoleChange);
       } else if (older(query)) {
         if (!request.page || !query.isActive()) dropAnswer(query);
         askAgain(query);
@@ -118,7 +153,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
       errors.delete(query);
       if (action.type === 'error' && !identity(query)) dropAnswer(query);
       const heldRole = client.getQueryData<MeResponse>(ME_QUERY_KEY)?.actor?.role_level;
-      if (request?.generation === generation && !request.recheck &&
+      if (request && !readPrecedes(request.startedAt, retention.lastRoleChange) && !request.recheck &&
         status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required' &&
         (hadAnswer || heldRole === undefined || heldRole === 'admin' || heldRole === 'developer')) {
         roleChanged(query);

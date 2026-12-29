@@ -17,7 +17,7 @@ import {
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
+import { startedRead, withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
 import type { NameMaps } from './TaskRequestRow';
 import { isPermissionDenied } from './predicates';
@@ -26,7 +26,6 @@ import {
   recordTaskRequestDecision,
   recordTaskRequestDenial,
   recordTaskRequestReads,
-  startTaskRequestRead,
   taskRequestReadStateKey,
   useTaskRequestReadStates,
 } from './taskRequestReadState';
@@ -150,8 +149,8 @@ export function useTaskRequestsQueue({
     ] as const,
     staleTime: 30_000,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam }) => {
-      const order = startTaskRequestRead();
+    queryFn: async ({ signal, pageParam, queryKey }) => {
+      const startedAt = startedRead(queryClient, queryKey);
       const page = await fetchTaskRequests({
         ...scope,
         ...(reviewer === undefined ? {} : { reviewer }),
@@ -161,7 +160,7 @@ export function useTaskRequestsQueue({
         ...(activeTab === 'all' ? {} : { status: activeTab }),
         ...(pageParam === undefined ? {} : { cursor: pageParam }),
       });
-      if (!signal.aborted) recordTaskRequestReads(queryClient, page.items, order);
+      if (!signal.aborted) recordTaskRequestReads(queryClient, page.items, startedAt);
       return page;
     },
     getNextPageParam: (last) => (last.page?.has_more ? last.page.cursor : undefined),
@@ -210,16 +209,16 @@ export function useTaskRequestsQueue({
     (listedItem === undefined || readState !== undefined);
   const selectedDetail = useQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, queryKey }) => {
       const id = detailId as string;
-      const order = startTaskRequestRead();
+      const startedAt = startedRead(queryClient, queryKey);
       try {
         const item = await getTaskRequest(id, signal);
-        if (!signal.aborted) recordTaskRequestReads(queryClient, [item], order, keepMissingSelection);
+        if (!signal.aborted) recordTaskRequestReads(queryClient, [item], startedAt, keepMissingSelection);
         return item;
       } catch (error) {
         if (
-          trackDetachedDenial && !signal.aborted && error instanceof ApiError &&
+          keepMissingSelection && !signal.aborted && error instanceof ApiError &&
           (error.status === 404 || error.status === 403)
         ) {
           recordTaskRequestDenial(queryClient, id);
