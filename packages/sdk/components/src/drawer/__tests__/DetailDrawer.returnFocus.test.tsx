@@ -281,4 +281,19 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     await vi.runAllTimersAsync();
     expect(document.activeElement).toBe(to === null ? document.body : screen.getByTestId(to));
   });
+
+  it('leaves a control that was moved out of the drawer and focused there with its new place', async () => {
+    const view = render(tree(<ListLeaveHost isInList={true} withPortalHome />));
+    const home = screen.getByRole('dialog', { name: 'drawer home' });
+    const widget = document.createElement('button');
+    home.append(widget);
+    widget.focus();
+    // The same node, now outside: only the new arrival tells that the drawer has it no more.
+    widget.blur();
+    document.body.append(widget);
+    widget.focus();
+    view.rerender(tree(<ListLeaveHost isInList={false} withPortalHome onListLeave={close => { widget.remove(); close(); }} />));
+    await vi.runAllTimersAsync();
+    expect(document.activeElement).toBe(document.body);
+  });
 });
