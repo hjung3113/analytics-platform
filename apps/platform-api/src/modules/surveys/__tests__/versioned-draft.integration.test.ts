@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto';
+import {
+  type EntityLinkDto,
+  type SurveyDetailDto,
+  surveyDetailDtoSchema,
+} from '@ap/feature-shared';
+import type { FastifyInstance, InjectOptions } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../../../config.js';
+import { type DbHandle, createDb } from '../../../db/client.js';
+import { buildServer } from '../../../server.js';
+import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
+import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
+import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
+import { defined } from '../../../test-support/defined.js';
+import { uid } from '../../../test-support/ids.js';
+import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import {
+  cleanupSystemRecoveryFixtures,
+  deleteRecoveryFixtureParents,
+} from '../../../test-support/recovery-fixtures.js';
+import { insertTaskRow } from '../../../test-support/task-fixtures.js';
+
+const appUrl = process.env.DATABASE_URL ?? '';
+const migrateUrl = process.env.DATABASE_URL_MIGRATE ?? '';
+const workspaceId = process.env.WORKSPACE_ID ?? '';
+
+const question = (id: string = randomUUID()) => ({ id, kind: 'text', prompt: 'What changed?' });
+const draftBody = { title: 'Draft survey', description: null, questions: [] };
+type DraftDetail = SurveyDetailDto & { outcome_task_link: EntityLinkDto | null };
+
+describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts (#4989)', () => {
+  let appDb: DbHandle;
+  let migrate: DbHandle;
+  let app: FastifyInstance;
+  let admin: string;
+  let adminId: string;
+  let systemId: string;
+  let slug: string;
+  const actorIds: string[] = [];
+
+  beforeAll(async () => {
+    appDb = createDb(appUrl);
+    migrate = createDb(migrateUrl);
+    app = await buildServer({ config: loadConfig(), dbHandle: appDb });
+    await app.ready();
+    slug = uid('it-versioned-survey-draft');
+    systemId = await insertMsDirectly(migrate, workspaceId, slug, 'Draft Survey system');
+  });
+
+  beforeEach(async () => {
+    const externalId = uid('mock-admin-draft');
+    const actor = await insertActorRow(migrate, { workspaceId, externalId, roleLevel: 'admin' });
+    adminId = actor.id;
+    actorIds.push(adminId);
+    admin = await loginAs(app, externalId);
+  });
+
+  afterAll(async () => {
+    try {
+      if (!migrate || !systemId) return;
+      await cleanupSystemRecoveryFixtures(migrate, workspaceId, slug);
+      const surveys = 'select id from survey.surveys where workspace_id=$1 and primary_managed_system_id=$2';
+      await migrate.pool.query(
+        `delete from core.audit_log where workspace_id=$1 and (
+          subject_id in (${surveys})
+          or detail->>'survey_id' in (select id::text from (${surveys}) s)
+          or subject_id in (select id from core.entity_links where source_id in (${surveys}))
+          or actor_id=any($3::uuid[])
+        )`,
+        [workspaceId, systemId, actorIds],
+      );
+      await migrate.pool.query(`delete from core.entity_links where source_id in (${surveys})`, [workspaceId, systemId]);
+      await migrate.pool.query(`delete from survey.survey_questions where survey_id in (${surveys}) and branch_depth=1`, [workspaceId, systemId]);
+      await migrate.pool.query(`delete from survey.survey_questions where survey_id in (${surveys})`, [workspaceId, systemId]);
+      await migrate.pool.query('delete from survey.surveys where workspace_id=$1 and primary_managed_system_id=$2', [workspaceId, systemId]);
+      await migrate.pool.query('delete from task.tasks where workspace_id=$1 and primary_managed_system_id=$2', [workspaceId, systemId]);
+      await migrate.pool.query('delete from core.idempotency_keys where actor_id=any($1::uuid[])', [actorIds]);
+      await migrate.pool.query('delete from permission.permission_grants where workspace_id=$1 and managed_system_id=$2', [workspaceId, systemId]);
+      await migrate.pool.query('delete from core.sessions where actor_id=any($1::uuid[])', [actorIds]);
+      await migrate.pool.query('delete from core.rate_limits where key=any($1::text[])', [actorIds.map((id) => `${workspaceId}:${id}`)]);
+      await migrate.pool.query('delete from core.actors where id=any($1::uuid[])', [actorIds]);
+      await deleteRecoveryFixtureParents(migrate, 'delete from core.managed_systems where id=$1', [systemId]);
+    } finally {
+      await app?.close();
+      await appDb?.close();
+      await migrate?.close();
+    }
+  });
+
+  async function developer(manage: boolean) {
+    const actor = await insertDevActor(migrate, workspaceId, uid(slug));
+    actorIds.push(actor.id);
+    await grantCapability(migrate, workspaceId, actor.id, 'survey.read', systemId, adminId);
+    if (manage) {
+      await grantCapability(migrate, workspaceId, actor.id, 'survey.manage', systemId, adminId);
+    }
+    return loginAs(app, actor.externalId);
+  }
+
+  function request(
+    method: NonNullable<InjectOptions['method']>,
+    url: string,
+    { body, version, key, cookie = admin }: {
+      body?: object;
+      version?: string;
+      key?: boolean;
+      cookie?: string;
+    } = {},
+  ) {
+    const headers: Record<string, string> = { cookie: `${SESSION_COOKIE_NAME}=${cookie}` };
+    if (version !== undefined) headers['if-match'] = version;
+    if (key) headers['idempotency-key'] = randomUUID();
+    return app.inject({ method, url, headers, ...(body ? { payload: body } : {}) });
+  }
+
+  async function createDraft(taskId?: string) {
+    const response = await request('POST', '/surveys', {
+      key: true,
+      body: {
+        type: 'outcome',
+        title: draftBody.title,
+        primary_managed_system_id: systemId,
+        responses_identity_protected: true,
+        ...(taskId ? { outcome_task_id: taskId } : {}),
+      },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json<{ id: string; updated_at: string }>();
+  }
+
+  function save(survey: { id: string; updated_at: string }, body: object, cookie = admin) {
+    return request('PUT', `/surveys/${survey.id}/draft`, { body, version: survey.updated_at, cookie });
+  }
+
+  async function get(id: string, cookie = admin) {
+    const response = await request('GET', `/surveys/${id}`, { cookie });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<DraftDetail>();
+  }
+
+  async function legacyQuestion(id: string) {
+    const response = await request('POST', `/surveys/${id}/questions`, {
+      key: true, body: { kind: 'text', prompt: 'Original question' },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json<{ id: string }>();
+  }
+
+  async function task() {
+    return insertTaskRow(migrate, {
+      workspaceId, primaryManagedSystemId: systemId, createdBy: adminId,
+    });
+  }
+
+  it('allows only one competing save for a version and returns the winning version to the stale writer', async () => {
+    const survey = await createDraft();
+    const responses = await Promise.all(
+      ['First edit', 'Second edit'].map((title) => save(survey, { ...draftBody, title })),
+    );
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+    const winner = defined(responses.find((response) => response.statusCode === 200)).json<DraftDetail>();
+    const stale = defined(responses.find((response) => response.statusCode === 409));
+    expect(stale.json()).toMatchObject({
+      code: 'conflict.stale_write', detail: { current_updated_at: winner.updated_at },
+    });
+    expect(await get(survey.id)).toMatchObject({ title: winner.title, updated_at: winner.updated_at });
+  });
+
+  it('advances an unchanged save by at least one millisecond even if the stored version is ahead of the clock', async () => {
+    const survey = await createDraft();
+    await migrate.pool.query(
+      "update survey.surveys set updated_at=now() + interval '1 hour' where id=$1",
+      [survey.id],
+    );
+    const current = await get(survey.id);
+    const response = await save(current, draftBody);
+    expect(response.statusCode, response.body).toBe(200);
+    const next = response.json<DraftDetail>();
+    expect(Date.parse(next.updated_at) - Date.parse(current.updated_at)).toBeGreaterThanOrEqual(1);
+    expect(await get(survey.id)).toMatchObject({ updated_at: next.updated_at });
+  });
+
+  it('returns not_draft before checking a stale version for an open Survey', async () => {
+    const survey = await createDraft();
+    await legacyQuestion(survey.id);
+    const opened = await request('POST', `/surveys/${survey.id}/open`, { key: true });
+    expect(opened.statusCode, opened.body).toBe(200);
+    const response = await save(survey, draftBody);
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({
+      code: 'validation.failed', detail: { fields: [{ path: ['status'], code: 'not_draft' }] },
+    });
+  });
+
+  it('rejects another Survey’s question ID with a plain validation error and keeps both drafts intact', async () => {
+    const survey = await createDraft();
+    const other = await createDraft();
+    const otherQuestion = await legacyQuestion(other.id);
+    const response = await save(survey, { ...draftBody, title: 'Should roll back', questions: [question(otherQuestion.id)] });
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'validation.failed' });
+    expect(response.body).not.toContain(other.id);
+    expect(response.body).not.toContain(otherQuestion.id);
+    expect(await get(survey.id)).toMatchObject({ title: draftBody.title, updated_at: survey.updated_at, questions: [] });
+    expect((await get(other.id)).questions.map(({ id }) => id)).toEqual([otherQuestion.id]);
+  });
+
+  it('applies parent and child edits together, including reversing which existing question is the parent', async () => {
+    const survey = await createDraft();
+    const parent = question();
+    const child = question();
+    const options = [{ key: 'yes', label: 'Yes' }, { key: 'no', label: 'No' }];
+    const first = await save(survey, {
+      ...draftBody,
+      questions: [
+        { ...parent, kind: 'single_choice', options },
+        { ...child, branch_parent_question_id: parent.id, branch_trigger_option_key: 'yes' },
+      ],
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    const second = await save(first.json<DraftDetail>(), {
+      ...draftBody,
+      description: 'Updated together',
+      questions: [
+        { ...parent, branch_parent_question_id: child.id, branch_trigger_option_key: 'no' },
+        { ...child, kind: 'single_choice', options },
+      ],
+    });
+    expect(second.statusCode, second.body).toBe(200);
+    const saved = await get(survey.id);
+    expect(saved.description).toBe('Updated together');
+    expect(saved.questions).toMatchObject([
+      { id: parent.id, kind: 'text', sort_order: 0, branch_parent_question_id: child.id, branch_trigger_option_key: 'no' },
+      { id: child.id, kind: 'single_choice', sort_order: 1, branch_parent_question_id: null },
+    ]);
+  });
+
+  it('preserves an unreadable Task when omitted and rolls back a save that names it', async () => {
+    const measured = await task();
+    const survey = await createDraft(measured.id);
+    const manager = await developer(true);
+    const detail = await get(survey.id, manager);
+    expect(detail.outcome_task_link).toMatchObject({ visibility_state: 'hidden' });
+    expect(detail.outcome_task_link).not.toHaveProperty('target_id');
+    const kept = await save(detail, { ...draftBody, title: 'Keep linked Task' }, manager);
+    expect(kept.statusCode, kept.body).toBe(200);
+    const version = kept.json<DraftDetail>();
+    const body = { ...draftBody, title: 'Must not persist', questions: [question()] };
+    const denied = await save(version, { ...body, outcome_task_id: measured.id }, manager);
+    const missing = await save(version, { ...body, outcome_task_id: randomUUID() }, manager);
+    expect(denied.statusCode, denied.body).toBe(422);
+    expect(denied.json()).toEqual(missing.json());
+    expect(await get(survey.id)).toMatchObject({
+      title: 'Keep linked Task', updated_at: version.updated_at, questions: [],
+      outcome_task_link: { target_id: measured.id },
+    });
+  });
+
+  it('checks survey.manage before disclosing a version conflict to a read-only actor', async () => {
+    const survey = await createDraft();
+    const reader = await developer(false);
+    expect((await get(survey.id, reader)).id).toBe(survey.id);
+    const response = await save({ ...survey, updated_at: '2000-01-01T00:00:00.000Z' }, draftBody, reader);
+    expect(response.statusCode, response.body).toBe(403);
+    expect(response.json()).toMatchObject({ code: 'permission.denied' });
+    expect(response.body).not.toContain(survey.updated_at);
+  });
+
+  it('records existing Survey, question and Entity Link audit events for one saved draft', async () => {
+    const survey = await createDraft();
+    const changed = await legacyQuestion(survey.id);
+    const removed = await legacyQuestion(survey.id);
+    const moved = await legacyQuestion(survey.id);
+    const added = question();
+    const measured = await task();
+    const response = await save(await get(survey.id), {
+      ...draftBody, outcome_task_id: measured.id,
+      questions: [{ ...moved, kind: 'text', prompt: 'Original question' }, question(changed.id), added],
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const saved = response.json<DraftDetail>();
+    const linkId = defined(saved.outcome_task_link, 'saved outcome link').id;
+    const cleared = await save(saved, {
+      ...draftBody, outcome_task_id: null,
+      questions: [{ ...moved, kind: 'text', prompt: 'Original question' }, question(changed.id), added],
+    });
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect(cleared.json<DraftDetail>().outcome_task_link).toBeNull();
+    const audits = await migrate.pool.query<{ event_type: string; subject_id: string }>(
+      'select event_type, subject_id from core.audit_log where workspace_id=$1 and subject_id=any($2::uuid[])',
+      [workspaceId, [survey.id, added.id, changed.id, removed.id, linkId]],
+    );
+    expect(audits.rows).toEqual(expect.arrayContaining([
+      { event_type: 'survey_updated', subject_id: survey.id },
+      { event_type: 'survey_questions_reordered', subject_id: survey.id },
+      { event_type: 'survey_question_created', subject_id: added.id },
+      { event_type: 'survey_question_updated', subject_id: changed.id },
+      { event_type: 'survey_question_deleted', subject_id: removed.id },
+      { event_type: 'entity_link.created', subject_id: linkId },
+      { event_type: 'entity_link.detached', subject_id: linkId },
+    ]));
+  });
+
+  it.each(['create', 'update', 'delete', 'reorder'] as const)('advances the version on the legacy %s route', async (mode) => {
+    const survey = await createDraft();
+    const first = await legacyQuestion(survey.id);
+    const second = await legacyQuestion(survey.id);
+    const current = await get(survey.id);
+    const url = `/surveys/${survey.id}/questions`;
+    const changedQuestion = { kind: 'text', prompt: 'Legacy change' };
+    const commands = {
+      create: ['POST', url, changedQuestion],
+      update: ['PATCH', `${url}/${first.id}`, changedQuestion],
+      delete: ['DELETE', `${url}/${first.id}`, undefined],
+      reorder: ['PATCH', `${url}/reorder`, { question_ids: [second.id, first.id] }],
+    } as const;
+    const [method, path, body] = commands[mode];
+    const response = await request(method, path, { key: true, ...(body ? { body } : {}) });
+    expect(response.statusCode, response.body).toBe(mode === 'create' ? 201 : 200);
+    const next = await get(survey.id);
+    expect(Date.parse(next.updated_at)).toBeGreaterThan(Date.parse(current.updated_at));
+    if (mode === 'reorder') expect(response.json<DraftDetail>().updated_at).toBe(next.updated_at);
+  });
+
+  it.each([true, false])('refuses a stale Open and accepts a current Open (version header: %s)', async (versioned) => {
+    const survey = await createDraft();
+    await legacyQuestion(survey.id);
+    const url = `/surveys/${survey.id}/open`;
+    const stale = await request('POST', url, { key: true, version: survey.updated_at });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json()).toMatchObject({ code: 'conflict.stale_write' });
+    const current = await get(survey.id);
+    expect(current.status).toBe('draft');
+    const opened = await request('POST', url, {
+      key: true, ...(versioned ? { version: current.updated_at } : {}),
+    });
+    expect(opened.statusCode, opened.body).toBe(200);
+    expect(opened.json<{ status: string }>().status).toBe('open');
+  });
+
+  it('returns the same permission-filtered Task projection as Entity Links in draft detail', async () => {
+    const measured = await task();
+    const survey = await createDraft(measured.id);
+    const detail = await get(survey.id);
+    expect(surveyDetailDtoSchema.parse(detail).id).toBe(survey.id);
+    const list = await request('GET', `/entity-links?source_type=survey&source_id=${survey.id}`);
+    expect(list.statusCode, list.body).toBe(200);
+    expect(detail.outcome_task_link).toMatchObject({ visibility_state: 'allowed', target_id: measured.id });
+    expect(list.json<{ items: EntityLinkDto[] }>().items).toContainEqual(detail.outcome_task_link);
+  });
+});

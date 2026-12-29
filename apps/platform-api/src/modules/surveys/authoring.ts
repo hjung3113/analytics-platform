@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   type ListSurveysQuery,
   type ListSurveysResponse,
   type RoleLevel,
   type SurveyDetailDto,
+  type SurveyDraftDetailDto,
   type SurveyDto,
   type SurveyQuestionDto,
   type SurveyQuestionKind,
@@ -11,6 +13,7 @@ import {
   type SurveyResponseSubmittedDto,
   type SurveyStartingPoint,
   type SurveyType,
+  SURVEY_QUESTION_AUDIT_FIELDS,
   surveyCopySourceQuestionSchema,
 } from '@ap/feature-shared';
 import { SURVEY_STATUSES } from '@ap/feature-shared/enums';
@@ -43,6 +46,8 @@ import {
 import { readSurveyResultResponseCount } from './repo-results.js';
 import {
   type QuestionFields,
+  advanceSurveyDraftVersion,
+  clearQuestionBranches,
   deleteQuestion,
   insertQuestion,
   insertResponse,
@@ -74,9 +79,9 @@ export type QuestionInput = {
   kind: SurveyQuestionKind;
   prompt: string;
   is_required?: boolean;
-  options?: Array<{ key: string; label: string }>;
-  rating_min?: number;
-  rating_max?: number;
+  options?: Array<{ key: string; label: string }> | null;
+  rating_min?: number | null;
+  rating_max?: number | null;
   rating_low_label?: string | null;
   rating_high_label?: string | null;
   sort_order?: number;
@@ -93,6 +98,12 @@ export type UpdateSurveyInput = Partial<{
   responses_identity_protected: boolean;
   outcome_task_id: string | null;
 }>;
+type SaveDraftInput = {
+  title: string;
+  description: string | null;
+  questions: Array<Omit<QuestionInput, 'sort_order'> & { id: string }>;
+  outcome_task_id?: string | null;
+};
 export type ResponseSubmissionInput = {
   answers: Array<{ question_id: string; value: string | string[] | number }>;
 };
@@ -135,22 +146,9 @@ const dtoWithQuestions = (s: SurveyRow, questions: QuestionRow[]) => ({
   ...dto(s),
   questions: questions.map(questionDto),
 } satisfies SurveyDetailDto);
-const fields = [
-  'prompt',
-  'is_required',
-  'options',
-  'rating_min',
-  'rating_max',
-  'rating_low_label',
-  'rating_high_label',
-  'sort_order',
-  'branch_parent_question_id',
-  'branch_trigger_option_key',
-  'kind',
-] as const;
-
 function validateQuestions(rows: QuestionRow[]) {
-  const ids = new Set(rows.map((x) => x.id));
+  const byId = new Map(rows.map((q) => [q.id, q]));
+  if (byId.size !== rows.length) validation('question IDs must be unique', ['questions', 'id']);
   const order = new Set<number>();
   for (const q of rows) {
     if (order.has(q.sort_order))
@@ -195,10 +193,9 @@ function validateQuestions(rows: QuestionRow[]) {
         fields: [{ path: ['kind'], code: 'invalid' }],
       });
     if (q.branch_depth === 1) {
-      const parent = rows.find((p) => p.id === q.branch_parent_question_id);
+      const parent = q.branch_parent_question_id ? byId.get(q.branch_parent_question_id) : undefined;
       if (
         !parent ||
-        !ids.has(parent.id) ||
         parent.kind !== 'single_choice' ||
         parent.branch_depth !== 0 ||
         !parent.options?.some((o) => o.key === q.branch_trigger_option_key)
@@ -253,6 +250,43 @@ function draft(s: SurveyRow) {
     throw new HttpError('validation.failed', 'survey questions can only be changed in draft', {
       fields: [{ path: ['status'], code: 'not_draft' }],
     });
+}
+function assertSurveyVersion(s: SurveyRow, expectedUpdatedAt: string) {
+  const currentUpdatedAt = s.updated_at.toISOString();
+  if (expectedUpdatedAt !== currentUpdatedAt) {
+    throw new HttpError('conflict.stale_write', 'survey updated_at does not match If-Match', {
+      current_updated_at: currentUpdatedAt,
+    });
+  }
+}
+
+function questionRow(s: SurveyRow, id: string, n: QuestionFields): QuestionRow {
+  return {
+    id,
+    workspace_id: s.workspace_id,
+    survey_id: s.id,
+    kind: n.kind,
+    prompt: n.prompt,
+    is_required: n.isRequired,
+    options: n.options,
+    rating_min: n.ratingMin,
+    rating_max: n.ratingMax,
+    rating_low_label: n.ratingLowLabel,
+    rating_high_label: n.ratingHighLabel,
+    sort_order: n.sortOrder,
+    branch_depth: n.branchDepth,
+    branch_parent_question_id: n.branchParentQuestionId,
+    branch_parent_depth: n.branchParentDepth,
+    branch_trigger_option_key: n.branchTriggerOptionKey,
+    created_at: s.updated_at,
+    updated_at: s.updated_at,
+  };
+}
+
+function changedQuestionFields(before: QuestionRow, after: QuestionRow) {
+  return SURVEY_QUESTION_AUDIT_FIELDS.filter(
+    (field) => !isDeepStrictEqual(before[field], after[field]),
+  );
 }
 function normalized(input: QuestionInput, existing?: QuestionRow): QuestionFields {
   const kind = input.kind;
@@ -362,6 +396,204 @@ function validateResponseAnswers(input: ResponseSubmissionInput, questions: Ques
 }
 
 export function createSurveyAuthoring(deps: SurveysServiceDeps) {
+  function recordQuestionCreated(tx: Tx, actor: SurveysActor, q: QuestionRow) {
+    return deps.auditService.record(tx, {
+      workspace_id: actor.workspace_id,
+      actor_id: actor.actor_id,
+      event_type: 'survey_question_created',
+      subject_type: 'survey_question',
+      subject_id: q.id,
+      summary: 'Survey question created',
+      detail: {
+        survey_id: q.survey_id,
+        question_id: q.id,
+        kind: q.kind,
+        branch_depth: q.branch_depth,
+        sort_order: q.sort_order,
+        ...(q.branch_parent_question_id
+          ? { branch_parent_question_id: q.branch_parent_question_id }
+          : {}),
+      },
+    });
+  }
+
+  function recordQuestionDeleted(tx: Tx, actor: SurveysActor, q: QuestionRow) {
+    return deps.auditService.record(tx, {
+      workspace_id: actor.workspace_id,
+      actor_id: actor.actor_id,
+      event_type: 'survey_question_deleted',
+      subject_type: 'survey_question',
+      subject_id: q.id,
+      summary: 'Survey question deleted',
+      detail: {
+        survey_id: q.survey_id,
+        question_id: q.id,
+        kind: q.kind,
+        branch_depth: q.branch_depth,
+      },
+    });
+  }
+
+  function recordQuestionUpdated(
+    tx: Tx,
+    actor: SurveysActor,
+    q: QuestionRow,
+    changed: ReturnType<typeof changedQuestionFields>,
+    orderingChanged: boolean,
+  ) {
+    return deps.auditService.record(tx, {
+      workspace_id: actor.workspace_id,
+      actor_id: actor.actor_id,
+      event_type: 'survey_question_updated',
+      subject_type: 'survey_question',
+      subject_id: q.id,
+      summary: 'Survey question updated',
+      detail: {
+        survey_id: q.survey_id,
+        question_id: q.id,
+        changed_fields: changed,
+        ordering_changed: orderingChanged,
+      },
+    });
+  }
+
+  function recordSurveyEdit(
+    tx: Tx,
+    actor: SurveysActor,
+    surveyId: string,
+    eventType: 'survey_updated' | 'survey_questions_reordered',
+  ) {
+    return deps.auditService.record(tx, {
+      workspace_id: actor.workspace_id,
+      actor_id: actor.actor_id,
+      event_type: eventType,
+      subject_type: 'survey',
+      subject_id: surveyId,
+      summary: eventType === 'survey_updated' ? 'Survey updated' : 'Survey questions reordered',
+      detail: { survey_id: surveyId },
+    });
+  }
+
+  async function draftDetail(
+    tx: Tx,
+    actor: SurveysActor,
+    s: SurveyRow,
+    questions: QuestionRow[],
+  ): Promise<SurveyDraftDetailDto> {
+    const links = s.type === 'outcome'
+      ? await deps.entityLinksService.listLinks({
+          tx,
+          actor,
+          endpoint: { type: 'survey', id: s.id },
+          side: 'source',
+        })
+      : [];
+    return {
+      ...dtoWithQuestions(s, questions),
+      status: 'draft',
+      outcome_task_link: links.find((link) => link.relation_type === 'measures_outcome_of') ?? null,
+    };
+  }
+
+  async function saveDraft(a: {
+    actor: SurveysActor;
+    surveyId: string;
+    expectedUpdatedAt: string;
+    input: SaveDraftInput;
+  }) {
+    const { actor, input } = a;
+    const workspaceId = actor.workspace_id;
+    return deps.db.transaction(async (tx) => {
+      const s = await lockSurvey(tx, workspaceId, a.surveyId);
+      if (!s) throw new HttpError('not_found.record', 'survey not found');
+      await requireManage(deps, tx, actor, s);
+      draft(s);
+      assertSurveyVersion(s, a.expectedUpdatedAt);
+
+      const rows = await lockQuestions(tx, workspaceId, s.id);
+      const previous = new Map(rows.map((q) => [q.id, q]));
+      const entries = input.questions.map((question, sortOrder) => {
+        const id = question.id.toLowerCase();
+        const values = normalized({
+          ...question,
+          sort_order: sortOrder,
+          branch_parent_question_id: question.branch_parent_question_id?.toLowerCase() ?? null,
+        });
+        const row = questionRow(s, id, values);
+        return { row, values, old: previous.get(id) };
+      });
+      const questions = entries.map(({ row }) => row);
+      validateQuestions(questions);
+      if (input.outcome_task_id != null && s.type !== 'outcome') {
+        validation('only Outcome Surveys may measure a Task', ['outcome_task_id']);
+      }
+      const system = await lockManagedSystem(tx, workspaceId, s.primary_managed_system_id);
+      if (!system) throw new HttpError('not_found.record', 'managed system not found');
+      if (system.archived_at)
+        throw new HttpError('conflict.parent_archived', 'managed system archived');
+
+      // Release old branch references before deleting or changing the depth of their parents.
+      const nextIds = new Set(questions.map(({ id }) => id));
+      const changedBranches = entries
+        .filter(({ row, old }) =>
+          old?.branch_depth === 1 &&
+          (old.branch_parent_question_id !== row.branch_parent_question_id ||
+            old.branch_trigger_option_key !== row.branch_trigger_option_key),
+        )
+        .map(({ row }) => row.id);
+      await clearQuestionBranches(tx, workspaceId, changedBranches);
+      const deleted = rows.filter((q) => !nextIds.has(q.id));
+      for (const q of deleted.sort((left, right) => right.branch_depth - left.branch_depth)) {
+        await deleteQuestion(tx, workspaceId, q.id);
+        await recordQuestionDeleted(tx, actor, q);
+      }
+      const writeOrder = [...entries].sort((left, right) => left.row.branch_depth - right.row.branch_depth);
+      for (const { row, values, old } of writeOrder) {
+        if (!old) {
+          const inserted = await insertQuestion(tx, {
+            ...values,
+            id: row.id,
+            workspaceId,
+            surveyId: s.id,
+          });
+          await recordQuestionCreated(tx, actor, inserted);
+          continue;
+        }
+        const changed = changedQuestionFields(old, row);
+        if (changed.length === 0) continue;
+        const updated = await updateQuestion(tx, workspaceId, row.id, values);
+        if (!updated) throw new Error('question lost');
+        await recordQuestionUpdated(tx, actor, updated, changed, changed.includes('sort_order'));
+      }
+      const retainedBefore = rows.filter((q) => nextIds.has(q.id)).map(({ id }) => id);
+      const retainedAfter = questions.filter((q) => previous.has(q.id)).map(({ id }) => id);
+      if (retainedAfter.some((id, index) => id !== retainedBefore[index])) {
+        await recordSurveyEdit(tx, actor, s.id, 'survey_questions_reordered');
+      }
+
+      if (input.outcome_task_id !== undefined) {
+        await deps.entityLinksService.setSurveyOutcomeTask({
+          tx,
+          actor,
+          surveyId: s.id,
+          surveyManagedSystemId: s.primary_managed_system_id,
+          taskId: input.outcome_task_id,
+        });
+      }
+      const updated = await updateSurvey(tx, workspaceId, s.id, {
+        type: s.type,
+        title: input.title,
+        description: input.description,
+        primaryManagedSystemId: s.primary_managed_system_id,
+        analyticsAreaId: s.analytics_area_id,
+        operatorActorId: s.operator_actor_id,
+        responsesIdentityProtected: s.responses_identity_protected,
+      });
+      await recordSurveyEdit(tx, actor, s.id, 'survey_updated');
+      return draftDetail(tx, actor, updated, questions);
+    });
+  }
+
   async function createSurvey(a: {
     actor: SurveysActor;
     input: CreateSurveyInput;
@@ -526,24 +758,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             });
             questions.push(q);
             if ('id' in definition) parentIds.set(definition.id, q.id);
-            await deps.auditService.record(tx, {
-              workspace_id: a.actor.workspace_id,
-              actor_id: a.actor.actor_id,
-              event_type: 'survey_question_created',
-              subject_type: 'survey_question',
-              subject_id: q.id,
-              summary: 'Survey question created',
-              detail: {
-                survey_id: s.id,
-                question_id: q.id,
-                kind: q.kind,
-                branch_depth: q.branch_depth,
-                sort_order: q.sort_order,
-                ...(q.branch_parent_question_id
-                  ? { branch_parent_question_id: q.branch_parent_question_id }
-                  : {}),
-              },
-            });
+            await recordQuestionCreated(tx, a.actor, q);
           }
           validateQuestions(questions);
           await deps.auditService.record(tx, {
@@ -684,53 +899,21 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
                 )
                 .map((question) => ({ id: question.id, sortOrder: question.sort_order })),
             );
-            await deps.auditService.record(tx, {
-              workspace_id: a.actor.workspace_id,
-              actor_id: a.actor.actor_id,
-              event_type: 'survey_question_deleted',
-              subject_type: 'survey_question',
-              subject_id: old.id,
-              summary: 'Survey question deleted',
-              detail: {
-                survey_id: s.id,
-                question_id: old.id,
-                kind: old.kind,
-                branch_depth: old.branch_depth,
-              },
-            });
+            await advanceSurveyDraftVersion(tx, a.actor.workspace_id, s.id);
+            await recordQuestionDeleted(tx, a.actor, old);
             return { status: 200, body: { deleted: true, id: old.id } };
           }
           if (!a.input) throw new Error('question input missing');
           if (mode === 'update' && !old)
             throw new HttpError('not_found.record', 'question not found');
           const n = normalized(a.input, old);
-          const drafted: QuestionRow = {
-            id: 'new',
-            workspace_id: a.actor.workspace_id,
-            survey_id: s.id,
-            kind: n.kind,
-            prompt: n.prompt,
-            is_required: n.isRequired,
-            options: n.options,
-            rating_min: n.ratingMin,
-            rating_max: n.ratingMax,
-            rating_low_label: n.ratingLowLabel,
-            rating_high_label: n.ratingHighLabel,
-            sort_order: n.sortOrder,
-            branch_depth: n.branchDepth,
-            branch_parent_question_id: n.branchParentQuestionId,
-            branch_parent_depth: n.branchParentDepth,
-            branch_trigger_option_key: n.branchTriggerOptionKey,
-            created_at: new Date(),
-            updated_at: new Date(),
-          };
+          const drafted = questionRow(s, old?.id ?? 'new', n);
           const position =
             a.input.sort_order ?? (mode === 'create' ? rows.length : (old?.sort_order ?? 0));
           const withoutTarget = mode === 'create' ? rows : rows.filter((q) => q.id !== old?.id);
-          const target =
-            mode === 'create' ? drafted : { ...old, ...drafted, id: old?.id ?? drafted.id };
-          const candidate = compactQuestionOrder(atPosition(withoutTarget, position, target));
+          const candidate = compactQuestionOrder(atPosition(withoutTarget, position, drafted));
           validateQuestions(candidate);
+          await advanceSurveyDraftVersion(tx, a.actor.workspace_id, s.id);
           const orderingChanged = candidate.some(
             (question) =>
               question.sort_order !== rows.find((q) => q.id === question.id)?.sort_order,
@@ -750,45 +933,13 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
               ...n,
               sortOrder: candidate.find((question) => question.id === 'new')?.sort_order ?? 0,
             });
-            await deps.auditService.record(tx, {
-              workspace_id: a.actor.workspace_id,
-              actor_id: a.actor.actor_id,
-              event_type: 'survey_question_created',
-              subject_type: 'survey_question',
-              subject_id: q.id,
-              summary: 'Survey question created',
-              detail: {
-                survey_id: s.id,
-                question_id: q.id,
-                kind: q.kind,
-                branch_depth: q.branch_depth,
-                ...(q.branch_parent_question_id
-                  ? { branch_parent_question_id: q.branch_parent_question_id }
-                  : {}),
-                sort_order: q.sort_order,
-              },
-            });
+            await recordQuestionCreated(tx, a.actor, q);
             return { status: 201, body: questionDto(q) };
           }
           if (!old) throw new HttpError('not_found.record', 'question not found');
-          const map: Record<(typeof fields)[number], keyof QuestionRow> = {
-            is_required: 'is_required',
-            rating_min: 'rating_min',
-            rating_max: 'rating_max',
-            rating_low_label: 'rating_low_label',
-            rating_high_label: 'rating_high_label',
-            branch_parent_question_id: 'branch_parent_question_id',
-            branch_trigger_option_key: 'branch_trigger_option_key',
-            sort_order: 'sort_order',
-            prompt: 'prompt',
-            options: 'options',
-            kind: 'kind',
-          };
           const updated = candidate.find((question) => question.id === old.id);
           if (!updated) throw new Error('question lost from candidate');
-          const changed = fields.filter(
-            (k) => JSON.stringify(old[map[k]]) !== JSON.stringify(updated[map[k]]),
-          );
+          const changed = changedQuestionFields(old, updated);
           if (!changed.length && !orderingChanged) return { status: 200, body: questionDto(old) };
           await updateQuestionSortOrders(tx, a.actor.workspace_id, shifted);
           const q = await updateQuestion(tx, a.actor.workspace_id, old.id, {
@@ -796,20 +947,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             sortOrder: updated.sort_order,
           });
           if (!q) throw new Error('question lost');
-          await deps.auditService.record(tx, {
-            workspace_id: a.actor.workspace_id,
-            actor_id: a.actor.actor_id,
-            event_type: 'survey_question_updated',
-            subject_type: 'survey_question',
-            subject_id: q.id,
-            summary: 'Survey question updated',
-            detail: {
-              survey_id: s.id,
-              question_id: q.id,
-              changed_fields: changed,
-              ordering_changed: orderingChanged,
-            },
-          });
+          await recordQuestionUpdated(tx, a.actor, q, changed, orderingChanged);
           return { status: 200, body: questionDto(q) };
         },
         {
@@ -941,15 +1079,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
               taskId: a.input.outcome_task_id ?? null,
             });
           }
-          await deps.auditService.record(tx, {
-            workspace_id: a.actor.workspace_id,
-            actor_id: a.actor.actor_id,
-            event_type: 'survey_updated',
-            subject_type: 'survey',
-            subject_id: s.id,
-            summary: 'Survey updated',
-            detail: { survey_id: s.id },
-          });
+          await recordSurveyEdit(tx, a.actor, s.id, 'survey_updated');
           return { status: 200, body: dto(updated) };
         },
         {
@@ -999,18 +1129,11 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
             a.actor.workspace_id,
             a.questionIds.map((id, sortOrder) => ({ id, sortOrder })),
           );
-          await deps.auditService.record(tx, {
-            workspace_id: a.actor.workspace_id,
-            actor_id: a.actor.actor_id,
-            event_type: 'survey_questions_reordered',
-            subject_type: 'survey',
-            subject_id: s.id,
-            summary: 'Survey questions reordered',
-            detail: { survey_id: s.id },
-          });
+          const updated = await advanceSurveyDraftVersion(tx, a.actor.workspace_id, s.id);
+          await recordSurveyEdit(tx, a.actor, s.id, 'survey_questions_reordered');
           return {
             status: 200,
-            body: dtoWithQuestions(s, await listQuestions(tx, a.actor.workspace_id, s.id)),
+            body: dtoWithQuestions(updated, await listQuestions(tx, a.actor.workspace_id, s.id)),
           };
         },
         {
@@ -1028,6 +1151,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     a: {
       actor: SurveysActor;
       surveyId: string;
+      expectedUpdatedAt?: string;
       idempotencyKey: string;
       requestHash: string;
     },
@@ -1046,6 +1170,9 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
           const s = await lockSurvey(tx, a.actor.workspace_id, a.surveyId);
           if (!s) throw new HttpError('not_found.record', 'survey not found');
           await requireManage(deps, tx, a.actor, s);
+          if (target === 'open' && a.expectedUpdatedAt !== undefined) {
+            assertSurveyVersion(s, a.expectedUpdatedAt);
+          }
           if (target === 'open' && s.status === 'open') return { status: 200, body: dto(s) };
           if (
             (target === 'open' && s.status !== 'draft') ||
@@ -1089,27 +1216,35 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       );
     });
   }
-  async function getSurvey(actor: SurveysActor, id: string): Promise<SurveyDetailDto> {
-    const s = await findSurvey(deps.db, actor.workspace_id, id);
-    if (!s) throw new HttpError('not_found.record', 'survey not found');
-    const r = await checkSurveyRead(deps.checkService, actor, s.primary_managed_system_id);
-    if (!r.allow) throw new HttpError('not_found.record', 'survey not found');
-    const questions = listQuestions(deps.db, actor.workspace_id, id);
-    if (s.status === 'draft') return dtoWithQuestions(s, await questions);
+  async function getSurvey(
+    actor: SurveysActor,
+    id: string,
+  ): Promise<SurveyDetailDto | SurveyDraftDetailDto> {
+    return deps.db.transaction(
+      async (tx) => {
+        const s = await findSurvey(tx, actor.workspace_id, id);
+        if (!s) throw new HttpError('not_found.record', 'survey not found');
+        await requireReadable(deps, tx, actor, s);
+        const questions = await listQuestions(tx, actor.workspace_id, id);
+        if (s.status === 'draft') return draftDetail(tx, actor, s, questions);
 
-    const [rows, settings, count, personal] = await Promise.all([
-      questions,
-      deps.resolveWorkspaceSettings(deps.db, actor.workspace_id),
-      readSurveyResultResponseCount(deps.db, actor.workspace_id, id),
-      checkSurveyPersonalResponseRead(deps.checkService, actor, s.primary_managed_system_id),
-    ]);
-    const { responseState } = resolveSurveyResultVisibility({
-      responseCount: count,
-      anonymityThreshold: settings.survey_anonymity_threshold,
-      identityProtected: s.responses_identity_protected,
-      holder: personal.allow,
-    });
-    return { ...dtoWithQuestions(s, rows), result_availability: responseState };
+        const [settings, count, personal] = await Promise.all([
+          deps.resolveWorkspaceSettings(tx, actor.workspace_id),
+          readSurveyResultResponseCount(tx, actor.workspace_id, id),
+          checkSurveyPersonalResponseRead(deps.checkService, actor, s.primary_managed_system_id, {
+            tx,
+          }),
+        ]);
+        const { responseState } = resolveSurveyResultVisibility({
+          responseCount: count,
+          anonymityThreshold: settings.survey_anonymity_threshold,
+          identityProtected: s.responses_identity_protected,
+          holder: personal.allow,
+        });
+        return { ...dtoWithQuestions(s, questions), result_availability: responseState };
+      },
+      { isolationLevel: 'repeatable read' },
+    );
   }
   async function getRespondentForm(actor: SurveysActor, id: string): Promise<SurveyRespondentFormDto> {
     const survey = await findSurvey(deps.db, actor.workspace_id, id);
@@ -1234,6 +1369,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
 
   return {
     createSurvey,
+    saveDraft,
     getSurveyTemplates,
     getSurveyCopySources,
     getSurveyCopySource,

@@ -12,7 +12,7 @@ import {
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
-import { requireIdempotencyKey } from '../../lib/http-headers.js';
+import { requireIdempotencyKey, requireIfMatchTimestamp } from '../../lib/http-headers.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
@@ -64,6 +64,21 @@ const question = z
     sort_order: z.number().int().nonnegative().optional(),
     branch_parent_question_id: uuid.nullable().optional(),
     branch_trigger_option_key: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+const draftSave = z
+  .object({
+    title: z.string().min(1),
+    description: z.string().nullable(),
+    questions: z.array(
+      question.omit({ sort_order: true }).extend({
+        id: uuid,
+        options: options.nullable().optional(),
+        rating_min: z.number().int().nullable().optional(),
+        rating_max: z.number().int().nullable().optional(),
+      }),
+    ),
+    outcome_task_id: uuid.nullable().optional(),
   })
   .strict();
 const emptyQuery = z.object({}).strict();
@@ -468,6 +483,21 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
     });
     return reply.code(r.status).send(r.body);
   });
+  app.put('/surveys/:id/draft', { preHandler: pre, ...rate('mutation') }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    if (!validId(id)) return sendError(reply, 'validation.failed', 'id must be a valid UUID');
+    const expectedUpdatedAt = requireIfMatchTimestamp(req.headers);
+    const input = parse(draftSave, req.body, reply);
+    if (!input) return;
+    return reply.send(
+      await opts.surveysService.saveDraft({
+        actor: actor(req),
+        surveyId: id,
+        expectedUpdatedAt,
+        input,
+      }),
+    );
+  });
   app.patch(
     '/surveys/:id/questions/reorder',
     { preHandler: pre, ...rate('mutation') },
@@ -529,11 +559,20 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
         const id = (req.params as { id: string }).id;
         if (!validId(id)) return sendError(reply, 'validation.failed', 'id must be a valid UUID');
         const fn = target === 'open' ? 'openSurvey' : 'closeSurvey';
+        const idempotencyKey = requireIdempotencyKey(req.headers);
+        const expectedUpdatedAt = target === 'open' && req.headers['if-match'] !== undefined
+          ? requireIfMatchTimestamp(req.headers)
+          : undefined;
         const r = await opts.surveysService[fn]({
           actor: actor(req),
           surveyId: id,
-          idempotencyKey: requireIdempotencyKey(req.headers as Record<string, unknown>),
-          requestHash: hashRequestBody({ route: `survey.${target}`, surveyId: id }),
+          idempotencyKey,
+          ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+          requestHash: hashRequestBody({
+            route: `survey.${target}`,
+            surveyId: id,
+            ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+          }),
         });
         return reply.code(r.status).send(r.body);
       },
