@@ -1,4 +1,4 @@
-import { useContentQuery } from '../../../lib/query/use-read';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { useState } from 'react';
 
 import { type MeResponse, useMeBridge } from '../../../lib/api/me';
@@ -49,7 +49,7 @@ export function useTriageGate(managedSystemId: string | undefined) {
   const checked = useReadOutcome(check, target);
   const checkAllows = check.data?.state === 'approved';
   const needsScope = managedSystemId === undefined && checked !== 'waiting' && !checkAllows;
-  const scope = useContentQuery({
+  const scope = useCheckQuery({
     queryKey: ['permission-scope', 'voc.triage'],
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.triage', { signal }),
     enabled: needsScope,

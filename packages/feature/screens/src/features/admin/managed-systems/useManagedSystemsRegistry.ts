@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../lib/query/use-read';
 import { useMemo } from 'react';
 
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -134,7 +134,7 @@ export function useManagedSystemsRequestsCount(): number | undefined {
 }
 
 export function useRegistryActorOptions(managedSystemId: string | undefined, reviewer: boolean) {
-  const query = useContentQuery({
+  const query = useCheckQuery({
     queryKey: ['managed-system-default-candidates', managedSystemId],
     queryFn: ({ signal }) => fetchManagedSystemDefaultCandidates(managedSystemId, signal),
     retry: false,

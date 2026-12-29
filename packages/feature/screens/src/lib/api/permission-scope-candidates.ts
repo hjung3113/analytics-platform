@@ -6,7 +6,7 @@ import {
   type PermissionScopeCatalogCandidate,
   permissionScopeCandidatesResponseSchema,
 } from '@ap/feature-shared';
-import { useContentQuery } from '../query/use-read';
+import { useCheckQuery } from '../query/use-read';
 
 import { apiRequest } from './client';
 
@@ -27,7 +27,7 @@ export async function fetchPermissionScopeCandidates(
 }
 
 export function usePermissionScopeCandidates(enabled: boolean) {
-  return useContentQuery({
+  return useCheckQuery({
     queryKey: permissionScopeCandidatesKey,
     queryFn: ({ signal }) => fetchPermissionScopeCandidates(signal),
     enabled,

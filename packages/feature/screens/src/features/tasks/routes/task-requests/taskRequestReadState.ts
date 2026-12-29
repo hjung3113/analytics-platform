@@ -1,6 +1,6 @@
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { type QueryClient, skipToken } from '@tanstack/react-query';
-import { useContentQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery } from '../../../../lib/query/use-read';
 
 type TaskRequestRead = { order: number; item: TaskRequestDto };
 type TaskRequestReadState =
@@ -23,7 +23,7 @@ export function taskRequestReadStateKey(id: string): string {
 export function useTaskRequestReadStates() {
   // This cache belongs to the feature session. Keep the denial and the winning
   // projection across filter changes and the ordinary queue/detail cache expiry.
-  return useContentQuery<TaskRequestReadStates>({ queryKey: readKey, queryFn: skipToken, gcTime: Infinity }).data;
+  return useCheckQuery<TaskRequestReadStates>({ queryKey: readKey, queryFn: skipToken, gcTime: Infinity }).data;
 }
 
 export function recordTaskRequestDenial(client: QueryClient, id: string): void {

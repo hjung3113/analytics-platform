@@ -23,7 +23,7 @@ import {
 } from '@ap/feature-shared';
 import type { CreateVocRequest, TipTapDoc } from '@ap/feature-shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useContentQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -115,7 +115,7 @@ export function useVocComposeController({
   const [deniedSubmit, setDeniedSubmit] = React.useState<{ systemId: string; settledAt: number | null } | null>(null);
   const submittedMs = React.useRef('');
   // The targets are a pre-check only: while loading or failed nothing is blocked (the server decides at submit).
-  const targetsQuery = useContentQuery({
+  const targetsQuery = useCheckQuery({
     queryKey: VOC_CREATE_TARGETS_QUERY_KEY,
     queryFn: ({ signal }) => fetchVocCreateTargets(signal),
     staleTime: VOC_CREATE_TARGETS_STALE_MS,

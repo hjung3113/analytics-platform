@@ -4,7 +4,7 @@ import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { AREA_REPORT_COPY as AREA_COPY } from '../../../lib/copy/area-report';
 import { analyticsAreasCatalogQuery } from '../../../lib/cross-system/analyticsAreasCatalog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useContentQuery } from '../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../lib/query/use-read';
 
 const ALL = 'all';
 
@@ -28,7 +28,7 @@ export function VocAreaFilterSelect({
   // `all` and an absent Managed System both query without a System scope.
   const scope =
     managedSystemId !== undefined && managedSystemId !== ALL ? managedSystemId : undefined;
-  const capabilityScope = useContentQuery({
+  const capabilityScope = useCheckQuery({
     queryKey: ['managed-system-scope', actorId, 'voc.read'] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.read', { signal }),

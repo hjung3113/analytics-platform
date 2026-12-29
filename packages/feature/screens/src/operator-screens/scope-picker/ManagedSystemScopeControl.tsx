@@ -3,7 +3,7 @@
 // so the platform sidebar's Scope place shares the feature cache and the `/api/features` base path. Value only through props.
 
 import { Button, isFocusUnclaimed } from '@ap/ui';
-import { useContentQuery } from '../../lib/query/use-read';
+import { hasReadSucceeded, useCheckQuery, useContentQuery } from '../../lib/query/use-read';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useMeBridge } from '../../lib/api/me';
@@ -56,20 +56,21 @@ export function ManagedSystemScopeControl({
   const archivedSystemName = catalogQuery.data?.items.find(
     system => system.id === lookupId && typeof system.archived_at === 'string',
   )?.name;
-  const grantsQuery = useContentQuery({
+  const grantsQuery = useCheckQuery({
     queryKey: ['managed-system-scope', actorId, capability] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient(capability, { signal }),
     staleTime: 60_000,
     retry: false,
   });
+  const systemsSucceeded = hasReadSucceeded(systemsQuery);
   useLayoutEffect(() => {
-    if (!systemsQuery.confirmed || !retryOwnsFocus.current) return;
+    if (!systemsSucceeded || !retryOwnsFocus.current) return;
     retryOwnsFocus.current = false;
     if (isFocusUnclaimed()) {
       rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     }
-  }, [systemsQuery.confirmed]);
+  }, [systemsSucceeded]);
   const awaitingInitialScope =
     actorId !== undefined &&
     grantsQuery.data === undefined &&

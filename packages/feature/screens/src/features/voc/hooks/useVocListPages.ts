@@ -3,7 +3,7 @@ import { permissionCheckStatus } from '../../../lib/cross-system/permission-chec
 import { permissionCheckQueryOptions } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
-import { useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
+import { useCheckQuery, useContentInfiniteQuery } from '../../../lib/query/use-read';
 import { useState } from 'react';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
@@ -129,7 +129,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
     ...(systemId !== undefined ? { managedSystemId: systemId } : {}),
   });
   const denialIdentity = [keyHash, list.errorUpdatedAt, list.errorUpdateCount] as const;
-  const check = useContentQuery({
+  const check = useCheckQuery({
     ...checkOptions,
     // A new denial needs its own response, even if a shared point check is still in flight.
     // Keep the shared key prefix so permission-request mutations can invalidate this check.

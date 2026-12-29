@@ -5,6 +5,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { CLUSTER_SUGGESTION_COPY as COPY } from '../../../../lib/copy/voc-cluster';
 import { useHostNavigate, useHostNotice, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
+import { hasReadSucceeded } from '../../../../lib/query/use-read';
 import type {
   DiscardVocClusterSuggestionResponse,
   VocClusterSuggestionItem,
@@ -129,16 +130,17 @@ export function ClusterSuggestionSession({
     setNotice(mapUnknownError(query.error).message);
     intents.current.clear();
   }, [readDenied, query.error, setNotice]);
+  const querySucceeded = hasReadSucceeded(query);
   useEffect(() => {
     if (
-      query.confirmed &&
+      querySucceeded &&
       selectedId &&
       !query.data?.items.some((entry) => entry.id === selectedId)
     ) {
       setSelectedId(null);
       if (!locks.current.has(selectedId)) intents.current.delete(selectedId);
     }
-  }, [query.confirmed, query.data, selectedId]);
+  }, [querySucceeded, query.data, selectedId]);
   useEffect(() => {
     const cancelTimers = undos.map((undo) => {
       let timer: ReturnType<typeof setTimeout>;

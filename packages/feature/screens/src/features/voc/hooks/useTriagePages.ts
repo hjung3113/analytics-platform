@@ -22,11 +22,12 @@ export function useTriagePages(params: UseVocListParams) {
     setPaging({ scope, requested: false, chain: paging.chain + 1, refusalEpoch });
   }
   const pagingActive = paging.scope === scope && paging.refusalEpoch === refusalEpoch && paging.requested;
+  const moreEnabled = pagingActive && params.enabled !== false && first.isSuccess && cursor !== undefined;
   const more = useContentInfiniteQuery({
     queryKey: ['vocs', 'triage', 'more', { managedSystemId, tab, filters, cursor }, instance, paging.chain],
     gcTime: 0,
     // Once requested, loaded pages remain active so mutation invalidations refresh them too.
-    enabled: pagingActive && params.enabled !== false && first.isSuccess && cursor !== undefined,
+    enabled: moreEnabled,
     initialPageParam: cursor,
     queryFn: ({ signal, pageParam, queryKey }) => readVocList({ client, family: 'triage', queryKey, signal }, () => fetchVocListPage({
       view: 'triage', managedSystemId, tab, filters, q: undefined, sort: undefined,
@@ -53,7 +54,7 @@ export function useTriagePages(params: UseVocListParams) {
     error: isPermissionDenied(first.error) ? first.error : more.nextPageError ?? more.error ?? first.error,
     isSuccess: first.isSuccess && !moreError,
     isError: first.isError || moreError,
-    confirmed: Boolean(first.confirmed) && (!pagingActive || Boolean(more.confirmed)),
+    confirmed: Boolean(first.confirmed) && (!moreEnabled || Boolean(more.confirmed)),
     isFetching: first.isFetching || more.isFetching,
     // A later page that waits for the network has not answered either.
     fetchStatus: first.fetchStatus === 'idle' ? more.fetchStatus : first.fetchStatus,

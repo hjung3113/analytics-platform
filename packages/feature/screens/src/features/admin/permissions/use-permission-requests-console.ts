@@ -1,6 +1,6 @@
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../../lib/query/use-read';
+import { hasReadSucceeded, useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -111,12 +111,13 @@ export function usePermissionRequestsConsole({
     write(({ selected: _selected, ...rest }) => rest);
   }
 
+  const querySucceeded = hasReadSucceeded(query);
   React.useEffect(() => {
     // Reconcile only against successfully loaded data: a failed/loading list
     // must never clear a deep-linked selection. Tab-change selection is decided
     // in handleTabChange (atomic push); URL-driven tab changes (Back, deep
     // links) are NOT re-selected here so history restores the exact prior UI.
-    if (!query.confirmed || !admin.allowed) return;
+    if (!querySucceeded || !admin.allowed) return;
 
     if (selectedId !== null && !visibleRequests.some(request => request.batchItems.some(item => item.id === selectedId))) {
       // A refetch can move the selected request to another status tab. Keep its
@@ -147,7 +148,7 @@ export function usePermissionRequestsConsole({
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [allRequests, autoSelect, admin.allowed, query.confirmed, selectedId, visibleRequests, write]);
+  }, [allRequests, autoSelect, admin.allowed, querySucceeded, selectedId, visibleRequests, write]);
 
   return {
     allRequests,

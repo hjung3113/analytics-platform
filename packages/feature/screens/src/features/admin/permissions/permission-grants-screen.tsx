@@ -3,7 +3,7 @@ import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/featu
 import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed, useDetachFocusFallback } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCheckQuery } from '../../../lib/query/use-read';
+import { hasReadSucceeded, useCheckQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
@@ -196,9 +196,10 @@ export function PermissionGrantsScreen({
     // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
   }, [grantTargetKey]);
+  const prefillSucceeded = hasReadSucceeded(prefillOptions);
   React.useEffect(() => {
     if (pendingPrefill === null || meId === null || !prefillEnded) return;
-    if (prefillOptions.isError || !prefillOptions.confirmed || prefillOptions.data === undefined) {
+    if (prefillOptions.isError || !prefillSucceeded || prefillOptions.data === undefined) {
       setGrantNotice('unavailable');
       return;
     }
@@ -211,7 +212,7 @@ export function PermissionGrantsScreen({
       actorId: meId, capability: pendingPrefill.capability, managedSystemId: pendingPrefill.managedSystemId,
       ...(pendingPrefill.scope ? { scope: pendingPrefill.scope } : {}), reason: '', expirationDate: '',
     });
-  }, [pendingPrefill, meId, prefillEnded, prefillOptions.isError, prefillOptions.confirmed, prefillOptions.data, endPrefill, openDirectGrant]);
+  }, [pendingPrefill, meId, prefillEnded, prefillOptions.isError, prefillSucceeded, prefillOptions.data, endPrefill, openDirectGrant]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);

@@ -5,7 +5,7 @@
 import { CLUSTER_LIST_CAPABILITY, VocClusterListShell, clusterListScopeKey } from './detail/VocClusterListShell';
 import { CreateClusterModal } from './modals/CreateClusterModal';
 import { useVocClusterList, vocClusterListKey } from '../hooks/useVocClusterList';
-import { isConfirmedRead } from '../../../lib/query/use-read';
+import { hasReadSucceeded } from '../../../lib/query/use-read';
 import { clusterSuggestionActorContext } from '../hooks/useClusterSuggestions';
 import { movesVocClusterScope, vocClustersSearchSchema } from '../lib/cluster-search';
 import { useQueryClient } from '@tanstack/react-query';
@@ -84,12 +84,12 @@ export function ClusterListScreen({
   // load, only when the URL carries no explicit `selected`, via replace so a
   // deep link / Back is never overridden and closing does not re-open.
   const appliedDefaultRef = React.useRef(false);
-  const listConfirmed = isConfirmedRead(listQuery);
+  const listSucceeded = hasReadSucceeded(listQuery);
   React.useEffect(() => {
     if (
       suggestionMode ||
       preserveSuggestionSelection ||
-      !listConfirmed ||
+      !listSucceeded ||
       appliedDefaultRef.current
     )
       return;
@@ -105,7 +105,7 @@ export function ClusterListScreen({
     suggestionMode,
     preserveSuggestionSelection,
     listQuery.data,
-    listConfirmed,
+    listSucceeded,
     selectedId,
   ]);
 

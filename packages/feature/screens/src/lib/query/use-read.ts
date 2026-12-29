@@ -110,12 +110,13 @@ type RawReadLike<TError = DefaultError> = {
   readonly error: TError | null;
   readonly errorUpdateCount: number;
   readonly isFetchNextPageError?: boolean;
+  readonly isFetchPreviousPageError?: boolean;
   readonly refetch: () => Promise<unknown>;
 };
 
 function isKeptRereadFailure<TError>(raw: RawReadLike<TError>): boolean {
   if (raw.data === undefined || !raw.isError) return false;
-  if (raw.isFetchNextPageError === true) return false;
+  if (raw.isFetchNextPageError === true || raw.isFetchPreviousPageError === true) return false;
   return !withdrawsRecord(raw.error);
 }
 
@@ -197,6 +198,15 @@ export function isConfirmedRead(query: {
   isPlaceholderData?: boolean | undefined;
 }): boolean {
   return query.confirmed ?? (query.isSuccess === true && !query.isFetching && !query.isPlaceholderData);
+}
+
+/**
+ * Reads raw `isSuccess` without subscribing to `isFetching` or `isPlaceholderData`.
+ * Preserves exact PR 1 warm-cache timing and render tracking for effects whose base
+ * predicate was raw `isSuccess`; PR 2 decides each site's transition when switching semantics.
+ */
+export function hasReadSucceeded(query: { isSuccess?: boolean | undefined }): boolean {
+  return query.isSuccess === true;
 }
 
 /**

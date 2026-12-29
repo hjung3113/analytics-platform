@@ -1,7 +1,7 @@
 import type { PermissionGrantAdminItem } from '@ap/feature-shared';
 import { managedSystemListSchema } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../../lib/query/use-read';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
@@ -92,8 +92,8 @@ const activeScopedGrants = (items: PermissionGrantAdminItem[], id: string) =>
 export function useVocPermissions() {
   const client = useQueryClient();
   const lang = useHostLang();
-  const systems = useContentQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
-  const grants = useContentQuery(permissionGrantsListQuery(client));
+  const systems = useCheckQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
+  const grants = useCheckQuery(permissionGrantsListQuery(client));
   const admin = useWorkspaceAdmin();
   const denied = adminListDenied(admin, grants.error);
   const actors = useWorkspaceActors({ retry: false });

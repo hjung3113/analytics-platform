@@ -6,7 +6,7 @@ import { useHostNotice } from '../../../../lib/host/host-seam';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { FindingSeverity, VocDetailEnvelope, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
-import { useContentQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useTriageCommand } from '../../hooks/useTriageCommand';
 import {
@@ -84,7 +84,7 @@ export function useTriagePanelController({
     voc,
     panelDrafts,
   );
-  const ownerCandidatesQuery = useContentQuery<VocOwnerCandidates>({
+  const ownerCandidatesQuery = useCheckQuery<VocOwnerCandidates>({
     queryKey: ['voc', normalizeVocId(voc.id), 'owner-candidates'] as const,
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,

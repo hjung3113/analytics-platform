@@ -1,4 +1,4 @@
-import { useContentQueries } from '../../../lib/query/use-read';
+import { useCheckQueries } from '../../../lib/query/use-read';
 import { Button, personFallbackLabel } from '@ap/ui';
 import type { ReactNode } from 'react';
 import type { AdminPermissionRequestRow } from '../../../lib/api/permission-reads';
@@ -15,7 +15,7 @@ export function PermissionRequestBatchDetail({ rows, id, actorNames, actorsPendi
   const lang = useHostLang();
   const copy = PERMISSION_REVIEW_TEXT;
   const groupCopy = PERMISSION_GROUP_TEXT[lang];
-  const reads = useContentQueries({ queries: rows.map(row => ({ queryKey: permissionRequestAdminDetailKey(row.id), queryFn: ({ signal }: { signal: AbortSignal }) => fetchPermissionRequestAdminDetail(row.id, signal), retry: false, staleTime: 0 })) });
+  const reads = useCheckQueries({ queries: rows.map(row => ({ queryKey: permissionRequestAdminDetailKey(row.id), queryFn: ({ signal }: { signal: AbortSignal }) => fetchPermissionRequestAdminDetail(row.id, signal), retry: false, staleTime: 0 })) });
   const failed = reads.some(read => read.isError);
   const items = reads.flatMap(read => read.data ? [read.data] : []);
   const { revisionKey, ...review } = usePermissionReviewState(items);

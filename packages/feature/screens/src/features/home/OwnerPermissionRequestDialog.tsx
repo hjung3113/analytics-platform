@@ -40,7 +40,7 @@ import {
   type FormExitRef,
 } from '@ap/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../lib/query/use-read';
 import * as React from 'react';
 import { permissionCheckRootKey } from '../../lib/cross-system/usePermissionCheckBridge';
 
@@ -51,7 +51,7 @@ export function OwnerPermissionRequestDialog({
   id: string;
   onClose: (options?: { removed?: boolean }) => void;
 }) {
-  const query = useContentQuery({
+  const query = useCheckQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
@@ -84,7 +84,7 @@ export function OwnerPermissionRequestDialog({
           <OwnerForm
             detail={query.data}
             managedSystemNames={managedSystemNames}
-            readFailed={query.isError || query.reread != null}
+            readFailed={query.isError}
             refreshing={query.isFetching}
             refresh={() => query.refetch()}
             onClose={onClose}

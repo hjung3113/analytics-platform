@@ -1,5 +1,5 @@
 import { skipToken, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../lib/query/use-read';
+import { useCheckQuery } from '../../lib/query/use-read';
 import { useLayoutEffect, useRef } from 'react';
 import { mapUnknownError } from '../../lib/api/errorMapper';
 import { fetchNotifications, markNotificationRead, notificationsQueryKey } from '../../lib/api/notifications';
@@ -101,7 +101,7 @@ export function useInboxReadState() {
   const client = useQueryClient();
   const cache = client.getQueryCache();
   const ownedRun = useRef<AbortController | null>(null);
-  const { data: state = idle } = useContentQuery<InboxReadState>({ queryKey: readStateKey, queryFn: skipToken, gcTime: Infinity });
+  const { data: state = idle } = useCheckQuery<InboxReadState>({ queryKey: readStateKey, queryFn: skipToken, gcTime: Infinity });
   useLayoutEffect(() => () => ownedRun.current?.abort(), []);
 
   const currentState = () => client.getQueryData<InboxReadState>(readStateKey) ?? idle;

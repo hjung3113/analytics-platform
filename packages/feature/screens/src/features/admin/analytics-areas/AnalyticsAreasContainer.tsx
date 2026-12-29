@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
+import { hasReadSucceeded } from '../../../lib/query/use-read';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { groupAreasByMs } from '../lib/groupAreasByMs.js';
@@ -86,12 +87,13 @@ export function AnalyticsAreasBody({
   // Stale/invalid `selected` (archived, deleted, or filtered away): once the
   // list has loaded, replace-drop it so Back is not trapped in the invalid URL.
   // While loading the selection is kept.
+  const aaSucceeded = hasReadSucceeded(aaQuery);
   useEffect(() => {
-    if (!aaQuery.confirmed) return;
+    if (!aaSucceeded) return;
     if (selectedId !== undefined && !areas.some((a) => a.id === selectedId)) {
       write(({ selected: _selected, ...rest }) => rest, { replace: true });
     }
-  }, [aaQuery.confirmed, areas, selectedId, write]);
+  }, [aaSucceeded, areas, selectedId, write]);
 
   const areasByMs = useMemo(() => groupAreasByMs(areas, includeArchived), [areas, includeArchived]);
   const renderedAreaCount = useMemo(

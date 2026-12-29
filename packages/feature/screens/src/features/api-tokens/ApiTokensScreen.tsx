@@ -1,7 +1,7 @@
 import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../lib/query/use-read';
 import { KeyRound, Plus } from 'lucide-react';
 import { type ApiTokenItem, visibleApiTokenScopeBundles } from '@ap/feature-shared';
 import {
@@ -69,7 +69,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     queryKey: [...API_TOKENS_QUERY_KEY, service, noExpiry, kind, page.cursors[page.index]],
     queryFn: ({ signal }) => fetchApiTokens(service, page.cursors[page.index], noExpiry, signal, kind), enabled,
   });
-  const actors = useContentQuery({ queryKey: ['api-token-system-actors'], queryFn: ({ signal }) => fetchSystemActors(signal), enabled: service && enabled });
+  const actors = useCheckQuery({ queryKey: ['api-token-system-actors'], queryFn: ({ signal }) => fetchSystemActors(signal), enabled: service && enabled });
   // #2013: the system Actor status reads every service token, never the list's page or filters; the key sits under
   // API_TOKENS_QUERY_KEY so issue/revoke invalidate it with the list. A failure or a cap hit shows
   // «확인 실패» (no retry, like the grants read beside it), never «없음».

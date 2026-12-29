@@ -66,7 +66,7 @@ function SelectedGroupDrawer({ id, placeholder, exitRef, onClose, renderDetail }
   const detailRefused = detail.isError && withdrawsRecord(detail.error);
   if (detailReady && (detailRefused || !detail.data)) {
     setDetailReady(false);
-  } else if (!detailReady && !reloadingAfterConflict && detail.isFetchedAfterMount && detail.confirmed && detail.data) {
+  } else if (!detailReady && !reloadingAfterConflict && detail.isFetchedAfterMount && detail.isSuccess && detail.data) {
     setDetailReady(true);
   }
   if (!detailReady || reloadingAfterConflict || detailRefused || !detail.data) {

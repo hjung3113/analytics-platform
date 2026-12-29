@@ -11,7 +11,7 @@ import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-syst
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { personFallbackLabel } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../../lib/query/use-read';
+import { hasReadSucceeded, useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -192,8 +192,9 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     write(({ selected: _selected, ...rest }) => rest);
   }
 
+  const activeSucceeded = hasReadSucceeded(activeQuery);
   React.useEffect(() => {
-    if (!activeQuery.confirmed || !admin.allowed) return;
+    if (!activeSucceeded || !admin.allowed) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
@@ -215,7 +216,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.confirmed, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
+  }, [activeSucceeded, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
 
   return {
     grants,

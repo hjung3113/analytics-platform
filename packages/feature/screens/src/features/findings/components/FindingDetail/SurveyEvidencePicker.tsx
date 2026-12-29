@@ -1,6 +1,7 @@
 import { ApiError } from '../../../../lib/api/types';
 import { SURVEY_EVIDENCE_PICKER_COPY as COPY } from '../../../../lib/copy/survey-evidence-picker';
 import { useManagedSystemNames } from '../../../../lib/cross-system/useManagedSystemNames';
+import { hasReadSucceeded } from '../../../../lib/query/use-read';
 import { Button, Combobox, FieldLabel, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { useEffect } from 'react';
 import {
@@ -41,9 +42,10 @@ export function SurveyEvidencePicker({
   const suppressedPage = pages.find((page) => page.response_state !== 'visible');
   const state = suppressedPage?.response_state ?? pages[0]?.response_state;
   const eligible = value !== null && items.some((item) => item.approved_excerpt_id === value);
+  const candidatesSucceeded = hasReadSucceeded(candidates);
   useEffect(() => {
-    if (value !== null && (unavailable || (candidates.confirmed && !eligible))) onChange(null);
-  }, [value, unavailable, candidates.confirmed, eligible, onChange]);
+    if (value !== null && (unavailable || (candidatesSucceeded && !eligible))) onChange(null);
+  }, [value, unavailable, candidatesSucceeded, eligible, onChange]);
 
   const error = candidates.error;
   const errorCopy =

@@ -8,7 +8,7 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import type { TaskDto, TaskRequestDto } from '@ap/feature-shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useContentQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 import { canLinkExistingTaskRequest } from './predicates';
@@ -50,7 +50,7 @@ export function useTaskRequestLink({
     setLinkOpen(false);
   }, [item]);
 
-  const manageCheck = useContentQuery({
+  const manageCheck = useCheckQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {

@@ -25,7 +25,7 @@ import {
   Textarea,
   useFormSurface,
 } from '@ap/ui';
-import { useContentQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useState } from 'react';
 
@@ -56,7 +56,7 @@ export function CreateClusterModal({
   // Same capability the backend checks on create (finding.manage). Narrowing is UX only;
   // while the scope is pending the picker is disabled; if the scope query errors every system
   // stays listed and the server stays the authority (a 403 shows CLUSTER_CREATE_COPY.denied).
-  const scopeQuery = useContentQuery({
+  const scopeQuery = useCheckQuery({
     queryKey: ['permission-scope', 'finding.manage'] as const,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('finding.manage', { signal }),
     enabled: open,

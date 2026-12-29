@@ -235,6 +235,34 @@ describe('use-read hooks (PR 1: fields added, raw isError/isSuccess unchanged)',
     expect(result.current.nextPageError).toBeNull();
   });
 
+  it('useContentInfiniteQuery does not report a failed previous-page fetch as a whole reread', async () => {
+    const { wrapper } = createWrapper();
+    const fn = vi.fn<({ pageParam }: { pageParam: number }) => Promise<{ items: string[]; prev?: number }>>()
+      .mockResolvedValueOnce({ items: ['b'], prev: 1 })
+      .mockRejectedValueOnce(apiErr(503, 'Previous page failed'));
+
+    const { result } = renderHook(
+      () =>
+        useContentInfiniteQuery({
+          queryKey: ['content', 'infinite-prev'],
+          initialPageParam: 2,
+          getNextPageParam: () => undefined,
+          getPreviousPageParam: (first) => first.prev,
+          queryFn: fn,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.confirmed).toBe(true));
+
+    await act(async () => {
+      await result.current.fetchPreviousPage();
+    });
+    await waitFor(() => expect(result.current.isFetchPreviousPageError).toBe(true));
+    expect(result.current.reread).toBeNull();
+    expect(result.current.nextPageError).toBeNull();
+  });
+
   it('useContentQueries attaches fields to each query result and supports combine', async () => {
     const { client, wrapper } = createWrapper();
     const fnA = vi.fn<() => Promise<string>>()
