@@ -184,6 +184,10 @@ export function useFormSurface<T>({
       return;
     }
     ime.onKeyDown(event);
+    // A held Enter would send a refused write again as soon as it settles.
+    const { target } = event;
+    if (event.key === 'Enter' && event.repeat && (target instanceof HTMLInputElement || target instanceof HTMLButtonElement)
+      && target.type !== 'button' && target.type !== 'reset') event.preventDefault();
   }
 
   function onKeyDownCapture(event: KeyboardEvent<HTMLFormElement>) {
