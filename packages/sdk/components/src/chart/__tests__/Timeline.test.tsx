@@ -12,6 +12,7 @@ import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../
 import { Timeline, type TimelineProps } from '../Timeline';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { TimelineOverview } from '../timeline/TimelineOverview';
 import { TimelineOverviewPicture } from '../timeline/TimelineOverviewPicture';
 import { WHEEL_REST_MS } from '../timeline/timelineGestures';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
@@ -22,6 +23,7 @@ import { installTimelineScrollBox } from './timelineScrollBox.helpers';
 
 const logs = new Map<HTMLCanvasElement, Op[]>();
 const pictures = new Map<HTMLCanvasElement, ImageData>();
+const pictureBuffers = new WeakMap<HTMLCanvasElement, ArrayBufferLike>();
 function picturePixels(canvas: HTMLCanvasElement) {
   const image = pictures.get(canvas);
   const data = image?.width === canvas.width && image.height === canvas.height ? image.data : new Uint8ClampedArray();
@@ -56,7 +58,16 @@ beforeEach(() => {
     }
   });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
+  vi.stubGlobal('ImageData', class {
+    readonly data: Uint8ClampedArray;
+    readonly width: number;
+    readonly height: number;
+    constructor(data: Uint8ClampedArray | number, width: number, height?: number) {
+      this.width = typeof data === 'number' ? data : width;
+      this.height = typeof data === 'number' ? width : height!;
+      this.data = typeof data === 'number' ? new Uint8ClampedArray(data * width * 4) : data;
+    }
+  });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     if (!logs.has(this)) logs.set(this, []);
     const log = logs.get(this)!;
@@ -70,6 +81,7 @@ beforeEach(() => {
         if (key === 'putImageData') return (image: ImageData, ...args: number[]) => {
           if (args.length !== 2) return;
           log.push(['putImageData', ...args]);
+          pictureBuffers.set(this, image.data.buffer);
           pictures.set(this, { width: image.width, height: image.height, data: image.data.slice() } as ImageData);
         };
         return Reflect.get(target, key) as unknown;
@@ -1801,6 +1813,59 @@ it('leaves out an intermediate overview label that would touch the endpoints', (
   }
 });
 
+it('places overview ticks on a width step without formatting or measuring the same labels again', () => {
+  const view = new TimelineViewStore();
+  const display = { view, environment: { ratio: 1, pixelColor: () => 0xff777777 },
+    frame: { read: () => undefined, subscribe: () => () => {} } };
+  const formatTick = vi.fn((time: number) => `T${time / S}`);
+  const measure = vi.fn((text: string) => text.length * 8);
+  setChartTextMeasurer(measure);
+  const setup = (width: number) => <I18nProvider>
+    <TimelineOverview data={data} rows={rows} paint={paint} view={view} input={() => undefined} display={display}
+      times={[]} unavailable={false} onUnavailable={() => {}} watchSlider={() => {}} gutter={0} plotWidth={width} formatTick={formatTick} />
+  </I18nProvider>;
+  try {
+    const { rerender } = render(setup(1280));
+    expect(screen.getByText('T60')).toBeInTheDocument();
+    formatTick.mockClear();
+    measure.mockClear();
+    rerender(setup(1281));
+    expect(screen.getByText('T60')).toBeInTheDocument();
+    expect(formatTick).not.toHaveBeenCalled();
+    expect(measure).not.toHaveBeenCalled();
+    rerender(setup(1120));
+    expect(screen.queryByText('T60')).toBeNull();
+    expect(screen.getByText('T120')).toBeInTheDocument();
+    expect(formatTick).toHaveBeenCalled();
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
+});
+
+it('keeps the strip label font on a panel width step', () => {
+  let width = 1200;
+  const observers = new Set<() => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(readonly run: () => void) {}
+    observe() { observers.add(this.run); }
+    disconnect() { observers.delete(this.run); }
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+  const styles = vi.spyOn(globalThis, 'getComputedStyle');
+  shown({ overview: true });
+  const strip = screen.getByRole('slider');
+  const labelLine = strip.querySelector('span[title]')?.parentElement;
+  expect(styles.mock.calls.some(([element]) => element === labelLine)).toBe(true);
+  styles.mockClear();
+  act(() => { width--; for (const run of observers) run(); });
+  flush();
+  expect(styles.mock.calls.some(([element]) => element === labelLine)).toBe(false);
+  fireEvent.resize(window);
+  flush();
+  expect(styles.mock.calls.some(([element]) => element === labelLine)).toBe(true);
+});
+
 it.each([undefined, false])('reserves the dock table slot only when the table is enabled (%s)', showBarTable => {
   function Docked() {
     const { ref } = useDockChartSlot('bars', 'toolbar');
@@ -2339,17 +2404,24 @@ describe('whole-period strip', () => {
     expect(environment.pixelColor.mock.calls.map(([token]) => token).sort()).toEqual(['chart-remainder', 'chart-series-1']);
     expect(picturePixels(canvas).at(10 * ratio, 0)).toEqual([23, 44, 65, 255]);
     expect(start).not.toHaveBeenCalled();
+    const buffer = pictureBuffers.get(canvas);
+    expect(buffer).toBeDefined();
     app.rerender(picture(212, recolored));
     expect(canvas.width).toBe(212 * ratio);
+    expect(pictureBuffers.get(canvas) === buffer).toBe(true);
     expect(picturePixels(canvas).painted(0)).toContain(5 * ratio);
     expect(start).not.toHaveBeenCalled();
     app.rerender(picture(0, recolored));
     expect(canvas.width).toBe(0);
     app.rerender(picture(212, recolored));
     expect(start).not.toHaveBeenCalled();
+    expect(pictureBuffers.get(canvas) === buffer).toBe(true);
+    app.rerender(picture(425, recolored));
+    expect(pictureBuffers.get(canvas) === buffer).toBe(false);
+    expect(picturePixels(canvas).painted(0)).toContain(10 * ratio);
   });
 
-  it.each([false, true])('weights cut cells (reflected=%s) and keeps exact union and instant ownership in a half-millisecond domain', reflected => {
+  it.each([false, true])('weights cut cells and spreads busy time across its extent (reflected=%s) in a half-millisecond domain', reflected => {
     const from = 1000, to = 1000.5;
     const at = (cell: number) => from + (reflected ? 16384 - cell : cell) / 32768;
     const cells = new OverviewCells(2, 2, [from, to]);
@@ -2364,9 +2436,45 @@ describe('whole-period strip', () => {
     expect(found.size).toBe(3);
     expect(cut?.color).toBe(0);
     expect(next?.color).toBe(1);
-    expect(cut?.strength).toBeCloseTo(Math.sqrt((1 / 4 + 3 / 16) / (16384 / 3)), 12);
-    expect(next?.strength).toBeCloseTo(Math.sqrt((3 / 8) / (16384 / 3)), 12);
+    expect(cut?.strength).toBeCloseTo(Math.sqrt((3 / 16 + 5 / 8 * (1 / 3) / (3 / 4)) / (16384 / 3)), 12);
+    expect(next?.strength).toBeCloseTo(Math.sqrt((5 / 8 * (1 - (1 / 3) / (3 / 4))) / (16384 / 3)), 12);
     expect(found.get('1/2')).toEqual({ color: 1, strength: 0.25 });
+  });
+
+  it.each([
+    { name: 'before the extent', ranges: [[0.5, 0.75]], left: 0, right: 0.25 },
+    { name: 'inside one piece', ranges: [[0.25, 0.75]], left: 1 / 12, right: 5 / 12 },
+    { name: 'after the extent', ranges: [[0.125, 0.25]], left: 0.125, right: 0 },
+    { name: 'between pieces', ranges: [[0, 0.25], [0.5, 0.75]], left: 2 / 9, right: 5 / 18 },
+    { name: 'inside overlapping pieces', ranges: [[0, 0.5], [0.25, 0.75]], left: 1 / 3, right: 5 / 12 },
+    { name: 'inside a full cell', ranges: [[0, 1]], left: 1 / 3, right: 2 / 3 },
+  ])('measures a cut $name', ({ ranges, left, right }) => {
+    const to = 16_384, cell = 5461;
+    const pixels = new OverviewCells(1, 1, [0, to]);
+    const part = { ...chunk, from: 0, to,
+      start: Float64Array.from(ranges, range => cell + itemAt(range, 0)),
+      end: Float64Array.from(ranges, range => cell + itemAt(range, 1)) };
+    pixels.add([{ chunk: part, placement: { row: new Uint32Array(ranges.length) }, colors: undefined }]);
+    const busy = new Map<number, number>();
+    pixels.paint(3, (_lane, x, _color, strength) => busy.set(x, strength ** 2 * to / 3));
+    expect([...busy.keys()]).toEqual([...(left ? [0] : []), ...(right ? [1] : [])]);
+    expect(busy.get(0) ?? 0).toBeCloseTo(left, 10);
+    expect(busy.get(1) ?? 0).toBeCloseTo(right, 10);
+  });
+
+  it.each([false, true])('adds two chunks in one cut cell (reverse=%s)', reverse => {
+    const to = 16_384, cell = 5461;
+    const pixels = new OverviewCells(1, 1, [0, to]);
+    const windows = [[0, cell + 0.5, cell, cell + 0.25], [cell + 0.5, to, cell + 0.5, cell + 0.75]] as const;
+    for (const [from, end, start, stop] of reverse ? [...windows].reverse() : windows) {
+      const part = { ...chunk, from, to: end, start: Float64Array.of(start), end: Float64Array.of(stop) };
+      pixels.add([{ chunk: part, placement: { row: Uint32Array.of(0) }, colors: undefined }]);
+    }
+    const busy: number[] = [];
+    pixels.paint(3, (_lane, _x, _color, strength) => busy.push(strength ** 2 * to / 3));
+    expect(busy).toHaveLength(2);
+    expect(busy[0]).toBeCloseTo(2 / 9, 10);
+    expect(busy[1]).toBeCloseTo(5 / 18, 10);
   });
 
   it('recounts when the row order, placement or color indices change', () => {
@@ -2422,7 +2530,7 @@ describe('whole-period strip', () => {
     expect(bytes).toBe(0);
     cells.add([itemAt(adds, 0)]);
     expect(bytes).toBeGreaterThan(0);
-    const bytesPerKindAndUnion = (5 * 128 + 2) * Float64Array.BYTES_PER_ELEMENT;
+    const bytesPerKindAndUnion = (6 * 128 + 2) * Float64Array.BYTES_PER_ELEMENT;
     expect(bytes).toBeLessThanOrEqual(bytesPerKindAndUnion);
     cells.add([itemAt(adds, 1)]);
     cells.add([itemAt(adds, 2)]);

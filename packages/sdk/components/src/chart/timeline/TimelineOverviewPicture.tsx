@@ -3,7 +3,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
-import { countOverview, overviewDeviceRow, paintOverview } from './timelineOverviewPixels';
+import { countOverview, overviewDeviceRow, paintOverview, type OverviewScratch } from './timelineOverviewPixels';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -34,14 +34,16 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
   onUnavailable: (unavailable: boolean) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const counts = useRef<ReturnType<typeof countOverview>>(undefined);
-  const scratch = useRef<ImageData>(undefined);
+  const scratch = useRef<OverviewScratch>(undefined);
   const { t } = useI18n();
   const m = useMessages(CHART_MESSAGES);
   const { ratio } = environment;
   const backingWidth = Math.round(width * ratio), backingHeight = Math.round(height * ratio);
   const count = Math.min(backingHeight, rows.rows.length);
   const [from, to] = data.domain;
+  const basis = useMemo(() => ({ data, rows, paint, size: { height: backingHeight, ratio } }), [data, rows, paint, backingHeight, ratio]);
+  const counts = useRef<{ basis: typeof basis; value: ReturnType<typeof countOverview> }>(undefined);
+  const palette = useRef<{ tokens: TimelinePaint['palette']; environment: OverviewEnvironment; colors: number[]; fallback: number }>(undefined);
   useLayoutEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -53,22 +55,29 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
       scratch.current = undefined;
       return;
     }
-    counts.current = countOverview(data, rows, paint, { height: backingHeight, ratio }, counts.current);
+    if (counts.current?.basis !== basis) {
+      counts.current = { basis, value: countOverview(basis.data, basis.rows, basis.paint, basis.size, counts.current?.value) };
+    }
     if (element.width !== backingWidth) element.width = backingWidth;
     if (element.height !== backingHeight) element.height = backingHeight;
     if (backingWidth === 0) return;
-    const { pixelColor } = environment;
-    const fallback = pixelColor('chart-remainder');
-    const colors = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
-    scratch.current = paintOverview(context, counts.current, backingWidth,
-      paint.palette.map(({ colorToken }) => {
-        const previous = colors.get(colorToken);
+    const tokens = basis.paint.palette;
+    if (palette.current?.tokens !== tokens || palette.current.environment !== environment) {
+      const { pixelColor } = environment;
+      const fallback = pixelColor('chart-remainder');
+      const sampled = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
+      const colors = tokens.map(({ colorToken }) => {
+        const previous = sampled.get(colorToken);
         if (previous !== undefined) return previous;
         const color = pixelColor(colorToken);
-        colors.set(colorToken, color);
+        sampled.set(colorToken, color);
         return color;
-      }), fallback, scratch.current);
-  }, [data, rows, paint, backingWidth, backingHeight, from, to, ratio, environment, onUnavailable]);
+      });
+      palette.current = { tokens, environment, colors, fallback };
+    }
+    const { colors, fallback } = palette.current;
+    scratch.current = paintOverview(context, counts.current.value, backingWidth, colors, fallback, scratch.current);
+  }, [basis, backingWidth, backingHeight, from, to, environment, onUnavailable]);
 
   const parts = useMemo(() => {
     if (unavailable) return [];

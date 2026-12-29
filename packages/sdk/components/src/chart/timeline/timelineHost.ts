@@ -61,7 +61,7 @@ export type TimelineScene = {
   /** The ticks for this time over this width, from the left. One that has no room is left out. */
   ticks: (view: [number, number], plotWidth: number) => readonly AxisTick[];
   /** Drops what was made from resolved colours or the size. */
-  restyle: (color: (token: ThemeColorToken) => string, ratio: number) => void;
+  restyle: (color: (token: ThemeColorToken) => string, ratio: number, appearanceChanged: boolean) => void;
   /** Draws in the axis band under the tick labels; null when the axis has no 2d context. */
   drawHeader: (ctx: CanvasRenderingContext2D | null, frame: TimelineFrame) => void;
   /** Draws the rows, clipped to the plot. Returns whether what it shows differs from its last frame for another reason than `frame`. */
@@ -137,7 +137,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   let fontNow: string | null = null;
   /** The font of the canvas texts, read once per theme/resize: reading it after the page changed makes the browser work out all styles there and then. */
   const font = () => fontNow ??= canvasFont(getComputedStyle(root));
-  function restyle() { resolved = new Map(); fontNow = null; scene.restyle(color, sharp()); schedule(); }
+  function restyle(appearanceChanged: boolean) { resolved = new Map(); fontNow = null; scene.restyle(color, sharp(), appearanceChanged); schedule(); }
   /** `data` redraws axis, data layer and overlay layer; otherwise only the overlay layer. One frame serves both. */
   function schedule(data = true) {
     if (data) axisDirty = dataDirty = true; else overlayDirty = true;
@@ -158,19 +158,22 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     return offset;
   }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
-  function resize() {
+  function resize(appearanceChanged = false) {
     const contentHeight = scene.contentHeight(); const nextHeight = plotHeight(scene.boxHeight());
     // Layout of the rows can add or remove the scrollbar before the outer box changes.
     if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
     if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
     const nextWidth = scroll.clientWidth || scroll.getBoundingClientRect().width || 600;
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
-    if (key === sizeKey) return;
+    if (key === sizeKey) {
+      if (appearanceChanged) restyle(true);
+      return;
+    }
     sizeKey = key; width = nextWidth; height = nextHeight;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
     scene.onResize?.(width - gutter);
-    restyle();
+    restyle(appearanceChanged);
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
   /** The view moved: a full frame stays coarse until nothing has moved for a while. */
@@ -468,11 +471,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   // A box can reopen at the same size. Let its scene restore its place even then.
   function boxResized() { resize(); if (scene.box) request(); }
+  function viewportResized() { resize(true); if (scene.box) request(); }
   function input<E extends Event>(run: (event: E) => void): (event: E) => void {
     return analysis ? event => analysis.during(() => run(event)) : run;
   }
   const observer = new ResizeObserver(boxResized); observer.observe(scroll);
-  const theme = new MutationObserver(restyle);
+  const theme = new MutationObserver(() => restyle(true));
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
   for (let element: HTMLElement | null = root; element; element = element.parentElement) theme.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-theme-scope'] });
   const onWheel = input(wheel), onBlur = input(blur), onEndDrag = input(endDrag);
@@ -482,7 +486,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     ...(analysis ? [] : [['pointerup', onEndDrag], ['pointercancel', onEndDrag], ['lostpointercapture', onEndDrag]] as const)] as const;
   for (const on of [canvas, axis]) for (const [type, run] of drags) on.addEventListener(type, run);
   canvas.addEventListener('pointerleave', pointerLeave);
-  scroll.addEventListener('scroll', scrollView, { passive: true }); window.addEventListener('resize', boxResized);
+  scroll.addEventListener('scroll', scrollView, { passive: true }); window.addEventListener('resize', viewportResized);
   window.addEventListener('blur', onBlur);
   let resolution: MediaQueryList | undefined;
   function watchResolution() {
@@ -528,7 +532,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
       canvas.removeEventListener('wheel', onWheel); spacer.removeEventListener('wheel', onWheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
       canvas.removeEventListener('pointerleave', pointerLeave);
-      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', boxResized); window.removeEventListener('blur', onBlur);
+      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', viewportResized); window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', visibility);
       resolution?.removeEventListener?.('change', watchResolution);
       letDragGo();

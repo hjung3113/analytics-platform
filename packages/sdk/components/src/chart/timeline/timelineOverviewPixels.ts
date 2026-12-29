@@ -44,11 +44,20 @@ export function countOverview(data: TimelineData, rows: TimelineRows, paint: Tim
 const ALPHA_SHIFT = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1 ? 24 : 0;
 const RGB_MASK = ~(255 << ALPHA_SHIFT);
 
-export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, colors: readonly number[], fallback: number, scratch?: ImageData) {
+export type OverviewScratch = { image?: ImageData; pixels?: Uint32Array<ArrayBuffer> };
+
+export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, colors: readonly number[], fallback: number, scratch: OverviewScratch = {}) {
   const { cells, size: { height, ratio } } = counts;
-  const image = scratch?.width === width && scratch.height === height ? scratch : new ImageData(width, height);
-  const pixels = new Uint32Array(image.data.buffer);
-  if (image === scratch) pixels.fill(0);
+  const length = width * height;
+  if (!scratch.pixels || scratch.pixels.length < length) {
+    scratch.pixels = new Uint32Array(Math.max(length, (scratch.pixels?.length ?? 0) * 2));
+    scratch.image = undefined;
+  }
+  const pixels = scratch.pixels;
+  if (scratch.image?.width !== width || scratch.image.height !== height) {
+    scratch.image = new ImageData(new Uint8ClampedArray(pixels.buffer, 0, length * 4), width, height);
+  }
+  pixels.fill(0, 0, length);
   const pitch = height / Math.max(1, cells.rowCount);
   const laneHeight = pitch - Math.min(ratio, pitch / 4);
   let top = 0, bottom = 0, last = -1;
@@ -69,8 +78,8 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
     pixels[top + x] = (rgba & RGB_MASK) | (alpha << ALPHA_SHIFT);
   });
   repeatLine();
-  context.putImageData(image, 0, 0);
-  return image;
+  context.putImageData(scratch.image, 0, 0);
+  return scratch;
 }
 
 // At 1860 and 3840 device pixels this gives about 8.8 and 4.3 cells per pixel.
@@ -80,7 +89,8 @@ const BLOCK_CELLS = 1 << BLOCK_SHIFT;
 const CELL_MASK = BLOCK_CELLS - 1;
 const PREFIX_END = 2 * BLOCK_CELLS;
 const UNION_START = PREFIX_END + 1;
-const EMPTY_BLOCK = new Float64Array(UNION_START + BLOCK_CELLS);
+const UNION_END = UNION_START + BLOCK_CELLS;
+const EMPTY_BLOCK = new Float64Array(UNION_END + BLOCK_CELLS);
 // Subtracting the cut-cell edges can round mathematically equal weights differently.
 const WEIGHT_TIE_TOLERANCE = 1e-11;
 // An instant has no duration. Quarter opacity keeps its one pixel visible over either ground.
@@ -97,13 +107,10 @@ type RunningTime = {
 };
 const runningTime = (): RunningTime => ({ blocks: [], bases: [], total: 0, touched: false });
 type Kind = { time?: RunningTime; instants?: number[] };
-type Cell = { intervals: number[]; prefix: number[] };
 type Row = {
   kinds: (Kind | undefined)[];
-  /** Covered duration, running time, then the first covered offset in each block. */
+  /** Covered duration, running time, and the two ends of the busy extent in each cell. */
   union: RunningTime;
-  /** Only cells with more than one piece of the union need an interval list. */
-  edges: (Cell | undefined)[];
 };
 
 function writableBlock({ blocks }: RunningTime, index: number, valuesPerCell: number) {
@@ -133,15 +140,15 @@ function sumBlocks(time: RunningTime, from: number, to: number) {
   time.touched = false;
 }
 
-/** Keep the union ordered and disjoint, including when a chunk arrives out of order. */
+/** Join one chunk’s row intervals before adding them to the cells. */
 function include(intervals: number[], left: number, right: number) {
   let first = intervals.length;
   while (first > 0 && itemAt(intervals, first - 1) >= left) first -= 2;
-  if (first === intervals.length) { intervals.push(left, right); return true; }
+  if (first === intervals.length) { intervals.push(left, right); return; }
   const start = itemAt(intervals, first);
-  if (right < start) { intervals.splice(first, 0, left, right); return true; }
+  if (right < start) { intervals.splice(first, 0, left, right); return; }
   const end = itemAt(intervals, first + 1);
-  if (left >= start && right <= end) return false;
+  if (left >= start && right <= end) return;
   right = Math.max(right, end);
   let after = first + 2;
   while (after < intervals.length && itemAt(intervals, after) <= right) {
@@ -151,7 +158,6 @@ function include(intervals: number[], left: number, right: number) {
   intervals[first] = Math.min(left, start);
   intervals[first + 1] = right;
   if (after > first + 2) intervals.splice(first + 2, after - first - 2);
-  return true;
 }
 
 /** First instant with time >= target. */
@@ -165,52 +171,49 @@ function lowerBound(times: readonly number[], target: number) {
   return lo;
 }
 
-function unionAt(row: Row, block: Float64Array, cell: number, offset: number, right: number, span: number) {
-  const covered = block[offset] ?? 0;
-  if (covered === 0 || right === 0) return 0;
-  if (covered === span) return right;
-  const start = block[UNION_START + offset] ?? 0;
-  if (right <= start) return 0;
-  const edge = row.edges[cell];
-  if (!edge) return Math.min(covered, right - start);
-  const { intervals, prefix } = edge;
-  if (right >= itemAt(intervals, intervals.length - 1)) return covered;
-  // Find the last start before the edge. A short list needs only one or two comparisons.
-  let lo = 0, hi = intervals.length >>> 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >>> 1;
-    if (itemAt(intervals, mid << 1) < right) lo = mid;
-    else hi = mid;
-  }
-  const at = lo << 1;
-  return itemAt(prefix, lo) + (Math.min(right, itemAt(intervals, at + 1)) - itemAt(intervals, at));
-}
-
 type PixelEdges = {
   cells: Int32Array;
   cuts: Float64Array;
   shares: Float64Array;
-  ends: number[];
-  indices: number[];
+  ends: Int32Array;
+  indices: Int32Array;
+  runs: number;
 };
 
-function measureUnion(row: Row, edges: PixelEdges, span: number, busy: Float64Array) {
-  const { blocks, bases, total } = row.union;
+function pixelColumns(width: number) {
+  const boundaries: PixelEdges = {
+    cells: new Int32Array(width + 1), cuts: new Float64Array(width + 1), shares: new Float64Array(width + 1),
+    ends: new Int32Array((TIME_CELLS >> BLOCK_SHIFT) + 1),
+    indices: new Int32Array((TIME_CELLS >> BLOCK_SHIFT) + 1),
+    runs: 0,
+  };
+  return {
+    boundaries, edges: new Float64Array(width + 1), busy: new Float64Array(width),
+    best: new Float64Array(width), winners: new Int32Array(width),
+  };
+}
+
+function measureUnion({ blocks, bases, total }: RunningTime, edges: PixelEdges, span: number, busy: Float64Array) {
   const { cells, cuts, ends, indices } = edges;
   let edge = 1, leftBase = 0, leftLocal = 0, leftCut = 0;
-  for (let run = 0; run < ends.length; run++) {
+  for (let run = 0; run < edges.runs; run++) {
     const index = itemAt(indices, run), end = itemAt(ends, run), block = blocks[index] ?? EMPTY_BLOCK;
     const base = bases[index] ?? total;
-    // Each right edge is the next pixel's left edge. Keep the base, local
-    // prefix and cut separate so a small cut never rounds against the entire history.
-    let delta = base - leftBase;
+    // Express the previous prefix in this block's units. Keep the fractional cut separate.
+    leftLocal -= base - leftBase;
     leftBase = base;
     for (; edge < end; edge++) {
-      const cell = cells[edge] ?? 0, offset = cell & CELL_MASK;
+      const offset = cells[edge] ?? 0;
       const local = block[BLOCK_CELLS + offset] ?? 0;
-      const cut = unionAt(row, block, cell, offset, cuts[edge] ?? 0, span);
-      busy[edge - 1] = delta + (local - leftLocal) + (cut - leftCut);
-      delta = 0; leftLocal = local; leftCut = cut;
+      const covered = block[offset] ?? 0, at = cuts[edge] ?? 0;
+      let cut = 0;
+      if (covered === span) cut = at;
+      else if (covered > 0) {
+        const first = block[UNION_START + offset] ?? 0, last = block[UNION_END + offset] ?? 0;
+        cut = at <= first ? 0 : at >= last ? covered : covered * (at - first) / (last - first);
+      }
+      busy[edge - 1] = (local - leftLocal) + (cut - leftCut);
+      leftLocal = local; leftCut = cut;
     }
   }
 }
@@ -219,21 +222,21 @@ function weighKind(time: RunningTime, color: number, edges: PixelEdges, best: Fl
   const { blocks, bases, total } = time;
   const { cells, shares, ends, indices } = edges;
   let edge = 1, leftBase = 0, leftLocal = 0, leftCut = 0;
-  for (let run = 0; run < ends.length; run++) {
+  for (let run = 0; run < edges.runs; run++) {
     const index = itemAt(indices, run), end = itemAt(ends, run), block = blocks[index] ?? EMPTY_BLOCK;
     const base = bases[index] ?? total;
-    let delta = base - leftBase;
+    leftLocal -= base - leftBase;
     leftBase = base;
-    if (block === EMPTY_BLOCK && delta === 0 && leftLocal === 0 && leftCut === 0) {
+    if (block === EMPTY_BLOCK && leftLocal === 0 && leftCut === 0) {
       edge = end;
       continue;
     }
     for (; edge < end; edge++) {
-      const offset = (cells[edge] ?? 0) & CELL_MASK;
+      const offset = cells[edge] ?? 0;
       const local = block[BLOCK_CELLS + offset] ?? 0;
       const cut = (block[offset] ?? 0) * (shares[edge] ?? 0);
-      const sum = delta + (local - leftLocal) + (cut - leftCut);
-      delta = 0; leftLocal = local; leftCut = cut;
+      const sum = (local - leftLocal) + (cut - leftCut);
+      leftLocal = local; leftCut = cut;
       const x = edge - 1, highest = best[x] ?? 0;
       if (sum > 0 && highest - sum <= highest * WEIGHT_TIE_TOLERANCE) {
         winners[x] = color;
@@ -246,6 +249,7 @@ function weighKind(time: RunningTime, color: number, edges: PixelEdges, best: Fl
 export class OverviewCells {
   readonly #rows: (Row | undefined)[] = [];
   readonly #span: number;
+  #columns?: ReturnType<typeof pixelColumns>;
   readonly rowCount: number;
 
   constructor(readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number], backingHeight = laneCount) {
@@ -255,41 +259,23 @@ export class OverviewCells {
 
   add(parts: readonly OverviewChunk[]) {
     const [start, end] = this.domain, span = this.#span;
-    const dirty = new Map<Row, Set<number>>();
     const instants = new Set<number[]>();
     const touchedTimes = new Set<RunningTime>();
     let from = end, to = start;
     for (const part of parts) {
       from = Math.min(from, Math.max(start, part.chunk.from));
       to = Math.max(to, Math.min(end, part.chunk.to));
-      this.#countChunk(part, dirty, instants, touchedTimes);
+      this.#countChunk(part, instants, touchedTimes);
     }
     for (const points of instants) points.sort((a, b) => a - b);
-    for (const [row, cells] of dirty) {
-      for (const cell of cells) {
-        const part = row.edges[cell];
-        if (!part) continue;
-        const { intervals } = part;
-        const { prefix } = part;
-        let sum = 0;
-        for (let i = 0; i < intervals.length; i += 2) {
-          prefix[i / 2] = sum;
-          sum += itemAt(intervals, i + 1) - itemAt(intervals, i);
-        }
-        const union = writableBlock(row.union, cell >> BLOCK_SHIFT, 3);
-        const offset = cell & CELL_MASK;
-        union[offset] = sum;
-        union[UNION_START + offset] = itemAt(intervals, 0);
-        if (intervals.length === 2) row.edges[cell] = undefined;
-      }
-    }
     const fromBlock = Math.floor((from - start) * TIME_CELLS / span) >> BLOCK_SHIFT;
     const toBlock = Math.floor((to - start) * TIME_CELLS / span) >> BLOCK_SHIFT;
     for (const time of touchedTimes) sumBlocks(time, fromBlock, toBlock);
   }
 
-  #countChunk({ chunk, placement, colors }: OverviewChunk, dirty: Map<Row, Set<number>>, instants: Set<number[]>, touchedTimes: Set<RunningTime>) {
+  #countChunk({ chunk, placement, colors }: OverviewChunk, instants: Set<number[]>, touchedTimes: Set<RunningTime>) {
     const [start, end] = this.domain, span = this.#span;
+    const intervals = new Map<RunningTime, number[]>();
     // In these units an integral or fractional timestamp is offset once, and each cell is exactly span units wide.
     for (let i = 0; i < placement.row.length; i++) {
       const lane = itemAt(placement.row, i);
@@ -301,7 +287,7 @@ export class OverviewCells {
       if (point && (barStart !== barEnd || barStart !== left || barStart !== right ||
         (barStart === end ? chunk.from >= end : barStart >= chunk.to))) continue;
       const row = this.#rows[overviewDeviceRow(lane, this.rowCount, this.laneCount)] ??= {
-        kinds: [], union: runningTime(), edges: [],
+        kinds: [], union: runningTime(),
       };
       const index = colors?.[bar] ?? 0, color = index < this.colorCount ? index : 0;
       const kind = row.kinds[color] ??= {};
@@ -314,81 +300,83 @@ export class OverviewCells {
       }
       const time = kind.time ??= runningTime();
       if (!time.touched) { time.touched = true; touchedTimes.add(time); }
-      if (!row.union.touched) { row.union.touched = true; touchedTimes.add(row.union); }
+      let pieces = intervals.get(row.union);
+      if (!pieces) { pieces = []; intervals.set(row.union, pieces); }
+      include(pieces, first, last);
       for (let cell = Math.floor(first / span), edge = cell * span; edge < last; cell++, edge += span) {
         const cellStart = Math.max(edge, first), cellEnd = Math.min(edge + span, last);
         const duration = cellEnd - cellStart;
         const index = cell >> BLOCK_SHIFT, offset = cell & CELL_MASK;
-        const weights = writableBlock(time, index, 2), union = writableBlock(row.union, index, 3);
+        const weights = writableBlock(time, index, 2);
         weights[offset] = (weights[offset] ?? 0) + duration;
-        const busy = union[offset] ?? 0;
-        if (busy === span) continue;
-        if (duration === span) {
-          union[offset] = span;
-          row.edges[cell] = undefined;
-          continue;
+      }
+    }
+    for (const [time, pieces] of intervals) {
+      if (!time.touched) { time.touched = true; touchedTimes.add(time); }
+      for (let i = 0; i < pieces.length; i += 2) {
+        const first = itemAt(pieces, i), last = itemAt(pieces, i + 1);
+        for (let cell = Math.floor(first / span), edge = cell * span; edge < last; cell++, edge += span) {
+          const left = Math.max(0, first - edge), right = Math.min(span, last - edge);
+          const block = writableBlock(time, cell >> BLOCK_SHIFT, 4), offset = cell & CELL_MASK;
+          const busy = block[offset] ?? 0, start = UNION_START + offset, end = UNION_END + offset;
+          block[start] = busy ? Math.min(block[start] ?? 0, left) : left;
+          block[end] = Math.max(block[end] ?? 0, right);
+          block[offset] = busy + (right - left);
         }
-        const left = cellStart - edge, right = cellEnd - edge;
-        const before = union[UNION_START + offset] ?? 0, after = before + busy;
-        let part = row.edges[cell];
-        if (!part && (!busy || (left <= after && right >= before))) {
-          const start = busy ? Math.min(before, left) : left;
-          union[UNION_START + offset] = start;
-          union[offset] = (busy ? Math.max(after, right) : right) - start;
-          continue;
-        }
-        part ??= row.edges[cell] = { intervals: [before, after], prefix: [] };
-        if (!include(part.intervals, left, right)) continue;
-        let touched = dirty.get(row);
-        if (!touched) { touched = new Set(); dirty.set(row, touched); }
-        touched.add(cell);
       }
     }
   }
 
   paint(width: number, visit: (lane: number, x: number, color: number, strength: number) => void) {
     const span = this.#span, scaledDomain = span * TIME_CELLS;
-    const cells = new Int32Array(width + 1), cuts = new Float64Array(width + 1);
-    const edges = new Float64Array(width + 1), shares = new Float64Array(width + 1);
+    if (!this.#columns || this.#columns.busy.length < width) {
+      this.#columns = pixelColumns(Math.max(width, (this.#columns?.busy.length ?? 0) * 2));
+    }
+    const { edges, busy, best, winners, boundaries } = this.#columns;
+    const { cells, cuts, shares, ends, indices } = boundaries;
+    boundaries.runs = 0;
+    let previousBlock = -1;
     for (let x = 1; x <= width; x++) {
       const edge = x * scaledDomain / width;
       const cell = Math.floor(edge / span), cut = edge - cell * span;
       edges[x] = edge;
-      cells[x] = cell;
+      cells[x] = cell & CELL_MASK;
       cuts[x] = cut;
       shares[x] = cut / span;
+      const index = cell >> BLOCK_SHIFT;
+      if (previousBlock !== index) {
+        if (boundaries.runs) ends[boundaries.runs - 1] = x;
+        indices[boundaries.runs++] = index;
+        previousBlock = index;
+      }
     }
-    const ends: number[] = [], indices: number[] = [];
-    for (let edge = 1; edge <= width;) {
-      const index = (cells[edge] ?? 0) >> BLOCK_SHIFT;
-      do { edge++; } while (edge <= width && (cells[edge] ?? 0) >> BLOCK_SHIFT === index);
-      ends.push(edge);
-      indices.push(index);
-    }
-    const boundaries = { cells, cuts, shares, ends, indices };
-    const busy = new Float64Array(width), best = new Float64Array(width), winners = new Int32Array(width);
+    ends[boundaries.runs - 1] = width + 1;
     for (let lane = 0; lane < this.#rows.length; lane++) {
       const row = this.#rows[lane];
       if (!row) continue;
       // The union already decides every pixel when there is only one duration kind.
       const firstKind = row.kinds.findIndex(kind => kind?.time !== undefined);
       const competing = row.kinds.some((kind, color) => color > firstKind && kind?.time !== undefined);
-      if (firstKind >= 0) measureUnion(row, boundaries, span, busy);
-      else busy.fill(0);
+      const hasInstants = row.kinds.some(kind => kind?.instants !== undefined);
+      if (firstKind >= 0) measureUnion(row.union, boundaries, span, busy);
+      else busy.fill(0, 0, width);
       if (competing) {
-        best.fill(0); winners.fill(-1);
+        best.fill(0, 0, width); winners.fill(-1, 0, width);
         for (let color = firstKind; color < row.kinds.length; color++) {
           const time = row.kinds[color]?.time;
           if (time) weighKind(time, color, boundaries, best, winners);
         }
       }
       for (let x = 0; x < width; x++) {
-        const from = edges[x] ?? 0, to = edges[x + 1] ?? 0;
-        const winner = competing ? (winners[x] ?? -1) : firstKind;
         const covered = busy[x] ?? 0;
-        if (winner >= 0 && covered > 0) {
-          visit(lane, x, winner, Math.min(1, Math.sqrt(covered / (to - from))));
-        } else if (covered <= 0) {
+        if (covered > 0) {
+          const winner = competing ? winners[x] ?? -1 : firstKind;
+          if (winner >= 0) {
+            const pixel = (edges[x + 1] ?? 0) - (edges[x] ?? 0);
+            visit(lane, x, winner, covered >= pixel ? 1 : Math.sqrt(covered / pixel));
+          }
+        } else if (hasInstants) {
+          const from = edges[x] ?? 0, to = edges[x + 1] ?? 0;
           for (let color = row.kinds.length - 1; color >= 0; color--) {
             const points = row.kinds[color]?.instants;
             if (!points) continue;

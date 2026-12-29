@@ -7,11 +7,13 @@ const SECOND_MS = 1_000;
 const FINE_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 30_000];
 /** Between two ticks, in px. */
 const SPACING = 160;
+/** Widths in this bucket use exactly the same tick times and default labels. */
+export const timelineTickWidth = (width: number) => Math.max(1, Math.floor(width / SPACING)) * SPACING;
 const millis = (time: number) => `.${String(new Date(time).getUTCMilliseconds()).padStart(3, '0')}`;
 
 /** The ticks of an analysis timeline, down to single milliseconds. */
 export function timelineTicks(view: readonly [number, number], width: number, format: ((time: number) => string) | undefined): AxisTick[] {
-  const span = view[1] - view[0], wanted = span / Math.max(1, Math.floor(width / SPACING));
+  const span = view[1] - view[0], wanted = span / (timelineTickWidth(width) / SPACING);
   // The minutes of a lane timeline, unless none of them falls in the view.
   const coarse = wanted > 30 * SECOND_MS ? niceTicks([view[0], view[1]], width, SPACING) : [];
   const step = coarse.length ? undefined : FINE_STEPS.find(each => each >= wanted && each <= span) ?? FINE_STEPS.filter(each => each <= span).at(-1) ?? 1;

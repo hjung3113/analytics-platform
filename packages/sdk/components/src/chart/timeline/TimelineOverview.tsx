@@ -1,7 +1,7 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
-import { elementTextFont, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
+import { createTextWidths, elementTextFont, useChartFontGeneration } from '../chartTextMeasure';
 import { holdKey, holdPointer } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
@@ -11,7 +11,7 @@ import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
 import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
-import { exactTime, timelineTicks } from './timelineTicks';
+import { exactTime, timelineTicks, timelineTickWidth } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
 import type { TimelineViewStore } from './timelineView';
 import { panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
@@ -64,26 +64,35 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
   const overviewTime = formatTick ?? shortTime;
-  const startText = overviewTime(from), endText = overviewTime(to);
+  const startText = useMemo(() => overviewTime(from), [overviewTime, from]);
+  const endText = useMemo(() => overviewTime(to), [overviewTime, to]);
+  const tickWidth = plotWidth === undefined ? 0 : timelineTickWidth(plotWidth);
+  const labels = useMemo(() => tickWidth && to > from
+    ? timelineTicks([from, to], tickWidth, formatTick).filter(({ time }) => time > from && time < to)
+    : [], [from, to, tickWidth, formatTick]);
   const labelLine = useRef<HTMLDivElement>(null);
-  const [ticks, setTicks] = useState<readonly AxisTick[]>([]);
+  const [textWidths] = useState(createTextWidths);
+  const [measured, setMeasured] = useState<{ start: number; end: number; labels: readonly (AxisTick & { half: number })[] }>();
   const fontGeneration = useChartFontGeneration({ enabled: plotWidth !== undefined });
   useLayoutEffect(() => {
     const line = labelLine.current;
-    if (!line || plotWidth === undefined || to <= from) return;
+    if (!line || !tickWidth || to <= from) { setMeasured(undefined); return; }
     const font = elementTextFont(line);
-    const measure = (text: string) => measureChartText(text, font);
-    let occupied = measure(startText) + LABEL_GAP;
-    const limit = plotWidth - measure(endText) - LABEL_GAP;
-    const placed = timelineTicks([from, to], plotWidth, formatTick).filter(({ time, text }) => {
-      if (time <= from || time >= to) return false;
-      const center = (time - from) / (to - from) * plotWidth, half = measure(text) / 2;
+    const measure = textWidths.pass();
+    setMeasured({ start: measure(startText, font), end: measure(endText, font),
+      labels: labels.map(tick => ({ ...tick, half: measure(tick.text, font) / 2 })) });
+  }, [labels, startText, endText, textWidths, tickWidth, from, to, fontGeneration, environment, lang]);
+  const ticks = useMemo(() => {
+    if (!measured) return [];
+    let occupied = measured.start + LABEL_GAP;
+    const limit = width - measured.end - LABEL_GAP;
+    return measured.labels.filter(({ time, half }) => {
+      const center = (time - from) / span * width;
       if (center - half < occupied || center + half > limit) return false;
       occupied = center + half + LABEL_GAP;
       return true;
     });
-    setTicks(placed);
-  }, [from, to, startText, endText, plotWidth, formatTick, fontGeneration]);
+  }, [measured, width, from, span]);
   const duration = (time: readonly [number, number]) => m('timelineVisibleDuration', { duration: formatDurationMs(time[1] - time[0], lang) });
   const position = useCallback((time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / span, [from, to, span]);
   useLayoutEffect(() => {
@@ -172,10 +181,13 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     { edge: 'end', from: endZoneStart, to: Math.max(right + 8, center + 16), pill: Math.max(right, center + 8) },
   ] as const;
   const spoken = drawn && (held?.time ?? drawn.spoken);
+  const spokenFrom = spoken?.[0], spokenTo = spoken?.[1];
+  const spokenTimes = useMemo(() => spokenFrom === undefined || spokenTo === undefined
+    ? undefined : `${overviewTime(spokenFrom)} – ${overviewTime(spokenTo)}`, [overviewTime, spokenFrom, spokenTo]);
   return <div ref={setSlider} role={enabled ? 'slider' : 'group'} tabIndex={enabled ? 0 : -1} aria-disabled={!enabled || undefined}
     aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`} aria-describedby={enabled ? `${hint} ${pictureStatus}` : pictureStatus}
     aria-valuemin={spoken ? from : undefined} aria-valuemax={spoken ? Math.max(from, to - (spoken[1] - spoken[0])) : undefined} aria-valuenow={spoken?.[0]}
-    aria-valuetext={spoken && `${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
+    aria-valuetext={spoken && `${spokenTimes} · ${duration(spoken)}`}
     data-pointer-focus={pointerFocus || undefined}
     onKeyDown={keyDown} onBlur={() => setPointerFocus(false)}
     className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}

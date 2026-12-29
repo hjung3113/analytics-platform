@@ -621,10 +621,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       onViewChange: offset => { owner?.keep(read(offset)); },
     }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
-    ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: (color, ratio) => {
+    ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: (color, ratio, appearanceChanged) => {
       colors = null;
       sheets.clear();
-      publishOverviewEnvironment(color, ratio);
+      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
     },
     drawHeader, drawRows, drawnNothing: () => { drawn = null; publishOverviewFrame(); }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => {
