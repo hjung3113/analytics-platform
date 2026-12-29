@@ -14,9 +14,15 @@ export function SurveySettings({
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
+  hasPendingOutcomeTaskChange = false,
+  canClearSavedOutcomeTask,
+  excludedOutcomeTaskIds,
+  isSaving = false,
   outcomeTaskLoading,
   outcomeTaskLoadError,
+  outcomeTaskError,
   onOutcomeTaskChange,
+  onOutcomeTaskCancel,
   onOutcomeTaskClear,
 }: {
   survey: Survey;
@@ -26,9 +32,15 @@ export function SurveySettings({
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
+  hasPendingOutcomeTaskChange?: boolean | undefined;
+  canClearSavedOutcomeTask?: boolean | undefined;
+  excludedOutcomeTaskIds?: readonly string[] | undefined;
+  isSaving?: boolean | undefined;
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
-  onOutcomeTaskChange: (task: { id: string; display_id: string; title: string }) => void;
+  outcomeTaskError?: string | undefined;
+  onOutcomeTaskChange: (taskId: string) => void;
+  onOutcomeTaskCancel?: (() => void) | undefined;
   onOutcomeTaskClear: () => void;
 }) {
   const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(`${survey.id}:${survey.primary_managed_system_id}`);
@@ -44,14 +56,22 @@ export function SurveySettings({
     enabled: survey.type === 'outcome' && editable && !outcomeTaskLoadError,
     retry: false,
   });
+  const excludedIds = new Set(excludedOutcomeTaskIds ?? (outcomeTaskId ? [outcomeTaskId] : []));
+  const listTaskItems = !tasks.isError && !tasks.isPending ? (tasks.data?.items ?? []) : [];
   const taskOptions = [
-    ...(outcomeTaskId && outcomeTask && !tasks.data?.items.some((task) => task.id === outcomeTaskId)
+    ...(outcomeTaskId && outcomeTask
       ? [{ value: outcomeTaskId, label: `${outcomeTask.display_id} · ${outcomeTask.title}` }]
       : []),
-    ...(tasks.data?.items ?? [])
-      .filter((task) => task.primary_managed_system_id === survey.primary_managed_system_id)
+    ...listTaskItems
+      .filter(
+        (task) =>
+          task.primary_managed_system_id === survey.primary_managed_system_id &&
+          !excludedIds.has(task.id),
+      )
       .map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
   ];
+  const showCancelButton = hasPendingOutcomeTaskChange && Boolean(onOutcomeTaskCancel);
+  const showClearButton = canClearSavedOutcomeTask ?? hasOutcomeTask;
   return (
     <aside className="border-l border-border-subtle p-4">
       <p className="text-xs uppercase text-text-muted">설문 설정</p>
@@ -96,36 +116,54 @@ export function SurveySettings({
                 id="survey-builder-outcome-task"
                 value={outcomeTaskId}
                 onChange={(id) => {
-                  const selected = tasks.data?.items.find((task) => task.id === id);
-                  if (selected) {
-                    onOutcomeTaskChange({
-                      id: selected.id,
-                      display_id: selected.display_id,
-                      title: selected.title,
-                    });
-                  }
+                  onOutcomeTaskChange(id);
                 }}
                 onSearchChange={setTaskSearch}
                 filterOptions={false}
                 options={taskOptions}
                 disabled={!editable || outcomeTaskLoadError}
-                loading={tasks.isLoading || tasks.isFetching}
+                loading={tasks.isLoading || tasks.isFetching || outcomeTaskLoading}
                 placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                 listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
                 emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
               />
-              {hasOutcomeTask ? (
-                <Button
-                  type="button"
-                  variant="subtle"
-                  size="sm"
-                  className="self-start"
-                  disabled={outcomeTaskLoadError}
-                  onClick={onOutcomeTaskClear}
-                >
-                  {OUTCOME_LINK_COPY.clearTask}
-                </Button>
+              {outcomeTaskError ? (
+                <p role="alert" className="text-xs text-text-danger">
+                  {outcomeTaskError}
+                </p>
+              ) : null}
+              {showCancelButton || showClearButton ? (
+                <div className="flex flex-wrap gap-2">
+                  {showCancelButton ? (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      disabled={outcomeTaskLoadError || isSaving}
+                      onClick={() => {
+                        onOutcomeTaskCancel?.();
+                        document.getElementById('survey-builder-outcome-task')?.focus();
+                      }}
+                    >
+                      {OUTCOME_LINK_COPY.cancelTaskChange}
+                    </Button>
+                  ) : null}
+                  {showClearButton ? (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      disabled={outcomeTaskLoadError || isSaving}
+                      onClick={() => {
+                        onOutcomeTaskClear();
+                        document.getElementById('survey-builder-outcome-task')?.focus();
+                      }}
+                    >
+                      {OUTCOME_LINK_COPY.clearTask}
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
             </>
           ) : null}

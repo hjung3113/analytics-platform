@@ -18,10 +18,8 @@ export async function saveSurveyDraft(deps: {
   savedTitleRef: { current: string };
   descriptionRef: { current: string };
   savedDescriptionRef: { current: string };
-  outcomeTaskId: string | null;
-  outcomeTaskTouched: boolean;
-  savedOutcomeTaskIdRef: { current: string | null };
-  onOutcomeTaskSaved: () => void;
+  outcomeTaskId?: string | null | undefined;
+  onOutcomeTaskSaved: (savedOutcomeTaskId: string | null) => void;
   savedQuestionsRef: { current: SurveyQuestion[] };
   replaceLocalId: (localId: string, serverId: string) => void;
   updateQuestions: (update: (current: SurveyQuestion[]) => SurveyQuestion[]) => void;
@@ -44,8 +42,6 @@ export async function saveSurveyDraft(deps: {
     descriptionRef,
     savedDescriptionRef,
     outcomeTaskId,
-    outcomeTaskTouched,
-    savedOutcomeTaskIdRef,
     onOutcomeTaskSaved,
     savedQuestionsRef,
     replaceLocalId,
@@ -55,21 +51,21 @@ export async function saveSurveyDraft(deps: {
 
   const sentTitle = titleRef.current;
   const sentDescription = descriptionRef.current;
+  const hasOutcomeTaskPatch = outcomeTaskId !== undefined;
   const surveyPatch: { title?: string; description?: string; outcome_task_id?: string | null } = {};
   if (sentTitle !== savedTitleRef.current) surveyPatch.title = sentTitle;
   if (sentDescription !== savedDescriptionRef.current) surveyPatch.description = sentDescription;
-  if (outcomeTaskTouched) surveyPatch.outcome_task_id = outcomeTaskId;
+  if (hasOutcomeTaskPatch) surveyPatch.outcome_task_id = outcomeTaskId;
   if (
     surveyPatch.title !== undefined ||
     surveyPatch.description !== undefined ||
-    outcomeTaskTouched
+    hasOutcomeTaskPatch
   ) {
     await mutations.updateSurvey(surveyPatch);
     if (surveyPatch.title !== undefined) savedTitleRef.current = sentTitle;
     if (surveyPatch.description !== undefined) savedDescriptionRef.current = sentDescription;
-    if (outcomeTaskTouched) {
-      savedOutcomeTaskIdRef.current = outcomeTaskId;
-      onOutcomeTaskSaved();
+    if (hasOutcomeTaskPatch) {
+      onOutcomeTaskSaved(outcomeTaskId);
     }
   }
 
@@ -163,9 +159,15 @@ export async function saveSurveyDraft(deps: {
     const createQuestion = attempt.question;
     let sentSignature = questionSignature(createQuestion);
     const created = await mutations.create(toInput(createQuestion), attempt.key).catch((cause: unknown) => {
-      // A definitive client rejection made no creation; allow a corrected draft to start a new request.
-      // A replay conflict (response too large to cache) may hide a committed creation: keep the attempt so a retry never duplicates it.
-      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.code !== 'conflict.idempotency_key_reuse') deps.creationAttempts.delete(local.id);
+      // Drop the attempt only when the answer proves nothing was stored; hold it across
+      // transport errors, 401/403/408/429/5xx, and key-reuse conflicts so a retry never duplicates it.
+      const provesNothingStored =
+        cause instanceof ApiError &&
+        (cause.status === 400 ||
+          cause.status === 404 ||
+          cause.status === 422 ||
+          (cause.status === 409 && cause.code !== 'conflict.idempotency_key_reuse'));
+      if (provesNothingStored) deps.creationAttempts.delete(local.id);
       throw cause;
     });
     deps.creationAttempts.delete(local.id);
