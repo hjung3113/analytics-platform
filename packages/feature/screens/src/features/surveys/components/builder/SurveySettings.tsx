@@ -17,6 +17,7 @@ export function SurveySettings({
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
+  outcomeTaskUnread = false,
   outcomeTaskLoading = false,
   outcomeTaskLoadError = false,
   outcomeTaskError,
@@ -32,6 +33,7 @@ export function SurveySettings({
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
+  outcomeTaskUnread?: boolean;
   outcomeTaskLoading?: boolean;
   outcomeTaskLoadError?: boolean;
   outcomeTaskError?: string | undefined;
@@ -54,12 +56,14 @@ export function SurveySettings({
     listItems: tasks.items,
     listUnavailable: tasks.listUnavailable,
   });
+  const unavailableTaskLabel = outcomeTaskUnread ? OUTCOME_LINK_COPY.taskLinked : OUTCOME_LINK_COPY.taskHidden;
+  const outcomeTaskLabel = outcomeTask ? `${outcomeTask.display_id} · ${outcomeTask.title}` : null;
   const pickerPlaceholder = outcomeTaskLoading
     ? OUTCOME_LINK_COPY.taskLoading
     : outcomeTaskError
       ? OUTCOME_LINK_COPY.taskLoadError
       : hasOutcomeTask && outcomeTaskId === null
-        ? OUTCOME_LINK_COPY.taskHidden
+        ? unavailableTaskLabel
         : OUTCOME_LINK_COPY.taskPickerPlaceholder;
   return (
     <aside className="border-l border-border-subtle p-4">
@@ -102,12 +106,12 @@ export function SurveySettings({
           ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
-            <p className="text-xs text-text-muted">
-              {OUTCOME_LINK_COPY.taskHidden}
+            <p className="truncate text-xs leading-5 text-text-muted" title={unavailableTaskLabel}>
+              {unavailableTaskLabel}
             </p>
-          ) : hasOutcomeTask && outcomeTask ? (
-            <p className="text-sm text-text-secondary">
-              {outcomeTask.display_id} · {outcomeTask.title}
+          ) : hasOutcomeTask && outcomeTaskLabel ? (
+            <p className="truncate text-sm leading-5 text-text-secondary" title={outcomeTaskLabel}>
+              {outcomeTaskLabel}
             </p>
           ) : (
             <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskUnlinked}</p>

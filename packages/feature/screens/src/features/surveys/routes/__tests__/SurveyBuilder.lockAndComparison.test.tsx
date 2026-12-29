@@ -309,6 +309,159 @@ function mountScreen() {
   );
 }
 
+function provideTaskDetail(server: FakeSurveyServer) {
+  server.onTaskGet = (id) => {
+    const task = server.tasks.find((item) => item.id === id);
+    if (!task) return json({ code: 'not_found.record', message: 'not found' }, 404);
+    return json({
+      ...task,
+      workspace_id: S1.workspace_id,
+      status: 'todo',
+      priority: 'medium',
+      assignee_actor_id: null,
+      assignee_team_id: null,
+      due_date: null,
+      source: null,
+      milestone_id: null,
+      analytics_area_id: null,
+      source_task_request_id: null,
+      created_by: S1.created_by,
+      created_at: S1.created_at,
+      updated_at: S1.updated_at,
+    });
+  };
+}
+
+async function pickSecondTask() {
+  fireEvent.click(await screen.findByLabelText('효과를 확인할 Task'));
+  fireEvent.click(await screen.findByRole('option', { name: /TSK-2 · 두 번째 Task/ }));
+  await screen.findByText('TSK-2 · 두 번째 Task', { selector: 'aside p' });
+}
+
+async function confirmStart() {
+  fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+  const dialog = await screen.findByTestId('survey-open-confirmation');
+  fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+}
+
+async function refetchSharedSurvey() {
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+  });
+}
+
+describe('linked Task during Start', () => {
+  it('keeps the newer hidden answer when Save confirms with an older allowed answer', async () => {
+    const server = new FakeSurveyServer({ outcome_task_link: null });
+    const confirmingReadStarted = deferred<undefined>();
+    const finishConfirmingRead = deferred<undefined>();
+    const open = deferred<Response>();
+    let holdNextRead = false;
+    server.onPut = (_request, apply) => {
+      const response = apply();
+      holdNextRead = true;
+      return response;
+    };
+    server.onGet = async () => {
+      const answer = json(structuredClone(server.survey));
+      if (holdNextRead) {
+        holdNextRead = false;
+        confirmingReadStarted.resolve(undefined);
+        await finishConfirmingRead.promise;
+      }
+      return answer;
+    };
+    server.onOpen = () => open.promise;
+    provideTaskDetail(server);
+    server.install();
+    mountScreen();
+    await pickSecondTask();
+    await confirmStart();
+    await confirmingReadStarted.promise;
+
+    server.survey.outcome_task_link = makeHiddenLink(LINK_2_ID);
+    await refetchSharedSurvey();
+    await act(async () => finishConfirmingRead.resolve(undefined));
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    expect(screen.getByText('설문을 시작하는 중')).toBeInTheDocument();
+    expect(screen.queryAllByText(/두 번째 Task/)).toHaveLength(0);
+    expect(screen.getByText(/Task 상세 권한이 없습니다/, { selector: 'aside p' })).toBeInTheDocument();
+  });
+
+  it('shows neutral link text when a newer Survey version replaces the waiting Step’s link', async () => {
+    const server = new FakeSurveyServer();
+    const open = deferred<Response>();
+    server.onOpen = () => open.promise;
+    server.install();
+    mountScreen();
+    await screen.findByText('TSK-1 · 첫 번째 Task', { selector: 'aside p' });
+    await confirmStart();
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+    const taskSummary = screen.getByText('TSK-1 · 첫 번째 Task', { selector: 'aside p' });
+    const title = screen.getByLabelText('설문 제목');
+    title.focus();
+    const clearLink = screen.getByRole('button', { name: 'Task 연결 해제' });
+
+    server.survey.outcome_task_link = makeTaskLink(LINK_2_ID, TASK_2_ID, 'TSK-2', '두 번째 Task');
+    server.bumpVersion();
+    await refetchSharedSurvey();
+
+    expect(screen.queryAllByText(/첫 번째 Task/)).toHaveLength(0);
+    expect(screen.queryAllByText(/두 번째 Task/)).toHaveLength(0);
+    expect(screen.queryByText(/권한이 없습니다/)).not.toBeInTheDocument();
+    expect(screen.getByText('연결된 Task가 있습니다.', { selector: 'aside p' })).toBe(taskSummary);
+    expect(taskSummary).toHaveAttribute('title', '연결된 Task가 있습니다.');
+    expect(title).toHaveFocus();
+    expect(clearLink).toBeInTheDocument();
+  });
+
+  it('shows the same link’s title again when a shared read allows it during the Start wait', async () => {
+    const server = new FakeSurveyServer();
+    const open = deferred<Response>();
+    server.onOpen = () => open.promise;
+    server.install();
+    mountScreen();
+    await screen.findByText('TSK-1 · 첫 번째 Task', { selector: 'aside p' });
+    await confirmStart();
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    const allowed = server.survey.outcome_task_link;
+    server.survey.outcome_task_link = makeHiddenLink(LINK_1_ID);
+    await refetchSharedSurvey();
+    expect(screen.queryByText(/첫 번째 Task/)).not.toBeInTheDocument();
+
+    server.survey.outcome_task_link = allowed;
+    await refetchSharedSurvey();
+    expect(screen.getByText('TSK-1 · 첫 번째 Task', { selector: 'aside p' })).toBeInTheDocument();
+  });
+
+  it('keeps the picked Task title visible through Save and Start', async () => {
+    const server = new FakeSurveyServer({ outcome_task_link: null });
+    const open = deferred<Response>();
+    server.onOpen = () => open.promise;
+    provideTaskDetail(server);
+    server.install();
+    mountScreen();
+    await pickSecondTask();
+    const settings = screen.getByText('설문 설정').closest('aside');
+    if (!settings) throw new Error('Missing Survey settings panel');
+    const titleVisible: boolean[] = [];
+    const observer = new MutationObserver(() => {
+      titleVisible.push(within(settings).queryByText('TSK-2 · 두 번째 Task', { selector: 'p' }) !== null);
+    });
+    observer.observe(settings, { subtree: true, childList: true, characterData: true, attributes: true });
+    try {
+      await confirmStart();
+      await waitFor(() => expect(server.opens).toHaveLength(1));
+      expect(titleVisible).toContain(true);
+      expect(titleVisible).not.toContain(false);
+    } finally {
+      observer.disconnect();
+    }
+  });
+});
+
 beforeEach(() => {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

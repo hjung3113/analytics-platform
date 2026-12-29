@@ -1,3 +1,4 @@
+import type { SurveyDetailDto } from '@ap/feature-shared';
 import type { DraftQuestionInput, DraftSaveInput, Survey, SurveyQuestion } from '../../../types';
 import { denseQuestions, questionContentSignature } from './questionDraft';
 
@@ -25,7 +26,20 @@ export type DraftEdit = {
 export type StoredTaskProjection =
   | { kind: 'none' }
   | { kind: 'hidden' }
+  | { kind: 'unread' }
   | { kind: 'allowed'; id: string; display_id: string; title: string };
+
+/** A Step keeps Survey fields and the active link's ID. Disclosure comes from the shared read. */
+export type HeldSurvey = Omit<Survey, 'outcome_task_link'> & {
+  outcome_task_link?: never;
+  result_availability?: never;
+  linkId: string | null;
+};
+
+export function holdSurvey(survey: Survey & Pick<SurveyDetailDto, 'result_availability'>): HeldSurvey {
+  const { outcome_task_link, result_availability, ...held } = survey;
+  return { ...held, linkId: storedLinkIdFromSurvey(survey) };
+}
 
 export function storedLinkIdFromSurvey(survey: Survey): string | null {
   const link = survey.outcome_task_link;

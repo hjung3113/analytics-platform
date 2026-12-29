@@ -112,6 +112,7 @@ export const SURVEY_OUTCOME_LINK_COPY = {
   taskLoading: 'Task 연결 정보를 불러오는 중…',
   taskLoadError: 'Task 연결 정보를 불러오지 못했습니다.',
   taskHidden: '연결된 Task가 있습니다. Task 상세 권한이 없습니다.',
+  taskLinked: '연결된 Task가 있습니다.',
   taskUnlinked: '연결된 Task가 없습니다.',
   taskKept: '저장된 연결을 그대로 유지합니다.',
   surveysHeading: '효과를 확인하는 설문',

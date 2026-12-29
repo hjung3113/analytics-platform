@@ -5,27 +5,35 @@ import { denseQuestions } from './questionDraft';
 import {
   type Draft,
   type DraftEdit,
+  type HeldSurvey,
+  type StoredTaskProjection,
   draftFromSurvey,
+  holdSurvey,
   isChoiceOwed,
   reconcileDraft,
   storedLinkIdFromSurvey,
+  storedTaskFromSurvey,
   toDraftSaveBody,
 } from './draftState';
 
 export type BuilderStep =
   | { kind: 'editing' }
-  | { kind: 'choosing' | 'asking'; survey: Survey }
-  | { kind: 'waiting'; sent: 'save'; thenStart: boolean; survey: Survey }
-  | { kind: 'waiting'; sent: 'open'; survey: Survey }
-  | { kind: 'leaving'; survey: Survey };
+  | { kind: 'choosing' | 'asking'; survey: HeldSurvey }
+  | { kind: 'waiting'; sent: 'save'; thenStart: boolean; survey: HeldSurvey }
+  | { kind: 'waiting'; sent: 'open'; survey: HeldSurvey }
+  | { kind: 'leaving'; survey: HeldSurvey };
 
 export function drawnSurvey(state: BuilderState, sharedRead: Survey): Survey {
-  if (state.step.kind === 'editing') return sharedRead;
-  const { survey } = state.step;
-  const withdrawn = state.withdrawnTaskLink;
-  return withdrawn && withdrawn.id === survey.outcome_task_link?.id
-    ? { ...survey, outcome_task_link: withdrawn }
-    : survey;
+  return state.step.kind === 'editing' ? sharedRead : state.step.survey;
+}
+
+export function drawnTask(state: BuilderState, sharedRead: Survey): StoredTaskProjection {
+  if (state.step.kind === 'editing') return storedTaskFromSurvey(sharedRead);
+  const { linkId } = state.step.survey;
+  if (linkId === null) return { kind: 'none' };
+  return storedLinkIdFromSurvey(sharedRead) === linkId
+    ? storedTaskFromSurvey(sharedRead)
+    : { kind: 'unread' };
 }
 
 export type BuilderAttempt =
@@ -44,7 +52,6 @@ export interface BuilderState {
   writeFailure: WriteFailure | null;
   startNotice: string | null;
   savedAt: string | null;
-  withdrawnTaskLink: Extract<NonNullable<Survey['outcome_task_link']>, { visibility_state: 'hidden' }> | null;
 }
 
 export type BuilderEvent =
@@ -90,7 +97,6 @@ export function createInitialBuilderState(): BuilderState {
     writeFailure: null,
     startNotice: null,
     savedAt: null,
-    withdrawnTaskLink: null,
   };
 }
 
@@ -112,7 +118,7 @@ export function isDisplayableRejection(cause: unknown): boolean {
 
 function startSaveWrite(
   state: BuilderState,
-  survey: Survey,
+  survey: HeldSurvey,
   targetEdit: NonNullable<DraftEdit>,
   thenStart: boolean,
 ): BuilderState {
@@ -120,7 +126,6 @@ function startSaveWrite(
   return {
     ...state,
     step: { kind: 'waiting', sent: 'save', thenStart, survey },
-    withdrawnTaskLink: state.step.kind === 'editing' ? null : state.withdrawnTaskLink,
     edit: targetEdit,
     attempt: {
       kind: 'save',
@@ -134,7 +139,7 @@ function startSaveWrite(
   };
 }
 
-function startOpenWrite(state: BuilderState, survey: Survey, savedAt?: string): BuilderState {
+function startOpenWrite(state: BuilderState, survey: HeldSurvey, savedAt?: string): BuilderState {
   const id = state.nextAttemptId;
   return {
     ...state,
@@ -178,9 +183,7 @@ function removeQuestion(draft: Draft, id: string): Draft {
 }
 
 export function builderReducer(state: BuilderState, event: BuilderEvent): BuilderState {
-  if (state.step.kind === 'leaving' && event.type !== 'stored_changed') {
-    return state;
-  }
+  if (state.step.kind === 'leaving') return state;
 
   switch (event.type) {
     case 'remove_question':
@@ -216,12 +219,11 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
       if (canOpenComparison(state, event.survey)) {
         return {
           ...state,
-          step: { kind: 'choosing', survey: event.survey },
-          withdrawnTaskLink: null,
+          step: { kind: 'choosing', survey: holdSurvey(event.survey) },
         };
       }
       if (!event.valid) return state;
-      return startSaveWrite(state, event.survey, state.edit, false);
+      return startSaveWrite(state, holdSurvey(event.survey), state.edit, false);
     }
 
     case 'press_start': {
@@ -234,15 +236,13 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
       if (canOpenComparison(state, event.survey)) {
         return {
           ...state,
-          step: { kind: 'choosing', survey: event.survey },
-          withdrawnTaskLink: null,
+          step: { kind: 'choosing', survey: holdSurvey(event.survey) },
         };
       }
       if (!event.valid) return state;
       return {
         ...state,
-        step: { kind: 'asking', survey: event.survey },
-        withdrawnTaskLink: null,
+        step: { kind: 'asking', survey: holdSurvey(event.survey) },
         writeFailure: state.writeFailure?.write === 'open' ? null : state.writeFailure,
         startNotice: null,
       };
@@ -265,8 +265,7 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
       if (!canOpenComparison(state, event.survey)) return state;
       return {
         ...state,
-        step: { kind: 'choosing', survey: event.survey },
-        withdrawnTaskLink: null,
+        step: { kind: 'choosing', survey: holdSurvey(event.survey) },
       };
     }
 
@@ -300,7 +299,7 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
       const { survey } = state.step;
       const rebased: NonNullable<DraftEdit> = {
         basedOn: survey.updated_at,
-        baseLinkId: storedLinkIdFromSurvey(survey),
+        baseLinkId: survey.linkId,
         draft: state.edit.draft,
         saveMayLand: false,
       };
@@ -331,9 +330,7 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
     case 'stored_changed': {
       const { step } = state;
       const { survey } = event;
-      if (step.kind === 'waiting' || step.kind === 'leaving') {
-        return withdrawLinkedTask(state, step, survey);
-      }
+      if (step.kind === 'waiting') return state;
       const edit = reconcileDraft(state.edit, survey);
       if (step.kind === 'editing') {
         return edit === state.edit ? state : { ...state, edit };
@@ -343,7 +340,7 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
         survey.status === 'draft' &&
         survey.updated_at === step.survey.updated_at &&
         (step.kind === 'asking' || choiceOwed)
-      ) return withdrawLinkedTask(state, step, survey);
+      ) return state;
       return {
         ...state,
         step: { kind: 'editing' },
@@ -401,25 +398,6 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
   }
 }
 
-// A Survey read can explicitly withdraw the linked Task without withdrawing
-// the Survey itself. Retain the snapshot and remove that Task's disclosure.
-function withdrawLinkedTask(
-  state: BuilderState,
-  step: Exclude<BuilderStep, { kind: 'editing' }>,
-  read: Survey,
-): BuilderState {
-  const link = step.survey.outcome_task_link;
-  const withdrawn = read.outcome_task_link;
-  if (
-    withdrawn?.visibility_state !== 'hidden' ||
-    link?.id !== withdrawn.id ||
-    state.withdrawnTaskLink?.id === withdrawn.id
-  ) {
-    return state;
-  }
-  return { ...state, withdrawnTaskLink: withdrawn };
-}
-
 function settleConfirmation(
   state: BuilderState & { step: Extract<BuilderStep, { kind: 'waiting' }> },
   survey: Survey,
@@ -429,7 +407,7 @@ function settleConfirmation(
   if (state.step.sent === 'save') {
     if (nextEdit === null && survey.status === 'draft') {
       if (state.step.thenStart) {
-        return startOpenWrite(state, survey, survey.updated_at);
+        return startOpenWrite(state, holdSurvey(survey), survey.updated_at);
       }
       return {
         ...state,
@@ -462,7 +440,7 @@ function settleConfirmation(
   if (survey.status === 'open') {
     return {
       ...state,
-      step: { kind: 'leaving', survey },
+      step: { kind: 'leaving', survey: holdSurvey(survey) },
       edit: nextEdit,
       writeFailure: null,
       startNotice: null,

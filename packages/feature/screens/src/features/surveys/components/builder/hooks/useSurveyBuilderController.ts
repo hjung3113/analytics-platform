@@ -16,6 +16,7 @@ import {
   canOpenComparison,
   createInitialBuilderState,
   drawnSurvey,
+  drawnTask,
   isDefiniteClientRejection,
   isDisplayableRejection,
 } from '../lib/builderReducer';
@@ -23,7 +24,6 @@ import {
   type Draft,
   type StoredTaskProjection,
   draftFromSurvey,
-  storedTaskFromSurvey,
 } from '../lib/draftState';
 import { hasInvalidChoiceOptions } from '../lib/optionValidation';
 import { denseQuestions, newQuestion } from '../lib/questionDraft';
@@ -103,6 +103,7 @@ export function useSurveyBuilderController(args: {
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
+  outcomeTaskUnread: boolean;
   outcomeTaskLoading: boolean;
   outcomeTaskError: string | undefined;
   outcomeTaskRetry: RereadFailure | undefined;
@@ -153,19 +154,12 @@ export function useSurveyBuilderController(args: {
   const attemptRunning = attempt !== null;
   const choiceOwed = canOpenComparison(state, storedSurvey);
   const editing = activeStep.kind === 'editing';
-  // A shared read can dismiss a stale dialog or withdraw a linked Task. While
-  // waiting, its version is reconciled only when the attempt returns to editing.
-  const waiting = activeStep.kind === 'waiting';
-  const [seenShared, setSeenShared] = React.useState<{ value: Survey | null; waiting: boolean }>({
-    value: null,
-    waiting,
-  });
+  // Leave reads during a wait unseen so editing can reconcile the latest one.
+  const [seenShared, setSeenShared] = React.useState<Survey | null>(null);
   const confirmedValue = sharedRead.state === 'known' ? sharedRead.value : null;
-  if (waiting !== seenShared.waiting || (confirmedValue && confirmedValue !== seenShared.value)) {
-    setSeenShared({ value: confirmedValue, waiting });
-    if (confirmedValue && (confirmedValue !== seenShared.value || editing)) {
-      dispatch({ type: 'stored_changed', survey: confirmedValue });
-    }
+  if (activeStep.kind !== 'waiting' && confirmedValue && confirmedValue !== seenShared) {
+    setSeenShared(confirmedValue);
+    dispatch({ type: 'stored_changed', survey: confirmedValue });
   }
 
   const attemptRef = React.useRef<{ id: number; owner: AbortController } | null>(null);
@@ -263,7 +257,7 @@ export function useSurveyBuilderController(args: {
     writeInFlight;
 
   // Rule 4: Task label always comes from a current read, never from the draft.
-  const storedTask = storedTaskFromSurvey(storedSurvey);
+  const storedTask = drawnTask(state, sharedRead.value);
   const pickedTaskId =
     activeEdit !== null && typeof activeEdit.draft.taskId === 'string'
       ? activeEdit.draft.taskId
@@ -276,6 +270,7 @@ export function useSurveyBuilderController(args: {
   let outcomeTaskId: string | null = null;
   let outcomeTask: { display_id: string; title: string } | null = null;
   let hasOutcomeTask = false;
+  let outcomeTaskUnread = false;
   let outcomeTaskLoading = false;
   let outcomeTaskError: string | undefined;
   let outcomeTaskRetry: RereadFailure | undefined;
@@ -287,6 +282,7 @@ export function useSurveyBuilderController(args: {
         ? { display_id: storedTask.display_id, title: storedTask.title }
         : null;
     hasOutcomeTask = storedTask.kind !== 'none';
+    outcomeTaskUnread = storedTask.kind === 'unread';
   } else if (activeEdit.draft.taskId !== null) {
     outcomeTaskId = activeEdit.draft.taskId;
     outcomeTask = selectedOutcomeTask.task
@@ -547,6 +543,7 @@ export function useSurveyBuilderController(args: {
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
+    outcomeTaskUnread,
     outcomeTaskLoading,
     outcomeTaskError,
     outcomeTaskRetry,

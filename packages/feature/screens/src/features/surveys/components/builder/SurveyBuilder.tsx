@@ -128,6 +128,7 @@ export function SurveyBuilder({
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
+    outcomeTaskUnread,
     outcomeTaskLoading,
     outcomeTaskError,
     outcomeTaskRetry,
@@ -478,6 +479,7 @@ export function SurveyBuilder({
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
+          outcomeTaskUnread={outcomeTaskUnread}
           outcomeTaskLoading={outcomeTaskLoading}
           outcomeTaskError={outcomeTaskError}
           outcomeTaskRetry={outcomeTaskRetry}

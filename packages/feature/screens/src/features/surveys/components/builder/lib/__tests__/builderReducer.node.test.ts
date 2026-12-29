@@ -10,7 +10,7 @@ import {
   builderReducer,
   createInitialBuilderState,
 } from '../builderReducer';
-import { draftFromSurvey } from '../draftState';
+import { draftFromSurvey, holdSurvey } from '../draftState';
 
 const SURVEY_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const Q1_ID = '11111111-1111-4111-8111-111111111201';
@@ -113,6 +113,41 @@ const commandBody = {
 };
 
 describe('builder reducer decisions', () => {
+  const linked = {
+    ...original,
+    type: 'outcome',
+    outcome_task_link: {
+      id: Q1_ID,
+      source_type: 'survey',
+      target_type: 'task',
+      relation_type: 'measures_outcome_of',
+      status: 'active',
+      managed_system_id: original.primary_managed_system_id,
+      created_by: original.created_by,
+      created_at: V1,
+      updated_at: null,
+      visibility_state: 'hidden',
+    },
+    result_availability: 'visible',
+  } as const;
+  const linkedAsking = builderReducer(clean, { ...start, survey: linked });
+  const linkedWaiting = builderReducer(linkedAsking, confirm);
+  const linkedDirty = builderReducer(clean, { ...editTitle, survey: linked });
+
+  it.each([
+    ['asking', linkedAsking],
+    ['choosing', builderReducer(linkedDirty, { ...compare, survey: { ...linked, updated_at: V2 } })],
+    ['waiting', builderReducer(linkedDirty, { ...save, survey: linked })],
+    ['waiting', linkedWaiting],
+    ['leaving', builderReducer(linkedWaiting, settle(1, { kind: 'ok' }, { ...linked, status: 'open' }))],
+  ] as const)('%s keeps the link id without the link or results disclosure', (kind, current) => {
+    expect(current.step.kind).toBe(kind);
+    expect(current.step).toHaveProperty('survey');
+    expect(current.step).not.toHaveProperty('survey.outcome_task_link');
+    expect(current.step).not.toHaveProperty('survey.result_availability');
+    expect(current.step).toHaveProperty('survey.linkId', Q1_ID);
+  });
+
   const inertEvents: Array<[string, BuilderEvent]> = [
     ['edit', editTitle],
     ['remove', remove],
@@ -183,14 +218,14 @@ describe('builder reducer decisions', () => {
   ] as const)('%s emits one Save carrying its version and the exact edited body', (_label, current, event, thenStart, survey) => {
     const next = builderReducer(current, event);
     const ifMatch = survey.updated_at;
-    expect(next.step).toEqual({ kind: 'waiting', sent: 'save', thenStart, survey });
+    expect(next.step).toEqual({ kind: 'waiting', sent: 'save', thenStart, survey: holdSurvey(survey) });
     expect(next.edit).toEqual({ ...savedEdit, basedOn: ifMatch });
     expect(next.attempt).toEqual({ kind: 'save', id: 1, ifMatch, body: commandBody });
     expect(next.nextAttemptId).toBe(2);
   });
 
   it('confirms a clean Start against the version that was asked about', () => {
-    expect(opening.step).toEqual({ kind: 'waiting', sent: 'open', survey: original });
+    expect(opening.step).toEqual({ kind: 'waiting', sent: 'open', survey: holdSurvey(original) });
     expect(opening.edit).toBeNull();
     expect(opening.attempt).toEqual({ kind: 'open', id: 1, ifMatch: V1 });
   });
@@ -203,7 +238,7 @@ describe('builder reducer decisions', () => {
     expect(canOpenComparison(dirty, moved)).toBe(true);
     expect(canOpenComparison(saving, moved)).toBe(false);
     expect(builderReducer(dirty, event)).toEqual(choosing);
-    expect(choosing.step).toEqual({ kind: 'choosing', survey: moved });
+    expect(choosing.step).toEqual({ kind: 'choosing', survey: holdSurvey(moved) });
     expect(choosing.edit).toEqual(savedEdit);
     expect(choosing.attempt).toEqual(noAttempt);
   });
@@ -252,7 +287,7 @@ describe('builder reducer decisions', () => {
 
   it('matching confirmation emits Start using the read version and a new attempt ID', () => {
     const next = builderReducer(savingToStart, settle(1, { kind: 'lost', cause: lost }, matching));
-    expect(next.step).toEqual({ kind: 'waiting', sent: 'open', survey: matching });
+    expect(next.step).toEqual({ kind: 'waiting', sent: 'open', survey: holdSurvey(matching) });
     expect(next.edit).toBeNull();
     expect(next.savedAt).toBe(V2);
     expect(next.attempt).toEqual({ kind: 'open', id: 2, ifMatch: V2 });
@@ -277,7 +312,7 @@ describe('builder reducer decisions', () => {
     ['failed read', waitingAfterFailure, SURVEY_BUILDER_COPY.startDroppedByReadErrorNotice],
     ['Back', builderReducer(savingToStart, { type: 'back' }), SURVEY_BUILDER_COPY.startCancelledByBackNotice],
   ] as const)('%s removes the intent but retains the Save lock', (_label, current, notice) => {
-    expect(current.step).toEqual({ kind: 'waiting', sent: 'save', thenStart: false, survey: original });
+    expect(current.step).toEqual({ kind: 'waiting', sent: 'save', thenStart: false, survey: holdSurvey(original) });
     expect(current.edit).toEqual(savedEdit);
     expect(current.startNotice).toBe(notice);
   });
@@ -310,13 +345,13 @@ describe('builder reducer decisions', () => {
     ['lost', { kind: 'lost', cause: lost }, lost],
   ] satisfies Array<[string, WriteOutcome, ApiError | null]>)('Start %s with a failed read stays locked until its own retry', (_label, write, cause) => {
     const waiting = builderReducer(opening, settle(1, write));
-    expect(waiting.step).toEqual({ kind: 'waiting', sent: 'open', survey: original });
+    expect(waiting.step).toEqual({ kind: 'waiting', sent: 'open', survey: holdSurvey(original) });
     expect(waiting.attempt).toEqual(noAttempt);
     expect(waiting.writeFailure).toEqual(cause ? { write: 'open', cause } : null);
     const reread = builderReducer(waiting, retry);
     expect(reread.attempt).toEqual({ kind: 'retry', id: 2 });
     const next = builderReducer(reread, settle(2, { kind: 'skipped' }, opened));
-    expect(next.step).toEqual({ kind: 'leaving', survey: opened });
+    expect(next.step).toEqual({ kind: 'leaving', survey: holdSurvey(opened) });
     expect(next.attempt).toEqual(noAttempt);
   });
 
