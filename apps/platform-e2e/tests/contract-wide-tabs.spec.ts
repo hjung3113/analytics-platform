@@ -171,7 +171,7 @@ test('도크 탭에서 Delete로 닫아 두 화면이 되면 포커스가 body�
 
 /**
  * Opens the page menu of the first screen, scrolls that screen, and from then on notes every moment in which it is hidden or the splitter shows another width.
- * A screen that comes back takes the focus, which closes the menu: only a step that brings none in keeps it open.
+ * The menu stays open over a step between arrangements. It closes as a first screen that stood alone gets others beside it.
  */
 async function busyFirst(page: Page) {
   const first = card(page, '');
@@ -214,7 +214,7 @@ test('너비를 바꾼 두 화면이 셋이 되는 동안 첫 화면은 가려�
   const unchanged = await busyFirst(page);
   await page.goBack();
   await expect(heading(page, 'p2')).toBeVisible();
-  await unchanged(false);
+  await unchanged(true);
 });
 
 test('쌓인 세 화면이 둘이 되어도 첫 화면의 열린 메뉴가 남고, 최대화했다 닫은 화면이 뒤로 가기로 돌아와도 첫 화면은 가려지지 않는다 (#4978)', async ({ page }) => {
