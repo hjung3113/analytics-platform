@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
 import { elementTextFont, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
@@ -10,7 +10,7 @@ import { TimelineOverviewPicture } from './TimelineOverviewPicture';
 import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
-import type { createTimelineRenderer, OverviewEnvironment } from './timelineRenderer';
+import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
 import { exactTime, timelineTicks } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
@@ -25,13 +25,12 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, input, environment, times, unavailable, onUnavailable, current: drawn, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   input: () => OverviewInput | undefined;
-  current?: readonly [number, number];
-  environment: OverviewEnvironment;
+  display: OverviewDisplay;
   times: readonly EmptyTime[];
   unavailable: boolean;
   onUnavailable: (unavailable: boolean) => void;
@@ -42,6 +41,8 @@ export function TimelineOverview({ data, rows, paint, input, environment, times,
   leastSpan?: number;
 }) {
   const { domain } = data, [from, to] = domain;
+  const { environment, frame } = display;
+  const drawn = useSyncExternalStore(frame.subscribe, frame.read);
   const { lang } = useI18n();
   const m = useMessages(CHART_MESSAGES);
   const hint = useId();
@@ -56,7 +57,7 @@ export function TimelineOverview({ data, rows, paint, input, environment, times,
   const width = plotWidth ?? 0;
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
-  const current = drawn ? clampTimeRange(drawn, domain, minimum) : domain;
+  const current = drawn ? clampTimeRange(drawn.time, domain, minimum) : domain;
   const overviewTime = formatTick ?? shortTime;
   const startText = overviewTime(from), endText = overviewTime(to);
   const labelLine = useRef<HTMLDivElement>(null);
@@ -164,7 +165,7 @@ export function TimelineOverview({ data, rows, paint, input, environment, times,
     { edge: 'start', from: Math.min(left - 8, center - 16), to: startZoneEnd, pill: Math.min(left, center - 8) },
     { edge: 'end', from: endZoneStart, to: Math.max(right + 8, center + 16), pill: Math.max(right, center + 8) },
   ] as const;
-  const spoken = held?.time ?? current;
+  const spoken = held?.time ?? (drawn && drawn.spoken !== drawn.time ? clampTimeRange(drawn.spoken, domain, minimum) : current);
   return <div ref={setSlider} role="slider" tabIndex={0} aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`}
     aria-describedby={`${hint} ${pictureStatus}`} aria-valuemin={from} aria-valuemax={Math.max(from, to - (spoken[1] - spoken[0]))} aria-valuenow={spoken[0]}
     aria-valuetext={`${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}

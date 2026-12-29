@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
@@ -36,7 +36,7 @@ import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type OverviewEnvironment, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
@@ -115,6 +115,12 @@ const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"],
 /** A row name inside its padding. */
 const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 
+function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineViewStore }) {
+  const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
+  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
+}
+
 /** Bars over time in rows, for analysis: a drag picks a time range. Zoom, scroll and row height never enter React state. */
 export function Timeline(props: TimelineProps) {
   const { data, rows, paint, describeBar, onBarMenu } = props;
@@ -132,8 +138,7 @@ export function Timeline(props: TimelineProps) {
   const plotBox = useRef<HTMLDivElement>(null);
   const [fittedHeight, setFittedHeight] = useState<number>();
   const [plotWidth, setPlotWidth] = useState<number>();
-  const [overviewTime, setOverviewTime] = useState<AxisRange>();
-  const [overviewEnvironment, setOverviewEnvironment] = useState<OverviewEnvironment>();
+  const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
   const [overviewUnavailable, setOverviewUnavailable] = useState(false);
   const overviewInput = useCallback(() => engine.current?.overview, []);
   const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
@@ -151,8 +156,6 @@ export function Timeline(props: TimelineProps) {
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
   const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
   const attached = local?.of === view ? local.view : view;
-  const allRows = useSyncExternalStore(useCallback(changed => attached.subscribe(changed, { when: 'frame' }), [attached]), () => attached.get().rowHeight === 'all', () => false);
-  const canGoBack = useSyncExternalStore(attached.steps.subscribe, attached.steps.canGoBack, attached.steps.canGoBack);
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -178,7 +181,7 @@ export function Timeline(props: TimelineProps) {
   const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
   const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
   const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
-  const overviewRows = !unavailable && overviewEnvironment && props.overview ? props.overview === true ? rows : props.overview : undefined;
+  const overviewRows = !unavailable && overviewDisplay && props.overview ? props.overview === true ? rows : props.overview : undefined;
   const overviewTimes = useMemo(() => {
     if (!overviewRows || overviewUnavailable) return noEmptyTimes;
     return emptyTimes(timelineAvailability(data, chunk => overviewRows.placements.has(chunk.key)), data.gaps);
@@ -230,8 +233,7 @@ export function Timeline(props: TimelineProps) {
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPlotWidth: props.overview ? setPlotWidth : undefined,
-    onOverviewTime: props.overview ? setOverviewTime : undefined,
-    onOverviewEnvironment: props.overview ? setOverviewEnvironment : undefined,
+    onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
@@ -370,8 +372,8 @@ export function Timeline(props: TimelineProps) {
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
     <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} />
-    <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
-      canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
+    <TimelineViewTools view={attached} keymap={keymap} lang={lang} toggleAllRows={toggleAllRows}
+      table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
         'time.zoomIn': () => engine.current?.zoom(0.8),
         'time.zoomOut': () => engine.current?.zoom(1.25),
@@ -424,8 +426,8 @@ export function Timeline(props: TimelineProps) {
             </div>
           </div>
         </div>}
-        {overviewRows && overviewEnvironment && <TimelineOverview data={data} rows={overviewRows} paint={paint}
-          input={overviewInput} current={overviewTime} environment={overviewEnvironment} watchSlider={watchOverview}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint}
+          input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
       </div>

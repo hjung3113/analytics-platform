@@ -45,15 +45,15 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     if (!element) return;
     const context = element.getContext('2d');
     onUnavailable(!context);
-    if (!context || backingWidth <= 0 || backingHeight <= 0 || to <= from) {
+    if (!context || backingHeight <= 0 || to <= from) {
       if (counts.current) element.width = 0;
       counts.current = undefined;
       return;
     }
-    counts.current = countOverview(data, rows, paint, { width: backingWidth, height: backingHeight, ratio }, counts.current);
+    counts.current = countOverview(data, rows, paint, { height: backingHeight, ratio }, counts.current);
     if (element.width !== backingWidth) element.width = backingWidth;
     if (element.height !== backingHeight) element.height = backingHeight;
-    paintOverview(context, counts.current, paint.palette.map(({ colorToken }) => environment.color(colorToken)), environment.color('chart-remainder'));
+    paintOverview(context, counts.current, backingWidth, paint.palette.map(({ colorToken }) => environment.color(colorToken)), environment.color('chart-remainder'));
   }, [data, rows, paint, backingWidth, backingHeight, from, to, ratio, environment, onUnavailable]);
 
   const parts = useMemo(() => {

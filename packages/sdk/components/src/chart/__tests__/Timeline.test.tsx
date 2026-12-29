@@ -13,8 +13,9 @@ import { Timeline, type TimelineProps } from '../Timeline';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { TimelineOverviewPicture } from '../timeline/TimelineOverviewPicture';
+import { WHEEL_REST_MS } from '../timeline/timelineGestures';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
-import { countOverview, OverviewPixels } from '../timeline/timelineOverviewPixels';
+import { countOverview, OverviewCells } from '../timeline/timelineOverviewPixels';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 import { installTimelineScrollBox } from './timelineScrollBox.helpers';
@@ -2210,30 +2211,79 @@ describe('whole-period strip', () => {
     expect(pending.chunks.size).toBe(0);
     const removed = countOverview({ ...data, chunks: [] }, rows, paint, size, pending);
     expect(removed.chunks.size).toBe(0);
-    expect(removed.pixels).toBe(pending.pixels);
+    expect(removed.cells).toBe(pending.cells);
   });
 
   it.each([
-    ['backing width', { width: 212 }],
     ['backing height', { height: 32 }],
     ['device ratio', { ratio: 2 }],
   ] as const)('recounts the strip when %s changes', (_, changed) => {
     const size = { width: 424, height: 64, ratio: 1 };
     const original = countOverview(data, rows, paint, size);
     const resized = countOverview(data, rows, paint, { ...size, ...changed }, original);
-    expect(resized.pixels).not.toBe(original.pixels);
+    expect(resized.cells).not.toBe(original.cells);
+  });
+
+  it.each([1, 2])('reuses counts on width and color changes at ratio %i without reading bars', ratio => {
+    const start = vi.fn(() => chunk.start);
+    const part = { ...chunk, get start() { return start(); } };
+    const input = { ...data, chunks: [part] };
+    const environment = { ratio, color: (token: string) => token }, onUnavailable = vi.fn();
+    const picture = (width: number, colors: TimelinePaint) => <I18nProvider>
+      <TimelineOverviewPicture data={input} rows={rows} paint={colors} width={width} height={64}
+        environment={environment} statusId="picture-status" times={[]} unavailable={false} onUnavailable={onUnavailable} />
+    </I18nProvider>;
+    const app = render(picture(424, paint));
+    const canvas = app.container.querySelector('canvas')!;
+    const log = logs.get(canvas)!;
+    expect(start).toHaveBeenCalled();
+    start.mockClear();
+    log.length = 0;
+    const recolored = { ...paint, palette: [...paint.palette].reverse() };
+    app.rerender(picture(424, recolored));
+    expect(log[log.findIndex(([op]) => op === '=fillStyle')]).toEqual(['=fillStyle', 'chart-series-1']);
+    expect(start).not.toHaveBeenCalled();
+    log.length = 0;
+    app.rerender(picture(212, recolored));
+    expect(canvas.width).toBe(212 * ratio);
+    expect(log).toContainEqual(['fillRect', 5 * ratio, 0, 1, expect.any(Number)]);
+    expect(start).not.toHaveBeenCalled();
+    app.rerender(picture(0, recolored));
+    expect(canvas.width).toBe(0);
+    app.rerender(picture(212, recolored));
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('weights cut cells (reflected=%s) and keeps exact union and instant ownership in a half-millisecond domain', reflected => {
+    const from = 1000, to = 1000.5;
+    const at = (cell: number) => from + (reflected ? 16384 - cell : cell) / 32768;
+    const cells = new OverviewCells(2, 2, [from, to]);
+    const ranges = [[5461, 5461 + 1 / 4], [5461 + 3 / 8, 5461 + 3 / 4], [5461, 5461 + 1 / 8], [100, 100 + 3 / 16]] as const;
+    const part = { ...chunk, from, to,
+      start: Float64Array.of(...ranges.map(([a, b]) => Math.min(at(a), at(b))), to),
+      end: Float64Array.of(...ranges.map(([a, b]) => Math.max(at(a), at(b))), to) };
+    cells.add({ chunk: part, placement: { row: Uint32Array.of(0, 0, 0, 0, 1) }, colors: Uint8Array.of(0, 1, 1, 0, 1) });
+    const found = new Map<string, { color: number; strength: number }>();
+    cells.paint(3, (lane, x, color, strength) => found.set(`${lane}/${x}`, { color, strength }));
+    const cut = found.get(reflected ? '0/2' : '0/0'), next = found.get('0/1');
+    expect(found.size).toBe(3);
+    expect(cut?.color).toBe(0);
+    expect(next?.color).toBe(1);
+    expect(cut?.strength).toBeCloseTo(Math.sqrt((1 / 4 + 3 / 16) / (16384 / 3)), 12);
+    expect(next?.strength).toBeCloseTo(Math.sqrt((3 / 8) / (16384 / 3)), 12);
+    expect(found.get('1/2')).toEqual({ color: 1, strength: 0.25 });
   });
 
   it('recounts when the row order, placement or color indices change', () => {
     const size = { width: 424, height: 64, ratio: 1 };
     const original = countOverview(data, rows, paint, size);
     const placed = { ...rows, placements: new Map([[chunk.key, { row: Uint32Array.of(2, 1, 0) }]]) };
-    expect(countOverview(data, { ...rows, rows: [...rows.rows].reverse() }, paint, size, original).pixels).not.toBe(original.pixels);
-    expect(countOverview(data, placed, paint, size, original).pixels).not.toBe(original.pixels);
-    expect(countOverview(data, rows, { ...paint, colorOf: new Map() }, size, original).pixels).not.toBe(original.pixels);
+    expect(countOverview(data, { ...rows, rows: [...rows.rows].reverse() }, paint, size, original).cells).not.toBe(original.cells);
+    expect(countOverview(data, placed, paint, size, original).cells).not.toBe(original.cells);
+    expect(countOverview(data, rows, { ...paint, colorOf: new Map() }, size, original).cells).not.toBe(original.cells);
   });
   it.each([false, true])('breaks equal coverage by palette order across a carry (reverse=%s)', reverse => {
-    const pixels = new OverviewPixels(930, 1, 2, [0, 86_400_000]);
+    const pixels = new OverviewCells(1, 2, [0, 86_400_000]);
     const first = { ...chunk, from: 0, to: 93300, start: Float64Array.of(92914), end: Float64Array.of(93414) };
     const second = { ...chunk, from: 93300, to: 86_400_000, start: Float64Array.of(92914, 93414), end: Float64Array.of(93414, 93914) };
     const parts = [first, second].map(part => ({
@@ -2241,36 +2291,36 @@ describe('whole-period strip', () => {
     }));
     for (const part of reverse ? parts.reverse() : parts) pixels.add(part);
     const found = vi.fn();
-    pixels.paint(1, 2, found);
+    pixels.paint(930, (...pixel) => { if (pixel[1] === 1) found(...pixel); });
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1]]);
   });
 
   it('paints a point in its owning column and gives positive coverage priority', () => {
-    const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
+    const pixels = new OverviewCells(2, 2, [0, 200]);
     const found = vi.fn();
     for (const [from, to] of [[0, 100], [100, 200]] as const) {
       const part = { ...chunk, from, to, start: Float64Array.of(100, 100, 100), end: Float64Array.of(100, 100, 101) };
       pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 1, 1) }, colors: Uint8Array.of(1, 1, 0) });
       if (from === 0) {
-        pixels.paint(0, 2, found);
+        pixels.paint(2, found);
         expect(found).not.toHaveBeenCalled();
       }
     }
-    pixels.paint(0, 2, found);
+    pixels.paint(2, found);
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1], [1, 1, 0]]);
     expect(found.mock.calls[0]?.[3]).toBe(0.25);
   });
 
   it('ties fractional coverage with integer coverage and assigns an instant at the query end', () => {
-    const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
+    const pixels = new OverviewCells(2, 2, [0, 200]);
     const part = { ...chunk, from: 0, to: 200, start: Float64Array.of(100, 103.25, 200), end: Float64Array.of(103, 106.25, 200) };
     const outside = { ...chunk, from: 200, to: 300, start: Float64Array.of(200), end: Float64Array.of(200) };
     const found = vi.fn();
     pixels.add({ chunk: outside, placement: { row: Uint32Array.of(1) }, colors: Uint8Array.of(0) });
-    pixels.paint(0, 2, found);
+    pixels.paint(2, found);
     expect(found).not.toHaveBeenCalled();
     pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 0, 1) }, colors: Uint8Array.of(0, 1, 1) });
-    pixels.paint(0, 2, found);
+    pixels.paint(2, found);
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1], [1, 1, 1]]);
     expect(found.mock.calls[0]?.[3]).toBeCloseTo(Math.sqrt(0.06));
   });
@@ -2319,7 +2369,7 @@ describe('whole-period strip', () => {
     flush();
     const picture = screen.getByRole('slider').querySelector('canvas')!;
     const log = logs.get(picture)!;
-    const add = vi.spyOn(OverviewPixels.prototype, 'add');
+    const add = vi.spyOn(OverviewCells.prototype, 'add');
     expect(picture.width).toBe(424);
     log.length = 0;
     await act(async () => { app.container.firstElementChild!.setAttribute('data-theme-scope', 'alternate'); });
@@ -2367,12 +2417,12 @@ describe('whole-period strip', () => {
   });
 
   it('picks the greatest accumulated time in each lane', () => {
-    const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
+    const pixels = new OverviewCells(2, 2, [0, 200]);
     const bars = { ...chunk, from: 0, to: 200,
       start: Float64Array.of(0, 10, 15, 30, 100), end: Float64Array.of(10, 15, 30, 38, 200) };
     pixels.add({ chunk: bars, placement: { row: Uint32Array.of(0, 1, 0, 0, 1) }, colors: Uint8Array.of(0, 1, 1, 0, 0) });
     const found = vi.fn();
-    pixels.paint(0, 2, found);
+    pixels.paint(2, found);
     expect(found.mock.calls.map(([lane, x, color]) => [lane, x, color])).toEqual([[0, 0, 0], [1, 0, 1], [1, 1, 0]]);
   });
 
@@ -2403,10 +2453,10 @@ describe('whole-period strip', () => {
       starts.push(i * pixel); ends.push(i * pixel + (i < 2 * columnsPerHour ? pixel : pixel / 10)); lanes.push(1);
     }
     const part = { ...chunk, from: 0, to: period, start: Float64Array.from(starts), end: Float64Array.from(ends) };
-    const pixels = new OverviewPixels(width, 2, 1, [0, period]);
+    const pixels = new OverviewCells(2, 1, [0, period]);
     pixels.add({ chunk: part, placement: { row: Uint32Array.from(lanes) }, colors: undefined });
     const rowsOfStrength = [new Map<number, number>(), new Map<number, number>()];
-    pixels.paint(0, width, (lane, x, _color, strength) => rowsOfStrength[lane]?.set(x, strength));
+    pixels.paint(width, (lane, x, _color, strength) => rowsOfStrength[lane]?.set(x, strength));
     expect(rowsOfStrength[0]?.get(2 * columnsPerHour - 1)).toBe(1);
     expect(rowsOfStrength[0]?.has(2 * columnsPerHour)).toBe(false);
     expect(rowsOfStrength[0]?.has(4 * columnsPerHour - 1)).toBe(false);
@@ -2945,6 +2995,51 @@ describe('whole-period strip', () => {
     expect(draw()).toBeGreaterThan(before);
   });
 
+  it.each(['plot drag', 'plot wheel', 'strip drag'] as const)('moves the strip frame during %s without rendering Timeline or painting the picture', async gesture => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const describeBar = vi.fn(() => 'Selected bar');
+    shown({ view, overview: true, selectedBarId: 'c', describeBar });
+    const strip = screen.getByRole('slider'), picture = strip.querySelector('canvas')!;
+    const track = strip.querySelector<HTMLElement>('[data-timeline-track]')!;
+    const frame = () => parseFloat(track.style.getPropertyValue('--timeline-window-left'));
+    const spoken = strip.getAttribute('aria-valuetext');
+    const paints = () => logs.get(picture)?.filter(([op]) => op === 'clearRect').length;
+    const before = paints();
+    expect(before).toBeGreaterThan(0);
+    expect(describeBar).toHaveBeenCalled();
+    describeBar.mockClear();
+    const plot = canvas();
+    const down = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
+    const stripPoint = (clientX: number) => ({ clientX, pointerId: 7, buttons: 1 });
+    if (gesture === 'plot drag') fireEvent.pointerDown(plot, down(150));
+    if (gesture === 'strip drag') fireEvent.pointerDown(track.querySelector('[data-timeline-window]')!, stripPoint(150));
+    for (const x of [130, 110]) {
+      const previous = frame();
+      if (gesture === 'plot drag') fireEvent.pointerMove(plot, down(x));
+      if (gesture === 'plot wheel') fireEvent.wheel(plot, { ctrlKey: true, deltaY: -80, clientX: GUTTER + x, clientY: 12 });
+      if (gesture === 'strip drag') fireEvent.pointerMove(track, stripPoint(x));
+      act(() => {
+        const tasks = [...queue.values()];
+        queue.clear();
+        tasks.forEach(run => run(0));
+      });
+      expect(frame()).not.toBe(previous);
+      const [from, to] = view.movingTime!;
+      expect(frame()).toBeCloseTo(from / S);
+      expect(parseFloat(track.style.getPropertyValue('--timeline-window-width'))).toBeCloseTo((to - from) / S);
+      expect(parseFloat(track.style.getPropertyValue('--timeline-outside-end'))).toBeCloseTo(424 - to / S);
+      if (gesture !== 'plot wheel') expect(strip.getAttribute('aria-valuetext')).toBe(spoken);
+    }
+    if (gesture === 'plot drag') fireEvent.pointerUp(plot, { ...down(110), buttons: 0 });
+    if (gesture === 'strip drag') fireEvent.pointerUp(track, { ...stripPoint(110), buttons: 0 });
+    if (gesture === 'plot wheel') await act(async () => { await new Promise(resolve => setTimeout(resolve, WHEEL_REST_MS)); });
+    flush();
+    expect(view.steps.canGoBack()).toBe(true);
+    expect(strip.getAttribute('aria-valuetext')).not.toBe(spoken);
+    expect(describeBar).not.toHaveBeenCalled();
+    expect(paints()).toBe(before);
+  });
+
   it.each(['one', 'two'])('publishes the replacement bitmap and its coverage together (revision %s)', revision => {
     const props = { overview: true }, { rerender } = shown(props);
     const strip = screen.getByRole('slider'), picture = strip.querySelector('canvas')!;
@@ -3001,25 +3096,29 @@ describe('whole-period strip', () => {
   it.each(['earlier', 'later'])('matches a full count after the %s chunk arrives second, is replaced, then removed', last => {
     const later = { ...chunk, from: 200 * S, start: Float64Array.of(220 * S, 250 * S, 270 * S), end: Float64Array.of(240 * S, 260 * S, 310 * S) };
     const early = { ...chunk, key: 'early', to: 200 * S, end: Float64Array.of(40 * S, 90 * S, 200 * S) };
-    const original = last === 'earlier' ? later : early;
+    const first = last === 'earlier' ? later : early;
+    const start = vi.fn(() => first.start);
+    const original = { ...first, get start() { return start(); } };
     const basis = { ...rows, placements: new Map([...rows.placements, ['early', { row: Uint32Array.of(0, 1, 2) }]]) };
     const size = { width: 173, height: 64, ratio: 1 };
-    function snapshot(pixels: OverviewPixels) {
+    function snapshot(pixels: OverviewCells) {
       const cells: number[][] = [];
-      pixels.paint(0, size.width, (...cell) => cells.push(cell));
+      pixels.paint(size.width, (...cell) => cells.push(cell));
       return cells;
     }
     const initial = countOverview({ ...data, chunks: [original] }, basis, paint, size);
-    const full = { ...data, chunks: [early, later] };
+    start.mockClear();
+    const full = { ...data, chunks: last === 'earlier' ? [early, original] : [original, later] };
     const arrived = countOverview(full, basis, paint, size, initial);
-    expect(arrived.pixels).toBe(initial.pixels);
-    expect(snapshot(arrived.pixels)).toEqual(snapshot(countOverview(full, basis, paint, size).pixels));
+    expect(arrived.cells).toBe(initial.cells);
+    expect(start).not.toHaveBeenCalled();
+    expect(snapshot(arrived.cells)).toEqual(snapshot(countOverview(full, basis, paint, size).cells));
     const replaced = { ...full, chunks: full.chunks.map(part => part === original ? part : { ...part, end: part.start }) };
     const replacement = countOverview(replaced, basis, paint, size, arrived);
-    expect(snapshot(replacement.pixels)).toEqual(snapshot(countOverview(replaced, basis, paint, size).pixels));
+    expect(snapshot(replacement.cells)).toEqual(snapshot(countOverview(replaced, basis, paint, size).cells));
     const removed = { ...full, chunks: [original] };
     const remaining = countOverview(removed, basis, paint, size, replacement);
-    expect(snapshot(remaining.pixels)).toEqual(snapshot(countOverview(removed, basis, paint, size).pixels));
+    expect(snapshot(remaining.cells)).toEqual(snapshot(countOverview(removed, basis, paint, size).cells));
     expect([...remaining.chunks.keys()]).toEqual([original]);
   });
 });

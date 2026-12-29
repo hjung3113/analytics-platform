@@ -7,47 +7,47 @@ type OverviewChunk = {
   colors: Uint8Array | undefined;
 };
 
-type OverviewSize = { width: number; height: number; ratio: number };
+type OverviewRowSize = { height: number; ratio: number };
 type OverviewCounts = {
-  pixels: OverviewPixels;
+  cells: OverviewCells;
   revision: TimelineData['revision'];
   rows: TimelineRows['rows'];
-  size: OverviewSize;
+  size: OverviewRowSize;
   /** Only inputs that contributed to the counts. Missing placements have nothing to cache. */
   chunks: ReadonlyMap<TimelineChunk, OverviewChunk>;
 };
 
-export function countOverview(data: TimelineData, rows: TimelineRows, paint: TimelinePaint, size: OverviewSize, previous?: OverviewCounts): OverviewCounts {
+export function countOverview(data: TimelineData, rows: TimelineRows, paint: TimelinePaint, size: OverviewRowSize, previous?: OverviewCounts): OverviewCounts {
   const chunks = new Map<TimelineChunk, OverviewChunk>();
   for (const chunk of data.chunks) {
     const placement = rows.placements.get(chunk.key);
     if (placement) chunks.set(chunk, { chunk, placement, colors: paint.colorOf.get(chunk.key) });
   }
 
-  const { width, height, ratio } = size;
+  const { height, ratio } = size;
   const [from, to] = data.domain;
   const colorCount = Math.max(1, paint.palette.length);
   // The accumulator only adds. Reuse it exactly when every old contribution still has the same inputs.
   const reusable = previous && previous.revision === data.revision && previous.rows === rows.rows
-    && previous.size.width === width && previous.size.height === height && previous.size.ratio === ratio
-    && previous.pixels.domain[0] === from && previous.pixels.domain[1] === to && previous.pixels.colorCount === colorCount
+    && previous.size.height === height && previous.size.ratio === ratio
+    && previous.cells.domain[0] === from && previous.cells.domain[1] === to && previous.cells.colorCount === colorCount
     && [...previous.chunks].every(([chunk, before]) => {
       const now = chunks.get(chunk);
       return now && now.placement === before.placement && now.colors === before.colors;
     }) ? previous : undefined;
-  const pixels = reusable?.pixels ?? new OverviewPixels(width, rows.rows.length, colorCount, [from, to], height);
+  const cells = reusable?.cells ?? new OverviewCells(rows.rows.length, colorCount, [from, to], height);
   for (const [chunk, part] of chunks) {
-    if (!reusable?.chunks.has(chunk)) pixels.add(part);
+    if (!reusable?.chunks.has(chunk)) cells.add(part);
   }
-  return { pixels, revision: data.revision, rows: rows.rows, size, chunks };
+  return { cells, revision: data.revision, rows: rows.rows, size, chunks };
 }
 
-export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, colors: readonly string[], fallback: string) {
-  const { pixels, size: { width, height, ratio } } = counts;
-  const pitch = height / Math.max(1, pixels.rowCount);
+export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, colors: readonly string[], fallback: string) {
+  const { cells, size: { height, ratio } } = counts;
+  const pitch = height / Math.max(1, cells.rowCount);
   const laneHeight = pitch - Math.min(ratio, pitch / 4);
   context.clearRect(0, 0, width, height);
-  pixels.paint(0, width, (lane, x, color, strength) => {
+  cells.paint(width, (lane, x, color, strength) => {
     const y = Math.round(lane * pitch);
     const high = Math.max(1, Math.round(lane * pitch + laneHeight) - y);
     context.globalAlpha = strength;
@@ -56,178 +56,193 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
   });
 }
 
-type Coverage = { time: Float64Array; exact?: Map<number, bigint> };
-// Each populated column stores alternating start/end boundaries of the union.
-type Busy = { time: number[][]; exact?: Map<number, bigint[]> };
-export const overviewDeviceRow = (lane: number, rowCount: number, laneCount: number) => Math.floor(lane * rowCount / laneCount);
-const POINT = -1;
+// At 1860 and 3840 device pixels this gives about 8.8 and 4.3 cells per pixel.
+const TIME_CELLS = 16_384;
 // An instant has no duration. Quarter opacity keeps its one pixel visible over either ground.
 const INSTANT_STRENGTH = 0.25;
-const UNIT_SHIFT = 1074n;
-const bits = new DataView(new ArrayBuffer(8));
+export const overviewDeviceRow = (lane: number, rowCount: number, laneCount: number) => Math.floor(lane * rowCount / laneCount);
 
-/** Express any finite timestamp in units of the smallest positive IEEE-754 number. */
-function exactTime(time: number): bigint {
-  bits.setFloat64(0, time);
-  const value = bits.getBigUint64(0);
-  const exponent = (value >> 52n) & 2047n;
-  const fraction = value & ((1n << 52n) - 1n);
-  const magnitude = exponent === 0n ? fraction : ((1n << 52n) | fraction) << (exponent - 1n);
-  return value >> 63n ? -magnitude : magnitude;
-}
-
-const asExact = (time: number) => BigInt(Math.max(0, time)) << UNIT_SHIFT;
+type Kind = { time?: Float64Array; instants?: number[] };
+type Cell = { intervals: number[]; prefix?: number[] };
+type Row = {
+  kinds: (Kind | undefined)[];
+  busy: Float64Array;
+  first: Float64Array;
+  /** Only cells with more than one piece of the union need an interval list. */
+  edges: (Cell | undefined)[];
+};
 
 /** Keep the union ordered and disjoint, including when a chunk arrives out of order. */
-function include<T extends number | bigint>(intervals: T[], left: T, right: T) {
+function include(intervals: number[], left: number, right: number) {
   let first = intervals.length;
   while (first > 0 && itemAt(intervals, first - 1) >= left) first -= 2;
-  if (first === intervals.length) { intervals.push(left, right); return; }
+  if (first === intervals.length) { intervals.push(left, right); return true; }
   const start = itemAt(intervals, first);
-  if (right < start) { intervals.splice(first, 0, left, right); return; }
+  if (right < start) { intervals.splice(first, 0, left, right); return true; }
   const end = itemAt(intervals, first + 1);
-  if (end > right) right = end;
+  if (left >= start && right <= end) return false;
+  right = Math.max(right, end);
   let after = first + 2;
   while (after < intervals.length && itemAt(intervals, after) <= right) {
-    const end = itemAt(intervals, after + 1);
-    if (end > right) right = end;
+    right = Math.max(right, itemAt(intervals, after + 1));
     after += 2;
   }
-  if (left < start) intervals[first] = left;
+  intervals[first] = Math.min(left, start);
   intervals[first + 1] = right;
   if (after > first + 2) intervals.splice(first + 2, after - first - 2);
+  return true;
 }
 
-/** Convert only the leading bits. Full exact timestamps need more than a double's exponent. */
-function exactStrength(covered: bigint, span: bigint) {
-  const trim = (value: bigint) => Math.max(0, value.toString(2).length - 53);
-  const a = trim(covered), b = trim(span);
-  return Math.min(1, Math.sqrt(Number(covered >> BigInt(a)) / Number(span >> BigInt(b))) * 2 ** ((a - b) / 2));
+/** First index with time >= target. A stride of 2 reads just the interval starts. */
+function lowerBound(times: readonly number[], target: number, stride = 1) {
+  let lo = 0, hi = times.length / stride;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (itemAt(times, mid * stride) < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
-/** Multiply timestamps by the column count, so a column boundary is an integer multiple of the domain span. */
-export class OverviewPixels {
-  readonly #lanes: (Coverage | undefined)[][];
-  readonly #busy: Busy[];
+function coveredUntil(cell: Cell, target: number) {
+  const { intervals, prefix } = cell;
+  const at = lowerBound(intervals, target, 2) - 1;
+  if (at < 0) return 0;
+  return (prefix?.[at] ?? 0) + (Math.min(target, itemAt(intervals, 2 * at + 1)) - itemAt(intervals, 2 * at));
+}
+
+function coveredPart(row: Row, cell: number, left: number, right: number, span: number) {
+  const covered = row.busy[cell] ?? 0;
+  if (covered === 0) return 0;
+  if (covered === span) return right - left;
+  const edge = row.edges[cell];
+  if (edge) return (right === span ? covered : coveredUntil(edge, right)) - (left === 0 ? 0 : coveredUntil(edge, left));
+  const start = row.first[cell] ?? 0;
+  return Math.max(0, Math.min(right, start + covered) - Math.max(left, start));
+}
+
+export class OverviewCells {
+  readonly #rows: (Row | undefined)[] = [];
   readonly #span: number;
-  readonly #integerDomain: boolean;
-  #exactDomain?: { start: bigint; span: bigint; width: bigint };
-
   readonly rowCount: number;
 
-  constructor(readonly width: number, readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number], backingHeight = laneCount) {
+  constructor(readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number], backingHeight = laneCount) {
     this.rowCount = Math.min(laneCount, backingHeight);
     this.#span = domain[1] - domain[0];
-    this.#integerDomain = domain.every(Number.isSafeInteger) && this.#span * width <= 2 ** 52;
-    this.#lanes = Array.from({ length: this.rowCount }, () => []);
-    this.#busy = Array.from({ length: this.rowCount }, () => ({ time: [] }));
-  }
-
-  #units() {
-    if (this.#exactDomain) return this.#exactDomain;
-    const start = exactTime(this.domain[0]);
-    return this.#exactDomain = { start, span: exactTime(this.domain[1]) - start, width: BigInt(this.width) };
   }
 
   add({ chunk, placement, colors }: OverviewChunk) {
-    const [start, end] = this.domain;
-    const compressed = this.rowCount < this.laneCount;
+    const [start, end] = this.domain, span = this.#span;
+    // In these units an integral or fractional timestamp is offset once, and each cell is exactly span units wide.
+    const dirty = new Map<Row, Set<number>>();
+    const instants = new Set<number[]>();
     for (let i = 0; i < placement.row.length; i++) {
-      const laneIndex = itemAt(placement.row, i);
-      const row = compressed ? overviewDeviceRow(laneIndex, this.rowCount, this.laneCount) : laneIndex;
-      const lane = this.#lanes[row], busy = this.#busy[row];
-      if (!lane || !busy) continue;
+      const lane = itemAt(placement.row, i);
+      if (lane >= this.laneCount) continue;
       const bar = 'bar' in placement ? itemAt(placement.bar, i) : i;
       const barStart = itemAt(chunk.start, bar), barEnd = itemAt(chunk.end, bar);
       const left = Math.max(start, chunk.from, barStart), right = Math.min(end, chunk.to, barEnd);
       const point = !(right > left);
       if (point && (barStart !== barEnd || barStart !== left || barStart !== right ||
         (barStart === end ? chunk.from >= end : barStart >= chunk.to))) continue;
-      const index = colors?.[bar] ?? 0;
-      const color = index < this.colorCount ? index : 0;
-      const coverage = lane[color] ??= { time: new Float64Array(this.width) };
-      if (this.#integerDomain && Number.isSafeInteger(left) && Number.isSafeInteger(right)) {
-        const first = (left - start) * this.width, last = (right - start) * this.width, span = this.#span;
-        const column = Math.min(this.width - 1, Math.floor(first / span));
-        if (point) {
-          if (!coverage.time[column]) coverage.time[column] = POINT;
+      const row = this.#rows[overviewDeviceRow(lane, this.rowCount, this.laneCount)] ??= {
+        kinds: [], busy: new Float64Array(TIME_CELLS), first: new Float64Array(TIME_CELLS), edges: [],
+      };
+      const index = colors?.[bar] ?? 0, color = index < this.colorCount ? index : 0;
+      const kind = row.kinds[color] ??= {};
+      const first = (left - start) * TIME_CELLS, last = (right - start) * TIME_CELLS;
+      if (point) {
+        const points = kind.instants ??= [];
+        points.push(first);
+        instants.add(points);
+        continue;
+      }
+      const time = kind.time ??= new Float64Array(TIME_CELLS);
+      for (let cell = Math.floor(first / span), edge = cell * span; edge < last; cell++, edge += span) {
+        const cellStart = Math.max(edge, first), cellEnd = Math.min(edge + span, last);
+        const duration = cellEnd - cellStart;
+        time[cell] = (time[cell] ?? 0) + duration;
+        const busy = row.busy[cell] ?? 0;
+        if (busy === span) continue;
+        if (duration === span) {
+          row.busy[cell] = span;
+          row.edges[cell] = undefined;
           continue;
         }
-        for (let x = column; x * span < last; x++) {
-          const left = Math.max(x * span, first), right = Math.min((x + 1) * span, last);
-          const duration = right - left;
-          const sum = Math.max(0, itemAt(coverage.time, x)) + duration;
-          if (sum <= Number.MAX_SAFE_INTEGER) coverage.time[x] = sum;
-          else this.#addExact(coverage, x, asExact(duration));
-          const exact = busy.exact?.get(x);
-          if (exact) include(exact, asExact(left), asExact(right));
-          else include(busy.time[x] ??= [], left, right);
-        }
-      } else {
-        const { start: origin, span, width } = this.#units();
-        const first = (exactTime(left) - origin) * width, last = (exactTime(right) - origin) * width;
-        const column = Math.min(this.width - 1, Number(first / span));
-        if (point) {
-          if (!coverage.time[column]) coverage.time[column] = POINT;
+        const left = cellStart - edge, right = cellEnd - edge;
+        const before = row.first[cell] ?? 0, after = before + busy;
+        let part = row.edges[cell];
+        if (!part && (!busy || (left <= after && right >= before))) {
+          const start = busy ? Math.min(before, left) : left;
+          row.first[cell] = start;
+          row.busy[cell] = (busy ? Math.max(after, right) : right) - start;
           continue;
         }
-        for (let x = column, edge = BigInt(column) * span; edge < last; x++, edge += span) {
-          const stop = edge + span;
-          const left = edge > first ? edge : first, right = stop < last ? stop : last;
-          this.#addExact(coverage, x, right - left);
-          const exact = busy.exact ??= new Map();
-          let intervals = exact.get(x);
-          if (!intervals) {
-            intervals = busy.time[x]?.map(asExact) ?? [];
-            delete busy.time[x];
-            exact.set(x, intervals);
-          }
-          include(intervals, left, right);
+        part ??= row.edges[cell] = { intervals: [before, after] };
+        if (!include(part.intervals, left, right)) continue;
+        let touched = dirty.get(row);
+        if (!touched) { touched = new Set(); dirty.set(row, touched); }
+        touched.add(cell);
+      }
+    }
+    for (const points of instants) points.sort((a, b) => a - b);
+    for (const [row, cells] of dirty) {
+      for (const cell of cells) {
+        const part = row.edges[cell];
+        if (!part) continue;
+        const { intervals } = part;
+        const prefix = intervals.length > 2 ? part.prefix ??= [] : undefined;
+        let sum = 0;
+        for (let i = 0; i < intervals.length; i += 2) {
+          if (prefix) prefix[i / 2] = sum;
+          sum += itemAt(intervals, i + 1) - itemAt(intervals, i);
+        }
+        row.busy[cell] = sum;
+        if (intervals.length === 2) {
+          row.first[cell] = itemAt(intervals, 0);
+          row.edges[cell] = undefined;
         }
       }
     }
   }
 
-  #addExact(coverage: Coverage, x: number, duration: bigint) {
-    const exact = coverage.exact ??= new Map();
-    exact.set(x, (exact.get(x) ?? asExact(itemAt(coverage.time, x))) + duration);
-    coverage.time[x] = Infinity;
-  }
-
-  paint(from: number, to: number, visit: (lane: number, x: number, color: number, strength: number) => void) {
-    for (let row = 0; row < this.rowCount; row++) {
-      const lane = itemAt(this.#lanes, row), busy = itemAt(this.#busy, row);
-      for (let x = from; x < to; x++) {
-        let winner = -1, best = POINT;
-        let exactBest: bigint | undefined;
-        for (let color = 0; color < lane.length; color++) {
-          const cover = lane[color]?.time[x] ?? 0;
-          const exact = cover === Infinity ? lane[color]?.exact?.get(x) : undefined;
-          if (exact !== undefined || exactBest !== undefined) {
-            const weight = exact ?? asExact(cover);
-            if (weight > 0n && weight >= (exactBest ?? asExact(best))) {
-              winner = color; best = cover; exactBest = exact;
-            }
-          } else if (cover !== 0 && cover >= best) {
-            winner = color; best = cover;
+  paint(width: number, visit: (lane: number, x: number, color: number, strength: number) => void) {
+    const span = this.#span, scaledDomain = span * TIME_CELLS;
+    for (let lane = 0; lane < this.#rows.length; lane++) {
+      const row = this.#rows[lane];
+      if (!row) continue;
+      for (let x = 0; x < width; x++) {
+        const left = x * scaledDomain / width, right = (x + 1) * scaledDomain / width;
+        const first = Math.floor(left / span), last = Math.ceil(right / span) - 1;
+        const start = left - first * span, end = right - last * span;
+        let busy = coveredPart(row, first, start, first === last ? end : span, span);
+        if (first !== last) busy += coveredPart(row, last, 0, end, span);
+        for (let cell = first + 1; cell < last; cell++) busy += row.busy[cell] ?? 0;
+        let winner = -1;
+        if (busy > 0) {
+          const firstShare = ((first === last ? end : span) - start) / span;
+          const lastShare = end / span;
+          let best = 0;
+          for (let color = 0; color < row.kinds.length; color++) {
+            const time = row.kinds[color]?.time;
+            if (!time) continue;
+            let sum = (time[first] ?? 0) * firstShare;
+            if (first !== last) sum += (time[last] ?? 0) * lastShare;
+            for (let cell = first + 1; cell < last; cell++) sum += time[cell] ?? 0;
+            if (sum > 0 && sum >= best) { winner = color; best = sum; }
           }
-        }
-        if (winner < 0) continue;
-        const exact = busy.exact?.get(x);
-        let strength = INSTANT_STRENGTH;
-        if (exact) {
-          let covered = 0n;
-          for (let i = 0; i < exact.length; i += 2) covered += itemAt(exact, i + 1) - itemAt(exact, i);
-          strength = exactStrength(covered, this.#units().span);
+          if (winner >= 0) visit(lane, x, winner, Math.min(1, Math.sqrt(busy / (right - left))));
         } else {
-          const intervals = busy.time[x];
-          if (intervals) {
-            let covered = 0;
-            for (let i = 0; i < intervals.length; i += 2) covered += itemAt(intervals, i + 1) - itemAt(intervals, i);
-            strength = Math.sqrt(covered / this.#span);
+          for (let color = row.kinds.length - 1; color >= 0; color--) {
+            const points = row.kinds[color]?.instants;
+            if (!points) continue;
+            const point = points[lowerBound(points, left)];
+            if (point !== undefined && (point < right || x === width - 1)) {
+              visit(lane, x, color, INSTANT_STRENGTH);
+              break;
+            }
           }
         }
-        visit(row, x, winner, strength);
       }
     }
   }
