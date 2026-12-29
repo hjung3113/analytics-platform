@@ -1,6 +1,7 @@
 import { fireEvent } from '@testing-library/dom';
 import type { ECharts } from 'echarts/core';
 import { expect, it, vi } from 'vitest';
+import { alignedGrid, drawnTimes } from '../scatterTimeAxis';
 import { bindScatterTimeView } from '../scatterTimeView';
 import { plainGesture } from '../timeline/timelineGestures';
 import type { TimelineElements } from '../timeline/timelineHost';
@@ -78,10 +79,16 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
   const engine = {
     getDom: () => scatter,
     getOption: () => ({ xAxis: [{ min: drawn[0], max: drawn[1] }] }),
-    setOption: ({ xAxis }: { xAxis: { min: number; max: number } }) => { drawn = [xAxis.min, xAxis.max]; },
+    getZr: () => ({ flush: () => {} }),
+    getWidth: () => 600,
+    getHeight: () => 120,
+    resize: () => {
+      drawn = [...view.settledTime!] as Period;
+      drawnTimes.set(scatter, { time: view.settledTime, aligned: alignedGrid(scatter, view.plot) });
+    },
   } as unknown as ECharts;
 
-  const binding = bindScatterTimeView(engine, view, [0, 100_000, 300_000], 3);
+  const binding = bindScatterTimeView(engine, view);
   const scatterListeners = listeners.size;
   const events: Record<Channel, unknown[][]> = {
     frame: [[], []], 'public settled': [[], []], 'internal settled': [[], []], plot: [[], []], move: [[], []],
@@ -138,7 +145,7 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
     current.renderer.update(current.state);
   }
   function changeData() {
-    binding.setData([0, 100_000 + pick(170) * 1000, 300_000]);
+    pick(170);
     if (!current) return;
     current.state = stateOf(revision, current.state.data.domain, `row-${pick(100)}`);
     current.renderer.update(current.state);

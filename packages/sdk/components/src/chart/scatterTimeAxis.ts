@@ -12,6 +12,30 @@ const PADDING = 0.05;
 /** A plot that was not drawn yet has no width: the first drawing takes this one, and the next its own. */
 export const FIRST_WIDTH = 480;
 
+/** Alignment tolerance in CSS px between the scatter box and the timeline outer box. */
+const ALIGN_TOLERANCE_PX = 1;
+
+export type AlignedGrid = { left: number; right: number };
+type PlotPlace = { boxLeft: number; boxWidth: number; plotLeft: number; plotWidth: number };
+/** Declared on the `axisLabel` of a scatter that follows a view: every pass of the engine asks for the period and the place. */
+export type FitTime = {
+  time: () => readonly [number, number] | null;
+  place: () => PlotPlace | null;
+  grid: { left: number; right: number; containLabel: boolean };
+};
+/** What the last pass drew, by the element of the chart. */
+export const drawnTimes = new WeakMap<object, { time: readonly [number, number] | null; aligned: AlignedGrid | null }>();
+
+export function alignedGrid(dom: HTMLElement, plot: PlotPlace | null): AlignedGrid | null {
+  if (!plot || !dom.isConnected) return null;
+  const box = dom.getBoundingClientRect();
+  if (box.width <= 0 || Math.abs(box.left - plot.boxLeft) > ALIGN_TOLERANCE_PX || Math.abs(box.width - plot.boxWidth) > ALIGN_TOLERANCE_PX) return null;
+  return {
+    left: Math.max(0, Math.round(plot.plotLeft - box.left)),
+    right: Math.max(0, Math.round(box.left + box.width - plot.plotLeft - plot.plotWidth)),
+  };
+}
+
 /** The drawn time range of a scatter: the given `range` when valid, otherwise all of the given times with 5 % padding. */
 export function scatterTimeRange(times: readonly number[], range?: readonly [number, number] | null): readonly [number, number] | null {
   if (range && isDate(range[0]) && isDate(range[1]) && range[0] < range[1]) return [range[0], range[1]];

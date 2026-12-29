@@ -1,18 +1,13 @@
 import type { ECharts } from 'echarts/core';
 import { prefersReducedMotion } from '@ap/ui';
 import { observeDockPanelGeometry, RESIZE_END } from '../dock/panelGeometry';
-import { chartAxisFontSize, rowAxisFont } from './chartMarks';
 import { engineClosing } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
 import { actionOf, chartKeymap, readChartKeys, type ChartKeymap } from './input/chartKeymap';
 import { createHeldKeys } from './input/heldKeys';
-import { SCATTER_DEFAULT_GRID } from './scatterOption';
-import { FIRST_WIDTH, scatterTimeAxis, scatterTimeRange } from './scatterTimeAxis';
-import { SETTLED_MS, storeOf, type TimelinePlotBox, type TimelineView } from './timeline/timelineView';
+import { alignedGrid, drawnTimes } from './scatterTimeAxis';
+import { SETTLED_MS, storeOf, type TimelineView } from './timeline/timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timeline/timelineWheel';
-
-/** Alignment tolerance in CSS px between the scatter box and the timeline outer box. */
-const ALIGN_TOLERANCE_PX = 1;
 
 /** Opacity applied directly to the chart element while the scatter still shows an older period. */
 const BEHIND_OPACITY = '0.4';
@@ -29,44 +24,13 @@ const FADE_OUT_TRANSITION = 'opacity var(--motion-duration-fast) var(--motion-ea
  */
 export const SCATTER_VIEW_SETTLED_FROM = 0;
 
-type AlignedGrid = { left: number; right: number; plotWidth: number };
-
-function sameTime(a: readonly [number, number] | null | undefined, b: readonly [number, number] | null | undefined): boolean {
-  if (a == null && b == null) return true;
-  return a != null && b != null && a[0] === b[0] && a[1] === b[1];
-}
-
-function sameAligned(a: AlignedGrid | null, b: AlignedGrid | null): boolean {
-  if (a === null && b === null) return true;
-  return a !== null && b !== null && a.left === b.left && a.right === b.right && a.plotWidth === b.plotWidth;
-}
-
-function readDrawnExtent(instance: ECharts): readonly [number, number] | null {
-  try {
-    const opt = instance.getOption() as { xAxis?: { min?: unknown; max?: unknown }[] } | undefined;
-    const x = opt?.xAxis?.[0];
-    if (typeof x?.min === 'number' && typeof x?.max === 'number') return [x.min, x.max];
-  } catch { /* disposed or uninitialized */ }
-  return null;
-}
-
-function computeAlignedGrid(dom: HTMLElement, plot: TimelinePlotBox | null): AlignedGrid | null {
-  if (!plot || !dom.isConnected) return null;
-  const box = dom.getBoundingClientRect();
-  if (box.width <= 0) return null;
-  if (Math.abs(box.left - plot.boxLeft) > ALIGN_TOLERANCE_PX || Math.abs(box.width - plot.boxWidth) > ALIGN_TOLERANCE_PX) return null;
-  return {
-    left: Math.max(0, Math.round(plot.plotLeft - box.left)),
-    right: Math.max(0, Math.round((box.left + box.width) - (plot.plotLeft + plot.plotWidth))),
-    plotWidth: plot.plotWidth,
-  };
+function sameTime(a: readonly [number, number] | null, b: readonly [number, number] | null): boolean {
+  return a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
 }
 
 export type ScatterTimeViewBinding = {
-  /** Re-checks alignment, ticks and settled period; `afterOption` refreshes drawn state after a React option rebuild. */
-  sync: (afterOption?: boolean) => void;
-  /** Updates the plotted point times without tearing down listeners or fade state. */
-  setData: (nextTimes: readonly number[]) => void;
+  /** Re-checks alignment and settled period against the last pass. */
+  sync: () => void;
   /** Updates the resolved chart keymap without tearing down listeners. */
   setKeymap: (next: ChartKeymap) => void;
   destroy: () => void;
@@ -81,26 +45,17 @@ const DEFAULT_KEYMAP = chartKeymap(readChartKeys(undefined));
 export function bindScatterTimeView(
   instance: ECharts,
   view: TimelineView,
-  drawnTimes: readonly number[],
-  pointCount: number,
-  options?: { when?: 'frame' | 'settled'; keymap?: ChartKeymap },
+  options?: { keymap?: ChartKeymap },
 ): ScatterTimeViewBinding {
   const store = storeOf(view);
   const dom = instance.getDom();
   const closing = engineClosing(instance);
-  const when = options?.when ?? (pointCount >= SCATTER_VIEW_SETTLED_FROM ? 'settled' : 'frame');
 
-  let times = drawnTimes;
   let keymap = options?.keymap ?? DEFAULT_KEYMAP;
-  let drawnExtent: readonly [number, number] | null = readDrawnExtent(instance);
-  let drawnTickWidth: number = FIRST_WIDTH;
-  let lastAligned: AlignedGrid | null = null;
   let behind = false;
   let faded = false;
   let fadeTimer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
-
-  const targetTime = () => (when === 'settled' ? store.settledTime : store.movingTime);
 
   function cancelFadeTimer() {
     if (fadeTimer !== null) { clearTimeout(fadeTimer); fadeTimer = null; }
@@ -112,8 +67,7 @@ export function bindScatterTimeView(
 
   function updateBehind() {
     if (destroyed || instance.isDisposed?.()) return;
-    const movingExtent = scatterTimeRange(times, store.movingTime);
-    const next = when === 'settled' && !sameTime(movingExtent, drawnExtent);
+    const next = !sameTime(store.movingTime, store.settledTime);
     if (next === behind) return;
     behind = next;
     if (next) {
@@ -135,46 +89,13 @@ export function bindScatterTimeView(
     }
   }
 
-  function apply(time: readonly [number, number] | null, aligned: AlignedGrid | null, gridChanged: boolean, width: number | undefined) {
+  /** Asks the engine for a pass when the last one drew another period or stood elsewhere. */
+  function sync() {
     if (destroyed || instance.isDisposed?.()) return;
-    const rightEdgeFont = aligned?.right === 0 ? rowAxisFont(chartAxisFontSize(dom)) : undefined;
-    const axis = scatterTimeAxis(times, width, time, rightEdgeFont);
-    const patch: Record<string, unknown> = {
-      animation: false,
-      xAxis: {
-        min: axis.min,
-        max: axis.max,
-        axisTick: axis.axisTick,
-        axisLabel: axis.axisLabel,
-      },
-    };
-    if (gridChanged) {
-      patch.grid = aligned
-        ? { top: SCATTER_DEFAULT_GRID.top, bottom: SCATTER_DEFAULT_GRID.bottom, left: aligned.left, right: aligned.right, containLabel: false, outerBoundsMode: 'none' }
-        : { ...SCATTER_DEFAULT_GRID, outerBoundsMode: 'auto' };
-    }
-    instance.setOption(patch);
-    drawnExtent = typeof axis.min === 'number' && typeof axis.max === 'number' ? [axis.min, axis.max] : null;
-    drawnTickWidth = width !== undefined ? Math.round(width) : FIRST_WIDTH;
-  }
-
-  function sync(afterOption = false) {
-    if (destroyed || instance.isDisposed?.()) return;
-    if (afterOption) {
-      drawnExtent = readDrawnExtent(instance);
-      drawnTickWidth = FIRST_WIDTH;
-    }
-    const time = targetTime();
-    const desiredExtent = scatterTimeRange(times, time);
-    const aligned = computeAlignedGrid(dom, store.plot);
-    const rawWidth = aligned?.plotWidth ?? chartGridRect(instance)?.width;
-    const tickWidth = rawWidth !== undefined && rawWidth > 0 ? Math.round(rawWidth) : undefined;
-    const timeChanged = !sameTime(drawnExtent, desiredExtent);
-    const gridChanged = !sameAligned(lastAligned, aligned) || (afterOption && aligned !== null);
-    const ticksChanged = tickWidth !== undefined && tickWidth !== drawnTickWidth;
-    if (timeChanged || gridChanged || ticksChanged) {
-      lastAligned = aligned;
-      apply(time, aligned, gridChanged, tickWidth);
+    const drawn = drawnTimes.get(dom), aligned = alignedGrid(dom, store.plot);
+    if (!drawn || !sameTime(drawn.time, store.settledTime) || drawn.aligned?.left !== aligned?.left || drawn.aligned?.right !== aligned?.right) {
+      instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
+      instance.getZr().flush();
     }
     updateBehind();
   }
@@ -218,23 +139,21 @@ export function bindScatterTimeView(
     store.set({ time: next }, { by: 'person', run: 'wheel' });
   }
 
-  const unsubFrame = when === 'settled' ? store.subscribe(() => { updateBehind(); }, { when: 'frame' }) : null;
-  const unsubView = when === 'settled'
-    ? store.subscribeSettled(() => { sync(false); })
-    : store.subscribe(() => { sync(false); }, { when: 'frame' });
-  const unsubPlot = store.subscribePlot(() => { sync(false); });
+  const unsubFrame = store.subscribe(() => { updateBehind(); }, { when: 'frame' });
+  const unsubView = store.subscribeSettled(() => { sync(); });
+  const unsubPlot = store.subscribePlot(() => { sync(); });
   dom.addEventListener('wheel', onWheel, { passive: false });
   dom.addEventListener('transitionend', onTransitionEnd);
-  const unobserveDock = observeDockPanelGeometry(dom, { measure: () => { sync(false); } });
+  const unobserveDock = observeDockPanelGeometry(dom, { measure: () => { sync(); } });
   const dockRoot = dom.closest('[data-dock-layout]');
-  const onDockResizeEnd = () => { sync(false); };
+  const onDockResizeEnd = () => { sync(); };
   dockRoot?.addEventListener(RESIZE_END, onDockResizeEnd);
-  const onWindowResize = () => { sync(false); };
+  const onWindowResize = () => { sync(); };
   window.addEventListener('resize', onWindowResize);
   closing.addEventListener('abort', destroy);
 
   // Align and reconcile drawn extent / ticks with the settled period immediately.
-  sync(false);
+  sync();
 
   function destroy() {
     if (destroyed) return;
@@ -244,7 +163,7 @@ export function bindScatterTimeView(
     dom.style.opacity = '';
     dom.style.transition = '';
     dom.removeEventListener('transitionend', onTransitionEnd);
-    unsubFrame?.();
+    unsubFrame();
     unsubView();
     unsubPlot();
     dom.removeEventListener('wheel', onWheel);
@@ -256,7 +175,6 @@ export function bindScatterTimeView(
 
   return {
     sync,
-    setData(nextTimes: readonly number[]) { if (!destroyed) times = nextTimes; },
     setKeymap(next: ChartKeymap) { if (!destroyed) keymap = next; },
     destroy,
   };

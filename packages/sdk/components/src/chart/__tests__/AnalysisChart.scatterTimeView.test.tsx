@@ -1,5 +1,5 @@
 import { Profiler, StrictMode } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as echarts from 'echarts/core';
 import { CustomChart, ScatterChart } from 'echarts/charts';
@@ -8,7 +8,10 @@ import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { commitDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
+import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type TimeScatterSpec } from '../AnalysisChart';
+import { setChartTextMeasurer } from '../chartTextMeasure';
+import { scatterTimeAxis } from '../scatterTimeAxis';
 import { Timeline } from '../Timeline';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { TimelineViewStore, type TimelineView } from '../timeline/timelineView';
@@ -645,4 +648,176 @@ it('works cleanly under React StrictMode with a paired Timeline', async () => {
   unmount();
   expect(record.dom.style.opacity).toBe('');
   expect(record.dom.style.transition).toBe('');
+});
+
+const ZOOM_WINDOW: readonly [number, number] = [T0 + HOUR, T0 + 4 * HOUR];
+const waitSettle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+
+function renderVisibleScatter(view: TimelineViewStore, more: Partial<TimeScatterSpec> = {}, visible = true) {
+  return (
+    <I18nProvider>
+      <WorkspacePanelVisibleContext.Provider value={visible}>
+        <AnalysisChart chartId="tv-pass" title="Runs" unit="ms" spec={makeSpec(view, more)} />
+      </WorkspacePanelVisibleContext.Provider>
+    </I18nProvider>
+  );
+}
+
+function stubDocumentFonts() {
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  const fonts = Object.assign(new EventTarget(), { status: 'loading', ready: new Promise<void>(() => {}) });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  return {
+    arrive: () => act(async () => {
+      fonts.status = 'loaded';
+      fonts.dispatchEvent(new Event('loadingdone'));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }),
+    restore: () => {
+      if (original) Object.defineProperty(document, 'fonts', original);
+      else Reflect.deleteProperty(document, 'fonts');
+      setChartTextMeasurer(undefined);
+    },
+  };
+}
+
+it('keeps the settled period and aligned grid on engine restore (B1)', async () => {
+  const view = new TimelineViewStore();
+  render(renderVisibleScatter(view));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { dom, instance } = state.instances[0]!;
+  mockBox(dom, { left: 100, width: 800 });
+  const attachment = attachPlotReporter(view);
+  act(() => {
+    attachment.reportPlot({ boxLeft: 100, boxWidth: 800, plotLeft: 276, plotWidth: 624 });
+    view.set({ time: ZOOM_WINDOW });
+  });
+  await waitSettle();
+  expect(liveAxis(instance, 'xAxis')).toEqual(ZOOM_WINDOW);
+
+  act(() => { instance.dispatchAction({ type: 'restore' }); });
+  expect(liveAxis(instance, 'xAxis')).toEqual(ZOOM_WINDOW);
+  expect(liveGrid(instance).rect.x).toBe(176);
+  expect(liveGrid(instance).rect.width).toBe(624);
+});
+
+it('shows the settled period when an option that waited in a hidden panel is applied (B2)', async () => {
+  const view = new TimelineViewStore();
+  const app = render(renderVisibleScatter(view));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { instance } = state.instances[0]!;
+
+  app.rerender(renderVisibleScatter(view, { yLabel: 'Other' }, false));
+  act(() => { view.set({ time: ZOOM_WINDOW }); });
+  await waitSettle();
+  app.rerender(renderVisibleScatter(view, { yLabel: 'Other' }, true));
+  await waitSettle();
+  expect(liveAxis(instance, 'xAxis')).toEqual(ZOOM_WINDOW);
+});
+
+it('takes the ticks of the unaligned plot width immediately when alignment is released (B3)', async () => {
+  const view = new TimelineViewStore({ time: [T0, T0 + 12 * HOUR] });
+  render(renderVisibleScatter(view));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { dom, instance } = state.instances[0]!;
+  const ownTicks = liveAxisLabel(instance).customValues;
+
+  mockBox(dom, { left: 100, width: 800 });
+  const attachment = attachPlotReporter(view);
+  act(() => { attachment.reportPlot({ boxLeft: 100, boxWidth: 800, plotLeft: 650, plotWidth: 250 }); });
+  expect(liveAxisLabel(instance).customValues!.length).toBeLessThan(ownTicks!.length);
+
+  mockBox(dom, { left: 400, width: 800 });
+  act(() => { window.dispatchEvent(new Event('resize')); });
+  expect(liveAxisLabel(instance).customValues).toEqual(ownTicks);
+});
+
+it('matches ticks to the real unaligned plot width across 200 to 900 px with wide value labels (B4)', async () => {
+  const widePoints = points.map((p, i) => ({ ...p, y: i * 123_456_789_012 }));
+  const view = new TimelineViewStore({ time: [T0, T0 + 12 * HOUR] });
+  render(<I18nProvider><AnalysisChart chartId="tv-wide" title="Runs" unit="ms" spec={makeSpec(view, { points: widePoints })} /></I18nProvider>);
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { instance } = state.instances[0]!;
+  const mismatched: number[] = [];
+  let narrowed = 0;
+  for (let width = 200; width <= 900; width += 10) {
+    act(() => { instance.resize({ width, height: 240 }); });
+    const plotWidth = liveGrid(instance).rect.width;
+    const expected = scatterTimeAxis([], plotWidth, [T0, T0 + 12 * HOUR]).axisLabel?.customValues;
+    if (JSON.stringify(expected) !== JSON.stringify(liveAxisLabel(instance).customValues)) mismatched.push(width);
+    if (Math.abs(width - plotWidth) > 60) narrowed++;
+  }
+  expect(narrowed).toBeGreaterThan(0);
+  expect(mismatched).toEqual([]);
+});
+
+it('re-evaluates right-edge tick alignment when a web font arrives on a chart without axis names (B5)', async () => {
+  const fonts = stubDocumentFonts();
+  try {
+    setChartTextMeasurer(() => 2);
+    const view = new TimelineViewStore({ time: [T0, T0 + 6 * HOUR + 60_000] });
+    render(<I18nProvider><AnalysisChart chartId="tv-noname" title="Runs" unit="" spec={makeSpec(view, { xLabel: '', yLabel: '' })} /></I18nProvider>);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => { expect(state.instances).toHaveLength(1); });
+    const { dom, instance } = state.instances[0]!;
+    mockBox(dom, { left: 100, width: 800 });
+    const attachment = attachPlotReporter(view);
+    act(() => { attachment.reportPlot({ boxLeft: 100, boxWidth: 800, plotLeft: 276, plotWidth: 624 }); });
+    expect(liveAxisLabel(instance).alignMaxLabel).toBeUndefined();
+
+    setChartTextMeasurer(() => 80);
+    await fonts.arrive();
+    expect(liveAxisLabel(instance).alignMaxLabel).toBe('right');
+  } finally {
+    fonts.restore();
+  }
+});
+
+it('updates time ticks when the engine alone is resized without a window resize event (B6)', async () => {
+  const view = new TimelineViewStore({ time: [T0, T0 + 12 * HOUR] });
+  render(renderVisibleScatter(view));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { instance } = state.instances[0]!;
+  const initialCount = liveAxisLabel(instance).customValues!.length;
+
+  act(() => { instance.resize({ width: 330, height: 240 }); });
+  expect(liveAxisLabel(instance).customValues!.length).toBeLessThan(initialCount);
+});
+
+it('keeps an active Brush drag alive through a period settlement (B7)', async () => {
+  const view = new TimelineViewStore();
+  render(renderVisibleScatter(view));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { instance } = state.instances[0]!;
+  const ended = vi.fn();
+  instance.on('brushEnd', ended);
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  await waitSettle();
+
+  const dispatchPointer = (type: string, x: number, y: number) => act(() => {
+    (instance.getZr().handler as unknown as { dispatch: (t: string, e: MouseEvent) => void })
+      .dispatch(type, Object.assign(new MouseEvent(type, { button: 0 }), { zrX: x, zrY: y }));
+  });
+  const brushAreas = () => (instance as unknown as {
+    getModel: () => { getComponent: (name: string) => { areas: unknown[] } };
+  }).getModel().getComponent('brush').areas;
+
+  dispatchPointer('mousedown', 200, 60);
+  dispatchPointer('mousemove', 300, 120);
+  expect(brushAreas()).toHaveLength(1);
+
+  act(() => { view.set({ time: ZOOM_WINDOW }); });
+  await waitSettle();
+  expect(liveAxis(instance, 'xAxis')).toEqual(ZOOM_WINDOW);
+  expect(brushAreas()).toHaveLength(1);
+
+  dispatchPointer('mousemove', 400, 150);
+  dispatchPointer('mouseup', 400, 150);
+  expect(ended).toHaveBeenCalledTimes(1);
 });

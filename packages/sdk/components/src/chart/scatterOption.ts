@@ -3,7 +3,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { CHART_MESSAGES } from './messages';
 import { seriesColors as fills, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { absentLabel } from './chartApplicability';
-import { isDate, isTimeScatter, scatterTimeAxis } from './scatterTimeAxis';
+import { isDate, isTimeScatter, scatterTimeAxis, scatterTimeRange, type FitTime } from './scatterTimeAxis';
 import type { ScatterSpec, TimeScatterSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { chartPrecision, valueWriter } from './chartNumbers';
@@ -114,7 +114,9 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     timeScatter: timed ? { times: drawnTimes, count: plottedCount } : undefined,
     unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
     option: (active, _split, [yName = spec.yLabel, xName] = [], plotWidth = undefined) => {
-      const theme = chartTheme(), time = timed ? scatterTimeAxis(drawnTimes(), plotWidth, timeView ? storeOf(timeView).settledTime : undefined) : undefined;
+      const theme = chartTheme(), store = timeView && storeOf(timeView), time = timed && !store ? scatterTimeAxis(drawnTimes(), plotWidth) : undefined;
+      const range = () => scatterTimeRange(drawnTimes(), store?.settledTime);
+      const fitTime: FitTime | undefined = store && { time: () => store.settledTime, place: () => store.plot, grid: { left: SCATTER_DEFAULT_GRID.left, right: SCATTER_DEFAULT_GRID.right, containLabel: true } };
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
       const yRange = timed ? { scale: true, ...fixedY() } : axisRange('y');
@@ -124,7 +126,7 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
           return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
         grid: { ...SCATTER_DEFAULT_GRID },
-        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false, ...time?.axisLabel }, splitLine: theme.splitLine, ...(time && { min: time.min, max: time.max, axisTick: time.axisTick }) },
+        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false, ...time?.axisLabel, ...(fitTime && { fitTime, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined }) }, splitLine: theme.splitLine, ...(store && { min: () => range()?.[0], max: () => range()?.[1] }), ...(time && { min: time.min, max: time.max, axisTick: time.axisTick }) },
         yAxis: { type: 'value', ...yRange, ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },

@@ -6,6 +6,7 @@ import { chartTextLineHeight, getChartFontGeneration, measureChartText, type Cha
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, donutRing, firstGap, fitAxisNames, fitTitle, labelFitsSegment, LOW_PANEL, nameGutter, nameStrip, placeValues, plotFoot, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type PlotFoot, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 import { referenceLabelMatchesTick, thinValueTickIndices } from './valueAxisTicks';
+import { alignedGrid, drawnTimes, scatterTimeAxis, type FitTime } from './scatterTimeAxis';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -233,6 +234,44 @@ function lendRowEnds(axisModel: AxisModel, ecModel: GlobalModel, api: Api) {
       Object.assign(option, declared);
       Reflect.deleteProperty(system, 'update');
     }
+  };
+}
+
+/** The time axis of a scatter that follows a view, laid out for the period and the plot of this very pass. */
+function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Api) {
+  const label = axisModel.option.axisLabel, fit = label?.fitTime as FitTime | undefined;
+  const grid = axisModel.getCoordSysModel?.();
+  const system = grid?.coordinateSystem as { resize: (...args: unknown[]) => void; getRect: () => Rect } | undefined;
+  if (!label || !fit || !grid || !system) return;
+  const time = fit.time(), dom = api.getDom?.() as unknown as HTMLElement | undefined;
+  const aligned = dom ? alignedGrid(dom, fit.place()) : null;
+  if (dom) drawnTimes.set(dom, { time, aligned });
+  Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, outerBoundsMode: 'auto' });
+  memoOf(api.getZr());
+  const font = aligned?.right === 0 ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
+  let key = '';
+  /** Whether a plot of this width takes other ticks. */
+  const place = (width: number) => {
+    const { min, max } = axisModel.option as { min?: () => number | undefined; max?: () => number | undefined };
+    const range = [min?.(), max?.()];
+    if (range[0] === undefined || range[1] === undefined) return false;
+    const axis = scatterTimeAxis([], width, [range[0], range[1]], font);
+    const next = JSON.stringify(axis);
+    if (next === key) return false;
+    key = next;
+    Object.assign(label, axis.axisLabel);
+    axisModel.option.axisTick = { ...axisModel.option.axisTick, ...axis.axisTick };
+    return true;
+  };
+  if (Object.hasOwn(system, 'resize')) Reflect.deleteProperty(system, 'resize');
+  const { resize } = system;
+  // The plot is as wide as the texts beside it leave: laid out once, and once more when that width takes other ticks.
+  system.resize = (...args) => {
+    Reflect.deleteProperty(system, 'resize');
+    const { left, right } = grid.option as { left: number; right: number };
+    place(api.getWidth() - left - right);
+    resize.apply(system, args);
+    if (place(system.getRect().width)) resize.apply(system, args);
   };
 }
 
@@ -1299,7 +1338,10 @@ if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'func
     const api = engine as unknown as Api;
     if (typeof ecModel.eachComponent !== 'function') return;
     lowerFeet(ecModel, api);
-    ecModel.eachComponent('xAxis', axis => fitAxis(axis, true, ecModel, api));
+    ecModel.eachComponent('xAxis', axis => {
+      fitAxis(axis, true, ecModel, api);
+      fitFollowedTimeAxis(axis, ecModel, api);
+    });
     ecModel.eachComponent('yAxis', axis => {
       fitAxis(axis, false, ecModel, api);
       lendRowEnds(axis, ecModel, api);

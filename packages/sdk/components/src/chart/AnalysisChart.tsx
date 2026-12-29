@@ -615,15 +615,11 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   useEffect(() => {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
-  const timeScatter = extended?.timeScatter;
-  const hasTimeScatter = timeScatter !== undefined;
-  const timeScatterRef = useRef(timeScatter);
-  useLayoutEffect(() => { timeScatterRef.current = timeScatter; }, [timeScatter]);
+  const hasTimeScatter = extended?.timeScatter !== undefined;
   useEffect(() => {
     const instance = chart.current;
-    const current = timeScatterRef.current;
-    if (!timeView || !hasTimeScatter || empty || !current || !instance || instance.isDisposed?.()) return;
-    const binding = bindScatterTimeView(instance, timeView, current.times(), current.count);
+    if (!timeView || !hasTimeScatter || empty || !instance || instance.isDisposed?.()) return;
+    const binding = bindScatterTimeView(instance, timeView);
     scatterTimeBinding.current = binding;
     return () => {
       binding.destroy();
@@ -633,10 +629,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   useEffect(() => {
     scatterTimeBinding.current?.setKeymap(scatterKeymap);
   }, [scatterKeymap, timeView, hasTimeScatter, instanceReady]);
-  useEffect(() => {
-    if (timeScatter) scatterTimeBinding.current?.setData(timeScatter.times());
-    scatterTimeBinding.current?.sync(true);
-  }, [option, timeScatter]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
     ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, noDataLabel: m('chartNoData').toLowerCase(), unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
     : m('chartDonutSummary', { count: rows.length, total: valueWithUnit(format(total), unit) }));
@@ -940,7 +932,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         style={fit ? { minHeight: fit.plotBox } : undefined}
         className={cn('relative', size === 'fill' && (chrome === 'standard' ? cn('min-h-0 grow basis-0 overflow-hidden', fit && 'contain-size') : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', donutFloor && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
-        <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={width => { if (!topN || width !== measuredWidth.current) measureGrid(chart.current); scatterTimeBinding.current?.sync(false); }} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={width => { if (!topN || width !== measuredWidth.current) measureGrid(chart.current); }} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
