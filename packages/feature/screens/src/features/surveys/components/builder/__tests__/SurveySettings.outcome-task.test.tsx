@@ -3,8 +3,14 @@ import type { Survey } from '../../../types';
 import { describe, expect, it, vi } from 'vitest';
 import { SurveySettings } from '../SurveySettings';
 
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: { items: [] }, isLoading: false, isFetching: false, isError: false }),
+vi.mock('../../../hooks/useSelectedOutcomeTask', () => ({
+  useOutcomeTaskPickerList: () => ({
+    items: [],
+    listUnavailable: false,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+  }),
 }));
 
 const survey: Survey = {

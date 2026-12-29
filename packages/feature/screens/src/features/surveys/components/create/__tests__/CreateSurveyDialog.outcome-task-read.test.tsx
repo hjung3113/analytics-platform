@@ -1128,6 +1128,39 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(posts[0]).not.toHaveProperty('outcome_task_id');
   });
 
+  it('C32: Create shows a failed candidate list beside its confirmed Task', async () => {
+    const user = userEvent.setup();
+    let failList = false;
+    vi.stubGlobal('fetch', vi.fn((input) => {
+      const url = String(input);
+      if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+      if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+      if (url.includes('/tasks')) {
+        if (failList) return json({ code: 'internal.unexpected', message: 'Unavailable' }, 503);
+        return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+      }
+      return json({ items: [] });
+    }));
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(picker()).toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    failList = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['tasks', 'survey-outcome-picker'] });
+    });
+    await user.click(picker());
+    expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
+    expect(picker()).toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+  });
+
   it('503 gate and retry: disables Create on settled 503, retries in place, and submits with the Task once confirmed', async () => {
     const user = userEvent.setup();
     let mode: 'ok' | 'fail503' | 'hold' = 'ok';

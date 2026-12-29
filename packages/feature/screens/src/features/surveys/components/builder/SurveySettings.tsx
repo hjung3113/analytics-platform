@@ -128,7 +128,10 @@ export function SurveySettings({
                 placeholder={pickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                 listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
-                emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
+                emptyText={OUTCOME_LINK_COPY.taskUnlinked}
+                emptyContent={tasks.isError ? (
+                  <p role="alert" className="px-3 py-2 text-sm text-text-muted">{OUTCOME_LINK_COPY.taskLoadError}</p>
+                ) : undefined}
               />
               {hasOutcomeTask ? (
                 <Button
