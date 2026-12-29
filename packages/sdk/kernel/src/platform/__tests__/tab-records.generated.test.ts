@@ -115,7 +115,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
         const draft = memory.drafts.of(at.tab);
         draft.put({ identity: at.screen, session, address: '', addressGeneration: 0, draft: { global: emptyGlobal, page: [['q', 'draft']] },
           editRevision: 1, historyInitialized: true, pending: null });
-        draft.history.put({ ...draft.history.get(), rows: [{ id: 'row', lastAppliedAt: 0, count: 1, status: 'ready', candidate: { global: emptyGlobal, page: [] } }] });
+        draft.history.put({ ...draft.history.get(), rows: [{ key: '1', id: 'row', lastAppliedAt: 0, count: 1, status: 'ready', candidate: { global: emptyGlobal, page: [] } }] });
         openRecords.begin({ place: selected, keptAt: openVersionKey(selected), tab: at.tab, scopeId: at.scopeId, revision, view: saved, version: 1, onlyVersion: false });
         openRecords.openings.open(selected, { tab: at.tab, viewId: 'view', scopeId: at.scopeId, revision, source: {} });
         writeSelected(selected, null, 'view');

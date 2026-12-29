@@ -66,6 +66,7 @@ export function createTabDrafts() {
       retain: () => of(current()).history.retain(),
       get: () => of(current()).history.get(),
       put: next => of(current()).history.put(next),
+      hold: entries => of(current()).history.hold(entries),
       subscribe: listener => listen(histories, listener),
     },
   });
