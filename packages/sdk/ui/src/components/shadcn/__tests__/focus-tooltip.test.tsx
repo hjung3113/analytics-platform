@@ -297,9 +297,39 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(button).not.toHaveAttribute('title');
   });
 
-  it.each([[undefined, '시간 확대'], ['자기 이름', '자기 이름']])('names the control when its own optional label is %s', (own, name) => {
-    render(<FocusTooltip label="시간 확대" hover="instant"><button type="button" aria-label={own}><svg aria-hidden /></button></FocusTooltip>);
-    expect(screen.getByRole('button')).toHaveAccessibleName(name);
+  // How a layer passes its name, and the name it gives: `absent` is not passed. Radix Slot lets a passed `undefined` replace an outer layer's name.
+  const outerNames = [['absent', undefined], [undefined, undefined], ['바깥 이름', '바깥 이름']] as const;
+  const ownNames = [['absent', undefined], [undefined, undefined], ['자기 이름', '자기 이름']] as const;
+  // `ariaLabel` is what ends up on the control: the innermost name a layer gives, else the label once the native `title` is gone, else nothing.
+  type Row = [hover: 'title' | 'instant', layer: 'button' | 'trigger', outer: string | undefined, own: string | undefined, name: string, ariaLabel: string | undefined];
+  const rows: Row[] = [];
+  for (const hover of ['title', 'instant'] as const)
+    for (const [layer, outers] of [['button', [['absent', undefined]]], ['trigger', outerNames]] as const)
+      for (const [outer, outerName] of outers)
+        for (const [own, ownName] of ownNames) {
+          const ariaLabel = ownName ?? outerName ?? (hover === 'instant' ? '시간 확대' : undefined);
+          rows.push([hover, layer, outer, own, ariaLabel ?? '시간 확대', ariaLabel]);
+        }
+  it.each(rows)('names the control (%s hover, %s, outer %s, own %s): %s', (hover, layer, outer, own, name, ariaLabel) => {
+    const button = <button type="button" {...(own !== 'absent' && { 'aria-label': own })}><svg aria-hidden /></button>;
+    render(<DropdownMenu modal={false}>
+      <FocusTooltip label="시간 확대" hover={hover}>
+        {layer === 'button' ? button : <DropdownMenuTrigger asChild {...(outer !== 'absent' && { 'aria-label': outer })}>{button}</DropdownMenuTrigger>}
+      </FocusTooltip>
+    </DropdownMenu>);
+    const control = screen.getByRole('button');
+    expect(control).toHaveAccessibleName(name);
+    expect(control.getAttribute('aria-label')).toBe(ariaLabel ?? null);
+  });
+
+  it.each([['title', 'button'], ['instant', 'button'], ['title', 'trigger'], ['instant', 'trigger']] as const)('keeps an empty name that a layer defines (%s hover, %s)', (hover, layer) => {
+    const button = <button type="button" aria-label=""><svg aria-hidden /></button>;
+    render(<DropdownMenu modal={false}>
+      <FocusTooltip label="시간 확대" hover={hover}>
+        {layer === 'button' ? button : <DropdownMenuTrigger asChild aria-label="바깥 이름">{button}</DropdownMenuTrigger>}
+      </FocusTooltip>
+    </DropdownMenu>);
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', '');
   });
 
   it('acts when no reason is given', async () => {

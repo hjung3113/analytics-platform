@@ -152,15 +152,18 @@ const held = (own: ControlProps): ControlProps => ({
   // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
   onPointerDownCapture: event => { event.preventDefault(); own.onPointerDownCapture?.(event); },
 });
+/** What every layer declares: the ids of a description and the name it passes, `undefined` when it passes none. */
+type Declared = { descriptions: string[]; names: (string | undefined)[] };
 /**
  * Changes the elements that end up as one control: `asChild` merges an outer element into an inner one. Both elements' handlers run, so
- * `every` applies to each; of the other values the innermost wins, so `last` applies to it, with the descriptions declared at every level.
+ * `every` applies to each; of the other values the innermost wins, so `last` applies to it, with the descriptions and names declared at every level.
  */
-function changeControl(element: Control, every: (own: ControlProps) => ControlProps, last: (own: ControlProps, descriptions: string[]) => ControlProps, outer: string[] = []): Control {
-  const { asChild, children } = element.props, descriptions = [...outer, element.props['aria-describedby'] ?? ''];
+function changeControl(element: Control, every: (own: ControlProps) => ControlProps, last: (own: ControlProps, declared: Declared) => ControlProps, outer: Declared = { descriptions: [], names: [] }): Control {
+  const { asChild, children } = element.props;
+  const declared = { descriptions: [...outer.descriptions, element.props['aria-describedby'] ?? ''], names: [...outer.names, element.props['aria-label']] };
   return asChild && React.isValidElement(children)
-    ? React.cloneElement(element, every(element.props), changeControl(children as Control, every, last, descriptions))
-    : React.cloneElement(element, { ...every(element.props), ...last(element.props, descriptions) });
+    ? React.cloneElement(element, every(element.props), changeControl(children as Control, every, last, declared))
+    : React.cloneElement(element, { ...every(element.props), ...last(element.props, declared) });
 }
 
 /**
@@ -191,13 +194,16 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
       {disabledReason && <span className="block text-xs text-text-secondary">{disabledReason}</span>}
     </>
     : label;
-  const control = changeControl(children as Control, own => (disabledReason ? held(own) : {}), (own, descriptions) => {
+  const control = changeControl(children as Control, own => (disabledReason ? held(own) : {}), (own, { descriptions, names }) => {
     const described = [...new Set([...descriptions, describedBy ?? '', disabledReason ? reasonId : ''].flatMap(ids => ids.split(' ')).filter(Boolean))].join(' ');
+    // The innermost defined name wins; `label` stands in only when no layer defines one and the native `title` is gone. A layer's `undefined` says nothing,
+    // and on the innermost element no layer can replace the result, as Radix Slot lets a passed `undefined` replace an outer layer's name.
+    let name = instant ? label : undefined;
+    for (const declared of names) if (declared !== undefined) name = declared;
     return {
+      ...(name !== undefined && { 'aria-label': name }),
       ...(described && { 'aria-describedby': described }),
       ...(instant && { title: undefined }),
-      // An optional label left undefined would erase the name the trigger gives.
-      ...(instant && 'aria-label' in own && { 'aria-label': own['aria-label'] ?? label }),
       // The look of a `disabled` button, which this one cannot be.
       ...(disabledReason && { 'aria-disabled': true, className: cn(own.className, 'cursor-default opacity-50') }),
     };
@@ -209,7 +215,6 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
         onFocus={event => setOpen(event.currentTarget.matches(':focus-visible') ? 'focus' : null)}
         onBlur={() => setOpen(current => (current === 'focus' ? null : current))}
         {...(instant && {
-          'aria-label': label,
           onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType !== 'touch') setOpen(current => current ?? 'pointer'); },
           onPointerLeave: closePointer,
           onPointerDown: closePointer,
