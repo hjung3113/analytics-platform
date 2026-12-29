@@ -4,13 +4,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
 import {
@@ -43,7 +44,7 @@ function makeGitWorkspace({ aScript = 'node -e "process.exit(0)"', bScript = 'no
     packageManager: 'pnpm@11.1.1',
     workspaces: ['packages/*'],
   }));
-  writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+  writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\nverifyDepsBeforeRun: false\n');
   writeFileSync(join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .:\n    {}\n  packages/a:\n    {}\n  packages/b:\n    {}\n");
   writeFileSync(join(dir, 'turbo.json'), JSON.stringify({
     globalPassThroughEnv: ['VITEST_MAX_WORKERS'],
@@ -92,6 +93,7 @@ function makeGitWorkspace({ aScript = 'node -e "process.exit(0)"', bScript = 'no
 function prEnv(overrides = {}) {
   return {
     ...process.env,
+    PATH: `${dirname(TURBO_BIN)}:${process.env.PATH}`,
     GITHUB_REPOSITORY: REPO,
     GITHUB_EVENT_NAME: 'pull_request',
     GITHUB_RUN_ID: '200',
@@ -153,7 +155,7 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
     const r1 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: out1,
       env: prEnv({ GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1' }),
     });
@@ -161,13 +163,15 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
     assert.equal(r1.skipped.length, 0);
     assert.equal(r1.ran, 2);
     assert.ok(existsSync(out1), 'first run must write passed list');
+    const saved1 = JSON.parse(readFileSync(out1, 'utf8'));
+    assert.deepEqual(Object.keys(saved1.entries[0]).sort(), ['hash', 'passedAt', 'runId', 'taskId']);
 
     // Second run with the first run's list: both tasks have same hash -> both skipped, nothing runs.
     const out2 = join(dir, '.turbo/cache', listFileNameForSlot('test-1'));
     const r2 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       prDir: prOutDir,
       outFile: out2,
       env: prEnv({
@@ -189,7 +193,7 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
     const r3 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       prDir: prOutDir,
       outFile: out2,
       env: prEnv({
@@ -223,7 +227,7 @@ test('real Turbo: failed task is never on the list while its passed sibling is, 
     const res = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile,
       env: prEnv({ GITHUB_RUN_ID: '101' }),
     });
@@ -245,21 +249,21 @@ test('real Turbo: build dependency never gets on the list, and Turbo cache hit c
     const r1 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: out1,
       env: prEnv({ GITHUB_RUN_ID: '102' }),
     });
     assert.equal(r1.exitCode, 0);
     const saved1 = JSON.parse(readFileSync(out1, 'utf8'));
-    assert.ok(saved1.entries.every((e) => ALLOWED_TASKS.has(e.task) && e.task === 'test'));
-    assert.ok(!saved1.entries.some((e) => e.task === 'build' || e.taskId.endsWith('#build')));
+    assert.ok(saved1.entries.every((e) => e.taskId.endsWith('#test')));
+    assert.ok(!saved1.entries.some((e) => e.taskId.endsWith('#build')));
 
     // Second run with no passed list (only Turbo's own local cache hit): cache hit counts as passed.
     const out2 = join(outDir, 'second.json');
     const r2 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: out2,
       env: prEnv({ GITHUB_RUN_ID: '103' }),
     });
@@ -272,7 +276,7 @@ test('real Turbo: build dependency never gets on the list, and Turbo cache hit c
   }
 });
 
-test('real Turbo: another worker count or AP_TSC runs again, and expired (>7d) entry runs again', () => {
+test('real Turbo: same hash skips regardless of worker count, and expired (>7d) entry runs again', () => {
   const dir = makeGitWorkspace();
   const prDir = mkdtempSync(join(tmpdir(), 'passed-settings-'));
   try {
@@ -281,18 +285,18 @@ test('real Turbo: another worker count or AP_TSC runs again, and expired (>7d) e
     const r1 = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile,
       env: prEnv({ GITHUB_RUN_ID: '100', VITEST_MAX_WORKERS: '4' }),
       now: () => now0,
     });
     assert.equal(r1.exitCode, 0);
 
-    // Different worker count -> nothing skipped.
+    // Same Turbo hash with different worker count -> still skipped (Decision 1: same hash = same result).
     const rWorkers = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       prDir,
       env: prEnv({
         GITHUB_RUN_ID: '200',
@@ -304,14 +308,14 @@ test('real Turbo: another worker count or AP_TSC runs again, and expired (>7d) e
       }),
       now: () => now0 + 1000,
     });
-    assert.equal(rWorkers.skipped.length, 0);
-    assert.equal(rWorkers.ran, 2);
+    assert.equal(rWorkers.skipped.length, 2);
+    assert.equal(rWorkers.ran, 0);
 
     // Past 7 days -> nothing skipped.
     const rExpired = runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       prDir,
       env: prEnv({
         GITHUB_RUN_ID: '201',
@@ -339,7 +343,7 @@ test('real Turbo: cold run (TURBO_FORCE), docs-only and manual run ignore list a
     runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: listFile,
       env: prEnv({ GITHUB_RUN_ID: '100' }),
     });
@@ -353,7 +357,7 @@ test('real Turbo: cold run (TURBO_FORCE), docs-only and manual run ignore list a
       const res = runWithPassedTasks({
         cwd: dir,
         slot: 'test-1',
-        command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+        command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
         prDir,
         outFile,
         env: prEnv({
@@ -375,7 +379,7 @@ test('real Turbo: cold run (TURBO_FORCE), docs-only and manual run ignore list a
   }
 });
 
-test('broken, oversized, foreign, symlinked, or partly wrong list refuses the whole file and runs everything', () => {
+test('broken, oversized, foreign, symlinked, or partly wrong list refuses that file; each list stands alone', () => {
   const dir = makeGitWorkspace();
   const baseOutDir = mkdtempSync(join(tmpdir(), 'passed-valid-'));
   try {
@@ -383,7 +387,7 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses the wh
     runWithPassedTasks({
       cwd: dir,
       slot: 'test-1',
-      command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+      command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: validFile,
       env: prEnv({ GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1' }),
     });
@@ -404,11 +408,11 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses the wh
       })],
       ['partly wrong: build task in entry', JSON.stringify({
         ...validObj,
-        entries: [validObj.entries[0], { ...validObj.entries[1], task: 'build', taskId: '@t/b#build' }],
+        entries: [validObj.entries[0], { ...validObj.entries[1], taskId: '@t/b#build' }],
       })],
-      ['partly wrong: missing settings key', JSON.stringify({
+      ['partly wrong: extra field in entry', JSON.stringify({
         ...validObj,
-        entries: [validObj.entries[0], { ...validObj.entries[1], settings: { slot: 'test-1' } }],
+        entries: [validObj.entries[0], { ...validObj.entries[1], settings: {} }],
       })],
     ];
 
@@ -419,7 +423,7 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses the wh
         const res = runWithPassedTasks({
           cwd: dir,
           slot: 'test-1',
-          command: [TURBO_BIN, 'run', 'test', '--concurrency=2'],
+          command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
           prDir: badDir,
           env: prEnv({
             GITHUB_RUN_ID: '200',
@@ -434,6 +438,60 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses the wh
       } finally {
         rmSync(badDir, { recursive: true, force: true });
       }
+    }
+
+    // Empty expected value refuses PR list (Decision 3).
+    for (const [label, override] of [
+      ['empty headSha', { PASSED_EXPECTED_HEAD_SHA: '' }],
+      ['empty prNumber', { PASSED_EXPECTED_PR_NUMBER: '' }],
+      ['empty runAttempt', { PASSED_EXPECTED_RUN_ATTEMPT: '' }],
+    ]) {
+      const res = runWithPassedTasks({
+        cwd: dir,
+        slot: 'test-1',
+        command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
+        prDir: baseOutDir,
+        env: prEnv({
+          GITHUB_RUN_ID: '200',
+          PASSED_EXPECTED_RUN_ID: '100',
+          PASSED_EXPECTED_RUN_ATTEMPT: '1',
+          PASSED_EXPECTED_HEAD_SHA: SHA_A,
+          PASSED_EXPECTED_PR_NUMBER: '42',
+          ...override,
+        }),
+      });
+      assert.equal(res.skipped.length, 0, `${label}: PR list must be refused`);
+    }
+
+    // Each list stands alone: valid main list is still used when PR list is corrupt (Decision 3).
+    const cacheDir = join(dir, 'standalone-cache');
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(cacheDir, listFileNameForSlot('test-1')), JSON.stringify({
+      ...validObj,
+      prNumber: null,
+      entries: [validObj.entries.find((e) => e.taskId === '@t/a#test')],
+    }));
+    const corruptPrDir = mkdtempSync(join(tmpdir(), 'passed-corrupt-pr-'));
+    try {
+      writeFileSync(join(corruptPrDir, listFileNameForSlot('test-1')), '{corrupt');
+      const res = runWithPassedTasks({
+        cwd: dir,
+        slot: 'test-1',
+        command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
+        cacheDir,
+        prDir: corruptPrDir,
+        env: prEnv({
+          GITHUB_RUN_ID: '200',
+          PASSED_EXPECTED_RUN_ID: '100',
+          PASSED_EXPECTED_RUN_ATTEMPT: '1',
+          PASSED_EXPECTED_HEAD_SHA: SHA_A,
+          PASSED_EXPECTED_PR_NUMBER: '42',
+        }),
+      });
+      assert.deepEqual(res.skipped.map((s) => s.taskId), ['@t/a#test'], 'valid main list still skips @t/a');
+      assert.equal(res.ran, 1);
+    } finally {
+      rmSync(corruptPrDir, { recursive: true, force: true });
     }
 
     // Wrong filename and symlink are refused by readPassedList directly.
@@ -494,10 +552,14 @@ test('selection point 7: every refusal one at a time', () => {
   assert.equal(selectCandidateRuns([makeRun({ actor: null })], prOpts).length, 0, 'missing actor');
   assert.equal(selectCandidateRuns([makeRun({ actor: { login: 'org', type: 'Organization' } })], prOpts).length, 0, 'non-User actor');
   assert.equal(selectCandidateRuns([makeRun({ triggering_actor: { login: 'bot[bot]', type: 'Bot' } })], prOpts).length, 0, 'bot triggering_actor');
-  assert.equal(selectCandidateRuns([makeRun({ triggering_actor: null })], prOpts).length, 0, 'missing triggering_actor');
+  assert.equal(selectCandidateRuns([makeRun({ triggering_actor: null })], prOpts).length, 0, 'null triggering_actor');
+  const noTriggerActor = makeRun();
+  delete noTriggerActor.triggering_actor;
+  assert.equal(selectCandidateRuns([noTriggerActor], prOpts).length, 0, 'missing triggering_actor refused');
   assert.equal(selectCandidateRuns([makeRun({ id: 200 })], prOpts).length, 0, 'equal run id');
   assert.equal(selectCandidateRuns([makeRun({ id: 201 })], prOpts).length, 0, 'higher run id');
   assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 99 }] })], prOpts).length, 0, 'other PR number');
+  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] })], prOpts).length, 0, 'mixed pull_requests refused on PR');
   assert.equal(selectCandidateRuns([makeRun({ pull_requests: [] })], prOpts).length, 0, 'empty pull_requests on PR event');
   assert.equal(selectCandidateRuns([makeRun({ status: 'in_progress' })], prOpts).length, 0, 'incomplete run');
   assert.equal(selectCandidateRuns([makeRun({ conclusion: 'cancelled' })], prOpts).length, 0, 'cancelled run');
@@ -507,6 +569,9 @@ test('selection point 7: every refusal one at a time', () => {
   const mainOpts = { repo: REPO, prNumber: 42, headBranch: 'feat/x', headSha: SHA_A };
   assert.equal(selectCandidateRuns([makeRun({ pull_requests: [] })], mainOpts).length, 1, 'empty pull_requests allowed on merged head');
   assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }] })], mainOpts).length, 1, 'matching pull_requests allowed on merged head');
+  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] })], mainOpts).length, 0, 'mixed pull_requests refused on merged head');
+  assert.equal(selectCandidateRuns([makeRun({ pull_requests: undefined })], mainOpts).length, 0, 'missing pull_requests refused on merged head');
+  assert.equal(selectCandidateRuns([makeRun({ pull_requests: '42' })], mainOpts).length, 0, 'non-array pull_requests refused on merged head');
   assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 99 }] })], mainOpts).length, 0, 'non-empty pull_requests naming another PR refused');
   assert.equal(selectCandidateRuns([makeRun({ head_sha: SHA_B, pull_requests: [] })], mainOpts).length, 0, 'wrong head_sha refused');
 
@@ -515,23 +580,66 @@ test('selection point 7: every refusal one at a time', () => {
   assert.deepEqual(picked.map((r) => r.id), [180, 150, 120]);
 });
 
-test('findPassedRun stays within API call budget (<=1 PR, <=2 main) and validates slot', async () => {
+test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) and validates slot', async () => {
   assert.equal(artifactNameForSlot('typecheck'), 'passed-tasks-typecheck');
   assert.equal(artifactNameForSlot('test-3'), 'passed-tasks-test-3');
   assert.throws(() => artifactNameForSlot('static'));
 
-  // PR event: at most 1 API call.
+  const makeArtifact = (overrides = {}) => ({
+    id: 500,
+    name: 'passed-tasks-typecheck',
+    expired: false,
+    workflow_run: { id: 150, head_branch: 'feat/x', head_sha: SHA_A },
+    ...overrides,
+  });
+
+  // PR event: queries artifacts by exact name, skips expired and current run, then fetches that ONE run (<=2 calls).
+  const prUrls = [];
   const prRes = await findPassedRun({
     slot: 'typecheck',
     env: prEnv({ GITHUB_TOKEN: 'tok', GITHUB_RUN_ID: '200' }),
-    fetchImpl: async () => ({ ok: true, json: async () => ({ workflow_runs: [makeRun({ id: 150, run_attempt: 2 })] }) }),
+    fetchImpl: async (url) => {
+      prUrls.push(url);
+      if (url.includes('/actions/artifacts')) {
+        return {
+          ok: true,
+          json: async () => ({
+            artifacts: [
+              makeArtifact({ id: 700, expired: true, workflow_run: { id: 190, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 650, workflow_run: { id: 200, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 600, workflow_run: { id: 150, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 400, workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } }),
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/actions/runs/150')) return { ok: true, json: async () => makeRun({ id: 150, run_attempt: 2 }) };
+      throw new Error(`unexpected url: ${url}`);
+    },
   });
   assert.equal(prRes.ok, true);
-  assert.equal(prRes.apiCalls, 1);
+  assert.equal(prRes.apiCalls, 2);
+  assert.match(prUrls[0], /\/actions\/artifacts\?name=passed-tasks-typecheck&per_page=100$/);
   assert.equal(prRes.run.id, 150);
   assert.equal(prRes.run.runAttempt, 2);
 
-  // Main push event: at most 2 API calls.
+  // If that ONE run is refused, no list and no second run lookup.
+  const refusedRes = await findPassedRun({
+    slot: 'typecheck',
+    env: prEnv({ GITHUB_TOKEN: 'tok', GITHUB_RUN_ID: '200' }),
+    fetchImpl: async (url) => {
+      if (url.includes('/actions/artifacts')) {
+        return { ok: true, json: async () => ({ artifacts: [makeArtifact({ id: 600 }), makeArtifact({ id: 400, workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } })] }) };
+      }
+      if (url.endsWith('/actions/runs/150')) return { ok: true, json: async () => makeRun({ id: 150, actor: { login: 'bot[bot]', type: 'Bot' } }) };
+      throw new Error(`must not fetch second run: ${url}`);
+    },
+  });
+  assert.equal(refusedRes.ok, true);
+  assert.equal(refusedRes.run, null);
+  assert.equal(refusedRes.apiCalls, 2);
+
+  // Main push event: at most 3 API calls (pulls -> artifacts -> single run).
   let calls = 0;
   const mainRes = await findPassedRun({
     slot: 'test-1',
@@ -547,69 +655,161 @@ test('findPassedRun stays within API call budget (<=1 PR, <=2 main) and validate
     fetchImpl: async (url) => {
       calls += 1;
       if (url.includes('/commits/')) return { ok: true, json: async () => [makeMergedPr()] };
-      return { ok: true, json: async () => ({ workflow_runs: [makeRun({ id: 160, pull_requests: [] })] }) };
+      if (url.includes('/actions/artifacts')) {
+        return {
+          ok: true,
+          json: async () => ({
+            artifacts: [
+              makeArtifact({ id: 700, name: 'passed-tasks-test-1', workflow_run: { id: 165, head_branch: 'feat/x', head_sha: SHA_B } }),
+              makeArtifact({ id: 600, name: 'passed-tasks-test-1', workflow_run: { id: 160, head_branch: 'feat/x', head_sha: SHA_A } }),
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/actions/runs/160')) return { ok: true, json: async () => makeRun({ id: 160, pull_requests: [] }) };
+      throw new Error(`unexpected url: ${url}`);
     },
   });
   assert.equal(mainRes.ok, true);
-  assert.equal(mainRes.apiCalls, 2);
-  assert.equal(calls, 2);
+  assert.equal(mainRes.apiCalls, 3);
+  assert.equal(calls, 3);
   assert.equal(mainRes.run.id, 160);
   assert.equal(mainRes.run.prNumber, 42);
 });
 
-test('a plan this script cannot read in full runs the exact command, never an empty success', () => {
+test('a plan this script cannot read in full, unsupported command, missing summary, or pre-run error runs the exact command', () => {
   const dir = mkdtempSync(join(tmpdir(), 'passed-plan-'));
+  const binDir = join(dir, 'bin');
+  mkdirSync(binDir, { recursive: true });
   try {
     const good = { taskId: '@t/a#test', task: 'test', package: '@t/a', command: 'node a', hash: '1'.repeat(16) };
     const passed = { version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, runAttempt: 1, slot: 'test-1', entries: [{
-      taskId: good.taskId, task: 'test', hash: good.hash, passedAt: Date.now(), runId: 100,
-      settings: { slot: 'test-1', vitestMaxWorkers: '4', nodeVersion: process.version, os: 'ubuntu24', arch: process.arch, apTsc: '' },
+      taskId: good.taskId, hash: good.hash, passedAt: Date.now(), runId: 100,
     }] };
     mkdirSync(join(dir, 'cache'));
     writeFileSync(join(dir, 'cache', listFileNameForSlot('test-1')), JSON.stringify(passed));
-    // Stands in for Turbo: prints the plan for a dry run, notes the arguments of a real one.
-    const fake = join(dir, 'turbo.mjs');
-    writeFileSync(fake, `#!/usr/bin/env node
-import { appendFileSync, readFileSync } from 'node:fs';
+    // Stand-in `pnpm`: prints plan.json for --dry=json, logs arguments, optionally writes a summary or exits non-zero.
+    const fakePnpm = join(binDir, 'pnpm');
+    writeFileSync(fakePnpm, `#!/usr/bin/env node
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
-if (args.includes('--dry=json')) process.stdout.write(readFileSync('plan.json', 'utf8'));
-else appendFileSync('ran.log', args.join(' ') + '\\n');
+if (args.includes('--dry=json')) {
+  if (process.env.FAKE_DRY_SLEEP_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_DRY_SLEEP_MS));
+  process.stdout.write(readFileSync('plan.json', 'utf8'));
+  process.exit(0);
+}
+appendFileSync('ran.log', args.join(' ') + '\\n');
+if (args.includes('--summarize') && existsSync('summary.json')) {
+  mkdirSync('.turbo/runs', { recursive: true });
+  const raw = JSON.parse(readFileSync('summary.json', 'utf8'));
+  const list = Array.isArray(raw) ? raw : [raw];
+  list.forEach((s, i) => writeFileSync('.turbo/runs/s-' + Date.now() + '-' + i + '.json', typeof s === 'string' ? s : JSON.stringify(s)));
+}
+process.exit(Number(process.env.FAKE_EXIT || 0));
 `, { mode: 0o755 });
-    const run = (tasks) => {
+    const fakeEnv = (extra = {}) => prEnv({ PATH: `${binDir}:${process.env.PATH}`, ...extra });
+    const run = (tasks, { command = ['pnpm', 'exec', 'turbo', 'run', 'test', '--filter=./x'], summary = null, extraEnv = {}, outFile = '', dryTimeoutMs } = {}) => {
+      rmSync(join(dir, '.turbo'), { recursive: true, force: true });
+      rmSync(join(dir, 'summary.json'), { force: true });
       writeFileSync(join(dir, 'plan.json'), JSON.stringify({ tasks }));
+      if (summary !== null) writeFileSync(join(dir, 'summary.json'), JSON.stringify(summary));
       writeFileSync(join(dir, 'ran.log'), '');
-      const res = runWithPassedTasks({ cwd: dir, slot: 'test-1', command: [fake, 'run', 'test', '--filter=./x'], cacheDir: 'cache', env: prEnv(), log: () => {} });
+      const res = runWithPassedTasks({ cwd: dir, slot: 'test-1', command, cacheDir: 'cache', outFile, env: fakeEnv(extraEnv), log: () => {}, dryTimeoutMs });
       return { ...res, ran: readFileSync(join(dir, 'ran.log'), 'utf8') };
     };
     assert.deepEqual([run([good]).skipped.length, run([good]).ran], [1, ''], 'the readable plan is used');
-    const exact = 'run test --filter=./x\n';
+    const exact = 'exec turbo run test --filter=./x\n';
     assert.equal(run([]).ran, exact, 'an empty plan');
     assert.equal(run([{ ...good, taskId: '@t/a#build', task: 'build' }]).ran, exact, 'no task of the slot');
     for (const [label, bad] of Object.entries({
-      'no hash': { hash: undefined }, 'another hash form': { hash: 'f'.repeat(64) }, 'no package': { package: undefined }, 'no task id': { taskId: undefined }, 'no command': { command: undefined },
+      'no hash': { hash: undefined },
+      'another hash form': { hash: 'f'.repeat(64) },
+      'no package': { package: undefined },
+      'selector package': { package: '@t/b...', taskId: '@t/b...#test' },
+      'package/taskId mismatch': { package: '@t/other' },
+      'no task id': { taskId: undefined },
+      'no task': { task: undefined },
+      'no command': { command: undefined },
+      'non-string command': { command: 123 },
     })) {
       const res = run([good, { ...good, taskId: '@t/b#test', package: '@t/b', ...bad }]);
       assert.equal(res.ran, exact, label);
       assert.equal(res.skipped.length, 0, label);
     }
+
+    // Unsupported command shapes or options fall back to exact command (Decision 2).
+    for (const [label, cmd] of [
+      ['short -F filter', ['pnpm', 'exec', 'turbo', 'run', 'test', '-F', '@t/a']],
+      ['--affected', ['pnpm', 'exec', 'turbo', 'run', 'test', '--affected']],
+      ['--force', ['pnpm', 'exec', 'turbo', 'run', 'test', '--force']],
+      ['space-separated --filter', ['pnpm', 'exec', 'turbo', 'run', 'test', '--filter', '@t/a']],
+      ['passthrough --', ['pnpm', 'exec', 'turbo', 'run', 'test', '--', '--watch']],
+      ['wrong task for slot', ['pnpm', 'typecheck', '--concurrency=4']],
+    ]) {
+      const res = run([good], { command: cmd });
+      assert.equal(res.bypassed, true, label);
+      assert.equal(res.ran, `${cmd.slice(1).join(' ')}\n`, label);
+    }
+
+    // Exit 0 with missing/multiple/incomplete summary runs exact command once (Decision 2).
+    const taskB = { taskId: '@t/b#test', task: 'test', package: '@t/b', command: 'node b', hash: '2'.repeat(16) };
+    const missingSum = run([good, taskB], { summary: null });
+    assert.equal(missingSum.ran, 'exec turbo run test --filter=@t/b --summarize\nexec turbo run test --filter=./x\n', 'missing summary triggers exact command');
+    const twoSum = run([good, taskB], { summary: [{ tasks: [] }, { tasks: [] }] });
+    assert.equal(twoSum.ran, 'exec turbo run test --filter=@t/b --summarize\nexec turbo run test --filter=./x\n', 'two new summaries trigger exact command');
+    const wrongHashSum = run([good, taskB], { summary: { tasks: [{ taskId: '@t/b#test', task: 'test', hash: '3'.repeat(16), execution: { exitCode: 0 } }] } });
+    assert.equal(wrongHashSum.ran, 'exec turbo run test --filter=@t/b --summarize\nexec turbo run test --filter=./x\n', 'wrong hash in summary triggers exact command');
+
+    // Only planned tasks can get on the list; failing run preserves exit code and ignores foreign tasks (Decision 2).
+    const outForeign = join(dir, 'out-foreign.json');
+    const foreignFail = run([taskB], {
+      outFile: outForeign,
+      extraEnv: { FAKE_EXIT: '23' },
+      summary: { tasks: [{ taskId: '@t/foreign#test', task: 'test', hash: '9'.repeat(16), execution: { exitCode: 0 } }] },
+    });
+    assert.equal(foreignFail.exitCode, 23);
+    assert.equal(foreignFail.ran, 'exec turbo run test --filter=./x --summarize\n', 'failing run does not re-run exact command');
+    const savedForeign = JSON.parse(readFileSync(outForeign, 'utf8'));
+    assert.equal(savedForeign.entries.some((e) => e.taskId === '@t/foreign#test'), false, 'unplanned task must never be written');
+
+    // Pre-Turbo runsDir scan error falls back to exact command (Decision 3).
+    rmSync(join(dir, '.turbo'), { recursive: true, force: true });
+    mkdirSync(join(dir, '.turbo'), { recursive: true });
+    writeFileSync(join(dir, '.turbo/runs'), 'not a dir');
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ tasks: [good, taskB] }));
+    writeFileSync(join(dir, 'ran.log'), '');
+    const scanErrRes = runWithPassedTasks({ cwd: dir, slot: 'test-1', command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--filter=./x'], cacheDir: 'cache', env: fakeEnv(), log: () => {} });
+    assert.equal(scanErrRes.exitCode, 0);
+    assert.equal(readFileSync(join(dir, 'ran.log'), 'utf8'), exact, 'runsDir scan error falls back to exact command');
+
+    // Dry-run timeout falls back to exact command (Decision 3).
+    const timedOut = run([good], { extraEnv: { FAKE_DRY_SLEEP_MS: '500' }, dryTimeoutMs: 100 });
+    assert.equal(timedOut.ran, exact, 'timed-out dry run falls back to exact command');
+
+    // Failed write leaves no temporary file in the cache folder (Decision 3).
+    const failCacheDir = join(dir, 'fail-cache');
+    const outIsDir = join(failCacheDir, listFileNameForSlot('test-1'));
+    mkdirSync(outIsDir, { recursive: true });
+    run([good], { outFile: outIsDir });
+    assert.deepEqual(readdirSync(failCacheDir).filter((f) => f.includes('.tmp-')), [], 'failed write must leave no temp file');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a list that grew to its cap keeps the newest entries and stays readable', () => {
+test('a list that grew to its cap keeps the newest 1,500 entries and stays readable', () => {
   const dir = makeGitWorkspace();
   try {
     const file = join(dir, '.turbo/cache', listFileNameForSlot('test-1'));
     mkdirSync(join(dir, '.turbo/cache'), { recursive: true });
     const at = Date.now() - 60_000;
-    const settings = { slot: 'test-1', vitestMaxWorkers: '4', nodeVersion: process.version, os: 'ubuntu24', arch: process.arch, apTsc: '' };
-    const entries = Array.from({ length: 3000 }, (_, i) => ({ taskId: '@t/old#test', task: 'test', hash: i.toString(16).padStart(16, '0'), passedAt: at + i, runId: 100, settings }));
+    const entries = Array.from({ length: 3000 }, (_, i) => ({ taskId: '@t/old#test', hash: i.toString(16).padStart(16, '0'), passedAt: at + i, runId: 100 }));
     writeFileSync(file, JSON.stringify({ version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, runAttempt: 1, slot: 'test-1', entries }));
-    const res = runWithPassedTasks({ cwd: dir, slot: 'test-1', command: [TURBO_BIN, 'run', 'test'], outFile: file, env: prEnv(), log: () => {} });
+    const res = runWithPassedTasks({ cwd: dir, slot: 'test-1', command: ['pnpm', 'exec', 'turbo', 'run', 'test'], outFile: file, env: prEnv(), log: () => {} });
     assert.equal(res.exitCode, 0);
-    const again = readPassedList(file, { slot: 'test-1', allowNullPr: true });
+    const again = readPassedList(file, { slot: 'test-1', expected: { repository: REPO }, allowNullPr: true });
     assert.equal(again.ok, true, again.reason);
+    assert.equal(again.entries.length, 1500, 'cap must be exactly 1,500 entries');
     assert.ok(readFileSync(file).length <= MAX_LIST_BYTES / 2);
     const ids = again.entries.map((e) => e.taskId);
     assert.ok(ids.includes('@t/a#test') && ids.includes('@t/b#test'), 'the new results are kept');

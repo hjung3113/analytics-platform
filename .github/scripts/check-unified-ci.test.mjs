@@ -1158,6 +1158,14 @@ function makeStepCtx(job, {
   return baseCtx;
 }
 
+function evalStepIf(expr, ctx) {
+  const succeeded = !ctx.failure && !ctx.cancelled && ctx.steps.install.outcome === 'success';
+  if (expr === undefined) return succeeded;
+  const hasStatusFn = /\b(?:always|cancelled|success|failure)\(\)/.test(String(expr));
+  const val = Boolean(evalGhExpr(expr, ctx));
+  return hasStatusFn ? val : (succeeded && val);
+}
+
 function checkPassedTasksWorkflow(yaml) {
   const doc = parse(yaml);
   assert.deepEqual(doc.permissions, { contents: 'read' }, 'top-level permissions must stay contents: read');
@@ -1201,15 +1209,14 @@ function checkPassedTasksWorkflow(yaml) {
     const downloadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && s.with?.name === artifactName);
     const turboStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs run'));
     const uploadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.with?.name === artifactName);
+    const cacheSaveSteps = steps.filter((s) => String(s.uses ?? '').startsWith('actions/cache/save@'));
 
     assert.ok(findStep, `${id}: missing passed-tasks find step`);
     assert.ok(downloadStep, `${id}: missing passed-tasks download step for ${artifactName}`);
     assert.ok(turboStep, `${id}: missing passed-tasks run step`);
     assert.ok(uploadStep, `${id}: missing passed-tasks upload step for ${artifactName}`);
-
-    // Slot names match in find and run commands.
-    assert.ok(String(findStep.run).includes(`--slot "${slot}"`) || String(findStep.run).includes(`--slot ${slot}`), `${id}: find slot mismatch`);
-    assert.ok(String(turboStep.run).includes(`--slot "${slot}"`) || String(turboStep.run).includes(`--slot ${slot}`), `${id}: run slot mismatch`);
+    assert.equal(cacheSaveSteps.length, 1, `${id}: must have exactly one actions/cache/save step`);
+    const cacheSaveStep = cacheSaveSteps[0];
 
     // Order: cache restore < find < download < turbo < upload.
     const cacheRestoreIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('actions/cache/restore@'));
@@ -1230,39 +1237,93 @@ function checkPassedTasksWorkflow(yaml) {
     }
     assert.equal(turboStep['continue-on-error'], undefined, `${id} turbo step must not have continue-on-error`);
 
-    // Download & upload pin official actions and expected inputs.
+    // Download & upload pin official actions, exact file path, and expected inputs.
     assert.equal(downloadStep.uses, 'actions/download-artifact@v8', `${id} download must use pinned download-artifact@v8`);
     assert.equal(downloadStep.with?.['run-id'], '${{ steps.passed_find.outputs.run_id }}', `${id} download must pass run-id`);
     assert.equal(downloadStep.with?.['github-token'], '${{ github.token }}', `${id} download must pass github-token`);
-    assert.match(String(downloadStep.with?.path ?? ''), /^\$\{\{ runner\.temp \}\}\/passed-tasks-in$/, `${id} download must target empty RUNNER_TEMP folder`);
+    assert.equal(downloadStep.with?.path, '${{ runner.temp }}/passed-tasks-in', `${id} download must target exact RUNNER_TEMP folder`);
 
+    const expectedUploadPath = `\${{ runner.temp }}/passed-tasks-out/${artifactName}.json`;
     assert.equal(uploadStep.uses, 'actions/upload-artifact@v7', `${id} upload must use pinned upload-artifact@v7`);
+    assert.equal(uploadStep.with?.path, expectedUploadPath, `${id} upload must name exact list file path`);
     assert.equal(uploadStep.with?.['retention-days'], 3, `${id} upload retention-days must be 3`);
     assert.equal(uploadStep.with?.['if-no-files-found'], 'ignore', `${id} upload must ignore missing file`);
     assert.equal(uploadStep.with?.overwrite, true, `${id} upload must set overwrite: true`);
 
-    // Semantic evaluation of step `if` across contexts.
+    // Expected-value inputs and producer/consumer paths on turboStep.env.
+    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ID, '${{ steps.passed_find.outputs.run_id }}', `${id}: PASSED_EXPECTED_RUN_ID`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ATTEMPT, '${{ steps.passed_find.outputs.run_attempt }}', `${id}: PASSED_EXPECTED_RUN_ATTEMPT`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_HEAD_SHA, '${{ steps.passed_find.outputs.head_sha }}', `${id}: PASSED_EXPECTED_HEAD_SHA`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_PR_NUMBER, '${{ steps.passed_find.outputs.pr_number }}', `${id}: PASSED_EXPECTED_PR_NUMBER`);
+    assert.equal(turboStep.env?.PASSED_PR_DIR, downloadStep.with.path, `${id}: PASSED_PR_DIR must match download path`);
+    const expectedOutExpr = id === 'platform-typecheck'
+      ? "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-typecheck.json', runner.temp) || '.turbo/cache/passed-tasks-typecheck.json' }}"
+      : "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-test-{1}.json', runner.temp, matrix.shard) || format('.turbo/cache/passed-tasks-test-{0}.json', matrix.shard) }}";
+    assert.equal(turboStep.env?.PASSED_OUT_FILE, expectedOutExpr, `${id}: PASSED_OUT_FILE must match upload path and cache path`);
+
+    // Execute the real shell command of findStep and turboStep with a stand-in `node` in every event context.
+    const tmpDir = mkdtempSync(join(tmpdir(), `ci-cmd-${id}-`));
+    try {
+      writeFileSync(join(tmpDir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CALLS"\n', { mode: 0o755 });
+      const runShell = (script, extraEnv) => {
+        const log = join(tmpDir, 'calls');
+        writeFileSync(log, '');
+        const r = spawnSync('bash', ['-e', '-c', script], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, CALLS: log, RUNNER_TEMP: tmpDir, ...extraEnv },
+        });
+        assert.equal(r.status, 0, `${id} shell failed: ${r.stderr}`);
+        return readFileSync(log, 'utf8').split('\0').slice(0, -1);
+      };
+      if (id === 'platform-typecheck') {
+        assert.deepEqual(runShell(findStep.run, {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', 'typecheck']);
+        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+          assert.deepEqual(
+            runShell(turboStep.run, { GITHUB_EVENT_NAME: ev }),
+            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', 'typecheck', '--', 'pnpm', 'typecheck', '--concurrency=4'],
+            `${id} command on ${ev}`,
+          );
+        }
+      } else {
+        const shardRow = job.strategy.matrix.include[0];
+        const subst = (s) => s.replaceAll('${{ matrix.shard }}', String(shardRow.shard)).replaceAll('${{ matrix.packages }}', String(shardRow.packages));
+        assert.deepEqual(runShell(subst(findStep.run), {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', `test-${shardRow.shard}`]);
+        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+          assert.deepEqual(
+            runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: ev, SHARD_FILTER: shardRow.filter }),
+            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', `test-${shardRow.shard}`, '--', 'pnpm', 'exec', 'turbo', 'run', 'test', ...shardRow.filter.trim().split(/\s+/), `--concurrency=${shardRow.packages}`],
+            `${id} command on ${ev}`,
+          );
+        }
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Semantic evaluation of step `if` (with implicit success()) across contexts.
     const evalAll = (opts) => {
       const ctx = makeStepCtx(job, opts);
       return {
-        find: Boolean(evalGhExpr(findStep.if, ctx)),
-        download: Boolean(evalGhExpr(downloadStep.if, ctx)),
-        upload: Boolean(evalGhExpr(uploadStep.if, ctx)),
+        find: evalStepIf(findStep.if, ctx),
+        download: evalStepIf(downloadStep.if, ctx),
+        turbo: evalStepIf(turboStep.if, ctx),
+        upload: evalStepIf(uploadStep.if, ctx),
+        cacheSave: evalStepIf(cacheSaveStep.if, ctx),
       };
     };
 
-    assert.deepEqual(evalAll({ changesOutputs: { code: 'true', full: 'true' } }), { find: false, download: false, upload: false }, `${id}: cold PR`);
-    assert.deepEqual(evalAll({ changesResult: 'failure', changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, upload: false }, `${id}: failed Changes job`);
-    assert.deepEqual(evalAll({ changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, upload: false }, `${id}: docs-only PR`);
-    assert.deepEqual(evalAll({ headRepo: 'fork/repo' }), { find: false, download: false, upload: false }, `${id}: fork PR`);
-    assert.deepEqual(evalAll({ eventName: 'workflow_dispatch' }), { find: false, download: false, upload: false }, `${id}: manual run`);
-    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, upload: false }, `${id}: main push with run_id`);
-    assert.deepEqual(evalAll({ eventName: 'push', findRunId: '' }), { find: true, download: false, upload: false }, `${id}: main push without run_id`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request' }), { find: true, download: true, upload: true }, `${id}: warm same-repo PR`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request', findRunId: '' }), { find: true, download: false, upload: true }, `${id}: PR without earlier run`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request', failure: true }), { find: true, download: true, upload: true }, `${id}: PR upload still runs on failure`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request', cancelled: true }), { find: true, download: true, upload: false }, `${id}: PR upload skipped on cancel`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request', installOutcome: 'failure' }), { find: true, download: true, upload: false }, `${id}: PR upload skipped if install failed`);
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'true', full: 'true' } }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: cold PR`);
+    assert.deepEqual(evalAll({ changesResult: 'failure', changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: failed Changes job`);
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: docs-only PR`);
+    assert.deepEqual(evalAll({ headRepo: 'fork/repo' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: fork PR`);
+    assert.deepEqual(evalAll({ eventName: 'workflow_dispatch' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: manual run`);
+    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, turbo: true, upload: false, cacheSave: true }, `${id}: main push with run_id`);
+    assert.deepEqual(evalAll({ eventName: 'push', findRunId: '' }), { find: true, download: false, turbo: true, upload: false, cacheSave: true }, `${id}: main push without run_id`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request' }), { find: true, download: true, turbo: true, upload: true, cacheSave: false }, `${id}: warm same-repo PR`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', findRunId: '' }), { find: true, download: false, turbo: true, upload: true, cacheSave: false }, `${id}: PR without earlier run`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', failure: true }), { find: false, download: false, turbo: false, upload: true, cacheSave: false }, `${id}: PR upload still runs on failure`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', cancelled: true }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: PR upload skipped on cancel`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', installOutcome: 'failure' }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: skipped if install failed`);
   }
 }
 
@@ -1305,4 +1366,60 @@ test('passed-tasks reuse stays on platform-typecheck and platform-test only, sem
   );
   assert.notEqual(rawCache, workflow);
   assert.throws(() => checkPassedTasksWorkflow(rawCache), /artifact path in \.turbo\/cache must be list file only/);
+
+  // Mutation 6: workspace-wide upload glob.
+  const globUpload = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    "          path: '**/*'\n",
+  );
+  assert.notEqual(globUpload, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(globUpload), /upload must name exact list file path/);
+
+  // Mutation 7: output-directory upload instead of exact file.
+  const dirUpload = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    '          path: ${{ runner.temp }}/passed-tasks-out\n',
+  );
+  assert.notEqual(dirUpload, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(dirUpload), /upload must name exact list file path/);
+
+  // Mutation 8: test step runs only when cold.
+  const coldOnlyTest = workflow.replace(
+    "      - name: Test (shard ${{ matrix.shard }})\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Test (shard ${{ matrix.shard }})\n        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE == 'true' }}\n",
+  );
+  assert.notEqual(coldOnlyTest, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(coldOnlyTest), /fork PR/);
+
+  // Mutation 9: typecheck step executes `true` with old command left in a comment.
+  const commentedCmd = workflow.replace(
+    '      - run: node .github/scripts/passed-tasks.mjs run --slot typecheck -- pnpm typecheck --concurrency=4\n',
+    '      - run: |\n          # node .github/scripts/passed-tasks.mjs run --slot typecheck -- pnpm typecheck --concurrency=4\n          true\n',
+  );
+  assert.notEqual(commentedCmd, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(commentedCmd), /command on pull_request/);
+
+  // Mutation 10: empty expected-head mapping.
+  const emptyHead = workflow.replace(
+    '          PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}\n',
+    "          PASSED_EXPECTED_HEAD_SHA: ''\n",
+  );
+  assert.notEqual(emptyHead, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(emptyHead), /PASSED_EXPECTED_HEAD_SHA/);
+
+  // Mutation 11: main cache save with push-only restriction removed.
+  const nonPushCache = workflow.replace(
+    "      - uses: actions/cache/save@v6\n        if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}\n        with:\n          path: .turbo/cache\n          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+    "      - uses: actions/cache/save@v6\n        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' }}\n        with:\n          path: .turbo/cache\n          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+  );
+  assert.notEqual(nonPushCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(nonPushCache), /cold PR/);
+
+  // Mutation 12: second PR-only cache-save step.
+  const secondCache = workflow.replace(
+    "          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+    "          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n      - uses: actions/cache/save@v6\n        if: ${{ github.event_name == 'pull_request' }}\n        with:\n          path: .turbo/cache\n          key: pr-cache\n",
+  );
+  assert.notEqual(secondCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(secondCache), /must have exactly one actions\/cache\/save step/);
 });
