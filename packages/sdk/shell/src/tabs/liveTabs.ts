@@ -1,13 +1,19 @@
+import { isValidDockTree, removePanel } from '@ap/components/dock';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { cellOf, sideIdsOver, type PaneScreen } from '@ap/kernel/host';
-import { addPane, boardVersionFor, closePane, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setLayout, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
-import { groupsOf, reinsertNear, reinsertPane, treeShape } from '../board/boardDockTree';
+import { addPane, boardVersionFor, cleanTree, closePane, MAX_GROUPS, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
+import { fromDockTree, groupsOf, reconcileSelection, toDockTree } from '../board/boardDockTree';
 import { MAIN_PANE } from '../frame/sideSplit';
-import type { PanePlaces } from './menuPick';
+import { setKeyOf, type PanePlaces } from './menuPick';
+
+export { setKeyOf };
 
 /**
- * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet, its first pane (`panes[0]`) the first screen and the rest
- * the side screens keyed by their history side id. The sheet's id is the tab's id. An empty name stands for the title of the menu shown first.
+ * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet whose panes are exactly the history entry's screens in the
+ * entry's order — its first pane (`panes[0]`) is the first screen (keeping its own id) and the rest are the side screens keyed by their history
+ * side id. The sheet's id is the tab's id. An empty name stands for the title of the menu shown first.
+ * Each set of pane ids shown together has its own arrangement: the shown set's is `sheet.tree`, and up to `MAX_ARRANGEMENTS` sets in total
+ * (including the shown one) are kept in `sheet.arrangements`, latest left last. Nothing is parked as an empty pane.
  * What the shown tab displays belongs to the history entry, so the list only copies it (`showTab`); of the other tabs it is the owner.
  * A pane's `previous` is the last screen of another menu that gave way to it. A side screen that closes is kept there for the first pane,
  * when that has none.
@@ -32,6 +38,8 @@ export const MAX_LIVE_TABS = MAX_SHEETS;
 export const MAX_CLOSED = 10;
 /** The most screens a tab may hold (one first screen plus up to seven side screens). */
 export const MAX_SCREENS = MAX_TABS;
+/** The most multi-screen sets whose arrangement a tab remembers, including the shown one. */
+export const MAX_ARRANGEMENTS = 10;
 
 export const sideIdsOf = ({ panes }: Sheet): string[] => panes.slice(1).flatMap(({ id, screen }) => (screen ? [id] : []));
 export const screensOf = (sheet: Sheet): PaneScreen[] => sheet.panes.flatMap(({ screen }) => screen ?? []);
@@ -61,8 +69,8 @@ const renamePane = (sheet: Sheet, from: string, to: string): Sheet => ({
   tree: renameInTree(sheet.tree, from, to),
 });
 
-/** Removes every empty pane from `sheet` using `closePane`. Null when no pane holds a screen. */
-function pruneEmpty(sheet: Sheet): Sheet | null {
+/** Removes every empty pane from `sheet` using `closePane` (for saved layouts, board sheets, and legacy stored tabs). Null when no pane holds a screen. */
+export function pruneEmpty(sheet: Sheet): Sheet | null {
   if (sheet.panes.every(({ screen }) => screen === null)) return null;
   if (sheet.panes.every(({ screen }) => screen !== null)) return sheet;
   let board: Board = { v: boardVersionFor([sheet]), activeSheetId: sheet.id, sheets: [sheet] };
@@ -75,16 +83,57 @@ function pruneEmpty(sheet: Sheet): Sheet | null {
   }
 }
 
+/** Two single panes side by side in a row with `firstId` on the left. */
+const isPlainPairTree = (tree: LayoutNode, firstId: string): tree is Extract<LayoutNode, { type: 'branch' }> =>
+  tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
+  && tree.children[0].type === 'group' && tree.children[0].panes.length === 1 && tree.children[0].panes[0] === firstId
+  && tree.children[1].type === 'group' && tree.children[1].panes.length === 1;
 /**
  * A plain pair: two panes side by side, the first screen (`panes[0]`) first. A tab draws it as its split; the dock draws any other two or more.
  */
-export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
-  && tree.children.every((child, i) => child.type === 'group' && child.panes.length === 1 && child.panes[0] === panes[i].id);
+export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && isPlainPairTree(tree, panes[0].id)
+  && tree.children[1].type === 'group' && tree.children[1].panes[0] === panes[1].id;
 /** Two single panes side by side in a row, whichever of them is `panes[0]`. */
 const isRowPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
   && tree.children.every(child => child.type === 'group' && child.panes.length === 1);
-/** The width set for the two screens of a tab whose sheet keeps more panes: the tree says it no more, so it stays where the board keeps the width of a layout it left. */
-const withPairShare = (sheet: Sheet, share: number): Sheet => ({ ...sheet, gridMemory: { ...sheet.gridMemory, '1x2': { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] } } });
+const treeKeyOf = (tree: LayoutNode): string => setKeyOf(groupsOf(tree).flatMap(group => group.panes));
+/** Keeps the tab's last plain-pair width (including an explicit 50%) in `gridMemory['1x2']`. */
+const rememberPairShare = (sheet: Sheet, share: number): Sheet => ({
+  ...sheet,
+  gridMemory: { ...sheet.gridMemory, '1x2': { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] } },
+});
+
+/** Applies the tab's last plain-pair width (`gridMemory['1x2']`) to a plain-pair tree that has no arrangement of its own. */
+export function withLastPairShare(tree: LayoutNode, firstId: string, sheet: Sheet): LayoutNode {
+  if (!isPlainPairTree(tree, firstId)) return tree;
+  const share = sheet.gridMemory?.['1x2']?.columns[0];
+  return share === undefined ? tree : { ...tree, sizes: [share, 100 - share] };
+}
+
+/** Projects `tree` onto `[firstId, ...sideIds]` when it holds every asked screen (by id, else by `cellOf`), keeping sizes and front tabs. */
+function projectTree(tree: LayoutNode, firstId: string, sideIds: readonly string[]): LayoutNode | null {
+  const leaves = groupsOf(tree).flatMap(group => group.panes);
+  if (!leaves.includes(firstId)) return null;
+  const used = new Set<string>([firstId]);
+  const renames: [from: string, to: string][] = [];
+  const unmatched: string[] = [];
+  for (const sideId of sideIds) {
+    if (leaves.includes(sideId) && !used.has(sideId)) used.add(sideId);
+    else unmatched.push(sideId);
+  }
+  for (const sideId of unmatched) {
+    const leaf = leaves.find(id => !used.has(id) && cellOf(id) === cellOf(sideId));
+    if (!leaf) return null;
+    used.add(leaf);
+    renames.push([leaf, sideId]);
+  }
+  let projected = copyTree(tree);
+  for (const [from, to] of renames) projected = renameInTree(projected, from, to);
+  for (const extra of leaves) {
+    if (!used.has(extra)) projected = fromDockTree(removePanel(toDockTree(projected), extra));
+  }
+  return projected;
+}
 
 /** The sheet showing `screens`, itself when it does already. Without ids the side screens are the ones shown before, in their order. */
 function withScreens(board: Board, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[]): Board {
@@ -92,89 +141,96 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
   const found = board.sheets.find(sheet => sheet.id === id);
   if (!found) return board;
   let current = found;
-  const givenIds = rawSideIds ?? sideIdsOf(current), idFor = sideIdsOver();
+  const givenIds = rawSideIds ?? sideIdsOf(found), idFor = sideIdsOver();
   const sideIds = shown.slice(1).map((_, i) => idFor(givenIds[i]));
-  // The entry names the side screens and knows no pane of the first one, which can have been a side screen of a saved layout: its id gives way.
-  const [{ id: firstId }] = current.panes;
-  if (sideIds.some(sideId => cellOf(sideId) === cellOf(firstId))) {
-    current = renamePane(current, firstId, sideIdsOver([...sideIds, ...current.panes.map(pane => pane.id)])('first'));
+  // The entry names the side screens and knows no pane of the first one, which can have been a side screen of a saved layout: its id gives way, also where it is remembered.
+  const given = found.panes[0].id;
+  if (sideIds.some(sideId => cellOf(sideId) === cellOf(given))) {
+    const remembered = found.arrangements ?? [];
+    const to = sideIdsOver([...sideIds, ...[found.tree, ...remembered].flatMap(tree => groupsOf(tree).flatMap(({ panes }) => panes))])('first');
+    current = renamePane(found, given, to);
+    if (found.arrangements) current = { ...current, arrangements: remembered.map(tree => renameInTree(tree, given, to)) };
     board = { ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? current : sheet)) };
   }
+  const firstId = current.panes[0].id;
+  const nextIds = [firstId, ...sideIds];
+  if (current.panes.length === shown.length
+    && current.panes.every((pane, i) => pane.id === nextIds[i] && sameScreen(pane.screen, shown[i]))) return current === found ? board : stamped(board);
 
-  // One screen or a plain pair, and no pane to keep a place for: closing the side leaves a sheet of one pane.
-  if (shown.length <= 2 && (current.panes.length === 1 || isPlainPair(current))) {
-    const beside = shown.length === 1 ? current.panes[1]?.screen ?? null : null;
-    const sameTwo = !beside && current.panes.length === shown.length
-      && (shown.length === 1 || current.panes[1].id === sideIds[0])
-      && shown.every((screen, i) => sameScreen(screen, current.panes[i].screen));
-    if (sameTwo) return board;
-    const sized = setLayout(board, id, shown.length > 1 ? '1x2' : '1x1');
-    return stamped({ ...sized, sheets: sized.sheets.map(sheet => {
-      if (sheet.id !== id) return sheet;
-      const renameId = shown.length === 2 && sheet.panes[1].id !== sideIds[0] ? sheet.panes[1].id : null;
-      const panes = sheet.panes.map((pane, i) => ({
-        id: i === 1 && renameId ? sideIds[0] : pane.id,
-        screen: shown[i],
-        previous: pane.screen && pane.screen.menuId !== shown[i].menuId ? pane.screen : pane.previous ?? beside,
-      }));
-      return {
-        ...sheet,
-        panes,
-        selectedPaneId: renameId && sheet.selectedPaneId === renameId ? sideIds[0] : sheet.selectedPaneId,
-        tree: renameId ? renameInTree(sheet.tree, renameId, sideIds[0]) : sheet.tree,
-      };
-    }) });
+  const oldById = new Map(current.panes.map(pane => [pane.id, pane]));
+  const oldKey = setKeyOf(current.panes.map(pane => pane.id));
+  const newKey = setKeyOf(nextIds);
+  if (oldKey === newKey) {
+    const panes: PaneSlot[] = nextIds.map((paneId, i) => {
+      const old = oldById.get(paneId);
+      const next = shown[i];
+      return { id: paneId, screen: next, previous: old?.screen && old.screen.menuId !== next.menuId ? old.screen : old?.previous ?? null };
+    });
+    return stamped({ ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? { ...current, panes } : sheet)) });
   }
 
-  // A screen takes the pane of its cell, also one that another screen of that cell has now, or that stands empty since one closed.
-  const sidePanes = current.panes.slice(1);
+  const base = isPlainPair(current) ? rememberPairShare(current, pairShare(current)) : current;
+  const arrangements = (base.arrangements ?? []).filter(tree => treeKeyOf(tree) !== oldKey);
+  if (base.panes.length >= 2) arrangements.push(copyTree(base.tree));
+
+  // A screen that replaced another one has a new id in the same cell, and takes the pane of that.
+  let before = base;
   for (const sideId of sideIds) {
-    const from = (sidePanes.find(pane => pane.id === sideId) ?? sidePanes.find(pane => cellOf(pane.id) === cellOf(sideId)))?.id;
-    if (from === undefined || from === sideId) continue;
-    current = renamePane(current, from, sideId);
+    const sides = base.panes.slice(1), from = (sides.find(pane => pane.id === sideId) ?? sides.find(pane => cellOf(pane.id) === cellOf(sideId)))?.id;
+    if (from !== undefined && from !== sideId) before = renamePane(before, from, sideId);
   }
-  if (current !== found) board = { ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? current : sheet)) };
+  const beforeIds = before.panes.map(pane => pane.id);
+  const removed = beforeIds.filter(paneId => !nextIds.includes(paneId));
+  const added = sideIds.filter(sideId => !beforeIds.includes(sideId));
+  const selectedPaneId = nextIds.includes(before.selectedPaneId) ? before.selectedPaneId : firstId;
 
-  // Match side screens by id, keep closed ones as empty panes in place, and add unknown ids via `addPane`.
-  const wanted = new Map(sideIds.map((sideId, i) => [sideId, shown[i + 1]]));
-  const knownSides = new Set(current.panes.slice(1).map(p => p.id));
-  const unchanged = sameScreen(shown[0], current.panes[0].screen)
-    && current.panes.slice(1).every(p => sameScreen(wanted.get(p.id) ?? null, p.screen))
-    && sideIds.every(sideId => knownSides.has(sideId));
-  if (unchanged) return current === found ? board : stamped(board);
+  const hit = arrangements.findIndex(tree => treeKeyOf(tree) === newKey);
+  let nextTree: LayoutNode;
+  if (hit !== -1) {
+    nextTree = copyTree(arrangements[hit]);
+    arrangements.splice(hit, 1);
+  } else if (shown.length === 1) {
+    nextTree = { type: 'group', panes: [firstId], active: firstId };
+  } else {
+    let derived: LayoutNode | null = null;
+    for (let i = arrangements.length - 1; i >= 0 && derived === null; i -= 1) {
+      derived = projectTree(arrangements[i], firstId, sideIds);
+    }
+    if (derived === null) {
+      let tree = copyTree(before.tree);
+      for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
+      const keptPanes = before.panes.filter(pane => !removed.includes(pane.id));
+      let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
+      for (const sideId of added) {
+        const nextScreen = shown[sideIds.indexOf(sideId) + 1];
+        tmp = addPane(tmp, id, false, { id: sideId, screen: nextScreen, inLargest: true });
+      }
+      derived = tmp.sheets[0].tree;
+    }
+    nextTree = withLastPairShare(derived, firstId, base);
+  }
 
-  const firstPane = current.panes[0];
-  const updatedFirst: PaneSlot = {
-    ...firstPane,
-    screen: shown[0],
-    previous: firstPane.screen && firstPane.screen.menuId !== shown[0].menuId ? firstPane.screen : firstPane.previous,
-  };
-  const kept: PaneSlot[] = [];
-  const newlyEmpty: PaneSlot[] = [];
-  for (const pane of current.panes.slice(1)) {
-    const next = wanted.get(pane.id);
-    if (next !== undefined) {
-      kept.push({ ...pane, screen: next, previous: pane.screen && pane.screen.menuId !== next.menuId ? pane.screen : pane.previous });
-    } else if (pane.screen !== null) {
-      // Newly emptied panes move to the end so empty panes stand in oldest-to-newest order for eviction at `MAX_TABS`.
-      newlyEmpty.push({ ...pane, screen: null, previous: null });
-    } else {
-      kept.push(pane);
-    }
-  }
-  let nextBoard: Board = { ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? { ...(isPlainPair(sheet) ? withPairShare(sheet, shareOf(sheet)) : sheet), panes: [updatedFirst, ...kept, ...newlyEmpty] } : sheet)) };
-  for (const sideId of sideIds) {
-    if (knownSides.has(sideId)) continue;
-    const sheet = nextBoard.sheets.find(s => s.id === id);
-    const nextScreen = wanted.get(sideId);
-    if (!sheet || !nextScreen) continue;
-    if (sheet.panes.length >= MAX_TABS) {
-      const oldestEmpty = sheet.panes.findIndex((p, i) => i > 0 && p.screen === null);
-      if (oldestEmpty !== -1) nextBoard = closePane(nextBoard, id, oldestEmpty)?.board ?? nextBoard;
-    }
-    nextBoard = addPane(nextBoard, id, false, { id: sideId, screen: nextScreen, inLargest: true });
-  }
-  return stamped(nextBoard);
+  const limit = shown.length > 1 ? MAX_ARRANGEMENTS - 1 : MAX_ARRANGEMENTS;
+  const keptArrangements = arrangements.slice(-limit);
+  const beside = shown.length === 1 ? current.panes[1]?.screen ?? null : null;
+  const beforeById = new Map(before.panes.map(pane => [pane.id, pane]));
+  const panes: PaneSlot[] = nextIds.map((paneId, i) => {
+    const old = beforeById.get(paneId);
+    const next = shown[i];
+    const previous = old
+      ? (old.screen && old.screen.menuId !== next.menuId ? old.screen : old.previous ?? (i === 0 ? beside : null))
+      : null;
+    return { id: paneId, screen: next, previous };
+  });
+  const { arrangements: _dropped, ...restBase } = base;
+  const nextSheet = reconcileSelection({
+    ...restBase,
+    panes,
+    selectedPaneId,
+    tree: nextTree,
+    ...(keptArrangements.length > 0 ? { arrangements: keptArrangements } : {}),
+  });
+  return stamped({ ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? nextSheet : sheet)) });
 }
 
 /** `query` without the way back, which belongs to a visit. The other pairs keep their letters, so two of them compare as they are written. */
@@ -203,12 +259,8 @@ export function projectionOf(sheet: Sheet): Projection {
     : { type: 'branch', dir: node.dir, sizes: node.sizes.map(roundTenth), children: node.children.map(walk) });
   return { screens, share: 50, tree: walk(pruned.tree) };
 }
-/** What a tab shows, with the width its two screens are drawn at (`shareOf`). */
-export const tabProjection = (sheet: Sheet): Projection => {
-  const projection = projectionOf(sheet);
-  const pruned = pruneEmpty(sheet);
-  return pruned && pruned !== sheet && isPlainPair(pruned) ? { ...projection, share: roundTenth(shareOf(sheet)) } : projection;
-};
+/** What a tab shows: its shown set only, without remembered arrangements. */
+export const tabProjection = projectionOf;
 
 export function sameTree(a: ProjectionTree | undefined, b: ProjectionTree | undefined): boolean {
   if (a === b) return true;
@@ -242,12 +294,9 @@ export function sheetFromLayout(saved: Sheet, id: string, hasMenu: (screen: Pane
   return pruned && first ? copySheet(pruned, [first, ...pruned.panes.filter(p => p !== first)], id, '') : null;
 }
 
-/** A new Board sheet holding what a live tab shows, without its empty panes. */
+/** A new Board sheet holding what a live tab shows, without its remembered arrangements. */
 export function sheetFromTab(shown: Sheet, id: string, name: string): Sheet {
-  const pruned = pruneEmpty(shown) ?? shown;
-  const { tree } = pruned;
-  const share = shareOf(shown);
-  return copySheet(isPlainPair(pruned) && tree.type === 'branch' ? { ...pruned, tree: { ...tree, sizes: [share, 100 - share] } } : pruned, pruned.panes, id, name);
+  return copySheet(shown, shown.panes, id, name);
 }
 
 export const linkOf = ({ links }: LiveTabs, tab: string): LayoutLink | undefined => links?.find(link => link.tab === tab);
@@ -293,18 +342,58 @@ export function returnTab(tabs: LiveTabs, id: string): LiveTabs {
   return withLink(keepLinks(open, tabs.links), id, linkOf(tabs, id) ?? null);
 }
 
-const pairShare = (sheet: Sheet): number => (isPlainPair(sheet) && sheet.tree.type === 'branch' ? sheet.tree.sizes[0] : 50);
-/** The width of a tab's first screen in percent of a plain pair, else 50; `withShare` gives the same tab with another one. */
-export function shareOf(sheet: Sheet): number {
-  const pruned = pruneEmpty(sheet) ?? sheet;
-  return (pruned !== sheet && isPlainPair(pruned) ? sheet.gridMemory?.['1x2']?.columns[0] : undefined) ?? pairShare(pruned);
-}
-export const withShare = (tabs: LiveTabs, id: string, share: number): LiveTabs => onTabs(tabs, board => {
+/**
+ * Writes `tree` to the arrangement of its own pane set inside tab `id`: the shown tree when that set is shown, otherwise the remembered
+ * entry in place, or appended as the latest within `MAX_ARRANGEMENTS`. A plain-pair report for a set that is no longer shown also updates
+ * the tab's remembered pair ratio (`gridMemory['1x2']`). Invalid trees, sets without the tab's first pane, and unknown tabs change nothing.
+ */
+function applyTree(board: Board, id: string, tree: LayoutNode): Board {
   const sheet = board.sheets.find(one => one.id === id);
-  const pruned = sheet && pruneEmpty(sheet);
-  if (!pruned || !isPlainPair(pruned)) return board;
-  if (pruned === sheet) return sheet.tree.type === 'branch' ? setTree(board, id, { ...sheet.tree, sizes: [share, 100 - share] }) : board;
-  return { ...board, sheets: board.sheets.map(one => (one === sheet ? withPairShare(sheet, share) : one)) };
+  if (!sheet) return board;
+  const firstId = sheet.panes[0].id;
+  const ids = new Set<string>();
+  const clean = cleanTree(tree, null, ids, MAX_GROUPS);
+  if (!clean || ids.size < 2 || ids.size > MAX_SCREENS || !ids.has(firstId)
+    || groupsOf(clean).length > MAX_GROUPS || !isValidDockTree(toDockTree(clean), [...ids])) return board;
+  const key = setKeyOf([...ids]);
+  const shownKey = setKeyOf(sheet.panes.map(pane => pane.id));
+  if (key === shownKey) return setTree(board, id, clean);
+
+  const existing = sheet.arrangements ?? [];
+  const at = existing.findIndex(one => treeKeyOf(one) === key);
+  const sameEntry = at !== -1 && JSON.stringify(existing[at]) === JSON.stringify(clean);
+  const limit = sheet.panes.length > 1 ? MAX_ARRANGEMENTS - 1 : MAX_ARRANGEMENTS;
+  const arrangements = sameEntry ? existing
+    : at !== -1 ? existing.map((one, i) => (i === at ? clean : one))
+    : [...existing, clean].slice(-limit);
+  let nextSheet: Sheet = arrangements === existing ? sheet : { ...sheet, arrangements };
+  if (isPlainPairTree(clean, firstId) && nextSheet.gridMemory?.['1x2']?.columns[0] !== clean.sizes[0]) {
+    nextSheet = rememberPairShare(nextSheet, clean.sizes[0]);
+  }
+  if (nextSheet === sheet) return board;
+  return stamped({ ...board, sheets: board.sheets.map(one => (one.id === id ? nextSheet : one)) });
+}
+
+const pairShare = (sheet: Sheet): number => (isPlainPair(sheet) && sheet.tree.type === 'branch' ? sheet.tree.sizes[0] : 50);
+/**
+ * The width of a tab's first screen in percent of a plain pair, else 50; `withShare` writes it to the addressed `(id, side)` pair
+ * (or the shown plain pair when `side` is omitted), without touching the shown tree when another set is on screen.
+ */
+export const shareOf = (sheet: Sheet): number => pairShare(sheet);
+export const withShare = (tabs: LiveTabs, id: string, share: number, side?: string): LiveTabs => onTabs(tabs, board => {
+  const sheet = board.sheets.find(one => one.id === id);
+  if (!sheet) return board;
+  if (side === undefined) {
+    return isPlainPair(sheet) && sheet.tree.type === 'branch'
+      ? setTree(board, id, { ...sheet.tree, sizes: [share, 100 - share] })
+      : board;
+  }
+  const firstId = sheet.panes[0].id;
+  if (side === '' || side === firstId) return board;
+  return applyTree(board, id, {
+    type: 'branch', dir: 'row', sizes: [share, 100 - share],
+    children: [{ type: 'group', panes: [firstId], active: firstId }, { type: 'group', panes: [side], active: side }],
+  });
 });
 
 /** The sheet as the dock draws it, its panes with a screen only; null for one screen or a plain pair, which need no dock. */
@@ -316,46 +405,14 @@ export function dockSheetOf(sheet: Sheet): Sheet | null {
 /** Where the tree of `sheet`, as the dock draws it, puts each pane: known before the dock is there. */
 export function placesOf(sheet: Sheet): PanePlaces {
   const first = sheet.panes[0]?.id;
-  return Object.fromEntries(groupsOf(sheet.tree).flatMap(({ panes, active }) => {
+  return Object.fromEntries(groupsOf(sheet.tree).flatMap(({ panes, active }, group) => {
     const front = panes.includes(sheet.selectedPaneId) ? sheet.selectedPaneId : active;
-    return panes.map(id => [id === first ? MAIN_PANE : id, { visible: id === front, lone: panes.length === 1 }]);
+    return panes.map(id => [id === first ? MAIN_PANE : id, { visible: id === front, lone: panes.length === 1, group }]);
   }));
 }
 
-/**
- * The tab with the arrangement `tree` of the panes that `dockSheetOf` draws. Empty panes keep their exact places while only sizes and the tabs in front
- * change; across a change of shape each empty pane stays anchored near its former group or neighbour while one still exists, and is dropped only when no
- * such anchor remains (so a screen that comes back then gets a place as a new screen does).
- */
-export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode): LiveTabs => onTabs(tabs, board => {
-  const sheet = board.sheets.find(one => one.id === id);
-  const pruned = sheet && pruneEmpty(sheet);
-  if (!pruned || groupsOf(tree).flatMap(({ panes }) => panes).some(pane => !pruned.panes.some(one => one.id === pane))) return board;
-  if (pruned === sheet) return setTree(board, id, tree);
-  // The empty panes go one by one, and come back into the new arrangement in the opposite order.
-  const steps: { pane: string; before: LayoutNode }[] = [];
-  let rest: Board = { ...board, sheets: [sheet] };
-  for (const { id: pane } of sheet.panes.filter(({ screen }) => screen === null)) {
-    const [now] = rest.sheets;
-    const closed = closePane(rest, id, now.panes.findIndex(one => one.id === pane));
-    if (!closed) return board;
-    steps.push({ pane, before: now.tree });
-    rest = closed.board;
-  }
-  if (JSON.stringify(treeShape(tree)) === JSON.stringify(treeShape(pruned.tree))) {
-    return setTree(board, id, steps.reduceRight((now, { pane, before }) => reinsertPane(before, now, pane), tree));
-  }
-  let nextTree = tree;
-  const dropped = new Set<string>();
-  for (let i = steps.length - 1; i >= 0; i -= 1) {
-    const { pane, before } = steps[i];
-    const placed = reinsertNear(before, nextTree, pane);
-    if (placed) nextTree = placed;
-    else dropped.add(pane);
-  }
-  const keptSheet = dropped.size === 0 ? sheet : { ...sheet, panes: sheet.panes.filter(({ id: paneId }) => !dropped.has(paneId)) };
-  return setTree({ ...board, sheets: board.sheets.map(one => (one === sheet ? keptSheet : one)) }, id, nextTree);
-});
+/** Writes `tree` to the arrangement of its own pane set in tab `id`, leaving the shown tree untouched when that set is not shown. */
+export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode): LiveTabs => onTabs(tabs, board => applyTree(board, id, tree));
 
 /** The list a person with one tab starts from when a second one opens, they set the width of two screens, or they save a layout. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */
 export function startTabs(held: LiveTabs | null, shown: ShownTab): LiveTabs {

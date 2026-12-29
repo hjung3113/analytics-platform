@@ -12,6 +12,7 @@ import noHandBuiltUrl from './hand-built-url.js';
 import noRelativePackageEscape from './relative-escape.js';
 import restrictedImportSource from './import-source.js';
 import { noMenuMockImport } from './menu-boundaries.js';
+import noDirectPaneFocus from './no-direct-pane-focus.js';
 import noShellIdLiteralComparison from './no-shell-id-literal-comparison.js';
 import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
@@ -351,6 +352,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'no-hand-built-url': noHandBuiltUrl,
           'no-menu-mock-import': noMenuMockImport,
           'no-shell-id-literal-comparison': noShellIdLiteralComparison,
+          'no-direct-pane-focus': noDirectPaneFocus,
           'no-lang-copy-ternary': noLangCopyTernary,
           'no-color-var-shorthand': noColorVarShorthand,
           'ime-enter-guard': imeEnterGuard,
@@ -644,17 +646,14 @@ export const shell = [
   BUILD_OUTPUT,
   layerConfig({
     restriction: SHELL_RESTRICTION,
-    extraRules: { 'ap/no-shell-id-literal-comparison': 'error' },
+    extraRules: { 'ap/no-shell-id-literal-comparison': 'error', 'ap/no-direct-pane-focus': 'error' },
   }),
+  // The one place that gives the focus to a screen of the tab, and tests, which move it as a person does.
+  { files: ['src/frame/usePanes.ts', '**/__tests__/**'], rules: { 'ap/no-direct-pane-focus': 'off' } },
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
-  focusUnclaimed({
-    'src/frame/AppShell.tsx': OPEN_FOCUS_WORK,
-    'src/frame/SideScreenCard.tsx': OPEN_FOCUS_WORK,
-    'src/frame/TabDock.tsx': OPEN_FOCUS_WORK,
-    'src/tabs/WindowTabs.tsx': OPEN_FOCUS_WORK,
-  }),
+  focusUnclaimed(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
