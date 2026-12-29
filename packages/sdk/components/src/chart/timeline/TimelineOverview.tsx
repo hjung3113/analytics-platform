@@ -2,9 +2,11 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperti
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
 import { elementTextFont, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
+import { holdKey, holdPointer } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
-import { TimelineOverviewPicture } from './TimelineOverviewPicture';
+import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
+import { TimelineOverviewPicture, type OverviewPresentation } from './TimelineOverviewPicture';
 import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
@@ -12,33 +14,25 @@ import type { createTimelineRenderer, OverviewEnvironment } from './timelineRend
 import { exactTime, timelineTicks } from './timelineTicks';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
-export const TIMELINE_OVERVIEW_END_INSET = 'pe-2';
+export const TIMELINE_OVERVIEW_END_INSET = 'pe-4';
 const shortTime = (time: number) => exactTime(time).replace(/:00$/u, '');
 const LABEL_GAP = 12;
 /** Height of the picture; the time marks above it add their own line. */
 const OVERVIEW_HEIGHT = 64;
-const MIN_WINDOW_WIDTH = 24;
 const KEY_STEP = 0.25;
 const OUTSIDE_WINDOW_OPACITY = 0.15;
 
-type Drag = {
-  pointer: number;
-  buttons: number;
-  x: number;
-  base: readonly [number, number];
-  grip: OverviewGrip;
-  hold: OverviewHold;
-};
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
-type OverviewHold = NonNullable<ReturnType<OverviewInput['take']>>;
 
-export function TimelineOverview({ data, rows, paint, input, environment, current: drawn, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, input, environment, presentation, publish, current: drawn, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   input: () => OverviewInput | undefined;
   current?: readonly [number, number];
   environment?: OverviewEnvironment;
+  presentation: OverviewPresentation;
+  publish: (presentation: OverviewPresentation) => void;
   watchSlider: (node: HTMLElement | null) => void;
   gutter: number;
   plotWidth?: number;
@@ -55,8 +49,6 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
     slider.current = node;
     watchSlider(node);
   }, [watchSlider]);
-  const drag = useRef<Drag | null>(null);
-  const keyHold = useRef<{ code: string; hold: OverviewHold } | null>(null);
   const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
   const [pointerFocus, setPointerFocus] = useState(false);
   const width = plotWidth ?? 0;
@@ -87,16 +79,12 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
   const duration = (time: readonly [number, number]) => m('timelineVisibleDuration', { duration: formatDurationMs(time[1] - time[0], lang) });
   const length = duration(current);
   const position = useCallback((time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / span, [from, to, span]);
-  function cancel() {
-    drag.current?.hold.finish(true);
-    keyHold.current?.hold.finish(true);
-  }
   useLayoutEffect(() => {
     const on = slider.current;
     if (!on) return;
     function wheel(event: WheelEvent) {
       const owner = input();
-      if (!owner?.active()) return;
+      if (!owner) return;
       const action = owner.wheelAction(event), turn = wheelTurn(event, true);
       if (!turn || !width || !action) return;
       event.preventDefault();
@@ -111,74 +99,78 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
 
   function press(event: PointerEvent<HTMLDivElement>) {
     const owner = input();
-    if (!owner?.active() || owner.cancelOther() ||
-      event.button !== 0 || event.isPrimary === false || !width || to <= from) return;
-    const { clientX: x, pointerId: pointer, buttons, target, currentTarget } = event;
-    const hold = owner.take(() => {
-      drag.current = null;
-      setHeld(null);
-      if (currentTarget.hasPointerCapture?.(pointer)) currentTarget.releasePointerCapture(pointer);
-    }, true);
-    if (!hold) return;
-    const base = owner.time();
+    if (!owner || event.button !== 0 || event.isPrimary === false || !width || to <= from) return;
+    const { clientX: x, target, currentTarget: on } = event;
     const element = target instanceof Element ? target : null;
     const edge = element?.closest<HTMLElement>('[data-timeline-edge]')?.dataset.timelineEdge;
     const grip = edge === 'start' || edge === 'end' ? edge : 'window';
-    const center = from + (x - (track.current?.getBoundingClientRect().left ?? 0)) / width * span;
-    const origin = element?.closest('[data-timeline-window]') ? base
-      : moveOverviewRange(base, center - (base[0] + (base[1] - base[0]) / 2), 'window', domain);
-    drag.current = { pointer, buttons, x, base: origin, grip, hold };
-    setHeld({ time: base, grip });
+    const onFrame = edge || element?.closest('[data-timeline-window]');
+    const timeAt = (clientX: number) => {
+      const box = on.getBoundingClientRect(), trackWidth = box.width || width;
+      const offset = clientX - box.left;
+      if (offset <= 0) return from;
+      if (offset >= trackWidth) return to;
+      return from + offset * (span / trackWidth);
+    };
+    const before = owner.time(), start = timeAt(x);
+    const base = onFrame ? before : moveOverviewRange(before, start - (before[0] + before[1]) / 2, 'window', domain);
+    const anchor = grip === 'start' ? base[0] : grip === 'end' ? base[1] : Math.min(base[1], Math.max(base[0], start));
+    let moved = !onFrame;
+    let hold: ReturnType<OverviewInput['take']>;
+    const hand = holdPointer(on, event.nativeEvent, move, up => {
+      if (up) move(up);
+      hold?.finish(!up);
+    });
+    if (!hand) return;
+    hold = owner.take(() => { hand.cancel(); setHeld(null); });
+    if (!hold) { hand.cancel(); return; }
+    function move(next: globalThis.PointerEvent) {
+      if (!moved && Math.abs(next.clientX - x) <= RANGE_BRUSH_DRAG_THRESHOLD) return;
+      moved = true;
+      hold?.move(moveOverviewRange(base, timeAt(next.clientX) - anchor, grip, domain, minimum));
+    }
+    setHeld({ time: before, grip });
     setPointerFocus(true);
     slider.current?.focus({ preventScroll: true });
-    track.current?.setPointerCapture?.(pointer);
     event.preventDefault();
-    hold.move(origin);
-  }
-  function move(event: PointerEvent<HTMLDivElement>, release = false) {
-    const taking = drag.current;
-    if (!taking || taking.pointer !== event.pointerId) return;
-    if (!release && (event.buttons & ~taking.buttons)) { taking.hold.finish(true); return; }
-    const delta = (event.clientX - taking.x) / width * span;
-    taking.hold.move(moveOverviewRange(taking.base, delta, taking.grip, domain, minimum));
-    if (release) taking.hold.finish(false);
+    if (!onFrame) hold.move(base);
   }
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape' && (drag.current || keyHold.current)) {
-      cancel();
-      event.preventDefault();
-      return;
-    }
-    const arrow = overviewArrow(event.nativeEvent);
     const owner = input();
-    if (!arrow || !width || !owner?.active()) return;
-    if (keyHold.current?.code !== event.code) {
-      keyHold.current?.hold.finish(false);
-      const hold = owner.take(() => { keyHold.current = null; });
-      if (!hold) return;
-      keyHold.current = { code: event.code, hold };
+    if (event.defaultPrevented || !overviewArrow(event.nativeEvent) || !width || !owner) return;
+    event.preventDefault();
+    let hold: ReturnType<OverviewInput['take']>;
+    const hand = holdKey(event.currentTarget, event.nativeEvent, adjust, up => hold?.finish(!up));
+    if (!hand) return;
+    hold = owner.take(hand.cancel);
+    if (!hold) { hand.cancel(); return; }
+    function adjust(key: globalThis.KeyboardEvent) {
+      const arrow = overviewArrow(key);
+      if (!arrow || !owner) return;
+      const time = owner.time();
+      const delta = Math.max(1, (time[1] - time[0]) * KEY_STEP) * arrow.direction;
+      hold?.move(moveOverviewRange(time, delta, arrow.grip, domain, minimum));
+      key.preventDefault();
     }
     setPointerFocus(false);
-    const time = owner.time();
-    const delta = Math.max(1, (time[1] - time[0]) * KEY_STEP) * arrow.direction;
-    keyHold.current.hold.move(moveOverviewRange(time, delta, arrow.grip, domain, minimum));
-    event.preventDefault();
+    adjust(event.nativeEvent);
   }
 
-  const exactWidth = (current[1] - current[0]) / span * width;
-  const drawnWidth = Math.min(width, Math.max(MIN_WINDOW_WIDTH, exactWidth));
-  const drawnLeft = Math.max(0, Math.min(width - drawnWidth, (current[0] - from) / span * width + (exactWidth - drawnWidth) / 2));
+  const left = position(current[0]) * width / 100, right = position(current[1]) * width / 100;
+  const center = (left + right) / 2, startZoneEnd = Math.min(left + 8, center - 6), endZoneStart = Math.max(right - 8, center + 6);
+  const grips = [
+    { edge: 'start', from: Math.min(left - 8, center - 16), to: startZoneEnd, pill: Math.min(left, center - 8) },
+    { edge: 'end', from: endZoneStart, to: Math.max(right + 8, center + 16), pill: Math.max(right, center + 8) },
+  ] as const;
   const spoken = held?.time ?? current;
   return <div ref={setSlider} role="slider" tabIndex={0} aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`}
     aria-describedby={`${hint} ${pictureStatus}`} aria-valuemin={from} aria-valuemax={Math.max(from, to - (spoken[1] - spoken[0]))} aria-valuenow={spoken[0]}
     aria-valuetext={`${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
     data-pointer-focus={pointerFocus || undefined}
-    onKeyDown={keyDown} onKeyUp={event => {
-      if (keyHold.current?.code === event.code) keyHold.current.hold.finish(false);
-    }} onBlur={() => { setPointerFocus(false); cancel(); }}
+    onKeyDown={keyDown} onBlur={() => setPointerFocus(false)}
     className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}
     style={{ '--timeline-gutter': `${gutter}px`, '--timeline-overview-height': `${OVERVIEW_HEIGHT}px` } as CSSProperties}>
-    <div id={hint} className="sr-only">{m('timelineOverviewKeys', overviewKeyLabels(lang))}</div>
+    <div id={hint} className="sr-only">{m('timelineOverviewKeys', { ...overviewKeyLabels(lang), strip: m('timelineOverview') })}</div>
     <div className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
       {/* The gap holds the marks of short missing, failed and loading times, clear of the labels. */}
       <div ref={labelLine} aria-hidden className="relative mb-1.5 flex shrink-0 justify-between gap-2 text-text-secondary">
@@ -188,25 +180,28 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
       </div>
       <div ref={track} data-timeline-track data-grip={held?.grip}
         className="relative h-(--timeline-overview-height) touch-pan-y cursor-crosshair select-none bg-surface-sunken data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize"
-        style={{ '--timeline-window-left': `${drawnLeft}px`,
-          '--timeline-window-width': `${drawnWidth}px`, '--timeline-outside-end': `${Math.max(0, width - drawnLeft - drawnWidth)}px` } as CSSProperties}
-        onPointerDown={press} onPointerMove={moveEvent => move(moveEvent)} onPointerUp={upEvent => move(upEvent, true)}
-        onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) cancel(); }}
-        onLostPointerCapture={event => { if (drag.current?.pointer === event.pointerId) cancel(); }}>
+        style={{ '--timeline-window-left': `${left}px`,
+          '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties}
+        onPointerDown={press}>
         <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{length}</div>
-        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment} statusId={pictureStatus} />
+        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
+          statusId={pictureStatus} presentation={presentation} publish={publish} />
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
           style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
           <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />
           <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken" />
         </div>
-        <div data-timeline-window className="absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) cursor-grab border-y border-chart-selection-outline outline-0 -outline-offset-2 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2 active:cursor-grabbing">
-          {(['start', 'end'] as const).map(edge => <div key={edge} data-timeline-edge={edge}
-            className={`absolute -inset-y-px grid w-[16px] cursor-ew-resize place-items-center ${edge === 'start' ? 'left-0 -translate-x-1/2' : 'right-0 translate-x-1/2'}`}>
-            <div className="absolute inset-y-0 w-px bg-chart-selection-outline" />
-            <div className="h-4 w-1 rounded-full bg-chart-selection-outline" />
-          </div>)}
+        <div data-timeline-frame aria-hidden className="pointer-events-none absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) border-y border-chart-selection-outline outline-0 outline-offset-0 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2">
+          <div className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-chart-selection-outline" />
+          <div className="absolute inset-y-0 left-full w-px -translate-x-1/2 bg-chart-selection-outline" />
         </div>
+        <div data-timeline-window className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-grab active:cursor-grabbing"
+          style={{ '--timeline-zone-left': `${startZoneEnd}px`, '--timeline-zone-width': `${endZoneStart - startZoneEnd}px` } as CSSProperties} />
+        {grips.map(zone => <div key={zone.edge} data-timeline-edge={zone.edge}
+          className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-ew-resize"
+          style={{ '--timeline-zone-left': `${zone.from}px`, '--timeline-zone-width': `${zone.to - zone.from}px`, '--timeline-pill-left': `${zone.pill - zone.from}px` } as CSSProperties}>
+          <div className="pointer-events-none absolute top-1/2 left-(--timeline-pill-left) h-4 w-1 -translate-1/2 rounded-full bg-chart-selection-outline" />
+        </div>)}
       </div>
     </div>
   </div>;

@@ -10,6 +10,7 @@ export type OverviewChunk = {
 type Coverage = { time: Float64Array; exact?: Map<number, bigint> };
 // Each populated column stores alternating start/end boundaries of the union.
 type Busy = { time: number[][]; exact?: Map<number, bigint[]> };
+export const overviewDeviceRow = (lane: number, rowCount: number, laneCount: number) => Math.floor(lane * rowCount / laneCount);
 const POINT = -1;
 // An instant has no duration. Quarter opacity keeps its one pixel visible over either ground.
 const INSTANT_STRENGTH = 0.25;
@@ -63,11 +64,14 @@ export class OverviewPixels {
   readonly #integerDomain: boolean;
   #exactDomain?: { start: bigint; span: bigint; width: bigint };
 
-  constructor(readonly width: number, readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number]) {
+  readonly rowCount: number;
+
+  constructor(readonly width: number, readonly laneCount: number, readonly colorCount: number, readonly domain: readonly [number, number], backingHeight = laneCount) {
+    this.rowCount = Math.min(laneCount, backingHeight);
     this.#span = domain[1] - domain[0];
     this.#integerDomain = domain.every(Number.isSafeInteger) && this.#span * width <= 2 ** 52;
-    this.#lanes = Array.from({ length: laneCount }, () => []);
-    this.#busy = Array.from({ length: laneCount }, () => ({ time: [] }));
+    this.#lanes = Array.from({ length: this.rowCount }, () => []);
+    this.#busy = Array.from({ length: this.rowCount }, () => ({ time: [] }));
   }
 
   /** Columns touched by a chunk, using the same boundaries as accumulation. */
@@ -92,8 +96,11 @@ export class OverviewPixels {
   add({ chunk, placement, colors }: OverviewChunk, from: number, to: number) {
     if (!placement) return;
     const [start, end] = this.domain;
+    const compressed = this.rowCount < this.laneCount;
     for (let i = from; i < to; i++) {
-      const row = itemAt(placement.row, i), lane = this.#lanes[row], busy = this.#busy[row];
+      const laneIndex = itemAt(placement.row, i);
+      const row = compressed ? overviewDeviceRow(laneIndex, this.rowCount, this.laneCount) : laneIndex;
+      const lane = this.#lanes[row], busy = this.#busy[row];
       if (!lane || !busy) continue;
       const bar = 'bar' in placement ? itemAt(placement.bar, i) : i;
       const barStart = itemAt(chunk.start, bar), barEnd = itemAt(chunk.end, bar);
@@ -153,7 +160,7 @@ export class OverviewPixels {
   }
 
   paint(from: number, to: number, visit: (lane: number, x: number, color: number, strength: number) => void) {
-    for (let row = 0; row < this.laneCount; row++) {
+    for (let row = 0; row < this.rowCount; row++) {
       const lane = itemAt(this.#lanes, row), busy = itemAt(this.#busy, row);
       for (let x = from; x < to; x++) {
         let winner = -1, best = POINT;

@@ -25,12 +25,13 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview }: { keymap
     { heading: m('timelineHelpMouse'), lines: [
       line('time.zoom'), line('rows.zoom'), line('both.zoom'), line('time.pan'), line('range.pick', 'view.drag'),
       m('timelineHelpTimeAxis'), m('timelineHelpRowNames'), m('timelineHelpDoubleClick'),
+      overview ? m('timelineOverviewMouse', { strip: m('timelineOverview') }) : '',
     ] },
     { heading: m('timelineHelpKeyboard'), lines: [
       zoom, line('rows.taller', 'rows.shorter'),
       [`${bindingLabel(VIEW_UNDO_BINDING, lang)}: ${m('timelineUndo')}`, line('view.all')].filter(Boolean).join(' · '),
       m('timelineHelpNavigate'), m('timelineHelpEnter'), m('timelineHelpRange'), m('timelineHelpEscape'),
-      overview ? m('timelineOverviewKeys', overviewKeyLabels(lang)) : '',
+      overview ? m('timelineOverviewKeys', { ...overviewKeyLabels(lang), strip: m('timelineOverview') }) : '',
     ] },
   ];
   return <InfoTip label={m('laneHowToInteract')} descriptionId={descriptionId}>

@@ -20,9 +20,7 @@ import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, ty
 
 export type OverviewEnvironment = {
   ratio: number;
-  palette: TimelinePaint['palette'];
-  colors: readonly string[];
-  fallback: string;
+  color: (token: ThemeColorToken) => string;
 };
 
 /** Room for a row name such as a pair of Modules with its motion. */
@@ -63,10 +61,12 @@ export type TimelineState = {
   onPlotWidth?: (width: number) => void;
   onOverviewTime?: (time: AxisRange) => void;
   onOverviewEnvironment?: (environment: OverviewEnvironment) => void;
+  onViewChange?: (view: TimelineViewStore) => void;
 };
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
-export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, view: TimelineViewStore) {
+export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, initialView: TimelineViewStore) {
+  let view = initialView;
   let state = first; const { root, scroll, spacer, canvas } = elements;
   let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
   /** How far, in rows, the top of the view stands under the top of its row. */
@@ -511,10 +511,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function move(by: MovedBy, run: () => void, kind: 'move' | 'back' = 'move') {
     view.during(() => {
       // Code can follow a range without ending its drag. A drag of the view gives it back before the new move.
-      if (!owner?.active()) return;
-      owner.cancelHold();
+      owner?.cancelHold();
       if (by === 'person') host.dropDrag();
-      owner.begin(kind, by);
+      owner?.begin(kind, by);
       try { run(); } finally { owner?.end(kind); }
     });
   }
@@ -562,13 +561,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let overviewEnvironment: OverviewEnvironment | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    if (!state.onOverviewEnvironment) return;
-    const { palette } = state.paint;
-    const scoped = palette.map(({ colorToken }) => color(colorToken)), fallback = color('chart-remainder');
-    if (overviewEnvironment?.ratio === ratio && overviewEnvironment.palette === palette &&
-      overviewEnvironment.fallback === fallback && scoped.every((value, i) => value === overviewEnvironment?.colors[i])) return;
-    overviewEnvironment = { ratio, palette, colors: scoped, fallback };
-    state.onOverviewEnvironment(overviewEnvironment);
+    overviewEnvironment = { ratio, color };
+    state.onOverviewEnvironment?.(overviewEnvironment);
   }
   function readPlot() {
     if (!scroll.isConnected || !canvas.isConnected) return null;
@@ -585,10 +579,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     analysis: {
       during: run => view.during(run),
       onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows,
-      active: () => owner?.active() ?? false,
       take: (restore, release) => owner?.take('drag', restore, release),
-      cancelHold: () => owner?.cancelHold() ?? false,
-      interruptPointer: () => owner?.interruptPointer() ?? false,
       beginWheel: () => owner?.begin('wheel') ?? false,
       endWheel: () => owner?.end('wheel'), endKey: () => owner?.endKey(),
       onViewChange: offset => { owner?.keep(read(offset)); },
@@ -625,8 +616,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
-  view.during(() => {
-    const attachment = view.attach({
+  function attach() {
+    return view.attach({
       apply: (next, by, run) => {
         if (!run) { move(by, () => { apply(next); }); return; }
         view.during(() => {
@@ -637,13 +628,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       },
       revealBar, read, effective,
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
-      // It still draws its own data until it is unmounted; only its gesture is over.
       leave: () => {
         const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
-        host.letDragGo();
         return seen ? { part: 0, wanted: null } : { part: topPart, wanted };
       },
-    }, first.data.revision);
+      continueOn: copy => {
+        view = copy;
+        owner = attach();
+        state.onViewChange?.(copy);
+      },
+    }, state.data.revision);
+  }
+  view.during(() => {
+    const attachment = attach();
     ({ part: topPart, wanted } = view.place);
     // Replacement may have finished a gesture. Start from what it left, after the revision has been chosen.
     shown = view.get();
@@ -652,6 +649,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     owner = attachment;
     owner.settle(read(), readPlot());
   });
+  state.onViewChange?.(view);
   const unobserveDock = observeDockPanelGeometry(root, { measure: measurePlot });
   const dockRoot = root.closest('[data-dock-layout]');
   dockRoot?.addEventListener(RESIZE_END, measurePlot);
@@ -739,8 +737,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
-    if (next.paint.palette !== last.paint.palette || next.onOverviewEnvironment !== last.onOverviewEnvironment) {
-      publishOverviewEnvironment(host.color, host.pixelRatio());
+    if (overviewEnvironment && next.onOverviewEnvironment !== last.onOverviewEnvironment) {
+      next.onOverviewEnvironment?.(overviewEnvironment);
     }
     if (next.onOverviewTime !== last.onOverviewTime) { overviewTime = undefined; host.schedule(); }
     if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth());
@@ -752,7 +750,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   return {
     overview: {
-      active: () => owner?.active() ?? false,
       time: host.view,
       wheelAction: (event: WheelEvent) => timeWheelAction(state.gestureOf(event, 'plot')),
       wheel: (time: AxisRange) => view.during(() => {
@@ -760,31 +757,24 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         host.setView(time);
         owner.keep(read());
       }),
-      take: (released: () => void, pointer = false) => {
+      take: (released: () => void) => {
         const before = host.view();
         const write = (time: AxisRange) => {
           host.setView(time);
           owner?.keep(read());
         };
-        const hold = owner?.take('overview', () => write(before), released, pointer);
+        const hold = owner?.take('overview', () => write(before), released);
         if (!hold) return;
         return {
           move: (time: AxisRange) => view.during(() => { if (hold.start()) write(time); }),
           finish: hold.finish,
         };
       },
-      cancelOther: () => view.during(() => {
-        if (!owner?.active()) return false;
-        if (owner.interruptPointer()) return true;
-        if (!host.dragging()) return false;
-        host.dropDrag();
-        return true;
-      }),
     },
     update: (next: TimelineState) => view.during(() => update(next)), view: host.view,
     goBack() {
       return view.during(() => {
-        if (host.dragging() || view.holding || !owner?.active()) return false;
+        if (host.dragging() || view.holding) return false;
         const offset = look();
         owner?.keep(read(offset));
         const next = owner?.back();
@@ -834,18 +824,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }),
     /** The keyboard's place after a key, brought into sight. */
     moveFocus: (key: FocusKey) => view.during(() => {
-      const ownsView = owner?.active();
-      if (host.dragging() || (ownsView && view.holding)) return;
+      if (host.dragging() || view.holding) return;
       owner?.end();
       const prev = focus;
       const top = look() ?? placeOffset();
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(top / rowHeight()), { view: host.view() });
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) chosen = { id: focus.chunk.barId(focus.bar), row: itemAt(state.layout.rows, focus.row) };
-        if (ownsView) {
-          revealPlace(focus);
-          owner?.keep(read());
-        }
+        revealPlace(focus);
+        owner?.keep(read());
         host.schedule(false);
       }
       sayFocus();
@@ -914,7 +901,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const row = Math.floor(y / drawn.strip.frame.rowHeight), whole = drawn.strip.layout.rows[row]?.label;
       return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
     },
-    clearHover: host.clearHover, dragging: () => host.dragging() || (owner?.active() && view.holding),
+    clearHover: host.clearHover, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);

@@ -38,6 +38,7 @@ export type ViewTarget = {
   limits: () => TimelineTimeLimits;
   /** Ends the gesture under way and returns the row place to keep, asked while this timeline may still publish. */
   leave?: () => { part: number; wanted: string | null };
+  continueOn?: (view: TimelineViewStore) => void;
 };
 /** Where a mounted timeline sits on screen, for a scatter that shares its view to line up with it. Internal to the store, not on `TimelineView`. */
 export type TimelinePlotBox = {
@@ -125,7 +126,7 @@ export class TimelineViewStore implements TimelineView {
   #revision: string | null = null;
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
-  #hold: (ViewHold & { kind: HoldKind; pointer: boolean }) | null = null;
+  #hold: (ViewHold & { kind: HoldKind }) | null = null;
   #handHeight: number;
   readonly #escapes = new Set<EscapeTarget>();
   readonly steps = new ViewSteps();
@@ -222,11 +223,11 @@ export class TimelineViewStore implements TimelineView {
     if (kind?.startsWith('key:') && (code === undefined || kind === `key:${code}`)) this.end(kind);
   }
   /** A single attachment owns a draft until it releases it or gives back its starting view. */
-  #take(kind: HoldKind, restore: () => void, release: () => void, pointer: boolean): ViewHold | undefined {
+  #take(kind: HoldKind, restore: () => void, release: () => void): ViewHold | undefined {
     if (this.#hold) return;
     let started = false;
     const hold = {
-      kind, pointer,
+      kind,
       start: () => {
         if (this.#hold !== hold) return false;
         if (!started) {
@@ -239,11 +240,11 @@ export class TimelineViewStore implements TimelineView {
       finish: (cancel: boolean) => this.during(() => {
         if (this.#hold !== hold) return;
         this.#hold = null;
+        release();
         if (started && cancel) {
           if (kind === 'overview') this.#followOverview = true;
           restore();
         }
-        release();
         if (started) this.end(kind, !cancel);
         else this.refreshSteps();
       }),
@@ -343,20 +344,23 @@ export class TimelineViewStore implements TimelineView {
     const attachment = { target };
     const publish = <T>(run: () => T) => this.#attachment === attachment ? run() : undefined;
     this.during(() => {
+      const outgoing = this.#target;
       this.#leave();
+      const copy = outgoing?.continueOn && new TimelineViewStore(this.initial);
+      if (copy) {
+        copy.#state = copy.#reported = copy.#settled = this.#state;
+        copy.#place = this.#place;
+        copy.#revision = this.#revision;
+        copy.#handHeight = this.#handHeight;
+      }
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
+      if (copy) outgoing.continueOn?.(copy);
     });
     return {
-      active: () => this.#attachment === attachment,
-      take: (kind: HoldKind, restore: () => void, release: () => void, pointer = true) =>
-        publish(() => this.#take(kind, restore, release, pointer)),
+      take: (kind: HoldKind, restore: () => void, release: () => void) =>
+        publish(() => this.#take(kind, restore, release)),
       cancelHold: (kind?: HoldKind) => publish(() => this.cancelHold(kind)) ?? false,
-      interruptPointer: () => publish(() => {
-        const alreadyPressed = this.#hold?.pointer ?? false;
-        this.cancelHold();
-        return alreadyPressed;
-      }) ?? false,
       keep: (state: TimelineViewState) => publish(() => this.keep(state)),
       begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
       end: (kind?: ViewRun, record?: boolean) => publish(() => this.end(kind, record)),

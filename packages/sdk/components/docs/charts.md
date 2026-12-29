@@ -166,7 +166,8 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 ```
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
-- `overview`를 켜면 전체 기간 그림 위에서 창을 옮기거나 양 끝을 조절할 수 있다. 본 시간선과 다른 행 순서나 배치를 쓰려면 `overview={overviewRows}`에 `TimelineRows`를 넘긴다.
+- `overview`를 켜면 전체 기간 띠에서 창을 옮기거나 양 끝을 조절할 수 있다. 창과 양 끝의 선은 실제 시각을 표시한다. 본 시간선과 다른 행 순서나 배치를 쓰려면 `overview={overviewRows}`에 `TimelineRows`를 넘긴다.
+- 같은 `view`에 새 시간선을 연결하면 이전 시간선의 띠와 도구는 자체 보기를 조절한다. 연결한 산점도는 공유 보기를 따른다.
 - 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.

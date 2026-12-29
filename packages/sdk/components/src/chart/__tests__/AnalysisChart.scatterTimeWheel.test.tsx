@@ -1,5 +1,5 @@
-import { Profiler } from 'react';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { Profiler, StrictMode } from 'react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { CustomChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
@@ -216,7 +216,7 @@ afterEach(() => {
 });
 
 it('moves the paired scatter axis during an overview drag, before release', async () => {
-  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
   const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 3 * HOUR] });
   const { getByRole, record } = await mountPair({ view, overview: true });
   const slider = getByRole('slider', { name: /^전체 기간/u });
@@ -235,7 +235,7 @@ it('moves the paired scatter axis during an overview drag, before release', asyn
   fireEvent.pointerUp(track, { clientX: start + width / 6 });
 });
 
-it.each(['plot wheel', 'scatter wheel', 'second touch', 'window blur', 'hidden document', 'remove overview'] as const)(
+it.each(['plot wheel', 'scatter wheel', 'second touch', 'scatter touch', 'scatter primary', 'window blur', 'hidden document', 'remove overview'] as const)(
   'keeps the painted timeline and scatter periods together across %s',
   async input => {
     vi.stubGlobal('PointerEvent', class extends MouseEvent {
@@ -291,8 +291,10 @@ it.each(['plot wheel', 'scatter wheel', 'second touch', 'window blur', 'hidden d
       fireEvent.pointerUp(track, { ...moved, buttons: 0 });
       expect(view.steps.canGoBack()).toBe(true);
       fireEvent.keyDown(slider, { ctrlKey: true, code: 'KeyZ', key: 'z' });
-    } else if (input === 'second touch') {
-      fireEvent.pointerDown(canvas, { ...point, clientX: 300, isPrimary: false, pointerId: 8 });
+    } else if (input === 'second touch' || input === 'scatter touch' || input === 'scatter primary') {
+      fireEvent.pointerDown(input === 'second touch' ? canvas : record.dom, {
+        ...point, clientX: 300, isPrimary: input === 'scatter primary', pointerId: 8,
+      });
     } else if (input === 'hidden document') {
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
       fireEvent(document, new Event('visibilitychange'));
@@ -319,6 +321,92 @@ const stripWheelCases: { chartKeys: JsonValue; key: string; ctrlKey: boolean }[]
   { chartKeys: { v: 1, set: 'letters', own: {} }, key: 'KeyZ', ctrlKey: false },
   { chartKeys: { v: 1, set: 'ctrl', own: { 'both.zoom': 'Mod+Wheel' } }, key: '', ctrlKey: true },
 ];
+
+it.each((['plot', 'axis', 'names', 'strip key'] as const).flatMap(surface =>
+  [true, false].map(primary => [surface, primary] as const),
+))('cancels %s when the scatter receives another press (primary=%s)', async (surface, isPrimary) => {
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  });
+  const origin = [T0 + HOUR, T0 + 3 * HOUR] as const;
+  const view = new TimelineViewStore({ time: origin });
+  const { canvas, getByRole, record } = await mountPair({ view, overview: true });
+  const root = getByRole('region', { name: 'Motions' });
+  const on = surface === 'axis' ? root.querySelector('canvas[aria-hidden]')! : canvas;
+  const add = vi.spyOn(window, 'addEventListener'), remove = vi.spyOn(window, 'removeEventListener');
+  const held = new Set<number>();
+  Object.assign(on, {
+    setPointerCapture: (id: number) => held.add(id),
+    hasPointerCapture: (id: number) => held.has(id),
+    releasePointerCapture: (id: number) => held.delete(id),
+  });
+  const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  const at = { clientX: surface === 'names' ? 20 : 280, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+  if (surface === 'strip key') fireEvent.keyDown(getByRole('slider'), { key: 'ArrowRight', code: 'ArrowRight' });
+  else {
+    fireEvent.pointerDown(on, at);
+    fireEvent.pointerMove(on, { ...at, clientX: at.clientX + 40, clientY: 52 });
+  }
+  expect(view.get()).not.toMatchObject({ time: origin, rowHeight: 24 });
+  fireEvent.pointerDown(record.dom, { pointerId: 8, buttons: 1, isPrimary });
+  fireEvent.pointerUp(on, { ...at, buttons: 0 });
+  await frame();
+  expect(view.get()).toMatchObject({ time: origin, rowHeight: 24 });
+  expect(liveX(record.instance)).toEqual(origin);
+  expect(view.steps.canGoBack()).toBe(false);
+  expect(held.size).toBe(0);
+  const installed = add.mock.calls.filter(([, , options]) => options === true);
+  expect(installed.length).toBeGreaterThan(0);
+  expect(remove.mock.calls).toEqual(expect.arrayContaining(installed));
+});
+
+it.each([false, true])('keeps the shared scatter period through local strip moves after handover (StrictMode=%s)', async strict => {
+  stubCanvas2d();
+  const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 3 * HOUR] });
+  const tl = makeTimeline();
+  const pair = (newer: boolean) => {
+    const content = <I18nProvider>
+      <Timeline ariaLabel="Older" {...tl} view={view} height={180} overview />
+      {newer && <Timeline ariaLabel="Newer" {...tl} view={view} height={180} overview />}
+      <AnalysisChart chartId="tv-handover" title="Runs" unit="ms" spec={makeSpec(view)} />
+    </I18nProvider>;
+    return strict ? <StrictMode>{content}</StrictMode> : content;
+  };
+  const app = render(pair(false));
+  await act(() => vi.dynamicImportSettled());
+  const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  await frame();
+  app.rerender(pair(true)); await frame();
+  const older = within(app.getByRole('region', { name: 'Older' })), strip = older.getByRole('slider');
+  const undo = older.getByRole('button', { name: '보기 되돌리기' });
+  const all = older.getByRole('button', { name: '모든 행 보기' });
+  const record = state.instances.find(instance => !instance.instance.isDisposed())!;
+  const before = view.get(), period = liveX(record.instance);
+  const value = () => Number(strip.getAttribute('aria-valuenow'));
+  const key = { code: 'ArrowRight', key: 'ArrowRight' };
+  for (const newer of [true, false]) {
+    if (!newer) { app.rerender(pair(false)); await frame(); }
+    const at = value();
+    fireEvent.keyDown(strip, key);
+    fireEvent.keyUp(strip, key); await frame();
+    expect(value()).toBe(at + HOUR / 2);
+    fireEvent.wheel(strip, { shiftKey: true, deltaX: 40 }); await frame();
+    expect(value()).toBeGreaterThan(at + HOUR / 2);
+    fireEvent.click(undo); await frame();
+    expect(value()).toBe(at + HOUR / 2);
+    fireEvent.click(all); await frame();
+    expect(all).toHaveAttribute('aria-pressed', String(newer));
+    expect(view.get()).toEqual(before);
+    expect(view.steps.canGoBack()).toBe(false);
+    expect(liveX(record.instance)).toEqual(period);
+  }
+});
 it.each(stripWheelCases)('uses the time part of combined zoom over the strip ($chartKeys.set)', async ({ chartKeys, key, ctrlKey }) => {
   const { getByRole, view } = await mountPair({ chartKeys, overview: true });
   if (key) fireEvent.keyDown(window, { code: key });

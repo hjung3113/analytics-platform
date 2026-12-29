@@ -28,6 +28,7 @@ import { createHeldKeys, isEditable } from './input/heldKeys';
 import { timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
+import { EMPTY_OVERVIEW_PRESENTATION } from './timeline/TimelineOverviewPicture';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
@@ -40,7 +41,7 @@ import { createTimelineRenderer, NAME_GUTTER, type OverviewEnvironment, type Tim
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
-import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
+import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
 
@@ -133,6 +134,7 @@ export function Timeline(props: TimelineProps) {
   const [plotWidth, setPlotWidth] = useState<number>();
   const [overviewTime, setOverviewTime] = useState<AxisRange>();
   const [overviewEnvironment, setOverviewEnvironment] = useState<OverviewEnvironment>();
+  const [overviewPresentation, setOverviewPresentation] = useState(EMPTY_OVERVIEW_PRESENTATION);
   const overviewInput = useCallback(() => engine.current?.overview, []);
   const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   useLayoutEffect(() => {
@@ -147,8 +149,10 @@ export function Timeline(props: TimelineProps) {
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
-  const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
+  const attached = local?.of === view ? local.view : view;
+  const allRows = useSyncExternalStore(useCallback(changed => attached.subscribe(changed, { when: 'frame' }), [attached]), () => attached.get().rowHeight === 'all', () => false);
+  const canGoBack = useSyncExternalStore(attached.steps.subscribe, attached.steps.canGoBack, attached.steps.canGoBack);
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -223,6 +227,7 @@ export function Timeline(props: TimelineProps) {
     onPlotWidth: props.overview ? setPlotWidth : undefined,
     onOverviewTime: props.overview ? setOverviewTime : undefined,
     onOverviewEnvironment: props.overview ? setOverviewEnvironment : undefined,
+    onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
@@ -254,8 +259,8 @@ export function Timeline(props: TimelineProps) {
   /** The button goes away with the range. */
   function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
-    const { rowHeight } = view.get();
-    engine.current?.setRowHeight(rowHeight === 'all' ? view.handHeight : 'all');
+    const { rowHeight } = attached.get();
+    engine.current?.setRowHeight(rowHeight === 'all' ? attached.handHeight : 'all');
   }
   // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
   function endDrag(): boolean {
@@ -383,7 +388,8 @@ export function Timeline(props: TimelineProps) {
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
-      {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
+      {(['gap', 'failed', 'loading'] as const).filter(kind => (props.overview ? overviewPresentation.times : empty).some(time => time.kind === kind)).map(kind =>
+        <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{props.overview && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
     <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
@@ -414,6 +420,7 @@ export function Timeline(props: TimelineProps) {
         </div>}
         {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
           input={overviewInput} current={overviewTime} environment={overviewEnvironment} watchSlider={watchOverview}
+          presentation={overviewPresentation} publish={setOverviewPresentation}
           gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
       </div>
     </div>

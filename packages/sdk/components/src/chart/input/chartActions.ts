@@ -98,6 +98,7 @@ export const OVERVIEW_KEYS = {
 
 /** The time component of a wheel action on a surface that has no row zoom. */
 export function timeWheelAction(action: string | null): 'time.zoom' | 'time.pan' | null {
+  if (action === 'view.drag') return 'time.pan';
   if (action === 'time.pan') return action;
   return action === 'time.zoom' || action === 'both.zoom' ? 'time.zoom' : null;
 }

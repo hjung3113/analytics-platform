@@ -3,7 +3,7 @@ export const WHEEL_REST_MS = 150;
 
 export type OverviewGrip = 'window' | 'start' | 'end';
 
-/** Displacement is measured against the exact times at press, including when the painted grip is wider. */
+/** Displacement from the grabbed time, bounded by the full period and the minimum window length. */
 export function moveOverviewRange(
   [start, end]: readonly [number, number], delta: number, grip: OverviewGrip,
   domain: readonly [number, number], leastSpan = 0,
