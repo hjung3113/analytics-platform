@@ -74,7 +74,7 @@ describe.each(screens)('%s', (_name, element) => {
     fireEvent.click(button);
     await waitFor(() => expect(button).not.toBeInTheDocument());
     expect(screen.queryByText('잠시 후 다시 시도해 주세요.')).toBeNull();
-  }, 15000);
+  });
 });
 
 describe('respond', () => {

@@ -48,6 +48,7 @@ function relativeSourceLiteral(node) {
 
 const workspaceStorageTestReader = fileURLToPath(new URL('../../test-support/storedPercent', import.meta.url));
 const vitestProjectsHelper = fileURLToPath(new URL('../../test-support/vitest-projects.mjs', import.meta.url));
+const testLimitsHelper = fileURLToPath(new URL('../../test-support/test-limits.mjs', import.meta.url));
 
 const noRelativePackageEscape = {
   meta: {
@@ -87,6 +88,8 @@ const noRelativePackageEscape = {
       if (test && resolved === workspaceStorageTestReader) return;
       const vitestConfig = /(?:^|\/)vitest\.config\.[cm]?[jt]s$/.test(context.filename);
       if (vitestConfig && resolved === vitestProjectsHelper) return;
+      const testConfig = /(?:^|\/)(?:vitest(?:\.[^/]+)?|vite)\.config\.[cm]?[jt]s$/.test(context.filename);
+      if (testConfig && resolved === testLimitsHelper) return;
       if (resolved !== owner.root && !resolved.startsWith(owner.root + path.sep)) {
         context.report({
           node: source,

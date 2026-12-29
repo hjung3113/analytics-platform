@@ -2,6 +2,11 @@
 
 `vitest-projects.mjs` splits a jsdom-default package's Vitest suite; `node-project-setup.mjs` runs first in the split `node` project and `vm-project-setup.mjs` first in a `vmForks` jsdom project. Shared rules are in [`tooling/AGENTS.md`](../AGENTS.md).
 
+## test-limits.mjs (#5053)
+
+- Exports `testLimits` (`{ testTimeout: 15_000 }`). Every workspace Vitest/Vite test config spreads `...testLimits` first in `test`; packages that need longer override `testTimeout` after the spread with a comment.
+- Self-test, in the `ci.yml` static step: `node --test tooling/test-support/test-limits.test.mjs` (resolves effective limits via `vitest/node`, projects included).
+
 ## late-timers-setup.mjs (#4716)
 
 - A package with jsdom tests lists it first in `setupFiles`, or gets it from `splitNodeAndJsdomProjects`, and hashes it in its Turbo `test` inputs. The file then waits for the 0 ms timers its `afterEach` and `afterAll` left (Radix sets one); the header lists what is not covered. Do not unmount in a cleanup returned from a file-level `beforeAll`. No `dangerouslyIgnoreUnhandledErrors`.

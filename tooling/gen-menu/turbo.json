@@ -9,6 +9,7 @@
         "GEN_MENU_PROBE"
       ],
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/menus/*/*/src/**",
         "$TURBO_ROOT$/menus/*/*/package.json",

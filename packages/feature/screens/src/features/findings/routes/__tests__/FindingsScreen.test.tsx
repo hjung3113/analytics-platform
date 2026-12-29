@@ -797,5 +797,5 @@ describe('FindingsScreen under a host seam', () => {
 
     expect(listUrls).toHaveLength(failedReads + 1);
     expect(listUrls.at(-1)?.search).toBe(failed?.search);
-  }, 15000);
+  });
 });

@@ -36,4 +36,4 @@ it('a refused save explains the limits with the contracts constants (#2514 Q4)',
   await userEvent.type(screen.getByRole('textbox', { name: '묶음 이름' }), '비교');
   await userEvent.click(screen.getByRole('button', { name: '묶기' }));
   expect((await screen.findAllByText('열 묶음은 7개, 묶음당 열은 500개까지 저장할 수 있습니다. 열과 묶음 ID는 200자, 선언 정보는 16,384자 이내여야 합니다.')).length).toBeGreaterThan(0);
-}, 15_000);
+});

@@ -78,7 +78,7 @@ export const renderFiles = (i: MenuInputs, date = new Date().toISOString().slice
   { relPath: 'eslint.config.js', content: `export { menu as default } from '${PACKAGE_PREFIX}eslint-config';\n` },
   {
     relPath: 'vitest.config.ts',
-    content: `import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { environment: 'node' } });\n`,
+    content: `import { defineConfig } from 'vitest/config';\nimport { testLimits } from '../../../tooling/test-support/test-limits.mjs';\n\nexport default defineConfig({ test: { ...testLimits, environment: 'node' } });\n`,
   },
   { relPath: 'src/styles.css', content: `@source "./";\n` },
   { relPath: 'src/endpoints.ts', content: endpointsTs(i) },

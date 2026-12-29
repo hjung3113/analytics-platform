@@ -2985,7 +2985,7 @@ describe('kept Timeline row', () => {
       } else expect(tooltip()?.textContent ?? '').toBe('');
     }
     t.unmount();
-  }, 8000);
+  });
 });
 
 describe('the history of the view and folded groups', () => {

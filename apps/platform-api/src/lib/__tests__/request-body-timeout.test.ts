@@ -66,7 +66,7 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
     const exchange = await slowPost(port, '/long', { bytes: 100, tickMs: 40 });
     expect(exchange.status).toBe('HTTP/1.1 408 Request Timeout');
     expect(exchange.closedAfterMs).toBeGreaterThanOrEqual(LONG_MS - 40);
-  }, 15_000);
+  });
 
   it.each([
     ['an unmatched path (the not-found handler reads the body first)', '/missing', 'HTTP/1.1 408 Request Timeout', 1],
