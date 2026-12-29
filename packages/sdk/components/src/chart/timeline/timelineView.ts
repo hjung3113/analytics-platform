@@ -96,9 +96,14 @@ export class TimelineViewStore implements TimelineView {
     const last = this.#reported; this.#state = state;
     if (last && last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
     this.#reported = state;
-    for (const listener of [...this.#listeners.frame]) listener(state);
+    // Set before anyone hears of it: a listener that moves the view again starts its own wait, and this older one must not take its place.
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => { this.#timer = null; for (const listener of [...this.#listeners.settled]) listener(state); }, SETTLED_MS);
+    for (const listener of [...this.#listeners.frame]) {
+      // A newer view, or another query, came from a listener: the rest have heard of it, or have nothing to hear.
+      if (this.#reported !== state) break;
+      listener(state);
+    }
   }
 }
 

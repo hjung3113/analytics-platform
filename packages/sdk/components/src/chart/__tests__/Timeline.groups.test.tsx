@@ -1902,6 +1902,29 @@ describe('kept Timeline row', () => {
     expect(t.view.get().topRowId).toBe('r7');
   });
 
+  it('C59 a listener that moves the view again has the last word, on every listener and once settled', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), later = vi.fn(), settled = vi.fn();
+    view.subscribe(state => { if (state.topRowId === 'r2') view.set({ topRowId: 'r7' }); }, { when: 'frame' });
+    view.subscribe(state => { later(state.topRowId); }, { when: 'frame' });
+    view.subscribe(state => { settled(state.topRowId); }, { when: 'settled' });
+    view.set({ topRowId: 'r2' });
+    expect(view.get().topRowId).toBe('r7');
+    expect(later.mock.calls).toEqual([['r7']]);
+    vi.advanceTimersByTime(150);
+    expect(settled.mock.calls).toEqual([['r7']]);
+  });
+
+  it('C59 a listener that changes the query leaves nothing of the old one to settle', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), settled = vi.fn();
+    view.subscribe(() => { view.revision = 'next'; }, { when: 'frame' });
+    view.subscribe(settled, { when: 'settled' });
+    view.set({ topRowId: 'r2' });
+    vi.advanceTimersByTime(150);
+    expect(settled).not.toHaveBeenCalled();
+  });
+
   it('C28 keyboard menu uses the visible copy or the keyboard row', () => {
     const rows = { ...keptRows(), placements: new Map([['k', { bar: Uint32Array.of(0, 0, 0), row: Uint32Array.of(0, 8, 9) }]]) };
     const onBarMenu = vi.fn(), t = mount({ rows, onBarMenu, selectedBarId: 'a' });
