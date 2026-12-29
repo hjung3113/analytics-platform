@@ -31,7 +31,7 @@ import {
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { scopeRoomsFor } from '../../../components/PermissionScopeTargetFields';
+import { evaluateScopeTarget, PermissionScopeCandidatesStatus, type ScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { useMeBridge } from '../../../lib/api/me';
 import type { PermissionRequestDecisionAction } from '../../../lib/api/permission-admin';
@@ -358,6 +358,17 @@ export function PermissionRequestDecisionForm({
   const siteCandidateOffered = approvalScopeCandidates.some(
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
   );
+  const roomChosen = scopeNarrow.startsWith(ROOM_PREFIX);
+  const showSiteApproval = action === 'approve' && siteRequest !== null && (siteCandidateOffered || roomChosen);
+  const scopeCandidates = usePermissionScopeCandidates(request.requested_capability, showSiteApproval);
+  const siteApproval = showSiteApproval
+    ? evaluateScopeTarget(scopeCandidates, {
+        kind: 'site_room',
+        site: siteCandidateOffered ? siteRequest : '',
+        room: roomChosen ? scopeNarrow.slice(ROOM_PREFIX.length) : '',
+      }, 'grant', { showSite: false, copy: { ...GRANT_SCOPE_TEXT[lang], siteMissing: copy.reselectScope } })
+    : null;
+  const roomApprovalBlock = roomChosen && siteApproval !== null && siteApproval.kind !== 'ready' ? siteApproval.notice : null;
   const workspaceSettings = useWorkspaceSettings();
   const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
     WORKSPACE_SETTINGS_QUERY_KEY,
@@ -425,6 +436,7 @@ export function PermissionRequestDecisionForm({
   const submitDisabled =
     !hasDecisionActions ||
     (action === 'approve' && (scopeUnavailable || unresolvedGrant)) ||
+    roomApprovalBlock !== null ||
     reviewBlocked ||
     action === null ||
     !selfApprovalReady ||
@@ -437,6 +449,7 @@ export function PermissionRequestDecisionForm({
   const blockers: readonly [boolean, string][] = [
     [action === 'approve' && scopeUnavailable, copy.reselectScope],
     [action === 'approve' && unresolvedGrant, missingName],
+    [roomApprovalBlock !== null, roomApprovalBlock ?? ''],
     [selfApprovalForbidden, selfApprovalBlockReason ?? captureCopy.forbidden],
     [!selfApprovalReady, captureCopy.incomplete],
   ];
@@ -491,8 +504,8 @@ export function PermissionRequestDecisionForm({
       action,
       reason: reason.trim(),
       ...(action === 'approve' && grantedManagedSystemId !== undefined ? { grantedManagedSystemId } : {}),
-      ...(action === 'approve' && siteRequest !== null && scopeNarrow.startsWith(ROOM_PREFIX)
-        ? { grantedScope: { site: siteRequest, room: scopeNarrow.slice(ROOM_PREFIX.length) } }
+      ...(roomChosen && siteApproval?.kind === 'ready'
+        ? { grantedScope: { site: siteApproval.draft.site, room: siteApproval.draft.room } }
         : {}),
       ...(approvalExpirationChanged
         ? {
@@ -658,10 +671,11 @@ export function PermissionRequestDecisionForm({
           {decisionCopy.reviewAgain}
         </p>
       ) : null}
-      {action === 'approve' && siteRequest !== null && siteCandidateOffered ? (
+      {siteApproval !== null && siteRequest !== null ? (
         <SiteApprovalScopeSelect
-          capability={request.requested_capability}
           site={siteRequest}
+          target={siteApproval}
+          refetch={scopeCandidates.refetch}
           value={scopeNarrow}
           onChange={setScopeNarrow}
           disabled={mutation.isPending}
@@ -887,14 +901,16 @@ export function PermissionRequestDecisionForm({
 // Room names for narrowing come only from the candidate read (ADR-0154 decision 5); the selected detail carries
 // the requested target alone. Mounted only while a Site request is being approved.
 function SiteApprovalScopeSelect({
-  capability,
   site,
+  target,
+  refetch,
   value,
   onChange,
   disabled,
 }: {
-  capability: string;
   site: string;
+  target: ScopeTarget;
+  refetch: () => unknown;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -902,32 +918,35 @@ function SiteApprovalScopeSelect({
   const lang = useHostLang();
   const decisionCopy = PERMISSION_DECISION_TEXT[lang];
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
-  const candidates = usePermissionScopeCandidates(capability);
-  const rooms = candidates.data ? scopeRoomsFor(candidates.data, site, 'grant') : [];
+  const { kind, rooms } = target;
+  const shownValue = value === REQUESTED_SCOPE || rooms.includes(target.draft.room) ? value : '';
   return (
-    <label
-      htmlFor="permission-approval-scope"
-      className="flex flex-col gap-2 text-sm text-text-secondary"
-    >
-      {decisionCopy.approvalScope}
-      <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id="permission-approval-scope" aria-label={decisionCopy.approvalScope}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            <SelectItem value={REQUESTED_SCOPE}>{formatPermissionScopeTarget('site', site, undefined, lang)}</SelectItem>
-            {rooms.map((room) => (
-              <SelectItem key={room} value={`${ROOM_PREFIX}${room}`}>
-                {formatPermissionScopeTarget('site_room', site, room, lang)}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-      {candidates.isError ? (
-        <span className="text-xs text-text-danger-label">{scopeCopy.loadError}</span>
+    <>
+      <label
+        htmlFor="permission-approval-scope"
+        className="flex flex-col gap-2 text-sm text-text-secondary"
+      >
+        {decisionCopy.approvalScope}
+        <Select value={shownValue} onValueChange={onChange} disabled={disabled}>
+          <SelectTrigger id="permission-approval-scope" aria-label={decisionCopy.approvalScope}>
+            <SelectValue placeholder={scopeCopy.roomPlaceholder} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value={REQUESTED_SCOPE}>{formatPermissionScopeTarget('site', site, undefined, lang)}</SelectItem>
+              {rooms.map((room) => (
+                <SelectItem key={room} value={`${ROOM_PREFIX}${room}`}>
+                  {formatPermissionScopeTarget('site_room', site, room, lang)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </label>
+      {kind === 'error' ? (
+        <PermissionScopeCandidatesStatus id="permission-approval-scope-status"
+          state={{ kind, notice: target.notice }} refetch={refetch} retry={scopeCopy.retry} />
       ) : null}
-    </label>
+    </>
   );
 }

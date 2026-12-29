@@ -510,12 +510,11 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     </>
   );
 
-  const scopeFields = scopeKind !== null ? (
+  const scopeFields = scopeState !== null ? (
     <PermissionScopeTargetFields
       idPrefix="permission-request-scope"
-      capability={scopeCapability}
-      mode="request"
-      draft={{ kind: scopeKind, site: scopeSite, room: scopeRoom }}
+      target={scopeState}
+      refetch={scopeCandidates.refetch}
       onChange={(next) => {
         setScopeSite(next.site);
         setScopeRoom(next.room);
@@ -592,8 +591,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   // `scope.read` can still be requested while this read fails. An earlier list that is still shown offers more than that.
   const declaredNotice = declaredFailed ? (
     <PermissionScopeCandidatesStatus id="permission-request-declared-status"
-      candidates={{ isPending: false, isError: true, refetch: retryDeclared }}
-      copy={{ loading: COPY.declaredLoading, loadError: showScopeCapabilities ? COPY.declaredLoadError : COPY.declaredLoadErrorScopeReadOnly, retry: scopeCopy.retry }} />
+      state={{ kind: 'error', notice: showScopeCapabilities ? COPY.declaredLoadError : COPY.declaredLoadErrorScopeReadOnly }}
+      refetch={retryDeclared} retry={scopeCopy.retry} />
   ) : null;
 
   const managedSystemField = showManagedSystem ? (

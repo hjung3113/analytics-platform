@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { declaredCapabilitiesKey } from '../../../../lib/api/declared-capabilities';
 import * as registryReads from '../../../../lib/api/registry-reads';
@@ -8,6 +9,10 @@ import { adminDetailFixture } from '../../../../test/permission-details';
 import { scopeAdminDetailBody, scopeAdminRowBody } from '../../../../test/fixtures/permission-scope';
 import { PermissionRequestDecisionForm } from '../permission-request-decision-form';
 import { PermissionRequestDetail } from '../permission-request-detail';
+
+// The decision form reads scope candidates, so every host has a client as the app does.
+const client = new QueryClient();
+const render = (ui: ReactElement) => renderBare(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
 
 const state = vi.hoisted(() => ({ mutate: vi.fn() }));
 vi.mock('../useDecidePermissionRequest.js', () => ({ useDecidePermissionRequest: () => ({ mutate: state.mutate, reset: vi.fn(), isPending: false }) }));

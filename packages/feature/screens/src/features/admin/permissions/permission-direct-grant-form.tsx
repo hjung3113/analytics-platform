@@ -57,7 +57,6 @@ import {
 import {
   PermissionScopeTargetFields,
   evaluateScopeTarget,
-  scopeTargetMissing,
 } from '../../../components/PermissionScopeTargetFields';
 import { usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
@@ -322,6 +321,7 @@ export function PermissionDirectGrantForm({
   }, [open, draft, actorId, actors.actors]);
   const actorSelectId = React.useId();
   const recipientKindSelectId = React.useId();
+  const optionsErrorId = React.useId();
   const grantOptionsQuery = useQuery({
     queryKey: permissionGrantOptionsKey(actorId),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(actorId, signal),
@@ -546,7 +546,7 @@ export function PermissionDirectGrantForm({
             ) : null}
             {actorId !== '' && grantOptionsQuery.isError ? (
               <div className="flex items-center gap-2 text-xs text-text-danger-label">
-                <p>{directGrant.optionError}</p>
+                <p id={optionsErrorId}>{directGrant.optionError}</p>
                 <Button type="button" size="sm" variant="ghost" onClick={retryGrantOptions}>
                   {directGrant.retry}
                 </Button>
@@ -560,6 +560,8 @@ export function PermissionDirectGrantForm({
             <DirectGrantFields
               key={grantOptions.recipient.id}
               options={grantOptions}
+              optionsFailed={grantOptionsQuery.isError}
+              optionsErrorId={optionsErrorId}
               managedSystemNames={managedSystemNames}
               activeGrants={activeGrants}
               recipientActorType={selectedActor?.actor_type}
@@ -598,6 +600,8 @@ export function PermissionDirectGrantForm({
 
 function DirectGrantFields({
   options,
+  optionsFailed,
+  optionsErrorId,
   managedSystemNames,
   recipientActorType,
   recipientDirectoryActor,
@@ -616,6 +620,8 @@ function DirectGrantFields({
   initialExpirationDate = '',
 }: {
   options: PermissionGrantOptions;
+  optionsFailed: boolean;
+  optionsErrorId: string;
   managedSystemNames: Record<string, string>;
   /** Known from the workspace actor list; `undefined` while unconfirmed. */
   recipientActorType: 'internal_member' | 'system' | undefined;
@@ -727,28 +733,20 @@ function DirectGrantFields({
   const showScopeTarget = scopeGrant !== null && !(showScopeCapabilities && !selectedCandidate);
   const scopeCapability = selectedCandidate?.capability ?? 'scope.read';
   const scopeCatalog = usePermissionScopeCandidates(scopeCapability, showScopeTarget);
-  // Until the catalog has been read once there is nothing to judge a linked target against; the server still decides.
-  const missingScope = scopeDraft === null ? null : scopeTargetMissing(scopeDraft);
-  const scopeReady = scopeDraft === null || (missingScope === null && (scopeCatalog.data === undefined ||
-    evaluateScopeTarget({ isPending: false, isError: false, data: scopeCatalog.data }, scopeDraft, 'grant').kind === 'ready'));
-  // With no Site or process on offer the form shows no field to choose in, so the footer gives that cause.
-  const offeredScope = scopeDraft === null || !showScopeTarget ? null : evaluateScopeTarget(scopeCatalog, scopeDraft, 'grant', { copy: scopeCopy });
+  const scopeTarget = scopeDraft !== null && showScopeTarget
+    ? evaluateScopeTarget(scopeCatalog, scopeDraft, 'grant', {
+        copy: { ...scopeCopy, siteMissing: scopeDraft.kind === 'site_room' ? scopeCopy.siteAndRoomMissing : scopeCopy.siteMissing },
+      })
+    : null;
   const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
-  let missingScopeNotice: string | null = null;
   let selectedSummary = directGrant.noneSelected;
-  if (scopeDraft && selectedCandidate) {
-    if (!scopeReady && offeredScope !== null && (offeredScope.kind === 'loading' || offeredScope.kind === 'error' || offeredScope.kind === 'no-sites' || offeredScope.kind === 'no-rooms')) {
-      missingScopeNotice = offeredScope.notice;
-    } else if (missingScope === 'site') {
-      missingScopeNotice = scopeDraft.kind === 'site_room' ? scopeCopy.siteAndRoomMissing : scopeCopy.siteMissing;
-    } else if (missingScope === 'room') {
-      missingScopeNotice = scopeCopy.roomMissing;
-    }
-    if (missingScopeNotice !== null) {
-      selectedSummary = `${labelOf(selectedCandidate)} · ${missingScopeNotice}`;
-    } else if (scopeReady) {
-      const scopeLabel = formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang);
+  if (scopeTarget && selectedCandidate) {
+    if (scopeTarget.kind === 'ready' || scopeTarget.kind === 'checking') {
+      const { kind, site, room } = scopeTarget.draft;
+      const scopeLabel = formatPermissionScopeTarget(kind, site, room, lang);
       selectedSummary = directGrant.selected(`${labelOf(selectedCandidate)} · ${scopeLabel}`);
+    } else {
+      selectedSummary = `${labelOf(selectedCandidate)} · ${scopeTarget.notice}`;
     }
   } else if (selectedCandidate) {
     selectedSummary = directGrant.selected(selectedCandidates.map(labelOf).join(', '));
@@ -831,9 +829,11 @@ function DirectGrantFields({
   const blockers: readonly [boolean, string | { describedBy: string }][] = [
     [selfIdentityPending, directGrant.sessionLoading],
     [selfIdentityFailed, directGrant.sessionUnavailable],
+    [optionsFailed, { describedBy: optionsErrorId }],
     [optionsPending, directGrant.optionLoading],
     [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length, blocked.select],
-    [!scopeReady, missingScopeNotice === null ? blocked.select : { describedBy: summaryId }],
+    [scopeTarget !== null && scopeTarget.kind !== 'ready',
+      scopeTarget?.kind === 'checking' ? scopeTarget.notice : { describedBy: summaryId }],
     [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
     [preflightBlocked, blocked.preflight],
     [selfGrantForbidden, directGrant.selfForbidden],
@@ -865,11 +865,11 @@ function DirectGrantFields({
       ...(selectedCandidate.managed_system_id !== null
         ? { managed_system_id: selectedCandidate.managed_system_id }
         : {}),
-      ...(scopeDraft !== null
+      ...(scopeTarget !== null
         ? {
-            scope_kind: scopeDraft.kind,
-            scope_site: scopeDraft.site,
-            ...(scopeDraft.kind === 'site_room' ? { scope_room: scopeDraft.room } : {}),
+            scope_kind: scopeTarget.draft.kind,
+            scope_site: scopeTarget.draft.site,
+            ...(scopeTarget.draft.kind === 'site_room' ? { scope_room: scopeTarget.draft.room } : {}),
           }
         : {}),
       ...(expiration !== undefined ? { expires_at: expiration } : {}),
@@ -1002,12 +1002,11 @@ function DirectGrantFields({
               }} />
           </div>
         ) : null}
-        {scopeDraft !== null ? (!showScopeTarget ? null : (
+        {scopeDraft !== null ? (scopeTarget === null ? null : (
           <PermissionScopeTargetFields
             idPrefix="direct-grant-scope"
-            capability={scopeCapability}
-            mode="grant"
-            draft={scopeDraft}
+            target={scopeTarget}
+            refetch={scopeCatalog.refetch}
             onChange={(next) =>
               clearErrorAndUpdate(() => {
                 setScopeSite(next.site);

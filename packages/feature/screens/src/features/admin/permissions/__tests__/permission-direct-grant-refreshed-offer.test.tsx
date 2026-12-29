@@ -105,7 +105,9 @@ it.each([
   server.sites = sites;
   await reread(permissionScopeCandidatesKey);
   await waitFor(() => expect(screen.getByRole('combobox', { name: field })).toHaveTextContent(placeholder));
-  expect(grant()).toHaveAccessibleDescription('부여할 권한과 범위를 선택하세요.');
+  expect(grant()).toHaveAccessibleDescription(
+    `Site·공정 조회 · ${field === 'Site' ? 'Site와 공정을 선택하세요.' : '공정을 선택하세요.'}`,
+  );
   await user.click(grant());
   expect(mutations.single).not.toHaveBeenCalled();
   expect(reasonField()).toHaveValue(REASON);

@@ -3,6 +3,7 @@
 
 import { declaredCapabilitiesKey } from '../../../../lib/api/declared-capabilities';
 import type { AdminPermissionRequestRow } from '../../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../../lib/api/permission-scope-candidates';
 import {
   scopeAdminCoveredDetailBody,
   scopeAdminDetailBody,
@@ -10,7 +11,7 @@ import {
   scopeCandidatesBody,
 } from '../../../../test/fixtures/permission-scope';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -168,6 +169,76 @@ describe('review console — Site·공정 requests', () => {
     expect(screen.getByRole('radio', { name: '거절' })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: '명시적 거부' })).not.toBeInTheDocument();
   });
+});
+
+const APPROVAL_REASON = '검토를 마쳤습니다.';
+const APPROVAL_SCOPE_FAILURE = 'Site·공정 후보를 불러오지 못했습니다.';
+
+async function openSiteApproval(narrow: boolean) {
+  const detail = scopeAdminDetailBody(SITE_ROW);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrap = (request: typeof detail) => (
+    <QueryClientProvider client={client}>
+      <PermissionRequestDetail request={request} onClose={() => undefined} />
+    </QueryClientProvider>
+  );
+  const view = render(wrap(detail));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('radio', { name: '승인' }));
+  const scope = screen.getByRole('combobox', { name: '승인 범위' });
+  const reason = screen.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: APPROVAL_REASON } });
+  if (narrow) {
+    scope.focus();
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('option', { name: 'Site SITE-A · 공정 RA2' }));
+  }
+  const submit = screen.getByTestId('permission-decision-submit');
+  expect(submit).toBeEnabled();
+  return { client, submit, scope, reason, user, dropSite: () => view.rerender(wrap({ ...detail, approval_scope_candidates: [] })) };
+}
+
+it.each([
+  ['failed read', APPROVAL_SCOPE_FAILURE, 'Site SITE-A · 공정 RA2'],
+  ['room removed', '공정을 선택하세요.', '공정 선택'],
+  ['Site removed from the detail', '선택한 승인 범위를 더 이상 사용할 수 없습니다. 승인 범위를 다시 선택하세요.', '공정 선택'],
+] as const)('holds a narrowed approval after %s', async (change, notice, choice) => {
+  const { client, submit, scope, reason, user, dropSite } = await openSiteApproval(true);
+  if (change === 'Site removed from the detail') {
+    dropSite();
+  } else {
+    const sites = scopeCandidatesBody().sites.map(site => ({ ...site, rooms: site.rooms.filter(room => room.room !== 'RA2') }));
+    vi.mocked(fetch).mockResolvedValueOnce(change === 'failed read'
+      ? new Response('{}', { status: 500 })
+      : Response.json({ sites }));
+    await act(async () => { await client.invalidateQueries({ queryKey: permissionScopeCandidatesKey }); });
+  }
+  await waitFor(() => expect(scope).toHaveTextContent(choice));
+  if (change === 'failed read') expect(await screen.findByRole('alert')).toHaveTextContent(notice);
+  await user.click(submit);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleDescription(notice);
+  expect(screen.getByText(notice, { selector: 'span' })).toBeVisible();
+  expect(reason).toHaveValue(APPROVAL_REASON);
+  if (change === 'failed read') {
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(scope).toHaveTextContent(choice);
+  }
+});
+
+it('approves the whole requested Site when the narrowing-options read fails', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 500 }));
+  const { submit, scope, reason, user } = await openSiteApproval(false);
+  expect(await screen.findByText(APPROVAL_SCOPE_FAILURE)).toBeVisible();
+  expect(scope).toHaveTextContent('Site SITE-A 전체');
+  expect(submit).toBeEnabled();
+  expect(reason).toHaveValue(APPROVAL_REASON);
+  await user.click(submit);
+  expect(mocks.mutate).toHaveBeenCalledTimes(1);
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({ action: 'approve', reason: APPROVAL_REASON });
+  expect(mocks.mutate.mock.calls[0]?.[0]).not.toHaveProperty('grantedScope');
 });
 
 describe('review console — requests for a capability the bundle no longer declares (ADR-0157 decision 7)', () => {

@@ -1,7 +1,8 @@
 // #4873 — a department rule cannot carry a declared Site·process right. Synthetic names only (ADR-0151).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { permissionScopeCandidatesKey } from '../../../../lib/api/permission-scope-candidates';
 import { DepartmentRuleCreate } from '../department-rule-create';
 
 const ACTOR = '33333333-3333-4333-8333-333333333333';
@@ -28,6 +29,7 @@ function mount(grantScope: string) {
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><DepartmentRuleCreate onClose={vi.fn()} renderDetail={parts => <aside>{parts.body}{parts.footer}</aside>} /></QueryClientProvider>);
+  return client;
 }
 afterEach(() => { vi.unstubAllGlobals(); refuse = false; });
 
@@ -54,4 +56,37 @@ it('says the same when the server refuses a group that changed meanwhile', async
   await waitFor(() => expect(submit).toBeEnabled());
   fireEvent.click(submit);
   expect(await screen.findByText(REASON)).toBeInTheDocument();
+});
+
+it.each([
+  ['another Site replaces the selection', Response.json({ sites: [{ site: 'S2', label: 'S2', siteGranted: false, rooms: [] }] })],
+  ['the read fails', new Response('{}', { status: 500 })],
+] as const)('keeps the department draft and sends nothing when %s', async (change, response) => {
+  const client = mount('workspace');
+  fireEvent.click(await screen.findByRole('radio', { name: '조회 그룹' }));
+  const department = screen.getByLabelText('부서 이름');
+  fireEvent.change(department, { target: { value: '샘플팀' } });
+  for (const [name, option] of [['Site', 'S1'], ['공정', 'R1']] as const) {
+    fireEvent.keyDown(await screen.findByRole('combobox', { name }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+  }
+  const submit = screen.getByRole('button', { name: '저장' });
+  expect(submit).toBeEnabled();
+  vi.mocked(fetch).mockResolvedValueOnce(response);
+  await act(async () => { await client.invalidateQueries({ queryKey: permissionScopeCandidatesKey }); });
+  if (change === 'the read fails') {
+    const notice = 'Site·공정 후보를 불러오지 못했습니다.';
+    expect(await screen.findByRole('alert')).toHaveTextContent(notice);
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(notice);
+  } else {
+    const site = await screen.findByRole('combobox', { name: 'Site' });
+    expect(site).toHaveTextContent('Site 선택');
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(site).toHaveAccessibleDescription('Site를 선택하세요.');
+  }
+  await act(async () => { fireEvent.click(submit); });
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  expect(department).toHaveValue('샘플팀');
 });

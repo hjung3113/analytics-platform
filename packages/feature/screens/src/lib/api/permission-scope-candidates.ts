@@ -8,12 +8,21 @@ import {
 } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
 
+import { useConfirmedQueryValue } from '../query/useConfirmedQueryValue';
 import { apiRequest } from './client';
 
 export type { PermissionScopeCatalogCandidate };
 
 /** The common prefix: invalidating it refreshes the candidates of every capability. */
 export const permissionScopeCandidatesKey = ['permission-requests', 'scope-candidates'] as const;
+
+export interface ScopeCandidatesRead {
+  isPending: boolean;
+  isError: boolean;
+  data: readonly PermissionScopeCatalogCandidate[] | undefined;
+  refetch: () => unknown;
+  confirmed: boolean;
+}
 
 export async function fetchPermissionScopeCandidates(
   capability: string,
@@ -31,12 +40,15 @@ export async function fetchPermissionScopeCandidates(
   return response.data.sites;
 }
 
-export function usePermissionScopeCandidates(capability: string, enabled = true) {
-  return useQuery({
-    queryKey: [...permissionScopeCandidatesKey, capability],
+export function usePermissionScopeCandidates(capability: string, enabled = true): ScopeCandidatesRead {
+  const queryKey = [...permissionScopeCandidatesKey, capability];
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey,
     queryFn: ({ signal }) => fetchPermissionScopeCandidates(capability, signal),
     enabled,
     retry: false,
     staleTime: 30_000,
   });
+  const confirmed = useConfirmedQueryValue(queryKey).state === 'known';
+  return { data, isPending, isError, refetch, confirmed };
 }

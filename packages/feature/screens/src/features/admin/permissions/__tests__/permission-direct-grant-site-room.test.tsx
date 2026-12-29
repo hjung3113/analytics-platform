@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { permissionGrantOptionsKey } from '../../../../lib/api/permission-admin';
+import { permissionScopeCandidatesKey } from '../../../../lib/api/permission-scope-candidates';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { PermissionDirectGrantForm } from '../permission-direct-grant-form';
 
@@ -165,4 +166,134 @@ it('leaves the Site·process right of a group out of the batch', async () => {
   await user.click(screen.getByRole('button', { name: '권한 부여' }));
   await waitFor(() => expect(mutations.batch).toHaveBeenCalled());
   expect(mutations.batch.mock.calls[0]?.[0].body.items).toEqual([{ capability: 'workspace.read' }]);
+});
+
+const SCOPE_KEY = [...permissionScopeCandidatesKey, EDIT];
+const OPTIONS_KEY = permissionGrantOptionsKey(ACTOR);
+const SCOPE_LOADING = 'Site·공정 후보를 불러오는 중입니다.';
+const SCOPE_FAILURE = 'Site·공정 후보를 불러오지 못했습니다.';
+const OPTIONS_LOADING = '서버에서 허용한 권한 범위를 불러오는 중입니다.';
+const OPTIONS_FAILURE = '권한 범위를 불러오지 못했습니다.';
+const SELECTION = '선택: 샘플 편집 (ext.sample.edit) · Site S1 · 공정 R1';
+const REASON = '업무에 필요합니다';
+const reasonField = () => screen.getByLabelText('사유 · 필수');
+
+async function openRoomGrant() {
+  const { user, pick, client } = await openForm([read, candidate(EDIT, kinds)]);
+  await pick('범위 종류', 'Site·공정');
+  await user.click(await screen.findByRole('radio', { name: /샘플 편집/ }));
+  await pick('Site', 'S1');
+  await pick('공정', 'R1');
+  fireEvent.change(reasonField(), { target: { value: REASON } });
+  const submit = screen.getByRole('button', { name: '권한 부여' });
+  await waitFor(() => expect(submit).toBeEnabled());
+  return { user, client, submit };
+}
+
+async function expectClosed(submit: HTMLElement, description: string, footer = SELECTION) {
+  await waitFor(() => expect(submit).toHaveAccessibleDescription(description));
+  expect(submit).toBeDisabled();
+  expect(screen.getByTestId('direct-grant-selected')).toHaveTextContent(footer);
+  expect(reasonField()).toHaveValue(REASON);
+  await act(async () => { fireEvent.click(submit); });
+  expect(mutations.single).not.toHaveBeenCalled();
+  expect(mutations.batch).not.toHaveBeenCalled();
+}
+
+function holdResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(release => { resolve = release; });
+  return { promise, resolve };
+}
+
+function expectRoomChoice() {
+  expect(screen.getByRole('combobox', { name: 'Site' })).toHaveTextContent('S1');
+  expect(screen.getByRole('combobox', { name: '공정' })).toHaveTextContent('R1');
+}
+
+it('closes on a failed catalog refresh and retries with the same Site and process', async () => {
+  const { user, client, submit } = await openRoomGrant();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 500 }));
+  await act(async () => { await client.invalidateQueries({ queryKey: SCOPE_KEY }); });
+  expect(await screen.findByRole('alert')).toHaveTextContent(SCOPE_FAILURE);
+  expect(screen.queryByRole('combobox', { name: '공정' })).toBeNull();
+  const failure = `샘플 편집 (ext.sample.edit) · ${SCOPE_FAILURE}`;
+  await expectClosed(submit, failure, failure);
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(submit).toBeEnabled());
+  expectRoomChoice();
+  await user.click(submit);
+  expect(mutations.single.mock.calls[0]?.[0].body).toMatchObject({
+    capability: EDIT, scope_site: 'S1', scope_room: 'R1', reason: REASON,
+  });
+});
+
+it('keeps the same focused picker through refresh and releases the grant when it settles', async () => {
+  const { client, submit } = await openRoomGrant();
+  const focusedRoom = screen.getByRole('combobox', { name: '공정' });
+  focusedRoom.focus();
+  const held = holdResponse();
+  const fetchScope = vi.mocked(fetch).getMockImplementation();
+  if (!fetchScope) throw new Error('Scope response fixture was not installed');
+  vi.mocked(fetch).mockReturnValueOnce(held.promise);
+  let refresh: Promise<void> | undefined;
+  await act(async () => { refresh = client.invalidateQueries({ queryKey: SCOPE_KEY }); });
+  expectRoomChoice();
+  expect(focusedRoom).toHaveFocus();
+  await expectClosed(submit, SCOPE_LOADING);
+  await act(async () => {
+    held.resolve(await fetchScope(`${CANDIDATES}?capability=${EDIT}`));
+    await refresh;
+  });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(focusedRoom).toHaveFocus();
+  expectRoomChoice();
+});
+
+it('closes on an idle invalidation even though the selected process is still displayed', async () => {
+  const { client, submit } = await openRoomGrant();
+  await act(async () => { await client.invalidateQueries({ queryKey: SCOPE_KEY, refetchType: 'none' }); });
+  expectRoomChoice();
+  await expectClosed(submit, SCOPE_LOADING);
+});
+
+it.each(['options', 'scope'] as const)('waits for both reads when %s settles first', async (first) => {
+  const { client, submit } = await openRoomGrant();
+  const options = holdResponse();
+  const scope = holdResponse();
+  const respond = vi.mocked(fetch).getMockImplementation();
+  if (!respond) throw new Error('Grant response fixture was not installed');
+  const optionsPath = `/permissions/grant-options?actor_id=${ACTOR}`;
+  const scopePath = `${CANDIDATES}?capability=${EDIT}`;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    if (String(input) === scopePath) return scope.promise;
+    if (String(input).includes('grant-options')) return options.promise;
+    return respond(input, init);
+  });
+  await act(async () => {
+    void client.invalidateQueries({ queryKey: OPTIONS_KEY });
+    void client.invalidateQueries({ queryKey: SCOPE_KEY });
+  });
+  expectRoomChoice();
+  await expectClosed(submit, OPTIONS_LOADING);
+  await act(async () => {
+    if (first === 'options') options.resolve(await respond(optionsPath));
+    else scope.resolve(await respond(scopePath));
+  });
+  expectRoomChoice();
+  await expectClosed(submit, first === 'options' ? SCOPE_LOADING : OPTIONS_LOADING);
+  await act(async () => {
+    if (first === 'options') scope.resolve(await respond(scopePath));
+    else options.resolve(await respond(optionsPath));
+  });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expectRoomChoice();
+});
+
+it('describes a failed options refresh while keeping a confirmed process visible', async () => {
+  const { client, submit } = await openRoomGrant();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 500 }));
+  await act(async () => { await client.invalidateQueries({ queryKey: OPTIONS_KEY }); });
+  expectRoomChoice();
+  await expectClosed(submit, OPTIONS_FAILURE);
 });
