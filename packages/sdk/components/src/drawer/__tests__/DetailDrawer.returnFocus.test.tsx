@@ -201,6 +201,15 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     expect(document.activeElement).toBe(screen.getByTestId('list-target'));
   });
 
+  it('keeps the drawer the owner of the focus in its dialog when that dialog is only pressed', async () => {
+    const view = render(tree(<ListLeaveHost isInList={true} withPortalDialog />));
+    screen.getByRole('button', { name: 'modal action' }).focus();
+    fireEvent.pointerDown(screen.getByRole('dialog', { name: 'drawer modal' }));
+    view.rerender(tree(<ListLeaveHost isInList={false} withPortalDialog />));
+    await vi.runAllTimersAsync();
+    expect(document.activeElement).toBe(screen.getByTestId('list-target'));
+  });
+
   it('moves focus to the list when a dialog opened by the drawer had focus', async () => {
     const view = render(tree(<ListLeaveHost isInList={true} withPortalDialog />));
     const modalButton = screen.getByRole('button', { name: 'modal action' });

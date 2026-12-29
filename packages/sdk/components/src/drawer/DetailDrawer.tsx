@@ -158,6 +158,8 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
+  // A press in a dialog the panel opened reaches the document first, as an outside one; React then tells the panel, which takes the record back.
+  const insideBeforePress = useRef(false);
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
   const movingTo = useRef<HTMLElement | null>(null);
   const id = useId();
@@ -241,6 +243,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         if (!focusInside.current) return;
         // The list of an expanded drawer is inert until this commit ends.
         queueMicrotask(() => {
+          // eslint-disable-next-line react-hooks/exhaustive-deps -- the list as it stands after this commit takes the focus, not a mount-time copy
           const list = listFocusRef.current;
           if (isFocusUnclaimed() && canHoldFocus(list)) list.focus({ preventScroll: true });
         });
@@ -280,6 +283,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   useLayoutEffect(() => {
     // A pointerdown outside the panel is the user choosing a focus destination (often body).
     const onPointerDown = (e: PointerEvent) => {
+      insideBeforePress.current = focusInside.current;
       if (panel.current?.contains(e.target as Node)) return;
       focusInside.current = false;
       movingTo.current = null;
@@ -342,7 +346,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
     onFocus={() => { focusInside.current = true; movingTo.current = null; }}
-    onPointerDownCapture={() => { movingTo.current = null; }}
+    onPointerDownCapture={() => { focusInside.current = insideBeforePress.current; movingTo.current = null; }}
     onBlur={e => {
       const to = e.relatedTarget as Node | null;
       if (to && !panel.current?.contains(to)) focusInside.current = false;
