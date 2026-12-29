@@ -119,7 +119,7 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
 /**
  * Length of a period for display, in hours and never in days (#5059): `24시간`, `168시간`, `1시간 30분`, `45분`, and seconds only when there are
  * some; English `24h`, `1h 30m`. Takes two wall clocks, or a length in seconds, of which a fraction is dropped. Null when there is no length to
- * show: an open, empty or reversed range, or less than one whole second. Another rule than `periodSpan` (a relative period) and the charts' `formatDurationMs`.
+ * show: an open, empty or reversed range, less than one whole second, or seconds that are not a finite number. Another rule than `periodSpan` (a relative period) and the charts' `formatDurationMs`.
  */
 export function formatPeriodLength(range: { from: string | null; to: string | null } | { seconds: number }, lang: 'ko' | 'en'): string | null {
   let seconds = 'seconds' in range ? range.seconds : Number.NaN;
