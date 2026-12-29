@@ -242,7 +242,7 @@ describe('Task Request hooks through the host seam', () => {
     );
     act(() => result.current.link(task.id));
     await waitFor(() =>
-      expect(host.notifySuccess).toHaveBeenCalledWith('Task TASK-901을 연결했습니다.'),
+      expect(host.notifySuccess).toHaveBeenCalledWith('Task를 연결했습니다.'),
     );
 
     api.linkExistingTask.mockRejectedValue(new Error('boom'));

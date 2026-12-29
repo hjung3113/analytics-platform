@@ -32,6 +32,7 @@ export interface UseTaskRequestDecisionArgs {
   currentRole: string | null;
   /** Called after the approve toast action navigates, so the queue follows the reopened request. */
   onReopen?: ((id: string) => void) | undefined;
+  onDecisionAnswer?: ((result: TaskRequestDto) => void) | undefined;
 }
 
 export interface UseTaskRequestDecisionResult {
@@ -60,6 +61,7 @@ export function useTaskRequestDecision({
   currentActorId,
   currentRole,
   onReopen,
+  onDecisionAnswer,
 }: UseTaskRequestDecisionArgs): UseTaskRequestDecisionResult {
   const queryClient = useQueryClient();
   const navigate = useHostNavigate();
@@ -155,13 +157,10 @@ export function useTaskRequestDecision({
       }
       return requestMoreEvidenceForTaskRequest(item.id, { note: vars.note ?? '' }, key);
     },
-    onSuccess: (_result, variables) => {
-      decisionSubmittingRef.current = false;
-      setIsDecisionSubmitting(false);
+    onSuccess: (result, variables) => {
+      onDecisionAnswer?.(result);
       keyRef.current = null;
       sentRef.current = null;
-      setDecisionDialog(null);
-      discardDraft();
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['task-request'] });
@@ -220,6 +219,15 @@ export function useTaskRequestDecision({
       });
     },
   });
+
+  const completedAnswer = decisionMutation.data;
+  React.useEffect(() => {
+    if (!completedAnswer || !decisionSubmittingRef.current) return;
+    decisionSubmittingRef.current = false;
+    setIsDecisionSubmitting(false);
+    setDecisionDialog(null);
+    discardDraft();
+  }, [completedAnswer, discardDraft]);
 
   function approve(): void {
     if (isSelfApproval && !canSelfApprove) {

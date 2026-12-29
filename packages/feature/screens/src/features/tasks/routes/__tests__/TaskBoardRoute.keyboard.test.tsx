@@ -569,7 +569,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
   const columnCount = (status: string) =>
     screen.getByLabelText(`${status} 열`).querySelector('header span:last-child');
 
-  it('moves the card across columns with the keyboard, updates both column totals and keeps it mounted and focused', async () => {
+  it('moves the card across columns with the keyboard while keeping server totals and focus', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -584,8 +584,8 @@ describe('TaskBoardRoute keyboard dragging', () => {
       name: /TASK-1000:/,
     });
     await waitFor(() => expect(destination).toHaveFocus());
-    expect(columnCount('대기')).toHaveTextContent('0');
-    expect(columnCount('진행 중')).toHaveTextContent('1');
+    expect(columnCount('대기')).toHaveTextContent('1');
+    expect(columnCount('진행 중')).toHaveTextContent('0');
   });
 
   it('waits for a destination column that is still loading before moving the card there', async () => {
@@ -621,7 +621,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
     });
     await waitFor(() => expect(destination).toHaveFocus());
     await waitFor(() => expect(updateTaskStatus).toHaveBeenCalled());
-    expect(columnCount('대기')).toHaveTextContent('0');
+    expect(columnCount('대기')).toHaveTextContent('1');
   });
 
   it('does not pull focus when later data returns the card after its move settled', async () => {
@@ -1020,7 +1020,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
     await act(async () => {
       setBoardData(client, [task, otherTask]);
     });
-    await within(screen.getByLabelText('대기 열')).findByRole('button', { name: /TASK-1000:/ });
+    await within(screen.getByLabelText('검토 열')).findByRole('button', { name: /TASK-1000:/ });
     expect(other).toHaveFocus();
   });
 
@@ -1192,7 +1192,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
     });
     await waitFor(() => expect(client.isMutating()).toBe(1));
     expect(screen.getByLabelText('할 일 열')).not.toHaveTextContent(task.display_id);
-    expect(document.body).toHaveFocus();
+    expect(card).toHaveFocus();
     await act(async () => {
       releaseNewer();
     });

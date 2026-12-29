@@ -163,12 +163,12 @@ describe('VocPermissions stale write (#4821)', () => {
     await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
   });
 
-  it('moves the baseline to the answer mode and updated_at after an own successful mode write', async () => {
+  it('uses the confirmed mode and updated_at for the next draft after an own successful write', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
     const dialog = screen.getByRole('dialog');
 
-    // First own write: restricted -> open (T1 -> T3). Hold the post-save GET so the next edit starts solely from the PATCH answer.
+    // First own write: restricted -> open (T1 -> T3). Hold the post-save GET.
     fireEvent.click(await within(dialog).findByRole('radio', { name: '모두' }));
     const original = fetch;
     let holdPostSaveGet = false;
@@ -177,7 +177,7 @@ describe('VocPermissions stale write (#4821)', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (init?.method === 'PATCH') {
+        if (init?.method === 'PATCH' && patches.length === 0) {
           holdPostSaveGet = true;
           return original(input, init);
         }
@@ -194,11 +194,13 @@ describe('VocPermissions stale write (#4821)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]?.body).toEqual({ voc_create_mode: 'open', expected_updated_at: T1 });
-    await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
-
-    // Second own write immediately after (before post-save GET resolves): open -> restricted must send expected_updated_at: T3 (not T1).
-    fireEvent.click(within(dialog).getByRole('radio', { name: '지정한 사람만' }));
+    await waitFor(() => expect(pendingGet.release).toBeTypeOf('function'));
+    expect(within(dialog).queryByText('저장됨 · 모두')).not.toBeInTheDocument();
     pendingGet.release?.();
+    expect(await within(dialog).findByText('저장됨 · 모두')).toBeInTheDocument();
+
+    // The next draft starts from the confirmed mode and version.
+    fireEvent.click(within(dialog).getByRole('radio', { name: '지정한 사람만' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]?.body).toEqual({ voc_create_mode: 'restricted', expected_updated_at: T3 });
@@ -570,12 +572,15 @@ describe('VocPermissions stale write (#4821)', () => {
 
     // Save 1: add applies on server, answer is lost, catch re-read of grants fails.
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    await within(dialog).findByRole('alert');
+    expect(await within(dialog).findByText(/사람 추가 실패:/)).toHaveAttribute('role', 'alert');
     expect(adds).toHaveLength(1);
     expect(patches).toHaveLength(0);
 
-    // Save 2: start re-read sees V is already granted (skips add), then mode PATCH returns 409.
-    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    // Retry the failed grants read. Save 2 then sees V already granted, skips the add, and gets a mode 409.
+    fireEvent.click(await within(dialog).findByRole('button', { name: '설정 다시 불러오기' }));
+    const save = await within(dialog).findByRole('button', { name: '저장' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(adds).toHaveLength(1);
 

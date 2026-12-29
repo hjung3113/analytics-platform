@@ -45,7 +45,7 @@ function LinkHarness() {
 }
 
 describe('useTaskRequestLink', () => {
-  it('shows a Korean success toast after linking a Task', async () => {
+  it('acknowledges the link without displaying a value from the write answer', async () => {
     api.linkExistingTask.mockResolvedValue(task);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -57,7 +57,7 @@ describe('useTaskRequestLink', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link Task' }));
 
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith('Task TASK-901을 연결했습니다.'),
+      expect(toast.success).toHaveBeenCalledWith('Task를 연결했습니다.'),
     );
   });
   it('sends a backend-valid Idempotency-Key outside a secure context (no crypto.randomUUID, #2017)', async () => {

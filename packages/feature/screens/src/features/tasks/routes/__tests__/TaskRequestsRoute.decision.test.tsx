@@ -229,6 +229,7 @@ function expectDecisionCall(mock: ReturnType<typeof vi.fn>, payload: object) {
 describe('TaskRequestsRoute decision dialogs', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.mocked(getTaskRequest).mockReset().mockResolvedValue(taskRequest);
     api.approveTaskRequest.mockReset();
     api.fetchMe.mockReset();
     api.fetchPermissionCheck.mockReset();
@@ -448,6 +449,7 @@ describe('TaskRequestsRoute decision dialogs', () => {
         fireEvent.click(await screen.findByRole('button', { name: /REQ-1071/ }));
       }
       api.approveTaskRequest.mockResolvedValue({ ...request, status: 'approved' });
+      vi.mocked(getTaskRequest).mockResolvedValue({ ...request, status: 'approved' });
       api.fetchTaskRequests.mockResolvedValue({
         items: [
           { ...request, status: 'approved' },
@@ -485,6 +487,7 @@ describe('TaskRequestsRoute decision dialogs', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '승인' }));
     const dialog = await screen.findByRole('dialog');
+    vi.mocked(getTaskRequest).mockResolvedValue({ ...taskRequest, status: 'approved' });
     api.fetchTaskRequests.mockResolvedValue({
       items: [{ ...taskRequest, status: 'approved' }, otherTaskRequest],
     });
@@ -624,6 +627,7 @@ describe('TaskRequestsRoute decision dialogs', () => {
       });
       expect(mutation).toHaveBeenCalledTimes(1);
       expect(submit).toHaveFocus();
+      vi.mocked(getTaskRequest).mockResolvedValue({ ...taskRequest, status });
       await act(async () => resolveDecision({ ...taskRequest, status }));
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
     },
@@ -683,6 +687,9 @@ describe('TaskRequestsRoute decision dialogs', () => {
       decided = true;
       return { ...taskRequest, status: 'approved' };
     });
+    vi.mocked(getTaskRequest).mockImplementation(async () => ({
+      ...taskRequest, status: decided ? 'approved' : 'pending_review',
+    }));
     await mountRoute();
     fireEvent.click(screen.getByRole('button', { name: '승인' }));
     const dialog = await screen.findByRole('dialog');
@@ -722,6 +729,7 @@ describe('TaskRequestsRoute decision dialogs', () => {
     await screen.findByRole('heading', { name: '검토 결정' });
 
     api.fetchTaskRequests.mockResolvedValue({ items: [approvedItem, otherTaskRequest] });
+    vi.mocked(getTaskRequest).mockResolvedValue(approvedItem);
     fireEvent.click(screen.getByRole('button', { name: '승인' }));
     const dialog = await screen.findByRole('dialog', { name: 'Task 요청 승인' });
     fireEvent.click(within(dialog).getByRole('button', { name: '승인' }));
@@ -739,6 +747,7 @@ describe('TaskRequestsRoute decision dialogs', () => {
     });
 
     api.fetchTaskRequests.mockResolvedValue({ items: [convertedItem, otherTaskRequest] });
+    vi.mocked(getTaskRequest).mockResolvedValue(convertedItem);
     queryClient.setQueryData(['task-request', taskRequest.id], convertedItem);
     fireEvent.mouseDown(screen.getByRole('tab', { name: /^전체/ }));
     fireEvent.click(await screen.findByRole('button', { name: /REQ-1072/ }));

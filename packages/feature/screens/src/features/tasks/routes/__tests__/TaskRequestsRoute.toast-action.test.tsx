@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   fetchMe: vi.fn(),
   fetchPermissionCheck: vi.fn(),
   fetchTaskRequests: vi.fn(),
+  getTaskRequest: vi.fn(),
   resolveActors: vi.fn(),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
@@ -129,7 +130,7 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   fetchPermissionCheck: api.fetchPermissionCheck,
   fetchTaskRequests: async (options: ListTaskRequestsQuery) =>
     taskRequestPage(await api.fetchTaskRequests(options), options),
-  getTaskRequest: vi.fn(async () => pending),
+  getTaskRequest: api.getTaskRequest,
   listTasks: vi.fn(async () => ({ items: [] })),
   resolveActors: api.resolveActors,
 }));
@@ -201,6 +202,9 @@ describe('TaskRequestsRoute approve toast action (#1293)', () => {
     vi.clearAllMocks();
     let pendingRows = [pending, nextPending];
     let approvedRows = [approvedA, approvedB];
+    api.getTaskRequest.mockImplementation(async (id: string) =>
+      [...pendingRows, ...approvedRows].find((item) => item.id === id),
+    );
     api.fetchTaskRequests.mockImplementation(async (options: ListTaskRequestsQuery) =>
       options.status === 'approved'
         ? approvedRows
@@ -237,7 +241,7 @@ describe('TaskRequestsRoute approve toast action (#1293)', () => {
 
     // Approval retains the request so conversion remains the primary action.
     await waitFor(() => expect(detailSlotText()).toContain('REQ-1001'));
-    expect(screen.getByRole('button', { name: 'Task로 전환' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Task로 전환' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '다음 요청' }));
     await waitFor(() => expect(detailSlotText()).toContain('REQ-1007'));
 

@@ -14,7 +14,8 @@ import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
-import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { type VocDetailResult, useVocDetail, VocDetailWithdrawnByWrite } from '../../../../lib/cross-system/useVocDetail';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
@@ -303,6 +304,7 @@ export function VocTriageScreen({
   const hasWithdrawnDetail = (id: string): boolean => {
     const detail = detailState(id);
     return detail !== undefined && detail.data === undefined && detail.errorUpdateCount > 0 &&
+      (detail.error instanceof VocDetailWithdrawnByWrite || !withdrawsRecord(detail.error)) &&
       !items.some((item) => item.id === id);
   };
   const canWaitForDetail = (id: string): boolean => {

@@ -224,8 +224,13 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   // The last authorized row keeps the drawer mounted through unknown membership
   // and through the render that delivers settled exclusion to the drawer.
   const handoffItem = useMemo(
-    () => retainedPanel && applyTaskRequestVocSource(retainedPanel.item, handoffRead),
-    [retainedPanel, handoffRead],
+    () => retainedPanel && applyTaskRequestVocSource(
+      retainedPanel.result.status === 'approved' && queue.selected?.id === retainedPanel.item.id
+        ? queue.selected
+        : retainedPanel.item,
+      handoffRead,
+    ),
+    [retainedPanel, handoffRead, queue.selected],
   );
   const panelItem = handoffItem ?? queue.selected ?? opened?.item ?? null;
   const recentlyApproved = panelItem !== null && queue.recentlyApprovedRequestId === panelItem.id;
@@ -247,10 +252,10 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     if (
       queue.selected?.id === result.id &&
       ['approved', 'rejected', 'needs_more_evidence'].includes(result.status) &&
-      (result.status === 'approved' || document.activeElement?.closest('[role="dialog"]'))
+      (result.status === 'approved' || decisionDialogOpen)
     ) {
       setHandoff({
-        item: result.status === 'approved' ? result : queue.selected,
+        item: queue.selected,
         names: queue.names,
         context,
         result,
@@ -324,7 +329,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     queue.activeTab !== 'pending_review' &&
     queue.activeTab !== 'all';
 
-  // Approval is complete independently of queue reads; its cached detail still owns conversion.
+  // Approval retains selection; a successful read enables conversion.
   const detail = queue.linkMissing
     ? selectedParam && renderMissingDetail
       ? renderMissingDetail(selectedParam, () => queue.setSelectedId(null))
@@ -359,6 +364,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                   queue.setSelectedId(null);
                 },
                 onDecisionComplete: completeDecision,
+                ...(retainedPanel ? { acknowledgedDecision: retainedPanel.result } : {}),
                 onDecisionDialogOpenChange: setDecisionDialogOpen,
                 onReopenRequest: queue.reopenRequest,
                 getCompletedFocusTarget: completedFocusTarget,
@@ -374,7 +380,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                         다시 시도
                       </Button>
                     </div>
-                  ) : retainedPanel && queue.selectedId === null ? (
+                  ) : retainedPanel && queue.selectedId === null && !queue.queueSettled ? (
                     <output>Task 요청을 불러오는 중…</output>
                   ) : null,
               }),

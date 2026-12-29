@@ -191,12 +191,15 @@ export function useTaskRequestsQueue({
     [closePanel, selectRow],
   );
   const detailId = detailOnly ? selectedParam ?? null : selectedId;
-  const listedItem = readItems.find((item) => item.id === selectedId);
+  const listedItem = items.find((item) => item.id === selectedId);
   const trackDetachedDenial = keepMissingSelection && !detailOnly;
   const readState = keepMissingSelection && detailId !== null
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
-  const canReadDetached = taskRequestsQuery.isSuccess && (!items.some((item) => item.id === selectedId) || readState !== undefined);
+  const approvedSelection = completedDecision?.context === decisionContext &&
+    completedDecision.retained && completedDecision.id === detailId;
+  const canReadDetached = approvedSelection ||
+    (taskRequestsQuery.isSuccess && (!items.some((item) => item.id === selectedId) || readState !== undefined));
   const selectedDetail = useQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
     queryFn: async ({ signal }) => {
@@ -232,7 +235,9 @@ export function useTaskRequestsQueue({
     detailOnly && !selectedDetail.isSuccess && !keepDetailOnTemporaryError
       ? null
       : selectedDetail.data ?? null;
-  const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
+  const availableItem = detailOnly ? detailItem : approvedSelection
+    ? detailItem ?? listedItem ?? null
+    : listedItem ?? detailItem;
   // Keep the freshest projection without opening a drawer from the session
   // cache alone when neither current query has a record.
   const selectedItem = availableItem && (recoveredItem ?? availableItem);
@@ -435,7 +440,11 @@ export function useTaskRequestsQueue({
         predicate: (query) => query.queryHash !== hashKey(listKey),
       });
       refreshSaveRead(queryClient, listKey);
-      void queryClient.invalidateQueries({ queryKey: ['task-request', updatedItem.id] });
+      const details = { queryKey: ['task-request', updatedItem.id] };
+      void queryClient.invalidateQueries({ ...details, refetchType: 'none' });
+      for (const query of queryClient.getQueryCache().findAll({ ...details, type: 'active' })) {
+        refreshSaveRead(queryClient, query.queryKey);
+      }
     },
     [
       managedSystem,
@@ -555,6 +564,7 @@ export function useTaskRequestsQueue({
     currentRole: meQuery.data?.actor.role_level ?? null,
     isLoading: taskRequestsQuery.isLoading || summaryQuery.isLoading,
     queueSettled:
+      commands.length === 0 &&
       taskRequestsQuery.isSuccess &&
       !taskRequestsQuery.isFetching &&
       !taskRequestsQuery.isPlaceholderData,

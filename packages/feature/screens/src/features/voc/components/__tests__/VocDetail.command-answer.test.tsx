@@ -357,8 +357,8 @@ async function waitForListsAndOperatorDetail() {
   });
 }
 
-describe('conversation command answer updates the VOC detail and lists like a detail read (#4893)', () => {
-  it('(a) public update: summary answer with 503 re-read swaps to summary, strips operator lists, and clears conversations', async () => {
+describe('conversation acknowledgements and authorized VOC reads (#4893)', () => {
+  it('(a) public update: summary acknowledgement withdraws content and operator rows when the re-read fails', async () => {
     const onClose = vi.fn();
     mount(<ListsAndOperatorDetail vocId={VOC_1} onClose={onClose} />);
     await waitForListsAndOperatorDetail();
@@ -378,11 +378,12 @@ describe('conversation command answer updates the VOC detail and lists like a de
 
     fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
-    // Panel switches to the summary view and shows the re-read notice when GET fails with 503.
+    // Access is withdrawn at the acknowledgement. A failed GET supplies no summary.
     await waitFor(() => {
       expect(screen.queryByText('첫 번째 VOC 본문')).not.toBeInTheDocument();
       expect(screen.queryByTestId('editor-public-update')).not.toBeInTheDocument();
-      expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+      expect(client.getQueryData(vocDetailQueryKey(VOC_1))).toBeUndefined();
     });
 
     // Operator lists drop the row; my list keeps it (same rule as detail summary).
@@ -400,7 +401,7 @@ describe('conversation command answer updates the VOC detail and lists like a de
     expect(screen.queryByText(/저장하지 않은/)).not.toBeInTheDocument();
   });
 
-  it('(a) internal comment: summary answer with 503 re-read swaps to summary, strips operator lists, and clears conversations', async () => {
+  it('(a) internal comment: summary acknowledgement withdraws content and operator rows when the re-read fails', async () => {
     mount(<ListsAndOperatorDetail vocId={VOC_1} />);
     await waitForListsAndOperatorDetail();
 
@@ -421,7 +422,8 @@ describe('conversation command answer updates the VOC detail and lists like a de
     await waitFor(() => {
       expect(screen.queryByText('첫 번째 VOC 본문')).not.toBeInTheDocument();
       expect(screen.queryByTestId('editor-internal-comment')).not.toBeInTheDocument();
-      expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+      expect(client.getQueryData(vocDetailQueryKey(VOC_1))).toBeUndefined();
     });
 
     expect(within(screen.getByTestId('inbox-list')).queryByText('첫 번째 VOC')).not.toBeInTheDocument();
@@ -430,7 +432,7 @@ describe('conversation command answer updates the VOC detail and lists like a de
     expect(client.getQueryData(vocConversationQueryKey(VOC_1, 'internal_comment'))).toBeUndefined();
   });
 
-  it('(a) reporter reply: narrower full answer with fewer entries and 503 re-read follows command answer, resets narrowed conversations, and settles draft', async () => {
+  it('(a) reporter reply: settles the draft and resets narrowed conversations once the read succeeds', async () => {
     const initialTimeline = [
       entry(uid(3), 'reporter_reply', '제외된 이전 항목', '2026-07-22T01:10:00.000Z'),
       entry(uid(1), 'public_update', '유지되는 공개 안내', '2026-07-22T01:00:00.000Z'),
@@ -468,20 +470,26 @@ describe('conversation command answer updates the VOC detail and lists like a de
     fireEvent.click(screen.getByRole('button', { name: /답글 보내기/ }));
 
     await waitFor(() => {
-      expect(screen.getByText('새 신고자 답글')).toBeInTheDocument();
-      expect(screen.queryByText('제외된 이전 항목')).not.toBeInTheDocument();
+      expect(screen.queryByText('새 신고자 답글')).not.toBeInTheDocument();
+      expect(screen.getByText('제외된 이전 항목')).toBeInTheDocument();
       expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
     });
 
     // Draft is settled.
     expect(screen.getByTestId<HTMLTextAreaElement>('editor-reporter-reply')).toHaveValue('');
+    detailAnswers[VOC_1] = () => json(narrowedVoc);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: vocDetailQueryKey(VOC_1), exact: true });
+    });
+    expect(await screen.findByText('새 신고자 답글')).toBeInTheDocument();
+    expect(screen.queryByText('제외된 이전 항목')).not.toBeInTheDocument();
     // Narrowed conversation cache was reset.
     expect(client.getQueryData(vocConversationQueryKey(VOC_1, 'public_update'))).toBeUndefined();
     // My list keeps the row (same rule as a full detail read).
     expect(within(screen.getByTestId('my-list')).getByText('첫 번째 VOC')).toBeInTheDocument();
   });
 
-  it('(b) public update: ordinary full answer with 503 re-read shows the new entry and re-read notice', async () => {
+  it('(b) public update: a 503 re-read retains the previous entries and shows the re-read notice', async () => {
     mount(<ListsAndOperatorDetail vocId={VOC_1} />);
     await waitForListsAndOperatorDetail();
 
@@ -501,13 +509,14 @@ describe('conversation command answer updates the VOC detail and lists like a de
     fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
     await waitFor(() => {
-      expect(screen.getByText('새 공개 답변')).toBeInTheDocument();
+      expect(screen.queryByText('새 공개 답변')).not.toBeInTheDocument();
+      expect(screen.getByText('기존 공개 안내')).toBeInTheDocument();
       expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
     });
     expect(screen.getByTestId<HTMLTextAreaElement>('editor-public-update')).toHaveValue('');
   });
 
-  it('(b) internal comment: ordinary full answer with 503 re-read shows the new entry and re-read notice', async () => {
+  it('(b) internal comment: a 503 re-read retains the previous entries and shows the re-read notice', async () => {
     mount(<ListsAndOperatorDetail vocId={VOC_1} />);
     await waitForListsAndOperatorDetail();
 
@@ -529,13 +538,13 @@ describe('conversation command answer updates the VOC detail and lists like a de
     fireEvent.click(screen.getByRole('button', { name: /내부 코멘트 추가/ }));
 
     await waitFor(() => {
-      expect(screen.getByText('새 내부 코멘트 본문')).toBeInTheDocument();
+      expect(screen.queryByText('새 내부 코멘트 본문')).not.toBeInTheDocument();
       expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
     });
     expect(screen.getByTestId<HTMLTextAreaElement>('editor-internal-comment')).toHaveValue('');
   });
 
-  it('(b) reporter reply: ordinary full answer with 503 re-read shows the new entry and re-read notice', async () => {
+  it('(b) reporter reply: a 503 re-read retains the previous entries and shows the re-read notice', async () => {
     mount(<MyListAndReporterDetail vocId={VOC_1} />);
     await screen.findByText('기존 공개 안내');
 
@@ -555,7 +564,8 @@ describe('conversation command answer updates the VOC detail and lists like a de
     fireEvent.click(screen.getByRole('button', { name: /답글 보내기/ }));
 
     await waitFor(() => {
-      expect(screen.getByText('신고자 새 답글 본문')).toBeInTheDocument();
+      expect(screen.queryByText('신고자 새 답글 본문')).not.toBeInTheDocument();
+      expect(screen.getByText('기존 공개 안내')).toBeInTheDocument();
       expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
     });
     expect(screen.getByTestId<HTMLTextAreaElement>('editor-reporter-reply')).toHaveValue('');
@@ -640,9 +650,7 @@ describe('conversation command answer updates the VOC detail and lists like a de
 
     // Earlier full detail must NOT come back.
     expect(screen.queryByText('첫 번째 VOC 본문')).not.toBeInTheDocument();
-    const cached = client.getQueryData(vocDetailQueryKey(VOC_1)) as Record<string, unknown> | undefined;
-    expect(cached).toBeDefined();
-    expect('title' in (cached ?? {})).toBe(false);
+    expect(client.getQueryData(vocDetailQueryKey(VOC_1))).toBeUndefined();
   });
 
   it('(e) a detail that was refused while the command ran stays withdrawn', async () => {
@@ -742,11 +750,9 @@ describe('conversation command answer updates the VOC detail and lists like a de
       await pendingCommand.promise;
     });
 
-    // Cached detail for VOC_1 is updated to summary and operator lists drop VOC_1.
+    // Cached detail is withdrawn and operator lists drop VOC_1.
     await waitFor(() => {
-      const cached = client.getQueryData(vocDetailQueryKey(VOC_1)) as Record<string, unknown> | undefined;
-      expect(cached).toBeDefined();
-      expect('title' in (cached ?? {})).toBe(false);
+      expect(client.getQueryData(vocDetailQueryKey(VOC_1))).toBeUndefined();
       expect(within(screen.getByTestId('inbox-list')).queryByText('첫 번째 VOC')).not.toBeInTheDocument();
       expect(within(screen.getByTestId('triage-list')).queryByText('첫 번째 VOC')).not.toBeInTheDocument();
     });
@@ -1170,20 +1176,14 @@ describe('conversation command answer updates the VOC detail and lists like a de
         fireEvent.click(tab);
       };
 
-      // Check public timeline: first entry is never lost.
+      // The two POST answers cannot supply entries while the re-reads fail.
       selectTimelineTab('신고자 대화');
       expect(screen.getByText('기존 공개 안내')).toBeInTheDocument();
-      expect(screen.getByText('첫 번째 공개 답변')).toBeInTheDocument();
+      expect(screen.queryByText('첫 번째 공개 답변')).not.toBeInTheDocument();
 
-      // Check internal timeline: existing entry is never lost; when second arrived first, it is not overwritten by the first answer,
-      // and when first arrived first, the skipped second answer stays out until retry.
       selectTimelineTab('내부');
       expect(screen.getByText('기존 내부 메모')).toBeInTheDocument();
-      if (order === 'second-then-first') {
-        expect(screen.getByText('두 번째 내부 메모')).toBeInTheDocument();
-      } else {
-        expect(screen.queryByText('두 번째 내부 메모')).not.toBeInTheDocument();
-      }
+      expect(screen.queryByText('두 번째 내부 메모')).not.toBeInTheDocument();
 
       // After retry succeeds, both entries show.
       // The re-read of the other post can still run: the button ignores a press until it has failed too. Only then may a read succeed,
@@ -1244,7 +1244,7 @@ describe('conversation command answer updates the VOC detail and lists like a de
 
     await waitFor(() => {
       expect(screen.queryByText('첫 번째 VOC 본문')).not.toBeInTheDocument();
-      expect(screen.getByText(REREAD_ERROR)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
       expect(countRequests).toBeGreaterThanOrEqual(1);
     });
 

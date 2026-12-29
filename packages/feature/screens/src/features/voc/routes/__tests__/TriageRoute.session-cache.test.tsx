@@ -182,7 +182,9 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
           postponed = true;
           return json({ updated_at: '2026-01-02T00:00:00.000Z' });
         }
-        if (url.pathname.endsWith('/vocs')) return json({ items: [QUEUED_VOC, SECOND_VOC] });
+        if (url.pathname.endsWith('/vocs')) {
+          return json({ items: postponed ? [QUEUED_VOC] : [QUEUED_VOC, SECOND_VOC] });
+        }
         return json({ items: [], actors: [], available: false, reason: 'provider_disabled' });
       }),
     );
@@ -201,7 +203,7 @@ describe('TriageRoute — FIX1 session and cache regressions', () => {
     fireEvent.click(screen.getByRole('button', { name: /VOC-101/ }));
     navigate({ tab: 'untriaged', selected: QUEUED_VOC.id });
     await screen.findByRole('heading', { name: 'Queued VOC' });
-    expect(screen.queryByRole('button', { name: /VOC-102/ })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /VOC-102/ })).toBeNull());
     expect(screen.getByTestId('triage-processed-count')).toHaveTextContent('· 1건 처리됨');
     qc.clear();
   });

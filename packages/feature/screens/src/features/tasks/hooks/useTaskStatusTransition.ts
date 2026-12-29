@@ -6,9 +6,10 @@ import { ApiError } from '../../../lib/api/types';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useSaveFrame } from '../../../lib/query/useSaveFrame';
 import { invalidateRecovery } from '../../../lib/query/recovery';
-import type { TaskDto, TaskStatus } from '@ap/feature-shared';
+import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
 import {
   type QueryKey,
+  type InfiniteData,
   hashKey,
   useMutation,
   useQueryClient,
@@ -21,6 +22,7 @@ type BoardLists =
       mode: 'status';
       includesFallback: (task: TaskDto) => boolean;
       columnKey: (status: TaskStatus) => QueryKey;
+      ensureColumn?: (status: TaskStatus) => Promise<unknown>;
     }
   | { mode: 'open'; openKey: QueryKey };
 
@@ -30,12 +32,14 @@ export type TaskBoardCaches =
   | { mode: 'detail'; detailKey: QueryKey };
 
 type Transition = {
-  previous: TaskDto;
+  source: TaskStatus;
   target: TaskStatus;
   scopeKey: string;
   readKeys: QueryKey[];
   command?: { saved(): void; failed(): void } | undefined;
 };
+
+type BoardMove = { card: TaskDto; status: TaskStatus };
 
 const REFETCH_DEADLINE_MS = 1_500;
 
@@ -53,7 +57,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   const client = useQueryClient();
   const { notifyError } = useHostSeam();
   const isSessionCurrent = React.useMemo(() => captureApiSession(), []);
-  const frame = useSaveFrame<{ card: TaskDto; status: TaskStatus }>(scopeKey);
+  const frame = useSaveFrame<BoardMove>(scopeKey);
   const running = React.useRef(new Set<Transition>());
   const queued = React.useRef<Reconciliation | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -137,7 +141,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       const board = active.caches;
       const lists = board.mode === 'open'
         ? [board.openKey]
-        : [board.columnKey(delta.previous.status), board.columnKey(delta.target)];
+        : [board.columnKey(delta.source), board.columnKey(delta.target)];
       for (const key of [...lists, ...summaryKeys(board.summaryScope)]) batch.keys.set(hashKey(key), key);
     }
     // onSettled still counts this invocation. Never extend the oldest settlement's deadline.
@@ -153,26 +157,42 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: ({ task, status }: { task: TaskDto; status: TaskStatus }) => {
+    mutationFn: ({ task, status, ifMatch }: { task: TaskDto; status: TaskStatus; ifMatch?: string }) => {
       if (!isSessionCurrent()) throw new Error('Task status transition session ended');
-      return updateTaskStatus(task.id, status, { ifMatch: task.updated_at, idempotencyKey: mintIdempotencyKey() });
+      return updateTaskStatus(task.id, status, { ifMatch: ifMatch ?? task.updated_at, idempotencyKey: mintIdempotencyKey() });
     },
-    onMutate: ({ task, status }): Transition => {
+    onMutate: async ({ task, status }): Promise<Transition> => {
       const readKeys: QueryKey[] = [['task', task.id]];
       const boardKeys: QueryKey[] = caches.mode === 'detail' ? [caches.detailKey] : [];
+      const delta: Transition = { source: task.status, target: status, scopeKey, readKeys };
       if (caches.mode === 'open') boardKeys.push(caches.openKey);
+      const move = { card: { ...task }, status };
       if (caches.mode === 'status') {
-        boardKeys.push(caches.columnKey(task.status), caches.columnKey(status));
-      }
+        const sourceKey = caches.columnKey(delta.source);
+        const targetKey = caches.columnKey(status);
+        boardKeys.push(sourceKey, targetKey);
+        const source = client.getQueryData<InfiniteData<ListTasksResponse>>(sourceKey);
+        const showMove = source?.pages.some(({ items }) => items.some(({ id }) => id === task.id)) ||
+          caches.includesFallback(task);
+        if (showMove && isSessionCurrent()) {
+          const command = frame.begin(task.id, { ...move, status: delta.source }, boardKeys);
+          delta.command = command;
+          // Keep the source card mounted until the destination can draw it.
+          try {
+            if (!client.getQueryData(targetKey)) await caches.ensureColumn?.(status);
+            if (isSessionCurrent()) {
+              await Promise.all(boardKeys
+                .filter((key) => client.getQueryData(key) !== undefined)
+                .map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
+              if (isSessionCurrent()) command.change(move);
+            }
+          } catch (error) {
+            command.failed();
+            throw error;
+          }
+        }
+      } else if (isSessionCurrent()) delta.command = frame.begin(task.id, move, boardKeys);
       if (caches.mode !== 'detail') readKeys.push(...boardKeys, ...summaryKeys(caches.summaryScope));
-      const showMove = caches.mode !== 'status' || caches.includesFallback(task);
-      const delta: Transition = {
-        previous: task,
-        target: status,
-        scopeKey,
-        readKeys,
-        command: showMove && isSessionCurrent() ? frame.begin(task.id, { card: task, status }, boardKeys) : undefined,
-      };
       running.current.add(delta);
       return delta;
     },
@@ -196,5 +216,6 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       }
     },
   });
-  return { ...mutation, isReconciling, moves: frame.commands, forgetMoves: frame.drop, unconfirmed: frame.unconfirmed };
+  const moves = frame.commands.filter(({ target }) => target.card.status !== target.status);
+  return { ...mutation, isReconciling, moves, forgetMoves: frame.drop, unconfirmed: frame.unconfirmed };
 }

@@ -42,7 +42,8 @@ vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock('../../../../../lib/api/client', () => {
+vi.mock('../../../../../lib/api/client', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../../../lib/api/client')>();
   const apiClient = vi.fn();
   const apiRequest = vi.fn(
     async (
@@ -70,7 +71,7 @@ vi.mock('../../../../../lib/api/client', () => {
       return { ...res, data: parse(data) };
     },
   );
-  return { apiClient, apiRequest };
+  return { ...original, apiClient, apiRequest };
 });
 
 import * as attachmentsApi from '../../../../../lib/api/attachments';

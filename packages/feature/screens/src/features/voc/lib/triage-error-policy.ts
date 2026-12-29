@@ -17,6 +17,11 @@ export interface TriageMutationDecision {
   toast: TriageToast;
 }
 
+export function isTriageArchiveRejection(error: unknown): boolean {
+  return error instanceof ApiError &&
+    (error.code === 'conflict.record_archived' || error.code === 'conflict.parent_archived');
+}
+
 /**
  * classifyTriageMutationError — maps a forward-mutation error to the
  * restore/lock/toast decision (PLAN-21 §302-307 matrix).
@@ -87,7 +92,7 @@ export function classifyTriageMutationError(err: unknown): TriageMutationDecisio
         };
       case 'conflict.record_archived':
       case 'conflict.parent_archived':
-        // Permanent remove — no restore needed
+        // The archive answer excludes the row until the queue confirms it.
         return {
           restore: false,
           lockPanel: false,

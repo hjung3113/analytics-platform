@@ -35,7 +35,7 @@ export function MilestonePropertiesPresenter({
           <span className="flex flex-wrap items-center gap-2">
             <Select
               value={milestone.status}
-              disabled={statusMutation.isPending || titleMutation.isPending}
+              disabled={titleEdit.readPending || statusMutation.isPending || titleMutation.isPending}
               onValueChange={(value) => handleStatusChange(value, titleMutation.isPending)}
             >
               <SelectTrigger

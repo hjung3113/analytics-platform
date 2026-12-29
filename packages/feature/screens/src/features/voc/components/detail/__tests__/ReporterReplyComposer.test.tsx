@@ -1,14 +1,13 @@
 // ReporterReplyComposer.test.tsx — TDD RED
 // Tests:
-//   1. success POST shape + invalidation: renders, submits, invalidates ['voc', id]
+//   1. reply submission: renders and gives the draft and read version to the mutation
 //   2. reporter visibility: only reporter sees this composer per useComposerVisibility
 //
 // C5.3 of slice3 #21.
 // Prototype ref: docs/design/history/feedbackops-prototype/screen-voc.jsx:415-468
 //   Reply variant is the same shell minus ReporterStatusChangeBlock.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -135,48 +134,24 @@ describe('<ReporterReplyComposer>', () => {
     expect(await screen.findByText(/신고자 ·/)).toBeInTheDocument();
   });
 
-  it('renders the composer and wires submit mutation: invalidates [voc, id] on success', async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
-
-    // Capture the onSuccess callback from the mutation hook.
-    const { useVocReporterReplyMutation } = await import(
-      '../../../hooks/useVocReporterReplyMutation'
-    );
-    let capturedOnSuccess: (() => void) | undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the mock captures the hook's options argument without importing its full option type
-    vi.mocked(useVocReporterReplyMutation).mockImplementation((args: any = {}) => {
-      capturedOnSuccess = () => args.onSuccess?.(undefined, { vocId: BASE_VOC.id });
-      return {
-        mutate: vi.fn(),
-        isPending: false,
-        isError: false,
-        error: null,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- partial mutation result stand-in; the test reads only mutate and the state flags
-      } as any;
-    });
-
-    const Wrapper = ({ children }: { children: React.ReactNode }) =>
-      React.createElement(QueryClientProvider, { client: qc }, children);
-
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: Wrapper });
-
-    // Composer renders
+  it('submits the reply draft with the version from the VOC read', () => {
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: makeQueryWrapper() });
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
 
-    // Send button is present
-    expect(screen.getByRole('button', { name: /답글 보내기/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('textbox'));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
 
-    // Trigger onSuccess (simulates mutation callback)
-    capturedOnSuccess?.();
-
-    await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ queryKey: ['voc', BASE_VOC.id] }),
-      );
-    });
+    expect(mockMutate).toHaveBeenCalledWith(expect.objectContaining({
+      vocId: BASE_VOC.id,
+      ifMatch: BASE_VOC.updated_at,
+      body: {
+        body_rich_content: {
+          type: 'doc',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hello' }] }],
+        },
+        attachment_ids: [],
+      },
+    }));
   });
 
   it('renders for any actor it is given — the Reporter-only gate is owned by <ComposerSection>', () => {

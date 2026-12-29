@@ -108,7 +108,8 @@ describe('useVocReporterReplyMutation', () => {
     }) as typeof globalThis.fetch;
 
     const onSuccess = vi.fn();
-    const { Wrapper } = makeWrapper();
+    const { qc, Wrapper } = makeWrapper();
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
 
     const { result } = renderHook(() => useVocReporterReplyMutation({ onSuccess }), {
       wrapper: Wrapper,
@@ -139,6 +140,7 @@ describe('useVocReporterReplyMutation', () => {
 
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(onSuccess.mock.calls[0]?.[0]).toEqual(SUCCESS_ENVELOPE);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['voc', VOC_ID] });
   });
 
   // ── 2. Error: idempotency key reuse ───────────────────────────────────────

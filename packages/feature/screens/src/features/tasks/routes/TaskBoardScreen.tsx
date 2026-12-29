@@ -48,7 +48,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -68,6 +68,7 @@ import { useTaskBoardDragGeometry } from '../components/task-board/useTaskBoardD
 import {
   type TaskBoardServerFilters,
   taskBoardColumnKey,
+  taskBoardColumnOptions,
   taskMatchesBoardPopulation,
   useTaskBoardData,
   useTaskBoardSummary,
@@ -196,6 +197,7 @@ const BOARD_VIEW = 'board';
 const REQUESTS_VIEW = 'requests';
 
 export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }: TaskBoardScreenProps) {
+  const queryClient = useQueryClient();
   const hostSearch = useHostSearch();
   const {
     q,
@@ -273,9 +275,11 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             includesFallback: (task: TaskDto) =>
               taskMatchesBoardPopulation(task, scope, serverFilters),
             columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
+            ensureColumn: (status: TaskStatus) =>
+              queryClient.ensureInfiniteQueryData(taskBoardColumnOptions(scope, serverFilters, status)),
           } as const)
         : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
-    [statusGrouping, scope, serverFilters, data.openKey],
+    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
   );
   const mutation = useTaskStatusTransition(
     caches,

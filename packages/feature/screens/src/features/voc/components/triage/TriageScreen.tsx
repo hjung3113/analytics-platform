@@ -118,7 +118,7 @@ export function TriageScreen(): React.ReactElement {
   const area = search['filter.analytics_area'];
   const queueContext = JSON.stringify([activeTab, search.managedSystem, area]);
   const ownWrites = useTriageOwnWrites(queueContext);
-  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
+  const { dropAll: dropAllOwnWrites, withdrawDetail } = ownWrites;
   useEffect(() => {
     return queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated') return;
@@ -129,9 +129,9 @@ export function TriageScreen(): React.ReactElement {
         : event.action;
       if (!detailActionDropsKeptValues(action)) return;
       dropVocDraft(key[1]);
-      dropVocOwnWrite(key[1]);
+      withdrawDetail(key[1]);
     });
-  }, [queryClient, dropVocDraft, dropVocOwnWrite]);
+  }, [queryClient, dropVocDraft, withdrawDetail]);
 
 
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.

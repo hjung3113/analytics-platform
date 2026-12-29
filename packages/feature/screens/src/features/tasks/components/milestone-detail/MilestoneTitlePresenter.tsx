@@ -29,6 +29,7 @@ export function MilestoneTitlePresenter({
     titleError,
     setTitleError,
     titleMutation,
+    readPending,
     startTitleEdit,
     cancelTitleEdit,
     submitTitleEdit,
@@ -72,7 +73,7 @@ export function MilestoneTitlePresenter({
               type="submit"
               variant="primary"
               size="sm"
-              disabled={titleMutation.isPending || statusMutation.isPending}
+              disabled={readPending || titleMutation.isPending || statusMutation.isPending}
             >
               {GLOSSARY.save}
             </Button>
@@ -86,12 +87,12 @@ export function MilestoneTitlePresenter({
         </form>
       ) : (
         <div className="mb-4 flex justify-end">
-          {/* Keep the editor closed while either write waits for its invalidation to settle. */}
+          {/* A new edit captures its version after the current read settles. */}
           <Button
             variant="subtle"
             size="sm"
             spacing="compact"
-            disabled={titleMutation.isPending || statusMutation.isPending}
+            disabled={readPending || titleMutation.isPending || statusMutation.isPending}
             onClick={() => startTitleEdit(statusMutation.isPending)}
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />

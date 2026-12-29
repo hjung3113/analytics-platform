@@ -560,52 +560,39 @@ describe('TaskRequestsScreen reviewer filter unchecked person labels sweep', () 
   );
 });
 
-describe('useTaskRequestConversion toast unchecked person labels sweep', () => {
-  it.each(INVALID_NAMES)(
-    'validates assignee label in conversion toast when /actors/resolve returns %s display_name (late response)',
-    async (_kind, rawName) => {
-      let resolveIdentity!: (value: { actors: Array<{ id: string; display_name: string; email: string }>; teams: [] }) => void;
-      apiMocks.resolveActors.mockImplementation(
-        () => new Promise((resolve) => { resolveIdentity = resolve; }),
-      );
-      apiMocks.convertTaskRequest.mockResolvedValue({
-        id: '50000000-0000-4000-8000-000000000005',
-        display_id: 'TASK-99',
-        assignee_actor_id: ASSIGNEE_ID,
-        assignee_team_id: null,
-      });
+describe('useTaskRequestConversion acknowledgement', () => {
+  it('settles and notifies without looking up the assignee from the write answer', async () => {
+    apiMocks.resolveActors.mockImplementation(() => new Promise(() => {}));
+    apiMocks.convertTaskRequest.mockResolvedValue({
+      id: '50000000-0000-4000-8000-000000000005',
+      display_id: 'TASK-99',
+      assignee_actor_id: ASSIGNEE_ID,
+      assignee_team_id: null,
+    });
 
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const wrapper = ({ children }: { children: React.ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      );
-      const { result } = renderHook(
-        () => useTaskRequestConversion({ item: { ...BASE_REQUEST, status: 'approved' }, currentRole: 'admin' }),
-        { wrapper },
-      );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useTaskRequestConversion({ item: { ...BASE_REQUEST, status: 'approved' }, currentRole: 'admin' }),
+      { wrapper },
+    );
 
-      act(() => {
-        result.current.setTitle('전환된 작업');
-      });
-      act(() => {
-        result.current.submit({ preventDefault: () => undefined } as React.FormEvent<HTMLFormElement>);
-      });
+    act(() => {
+      result.current.setTitle('전환된 작업');
+    });
+    act(() => {
+      result.current.submit({ preventDefault: () => undefined } as React.FormEvent<HTMLFormElement>);
+    });
 
-      await waitFor(() => expect(apiMocks.resolveActors).toHaveBeenCalledTimes(1));
-      expect(apiMocks.notify).not.toHaveBeenCalled();
-
-      await act(async () => {
-        resolveIdentity({
-          actors: [{ id: ASSIGNEE_ID, display_name: rawName, email: '' }],
-          teams: [],
-        });
-      });
-
-      await waitFor(() => expect(apiMocks.notify).toHaveBeenCalledTimes(1));
-      const message = apiMocks.notify.mock.calls[0]?.[0]?.message as string;
-      expect(message).toContain('이름 확인 불가');
-      expect(message).not.toContain(BARE_UUID);
-      expect(message).not.toContain('알 수 없는 사용자');
-    },
-  );
+    await waitFor(() => expect(apiMocks.notify).toHaveBeenCalledTimes(1));
+    expect(apiMocks.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success' }));
+    expect(apiMocks.resolveActors).not.toHaveBeenCalled();
+    const message = apiMocks.notify.mock.calls[0]?.[0]?.message as string;
+    expect(message).not.toContain('TASK-99');
+    expect(message).not.toContain(ASSIGNEE_ID);
+    expect(message).not.toContain(BARE_UUID);
+    expect(message).not.toContain('알 수 없는 사용자');
+  });
 });

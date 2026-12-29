@@ -11,6 +11,7 @@ type TitleDraft = { id: string; session: symbol; text: string; originalTitle: st
 export function useMilestoneTitleEdit(
   milestoneId: string,
   milestone: MilestoneDetailDto | undefined,
+  readPending: boolean,
 ) {
   const queryClient = useQueryClient();
   // B2e — title-only edit. Managed System is a create-only field (A3/A8) and
@@ -72,7 +73,7 @@ export function useMilestoneTitleEdit(
   });
 
   function startTitleEdit(statusMutationPending: boolean): void {
-    if (milestone === undefined || titleMutation.isPending || statusMutationPending) return;
+    if (milestone === undefined || readPending || titleMutation.isPending || statusMutationPending) return;
     setDraft({
       id: milestoneId, session: Symbol(), text: milestone.title, originalTitle: milestone.title,
       version: milestone.updated_at, error: null,
@@ -88,7 +89,7 @@ export function useMilestoneTitleEdit(
     // sent while a status change is in flight would be 409-cleared the
     // moment the status write commits. The disabled Save button and this
     // guard (Enter submits the form too) both refuse the race.
-    if (milestone === undefined || draft === null || titleMutation.isPending || statusMutationPending) return;
+    if (milestone === undefined || draft === null || readPending || titleMutation.isPending || statusMutationPending) return;
     const title = draft.text.trim();
     if (title === '') {
       setTitleError('제목을 입력해 주세요.');
@@ -107,6 +108,7 @@ export function useMilestoneTitleEdit(
     setTitleError,
     titleDirty,
     titleMutation,
+    readPending,
     startTitleEdit,
     cancelTitleEdit: discardTitleEdit,
     discardTitleEdit,

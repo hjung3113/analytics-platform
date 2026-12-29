@@ -174,6 +174,7 @@ describe('TaskRequestsScreen over a bare host seam', () => {
     render(<Harness search={{ ...BASE, param: 'a1' }} autoSelect={false} />);
     const approved = { ...first, status: 'approved' as const };
     api.fetchTaskRequests.mockImplementation(async (query) => taskRequestPage([approved, second], query));
+    api.getTaskRequest.mockImplementation(async (id: string) => (id === 'a1' ? approved : second));
     fireEvent.click(await screen.findByRole('button', { name: 'Approve selected' }));
     await waitFor(() => expect(screen.getByTestId('selected-request-status')).toHaveTextContent('approved'));
     expect(navigated).toEqual([]);

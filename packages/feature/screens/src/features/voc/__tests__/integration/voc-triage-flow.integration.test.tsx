@@ -21,7 +21,7 @@ import {
   undoNoticeRenderer,
 } from '../../../../test/notice-host';
 import { type VocListItem, patchVocRequestSchema } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -998,7 +998,10 @@ describe('분류 flow — integration (C6.3)', () => {
       }
       return jsonResponse({ items: [] });
     }) as typeof globalThis.fetch;
-    const Wrapper = makeQueryWrapper();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Wrapper = ({ children }: React.PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
     const postponed = MOCK_VOCS.map((voc) =>
       voc.id === FIRST_VOC_ID
         ? {
@@ -1047,7 +1050,13 @@ describe('분류 flow — integration (C6.3)', () => {
         within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
       ).not.toBeInTheDocument();
       // A newer server row with a later postponement wins.
-      view.rerender(content(laterPostponed));
+      await act(async () => {
+        const items = await client.fetchQuery({
+          queryKey: ['vocs', 'triage', undefined, 'unassigned'],
+          queryFn: async () => laterPostponed,
+        });
+        view.rerender(content(items));
+      });
       await waitFor(() => {
         const row = screen.getByRole('button', { name: /VOC-I-001/ });
         expect(within(row).getByText('보류')).toBeInTheDocument();

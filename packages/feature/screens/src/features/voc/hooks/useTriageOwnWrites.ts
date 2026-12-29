@@ -1,6 +1,6 @@
 import type { VocListItem } from '@ap/feature-shared';
 import { hashKey, type QueryKey } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useSaveFrame } from '../../../lib/query/useSaveFrame';
 import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { isTriageFullOutput, type TriageInput, type TriageOutput } from '../lib/triage-types';
@@ -13,7 +13,11 @@ type Look = {
   version?: string;
   undoPostponement?: string | null;
 };
-type Handle = { saved(): void; failed(): void; change(target: Look): void };
+type Handle = {
+  saved(confirmations?: readonly ((key: QueryKey) => boolean)[]): void;
+  failed(): void;
+  change(target: Look): void;
+};
 type Step = { handle: Handle; target: Look };
 type Steps = { forward: Step; undo?: Step };
 
@@ -24,10 +28,15 @@ export function newerRecord(first: VocListItem, second: VocListItem | undefined)
 
 export function useTriageOwnWrites(scope = '') {
   const frame = useSaveFrame<Look>(scope);
+  const { drop } = frame;
+  const withdrawDetail = useCallback((id: string) => {
+    // A pending exclusion carries no read values and can still keep a row out of the queue.
+    drop(id, (command) => command.answeredAt === null && command.target.excludes);
+  }, [drop]);
   const commands = useRef(new WeakMap<TriageInput, Steps>());
   const matchesQueue = (key: QueryKey) => {
     if (key[0] !== 'vocs' || key[1] !== 'triage' || key[2] === 'more') return false;
-    if (scope === '') return true;
+    if (scope === '' || scope === key[3]) return true;
     const filters = key[5] as { 'filter.analytics_area'?: string[] } | undefined;
     return hashKey([key[3], key[2], filters?.['filter.analytics_area']?.[0]]) === scope;
   };
@@ -45,12 +54,12 @@ export function useTriageOwnWrites(scope = '') {
   function start(target: Look): Step {
     const { input, excludes } = target;
     const confirmation = excludes ? matchesQueue : (key: QueryKey) =>
-      matchesQueue(key) || (key[0] === 'voc' && key[1] === input.vocId);
+      matchesQueue(key) || (key.length === 2 && key[0] === 'voc' && key[1] === input.vocId);
     const handle = frame.begin(input.vocId, target, [confirmation], false);
     return { target, handle };
   }
 
-  function begin(input: TriageInput, base: VocListItem, undone = false, excludes = false) {
+  function begin(input: TriageInput, base: Pick<VocListItem, 'review_postponed_at'>, undone = false, excludes = false) {
     const existing = commands.current.get(input);
     if (undone && existing) {
       const target: Look = {
@@ -106,7 +115,16 @@ export function useTriageOwnWrites(scope = '') {
     },
     answer: (input: TriageInput, output?: TriageOutput | null) => settle(input, output, false),
     end: (input: TriageInput, output?: TriageOutput | null) => settle(input, output, true),
+    archived(input: TriageInput, undone: boolean) {
+      const command = commands.current.get(input);
+      if (!command) return;
+      const step = undone ? (command.undo ?? command.forward) : command.forward;
+      if (!undone) command.undo?.handle.failed();
+      step.handle.change({ input, excludes: true });
+      step.handle.saved([matchesQueue]);
+    },
     dropVoc: frame.drop,
+    withdrawDetail,
     dropAll: frame.drop,
     unconfirmed: frame.unconfirmed,
   };

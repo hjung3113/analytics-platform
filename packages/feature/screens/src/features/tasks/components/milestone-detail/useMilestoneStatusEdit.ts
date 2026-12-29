@@ -9,10 +9,10 @@ import type { UseMilestoneTitleEditResult } from './useMilestoneTitleEdit';
 
 export function useMilestoneStatusEdit({
   milestone,
-  titleEdit: { titleDraftSession, reconcileTitleDraft },
+  titleEdit: { titleDraftSession, reconcileTitleDraft, readPending },
 }: {
   milestone: MilestoneDetailDto | undefined;
-  titleEdit: Pick<UseMilestoneTitleEditResult, 'titleDraftSession' | 'reconcileTitleDraft'>;
+  titleEdit: Pick<UseMilestoneTitleEditResult, 'titleDraftSession' | 'reconcileTitleDraft' | 'readPending'>;
 }) {
   const queryClient = useQueryClient();
   const [statusError, setStatusError] = React.useState<string | null>(null);
@@ -61,7 +61,7 @@ export function useMilestoneStatusEdit({
     // a title save is in flight would commit from the same version and
     // 409-clear the just-submitted draft. The disabled select and this guard
     // both refuse the race.
-    if (statusMutation.isPending || titleMutationPending) return;
+    if (readPending || statusMutation.isPending || titleMutationPending) return;
     setStatusError(null);
     // R2 — the token is captured here so onSuccess can compare it with the
     // open draft's captured version (same-version-only coordination).

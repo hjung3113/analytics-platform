@@ -110,7 +110,7 @@ describe('TriageRoute — optimistic exclusion lifetime (#937)', () => {
           }
           if (url.pathname.endsWith('/vocs')) {
             if (url.searchParams.get('tab') === 'waiting') return waiting;
-            return json({ items: [QUEUED_VOC] });
+            return json({ items: postponed ? [] : [QUEUED_VOC] });
           }
           return json({ items: [], actors: [], available: false, reason: 'provider_disabled' });
         }),

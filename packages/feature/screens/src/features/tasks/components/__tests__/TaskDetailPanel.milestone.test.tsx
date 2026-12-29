@@ -138,9 +138,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 function makePanelRouter() {
   const requests: RouterRequest[] = [];
-  // Deferred reads: `held` queues responses made while a gate flag is on;
-  // releaseGated() serves them FIFO with a response built at release time.
-  const held: Array<{ make: () => Response; resolve: (response: Response) => void }> = [];
+  // Deferred reads can be released by record path when other reads are also pending.
+  const held: Array<{ path: string; make: () => Response; resolve: (response: Response) => void }> = [];
   const config = {
     taskResponses: {
       [TASK_A_ID]: taskA,
@@ -179,7 +178,7 @@ function makePanelRouter() {
       const make = () => jsonResponse(config.taskResponses[taskId ?? ''] ?? taskA);
       if (config.gateTaskGets) {
         return new Promise<Response>((resolve) => {
-          held.push({ make, resolve });
+          held.push({ path, make, resolve });
         });
       }
       return make();
@@ -194,7 +193,7 @@ function makePanelRouter() {
         const make = () => jsonResponse(milestoneDetail(found));
         if (config.gateMilestoneDetailGets) {
           return new Promise<Response>((resolve) => {
-            held.push({ make, resolve });
+            held.push({ path, make, resolve });
           });
         }
         return make();
@@ -207,9 +206,8 @@ function makePanelRouter() {
     fetchMock,
     config,
     releasePost: (response?: Response) => releasePost?.(response ?? jsonResponse(taskB)),
-    releaseGated: () => {
-      const next = held.shift();
-      if (next) next.resolve(next.make());
+    releaseGated: (path: string) => {
+      for (const read of held.filter((entry) => entry.path === path)) read.resolve(read.make());
     },
   };
 }
@@ -420,7 +418,7 @@ describe('Task detail Milestone row', () => {
     expect(await screen.findByRole('button', { name: '마일스톤 수정' })).toBeInTheDocument();
   });
 
-  it('holds the submitted choice label in the row until the Task and new Milestone refetches settle', async () => {
+  it('keeps the last read label until Task changes and waits for the new Milestone label from its read', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(['task', TASK_A_ID], taskA);
     renderPanel(client, TASK_A_ID);
@@ -435,14 +433,14 @@ describe('Task detail Milestone row', () => {
     router.config.gateTaskGets = true;
     router.config.gateMilestoneDetailGets = true;
     await pickMilestoneAndSave();
-    // Editor closed; the row keeps the submitted label — no old value, no —.
+    // The editor closes on the write answer and the Task's last read still owns its Milestone.
     await waitFor(() =>
       expect(screen.queryByRole('combobox', { name: /^(?:Milestone|마일스톤) 선택$/ })).not.toBeInTheDocument(),
     );
-    expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument();
-    expect(screen.queryByText('MS-A01 A 마일스톤')).not.toBeInTheDocument();
+    expect(screen.getByText('MS-A01 A 마일스톤')).toBeInTheDocument();
+    expect(screen.queryByText('MS-2 릴리스')).not.toBeInTheDocument();
     // Task settles to the saved state while the new Milestone detail is gated.
-    router.releaseGated();
+    router.releaseGated(`/tasks/${TASK_A_ID}`);
     await waitFor(() =>
       expect(
         router.requests.some(
@@ -450,10 +448,10 @@ describe('Task detail Milestone row', () => {
         ),
       ).toBe(true),
     );
-    expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument();
+    expect(screen.queryByText('MS-2 릴리스')).not.toBeInTheDocument();
     expect(screen.queryByText('MS-A01 A 마일스톤')).not.toBeInTheDocument();
     // Detail settles; the row serves the refetched truth.
-    router.releaseGated();
+    router.releaseGated(`/milestones/${MS2_ID}`);
     await waitFor(() => expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument());
   });
 });

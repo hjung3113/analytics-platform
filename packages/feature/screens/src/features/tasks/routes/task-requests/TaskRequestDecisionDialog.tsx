@@ -68,7 +68,8 @@ export function TaskRequestDecisionDialog({
     dismissed: boolean;
     resultAtOpen: TaskRequestDto | null;
     successTarget: HTMLElement | null;
-  }>({ key: 0, opener: null, dismissed: false, resultAtOpen: null, successTarget: null });
+    attempts: number;
+  }>({ key: 0, opener: null, dismissed: false, resultAtOpen: completedResult, successTarget: null, attempts: 0 });
   if (previousDialog !== liveDialog) {
     setPreviousDialog(liveDialog);
     if (liveDialog) setRetained(liveDialog);
@@ -77,8 +78,9 @@ export function TaskRequestDecisionDialog({
         key: opening.key + 1,
         opener: null,
         dismissed: false,
-        resultAtOpen: null,
+        resultAtOpen: completedResult,
         successTarget: null,
+        attempts: 0,
       });
     }
   }
@@ -102,24 +104,27 @@ export function TaskRequestDecisionDialog({
       (content?.action === 'request-more-evidence' &&
         completedResult.status === 'needs_more_evidence') ||
       (content?.action === 'reject' && completedResult.status === 'rejected'));
+  const waitingForQueue = successfulClose && completedResult.status !== 'approved' &&
+    Boolean(recovery) && handedOff !== opening;
   // Keep focused content connected until the same-request target is available.
   // Child FocusScope effects first release the closed dialog's focus trap.
   React.useEffect(() => {
     if (
       !successfulClose ||
+      waitingForQueue ||
       handedOff === opening ||
       activeOpening.current !== opening ||
       !completedResult
     )
       return;
     let frame: number | undefined;
-    let attempts = 0;
     const transfer = () => {
+      if (opening.attempts >= 10) return;
       const target = getCompletedFocusTarget?.(completedResult);
       // Queue/recovery changes supply a new resolver and restart this effect.
       // Missing targets wait for those inputs instead of polling every frame.
       if (!target?.isConnected) return;
-      attempts += 1;
+      opening.attempts += 1;
       if (!target.closest('[hidden], [inert]')) {
         target.focus();
         if (document.activeElement === target) {
@@ -130,13 +135,13 @@ export function TaskRequestDecisionDialog({
       }
       // Allow fullscreen teardown to reveal the target, but retain the dialog
       // if visibility or actual focus cannot be established within ten attempts.
-      if (attempts < 10) frame = requestAnimationFrame(transfer);
+      if (opening.attempts < 10) frame = requestAnimationFrame(transfer);
     };
     transfer();
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [successfulClose, handedOff, opening, completedResult, getCompletedFocusTarget]);
+  }, [successfulClose, waitingForQueue, handedOff, opening, completedResult, getCompletedFocusTarget]);
 
   function dismiss() {
     if (isSubmitting || successfulClose) return;
@@ -218,7 +223,7 @@ export function TaskRequestDecisionDialog({
 
   return (
     <>
-    <Dialog open={liveDialog !== null} onOpenChange={(open) => !open && requestDismiss()}>
+    <Dialog open={liveDialog !== null || waitingForQueue} onOpenChange={(open) => !open && requestDismiss()}>
       {content && (
         <DialogContent
           key={opening.key}
@@ -228,7 +233,6 @@ export function TaskRequestDecisionDialog({
             opening.opener =
               document.activeElement instanceof HTMLElement ? document.activeElement : null;
             opening.dismissed = false;
-            opening.resultAtOpen = completedResult;
             opening.successTarget = null;
           }}
           onCloseAutoFocus={(event) => {

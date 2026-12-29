@@ -55,6 +55,7 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   currentRole: string | null;
   onClose: () => void;
   onDecisionComplete?: (item: TaskRequestDto) => void;
+  acknowledgedDecision?: TaskRequestDto;
   onDecisionDialogOpenChange?: (open: boolean) => void;
   onReopenRequest?: (id: string) => void;
   recentlyApproved?: boolean;
@@ -97,6 +98,7 @@ export function TaskRequestPanelBody({
   currentActorId,
   currentRole,
   onDecisionComplete,
+  acknowledgedDecision,
   onDecisionDialogOpenChange,
   onReopenRequest,
   recentlyApproved = false,
@@ -111,6 +113,11 @@ export function TaskRequestPanelBody({
   const fullscreen = React.useContext(DetailPanelFullscreenContext);
   const decisionHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const mounted = React.useRef(false);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const requester = names.actorsById[item.requester_actor_id];
   const reviewer = item.reviewer_actor_id ? names.actorsById[item.reviewer_actor_id] : undefined;
   const requesterLabel = personFallbackLabel({
@@ -133,20 +140,17 @@ export function TaskRequestPanelBody({
     currentActorId,
     currentRole,
     onReopen: onReopenRequest,
+    onDecisionAnswer: (result) => {
+      if (!mounted.current) return;
+      if (fullscreen?.expanded) fullscreen.toggle();
+      onDecisionComplete?.(result);
+    },
   });
   const decisionDialogOpen = decision.dialog !== null && decision.dialog.requestId === item.id;
   React.useEffect(() => {
     onDecisionDialogOpenChange?.(decisionDialogOpen);
     return () => onDecisionDialogOpenChange?.(false);
   }, [decisionDialogOpen, onDecisionDialogOpenChange]);
-  const deliveredDecisionResultRef = React.useRef<TaskRequestDto | null>(null);
-  React.useEffect(() => {
-    const result = decision.result;
-    if (result === null || result === deliveredDecisionResultRef.current) return;
-    deliveredDecisionResultRef.current = result;
-    if (fullscreen?.expanded) fullscreen.toggle();
-    onDecisionComplete?.(result);
-  }, [decision.result, onDecisionComplete, fullscreen]);
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
   const { sourceFindingQuery, conversion, link, taskForOutcome } =
@@ -266,7 +270,7 @@ export function TaskRequestPanelBody({
       <TaskRequestDecisionDialog
         key={item.id}
         dialog={decision.dialog}
-        completedResult={decision.result}
+        completedResult={acknowledgedDecision ?? decision.result}
         getCompletedFocusTarget={
           getCompletedFocusTarget ??
           ((result) =>

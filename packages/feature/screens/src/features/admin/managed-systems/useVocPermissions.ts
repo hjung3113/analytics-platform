@@ -33,7 +33,7 @@ const BUSY = '다른 변경을 저장하고 있습니다. 끝난 뒤 다시 시�
 
 /** The server answered, but with another mode than the one asked for: never a saved state. */
 class OtherModeAnswered extends Error {
-  constructor() { super('요청한 등록 모드가 저장되지 않았습니다.'); }
+  constructor() { super('다른 등록 모드로 응답해 저장을 확인하지 못했습니다.'); }
 }
 const failureMessage = (error: unknown) => error instanceof OtherModeAnswered ? error.message : envelopeMessage(error);
 /** Both answers mean another admin changed or archived the system first, and that this write did not happen. */
@@ -251,10 +251,13 @@ export function useVocPermissions() {
     intents.current.delete(intent);
     return result;
   }
-  const invalidate = () => {
+  const invalidateDependentReads = () => {
     void client.invalidateQueries({ queryKey: ['platform', 'systems-overview'] });
     void client.invalidateQueries({ queryKey: VOC_CREATE_TARGETS_QUERY_KEY });
     void client.invalidateQueries({ queryKey: permissionCheckRootKey });
+  };
+  const invalidate = () => {
+    invalidateDependentReads();
     void client.invalidateQueries({ queryKey: systemsKey });
     void client.invalidateQueries({ queryKey: permissionGrantsListKey });
   };
@@ -268,6 +271,7 @@ export function useVocPermissions() {
     const completed: string[] = [];
     let step = '시스템 상태 확인';
     let liveDelta = delta;
+    let reconciling = false;
     try {
       const latestBefore = await systems.refetch();
       if (!canAcceptAdminWrite(client, boundary)) return;
@@ -335,6 +339,7 @@ export function useVocPermissions() {
       const retryGuidance = isArchived ? '' : ' 저장을 눌러 다시 시도하세요.';
       setErrors(current => ({ ...current, [id]: `${baseError}${retryGuidance}` }));
       const failedDraft = baselines.current.get(id);
+      reconciling = true;
       void refresh().then(({ systems: freshSystems, grants: freshGrants }) => {
         if (running.current || !canAcceptAdminWrite(client, boundary) || baselines.current.get(id) !== failedDraft) return;
         if (!freshGrants.isError && freshGrants.data && canReadAdminLists(client)) {
@@ -357,7 +362,14 @@ export function useVocPermissions() {
           }
         }
       });
-    } finally { if (canAcceptAdminWrite(client, boundary)) invalidate(); running.current = null; setBusy(false); }
+    } finally {
+      if (canAcceptAdminWrite(client, boundary)) {
+        if (reconciling) invalidateDependentReads();
+        else invalidate();
+      }
+      running.current = null;
+      setBusy(false);
+    }
   }
 
   /** The modes the server holds now, never the cached ones; null when the read failed. */

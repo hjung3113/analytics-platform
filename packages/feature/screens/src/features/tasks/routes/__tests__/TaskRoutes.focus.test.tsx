@@ -540,6 +540,11 @@ it.each(['approved', 'rejected'] as const)(
     const mutation = vi
       .spyOn(api, status === 'approved' ? 'approveTaskRequest' : 'rejectTaskRequest')
       .mockResolvedValue(result);
+    const detail = vi.spyOn(api, 'getTaskRequest').mockImplementation(async (id) =>
+      id === request.id && mutation.mock.calls.length > 0
+        ? result
+        : (requests.find((item) => item.id === id) ?? request),
+    );
     const areas = vi
       .spyOn(areasApi, 'fetchAnalyticsAreas')
       .mockResolvedValue({ items: [], total: 0 });
@@ -583,6 +588,7 @@ it.each(['approved', 'rejected'] as const)(
       client.clear();
       fetch.mockRestore();
       mutation.mockRestore();
+      detail.mockRestore();
       areas.mockRestore();
     }
   },
@@ -650,6 +656,7 @@ it.each([false, true] as const)(
       expect(
         screen.queryByRole('heading', { name: '현재 조건에 맞는 Task 요청이 없습니다' }),
       ).not.toBeInTheDocument();
+      await waitFor(() => expect(release).toBeTypeOf('function'));
       await act(async () => release(taskRequestPage([], { status: row.status })));
       const heading = await screen.findByRole('heading', {
         name: '현재 조건에 맞는 Task 요청이 없습니다',
@@ -725,6 +732,9 @@ it('keeps the approved request selected through a delayed current-tab refetch', 
     decided = true;
     return { ...request, status: 'approved' };
   });
+  const detail = vi.spyOn(api, 'getTaskRequest').mockImplementation(async () =>
+    decided ? { ...request, status: 'approved' } : request,
+  );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { router } = createTasksRouter('requests', (children) => (
     <DetailPanelHost>{children}</DetailPanelHost>
@@ -760,6 +770,7 @@ it('keeps the approved request selected through a delayed current-tab refetch', 
     client.clear();
     fetch.mockRestore();
     mutation.mockRestore();
+    detail.mockRestore();
   }
 });
 
@@ -779,6 +790,9 @@ it('closes approval and leaves a failed current-tab refetch to the list retry', 
     decided = true;
     return { ...request, status: 'approved' };
   });
+  const detail = vi.spyOn(api, 'getTaskRequest').mockImplementation(async () =>
+    decided ? { ...request, status: 'approved' } : request,
+  );
   const { client } = mount('requests');
   try {
     await screen.findByRole('heading', { name: '검토 결정' });
@@ -814,6 +828,7 @@ it('closes approval and leaves a failed current-tab refetch to the list retry', 
     client.clear();
     fetch.mockRestore();
     mutation.mockRestore();
+    detail.mockRestore();
   }
 });
 
@@ -827,6 +842,9 @@ it('bounds focus work when the Task conversion action refuses focus', async () =
       decided = true;
       return { ...request, status: 'approved' };
     });
+    const detail = vi.spyOn(api, 'getTaskRequest').mockImplementation(async () =>
+      decided ? { ...request, status: 'approved' } : request,
+    );
     const frames = new Map<number, FrameRequestCallback>();
     let frameId = 0;
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
@@ -857,9 +875,8 @@ it('bounds focus work when the Task conversion action refuses focus', async () =
       const dialog = await screen.findByRole('dialog');
       fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '검토 완료' } });
       fireEvent.click(within(dialog).getByRole('button', { name: '승인' }));
-      await waitFor(() => expect(blockedFocusCalls).toBeGreaterThan(0));
+      await screen.findByTestId('task-request-convert-action');
       await settleQueries(client);
-      const attemptsBeforeFrames = blockedFocusCalls;
       for (let frame = 0; frame < 50; frame++) {
         await act(async () => {
           const pending = [...frames.values()];
@@ -870,7 +887,7 @@ it('bounds focus work when the Task conversion action refuses focus', async () =
       expect(frames.size).toBe(0);
       if (focus) {
         expect(blockedFocusCalls).toBeGreaterThan(0);
-        expect(blockedFocusCalls - attemptsBeforeFrames).toBeLessThanOrEqual(10);
+        expect(blockedFocusCalls).toBeLessThanOrEqual(10);
       }
       expect(dialog.isConnected).toBe(true);
       expect(dialog).toHaveAttribute('data-state', 'closed');
@@ -883,6 +900,7 @@ it('bounds focus work when the Task conversion action refuses focus', async () =
       cancel.mockRestore();
       fetch.mockRestore();
       mutation.mockRestore();
+      detail.mockRestore();
     }
   });
 

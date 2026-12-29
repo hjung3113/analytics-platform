@@ -100,10 +100,10 @@ export function useVocPublicUpdateMutation(
       );
       return res.data;
     },
-    afterSave: (queryClient) => {
+    afterSave: (queryClient, withdrewDetail) => {
       void invalidateRecovery(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
-      invalidateNavCounts(queryClient);
+      if (!withdrewDetail) invalidateNavCounts(queryClient);
     },
     ...(onSuccess ? { onSuccess } : {}),
     ...(onError ? { onError } : {}),

@@ -1,5 +1,5 @@
 import { hashKey, type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { captureApiSession } from '../api/client';
 import { withdrawsRecord } from './refused-read';
 
@@ -69,9 +69,13 @@ export function useSaveFrame<T>(scope = '') {
     };
     setCommands((previous) => [...previous.filter((entry) => entry.owner() && (!replace || entry.id !== id || entry.scope !== scope)), command]);
     return {
-      saved() {
+      saved(confirmations?: readonly Confirmation[]) {
         const answeredAt = ++sequence.current;
-        setCommands((previous) => previous.map((entry) => entry.token === token ? { ...entry, answeredAt } : entry));
+        setCommands((previous) => previous.map((entry) =>
+          entry.token === token
+            ? { ...entry, answeredAt, reads: confirmations ?? entry.reads }
+            : entry,
+        ));
       },
       change(target: T) {
         setCommands((previous) => previous.map((entry) => entry.token === token ? { ...entry, target } : entry));
@@ -82,12 +86,13 @@ export function useSaveFrame<T>(scope = '') {
     };
   }, [scope]);
 
-  const drop = useCallback((id?: string) => {
-    setCommands((previous) => id === undefined ? [] : previous.filter((entry) => entry.id !== id));
+  const drop = useCallback((id?: string, keep?: (command: Command<T>) => boolean) => {
+    setCommands((previous) => id === undefined ? [] : previous.filter((entry) => entry.id !== id || keep?.(entry)));
   }, []);
 
-  const owned = commands.filter((command) => command.owner());
-  const visible = owned.filter((command) => command.scope === scope);
+  const scoped = useMemo(() => commands.filter((command) => command.scope === scope), [commands, scope]);
+  const owned = commands.every((command) => command.owner()) ? commands : commands.filter((command) => command.owner());
+  const visible = owned === commands ? scoped : owned.filter((command) => command.scope === scope);
   return { begin, drop, commands: visible, owned, unconfirmed: visible.some((command) => command.unconfirmed) };
 }
 

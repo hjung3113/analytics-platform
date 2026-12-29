@@ -69,7 +69,7 @@ export function useMilestoneDetailParts({
       ? formatRecordDocumentTitle({ displayId: milestone.display_id, title: milestone.title })
       : null,
   );
-  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone);
+  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, milestoneQuery.isFetching);
   const statusEdit = useMilestoneStatusEdit({ milestone, titleEdit });
   const { titleDirty, discardTitleEdit } = titleEdit;
   React.useLayoutEffect(() => {

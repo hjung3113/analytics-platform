@@ -18,7 +18,7 @@ export interface VocConversationMutationArgs<
   TVars extends { vocId: string },
 > {
   mutationFn: (vars: TVars) => Promise<TData>;
-  afterSave?: (queryClient: QueryClient, vars: TVars) => void;
+  afterSave?: (queryClient: QueryClient, withdrewDetail: boolean) => void;
   onSuccess?: (data: TData, vars: TVars) => void;
   onError?: (err: ApiError, vars: TVars) => void;
 }
@@ -44,14 +44,10 @@ export function useVocConversationMutation<
     onSuccess: (data, variables, context) => {
       if (!context?.current()) return;
       notifyManager.batch(() => {
-        const summaryOnly = data?.voc && !('title' in data.voc);
-        if (summaryOnly) context.withdraw();
-        afterSave?.(queryClient, variables);
+        const withdrewDetail = Boolean(data?.voc && !('title' in data.voc) && context.withdraw());
+        afterSave?.(queryClient, withdrewDetail);
         onSuccess?.(data, variables);
-        void queryClient.invalidateQueries({
-          queryKey: vocDetailQueryKey(variables.vocId),
-          ...(summaryOnly ? { refetchType: 'none' } as const : {}),
-        });
+        void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       });
     },
     ...(onError ? { onError } : {}),

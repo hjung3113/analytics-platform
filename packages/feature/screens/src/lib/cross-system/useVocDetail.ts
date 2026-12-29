@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { ApiError } from '../api/types';
-import { isFinalAnswer, settleRefused, withdrawOnRefusal } from '../query/refused-read';
+import { isFinalAnswer, settleRefused, withdrawOnRefusal, withdrawsRecord } from '../query/refused-read';
 import {
   clearVocConversations,
   resetNarrowedVocConversations,
@@ -20,6 +20,12 @@ import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists }
 import { normalizeVocId, vocDetailQueryKey } from './vocQueryKeys';
 
 export type { VocDetailResult };
+
+export class VocDetailWithdrawnByWrite extends ApiError {
+  constructor() {
+    super(403, { code: 'permission.denied', message: 'VOC read access changed' });
+  }
+}
 export {
   type VocConversationKind,
   normalizeVocId,
@@ -52,12 +58,18 @@ export function reconcileVocDetailAnswer(
 export function captureVocDetailWithdrawal(client: QueryClient, vocId: string): () => boolean {
   const id = normalizeVocId(vocId);
   const read = client.getQueryCache().find({ queryKey: vocDetailQueryKey(id), exact: true });
-  const version = read?.state.dataUpdateCount;
+  const stateAtSend = read?.state;
   return () => {
     const current = client.getQueryCache().find({ queryKey: vocDetailQueryKey(id), exact: true });
-    if (current !== read || current?.state.dataUpdateCount !== version) return false;
+    const state = current?.state;
+    if (
+      current !== read ||
+      state?.dataUpdateCount !== stateAtSend?.dataUpdateCount ||
+      state?.data !== stateAtSend?.data ||
+      (state?.error !== stateAtSend?.error && withdrawsRecord(state?.error))
+    ) return false;
     if (current) {
-      settleRefused(current, new ApiError(403, { code: 'permission.denied', message: 'VOC read access changed' }));
+      settleRefused(current, new VocDetailWithdrawnByWrite());
     }
     removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
     clearVocConversations(client, id);

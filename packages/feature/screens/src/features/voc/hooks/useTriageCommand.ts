@@ -34,6 +34,7 @@ import {
   REFETCH_FAILURE_TOAST,
   classifyTriageMutationError,
   isRefetchFailure,
+  isTriageArchiveRejection,
 } from '../lib/triage-error-policy';
 import { buildTriageSnapshot } from '../lib/triage-payload';
 import { patchVocTriage } from '../lib/triage-transport';
@@ -130,6 +131,9 @@ export function useTriageCommand({
     }
     if (boundary === 'forward') ownWrites.answer(input, settledOutput);
     else ownWrites.end(input, settledOutput);
+    if (input.kind !== 'skip' && isTriageFullOutput(output)) {
+      refreshSaveRead(queryClient, vocDetailQueryKey(input.vocId));
+    }
     return summaryApplied;
   };
   const recoverStaleWrite = (vocId: string, err: unknown): boolean => {
@@ -211,7 +215,10 @@ export function useTriageCommand({
       } catch (err) {
         if (isCommandUserActive()) {
           failuresRef.current.get(input)?.();
-          ownWrites.answer(input);
+          if (isTriageArchiveRejection(err)) {
+            ownWrites.archived(input, false);
+            invalidateTriageLists();
+          } else ownWrites.answer(input);
           recoverStaleWrite(input.vocId, err);
         }
         throw err;
@@ -270,7 +277,8 @@ export function useTriageCommand({
         invalidateTriageLists();
       } catch (err) {
         if (isCommandUserActive()) {
-          ownWrites.end(snapshot.input);
+          if (isTriageArchiveRejection(err)) ownWrites.archived(snapshot.input, true);
+          else ownWrites.end(snapshot.input);
           if (!recoverStaleWrite(snapshot.input.vocId, err)) invalidateTriageLists();
         }
         throw err;
@@ -311,7 +319,7 @@ export function useTriageCommand({
       if (!decision.restore) {
         onDraftDiscardRef.current?.(input);
         if (!decision.lockPanel) onArchivedRef.current?.(input.vocId);
-        invalidateTriageLists();
+        if (!isTriageArchiveRejection(err)) invalidateTriageLists();
       }
       if (decision.lockPanel) {
         setPanelLocked(true);

@@ -40,6 +40,7 @@ vi.mock('../../../../lib/api/task-requests', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/task-requests')>()),
   fetchTaskRequests: (...args: Parameters<typeof barrel.fetchTaskRequests>) =>
     barrel.fetchTaskRequests(...args),
+  getTaskRequest: async (id: string) => rows.find((row) => row.id === id),
 }));
 vi.mock('../../../../lib/api/actors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/actors')>()),
@@ -276,8 +277,8 @@ it('keeps all-tab decision membership and load-more boundary and scroll until a 
   environment.animate.mockClear();
   fireEvent.click(screen.getByRole('button', { name: 'Convert selected' }));
   expect(removedRow.isConnected).toBe(true);
-  expect(removedRow).toHaveTextContent('전환됨');
-  expect(client.getQueryState(key('scope-a', 'all'))?.fetchStatus).toBe('fetching');
+  expect(removedRow).toHaveTextContent('검토 중');
+  await waitFor(() => expect(client.getQueryState(key('scope-a', 'all'))?.fetchStatus).toBe('fetching'));
   expect(screen.getByRole('button', { name: /REQ-2/ }).parentElement).toBe(boundary);
   expect(boundary.scrollTop).toBe(123);
   await act(async () => {
@@ -307,6 +308,7 @@ it('keeps all-tab decision membership and load-more boundary and scroll until a 
   // empty read can replace these rows with a truthful empty state.
   fireEvent.click(screen.getByRole('button', { name: /REQ-2/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Convert selected' }));
+  await waitFor(() => expect(client.getQueryState(key('scope-a', 'all'))?.fetchStatus).toBe('fetching'));
   await act(async () => resolve(taskRequestPage([])));
   await settled();
   expect(screen.getByText('Task 요청이 없습니다.')).toBeInTheDocument();

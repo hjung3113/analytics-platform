@@ -174,8 +174,14 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     expect(vocDetailEnvelopeSchema.safeParse(refetchedCacheValue).success).toBe(false);
   });
 
-  it('keeps the fresh detail cache without refetching after a full PATCH response', async () => {
+  it('keeps the prior detail until a successful read after a full PATCH response', async () => {
     let detailReads = 0;
+    let resolveDetail: (response: Response) => void = () => {
+      throw new Error('Detail response was not awaited');
+    };
+    const detailResponse = new Promise<Response>((resolve) => {
+      resolveDetail = resolve;
+    });
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe(`/vocs/${VOC_ID}`);
       if (init?.method === 'PATCH') {
@@ -187,7 +193,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
       }
       if (init?.method === 'GET') {
         detailReads += 1;
-        return jsonResponse(SUMMARY_VOC);
+        return detailResponse;
       }
       throw new Error(`Unexpected request method: ${String(init?.method)}`);
     }) as typeof globalThis.fetch;
@@ -212,8 +218,11 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     });
     await waitFor(() => expect(result.current.isSubmitting).toBe(false));
 
-    expect(detailReads).toBe(0);
-    expect(queryClient.getQueryState(['voc', VOC_ID])?.isInvalidated).toBe(false);
+    await waitFor(() => expect(detailReads).toBe(1));
     expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(FULL_VOC);
+
+    const readVoc = { ...FULL_VOC, triage_state: 'triaged', updated_at: '2026-05-01T00:02:00.000Z' };
+    resolveDetail(jsonResponse(readVoc));
+    await waitFor(() => expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(readVoc));
   });
 });

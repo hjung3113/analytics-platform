@@ -315,7 +315,11 @@ export function useTaskDetailParts({
   const milestoneLabel = milestoneQuery.data && milestoneQuery.error === null
     ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
     : null;
-  const displayedStatus = statusTransition.moves.find(({ id }) => id === task.id)?.target.status ?? task.status;
+  const move = statusTransition.moves.find(({ id }) => id === task.id);
+  const displayedStatus = move?.target.status ?? task.status;
+  const writeVersion = move && statusTransition.data?.id === task.id
+    ? statusTransition.data.updated_at
+    : undefined;
   const overviewBadges = (
     <>
       <InternalTaskBadge status={displayedStatus} />
@@ -359,9 +363,14 @@ export function useTaskDetailParts({
                 <div className="flex flex-col gap-1">
                   <Select
                     value={displayedStatus}
-                    disabled={!canManageAssignment || statusTransition.isPending || taskQuery.isFetching || taskQuery.isError}
+                    disabled={!canManageAssignment || statusTransition.isPending ||
+                      (taskQuery.isFetching && writeVersion === undefined) || taskQuery.isError}
                     onValueChange={(status) =>
-                      statusTransition.mutate({ task, status: status as TaskStatus })
+                      statusTransition.mutate({
+                        task,
+                        status: status as TaskStatus,
+                        ...(writeVersion === undefined ? {} : { ifMatch: writeVersion }),
+                      })
                     }
                   >
                     <SelectTrigger

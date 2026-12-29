@@ -399,7 +399,7 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
   );
 
   it.each(['conversion', 'link'] as const)(
-    'keeps the %s result while the first read only fails in passing',
+    'waits for a read to show the %s result when the first read fails in passing',
     async (source) => {
       mockHandOver(source, mutationTask);
       let entityLinkCalls = 0;
@@ -419,12 +419,12 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
 
       await waitFor(() => expect(queryClient.getQueryState(entityLinkKey)?.status).toBe('error'));
       expect(entityLinkCalls).toBe(2);
-      expect(screen.getByRole('link', { name: /TASK-901/ })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
     },
   );
 
   it.each(['conversion', 'link'] as const)(
-    'retires the %s result when a refusal and a passing failure settle without a render between them',
+    'withdraws a read-backed %s result when a refusal and a passing failure settle without a render between them',
     async (source) => {
       mockHandOver(source, mutationTask);
       const answers: ((response: Response) => void)[] = [];
@@ -451,14 +451,20 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
         defaultOptions: { queries: { retryDelay: 0 } },
       });
       mountPanel(queryClient);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      await act(async () => answers[0]?.(new Response(JSON.stringify(allowedPayload), {
+        headers: { 'content-type': 'application/json' },
+      })));
       expect(await screen.findByRole('link', { name: /TASK-901/ })).toBeInTheDocument();
+      act(() => { void queryClient.invalidateQueries({ queryKey: entityLinkKey }); });
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
 
       await act(async () => {
-        answer(0, 403, 'permission.denied');
-        await vi.waitFor(() => expect(answers).toHaveLength(2));
-        answer(1, 503, 'service.unavailable');
+        answer(1, 403, 'permission.denied');
         await vi.waitFor(() => expect(answers).toHaveLength(3));
         answer(2, 503, 'service.unavailable');
+        await vi.waitFor(() => expect(answers).toHaveLength(4));
+        answer(3, 503, 'service.unavailable');
       });
       expect(refusals).toBe(1);
 
