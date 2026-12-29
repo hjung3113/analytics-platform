@@ -212,6 +212,24 @@ it('keeps the focus the person moved to another history row while one above it l
   expect(document.activeElement === third).toBe(true);
 });
 
+it('restores the condition the person focused after rows with one stored id change their order', async () => {
+  const saved = (value: string, lastAppliedAt: number) => ({ id: 'same', query: buildQuery(global, [['filter', value]]), schemaVersion: 1 as const, count: 1, lastAppliedAt });
+  let current = [saved('own-history', 3), saved('other-history', 2), { ...saved('gone', 1), id: 'gone' }];
+  const store = mount(true, current);
+  vi.mocked(store.list).mockImplementation(async () => current);
+  vi.mocked(store.remove).mockImplementation(async () => { current = [saved('other-history', 4), saved('own-history', 3)]; });
+  await openHistory(userEvent.setup());
+  await waitFor(() => expect(screen.getAllByRole('button', { name: historyPeriodName })).toHaveLength(3));
+  const own = screen.getAllByRole('button', { name: historyPeriodName })[0]!;
+  fireEvent.click(screen.getByRole('button', { name: '3번째 조건 삭제' }));
+  act(() => own.focus());
+  await waitFor(() => expect(screen.getAllByRole('button', { name: historyPeriodName })).toHaveLength(2));
+  expect(document.activeElement === own).toBe(true);
+  expect(screen.getAllByRole('button', { name: historyPeriodName }).indexOf(own)).toBe(1);
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
+});
+
 it('removes one history row while Enter is held', async () => {
   let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
   const store = mount(true, current);

@@ -64,14 +64,21 @@ function Toasts() {
   return <ul data-testid="toasts">{toasts.map(toast => <li key={toast.id} data-tone={toast.tone}>{toast.text}</li>)}</ul>;
 }
 
-async function mount(url: string) {
+const signedIn = () => testSession(['platform:view', 'features:access'], { user: { id: 'admin', name: 'admin', title: { ko: 'admin', en: 'admin' } } });
+/** One host for the lists of a case, with a way to start its next session generation. */
+function oneHost() {
+  let session = signedIn();
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  return { adapter, renew: () => { session = signedIn(); listeners.forEach(listener => listener()); } };
+}
+async function mount(url: string, adapter = oneHost().adapter) {
   window.history.replaceState(null, '', url);
-  const session = testSession(['platform:view', 'features:access'], { user: { id: 'admin', name: 'admin', title: { ko: 'admin', en: 'admin' } } });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><Body /><Toasts /><Nav /></PlatformProvider></I18nProvider>);
+    root!.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Body /><Toasts /><Nav /></PlatformProvider></I18nProvider>);
   });
   // The first mount in a run loads the lazy list chunk (a cold import of the feature modules).
   for (let i = 0; featureApi() !== null && getGate === null && host.textContent!.includes('불러오는 중…') && i < 60; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
@@ -447,17 +454,46 @@ describe('delete and focus recovery', () => {
     rows = three();
     let release!: () => void;
     deleteGate = new Promise<void>(resolve => { release = resolve; });
-    await mount('/flow/dashboard');
+    const { adapter } = oneHost();
+    await mount('/flow/dashboard', adapter);
     await settle();
     await act(async () => { removeButton('B')!.click(); });
     act(() => { root!.unmount(); });
     host!.remove();
-    await mount('/flow/dashboard');
+    await mount('/flow/dashboard', adapter);
     await settle();
     await act(async () => { removeButton('B')!.click(); });
     expect(calls.filter(call => call.startsWith('DELETE'))).toHaveLength(1);
     await act(async () => { release(); });
     await settle();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete of an earlier session generation leaves the list and the read of the next one alone', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    // The new generation reads its list again while the earlier delete is still unanswered.
+    let answerRead!: () => void;
+    getGate = new Promise<void>(resolve => { answerRead = resolve; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    const state = () => featureQueryClient.getQueryState(['saved-views', 'voc'])!;
+    const before = { reads: calls.filter(call => call.startsWith('GET')).length, writes: state().dataUpdateCount };
+    expect(state().fetchStatus).toBe('fetching');
+    await act(async () => { release(); });
+    await settle();
+    expect({ reads: calls.filter(call => call.startsWith('GET')).length, writes: state().dataUpdateCount }).toEqual(before);
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(state().dataUpdateCount).toBe(before.writes + 1);
+    expect(applyButton('A')).not.toBeNull();
     expect(applyButton('B')).toBeNull();
   });
 

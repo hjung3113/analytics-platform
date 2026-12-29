@@ -51,8 +51,6 @@ function HistorySession() {
   };
   const list = useRef<HTMLDivElement>(null);
   const removeFocus = useRowFocus(list);
-  // Two rows may have one id (Kernel §11.2), so a row's key also counts the rows above it with the same id.
-  const shownIds = history.entries.map(row => row.id);
   const clearButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmationFocus = useRef<'cancel' | 'clear' | 'list' | null>(null);
@@ -125,7 +123,7 @@ function HistorySession() {
       <div ref={list} role="list" aria-label={m('historyListLabel')} tabIndex={-1} onKeyDown={keyboard} className="max-h-80 overflow-auto">
         {history.entries.map((row, index) => {
           const summary = row.status === 'ready' ? formatQuerySummary(row.candidate.global, { lang, axes: equipmentAxes, context: route?.menu.context, pageSummary: historySummary(row.candidate.global, row.candidate.page) }) : row.status === 'loading' ? m('historyChecking') : m('historyRowUnavailable');
-          return <div key={`${row.id}:${shownIds.slice(0, index).filter(id => id === row.id).length}`} role="listitem" className="flex items-start gap-1">
+          return <div key={row.key} role="listitem" className="flex items-start gap-1">
             <button type="button" data-history-restore="" aria-disabled={row.status !== 'ready' || undefined} onClick={() => choose(row)} className="min-w-0 flex-1 rounded p-2 text-left text-xs text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-ring">
               <span className="block [overflow-wrap:anywhere]">{summary}</span>
               <span className="block text-text-muted">{time(row.lastAppliedAt)}</span>

@@ -230,6 +230,27 @@ it('keeps the rows, unchecked, while the same list is read again after a removal
   view.rerender(app('second'));
   expect(history.entries).toEqual([]);
 });
+it('a row keeps its key when rows with one id change their order, and the key does not tell the condition (#5063)', async () => {
+  const two = (first: number, second: number) => [
+    { ...entry(buildQuery(global, [['filter', 'own']])), lastAppliedAt: first },
+    { ...entry(buildQuery(global, [['filter', 'other']])), lastAppliedAt: second },
+  ];
+  let rows = [...two(3, 2), { ...entry(), id: 'gone', lastAppliedAt: 1 }];
+  const { store } = mount(rows);
+  vi.mocked(store.list).mockImplementation(async () => rows);
+  await waitFor(() => expect(history.entries).toHaveLength(3));
+  await act(async () => { history.open(); });
+  await waitFor(() => expect(history.entries.every(row => row.status === 'ready')).toBe(true));
+  const keys = () => Object.fromEntries(history.entries.map(row => [row.status === 'ready' ? row.candidate.page[0]?.[1] : row.status, row.key]));
+  const before = keys();
+  expect(new Set(Object.values(before)).size).toBe(3);
+  expect(JSON.stringify(before.own)).not.toContain('own');
+  rows = two(2, 3);
+  await act(async () => { await history.remove('gone'); });
+  await waitFor(() => expect(history.entries.map(row => row.status)).toEqual(['ready', 'ready']));
+  expect(Object.keys(keys())).toEqual(['other', 'own']);
+  expect(keys()).toEqual({ own: before.own, other: before.other });
+});
 it('keeps the newer list when an older read of it fails later (#5063)', async () => {
   let rows = ['one', 'two', 'three'].map((id, at) => ({ ...entry(), id, lastAppliedAt: 9 - at }));
   const reads: { answer: () => void; refuse: () => void }[] = [];
