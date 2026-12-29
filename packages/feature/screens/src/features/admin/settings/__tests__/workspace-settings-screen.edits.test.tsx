@@ -2120,4 +2120,176 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toHaveValue(50);
     },
   );
+
+  it('FIX9 (UX-1): reserves the form height and keeps the status group sticky across post-save re-read and 500 failure, then releases when the form returns', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const postSaveRead = createDeferred<Response>();
+    const retryRead = createDeferred<Response>();
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            return jsonResponse(afterSave);
+          }
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          if (reads === 2) return postSaveRead.promise;
+          return retryRead.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+
+    const container = screen.getByTestId('workspace-settings-container');
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 1120));
+
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
+    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
+
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    await waitFor(() => expect(reads).toBe(2));
+
+    // While re-reading: form stays hidden, height is reserved, and status group is sticky.
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
+    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
+    const statusGroup = screen.getByTestId('workspace-settings-status');
+    expect(statusGroup.className).toContain('sticky');
+    expect(within(statusGroup).getByTestId('workspace-settings-saved')).toHaveTextContent(
+      '플랫폼 설정을 저장했습니다.',
+    );
+    expect(within(statusGroup).getByTestId('workspace-settings-loading')).toBeInTheDocument();
+
+    // Post-save re-read fails (500): height stays reserved and status group stays sticky with error + retry.
+    await act(async () => {
+      postSaveRead.resolve(jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
+      '플랫폼 설정을 불러오지 못했습니다.',
+    );
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
+    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
+    expect(statusGroup.className).toContain('sticky');
+    expect(within(statusGroup).getByTestId('workspace-settings-saved')).toBeInTheDocument();
+    expect(within(statusGroup).getByTestId('workspace-settings-error')).toBeInTheDocument();
+    const retryButton = within(statusGroup).getByRole('button', { name: '다시 시도' });
+
+    // Retrying keeps the reserved height and sticky status group while in flight.
+    fireEvent.click(retryButton);
+    await waitFor(() => expect(reads).toBe(3));
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
+    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
+    expect(statusGroup.className).toContain('sticky');
+
+    // Retry succeeds: form returns, reserved height is released, and status group stops being sticky.
+    await act(async () => {
+      retryRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('workspace-settings-screen')).toBeInTheDocument();
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
+    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
+    expect(statusGroup.className).not.toContain('sticky');
+    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+  });
+
+  it('FIX9 (UX-1): releases the reserved height when post-save re-read is withdrawn by a permission refusal (403)', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const postSaveRead = createDeferred<Response>();
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            return jsonResponse(afterSave);
+          }
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          return postSaveRead.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+
+    const container = screen.getByTestId('workspace-settings-container');
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 1120));
+
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    await waitFor(() => expect(reads).toBe(2));
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
+    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
+
+    // Permission refusal (403) withdraws the form and releases the reserved height.
+    await act(async () => {
+      postSaveRead.resolve(jsonResponse({ code: 'auth.forbidden', message: 'denied' }, 403));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
+    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
+    expect(screen.getByTestId('workspace-settings-status').className).not.toContain('sticky');
+  });
 });

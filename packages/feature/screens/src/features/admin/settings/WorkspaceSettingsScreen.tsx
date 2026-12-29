@@ -34,7 +34,7 @@ import {
   SelectValue,
 } from '@ap/ui';
 import { AlertTriangle, Check, LockKeyhole } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import {
   COVERAGE_METRIC_IDS,
@@ -273,8 +273,31 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
   const { hostOwnsTitle } = useHostSeam();
   const screenRef = useRef<HTMLDivElement | null>(null);
   const [saveSuccessCount, setSaveSuccessCount] = useState(0);
+  const [reservedHeight, setReservedHeight] = useState<number | null>(null);
   const refused = settingsQuery.isError && withdrawsRecord(settingsQuery.error);
-  const rereadFailed = settingsQuery.data !== undefined && settingsQuery.isError && !refused;
+  const settingsData = !settingsQuery.isPending && !refused ? settingsQuery.data : undefined;
+  const hasForm = settingsData !== undefined;
+  const rereadFailed = settingsData !== undefined && settingsQuery.isError;
+  const [prevHasForm, setPrevHasForm] = useState(hasForm);
+
+  if (prevHasForm !== hasForm) {
+    setPrevHasForm(hasForm);
+    if (hasForm && reservedHeight !== null) {
+      setReservedHeight(null);
+    }
+  }
+  if (refused && reservedHeight !== null) {
+    setReservedHeight(null);
+  }
+
+  const holdingHeight = !hasForm && !refused && reservedHeight !== null ? reservedHeight : null;
+
+  function handleSaveStart() {
+    setSaveSuccessCount(0);
+    const height = Math.ceil(screenRef.current?.getBoundingClientRect().height ?? 0);
+    setReservedHeight(height > 0 ? height : null);
+  }
+
   const readRetryState: RereadFailure = {
     count: settingsQuery.errorUpdateCount,
     retrying: settingsQuery.isFetching,
@@ -289,31 +312,46 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
         ref={screenRef}
         tabIndex={-1}
         data-testid="workspace-settings-container"
-        className="outline-none"
+        className={
+          holdingHeight !== null
+            ? 'min-h-(--workspace-settings-reserved-height) outline-none'
+            : 'outline-none'
+        }
+        style={
+          holdingHeight !== null
+            ? ({ '--workspace-settings-reserved-height': `${holdingHeight}px` } as CSSProperties)
+            : undefined
+        }
       >
-        {saveSuccessCount > 0 && (
-          <div
-            key={saveSuccessCount}
-            role="status"
-            data-testid="workspace-settings-saved"
-            className="mb-3 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-2 text-sm text-text-primary"
-          >
-            <Check className="h-4 w-4 text-accent-primary" aria-hidden="true" />
-            <span>플랫폼 설정을 저장했습니다.</span>
-          </div>
-        )}
-        {settingsQuery.isPending ? (
-          <p className="text-sm text-text-muted" data-testid="workspace-settings-loading">
-            불러오는 중…
-          </p>
-        ) : refused || !settingsQuery.data ? (
-          <div className="flex items-center gap-2">
-            <p className="text-sm text-accent-danger" data-testid="workspace-settings-error">
-              플랫폼 설정을 불러오지 못했습니다.
+        <div
+          data-testid="workspace-settings-status"
+          className={holdingHeight !== null ? 'sticky top-4' : undefined}
+        >
+          {saveSuccessCount > 0 && (
+            <div
+              key={saveSuccessCount}
+              role="status"
+              data-testid="workspace-settings-saved"
+              className="mb-3 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-2 text-sm text-text-primary"
+            >
+              <Check className="h-4 w-4 text-accent-primary" aria-hidden="true" />
+              <span>플랫폼 설정을 저장했습니다.</span>
+            </div>
+          )}
+          {settingsQuery.isPending ? (
+            <p className="text-sm text-text-muted" data-testid="workspace-settings-loading">
+              불러오는 중…
             </p>
-            <ReadAgainButton failure={readRetryState} returnFocus={screenRef} />
-          </div>
-        ) : (
+          ) : refused || !settingsQuery.data ? (
+            <div className="flex items-center gap-2">
+              <p className="text-sm text-accent-danger" data-testid="workspace-settings-error">
+                플랫폼 설정을 불러오지 못했습니다.
+              </p>
+              <ReadAgainButton failure={readRetryState} returnFocus={screenRef} />
+            </div>
+          ) : null}
+        </div>
+        {settingsData && (
           <>
             {rereadFailed && (
               <RereadFailedNotice
@@ -323,9 +361,10 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
               />
             )}
             <WorkspaceSettingsForm
-              initialSettings={settingsQuery.data}
-              onSaveStart={() => setSaveSuccessCount(0)}
+              initialSettings={settingsData}
+              onSaveStart={handleSaveStart}
               onSaveSuccess={() => setSaveSuccessCount((count) => count + 1)}
+              onSaveError={() => setReservedHeight(null)}
               {...(section === undefined ? {} : { section })}
             />
           </>
@@ -339,11 +378,13 @@ export function WorkspaceSettingsForm({
   initialSettings,
   onSaveStart,
   onSaveSuccess,
+  onSaveError,
   section,
 }: {
   initialSettings: WorkspaceSettings;
   onSaveStart?: () => void;
   onSaveSuccess?: () => void;
+  onSaveError?: () => void;
   section?: string | null;
 }) {
   const updateMutation = useUpdateWorkspaceSettings();
@@ -544,6 +585,7 @@ export function WorkspaceSettingsForm({
       setFormState({ edits: {}, editing: null });
       onSaveSuccess?.();
     } catch {
+      onSaveError?.();
       // Keep the local edits intact so the Admin can retry or discard them.
     }
   }
