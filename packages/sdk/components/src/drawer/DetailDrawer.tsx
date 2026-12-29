@@ -156,7 +156,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const concealedRef = useRef(concealed);
   useInsertionEffect(() => { concealedRef.current = concealed; });
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
-  // clear this; only a real move to an outside element or an outside pointerdown does (06 §13, §26).
+  // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
   const movingTo = useRef<HTMLElement | null>(null);
@@ -284,8 +284,19 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       focusInside.current = false;
       movingTo.current = null;
     };
+    // Focus that lands outside after a loss (a removed control, `blur`) had no `relatedTarget` to say so. A dialog the panel
+    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it.
+    const onFocusIn = (e: FocusEvent) => {
+      if (panel.current?.contains(e.target as Node) || isFocusUnclaimed()) return;
+      focusInside.current = false;
+      movingTo.current = null;
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
   }, []);
   useLayoutEffect(() => {
     // The focused control can disappear in any commit: history Back rewrites the controlled tab while

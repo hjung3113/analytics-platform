@@ -134,6 +134,20 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     expect(document.activeElement).toBe(screen.getByTestId('list-target'));
   });
 
+  it('keeps focus on an outside input reached after the focus inside was dropped', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} />));
+    const inside = screen.getByRole('button', { name: 'inside action' });
+    inside.focus();
+    // The dropped focus names no destination, so the drawer sees no move out of it.
+    inside.blur();
+    const outside = screen.getByLabelText('outside search');
+    outside.focus();
+
+    view.rerender(tree(<ListLeaveHost isInList={false} />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(outside);
+  });
+
   it('keeps focus on another control that claimed it in the same task', () => {
     const view = render(tree(<ListLeaveHost isInList={true} />));
     const other = screen.getByTestId('other');
