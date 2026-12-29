@@ -137,7 +137,19 @@ describe('chunks-state pure machine', () => {
     if (c2Part?.status === 'failed') {
       expect(c2Part.response.outcome).toBe('error');
       expect(c2Part.response.message).toContain('bad payload');
+      expect(c2Part.response.correlationId).toBe('c-ok');
     }
+  });
+
+  it('records a missing ok body as an error with the reply trace and recovery', () => {
+    const { state, started: [read] } = startChunks(openState(fiveChunks.slice(0, 1)), 1000);
+    const response: ApiResponse<Raw> = { ...ok([]), data: null, recovery: { retryable: false } };
+    const after = stepChunks(state, {
+      ...read!, type: 'answer', response, now: 1100, decode, empty: emptyData,
+    });
+    expect(after.entries.get('c0')?.part).toMatchObject({
+      status: 'failed', response: { outcome: 'error', data: null, correlationId: 'c-ok', recovery: { retryable: false } },
+    });
   });
 
   it('keeps decoded object identity on chunk list change, drops removed chunks, and ignores late answers', () => {

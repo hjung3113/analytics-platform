@@ -1131,6 +1131,12 @@ importers:
       '@ap/kernel':
         specifier: workspace:*
         version: link:../../../packages/sdk/kernel
+      '@ap/mock-server':
+        specifier: workspace:*
+        version: link:../../../packages/host/mock-server
+      '@ap/ui':
+        specifier: workspace:*
+        version: link:../../../packages/sdk/ui
       lucide-react:
         specifier: ^1.96.0
         version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
@@ -1138,9 +1144,6 @@ importers:
       '@ap/eslint-config':
         specifier: workspace:*
         version: link:../../../tooling/eslint
-      '@ap/mock-server':
-        specifier: workspace:*
-        version: link:../../../packages/host/mock-server
       '@ap/tsconfig':
         specifier: workspace:*
         version: link:../../../tooling/tsconfig

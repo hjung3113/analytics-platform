@@ -54,7 +54,7 @@ export function TimelineTools({ keymap, lang, actions, allRows, toggleAllRows, c
   toggleAllRows: () => void;
   canGoBack: boolean;
   table: boolean;
-  toggleTable: () => void;
+  toggleTable?: () => void;
 }) {
   const m = useMessages(CHART_MESSAGES);
   const tool = (id: ToolAction) => {
@@ -77,7 +77,6 @@ export function TimelineTools({ keymap, lang, actions, allRows, toggleAllRows, c
     </IconButton>
     {separator}
     {tool('undo')}
-    {separator}
-    <ChartTableToggle compact shown={table} toggle={toggleTable} />
+    {toggleTable && <>{separator}<ChartTableToggle compact shown={table} toggle={toggleTable} /></>}
   </>;
 }

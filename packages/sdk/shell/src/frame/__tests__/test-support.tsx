@@ -203,4 +203,3 @@ export type Commit = {
 };
 export const drawingLog: { commits?: Commit[] } = {};
 afterEach(() => { drawingLog.commits = undefined; });
-

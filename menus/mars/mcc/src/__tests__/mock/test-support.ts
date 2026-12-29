@@ -1,5 +1,5 @@
 /**
- * Deterministic synthetic MCC timeline source (#4934).
+ * Small deterministic MCC boundary-event fixture (#4934).
  * Events are generated per absolute 30-minute wall-clock slot from a fixed seed, so:
  * - any chunk read alone yields the exact same bars as inside a longer period;
  * - a carried bar has the exact same id, start, and end in every chunk it touches;

@@ -25,6 +25,8 @@ Trust의 시각(`updatedAt`·`dataThrough`·평가 `observedAt`)은 오프셋이
 
 `DataTrustIndicator`는 `trust`가 null이면 기본으로 아무것도 그리지 않는다. 응답에 Trust는 없고 평가 항목만 있을 때는 선택 옵션 `showWithoutTrust`가 평가 항목만으로 버튼과 Popover를 그린다. 이때 갱신·커버리지·확정/잠정 행은 빼고 «응답에 Trust 없음»을 보이며, 메뉴는 Trust를 지어내 넘기지 않는다(서버가 말하지 않은 «확정»을 만들기 때문이다). 평가 항목이 비면 이 옵션에서도 그리지 않는다.
 
+한 화면에서 각 지표가 서로 다른 시간 구간이나 대상을 설명하면 `subjectLabel`에 해당 구간이나 대상의 이름을 넘긴다. 버튼의 접근 이름과 Popover 제목에서 어느 결과의 데이터 신뢰인지 확인할 수 있다.
+
 ### Data Trust를 페이지마다 새로 설계하지 않는다
 
 플랫폼 공통 모델로 최소 다음 의미를 정의한다.
