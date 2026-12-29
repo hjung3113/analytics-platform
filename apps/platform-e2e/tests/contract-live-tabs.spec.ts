@@ -105,6 +105,13 @@ test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완�
     expect(nodes.some(node => !node.ignored && node.role?.value === 'main')).toBe(false);
     await expect(cover).toBeFocused();
     await evidence(page, testInfo, '배치를 불러오는 중 본문으로 건너뛰기');
+    // What the cover hides must not show through: taking it out of the picture changes no pixel.
+    const box = (await cover.boundingBox())!;
+    const covered = await page.screenshot({ clip: box, animations: 'disabled' });
+    await main.evaluate(element => { element.style.visibility = 'hidden'; });
+    const alone = await page.screenshot({ clip: box, animations: 'disabled' });
+    await main.evaluate(element => { element.style.visibility = ''; });
+    expect(covered.equals(alone)).toBe(true);
   } finally {
     releaseDock();
     await cdp.detach();
