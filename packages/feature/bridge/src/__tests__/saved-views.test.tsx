@@ -483,7 +483,7 @@ describe('delete and focus recovery', () => {
     expect(applyButton('B')).toBeNull();
   });
 
-  it('a delete of an earlier session generation leaves the list and the read of the next one alone', async () => {
+  it('a delete answered in the next session replaces the read under way there, whose answer lands once', async () => {
     rows = three();
     let release!: () => void;
     deleteGate = new Promise<void>(resolve => { release = resolve; });
@@ -502,7 +502,7 @@ describe('delete and focus recovery', () => {
     expect(listState().fetchStatus).toBe('fetching');
     await act(async () => { release(); });
     await settle();
-    expect({ reads: calls.filter(call => call.startsWith('GET')).length, writes: listState().dataUpdateCount }).toEqual(before);
+    expect({ reads: calls.filter(call => call.startsWith('GET')).length, writes: listState().dataUpdateCount }).toEqual({ ...before, reads: before.reads + 1 });
     await act(async () => { answerRead(); });
     await settle();
     expect(listState().dataUpdateCount).toBe(before.writes + 1);
@@ -527,7 +527,7 @@ describe('delete and focus recovery', () => {
     expect(applyButton('B')).toBeNull();
   });
 
-  it('a delete of an earlier session does not read the list again for a later one', async () => {
+  it('a delete answered in the next session shows there what was deleted elsewhere (ADR-0071 decision 5)', async () => {
     rows = three();
     let release!: () => void;
     deleteGate = new Promise<void>(resolve => { release = resolve; });
@@ -540,11 +540,30 @@ describe('delete and focus recovery', () => {
     const reads = () => calls.filter(call => call.startsWith('GET')).length;
     const before = reads();
     expect(listState()).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+    expect(applyButton('C')).not.toBeNull();
+    rows = rows.filter(view => view.id !== C);
     await act(async () => { release(); });
     await settle();
-    expect(reads()).toBe(before);
-    expect(listState()).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+    expect(reads()).toBe(before + 1);
+    expect(applyButton('A')).not.toBeNull();
     expect(applyButton('B')).toBeNull();
+    expect(applyButton('C')).toBeNull();
+  });
+
+  it('a deleted view stays away and the focus on its neighbour when the read after the delete fails', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(null, { status: 204 }));
+    vi.mocked(fetch).mockImplementationOnce(async () => json({ code: 'internal.error', message: 'x' }, 500));
+    const pressed = removeButton('B')!;
+    pressed.focus();
+    await act(async () => { pressed.click(); });
+    await settle();
+    expect(listState().status).toBe('error');
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('A')).not.toBeNull();
+    expect(document.activeElement).toBe(removeButton('C'));
   });
 
   it('a delete replaces a read that began before it, and shows what was deleted elsewhere', async () => {

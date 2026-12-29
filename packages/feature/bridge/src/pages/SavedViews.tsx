@@ -6,7 +6,7 @@ import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isV
 import { Button, Input, useRowFocus } from '@ap/ui';
 import { deleteViewOnce, useDeletedViews } from './deleted-views';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
-import { featureGeneration, featureQueryClient } from '../feature/session';
+import { featureQueryClient } from '../feature/session';
 import { isReachable } from '../feature/reachable';
 import { operatorHostLinks } from '../feature/operator-links';
 import { inboxRoute, triageRoute } from '../feature/voc-routes';
@@ -37,11 +37,8 @@ export default function SavedViews() {
   };
 
   const remove = (view: SavedView) => {
-    const generation = featureGeneration();
-    deleteViewOnce(view.id, deleteSavedView, () => {
-      // Shows what changed elsewhere, in place of a read from before the delete. A later session reads for itself; an ended one has no list left.
-      if (featureGeneration() === generation) void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY });
-    }, fail);
+    // A confirmed delete is true in every session, so the list open now reads again. An ended session has an emptied cache and nothing to read.
+    deleteViewOnce(view.id, deleteSavedView, () => { void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY }); }, fail);
   };
 
   const saving = useMutation({
