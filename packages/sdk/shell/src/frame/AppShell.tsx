@@ -198,6 +198,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { shown } = panes;
   const pair = shown?.kind === 'pair' ? shown : null;
   const dock = shown?.kind === 'dock' ? shown : null;
+  const cornerOf = (pane: string) => dock?.corner?.(pane) ?? null;
   const several = pair !== null || dock !== null;
   const mainBox = dock?.cardBox[MAIN_PANE];
   const inFront = shown ? [MAIN_PANE, ...sides.map(({ id }) => id)].filter(id => shown.places[id]?.visible) : [];
@@ -253,7 +254,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
           onFocus={several ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={several ? () => { setWorking(MAIN_PANE); } : undefined}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
-          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={dock?.corner?.(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}>{body}</OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy
@@ -266,7 +267,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         </main>, !!copy)}
         {pair?.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...pair.splitter} />}
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
-          hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? working === id : undefined} corner={dock?.corner?.(id)}
+          hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? working === id : undefined} corner={cornerOf(id)}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
           onWork={setWorking} onClose={closePane} onFocusLeft={panes.loseFocus} />)}
         {panes.loading && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}

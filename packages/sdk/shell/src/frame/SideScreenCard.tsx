@@ -19,7 +19,7 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
  * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
 export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onClose, onFocusLeft }: {
-  id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean | undefined; corner: ReactNode; className?: string; box?: { left: number; top: number; width: number; height: number };
+  id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean | undefined; corner: Exclude<ReactNode, undefined>; className?: string; box?: { left: number; top: number; width: number; height: number };
   onWork: (id: string) => void; onClose: (id: string) => void; onFocusLeft: () => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);

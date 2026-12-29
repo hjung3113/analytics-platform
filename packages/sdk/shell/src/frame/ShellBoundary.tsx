@@ -14,15 +14,15 @@ type Props = {
 /**
  * Contains a render failure of one region the shell mounts outside the menu screen (a lazy shell chunk, a menu's `navTree.Source`, an injected
  * slot; 06 §4 Kernel duty: one menu's failure never blanks the platform). The rail, the other regions and the screen stay. The failure is
- * reported through Kernel `reportShellError` (the `reportError` payload, but a healthy screen's pending arrival focus stays); a new session user or server revision clears it. Internal to the shell.
+ * reported through Kernel `reportShellError` (the `reportError` payload, but a healthy screen's pending arrival focus stays); a new session user or server revision clears it unless the caller keys its lifetime. Internal to the shell.
  */
-export function ShellBoundary({ fallback, children }: Props) {
+export function ShellBoundary({ fallback, children, keyed }: Props & { keyed?: boolean }) {
   const { reportShellError, session, revision } = useHostPlatformSelector(({ reportShellError, session, revision }) => ({ reportShellError, session, revision }), 'shallow');
   const place = useFailurePlace();
-  return <ShellBoundaryInner onError={error => reportShellError(error, place)} resetKey={`${session.user.id}|${revision}`} fallback={fallback}>{children}</ShellBoundaryInner>;
+  return <ShellBoundaryInner onError={error => reportShellError(error, place)} resetKey={keyed ? null : `${session.user.id}|${revision}`} fallback={fallback}>{children}</ShellBoundaryInner>;
 }
 
-type InnerProps = Props & { onError: (error: unknown) => string; resetKey: string };
+type InnerProps = Props & { onError: (error: unknown) => string; resetKey: string | null };
 type State = { failed: boolean; reloadRequired: boolean; correlationId?: string };
 
 /** A demanded screen-part import is cached by the module store, including evaluation errors. */

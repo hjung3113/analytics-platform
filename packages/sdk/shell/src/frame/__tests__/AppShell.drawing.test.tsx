@@ -189,11 +189,11 @@ function reviewer() {
   let open: ContextType<typeof OpenApprovalReview>;
   function Reviewer() { open = useContext(OpenApprovalReview); return null; }
   shell.inPage.draw = name => name === 'a' && <Reviewer />;
-  return async () => {
+  return async (href?: string) => {
     const view = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
     act(() => {
       open!({
-        proposal: { view, reason: '검토' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
+        proposal: href ? { view, href } : { view, reason: '검토' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
         parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
@@ -1040,4 +1040,130 @@ it('shows a loading cover until a cold dock download fails, then shows its retry
     expect(commit.cards.filter(card => !card.hidden).map(card => card.id)).toEqual([MAIN_CARD_ID]);
     if (commit.strip) expect(commit.strip.inFront).toEqual(['']);
   }
+});
+
+it('retires a failed dock on Back under review and draws it again on Forward', async () => {
+  commits = [];
+  const review = reviewer();
+  seed(group(['p0']), []);
+  await screen.findByRole('textbox', { name: 'a note' });
+  await act(async () => { pushSides([{ id: 's1', screen: address('b') }, { id: 's2', screen: address('c') }]); });
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakDock = true;
+  resize(1100);
+  await screen.findByRole('button', { name: '다시 시도' });
+  const close = await review();
+  await shell.go(() => history.back());
+  expect(shell.main.sides).toHaveLength(0);
+  const afterBack = commits.length;
+  probe.breakDock = false;
+  await shell.go(() => history.forward());
+  expect(shell.main.sides).toHaveLength(2);
+  expect(close).toBeVisible();
+  fireEvent.click(close);
+  await shell.settle();
+  const returned = commits.slice(afterBack);
+  expect(returned.every(commit => !commit.notice)).toBe(true);
+  const exposed = returned.filter(commit => commit.floor);
+  expect(exposed.length).toBeGreaterThan(0);
+  for (const commit of exposed) {
+    expect(commit.dockHidden).toBe(false);
+    expect(commit.groups.flatMap(group => group.tabs.map(tab => tab.pane))).toEqual(['p0', 's1', 's2']);
+    expect(commit.handles).toHaveLength(2);
+  }
+  fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  expect(side('s1')).not.toBeVisible();
+});
+
+it('reserves a real page head corner only for a side close or dock maximize', async () => {
+  const review = reviewer();
+  seed(group(['p0']), []);
+  await screen.findByRole('textbox', { name: 'a note' });
+  expect.soft(first().querySelector('[data-page-head-corner]')).toBeNull();
+
+  await act(async () => { pushSides([{ id: 's1', screen: address('b') }]); });
+  await screen.findByRole('textbox', { name: 'b note' });
+  expect.soft(first().querySelector('[data-page-head-corner]')).toBeNull();
+  expect.soft(side('s1').querySelector('[data-page-head-corner]')).toHaveClass('w-9');
+
+  const close = await review('/mars/a?v=1');
+  const copy = within(first()).getByRole('region', { name: /검토/ });
+  await within(copy).findByRole('textbox');
+  expect.soft(copy.querySelector('[data-page-head-corner]')).toBeNull();
+  expect.soft(side('s1').querySelector('[data-page-head-corner]')).toHaveClass('w-9');
+  fireEvent.click(close);
+  await act(async () => { addThird(); });
+  await waitFor(() => {
+    for (const card of [first(), side('s1')]) {
+      expect(card.querySelector('[data-page-head-corner] [data-pane-maximize]')).toBeTruthy();
+    }
+  });
+  resize(500);
+  expect.soft(first().querySelector('[data-page-head-corner]')).toBeNull();
+  expect.soft(side('s1').querySelector('[data-page-head-corner]')).toHaveClass('w-9');
+});
+
+it('keeps the pair, its draft, focus and pending request after a failed dock and a failed Retry', async () => {
+  commits = [];
+  seed({ ...split(group(['p0']), group(['s1'])), sizes: [30, 70] } as LayoutNode, ['s1']);
+  const note = await screen.findByRole('textbox', { name: 'b note' });
+  fireEvent.change(note, { target: { value: 'draft' } });
+  act(() => { note.focus(); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakForPane = 's2';
+  await act(async () => {
+    addThird();
+    shell.main.sideFocus.ask('s2');
+  });
+  const expectRollback = () => {
+    expect(first()).toBeVisible();
+    expect(side('s1')).toBeVisible();
+    expect(side('s2')).not.toBeVisible();
+    expect(dock()).toBeNull();
+    expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toHaveAttribute('aria-valuenow', '30');
+    expect(note).toHaveValue('draft');
+    expect(note).toHaveFocus();
+    expect(shell.main.focusRequest?.pane).toBe('s2');
+    expect(commits!.every(commit => commit.focus !== 'platform-side-s2')).toBe(true);
+  };
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expectRollback();
+  fireEvent.click(retry);
+  expect(await screen.findByRole('button', { name: '다시 시도' })).not.toBe(retry);
+  expectRollback();
+  probe.breakForPane = null;
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => { expect(side('s2')).toHaveFocus(); });
+  expect(side('s2')).toBeVisible();
+  expect(shell.main.focusRequest).toBeNull();
+  expect(note).toHaveValue('draft');
+});
+
+it.each(['revision', 'tab'] as const)('starts a fresh attempt after a failed dock on %s change', async change => {
+  commits = [];
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2'], undefined, 'p0', true);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakDock = true;
+  resize(1100);
+  await screen.findByRole('button', { name: '다시 시도' });
+  probe.breakDock = false;
+  commits.length = 0;
+  if (change === 'revision') shell.publish();
+  else {
+    const from = history.state;
+    const to = { ...from, apIdx: from.apIdx + 1, apTab: { ...from.apTab, tab: 'other' } };
+    await act(async () => {
+      history.pushState(to, '');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: to }));
+    });
+    expect(shell.main.tab).toBe('other');
+    await waitFor(() => { expect(dock()).toBeVisible(); });
+    await shell.go(() => history.back());
+    expect(shell.main.tab).toBe('tab');
+  }
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  expect(commits.every(commit => !commit.notice)).toBe(true);
+  expectMatchingDrawing(commits);
 });

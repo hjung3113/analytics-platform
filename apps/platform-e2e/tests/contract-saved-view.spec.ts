@@ -711,13 +711,15 @@ test.describe('06 §21 저장된 뷰', () => {
     await page.evaluate(() => {
       const seen = { handles: 0, alone: 0 };
       Object.assign(window, { seen });
-      const isHandle = (node: Node) => node instanceof HTMLElement && node.matches('[data-board-window-area] > *') && (node.matches('[role="separator"]') || node.querySelector(':scope > [role="separator"]') !== null);
+      const splitter = '[role="separator"][aria-controls="platform-main"]';
       new MutationObserver(records => {
-        for (const { addedNodes } of records) seen.handles += [...addedNodes].filter(node => (node instanceof HTMLElement && node.matches('[role="separator"]')) || isHandle(node)).length;
+        for (const { addedNodes } of records) {
+          seen.handles += [...addedNodes].filter(node => node instanceof Element && (node.matches(splitter) || node.querySelector(splitter) !== null)).length;
+        }
       }).observe(document.body, { subtree: true, childList: true });
       const look = () => {
         const cards = document.querySelector('[data-side-screen]');
-        const separator = document.querySelector('[data-board-window-area] [role="separator"][aria-controls="platform-main"]');
+        const separator = document.querySelector(`[data-board-window-area] ${splitter}`);
         if (separator && !cards?.getClientRects().length) seen.alone += 1;
         requestAnimationFrame(look);
       };
