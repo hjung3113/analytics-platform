@@ -1,4 +1,6 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import type { Survey } from '../../../types';
 import { describe, expect, it, vi } from 'vitest';
 import { SurveySettings } from '../SurveySettings';
@@ -46,5 +48,37 @@ describe('SurveySettings Outcome Survey Task picker', () => {
     );
 
     expect(screen.getByRole('combobox', { name: '효과를 확인할 Task' })).toBeVisible();
+  });
+
+  it('returns focus to the picker when the keyboard clears the linked Task', async () => {
+    const user = userEvent.setup();
+    function SettingsWithLinkedTask() {
+      const [taskId, setTaskId] = useState<string | null>('1a1b2c3d-0000-4111-8222-333344445555');
+      return (
+        <SurveySettings
+          survey={survey}
+          editable
+          outcomeTaskId={taskId}
+          outcomeTask={null}
+          hasOutcomeTask={taskId !== null}
+          outcomeTaskLoading={false}
+          outcomeTaskLoadError={false}
+          onOutcomeTaskChange={setTaskId}
+          onOutcomeTaskClear={() => setTaskId(null)}
+        />
+      );
+    }
+    render(<SettingsWithLinkedTask />);
+
+    const picker = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
+    const clear = screen.getByRole('button', { name: 'Task 연결 해제' });
+    picker.focus();
+    await user.tab();
+    expect(clear).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+
+    expect(clear).not.toBeInTheDocument();
+    expect(picker).toHaveFocus();
   });
 });

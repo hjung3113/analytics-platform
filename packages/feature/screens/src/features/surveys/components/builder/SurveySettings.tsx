@@ -1,3 +1,4 @@
+import { useId, useRef } from 'react';
 import type { Survey } from '../../types';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
@@ -33,21 +34,20 @@ export function SurveySettings({
   const systemId = survey.primary_managed_system_id;
   const scope = `${survey.id}:${systemId}`;
   const enabled = survey.type === 'outcome' && editable && !outcomeTaskLoadError;
+  const taskPickerId = useId();
+  const taskPickerLabelRef = useRef<HTMLLabelElement>(null);
   const selected = useSelectedOutcomeTask(outcomeTaskId, { enabled, systemId });
   const taskPicker = useOutcomeTaskPicker({
     enabled,
     scope,
     systemId,
     taskId: outcomeTaskId,
-    hasSelectedLabel: selected.task !== null,
   });
   const displayedTask = editable ? selected.task : outcomeTask;
-  const taskOptions = [
-    ...(editable && selected.task
-      ? [{ value: selected.task.id, label: `${selected.task.display_id} · ${selected.task.title}` }]
-      : []),
-    ...taskPicker.candidates.map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
-  ];
+  const taskOptions = taskPicker.candidates.map((task) => ({
+    value: task.id,
+    label: `${task.display_id} · ${task.title}`,
+  }));
   return (
     <aside className="border-l border-border-subtle p-4">
       <p className="text-xs uppercase text-text-muted">설문 설정</p>
@@ -63,7 +63,7 @@ export function SurveySettings({
       {survey.type === 'outcome' ? (
         <div className="mt-5 flex flex-col gap-2">
           {editable ? (
-            <label htmlFor="survey-builder-outcome-task" className="text-sm font-medium">
+            <label ref={taskPickerLabelRef} htmlFor={taskPickerId} className="text-sm font-medium">
               {OUTCOME_LINK_COPY.taskHeading}
             </label>
           ) : (
@@ -92,8 +92,9 @@ export function SurveySettings({
             <>
               <Combobox
                 key={scope}
-                id="survey-builder-outcome-task"
+                id={taskPickerId}
                 value={selected.task?.id ?? null}
+                getLabel={() => selected.task ? `${selected.task.display_id} · ${selected.task.title}` : undefined}
                 onChange={(id) => {
                   if (taskPicker.candidates.some((task) => task.id === id)) {
                     onOutcomeTaskChange(id);
@@ -116,7 +117,10 @@ export function SurveySettings({
                   size="sm"
                   className="self-start"
                   disabled={outcomeTaskLoadError}
-                  onClick={onOutcomeTaskClear}
+                  onClick={() => {
+                    taskPickerLabelRef.current?.control?.focus();
+                    onOutcomeTaskClear();
+                  }}
                 >
                   {OUTCOME_LINK_COPY.clearTask}
                 </Button>

@@ -29,7 +29,7 @@ function PickerStatus({
   if (loading || empty) {
     return (
       <p role="status" className="px-3 py-2 text-sm text-text-muted">
-        {loading ? '불러오는 중…' : COPY.taskUnlinked}
+        {loading ? '불러오는 중…' : COPY.taskSearchEmpty}
       </p>
     );
   }
@@ -41,13 +41,11 @@ export function useOutcomeTaskPicker({
   scope,
   systemId,
   taskId,
-  hasSelectedLabel,
 }: {
   enabled: boolean;
   scope: string;
   systemId: string;
   taskId: string | null;
-  hasSelectedLabel: boolean;
 }) {
   const { term, waiting, setDraft } = useOutcomeTaskSearch(scope);
   const pickerId = React.useId();
@@ -96,7 +94,7 @@ export function useOutcomeTaskPicker({
         onShowingChange={onShowingChange}
         loading={loading}
         failed={failure !== null}
-        empty={candidates.length === 0 && !hasSelectedLabel}
+        empty={settled && query.isSuccess && candidates.length === 0}
       />
     ),
   };

@@ -108,7 +108,7 @@ describe('Outcome Task picker reads', () => {
       .toBeVisible();
     const search = screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder);
     await user.type(search, 'other');
-    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskUnlinked, { selector: '[role=status]' }))
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' }))
       .toBeVisible();
 
     await user.clear(search);
@@ -119,7 +119,7 @@ describe('Outcome Task picker reads', () => {
     expect(onOutcomeTaskChange).not.toHaveBeenCalled();
 
     await act(async () => returnedPage.resolve(json(emptyPage)));
-    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskUnlinked, { selector: '[role=status]' }))
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' }))
       .toBeVisible();
     expect(listbox.queryByRole('option')).not.toBeInTheDocument();
   });
@@ -162,7 +162,7 @@ describe('Outcome Task picker reads', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
     expect(picker).toHaveTextContent(exactTitle);
-    expect(screen.getByRole('option')).toHaveTextContent(exactTitle);
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
     expect(taskRequests.mock.calls.filter(([input]) => String(input).endsWith(`/tasks/${OUTCOME_TASK.id}`)))
       .toHaveLength(1);
   });

@@ -175,7 +175,6 @@ export function CreateSurveyDialog({
     scope: system,
     systemId: system,
     taskId: outcomeTaskId,
-    hasSelectedLabel: confirmedOutcomeTask !== null,
   });
   const outcomeTaskUnconfirmed = hasChosenOutcomeTask && confirmedOutcomeTask === null;
   if (
@@ -613,25 +612,18 @@ export function CreateSurveyDialog({
                         {...control}
                         key={system}
                         value={confirmedOutcomeTask?.id ?? null}
+                        getLabel={() => confirmedOutcomeTask
+                          ? `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`
+                          : undefined}
                         onChange={(id) => {
                           setOutcomeTaskId(id);
                         }}
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
-                        options={[
-                          ...(confirmedOutcomeTask
-                            ? [
-                                {
-                                  value: confirmedOutcomeTask.id,
-                                  label: `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`,
-                                },
-                              ]
-                            : []),
-                          ...candidates.map((task) => ({
-                            value: task.id,
-                            label: `${task.display_id} · ${task.title}`,
-                          })),
-                        ]}
+                        options={candidates.map((task) => ({
+                          value: task.id,
+                          label: `${task.display_id} · ${task.title}`,
+                        }))}
                         disabled={!system}
                         loading={loading}
                         placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
