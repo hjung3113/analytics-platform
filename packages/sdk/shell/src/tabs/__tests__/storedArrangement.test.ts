@@ -285,7 +285,9 @@ describe('says «side by side» only where the list ends with exactly these two 
   it.each<[string, string | null, string, string | null]>([
     ['nothing stored', null, 's1', 'new'],
     ['one screen', doc([one()]), 's1', 'new'],
-    ['one screen, other sets remembered', doc([one({ arrangements: [three, group('p0', 's2')] })]), 's1', 'new'],
+    ['one screen, other sets without this side remembered', doc([one({ arrangements: [branch('row', [50, 50], group('p0'), group('s3', 's2')), group('p0', 's2')] })]), 's1', 'new'],
+    ['one screen, a wider set with this side remembered', doc([one({ arrangements: [three, group('p0', 's2')] })]), 's1', null],
+    ['one screen, a wider set with the cell of this side remembered', doc([one({ arrangements: [three] })]), 's1~2', null],
     ['this pair remembered side by side', doc([one({ arrangements: [branch('row', [30, 70], group('p0'), group('s1'))] })]), 's1', 'pair'],
     ['this pair remembered as a group', doc([one({ arrangements: [group('s1', 'p0')] })]), 's1', 'dock'],
     ['this pair shown as a group', doc([sheet('t1', [pane('p0'), pane('s1', 'b')], group('s1', 'p0'))]), 's1', 'dock'],
