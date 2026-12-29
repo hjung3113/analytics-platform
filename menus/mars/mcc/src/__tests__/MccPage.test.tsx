@@ -103,8 +103,8 @@ it.each([[[]], [[EQ, NEXT_EQ]]])('prompts for exactly one equipment and sends no
 });
 
 it.each([
-  [TO, '2026-09-25T10:00:00', '10:10:00'],
-  [SHORT_TO, FROM, '09:00:00'],
+  [TO, '2026-09-25T10:00:00', '10:10'],
+  [SHORT_TO, FROM, '09:00'],
 ])('reads the summary before the visible chunk and opens the initial window through %s', async (to, firstChunk, visibleFrom) => {
   const read = vi.fn(async req => fixture(req));
   load(read, [EQ], { to });
@@ -112,7 +112,7 @@ it.each([
     expect(read.mock.calls[0]?.[0].endpoint).toBe('mcc.summary');
     expect(read.mock.calls[1]?.[0]).toMatchObject({ endpoint: 'mcc.bars', params: { from: firstChunk } });
     const overview = host.querySelector('[role="img"][aria-label^="전체 기간"]');
-    expect(overview?.getAttribute('aria-label')).toMatch(new RegExp(` · [^·]*${visibleFrom}`));
+    expect(overview?.getAttribute('aria-label')).toContain(` · 2026-09-25 ${visibleFrom} –`);
   });
 });
 
@@ -134,7 +134,7 @@ it('discards the previous equipment’s late bar response', async () => {
   await act(async () => update({ selection: [NEXT_EQ] }));
   await wait(() => {
     expect(resolveNext).toBeDefined();
-    expect(contains('[role="status"]', NEXT_EQ)).toBe(true);
+    expect(read.mock.lastCall?.[0].context.selection).toEqual([NEXT_EQ]);
     expect(plot() === null).toBe(true);
   });
   await act(async () => {
@@ -178,6 +178,37 @@ it('names missing data in the status line instead of treating it as empty', asyn
     expect(contains('[role="status"]', '데이터 없음')).toBe(true);
     expect(contains('[role="status"]', '이 기간에 Motion이 없습니다')).toBe(false);
     expect(plot()?.textContent).toContain('데이터 없음');
+  });
+});
+
+it('uses the dock head for the only title and the timeline tools', async () => {
+  load(async req => fixture(req), [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  const group = plot()?.closest('[data-dock-group]');
+  expect(group?.querySelector('[role="tab"][aria-label="Motion 시간선"]') != null).toBe(true);
+  expect(plot()?.querySelector('h3') === null).toBe(true);
+  for (const name of ['조작 방법', '확대', '모든 행 보기', '보기 되돌리기']) {
+    expect(group?.querySelector(`[data-dock-chart-toolbar-slot] button[aria-label="${name}"]`) != null).toBe(true);
+  }
+  expect(group?.querySelector('button[data-workspace-maximize]') != null).toBe(true);
+  const layoutMenu = group?.querySelector<HTMLButtonElement>('button[data-dock-group-menu]');
+  expect(layoutMenu != null).toBe(true);
+  await act(async () => layoutMenu?.click());
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Motion 시간선');
+});
+
+it('shows the request duration and a compact wall-clock gap without repeating the equipment', async () => {
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req, 'gap');
+    const start = wallClockEpochMs((req.params as MccBarsParams).from)! + 4_000;
+    const gap: MccBarRow = { type: 'gap', id: null, moduleId: null, motion: null, fromId: null, toId: null, start, end: start + 56_000 };
+    return good(packColumnarRows([gap], { dictionary: MCC_BARS_DICTIONARY }));
+  }, [EQ], { to: '2026-09-26T09:00:00' });
+  await wait(() => {
+    const status = [...host.querySelectorAll('[role="status"]')].find(node => node.textContent?.includes('Motion 0건'))?.textContent;
+    expect(status).toContain('2026-09-25 09:00 ~ 09-26 09:00, 24시간');
+    expect(status).toMatch(/데이터 없음 · 전체 2026-09-\d\d \d\d:\d\d:04 ~ 09-\d\d \d\d:\d\d(?: ·|$)/u);
+    expect(status).not.toContain(EQ);
   });
 });
 
@@ -263,14 +294,16 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   act(() => namedButton('확대')?.click());
   await wait(() => expect(overview()).not.toBe(initial));
   const before = overview();
-  const switchBasis = () => host.querySelector<HTMLSelectElement>('select[aria-label="행 기준"]');
-  const select = switchBasis();
-  expect(select?.value).toBe('module-motion');
-  act(() => {
-    if (!select) return;
-    select.value = 'module';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+  const trigger = namedButton('행 기준: Module-Motion');
+  expect(trigger).toBeDefined();
+  const press = (node: Element | undefined, key: string) => act(() => {
+    node?.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
   });
+  press(trigger, 'ArrowDown');
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(items.map(item => item.textContent)).toEqual(['Module-Motion', 'Module 타입-Motion', 'Module']);
+  expect(items[0]?.getAttribute('aria-checked')).toBe('true');
+  press(items[2], 'Enter');
   await wait(() => {
     expect(new URLSearchParams(window.location.search).get('basis')).toBe('module');
     expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('LL1 → PM1');

@@ -166,6 +166,7 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 ```
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
+- 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.

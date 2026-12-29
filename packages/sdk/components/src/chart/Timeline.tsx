@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
 import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
@@ -11,6 +12,7 @@ import type { ChartTrust } from '../state/trustFormat';
 import { ChartCardHeader, ChartTrustFooter } from './analysisChartFrameParts';
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { formatDurationMs, IntervalTable } from './canvasChartTable';
+import { ChartInteractionToolbar } from './ChartInteractionToolbar';
 import { chartToolVariant } from './chartChrome';
 import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
@@ -24,7 +26,7 @@ import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent 
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
-import { TimelineOverview } from './timeline/TimelineOverview';
+import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
@@ -183,8 +185,12 @@ export function Timeline(props: TimelineProps) {
   // The page belongs to one query: more chunks of it keep the page.
   const [pageOf, setPageOf] = useState({ revision: data.revision, page: 0 });
   if (pageOf.revision !== data.revision) { setPageOf({ revision: data.revision, page: 0 }); }
-  const summaryId = useId(), helpId = useId();
-  useDockChartHead(summaryId, { acceptsHead: false });
+  const titleId = useId(), summaryId = useId(), helpId = useId();
+  const { targets, layoutActions, setMaximize } = useDockChartHead(summaryId);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const dockToolbar = targets?.toolbar;
+  const ownsTarget = (target: EventTarget | null) =>
+    target instanceof Node && (root.current?.contains(target) || dockToolbar?.contains(target));
 
   const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
   const timesText = (from: number, to: number) => props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
@@ -239,7 +245,7 @@ export function Timeline(props: TimelineProps) {
   }
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
-    if (event.defaultPrevented || !at || !(target instanceof Node) || !currentTarget.contains(target) || isEditable(target)) return;
+    if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
     if (onPlot && key === 'Escape') {
       // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
@@ -257,7 +263,7 @@ export function Timeline(props: TimelineProps) {
     };
     if (event.ctrlKey !== event.metaKey && keyBindingOf(input) === VIEW_UNDO_BINDING) {
       const overlay = target instanceof Element ? target.closest(UNDO_FOCUS_OVERLAY) : null;
-      if (overlay && currentTarget.contains(overlay)) return;
+      if (overlay && ownsTarget(overlay)) return;
       if (!event.repeat && !at.dragging() && at.goBack()) event.preventDefault();
       return;
     }
@@ -322,29 +328,36 @@ export function Timeline(props: TimelineProps) {
     return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
   });
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
+  const tools = <>
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
+    <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
+      canGoBack={canGoBack} table={table} toggleTable={props.showBarTable === false ? undefined : () => { setTable(shown => !shown); }}
+      actions={{
+        'time.zoomIn': () => engine.current?.zoom(0.8),
+        'time.zoomOut': () => engine.current?.zoom(1.25),
+        'view.all': () => engine.current?.showAll(),
+        'rows.taller': () => engine.current?.resizeRows(1),
+        'rows.shorter': () => engine.current?.resizeRows(-1),
+        undo: () => engine.current?.goBack(),
+      }} />
+  </>;
+  const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (event.target instanceof Node && event.currentTarget.contains(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
-    className={cn('relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
-    <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
-      subtitle={props.description && <p className="text-xs text-text-muted">{props.description}</p>} actions={<>
-        <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
-        <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
-          canGoBack={canGoBack} table={table} toggleTable={props.showBarTable === false ? undefined : () => { setTable(shown => !shown); }}
-          actions={{
-            'time.zoomIn': () => engine.current?.zoom(0.8),
-            'time.zoomOut': () => engine.current?.zoom(1.25),
-            'view.all': () => engine.current?.showAll(),
-            'rows.taller': () => engine.current?.resizeRows(1),
-            'rows.shorter': () => engine.current?.resizeRows(-1),
-            undo: () => engine.current?.goBack(),
-          }} />
-      </>} />
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
+    className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+    {dockToolbar
+      ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
+          zoom={tools} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
+          dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
+      : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
+          subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
       {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
+    {dockToolbar && description && <div className="px-4">{description}</div>}
     {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative scrollbar-panel overflow-x-auto', props.fill && 'min-h-0 flex-1 overflow-y-hidden')}>
-      <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0')}>
+      <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
         {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px` } as CSSProperties}>{props.rowHeader}</div>}
         <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
         <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
@@ -367,7 +380,7 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
     </div>}
-    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} label={m('timelineOverview')} />}
+    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} />}
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">

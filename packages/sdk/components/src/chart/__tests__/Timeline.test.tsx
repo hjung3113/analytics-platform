@@ -1416,7 +1416,7 @@ it('can fill the panel, put a control at the row names and show the full time wi
   expect(region().classList.contains('flex-1')).toBe(true);
   expect(screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' }).height).toBe(600 - HEADER_HEIGHT);
   expect(screen.getByRole('button', { name: 'Row basis' }).compareDocumentPosition(screen.getByRole('img', { name: 'Bars' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByRole('img', { name: /1970-01-01 00:00:00.*00:07:04/u })).toBeTruthy();
+  expect(screen.getByRole('img', { name: /1970-01-01 00:00 – 1970-01-01 00:07:04/u })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '표로 보기' }) === null).toBe(true);
 });
 
@@ -1426,4 +1426,17 @@ it('passes the original chunk and bar index to the keyboard detail', () => {
   fireEvent.keyDown(region(), { key: 'ArrowRight' });
   expect(detail).toHaveBeenCalledWith('a', { chunk, index: 0 });
   expect(screen.getByRole('status').textContent).toContain('Transfer from LL1 to PM1');
+});
+
+it('shows the visible duration in the overview and keeps only nonzero endpoint seconds', () => {
+  const view = new TimelineViewStore({ time: [0, 120 * S] });
+  shown({ view, overview: true });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  expect(overview.textContent).toContain('화면 2분');
+  expect(overview.textContent).toContain('1970-01-01 00:00');
+  expect(overview.textContent).not.toContain('1970-01-01 00:00:00');
+  expect(overview.textContent).toContain('1970-01-01 00:07:04');
+  fireEvent.click(zoomTool('확대'));
+  flush();
+  expect(overview.textContent).toContain('화면 1분 36초');
 });

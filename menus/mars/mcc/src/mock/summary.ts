@@ -89,10 +89,12 @@ export function summarizeMccBars(
     perChunk[chunkIdx]?.moduleOnlyIds.push(refId);
   }
 
-  const summaryRows: MccSummaryRow[] = [];
+  // A Module can have no rows in an early chunk. Emit Module buckets in equipment order across the whole period.
+  const byModule = new Map(Array.from(modules.keys(), id => [id, [] as MccSummaryRow[]]));
+  const emptyRows: MccSummaryRow[] = [];
   for (const { chunk, version, byKind, moduleOnlyIds } of perChunk) {
     if (byKind.size === 0 && moduleOnlyIds.length === 0) {
-      summaryRows.push({
+      emptyRows.push({
         from: chunk.from,
         to: chunk.to,
         version,
@@ -110,7 +112,7 @@ export function summarizeMccBars(
 
     for (const acc of byKind.values()) {
       const mod = modules.get(acc.moduleId)!;
-      summaryRows.push({
+      byModule.get(mod.id)!.push({
         from: chunk.from,
         to: chunk.to,
         version,
@@ -127,7 +129,7 @@ export function summarizeMccBars(
 
     for (const refId of moduleOnlyIds) {
       const mod = modules.get(refId)!;
-      summaryRows.push({
+      byModule.get(mod.id)!.push({
         from: chunk.from,
         to: chunk.to,
         version,
@@ -143,5 +145,5 @@ export function summarizeMccBars(
     }
   }
 
-  return summaryRows;
+  return [...Array.from(byModule.values()).flat(), ...emptyRows];
 }

@@ -181,8 +181,11 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
   const context = { scopeId: 'MEM', from: '2026-09-24T09:00:00', to: '2026-09-26T09:00:00', selection: ['PHOTO0108'] };
   const summary = await adapter.menuQuery({ endpoint: 'mcc.summary', context, params: {} });
   expect(summary.outcome).toBe('ok');
-  const rows = summary.data as { from: string; to: string; version: string; started: number; moduleType: string | null }[];
+  const rows = summary.data as { from: string; to: string; version: string; started: number; moduleName: string | null }[];
   expect(new Set(rows.map(row => row.from)).size).toBe(96);
+  expect([...new Set(rows.flatMap(row => row.moduleName === null ? [] : [row.moduleName]))]).toEqual([
+    'LL1', 'LL2', 'LL3', 'LL4', 'VTM1', 'VTM2', 'VTM3', 'VTM4', 'PM1', 'PM2', 'PM3', 'PM4', 'PM5', 'PM6', 'PM7', 'PM8',
+  ]);
   const firstDay = rows.filter(row => row.from < SAMPLE_CONTEXT.from).reduce((total, row) => total + row.started, 0);
   expect(firstDay).toBeGreaterThanOrEqual(300_000);
   expect(firstDay).toBeLessThanOrEqual(400_000);

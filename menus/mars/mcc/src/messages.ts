@@ -2,9 +2,11 @@ import type { Text } from '@ap/contracts';
 
 export const MCC_MESSAGES = {
   timeline: { ko: 'Motion 시간선', en: 'Motion timeline' },
-  equipment: { ko: '설비 {equipment}', en: 'Equipment {equipment}' },
   chooseEquipment: { ko: '설비 한 대를 선택하세요.', en: 'Select one piece of equipment.' },
-  period: { ko: '기간 {from} ~ {to}', en: 'Period {from} to {to}' },
+  period: { ko: '{from} ~ {to}, {duration}', en: '{from} to {to}, {duration}' },
+  hours: { ko: '{count}시간', en: '{count}h' },
+  minutes: { ko: '{count}분', en: '{count}m' },
+  seconds: { ko: '{count}초', en: '{count}s' },
   count: { ko: 'Motion {count}건', en: '{count} Motions' },
   empty: { ko: '이 기간에 Motion이 없습니다.', en: 'There are no Motions in this period.' },
   gap: { ko: '데이터 없음', en: 'Missing data' },
@@ -15,6 +17,8 @@ export const MCC_MESSAGES = {
   changedChunk: { ko: '일부 시간의 데이터가 바뀌었습니다.', en: 'Data changed for part of the period.' },
   refreshSummary: { ko: '기간 요약 다시 읽기', en: 'Reload period summary' },
   basis: { ko: '행 기준', en: 'Row basis' },
+  basisChoice: { ko: '행 기준: {value}', en: 'Row basis: {value}' },
+  row: { ko: '행', en: 'Row' },
   'module-motion': { ko: 'Module-Motion', en: 'Module-Motion' },
   'type-motion': { ko: 'Module 타입-Motion', en: 'Module type-Motion' },
   module: { ko: 'Module', en: 'Module' },

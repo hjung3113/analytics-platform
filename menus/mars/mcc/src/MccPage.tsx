@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleHelp, TriangleAlert } from 'lucide-react';
-import { formatDateTime, formatNumber, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
+import { ChevronDown, CircleHelp, TriangleAlert } from 'lucide-react';
+import { formatDateTime, formatNumber, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
   declaredWorkspace, tabs, usePageKeyRules, useTimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext } from '@ap/kernel';
-import { Button } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_MESSAGES } from './messages';
@@ -38,17 +38,17 @@ function MccBody() {
   if (invalid) return <PageKeyWarning sentences={sentences} onRecover={recover} />;
   if (!equipment) return <StateMessage icon={<CircleHelp className="size-4" aria-hidden />} title={m('chooseEquipment')} />;
   const owner = JSON.stringify([equipment, from, to, scopeId, revision]);
-  return <MccRead key={owner} owner={owner} equipment={equipment} period={period} />;
+  return <MccRead key={owner} owner={owner} period={period} />;
 }
 
-function MccRead({ owner, equipment, period }: { owner: string; equipment: string; period: QueryPeriod | null }) {
+function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null }) {
   const query = useMenuQuery(mcc.summary, {});
   const response = query.response;
   // Even a period with no Motion must have a version-bearing summary row for each chunk.
   if (response?.outcome === 'empty' && response.data === null) return <SummaryUnavailable refresh={query.refetch} />;
   const result = response?.outcome === 'empty' ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
   return <QueryView query={result} fill>
-    {rows => period && <MccSummaryResult owner={owner} equipment={equipment} period={period} rows={rows} refresh={query.refetch} />}
+    {rows => period && <MccSummaryResult owner={owner} period={period} rows={rows} refresh={query.refetch} />}
   </QueryView>;
 }
 
@@ -58,8 +58,8 @@ function SummaryUnavailable({ refresh }: { refresh: () => void }) {
     action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />;
 }
 
-function MccSummaryResult({ owner, equipment, period, rows, refresh }: {
-  owner: string; equipment: string; period: QueryPeriod; rows: readonly MccSummaryRow[];
+function MccSummaryResult({ owner, period, rows, refresh }: {
+  owner: string; period: QueryPeriod; rows: readonly MccSummaryRow[];
   refresh: () => void;
 }) {
   const [accepted, setAccepted] = useState<{ rows: readonly MccSummaryRow[]; summary: MccSummary; count: number } | null>(null);
@@ -72,23 +72,36 @@ function MccSummaryResult({ owner, equipment, period, rows, refresh }: {
     }
     return null;
   }
-  return <MccTimeline owner={owner} period={period} equipment={equipment} summary={accepted.summary} count={accepted.count} refresh={refresh} />;
+  return <MccTimeline owner={owner} period={period} summary={accepted.summary} count={accepted.count} refresh={refresh} />;
 }
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
+const statusTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/u, '').replace(/:00$/u, '');
+
+function statusTimes(from: number, to: number) {
+  const start = statusTime(from), end = statusTime(to);
+  return { from: start, to: start.slice(0, 4) === end.slice(0, 4) ? end.slice(5) : end };
+}
 
 function BasisControl({ basis }: { basis: MccScreenBasis }) {
   const m = useMessages(MCC_MESSAGES);
   const setPage = usePlatformSelector(platform => platform.setPage);
-  return <select aria-label={m('basis')} value={basis}
-    className="w-full truncate rounded border border-border-control bg-surface-card px-1 text-text-primary"
-    onChange={event => setPage({ [MCC_BASIS_KEY]: event.target.value })}>
-    {MCC_BASES.map(value => <option key={value} value={value}>{m(value)}</option>)}
-  </select>;
+  return <DropdownMenu modal={false}>
+    <DropdownMenuTrigger asChild>
+      <Button type="button" variant="ghost" size="toolbar" padding="compact" spacing="compact" aria-label={m('basisChoice', { value: m(basis) })}>
+        <span className="t-caption">{m('row')}</span><span className="t-chart-tool">{m(basis)}</span><ChevronDown className="size-3" aria-hidden />
+      </Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" aria-label={m('basis')}>
+      <DropdownMenuRadioGroup value={basis} onValueChange={value => setPage({ [MCC_BASIS_KEY]: value })}>
+        {MCC_BASES.map(value => <DropdownMenuRadioItem key={value} value={value}>{m(value)}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
-function MccTimeline({ owner, period, equipment, summary, count, refresh }: {
-  owner: string; period: QueryPeriod; equipment: string; summary: MccSummary; count: number; refresh: () => void;
+function MccTimeline({ owner, period, summary, count, refresh }: {
+  owner: string; period: QueryPeriod; summary: MccSummary; count: number; refresh: () => void;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
@@ -121,7 +134,7 @@ function MccTimeline({ owner, period, equipment, summary, count, refresh }: {
   const gap = layers.gaps[0];
   const gapText = gap && [
     m('gap'),
-    m('gapDetail', { module: gap.module ?? m('allModules'), from: timeText(gap.from), to: timeText(gap.to) }),
+    m('gapDetail', { module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to) }),
     layers.gaps.length > 1 && m('moreGaps', { count: formatNumber(layers.gaps.length - 1, lang) }),
   ].filter(Boolean).join(' · ');
   const failure = layers.failure;
@@ -129,9 +142,15 @@ function MccTimeline({ owner, period, equipment, summary, count, refresh }: {
   const failedRead = failure && failure.outcome !== 'too_large' && failure.recovery?.retryable === undefined
     ? { ...failure, recovery: { ...failure.recovery, retryable: true } }
     : failure;
-  const status = <div ref={statusRef} role="status" tabIndex={-1} className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
-    <span>{m('equipment', { equipment })}</span>
-    <span>{m('period', { from: period.from, to: period.to })}</span>
+  const seconds = Math.round((periodHours(period) ?? 0) * 3_600);
+  const span = [
+    [Math.floor(seconds / 3_600), 'hours'],
+    [Math.floor(seconds / 60) % 60, 'minutes'],
+    [seconds % 60, 'seconds'],
+  ] as const;
+  const duration = span.flatMap(([n, unit]) => n ? [m(unit, { count: formatNumber(n, lang) })] : []).join(' ');
+  const status = <div ref={statusRef} role="status" tabIndex={-1} className="mb-2 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
+    <span>{m('period', { ...statusTimes(period.fromMs, period.toMs), duration })}</span>
     <span>{m('count', { count: formatNumber(count, lang) })}</span>
     {gapText && <span className="text-text-warning-label">{gapText}</span>}
   </div>;

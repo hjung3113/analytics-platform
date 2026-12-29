@@ -12,25 +12,38 @@ import type { MccSummary } from './summary';
 type Parts = ReadonlyMap<string, ProtectedChunkPart<DecodedTimelineChunk, ColumnarRows>>;
 type Placement = ReturnType<typeof placeTimelineBars>['placement'];
 type Gap = { from: number; to: number; rowIds?: readonly string[]; module?: string };
-const SERIES = ['chart-series-1', 'chart-series-2', 'chart-series-5', 'chart-series-4', 'chart-series-3'] as const;
-const PREFERRED = ['Process', 'Get', 'Stabilize', 'Purge', 'Pumping'];
+const MOTION_SERIES = [
+  { motions: ['Process'], colorToken: 'chart-series-1' },
+  { motions: ['Get'], colorToken: 'chart-series-2' },
+  { motions: ['Stabilize'], colorToken: 'chart-series-5' },
+  { motions: ['Purge'], colorToken: 'chart-series-4' },
+  { motions: ['Vent', 'Pumping'], colorToken: 'chart-series-3' },
+] as const;
 
 export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
-  const motions = [...new Set(summary.kinds.flatMap(kind => kind ? [kind.motion] : []))].sort();
-  const taken = new Map(PREFERRED.flatMap((motion, index) => {
-    const token = SERIES[index];
-    return motions.includes(motion) && token ? [[motion, token] as const] : [];
-  }));
-  const available = SERIES.filter(token => ![...taken.values()].includes(token));
-  const overflow: string[] = [];
-  for (const motion of motions) {
-    if (taken.has(motion)) continue;
-    const token = available.shift();
-    if (token) taken.set(motion, token);
-    else overflow.push(motion);
+  const motions = new Set(summary.kinds.flatMap(kind => kind ? [kind.motion] : []));
+  const palette: TimelinePaint['palette'][number][] = [];
+  const index = new Map<string, number>();
+  const available: (typeof MOTION_SERIES)[number]['colorToken'][] = [];
+  for (const series of MOTION_SERIES) {
+    if (!series.motions.some(motion => motions.has(motion))) {
+      available.push(series.colorToken);
+      continue;
+    }
+    for (const motion of series.motions) {
+      index.set(motion, palette.length);
+      motions.delete(motion);
+    }
+    palette.push({ label: series.motions.join(', '), colorToken: series.colorToken, emphasis: false });
   }
-  const palette: TimelinePaint['palette'][number][] = Array.from(taken, ([label, colorToken]) => ({ label, colorToken, emphasis: false }));
-  const index = new Map(palette.map(({ label }, i) => [label, i]));
+  const overflow: string[] = [];
+  for (const motion of [...motions].sort()) {
+    const token = available.shift();
+    if (token) {
+      index.set(motion, palette.length);
+      palette.push({ label: motion, colorToken: token, emphasis: false });
+    } else overflow.push(motion);
+  }
   if (overflow.length) {
     for (const motion of overflow) index.set(motion, palette.length);
     palette.push({

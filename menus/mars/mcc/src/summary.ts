@@ -36,10 +36,6 @@ function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareName(a: string, b: string): number {
-  return a.localeCompare(b, 'en', { numeric: true }) || compareCodeUnits(a, b);
-}
-
 function compareNullable(a: string | null, b: string | null): number {
   if (a === b) return 0;
   if (a === null) return -1;
@@ -60,7 +56,7 @@ export function mccChunkKey(from: string, to: string): string {
 }
 
 /**
- * Reads `mcc.summary` rows into sorted chunk descriptors, modules, kinds, a `kindOf` mapper, and a stable `revision`.
+ * Reads `mcc.summary` into sorted chunk descriptors, modules in first-appearance order, kinds, a `kindOf` mapper, and a stable `revision`.
  * Preserves existing kind numbers from `options.previous` across refreshes and validates exact coverage of `options.period`.
  * Throws without echoing data values if the summary is malformed or inconsistent.
  */
@@ -246,9 +242,7 @@ export function readMccSummary(
     throw new Error('readMccSummary: summary is missing one or more chunk windows for the requested period');
   }
 
-  const modules = [...moduleMap.values()].sort(
-    (a, b) => compareName(a.name, b.name) || compareCodeUnits(a.id, b.id),
-  );
+  const modules = [...moduleMap.values()];
 
   for (const k of kindMap.values()) {
     if (k.route && (!moduleMap.has(k.route.fromId) || !moduleMap.has(k.route.toId))) {
