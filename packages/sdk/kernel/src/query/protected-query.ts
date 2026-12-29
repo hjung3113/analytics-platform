@@ -1,5 +1,5 @@
 import { serializeGlobal, type ApiResponse } from '@ap/contracts';
-import { useRefusalScope, useRefusalTarget } from '../platform/hierarchy-refresh';
+import { useRefusalTarget } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
@@ -47,7 +47,6 @@ export function useProtectedPlatformQuery<T>(
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
   const { channel, menuId, isCurrentGeneration } = useRefusalTarget(endpointMenuId ?? route?.menu.id);
-  const isCurrentScope = useRefusalScope();
   const reportedRun = useReportedRead(run);
   const read = useActivationRead({
     identityHash,
@@ -56,7 +55,7 @@ export function useProtectedPlatformQuery<T>(
     run: reportedRun,
     onError: errorEnvelope,
     onAccept: response => {
-      if (menuId && isCurrentScope() && isCurrentGeneration()) channel.accept(response, menuId);
+      if (isCurrentGeneration()) channel.accept(response, menuId);
     },
   });
 

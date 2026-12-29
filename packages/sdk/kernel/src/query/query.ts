@@ -9,7 +9,8 @@ import { narrowedGlobal } from './condition-preset';
 import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
-import { useRefusalScope, useRefusalTarget } from '../platform/hierarchy-refresh';
+import { useRefusalTarget } from '../platform/hierarchy-refresh';
+import { useCommittedReadInputs } from './activation-read';
 import { useScopeValidationId } from '../platform/hooks';
 import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type MenuQueryResponse, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
@@ -79,9 +80,8 @@ export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiRes
   const { global, route } = useHostPlatformSelector(({ global, route }) => ({ global, route }), 'shallow');
   const read = useReportedRead(run);
   const instance = useId();
-  const isCurrentScope = useRefusalScope();
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
-    async signal => ({ response: await read(signal) }), enabled, refreshEpoch, null, undefined, { menuId: route?.menu.id, isCurrentScope });
+    async signal => ({ response: await read(signal) }), enabled, refreshEpoch, null, undefined, { screenMenuId: route?.menu.id ?? null });
 }
 
 /** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
@@ -90,10 +90,9 @@ export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
   const { adapter, route } = useHostPlatformSelector(({ adapter, route }) => ({ adapter, route }), 'shallow');
   const { client, gen } = useQueryEngine();
   const instance = useId();
-  const isCurrentScope = useRefusalScope();
   const query = useQueryLifecycle(['chart-annotations', chartId, scopeId, instance, axisKind, from, to],
     async signal => ({ response: await adapter.listAnnotations(ref, signal) }),
-    enabled && scopeId !== null, 0, null, undefined, { menuId: route?.menu.id, isCurrentScope });
+    enabled && scopeId !== null, 0, null, undefined, { screenMenuId: route?.menu.id ?? null });
 
   const refreshAfterWrite = useCallback(() => {
     const filters = { queryKey: ['chart-annotations', gen, chartId, scopeId] };
@@ -163,9 +162,10 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string; isCurrentScope?: () => boolean }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string; screenMenuId?: string | null }): QueryState<T> {
   const { client, gen } = useQueryEngine();
-  const { menuId, isCurrentGeneration } = useRefusalTarget(options?.menuId);
+  const { menuId, isCurrentGeneration } = useRefusalTarget(options?.menuId ?? options?.screenMenuId ?? undefined);
+  const committedMenuId = useCommittedReadInputs(menuId);
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
   const queryKey = [kind, gen, ...rest, isIdle];
@@ -185,6 +185,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     queryKey,
     queryFn: async ({ signal }) => {
       const request = ++lastRequest;
+      const dispatchedMenuId = options?.screenMenuId === undefined ? menuId : committedMenuId.current;
       let result: ReadResult<T>;
       try {
         result = await run(signal);
@@ -194,8 +195,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
         if (signal.aborted) throw error;
         result = { response: errorEnvelope(error) };
       }
-      const refusalMenuId = menuId && !result.notSent && !signal.aborted
-        && options?.isCurrentScope?.() !== false && isCurrentGeneration() ? menuId : undefined;
+      const refusalMenuId = !result.notSent && !signal.aborted && isCurrentGeneration() ? dispatchedMenuId : undefined;
       return { ...result, request, refusalMenuId };
     },
     enabled: active,

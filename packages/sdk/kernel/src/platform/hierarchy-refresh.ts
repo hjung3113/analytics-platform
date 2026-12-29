@@ -1,10 +1,9 @@
-import { useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 import type { ApiResponse } from '@ap/contracts';
 import type { MenuEntry, Registry } from '../registry/registry';
 import { AppContext, IsolatedReadContext, LentPanelPlatformContext } from './contexts';
-import { useHostPlatform, useScopeValidationId } from './hooks';
-import { useHostPlatformSelector } from './subscriptions';
+import { useHostPlatform } from './hooks';
 
 export type HierarchyRefresh =
   | { reason: 'tab-return' }
@@ -28,8 +27,9 @@ export function createHierarchyRefresh() {
         try {
           listener(event);
           told = true;
-        } catch {
-          // A sidebar subscriber cannot turn an accepted read into a transport failure.
+        } catch (error) {
+          if (typeof globalThis.reportError === 'function') globalThis.reportError(error);
+          else console.error(error);
         }
       }
       return told;
@@ -78,16 +78,6 @@ export function useRefusalTarget(menuId: string | undefined) {
     isCurrentGeneration,
     channel: app.internal.hierarchyRefresh,
   };
-}
-
-/** A direct read can keep its result across Scope changes. Its refusal signal still belongs to the dispatched Scope. */
-export function useRefusalScope() {
-  const scopeId = useHostPlatformSelector(({ global }) => global.scopeId);
-  const validationId = useScopeValidationId();
-  const scope = useMemo(() => ({ scopeId, validationId }), [scopeId, validationId]);
-  const committed = useRef(scope);
-  useInsertionEffect(() => { committed.current = scope; }, [scope]);
-  return () => committed.current === scope;
 }
 
 function useScreenHierarchy() {

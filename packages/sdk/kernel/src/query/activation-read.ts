@@ -79,6 +79,13 @@ function createReader<T>() {
   };
 }
 
+/** Dispatch can happen in a layout effect, before passive options updates. */
+export function useCommittedReadInputs<T>(inputs: T) {
+  const committed = useRef(inputs);
+  useInsertionEffect(() => { committed.current = inputs; });
+  return committed;
+}
+
 /**
  * Internal effect-based read lifecycle for private, non-shared protected reads.
  *
@@ -100,10 +107,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
   const state = useSyncExternalStore(reader.subscribe, view, view);
   const pending = enabled && state.phase === 'pending';
 
-  const latestRef = useRef({ run, onError, onAccept });
-  useInsertionEffect(() => {
-    latestRef.current = { run, onError, onAccept };
-  });
+  const latestRef = useCommittedReadInputs({ run, onError, onAccept });
   useInsertionEffect(() => { reader.commit(activation); }, [reader, activation]);
 
   useEffect(() => {
@@ -141,7 +145,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
       live = false;
       if (!done) controller.abort();
     };
-  }, [reader, state, pending]);
+  }, [reader, state, pending, latestRef]);
 
   const { read } = state;
   const cancel = useMemo(() => () => reader.cancel(read), [reader, read]);

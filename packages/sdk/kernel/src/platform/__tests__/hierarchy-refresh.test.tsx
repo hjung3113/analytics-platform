@@ -1,6 +1,8 @@
 import type { ApiResponse } from '@ap/contracts';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createHierarchyRefresh } from '../hierarchy-refresh';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const forbidden: ApiResponse<never> = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 
@@ -20,7 +22,10 @@ it('withholds the owning sidebar snapshot before the reader can publish an accep
 it('drops an unobserved refusal and keeps delivering when a listener throws', () => {
   const refresh = createHierarchyRefresh();
   expect(refresh.accept(forbidden, 'home')).toBe(false);
-  const broken = refresh.subscribe(() => { throw new Error('unmounted subscriber'); });
+  const report = vi.fn();
+  vi.stubGlobal('reportError', report);
+  const failure = new Error('unmounted subscriber');
+  const broken = refresh.subscribe(() => { throw failure; });
   const seen = vi.fn();
   refresh.subscribe(seen);
   expect(seen).not.toHaveBeenCalled();
@@ -29,5 +34,6 @@ it('drops an unobserved refusal and keeps delivering when a listener throws', ()
   expect(seen).not.toHaveBeenCalled();
   expect(refresh.accept(forbidden, 'home')).toBe(true);
   expect(seen).toHaveBeenCalledExactlyOnceWith({ reason: 'screen-refusal', menuId: 'home' });
+  expect(report).toHaveBeenCalledExactlyOnceWith(failure);
   broken();
 });

@@ -1,9 +1,9 @@
-import { createContext, Profiler, useContext, type ReactNode } from 'react';
+import { createContext, Profiler, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
-import { groupId, spaceId, type ApiResponse, type HierarchySource, type Session } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
+import { defineEndpoint, groupId, HierarchyFailure, isAnswered, spaceId, type ApiResponse, type HierarchyPage, type HierarchySource, type Session } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
@@ -185,6 +185,75 @@ describe('a refusal accepted away from its owning screen', () => {
     expect(commits).not.toContainEqual({ originalNameVisible: true, rereadShown: false });
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+const hierarchyEndpoint = defineEndpoint<Record<string, never>, HierarchyPage>({
+  id: 'fixture.hierarchy', menuId: 'fixture-home', paramKeys: {}, permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+
+function EndpointSource({ children }: { children: (source: HierarchySource) => ReactNode }) {
+  const { fetch } = useMenuFetch(hierarchyEndpoint);
+  const committed = useRef(fetch);
+  useLayoutEffect(() => { committed.current = fetch; }, [fetch]);
+  const source = useMemo<HierarchySource>(() => ({
+    async listChildren({ signal }) {
+      const response = await committed.current({}, signal);
+      if (!isAnswered(response.outcome)) {
+        const kind = response.outcome === 'forbidden' ? 'forbidden' : 'deleted';
+        throw new HierarchyFailure(kind, kind, response);
+      }
+      return response.data ?? { nodes: [] };
+    },
+    resolveAncestors: async () => [],
+  }), []);
+  return children(source);
+}
+
+it.each([403, 404])('refreshes the hierarchy once when both the screen and the reread get HTTP %s', async status => {
+  subscriptions.received.mockClear();
+  const refusal: ApiResponse<never> = {
+    outcome: status === 403 ? 'forbidden' : 'error',
+    ...(status === 404 ? { message: 'http_404' } : {}),
+    data: null, assessments: [], trust: null, correlationId: 'fixture',
+  };
+  const hierarchyRead = vi.fn<() => Promise<ApiResponse<HierarchyPage>>>()
+    .mockResolvedValueOnce({
+      ...refusal, outcome: 'ok',
+      data: { nodes: [{ id: 'item', label: 'Original name', kind: 'leaf', hasChildren: false, target: { menuId: 'fixture-home' } }] },
+    })
+    .mockResolvedValue(refusal);
+  const homeGroup = groupId('fixture-space');
+  const home = menu('fixture-home', homeGroup, '/fixture');
+  const registry = createRegistry({
+    spaces: [testSpace({ homeMenuId: home.id })],
+    groups: [{ id: homeGroup, space: spaceId('mars'), label: home.label, icon: House }],
+    menus: [{ ...home, navTree: { label: { ko: '계층', en: 'Hierarchy' }, Source: EndpointSource } }],
+  });
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session, menuQuery: hierarchyRead });
+  let finish!: (answer: ApiResponse<never>) => void;
+  const pending = new Promise<ApiResponse<never>>(resolve => { finish = resolve; });
+  const run = () => pending;
+  function Reader() {
+    const { response } = useProtectedPlatformQuery(run);
+    return <output>{response ? 'Screen refused' : 'Waiting for screen read'}</output>;
+  }
+
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><AppShell><Reader /></AppShell></PlatformProvider></I18nProvider>);
+  const oldName = await screen.findByRole('link', { name: 'Original name' });
+  expect(oldName).toBeVisible();
+  expect(hierarchyRead).toHaveBeenCalledTimes(1);
+
+  await act(async () => finish(refusal));
+  expect(screen.getByText('Screen refused')).toBeVisible();
+  const sidebarOutcome = status === 403 ? '이 Scope에 접근 권한이 없습니다' : '데이터를 불러오지 못했습니다';
+  expect(within(screen.getByRole('group', { name: '계층' })).getByText(sidebarOutcome)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Original name' })).toBeNull();
+  expect(hierarchyRead).toHaveBeenCalledTimes(2);
+  expect(subscriptions.received.mock.calls.filter(([event]) => event.reason === 'screen-refusal')).toEqual([
+    [{ reason: 'screen-refusal', menuId: home.id }],
+  ]);
 });
 
 it('restores hidden page keys on a navHidden child and keeps its parent menu current', async () => {

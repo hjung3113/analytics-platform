@@ -72,7 +72,7 @@ export function createQueryClient(gcTime = 5 * 60 * 1000, acceptRefusal?: (respo
         if (!engine || query.queryKey[1] !== engine.gen) return;
         if (query.queryKey[0] === 'audit') {
           engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
-        } else if (acceptRefusal && query.isActive()) {
+        } else if (acceptRefusal) {
           // Only envelope reads attach a dispatch target. Other cache entries can hold null or unwrapped data.
           const answer = data as QueryAnswer<unknown> | null;
           if (typeof answer?.refusalMenuId === 'string' && answer.response) {

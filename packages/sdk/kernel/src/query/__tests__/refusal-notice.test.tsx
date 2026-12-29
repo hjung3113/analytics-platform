@@ -10,7 +10,7 @@ import { PaneScreenProvider, PlatformProvider, useHostPlatform } from '../../pla
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { IsolatedMenuReadProvider } from '../IsolatedMenuReadProvider';
-import { useMenuQuery } from '../query';
+import { useChartAnnotationList, useMenuQuery, usePlatformQuery } from '../query';
 import { useProtectedPlatformQuery } from '../protected-query';
 import { useProtectedCursorList } from '../cursor-paging';
 import { useProtectedChunks } from '../chunks';
@@ -38,13 +38,24 @@ const params = { from: first[0], to: first[1] };
 const chunks = [{ key: 'first', params }];
 const forbidden: ApiResponse<never> = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'refused' };
 const missing: ApiResponse<never> = { ...forbidden, outcome: 'error', message: 'http_404' };
+const ok: ApiResponse<never> = { ...forbidden, outcome: 'empty' };
+type Run = (signal: AbortSignal) => Promise<ApiResponse<never>>;
+type Read = { response: ApiResponse<unknown> | null; retry: () => void; cancel?: () => void };
+const useDirect = (run: Run): Read => {
+  const query = usePlatformQuery(run, { identity: 'session' });
+  return { response: query.response, retry: query.refetch, cancel: query.cancel };
+};
+const useChart = (): Read => {
+  const { query } = useChartAnnotationList({ chartId: 'fixture-chart', scopeId: 'site-a' }, true);
+  return { response: query.response, retry: query.refetch, cancel: query.cancel };
+};
 const useMenu = (_run: unknown, _filter: string, spec: typeof endpoint) => {
   const query = useMenuQuery(spec, params);
-  return { response: query.response, retry: query.refetch };
+  return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
-const useSingle = (run: () => Promise<ApiResponse<never>>) => {
+const useSingle = (run: Run) => {
   const query = useProtectedPlatformQuery(run, { identity: 'session' });
-  return { response: query.response, retry: query.refetch };
+  return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
 const useCursor = (_run: unknown, filter: string, spec: typeof endpoint) => {
   const query = useProtectedCursorList(spec, { stacks: ['items'], params: () => ({ ...params, filter }), empty: [] });
@@ -64,10 +75,12 @@ function Lent({ children }: { children: ReactNode }) {
 }
 
 function mount(
-  useRead: (run: () => Promise<ApiResponse<never>>, filter: string, spec: typeof endpoint) => { response: ApiResponse<unknown> | null; retry: () => void },
+  useRead: (run: Run, filter: string, spec: typeof endpoint) => Read,
   spec = endpoint,
+  startAtSiteA = spec.requiresScope,
 ) {
   const calls: ((response: ApiResponse<never>) => void)[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   const notices: string[] = [];
   const noticeFrames: number[] = [];
   const frames: { menu: string | undefined; outcome: string | undefined; notices: number }[] = [];
@@ -75,10 +88,21 @@ function mount(
     scopes: ['site-a', 'site-b'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 })),
   });
   let notify = () => {};
-  const run = () => new Promise<ApiResponse<never>>(resolve => { calls.push(resolve); });
-  const adapter = testAdapter({ menuQuery: run, session: () => session, subscribe: listener => { notify = listener; return () => {}; } });
+  const run = (signal?: AbortSignal) => new Promise<ApiResponse<never>>(resolve => {
+    calls.push(resolve);
+    signals.push(signal);
+  });
+  const adapter = testAdapter({
+    menuQuery: (_request, signal) => run(signal),
+    listAnnotations: (_request, signal) => run(signal),
+    session: () => session,
+    subscribe: listener => { notify = listener; return () => {}; },
+  });
   let host!: ReturnType<typeof useHostPlatform>;
   let retry = () => {};
+  let cancel: Read['cancel'];
+  let refetchOnLayout: string | undefined;
+  let callsAtLayout = 0;
   let filter = '';
   let mode: 'visible' | 'hidden' = 'visible';
   let suspended = false;
@@ -106,7 +130,15 @@ function mount(
     const { route } = useHostPlatform();
     const read = useRead(run, filter, spec);
     useLayoutEffect(() => {
-      if (primary) retry = read.retry;
+      if (primary) {
+        retry = read.retry;
+        cancel = read.cancel;
+        if (refetchOnLayout !== undefined && route?.menu.id === refetchOnLayout) {
+          refetchOnLayout = undefined;
+          retry();
+          callsAtLayout = calls.length;
+        }
+      }
       frames.push({ menu: route?.menu.id, outcome: read.response?.outcome, notices: notices.length });
     });
     return <output>{read.response?.outcome ?? 'waiting'}</output>;
@@ -126,12 +158,12 @@ function mount(
       <Barrier />
     </Suspense></Activity>
   </PlatformProvider></I18nProvider>;
-  if (spec.requiresScope) window.history.replaceState(null, '', '/?v=1&scopeId=site-a');
+  if (startAtSiteA) window.history.replaceState(null, '', '/?v=1&scopeId=site-a');
   const view = render(tree());
   const update = async (change: () => void) => act(async () => { change(); view.rerender(tree()); });
   const go = (menuId: string) => host.navigate(host.linkTo(menuId));
   return {
-    calls, notices, noticeFrames, frames, go,
+    calls, signals, notices, noticeFrames, frames, go,
     settle: async (answer = forbidden, after?: () => void, index = calls.length - 1) => act(async () => {
       calls[index]!(answer);
       // Let the adapter and acceptance continuations finish within the same React batch.
@@ -140,6 +172,24 @@ function mount(
     }),
     latest: () => frames.at(-1)?.outcome,
     retry: () => act(async () => retry()),
+    abort: () => act(() => { expect(cancel).toBeTypeOf('function'); cancel!(); }),
+    fastRetry: async (answer: ApiResponse<never>) => {
+      let atAccept: string[] = [];
+      await act(async () => {
+        retry();
+        expect(calls).toHaveLength(2);
+        calls[1]!(answer);
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+        // The new answer arrived before React could commit the retry's re-enable.
+        atAccept = [...notices];
+      });
+      return atAccept;
+    },
+    moveWithLayoutRetry: async (menuId: string) => {
+      refetchOnLayout = menuId;
+      await act(async () => go(menuId));
+      return callsAtLayout;
+    },
     changeSession: () => act(async () => {
       session = testSession(['platform:view'], { user: { ...session.user, id: 'u2' } });
       notify();
@@ -161,6 +211,7 @@ function mount(
       await waitFor(() => expect(host.pageParam('hidden')).toBeNull());
       expect(window.location.href).toBe(url);
     },
+    scope: () => host.global.scopeId,
     setScope: (scopeId: string) => act(async () => { host.setGlobal({ scopeId }); }),
     retryScope: () => act(async () => host.retryScope()),
     watch: () => act(async () => { host.refreshEpochs.bump([endpoint.id]); }),
@@ -174,10 +225,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const hooks = [
-  { name: 'menu', useRead: useMenu, answer: forbidden },
-  { name: 'single', useRead: useSingle, answer: forbidden },
-  { name: 'cursor', useRead: useCursor, answer: forbidden },
-  { name: 'chunks', useRead: useChunks, answer: missing },
+  { name: 'menu', useRead: useMenu, answer: forbidden, fastRetry: true, layoutRetry: false, scopeBound: true,
+    layoutNote: 'the endpoint fixes the menu' },
+  { name: 'single', useRead: useSingle, answer: forbidden, fastRetry: false, layoutRetry: true, scopeBound: false,
+    cancelNote: 'the activation dispatches from its passive effect' },
+  { name: 'cursor', useRead: useCursor, answer: forbidden, fastRetry: false, layoutRetry: false, scopeBound: true,
+    cancelNote: 'the cursor reader exposes no cancel action', layoutNote: 'the endpoint fixes the menu' },
+  { name: 'chunks', useRead: useChunks, answer: missing, fastRetry: false, layoutRetry: false, scopeBound: true,
+    cancelNote: 'the chunk reader exposes no cancel action', layoutNote: 'the endpoint fixes the menu' },
 ];
 type Harness = ReturnType<typeof mount>;
 type Scenario = { name: string; run: (h: Harness, answer: ApiResponse<never>) => Promise<void>; quiet?: boolean };
@@ -261,14 +316,20 @@ const cases: Scenario[] = [
     expect(h.latest()).toBeUndefined();
     expect(h.notices).toEqual([]);
   } },
-  { name: '8b an isolated reader stays silent', quiet: true, async run(h, answer) {
+  { name: '8b an aborted read stays silent', quiet: true, async run(h, answer) {
+    await h.show(false);
+    expect(h.signals[0]?.aborted).toBe(true);
+    await h.settle(answer);
+    expect(h.notices).toEqual([]);
+  } },
+  { name: '8c an isolated reader stays silent', quiet: true, async run(h, answer) {
     await h.isolate('isolated');
     await waitFor(() => expect(h.calls).toHaveLength(2));
     await h.settle(answer);
     await display(h, answer);
     expect(h.notices).toEqual([]);
   } },
-  { name: '8c a lent reader stays silent', quiet: true, async run(h, answer) {
+  { name: '8d a lent reader stays silent', quiet: true, async run(h, answer) {
     await h.isolate('lent');
     await waitFor(() => expect(h.calls).toHaveLength(2));
     await h.settle(answer);
@@ -277,7 +338,43 @@ const cases: Scenario[] = [
   } },
 ];
 
-describe.each(hooks)('$name refusal notice', ({ useRead, answer }) => {
+function expectNoticeBeforeDisplay(h: Harness, menuId: string, answer: ApiResponse<never>) {
+  expect(h.notices).toEqual([menuId]);
+  const firstDisplay = h.frames.findIndex(frame => frame.outcome === answer.outcome);
+  expect(firstDisplay).toBeGreaterThanOrEqual(h.noticeFrames[0]!);
+  expect(h.frames[firstDisplay]?.notices).toBe(1);
+}
+
+async function fastRetryAfterCancel(h: Harness, answer: ApiResponse<never>) {
+  await h.abort();
+  expect(h.signals[0]?.aborted).toBe(true);
+  const atAccept = await h.fastRetry(answer);
+  await display(h, answer);
+  expect(atAccept).toEqual(['home']);
+  expectNoticeBeforeDisplay(h, 'home', answer);
+}
+
+async function retryFromNewMenuLayout(h: Harness, answer: ApiResponse<never>, dispatchInLayout: boolean) {
+  await h.settle(ok);
+  await display(h, ok);
+  expect(await h.moveWithLayoutRetry('other')).toBe(dispatchInLayout ? 2 : 1);
+  await waitFor(() => expect(h.calls).toHaveLength(2));
+  await h.settle(answer);
+  await display(h, answer);
+  expectNoticeBeforeDisplay(h, 'other', answer);
+}
+
+async function acceptsAcrossScope(h: Harness, answer: ApiResponse<never>) {
+  expect(h.scope()).toBe('site-a');
+  await h.setScope('site-b');
+  expect(h.scope()).toBe('site-b');
+  expect(h.calls).toHaveLength(1);
+  await h.settle(answer);
+  await display(h, answer);
+  expectNoticeBeforeDisplay(h, 'home', answer);
+}
+
+describe.each(hooks)('$name refusal notice', ({ useRead, answer, fastRetry, layoutRetry, scopeBound, cancelNote, layoutNote }) => {
   it.each(cases)('$name', async scenario => {
     const h = mount(useRead);
     await waitFor(() => expect(h.calls).toHaveLength(1));
@@ -285,13 +382,40 @@ describe.each(hooks)('$name refusal notice', ({ useRead, answer }) => {
     if (!scenario.quiet) expect(h.frames.filter(frame => frame.outcome && !frame.notices)).toEqual([]);
   });
 
-  it('8d ignores a response of an older Scope', async () => {
+  if (fastRetry) {
+    it('F1 notifies for a refetch answered before re-enable after cancel', async () => fastRetryAfterCancel(mount(useRead), answer));
+  } else {
+    it.skip(`F1 does not apply because ${cancelNote}`, () => {});
+  }
+
+  if (layoutRetry) {
+    it('F2 sends a layout refetch for the newly committed menu', async () => retryFromNewMenuLayout(mount(useRead), answer, false));
+  } else {
+    it.skip(`F2 does not apply because ${layoutNote}`, () => {});
+  }
+
+  it('F4 tells for a Scope-independent read it still shows', async () => acceptsAcrossScope(mount(useRead, endpoint, true), answer));
+
+  it('8e accepts an older Scope answer only when the read survives the change', async () => {
     const h = mount(useRead, { ...endpoint, requiresScope: true });
     await waitFor(() => expect(h.calls).toHaveLength(1));
-    await h.setScope('site-b');
-    await h.settle(answer, undefined, 0);
-    expect(h.notices).toEqual([]);
+    if (scopeBound) {
+      await h.setScope('site-b');
+      await h.settle(answer, undefined, 0);
+      expect(h.latest()).toBeUndefined();
+      expect(h.notices).toEqual([]);
+    } else {
+      await acceptsAcrossScope(h, answer);
+    }
   });
+});
+
+describe.each([{ name: 'platform query', useRead: useDirect }, { name: 'chart list', useRead: useChart }])('$name refusal notice', ({ useRead }) => {
+  it('F1 notifies for a refetch answered before re-enable after cancel', async () => fastRetryAfterCancel(mount(useRead), forbidden));
+
+  it('F2 sends a layout refetch for the newly committed menu', async () => retryFromNewMenuLayout(mount(useRead), forbidden, true));
+
+  it('F4 tells for a Scope-independent read it still shows', async () => acceptsAcrossScope(mount(useRead, endpoint, true), forbidden));
 });
 
 it.each(['same screen', 'different screens'])('9 shared menu fetch tells once with two readers on %s', async location => {
