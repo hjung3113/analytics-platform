@@ -792,7 +792,7 @@ jobs:
           path: ${{ runner.temp }}/static-report
           retention-days: 30
 
-  # PR guard (#2643): checks size, release scope and PR intent under .agents/conductor/PROFILE.md §Size and path.
+  # PR guard (#2643): checks size, release scope and PR intent under .agents/conductor/steps/flow.md §Size and path.
   # `Platform workspace` requires it without adding a required check name. On main pushes and manual runs the policy step is skipped.
   pr-guard:
     name: PR guard

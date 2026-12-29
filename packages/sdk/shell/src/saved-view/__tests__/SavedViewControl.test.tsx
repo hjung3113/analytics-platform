@@ -3328,10 +3328,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           const read = gateOf();
           store.getHold.set(made(store)?.id ?? '', read.promise);
           await share(user);
-          // A browser takes the focus from a button that becomes disabled; jsdom leaves it there, and blurs only an enabled one.
-          const pressed = sharePicker().getByRole<HTMLButtonElement>('button', { name: '공유 대상 저장' });
-          act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
-          expect(document.body).toHaveFocus();
+          // The pressed button is off while the view is read: the picker holds the focus for it (#4968).
+          await waitFor(() => expect(screen.getByRole('dialog', { name: '공유 대상' })).toHaveFocus());
           read.release();
           expect((await question()).getByText(fact)).toBeVisible();
           await answer(user, '취소');

@@ -1,6 +1,6 @@
 # Feature Implementation Guide
 
-For work on feature domains: VOC, Finding, Task, Survey, Dashboard, Permission, Entity Linking. Repository conduct is in the root `AGENTS.md`; launch, review and merge are in [PROFILE.md](../../.agents/conductor/PROFILE.md). Paths are repository-root relative.
+For work on feature domains: VOC, Finding, Task, Survey, Dashboard, Permission, Entity Linking. Repository conduct is in the root `AGENTS.md`; launch, review and merge are in the step files of [PROFILE.md](../../.agents/conductor/PROFILE.md). Paths are repository-root relative.
 
 Before implementation, read every `AGENTS.md` from the root to the target folder, then the owner below of each subject you touch. A cross-system change also needs `docs/product/features/10-cross-system-workflows.md`.
 
@@ -60,7 +60,7 @@ The shipped screen is the reference for an existing surface (FO ADR-0060). A new
 
 ## Verification
 
-What to run and when is in [PROFILE §Verify](../../.agents/conductor/PROFILE.md#verify). Feature-specific facts:
+What to run and when is in [steps/launch-verify.md](../../.agents/conductor/steps/launch-verify.md#verify). Feature-specific facts:
 
 - Root `pnpm test` is DB-free and skips integration tests, so it proves nothing about stored data. DB-backed behavior needs `test:integration` on the isolated issue DB; port 5434 is the shared development DB and is never a test target. Reset grant, variables and recovery: [Test database reset authorization](../../apps/platform-api/docs/04-database-and-migrations.md#test-database-reset-authorization-4382).
 - Feature gates belong to `@ap/platform-api-ops`: `pnpm --filter @ap/platform-api-ops <script>` (`check:boundaries`, `gate:*`, `feature:*`). Read `ops/platform-api/scripts/gates/AGENTS.md` before changing a baseline or allowlist.

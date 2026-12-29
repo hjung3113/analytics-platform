@@ -833,6 +833,9 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 **기준선** / **기준 띠** (`referenceMarks`):
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).
 
+**차트 조작 목록** (조작 목록, en `Chart action list`):
+차트의 휠·끌기·키 조작 12개와 기본 키 묶음(`Ctrl 묶음`·`글자 묶음`), 입력 거부·충돌·핀치 규칙을 한곳에 선언한 내부 목록. 묶음과 개별 변경을 담는 개인 설정 키는 `chartKeys`이고, 이 키를 쓰는 설정 화면은 아직 없다([Chart §16 (16)](docs/contract/chart/16-16-chart-actions-and-keys.md#차트-조작-목록과-단축키-decided), [ADR-0098](docs/adr/0098-adapter-preferences-people-notices-ports.md)).
+
 **패널 좁히기**:
 한 패널이 메뉴 Context 안에서 적용하는 추가 범위 제한. 같은 메뉴의 다른 패널은 각자의 범위를 유지한다([Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
 
@@ -960,6 +963,10 @@ _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈�
 
 **패널 빌려주기** (`MenuMeta.lentPanels`, `PanelBinding`):
 받는 메뉴가 자신의 입력을 연결해 원본 메뉴에 선언된 패널을 재사용하는 방식. 원본의 데이터 접근 권한과 받는 메뉴에 적용된 조회 조건을 함께 따른다([ADR-0171](docs/adr/0171-registered-panel-lending.md)).
+
+**행 구성** (`TimelineRows`, `collapsedGroups`):
+분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)).
+_Avoid_: 행 그룹 — 서버가 표의 행을 묶고 소계를 주는 기능이다(ADR-0104). 묶음(단독) — 작업 영역의 묶음과 섞이면 «행 묶음»이라 쓴다.
 
 **묶음**:
 작업 영역에서 패널 여러 개가 한 자리를 탭으로 나누어 쓰는 단위. 한 번에 패널 하나만 보이고 묶음 위 띠의 탭으로 바꾼다. 화면 문구는 `<제목> 묶음으로 옮기기`다(예: `요약 묶음으로 옮기기`, 보드는 `칸 3 묶음으로 옮기기`).
