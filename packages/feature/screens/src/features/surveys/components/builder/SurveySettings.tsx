@@ -1,9 +1,11 @@
 import type { Survey } from '../../types';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
 import { listTasks } from '../../../../lib/api/tasks';
 import { Button, Combobox } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
 
 export function SurveySettings({
@@ -20,6 +22,7 @@ export function SurveySettings({
   isSaving = false,
   outcomeTaskLoading,
   outcomeTaskLoadError,
+  outcomeTaskLoadFailure,
   outcomeTaskError,
   onOutcomeTaskChange,
   onOutcomeTaskCancel,
@@ -38,12 +41,14 @@ export function SurveySettings({
   isSaving?: boolean | undefined;
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
+  outcomeTaskLoadFailure?: RereadFailure | undefined;
   outcomeTaskError?: string | undefined;
   onOutcomeTaskChange: (taskId: string) => void;
   onOutcomeTaskCancel?: (() => void) | undefined;
   onOutcomeTaskClear: () => void;
 }) {
   const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(`${survey.id}:${survey.primary_managed_system_id}`);
+  const retryLinkButtonRef = useRef<HTMLButtonElement>(null);
   const tasks = useQuery({
     queryKey: ['tasks', 'survey-outcome-picker', survey.primary_managed_system_id, taskSearch],
     queryFn: ({ signal }) =>
@@ -94,9 +99,14 @@ export function SurveySettings({
             <p className="text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</p>
           )}
           {outcomeTaskLoadError ? (
-            <p role="alert" className="text-xs text-text-danger">
-              {OUTCOME_LINK_COPY.taskLoadError} 다시 열어 확인해 주세요.
-            </p>
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-xs text-text-danger">
+                {OUTCOME_LINK_COPY.taskLoadError}
+              </p>
+              {outcomeTaskLoadFailure ? (
+                <ReadAgainButton ref={retryLinkButtonRef} failure={outcomeTaskLoadFailure} />
+              ) : null}
+            </div>
           ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
@@ -140,10 +150,14 @@ export function SurveySettings({
                       type="button"
                       variant="subtle"
                       size="sm"
-                      disabled={outcomeTaskLoadError || isSaving}
+                      disabled={isSaving}
                       onClick={() => {
                         onOutcomeTaskCancel?.();
-                        document.getElementById('survey-builder-outcome-task')?.focus();
+                        if (!outcomeTaskLoadError && editable) {
+                          document.getElementById('survey-builder-outcome-task')?.focus();
+                        } else {
+                          retryLinkButtonRef.current?.focus();
+                        }
                       }}
                     >
                       {OUTCOME_LINK_COPY.cancelTaskChange}

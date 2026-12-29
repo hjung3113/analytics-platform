@@ -92,6 +92,7 @@ export function SurveyBuilder({
     excludedOutcomeTaskIds,
     outcomeTaskLoading,
     outcomeTaskLoadError,
+    outcomeTaskLoadFailure,
     outcomeTaskError,
     setOutcomeTask,
     cancelOutcomeTaskChange,
@@ -323,6 +324,7 @@ export function SurveyBuilder({
           isSaving={isSaving}
           outcomeTaskLoading={outcomeTaskLoading}
           outcomeTaskLoadError={outcomeTaskLoadError}
+          outcomeTaskLoadFailure={outcomeTaskLoadFailure}
           outcomeTaskError={outcomeTaskError}
           onOutcomeTaskChange={setOutcomeTask}
           onOutcomeTaskCancel={cancelOutcomeTaskChange}

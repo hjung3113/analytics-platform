@@ -69,9 +69,14 @@ describe('Survey builder description', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith('PATCH', `/surveys/${SURVEY_ID}`, {
-        body: { description: '배포 맥락' },
-      }),
+      expect(apiClient).toHaveBeenCalledWith(
+        'PATCH',
+        `/surveys/${SURVEY_ID}`,
+        expect.objectContaining({
+          body: { description: '배포 맥락' },
+          idempotencyKey: expect.any(String),
+        }),
+      ),
     );
     expect(apiClient).toHaveBeenCalledTimes(1);
   });
@@ -91,9 +96,14 @@ describe('Survey builder description', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith('PATCH', `/surveys/${SURVEY_ID}`, {
-        body: { description: '' },
-      }),
+      expect(apiClient).toHaveBeenCalledWith(
+        'PATCH',
+        `/surveys/${SURVEY_ID}`,
+        expect.objectContaining({
+          body: { description: '' },
+          idempotencyKey: expect.any(String),
+        }),
+      ),
     );
 
     await waitFor(() =>

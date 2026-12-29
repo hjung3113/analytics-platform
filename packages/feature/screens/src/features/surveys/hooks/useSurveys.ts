@@ -1,5 +1,5 @@
 import { apiPath, segment, withRequestedId } from '../../../lib/api/path';
-import { apiClient, apiRequest } from '../../../lib/api/client';
+import { apiClient, apiRequest, captureApiSession } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
@@ -38,7 +38,8 @@ import {
   useSurveyReadDenial,
   useTrackedSurveyRead,
 } from '../policy/resultsReadDenial';
-import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
+import type { PendingDraftWrite, SendDraftWrite } from '../components/builder/lib/saveSurveyDraft';
+import type { CreateSurveyInput, Survey } from '../types';
 
 export const surveyKeys = {
   list: ['surveys'] as const,
@@ -51,6 +52,7 @@ export const surveyKeys = {
   resultsReadDenialPrefix: surveyResultsReadDenialKeys.prefix,
   resultsReadDenial: surveyResultsReadDenialKeys.bySurvey,
   outcomeRead: (id: string) => ['surveys', id, 'outcome-read'] as const,
+  save: (id: string) => ['surveys', id, 'save'] as const,
 };
 
 async function fetchAnswerableSurveys(
@@ -261,10 +263,14 @@ type SurveyQuestionResponse = { id: string };
 function useSurveyStatusMutation(surveyId: string, target: 'open' | 'close') {
   const queryClient = useQueryClient();
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- react-query's `void` variables type makes mutate() take no argument; `undefined` would force mutate(undefined) at every call site (the former Biome rule allowed void call-site type arguments)
-  return useMutation<Survey, ApiError, void>({
+  return useMutation<Survey, ApiError, void, { isSessionCurrent: () => boolean }>({
+    networkMode: 'always',
+    onMutate: () => ({ isSessionCurrent: captureApiSession() }),
     mutationFn: async () =>
       (await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/${segment(target)}`)).data,
-    onSuccess: () => {
+    onSettled: async (_data, _error, _variables, context) => {
+      if (context && !context.isSessionCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
       void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
       void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
     },
@@ -274,48 +280,93 @@ function useSurveyStatusMutation(surveyId: string, target: 'open' | 'close') {
 export const useOpenSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'open');
 export const useCloseSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'close');
 
-export function useSurveyQuestionMutations(surveyId: string) {
-  const queryClient = useQueryClient();
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
-    void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
-  };
-  const create = useMutation({
-    mutationFn: async ({ body, idempotencyKey }: { body: QuestionInput; idempotencyKey: string }) =>
-      (await apiClient<SurveyQuestionResponse>('POST', apiPath`/surveys/${surveyId}/questions`, { body, idempotencyKey }))
-        .data,
-    onSuccess: invalidate,
-  });
-  const update = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: QuestionInput }) =>
-      (
-        await apiClient<SurveyQuestionResponse>('PATCH', apiPath`/surveys/${surveyId}/questions/${id}`, {
-          body,
+async function sendSurveyDraftWrite(
+  surveyId: string,
+  write: PendingDraftWrite,
+  idempotencyKey: string,
+): Promise<unknown> {
+  switch (write.kind) {
+    case 'updateSurvey':
+      return (
+        await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}`, {
+          body: write.body,
+          idempotencyKey,
         })
-      ).data,
-    onSuccess: invalidate,
-  });
-  const remove = useMutation({
-    mutationFn: async (id: string) =>
-      (await apiClient<SurveyQuestionResponse>('DELETE', apiPath`/surveys/${surveyId}/questions/${id}`))
-        .data,
-    onSuccess: invalidate,
-  });
-  const updateSurvey = useMutation({
-    mutationFn: async (body: SurveyPatchInput) =>
-      (await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}`, { body })).data,
-    onSuccess: invalidate,
-  });
-  const reorder = useMutation({
-    mutationFn: async (questionIds: string[]) =>
-      (
+      ).data;
+    case 'create':
+      return (
+        await apiClient<SurveyQuestionResponse>('POST', apiPath`/surveys/${surveyId}/questions`, {
+          body: write.body,
+          idempotencyKey,
+        })
+      ).data;
+    case 'update':
+      return (
+        await apiClient<SurveyQuestionResponse>(
+          'PATCH',
+          apiPath`/surveys/${surveyId}/questions/${write.question.id}`,
+          { body: write.body, idempotencyKey },
+        )
+      ).data;
+    case 'remove':
+      return (
+        await apiClient<SurveyQuestionResponse>(
+          'DELETE',
+          apiPath`/surveys/${surveyId}/questions/${write.id}`,
+          { idempotencyKey },
+        )
+      ).data;
+    case 'reorder':
+      return (
         await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}/questions/reorder`, {
-          body: { question_ids: questionIds },
+          body: { question_ids: write.questionIds },
+          idempotencyKey,
         })
-      ).data,
-    onSuccess: invalidate,
+      ).data;
+  }
+}
+
+export function useSaveSurveyDraft(surveyId: string) {
+  const queryClient = useQueryClient();
+  const inFlightRef = useRef(false);
+  const mutation = useMutation<
+    Date,
+    unknown,
+    (sendWrite: SendDraftWrite) => Promise<Date>,
+    { isSessionCurrent: () => boolean }
+  >({
+    mutationKey: surveyKeys.save(surveyId),
+    networkMode: 'always',
+    onMutate: () => ({ isSessionCurrent: captureApiSession() }),
+    mutationFn: (run) =>
+      run((write, idempotencyKey) => sendSurveyDraftWrite(surveyId, write, idempotencyKey)),
+    onSettled: async (_data, _error, _variables, context) => {
+      if (context && !context.isSessionCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+    },
   });
-  return { create, update, remove, updateSurvey, reorder };
+
+  const save = useCallback(
+    async (run: (sendWrite: SendDraftWrite) => Promise<Date>): Promise<Date | null> => {
+      if (
+        inFlightRef.current ||
+        queryClient.isMutating({ mutationKey: surveyKeys.save(surveyId), exact: true }) > 0
+      ) {
+        return null;
+      }
+      inFlightRef.current = true;
+      try {
+        return await mutation.mutateAsync(run);
+      } finally {
+        inFlightRef.current = false;
+      }
+    },
+    [mutation, queryClient, surveyId],
+  );
+
+  return { save, isPending: mutation.isPending };
 }
 
 export function useSurveyTemplates(system: string, enabled: boolean) {

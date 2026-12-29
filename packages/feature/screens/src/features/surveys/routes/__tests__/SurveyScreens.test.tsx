@@ -2877,6 +2877,7 @@ describe('설문 screens', () => {
       expect(apiClient).toHaveBeenCalledWith(
         'DELETE',
         `/surveys/${SURVEY_ID}/questions/${QUESTION_CREATED_ID}`,
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
       ),
     );
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());

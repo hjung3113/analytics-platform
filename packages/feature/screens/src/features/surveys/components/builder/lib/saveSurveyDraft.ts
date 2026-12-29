@@ -1,6 +1,6 @@
-import { ApiError } from '../../../../../lib/api/types';
 import { mintIdempotencyKey } from '../../../../../lib/api/idempotency';
-import type { QuestionInput, SurveyQuestion } from '../../../types';
+import { ApiError } from '../../../../../lib/api/types';
+import type { QuestionInput, SurveyPatchInput, SurveyQuestion } from '../../../types';
 import {
   denseQuestions,
   isLocalQuestionId,
@@ -9,10 +9,44 @@ import {
   toUpdateInput,
 } from './questionDraft';
 
-export type QuestionCreationAttempt = { question: SurveyQuestion; key: string };
+export type PendingDraftWrite =
+  | { kind: 'updateSurvey'; body: SurveyPatchInput }
+  | { kind: 'remove'; id: string }
+  | { kind: 'create'; localId: string; question: SurveyQuestion; body: QuestionInput }
+  | { kind: 'update'; question: SurveyQuestion; body: QuestionInput }
+  | { kind: 'reorder'; questionIds: string[] };
+
+export type HeldDraftWrite = {
+  write: PendingDraftWrite;
+  key: string;
+};
+
+export type SendDraftWrite = (
+  write: PendingDraftWrite,
+  idempotencyKey: string,
+) => Promise<unknown>;
+
+function isKeyReuseConflict(cause: unknown): cause is ApiError {
+  return (
+    cause instanceof ApiError &&
+    cause.status === 409 &&
+    cause.code === 'conflict.idempotency_key_reuse'
+  );
+}
+
+function provesNothingStored(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError &&
+    (cause.status === 400 ||
+      cause.status === 404 ||
+      cause.status === 422 ||
+      (cause.status === 409 && cause.code !== 'conflict.idempotency_key_reuse'))
+  );
+}
 
 export async function saveSurveyDraft(deps: {
-  creationAttempts: Map<string, QuestionCreationAttempt>;
+  heldWriteRef: { current: HeldDraftWrite | null };
+  onHeldWriteChange?: (held: HeldDraftWrite | null) => void;
   questionsRef: { current: SurveyQuestion[] };
   titleRef: { current: string };
   savedTitleRef: { current: string };
@@ -20,22 +54,15 @@ export async function saveSurveyDraft(deps: {
   savedDescriptionRef: { current: string };
   outcomeTaskId?: string | null | undefined;
   onOutcomeTaskSaved: (savedOutcomeTaskId: string | null) => void;
+  onOutcomeTaskWriteSettled?: () => void;
   savedQuestionsRef: { current: SurveyQuestion[] };
   replaceLocalId: (localId: string, serverId: string) => void;
   updateQuestions: (update: (current: SurveyQuestion[]) => SurveyQuestion[]) => void;
-  mutations: {
-    updateSurvey: (body: {
-      title?: string;
-      description?: string;
-      outcome_task_id?: string | null;
-    }) => Promise<unknown>;
-    remove: (id: string) => Promise<unknown>;
-    create: (body: QuestionInput, idempotencyKey: string) => Promise<{ id: string }>;
-    update: (args: { id: string; body: QuestionInput }) => Promise<unknown>;
-    reorder: (questionIds: string[]) => Promise<unknown>;
-  };
+  sendWrite: SendDraftWrite;
 }): Promise<Date> {
   const {
+    heldWriteRef,
+    onHeldWriteChange,
     questionsRef,
     titleRef,
     savedTitleRef,
@@ -43,16 +70,129 @@ export async function saveSurveyDraft(deps: {
     savedDescriptionRef,
     outcomeTaskId,
     onOutcomeTaskSaved,
+    onOutcomeTaskWriteSettled,
     savedQuestionsRef,
     replaceLocalId,
     updateQuestions,
-    mutations,
+    sendWrite,
   } = deps;
+
+  const setHeldWrite = (next: HeldDraftWrite | null) => {
+    heldWriteRef.current = next;
+    onHeldWriteChange?.(next);
+  };
+
+  const rememberSavedQuestion = (question: SurveyQuestion) => {
+    const index = savedQuestionsRef.current.findIndex((saved) => saved.id === question.id);
+    if (index < 0) {
+      savedQuestionsRef.current = [...savedQuestionsRef.current, question];
+      return;
+    }
+    savedQuestionsRef.current = savedQuestionsRef.current.map((saved, savedIndex) =>
+      savedIndex === index ? question : saved,
+    );
+  };
+
+  const markStored = (write: PendingDraftWrite, result: unknown) => {
+    switch (write.kind) {
+      case 'updateSurvey':
+        if (write.body.title !== undefined) savedTitleRef.current = write.body.title;
+        if (write.body.description !== undefined)
+          savedDescriptionRef.current = write.body.description;
+        if (write.body.outcome_task_id !== undefined) {
+          onOutcomeTaskSaved(write.body.outcome_task_id);
+          onOutcomeTaskWriteSettled?.();
+        }
+        return;
+      case 'remove':
+        savedQuestionsRef.current = savedQuestionsRef.current.filter(
+          (saved) => saved.id !== write.id,
+        );
+        return;
+      case 'create': {
+        const createdId = (result as { id: string }).id;
+        rememberSavedQuestion({ ...write.question, id: createdId });
+        replaceLocalId(write.localId, createdId);
+        return;
+      }
+      case 'update':
+        rememberSavedQuestion(write.question);
+        return;
+      case 'reorder': {
+        const savedById = new Map(
+          savedQuestionsRef.current.map((question) => [question.id, question]),
+        );
+        savedQuestionsRef.current = write.questionIds.flatMap((id, sortOrder) => {
+          const question = savedById.get(id);
+          return question ? [{ ...question, sort_order: sortOrder }] : [];
+        });
+        return;
+      }
+    }
+  };
+
+  const send = async (write: PendingDraftWrite, existingKey?: string): Promise<unknown> => {
+    const key = existingKey ?? mintIdempotencyKey();
+    setHeldWrite({ write, key });
+    try {
+      const result = await sendWrite(write, key);
+      markStored(write, result);
+      setHeldWrite(null);
+      return result;
+    } catch (cause) {
+      if (isKeyReuseConflict(cause) && write.kind !== 'create') {
+        markStored(write, undefined);
+        setHeldWrite(null);
+        return undefined;
+      }
+      if (provesNothingStored(cause)) {
+        setHeldWrite(null);
+      }
+      throw cause;
+    }
+  };
+
+  // Finish any write whose earlier result is unknown before diffing the draft.
+  const held = heldWriteRef.current;
+  if (held) {
+    if (
+      held.write.kind === 'updateSurvey' &&
+      held.write.body.outcome_task_id !== undefined &&
+      outcomeTaskId !== held.write.body.outcome_task_id
+    ) {
+      // The Task was taken back or is no longer confirmed: replay the same key without the Task.
+      const { outcome_task_id: _omitted, ...rest } = held.write.body;
+      const retryBody: SurveyPatchInput =
+        Object.keys(rest).length > 0 ? rest : { title: savedTitleRef.current };
+      try {
+        await sendWrite({ kind: 'updateSurvey', body: retryBody }, held.key);
+      } catch (cause) {
+        if (isKeyReuseConflict(cause)) {
+          setHeldWrite(null);
+          if (held.write.body.title !== undefined) savedTitleRef.current = held.write.body.title;
+          if (held.write.body.description !== undefined)
+            savedDescriptionRef.current = held.write.body.description;
+          onOutcomeTaskWriteSettled?.();
+          throw cause;
+        }
+        if (provesNothingStored(cause)) {
+          setHeldWrite(null);
+        }
+        throw cause;
+      }
+      setHeldWrite(null);
+      if (retryBody.title !== undefined) savedTitleRef.current = retryBody.title;
+      if (retryBody.description !== undefined) savedDescriptionRef.current = retryBody.description;
+      onOutcomeTaskWriteSettled?.();
+    } else {
+      await send(held.write, held.key);
+    }
+  }
 
   const sentTitle = titleRef.current;
   const sentDescription = descriptionRef.current;
   const hasOutcomeTaskPatch = outcomeTaskId !== undefined;
-  const surveyPatch: { title?: string; description?: string; outcome_task_id?: string | null } = {};
+  const surveyPatch: SurveyPatchInput = {};
   if (sentTitle !== savedTitleRef.current) surveyPatch.title = sentTitle;
   if (sentDescription !== savedDescriptionRef.current) surveyPatch.description = sentDescription;
   if (hasOutcomeTaskPatch) surveyPatch.outcome_task_id = outcomeTaskId;
@@ -61,12 +201,7 @@ export async function saveSurveyDraft(deps: {
     surveyPatch.description !== undefined ||
     hasOutcomeTaskPatch
   ) {
-    await mutations.updateSurvey(surveyPatch);
-    if (surveyPatch.title !== undefined) savedTitleRef.current = sentTitle;
-    if (surveyPatch.description !== undefined) savedDescriptionRef.current = sentDescription;
-    if (hasOutcomeTaskPatch) {
-      onOutcomeTaskSaved(outcomeTaskId);
-    }
+    await send({ kind: 'updateSurvey', body: surveyPatch });
   }
 
   const persisted = savedQuestionsRef.current;
@@ -84,41 +219,17 @@ export async function saveSurveyDraft(deps: {
       )
       .map((question) => question.id),
   );
-  const deletePersistedQuestion = async (question: SurveyQuestion) => {
-    await mutations.remove(question.id);
-    savedQuestionsRef.current = savedQuestionsRef.current.filter(
-      (saved) => saved.id !== question.id,
-    );
-  };
   const removedWithoutSurvivingChildren = removedPersisted
     .filter((question) => !removedParentsWithSurvivingChildren.has(question.id))
     .sort((a, b) => (a.branch_parent_question_id ? 0 : 1) - (b.branch_parent_question_id ? 0 : 1));
   for (const question of removedWithoutSurvivingChildren) {
-    await deletePersistedQuestion(question);
+    await send({ kind: 'remove', id: question.id });
   }
 
-  const savedOptionKeys = new Map(
-    persisted.map(
-      (question) =>
-        [question.id, new Set(question.options?.map((option) => option.key) ?? [])] as const,
-    ),
-  );
   const deferredBranchIds = new Set<string>();
   const deferredBranchSignatures = new Map<string, string>();
   const preUpdatedChildIds = new Set<string>();
-  const rememberSavedQuestion = (question: SurveyQuestion) => {
-    const index = savedQuestionsRef.current.findIndex((saved) => saved.id === question.id);
-    if (index < 0) {
-      savedQuestionsRef.current = [...savedQuestionsRef.current, question];
-      return;
-    }
-    savedQuestionsRef.current = savedQuestionsRef.current.map((saved, savedIndex) =>
-      savedIndex === index ? question : saved,
-    );
-  };
-  const rememberSavedOptions = (question: SurveyQuestion) => {
-    savedOptionKeys.set(question.id, new Set(question.options?.map((option) => option.key) ?? []));
-  };
+
   const clearBranch = (question: SurveyQuestion): SurveyQuestion => ({
     ...question,
     branch_depth: 0,
@@ -128,7 +239,9 @@ export async function saveSurveyDraft(deps: {
   const hasSavedTrigger = (question: SurveyQuestion): boolean => {
     const parentId = question.branch_parent_question_id;
     const triggerKey = question.branch_trigger_option_key;
-    return Boolean(parentId && triggerKey && savedOptionKeys.get(parentId)?.has(triggerKey));
+    if (!parentId || !triggerKey) return false;
+    const savedParent = savedQuestionsRef.current.find((saved) => saved.id === parentId);
+    return Boolean(savedParent?.options?.some((option) => option.key === triggerKey));
   };
   const hasSavedTopLevelParent = (question: SurveyQuestion): boolean => {
     const parentId = question.branch_parent_question_id;
@@ -150,30 +263,14 @@ export async function saveSurveyDraft(deps: {
     const current = questionsRef.current.find((question) => question.id === local.id);
     if (!current) continue;
     const deferBranch = shouldDeferBranch(current);
-    let attempt = deps.creationAttempts.get(local.id);
-    if (!attempt) {
-      attempt = { question: deferBranch ? clearBranch(current) : current, key: mintIdempotencyKey() };
-      deps.creationAttempts.set(local.id, attempt);
-    }
-    // Replay an ambiguous creation verbatim before applying any newer local edits.
-    const createQuestion = attempt.question;
+    const createQuestion = deferBranch ? clearBranch(current) : current;
     let sentSignature = questionSignature(createQuestion);
-    const created = await mutations.create(toInput(createQuestion), attempt.key).catch((cause: unknown) => {
-      // Drop the attempt only when the answer proves nothing was stored; hold it across
-      // transport errors, 401/403/408/429/5xx, and key-reuse conflicts so a retry never duplicates it.
-      const provesNothingStored =
-        cause instanceof ApiError &&
-        (cause.status === 400 ||
-          cause.status === 404 ||
-          cause.status === 422 ||
-          (cause.status === 409 && cause.code !== 'conflict.idempotency_key_reuse'));
-      if (provesNothingStored) deps.creationAttempts.delete(local.id);
-      throw cause;
-    });
-    deps.creationAttempts.delete(local.id);
-    rememberSavedQuestion({ ...createQuestion, id: created.id });
-    replaceLocalId(local.id, created.id);
-    rememberSavedOptions({ ...createQuestion, id: created.id });
+    const created = (await send({
+      kind: 'create',
+      localId: local.id,
+      question: createQuestion,
+      body: toInput(createQuestion),
+    })) as { id: string };
     if (deferBranch) deferredBranchIds.add(created.id);
     let latest = questionsRef.current.find((question) => question.id === created.id);
     while (latest) {
@@ -181,10 +278,11 @@ export async function saveSurveyDraft(deps: {
       const nextSignature = questionSignature(updateQuestion);
       if (nextSignature === sentSignature) break;
       sentSignature = nextSignature;
-      // The server holds `createQuestion` (a replayed creation keeps its original branch); a cleared branch must cross the wire as null.
-      await mutations.update({ id: created.id, body: toUpdateInput(updateQuestion, { ...createQuestion, id: created.id }) });
-      rememberSavedQuestion(updateQuestion);
-      rememberSavedOptions(updateQuestion);
+      await send({
+        kind: 'update',
+        question: updateQuestion,
+        body: toUpdateInput(updateQuestion, { ...createQuestion, id: created.id }),
+      });
       latest = questionsRef.current.find((question) => question.id === created.id);
     }
     if (deferBranch) deferredBranchSignatures.set(created.id, sentSignature);
@@ -244,9 +342,11 @@ export async function saveSurveyDraft(deps: {
     if (!persistedChild || !current) continue;
     let detached = clearBranch(current);
     let sentSignature = questionSignature(detached);
-    await mutations.update({ id: childId, body: toUpdateInput(detached, persistedChild) });
-    rememberSavedQuestion(detached);
-    rememberSavedOptions(detached);
+    await send({
+      kind: 'update',
+      question: detached,
+      body: toUpdateInput(detached, persistedChild),
+    });
     preUpdatedChildIds.add(childId);
     current = questionsRef.current.find((question) => question.id === childId);
     while (current) {
@@ -254,9 +354,11 @@ export async function saveSurveyDraft(deps: {
       const nextSignature = questionSignature(detached);
       if (nextSignature === sentSignature) break;
       sentSignature = nextSignature;
-      await mutations.update({ id: childId, body: toUpdateInput(detached, persistedChild) });
-      rememberSavedQuestion(detached);
-      rememberSavedOptions(detached);
+      await send({
+        kind: 'update',
+        question: detached,
+        body: toUpdateInput(detached, persistedChild),
+      });
       current = questionsRef.current.find((question) => question.id === childId);
     }
     if (deferredBranchIds.has(childId)) deferredBranchSignatures.set(childId, sentSignature);
@@ -285,12 +387,11 @@ export async function saveSurveyDraft(deps: {
       const nextSignature = questionSignature(updateQuestion);
       if (nextSignature === sentSignature) break;
       sentSignature = nextSignature;
-      await mutations.update({
-        id: updateQuestion.id,
+      await send({
+        kind: 'update',
+        question: updateQuestion,
         body: toUpdateInput(updateQuestion, persistedQuestion),
       });
-      rememberSavedQuestion(updateQuestion);
-      rememberSavedOptions(updateQuestion);
       current = questionsRef.current.find((question) => question.id === persistedQuestion.id);
     }
     if (deferBranch) {
@@ -316,9 +417,11 @@ export async function saveSurveyDraft(deps: {
       const nextSignature = questionSignature(current);
       if (nextSignature === sentSignature) break;
       sentSignature = nextSignature;
-      await mutations.update({ id: childId, body: toInput(current) });
-      rememberSavedQuestion(current);
-      rememberSavedOptions(current);
+      await send({
+        kind: 'update',
+        question: current,
+        body: toInput(current),
+      });
       current = questionsRef.current.find((question) => question.id === childId);
     }
   }
@@ -326,7 +429,7 @@ export async function saveSurveyDraft(deps: {
   for (const question of removedPersisted.filter((removed) =>
     removedParentsWithSurvivingChildren.has(removed.id),
   )) {
-    await deletePersistedQuestion(question);
+    await send({ kind: 'remove', id: question.id });
   }
 
   const nextQuestions = denseQuestions(questionsRef.current);
@@ -335,12 +438,7 @@ export async function saveSurveyDraft(deps: {
   const orderChanged =
     previousIds.length !== nextIds.length || previousIds.some((id, index) => id !== nextIds[index]);
   if (orderChanged) {
-    await mutations.reorder(nextIds);
-    const savedById = new Map(savedQuestionsRef.current.map((question) => [question.id, question]));
-    savedQuestionsRef.current = nextIds.flatMap((id, sortOrder) => {
-      const question = savedById.get(id);
-      return question ? [{ ...question, sort_order: sortOrder }] : [];
-    });
+    await send({ kind: 'reorder', questionIds: nextIds });
   }
   updateQuestions((current) => denseQuestions(current));
   return new Date();

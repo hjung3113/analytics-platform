@@ -9,13 +9,15 @@ import { SurveyBuilder } from '../components/builder/SurveyBuilder';
 import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyUnread';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
 import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
-import { useSurvey } from '../hooks/useSurveys';
+import { surveyKeys, useSurvey } from '../hooks/useSurveys';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
+import { SURVEY_READ_COPY } from '../../../lib/copy/survey-read';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
 import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
 import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 export type SurveyBuilderLeaveGuard = ReturnType<typeof useBuilderDirtyGuard>;
@@ -41,6 +43,17 @@ export function SurveyBuilderView({
 }: SurveyBuilderViewProps): React.ReactElement {
   const ownGuard = useBuilderDirtyGuard();
   const guard = leaveGuard ?? ownGuard;
+  const queryClient = useQueryClient();
+  const activeSurveyId = query.data?.id;
+  const isSavingSurvey =
+    useIsMutating({
+      mutationKey: activeSurveyId ? surveyKeys.save(activeSurveyId) : ['surveys', '__none__', 'save'],
+      exact: true,
+    }) > 0;
+  const isInvalidated = activeSurveyId
+    ? (queryClient.getQueryState(surveyKeys.detail(activeSurveyId))?.isInvalidated ?? false)
+    : false;
+  const [openedSurveyId, setOpenedSurveyId] = React.useState<string | null>(null);
   const gate = useSurveyManageGate(query.data?.primary_managed_system_id, query);
   const managedSystemNames = useManagedSystemNamesResult();
   const managedSystemNamesById = managedSystemNames.isSuccess
@@ -50,12 +63,20 @@ export function SurveyBuilderView({
   const unread = useSurveyUnread(query);
 
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
-  if (unread) return <SurveyUnread query={query} />;
-  if (!query.data || gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  if (unread) {
+    if (openedSurveyId !== null) setOpenedSurveyId(null);
+    return <SurveyUnread query={query} />;
+  }
+  if (!query.data || gate.gateState === 'loading') {
+    if (openedSurveyId !== null) setOpenedSurveyId(null);
+    return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  }
   if (!gate.canManage && gate.failure) {
+    if (openedSurveyId !== null) setOpenedSurveyId(null);
     return <ReadFailed title={SURVEY_BUILDER_COPY.permissionCheckFailed} failure={gate.failure} />;
   }
-  if (!gate.canManage)
+  if (!gate.canManage) {
+    if (openedSurveyId !== null) setOpenedSurveyId(null);
     return (
       <div className="p-6">
         <PermissionBlockedPanel
@@ -66,6 +87,31 @@ export function SurveyBuilderView({
         />
       </div>
     );
+  }
+
+  // Wait for any in-flight save and a post-write read before opening the editor for the first time.
+  // An editor that is already open stays open so a passing background read failure keeps the draft (#4791).
+  if (openedSurveyId !== query.data.id) {
+    if (isSavingSurvey) {
+      return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+    }
+    if (isInvalidated) {
+      if (query.isError && query.isFetchedAfterMount) {
+        return (
+          <ReadFailed
+            title={SURVEY_READ_COPY.loadFailed}
+            failure={{
+              count: query.errorUpdateCount,
+              retrying: query.isFetching,
+              onRetry: () => void query.refetch(),
+            }}
+          />
+        );
+      }
+      return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+    }
+    setOpenedSurveyId(query.data.id);
+  }
 
   return (
     <BuilderEditor key={query.data.id} guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>

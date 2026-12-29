@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../../../../lib/api/types';
 import type { SurveyQuestion } from '../../../../types';
-import { type QuestionCreationAttempt, saveSurveyDraft } from '../saveSurveyDraft';
+import {
+  type HeldDraftWrite,
+  type PendingDraftWrite,
+  saveSurveyDraft,
+} from '../saveSurveyDraft';
 
 function createDeps(input: {
   title?: string;
@@ -9,30 +13,36 @@ function createDeps(input: {
   outcomeTaskId?: string | null | undefined;
   onOutcomeTaskSaved?: () => void;
 }) {
-  const updateSurvey = vi.fn(async (_body: unknown) => undefined);
+  const updateSurvey = vi.fn(async (_body: unknown, _key?: string) => undefined);
   const onOutcomeTaskSaved = input.onOutcomeTaskSaved ?? vi.fn();
+  const questionsRef = { current: [] as SurveyQuestion[] };
+  const heldWriteRef = { current: null as HeldDraftWrite | null };
+  const sendWrite = vi.fn(async (write: PendingDraftWrite, key: string) => {
+    if (write.kind === 'updateSurvey') return updateSurvey(write.body, key);
+    if (write.kind === 'create') return { id: 'created-question' };
+    return undefined;
+  });
   return {
     updateSurvey,
     onOutcomeTaskSaved,
+    sendWrite,
     deps: {
-      creationAttempts: new Map(),
-      questionsRef: { current: [] },
+      heldWriteRef,
+      questionsRef,
       titleRef: { current: input.title ?? 'Saved title' },
       savedTitleRef: { current: input.savedTitle ?? 'Saved title' },
       descriptionRef: { current: 'Saved description' },
       savedDescriptionRef: { current: 'Saved description' },
       ...(input.outcomeTaskId !== undefined ? { outcomeTaskId: input.outcomeTaskId } : {}),
       onOutcomeTaskSaved,
-      savedQuestionsRef: { current: [] },
-      replaceLocalId: vi.fn(),
+      savedQuestionsRef: { current: [] as SurveyQuestion[] },
+      replaceLocalId: vi.fn((localId: string, serverId: string) => {
+        questionsRef.current = questionsRef.current.map((question) =>
+          question.id === localId ? { ...question, id: serverId } : question,
+        );
+      }),
       updateQuestions: vi.fn(),
-      mutations: {
-        updateSurvey,
-        remove: vi.fn(async () => undefined),
-        create: vi.fn(async () => ({ id: 'created-question' })),
-        update: vi.fn(async () => undefined),
-        reorder: vi.fn(async () => undefined),
-      },
+      sendWrite,
     },
   };
 }
@@ -45,7 +55,7 @@ describe('saveSurveyDraft Outcome Survey Task patch', () => {
 
     await saveSurveyDraft(deps);
 
-    expect(updateSurvey).toHaveBeenCalledWith({ title: 'Updated title' });
+    expect(updateSurvey).toHaveBeenCalledWith({ title: 'Updated title' }, expect.any(String));
     expect(updateSurvey.mock.calls[0]?.[0]).not.toHaveProperty('outcome_task_id');
   });
 
@@ -56,7 +66,7 @@ describe('saveSurveyDraft Outcome Survey Task patch', () => {
 
     await saveSurveyDraft(deps);
 
-    expect(updateSurvey).toHaveBeenCalledWith({ outcome_task_id: null });
+    expect(updateSurvey).toHaveBeenCalledWith({ outcome_task_id: null }, expect.any(String));
   });
 
   it('sends a selected Task id and resets the touched state after saving', async () => {
@@ -71,7 +81,10 @@ describe('saveSurveyDraft Outcome Survey Task patch', () => {
 
     await saveSurveyDraft(deps);
 
-    expect(updateSurvey).toHaveBeenCalledWith({ outcome_task_id: 'picked-task-id' });
+    expect(updateSurvey).toHaveBeenCalledWith(
+      { outcome_task_id: 'picked-task-id' },
+      expect.any(String),
+    );
     expect(onOutcomeTaskSaved).toHaveBeenCalledOnce();
     expect(touched.current).toBe(false);
   });
@@ -93,24 +106,21 @@ describe('saveSurveyDraft Outcome Survey Task patch', () => {
       branch_parent_question_id: null,
       branch_trigger_option_key: null,
     };
-    const creationAttempts = new Map<string, QuestionCreationAttempt>();
     const keys: string[] = [];
-    const create = vi.fn(async (_body: unknown, key: string) => {
-      keys.push(key);
-      if (keys.length === 1) throw new TypeError('network response lost');
-      if (keys.length === 2) {
-        throw new ApiError(429, { code: 'rate_limited.actor', message: 'Too many requests' });
-      }
-      return { id: 'server-q-1' };
-    });
-    const questionsRef = { current: [localQuestion] };
     const base = createDeps({});
-    const deps = {
-      ...base.deps,
-      creationAttempts,
-      questionsRef,
-      mutations: { ...base.deps.mutations, create },
-    };
+    base.deps.questionsRef.current = [localQuestion];
+    const sendWrite = vi.fn(async (write: PendingDraftWrite, key: string) => {
+      if (write.kind === 'create') {
+        keys.push(key);
+        if (keys.length === 1) throw new TypeError('network response lost');
+        if (keys.length === 2) {
+          throw new ApiError(429, { code: 'rate_limited.actor', message: 'Too many requests' });
+        }
+        return { id: 'server-q-1' };
+      }
+      return undefined;
+    });
+    const deps = { ...base.deps, sendWrite };
 
     await expect(saveSurveyDraft(deps)).rejects.toThrow('network response lost');
     await expect(saveSurveyDraft(deps)).rejects.toBeInstanceOf(ApiError);
@@ -138,29 +148,26 @@ describe('saveSurveyDraft Outcome Survey Task patch', () => {
       branch_parent_question_id: null,
       branch_trigger_option_key: null,
     };
-    const creationAttempts = new Map<string, QuestionCreationAttempt>();
     const sentPrompts: string[] = [];
-    const create = vi.fn(async (body: { prompt: string }) => {
-      sentPrompts.push(body.prompt);
-      if (sentPrompts.length === 1) throw new TypeError('network response lost');
-      if (sentPrompts.length === 2) {
-        throw new ApiError(422, { code: 'validation.failed', message: 'Invalid question' });
-      }
-      return { id: 'server-q-2' };
-    });
-    const questionsRef = { current: [localQuestion] };
     const base = createDeps({});
-    const deps = {
-      ...base.deps,
-      creationAttempts,
-      questionsRef,
-      mutations: { ...base.deps.mutations, create },
-    };
+    base.deps.questionsRef.current = [localQuestion];
+    const sendWrite = vi.fn(async (write: PendingDraftWrite) => {
+      if (write.kind === 'create') {
+        sentPrompts.push(write.body.prompt);
+        if (sentPrompts.length === 1) throw new TypeError('network response lost');
+        if (sentPrompts.length === 2) {
+          throw new ApiError(422, { code: 'validation.failed', message: 'Invalid question' });
+        }
+        return { id: 'server-q-2' };
+      }
+      return undefined;
+    });
+    const deps = { ...base.deps, sendWrite };
 
     await expect(saveSurveyDraft(deps)).rejects.toThrow('network response lost');
     await expect(saveSurveyDraft(deps)).rejects.toBeInstanceOf(ApiError);
 
-    questionsRef.current = [{ ...localQuestion, prompt: '수정한 질문' }];
+    base.deps.questionsRef.current = [{ ...localQuestion, prompt: '수정한 질문' }];
     await saveSurveyDraft(deps);
 
     expect(sentPrompts).toEqual(['오류 질문', '오류 질문', '수정한 질문']);

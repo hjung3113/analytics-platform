@@ -1,10 +1,11 @@
+import type { RereadFailure } from '../../../../../components/RereadFailedNotice';
 import { ApiError } from '../../../../../lib/api/types';
 import { mapUnknownError } from '../../../../../lib/api/errorMapper';
 import { SURVEY_BUILDER_COPY } from '../../../../../lib/copy/surveys';
 import { fetchEntityLinksBySource } from '../../../../../lib/api/entity-links';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { useOpenSurvey, useSurveyQuestionMutations } from '../../../hooks/useSurveys';
+import { useOpenSurvey, useSaveSurveyDraft } from '../../../hooks/useSurveys';
 import { useSelectedOutcomeTask } from '../../../hooks/useSelectedOutcomeTask';
 import type { QuestionKind, Survey, SurveyQuestion } from '../../../types';
 import { hasInvalidChoiceOptions } from '../lib/optionValidation';
@@ -15,7 +16,7 @@ import {
   questionSignature,
 } from '../lib/questionDraft';
 import { hasInvalidRatingRange } from '../lib/questionValidation';
-import { type QuestionCreationAttempt, saveSurveyDraft } from '../lib/saveSurveyDraft';
+import { type HeldDraftWrite, saveSurveyDraft } from '../lib/saveSurveyDraft';
 
 function hasInvalidQuestion(question: SurveyQuestion): boolean {
   return (
@@ -54,6 +55,7 @@ export function useSurveyBuilderController(args: {
   excludedOutcomeTaskIds: string[];
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
+  outcomeTaskLoadFailure: RereadFailure | undefined;
   outcomeTaskError: string | undefined;
   setOutcomeTask: (taskId: string) => void;
   cancelOutcomeTaskChange: () => void;
@@ -93,27 +95,39 @@ export function useSurveyBuilderController(args: {
   const [outcomeTaskChoice, setOutcomeTaskChoice] = React.useState<OutcomeTaskChoice>({
     kind: 'unchanged',
   });
+  const queryClient = useQueryClient();
+  const outcomeLinksKey = [
+    'entity-links',
+    'source',
+    'survey',
+    survey.primary_managed_system_id,
+    survey.id,
+  ] as const;
   const outcomeLinks = useQuery({
-    queryKey: [
-      'entity-links',
-      'source',
-      'survey',
-      survey.primary_managed_system_id,
-      survey.id,
-    ],
+    queryKey: outcomeLinksKey,
     queryFn: ({ signal }) => fetchEntityLinksBySource('survey', survey.id, { signal }),
     enabled: survey.type === 'outcome',
     retry: false,
   });
-  const activeOutcomeLink = outcomeLinks.isSuccess
-    ? outcomeLinks.data.items.find(
-        (link) =>
-          link.source_type === 'survey' &&
-          link.target_type === 'task' &&
-          link.relation_type === 'measures_outcome_of' &&
-          link.status === 'active',
-      )
-    : undefined;
+  const heldWriteRef = React.useRef<HeldDraftWrite | null>(null);
+  const [heldWrite, setHeldWriteState] = React.useState<HeldDraftWrite | null>(null);
+  const setHeldWrite = (next: HeldDraftWrite | null) => {
+    heldWriteRef.current = next;
+    setHeldWriteState(next);
+  };
+  const hasHeldOutcomeTaskWrite =
+    heldWrite?.write.kind === 'updateSurvey' &&
+    heldWrite.write.body.outcome_task_id !== undefined;
+  const activeOutcomeLink =
+    !hasHeldOutcomeTaskWrite && outcomeLinks.isSuccess
+      ? outcomeLinks.data.items.find(
+          (link) =>
+            link.source_type === 'survey' &&
+            link.target_type === 'task' &&
+            link.relation_type === 'measures_outcome_of' &&
+            link.status === 'active',
+        )
+      : undefined;
   const savedAllowedTask =
     activeOutcomeLink?.visibility_state === 'allowed' &&
     activeOutcomeLink.target_summary?.type === 'task'
@@ -129,10 +143,10 @@ export function useSurveyBuilderController(args: {
   const [dirty, setDirty] = React.useState(false);
   const [savedAt, setSavedAt] = React.useState<Date | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
+  const isSavingRef = React.useRef(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const saveFailed = saveError !== null;
   const clearSaveError = () => setSaveError(null);
-  const creationAttempts = React.useRef(new Map<string, QuestionCreationAttempt>());
   const [preview, setPreview] = React.useState(false);
   const [launchOpen, setLaunchOpenState] = React.useState(false);
   const [pendingRemoval, setPendingRemoval] = React.useState<{
@@ -141,12 +155,12 @@ export function useSurveyBuilderController(args: {
   } | null>(null);
   const [launchSaveFailed, setLaunchSaveFailed] = React.useState(false);
   const [launchOptionValidationFailed, setLaunchOptionValidationFailed] = React.useState(false);
-  const mutations = useSurveyQuestionMutations(survey.id);
+  const saveDraft = useSaveSurveyDraft(survey.id);
   const openSurvey = useOpenSurvey(survey.id);
   const editable = canManage && survey.status === 'draft' && !gateState;
   const replacementTaskId = outcomeTaskChoice.kind === 'replace' ? outcomeTaskChoice.taskId : null;
   const selectedReplacement = useSelectedOutcomeTask(replacementTaskId, {
-    enabled: survey.type === 'outcome' && editable && !outcomeLinks.isError,
+    enabled: survey.type === 'outcome' && editable,
     systemId: survey.primary_managed_system_id,
   });
   const resolvedReplacement = selectedReplacement.task;
@@ -171,7 +185,15 @@ export function useSurveyBuilderController(args: {
   const outcomeTaskError =
     outcomeTaskChoice.kind === 'replace' ? selectedReplacement.errorMessage : undefined;
   const hasPendingOutcomeTaskChange = outcomeTaskChoice.kind !== 'unchanged';
-  const canClearSavedOutcomeTask = savedHasOutcomeTask && outcomeTaskChoice.kind !== 'clear';
+  const canClearSavedOutcomeTask =
+    !hasHeldOutcomeTaskWrite && savedHasOutcomeTask && outcomeTaskChoice.kind !== 'clear';
+  const outcomeTaskLoadFailure: RereadFailure | undefined = outcomeLinks.isError
+    ? {
+        count: outcomeLinks.errorUpdateCount,
+        retrying: outcomeLinks.isFetching,
+        onRetry: () => void outcomeLinks.refetch(),
+      }
+    : undefined;
   const excludedOutcomeTaskIds = [savedOutcomeTaskId, replacementTaskId].filter(
     (id): id is string => id !== null,
   );
@@ -192,6 +214,7 @@ export function useSurveyBuilderController(args: {
         );
       });
     return (
+      heldWriteRef.current === null &&
       titleRef.current === savedTitleRef.current &&
       descriptionRef.current === savedDescriptionRef.current &&
       outcomeTaskChoiceRef.current.kind === 'unchanged' &&
@@ -384,6 +407,8 @@ export function useSurveyBuilderController(args: {
       clearSaveError();
       return false;
     }
+    if (isSavingRef.current) return false;
+    isSavingRef.current = true;
     setIsSaving(true);
     clearSaveError();
     try {
@@ -396,35 +421,38 @@ export function useSurveyBuilderController(args: {
               resolvedReplacement.id === currentChoice.taskId
             ? currentChoice.taskId
             : undefined;
-      const savedAt = await saveSurveyDraft({
-        creationAttempts: creationAttempts.current,
-        questionsRef,
-        titleRef,
-        savedTitleRef,
-        descriptionRef,
-        savedDescriptionRef,
-        ...(outcomeTaskPatch !== undefined ? { outcomeTaskId: outcomeTaskPatch } : {}),
-        onOutcomeTaskSaved: (savedId) => {
-          const latestChoice = outcomeTaskChoiceRef.current;
-          const matchesSent =
-            (savedId === null && latestChoice.kind === 'clear') ||
-            (savedId !== null && latestChoice.kind === 'replace' && latestChoice.taskId === savedId);
-          if (matchesSent) {
-            outcomeTaskChoiceRef.current = { kind: 'unchanged' };
-            setOutcomeTaskChoice({ kind: 'unchanged' });
-          }
-        },
-        savedQuestionsRef,
-        replaceLocalId,
-        updateQuestions,
-        mutations: {
-          updateSurvey: (body) => mutations.updateSurvey.mutateAsync(body),
-          remove: (id) => mutations.remove.mutateAsync(id),
-          create: (body, idempotencyKey) => mutations.create.mutateAsync({ body, idempotencyKey }),
-          update: (args) => mutations.update.mutateAsync(args),
-          reorder: (questionIds) => mutations.reorder.mutateAsync(questionIds),
-        },
-      });
+      const savedAt = await saveDraft.save((sendWrite) =>
+        saveSurveyDraft({
+          heldWriteRef,
+          onHeldWriteChange: setHeldWrite,
+          questionsRef,
+          titleRef,
+          savedTitleRef,
+          descriptionRef,
+          savedDescriptionRef,
+          ...(outcomeTaskPatch !== undefined ? { outcomeTaskId: outcomeTaskPatch } : {}),
+          onOutcomeTaskSaved: (savedId) => {
+            const latestChoice = outcomeTaskChoiceRef.current;
+            const matchesSent =
+              (savedId === null && latestChoice.kind === 'clear') ||
+              (savedId !== null &&
+                latestChoice.kind === 'replace' &&
+                latestChoice.taskId === savedId);
+            if (matchesSent) {
+              outcomeTaskChoiceRef.current = { kind: 'unchanged' };
+              setOutcomeTaskChoice({ kind: 'unchanged' });
+            }
+          },
+          onOutcomeTaskWriteSettled: () => {
+            void queryClient.resetQueries({ queryKey: outcomeLinksKey, exact: true });
+          },
+          savedQuestionsRef,
+          replaceLocalId,
+          updateQuestions,
+          sendWrite,
+        }),
+      );
+      if (savedAt === null) return false;
       setSavedAt(savedAt);
       const isClean = isDraftClean();
       updateDirty(!isClean);
@@ -442,6 +470,7 @@ export function useSurveyBuilderController(args: {
       setSaveError(message);
       return false;
     } finally {
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -467,8 +496,12 @@ export function useSurveyBuilderController(args: {
     hasPendingOutcomeTaskChange,
     canClearSavedOutcomeTask,
     excludedOutcomeTaskIds,
-    outcomeTaskLoading: outcomeLinks.isLoading || selectedReplacement.isFetching,
+    outcomeTaskLoading:
+      (survey.type === 'outcome' && outcomeLinks.isPending) ||
+      selectedReplacement.isFetching ||
+      (hasHeldOutcomeTaskWrite && outcomeTaskChoice.kind === 'unchanged'),
     outcomeTaskLoadError: outcomeLinks.isError,
+    outcomeTaskLoadFailure,
     outcomeTaskError,
     setOutcomeTask,
     cancelOutcomeTaskChange,
