@@ -1,135 +1,85 @@
 #!/usr/bin/env node
 // Run independent bash command lines read from stdin side by side up to a concurrency cap.
-// Node built-ins only. Every command runs to completion; its start and end are said at once, its output is printed in unbroken blocks
-// (passed first, failed last) followed by one summary table.
+// Node built-ins only. Each command writes stdout and stderr to one private temp file;
+// its block is printed at once when its shell exits, followed by one summary table.
 import { spawn } from 'node:child_process';
-import { availableParallelism } from 'node:os';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import process from 'node:process';
+
+const RULE = '='.repeat(72);
+const SUBRULE = '-'.repeat(72);
 
 function parseArgs(argv) {
   let max = Math.max(1, availableParallelism());
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    let raw = null;
-    if (arg === '--max') {
-      raw = argv[++i];
-      if (raw === undefined) throw new Error('missing value for --max');
-    } else if (arg.startsWith('--max=')) {
-      raw = arg.slice('--max='.length);
-    } else {
-      throw new Error(`unknown argument: ${arg}`);
-    }
-    if (!/^[1-9]\d*$/.test(raw)) {
-      throw new Error(`invalid --max value: ${raw}`);
-    }
+    const raw = arg === '--max' ? argv[++i] : arg.startsWith('--max=') ? arg.slice(6) : null;
+    if (raw === null) throw new Error(`unknown argument: ${arg}`);
+    if (raw === undefined) throw new Error('missing value for --max');
+    if (!/^[1-9]\d*$/.test(raw)) throw new Error(`invalid --max value: ${raw}`);
     max = Number(raw);
   }
   return { max };
 }
 
 function parseCommands(text) {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#'));
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
 async function readStdin() {
   const chunks = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-  }
+  for await (const chunk of process.stdin) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function runOne(command, index, shell) {
+function formatStatus(r) {
+  if (r.error) return `error ${r.error}`;
+  if (r.signal) return `signal ${r.signal}`;
+  return `exit ${r.exitCode}`;
+}
+
+function runOne(command, file, shell) {
   return new Promise((resolve) => {
     const started = performance.now();
-    const chunks = [];
+    const fd = openSync(file, 'w');
     let settled = false;
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
-      resolve({
-        index,
-        command,
-        seconds: (performance.now() - started) / 1000,
-        output: Buffer.concat(chunks).toString('utf8'),
-        ...outcome,
-      });
+      closeSync(fd);
+      resolve({ command, seconds: (performance.now() - started) / 1000, ...outcome });
     };
 
     const child = spawn(shell, ['-e', '-o', 'pipefail', '-c', command], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', fd, fd],
       env: process.env,
     });
-    child.stdout?.on('data', (chunk) => chunks.push(chunk));
-    child.stderr?.on('data', (chunk) => chunks.push(chunk));
-    child.on('error', (err) => {
-      finish({ ok: false, exitCode: null, signal: null, error: err.code || err.message });
-    });
-    child.on('close', (code, signal) => {
-      const ok = code === 0 && signal === null;
-      finish({ ok, exitCode: code, signal, error: null });
-    });
+    child.on('error', (err) => finish({ ok: false, exitCode: null, signal: null, error: err.code || err.message }));
+    child.on('exit', (code, signal) => finish({ ok: code === 0 && signal === null, exitCode: code, signal, error: null }));
   });
 }
 
-function formatStatus(result) {
-  if (result.error) return `error ${result.error}`;
-  if (result.signal) return `signal ${result.signal}`;
-  return `exit ${result.exitCode}`;
-}
-
-async function runAll(commands, max, shell) {
-  const results = new Array(commands.length);
-  let next = 0;
-
-  async function worker() {
-    while (true) {
-      const idx = next++;
-      if (idx >= commands.length) return;
-      // Said at once: the output comes at the end, so a command that hangs would leave no trace in the log.
-      process.stderr.write(`started: ${commands[idx]}\n`);
-      results[idx] = await runOne(commands[idx], idx, shell);
-      process.stderr.write(`finished: ${commands[idx]} (${formatStatus(results[idx])}, ${results[idx].seconds.toFixed(1)} s)\n`);
-    }
+function printBlock(r, raw) {
+  const tag = r.ok ? 'PASS' : 'FAIL';
+  process.stdout.write(`${RULE}\n[${tag}] (${r.seconds.toFixed(2)}s, ${formatStatus(r)}) ${r.command}\n${SUBRULE}\n`);
+  if (raw.length > 0) {
+    process.stdout.write(raw);
+    if (raw[raw.length - 1] !== 0x0a) process.stdout.write('\n');
   }
-
-  const workers = Array.from({ length: Math.min(max, commands.length) }, () => worker());
-  await Promise.all(workers);
-  return results;
 }
 
-function printReport(results, wallSeconds, max) {
+function printSummary(results, wallSeconds, max) {
   const passed = results.filter((r) => r.ok);
   const failed = results.filter((r) => !r.ok);
-  const ordered = [...passed, ...failed];
-
-  const rule = '='.repeat(72);
-  const subrule = '-'.repeat(72);
-
-  for (const r of ordered) {
+  process.stdout.write(`${RULE}\n${'STATUS'.padEnd(6)}  ${'TIME'.padStart(7)}  ${'RESULT'.padEnd(14)}  COMMAND\n`);
+  for (const r of [...passed, ...failed]) {
     const tag = r.ok ? 'PASS' : 'FAIL';
-    process.stdout.write(`${rule}\n[${tag}] (${r.seconds.toFixed(2)}s, ${formatStatus(r)}) ${r.command}\n${subrule}\n`);
-    if (r.output.length > 0) {
-      process.stdout.write(r.output);
-      if (!r.output.endsWith('\n')) process.stdout.write('\n');
-    }
+    process.stdout.write(`${tag.padEnd(6)}  ${`${r.seconds.toFixed(2)}s`.padStart(7)}  ${formatStatus(r).padEnd(14)}  ${r.command}\n`);
   }
-
-  process.stdout.write(`${rule}\n`);
-  process.stdout.write(`${'STATUS'.padEnd(6)}  ${'TIME'.padStart(7)}  ${'RESULT'.padEnd(14)}  COMMAND\n`);
-  for (const r of ordered) {
-    const tag = r.ok ? 'PASS' : 'FAIL';
-    const sec = `${r.seconds.toFixed(2)}s`.padStart(7);
-    const status = formatStatus(r).padEnd(14);
-    process.stdout.write(`${tag.padEnd(6)}  ${sec}  ${status}  ${r.command}\n`);
-  }
-  process.stdout.write(
-    `Summary: ${passed.length} passed, ${failed.length} failed, wall ${wallSeconds.toFixed(2)}s (cap ${max})\n`,
-  );
+  process.stdout.write(`Summary: ${passed.length} passed, ${failed.length} failed, wall ${wallSeconds.toFixed(2)}s (cap ${max})\n`);
 }
 
 async function main() {
@@ -142,8 +92,7 @@ async function main() {
     return;
   }
 
-  const stdin = await readStdin();
-  const commands = parseCommands(stdin);
+  const commands = parseCommands(await readStdin());
   if (commands.length === 0) {
     process.stderr.write('side-by-side: no commands provided on stdin\n');
     process.exitCode = 2;
@@ -151,14 +100,32 @@ async function main() {
   }
 
   const shell = process.env.SIDE_BY_SIDE_SHELL || 'bash';
+  const dir = mkdtempSync(join(tmpdir(), 'side-by-side-'));
   const wallStart = performance.now();
-  const results = await runAll(commands, max, shell);
-  const wallSeconds = (performance.now() - wallStart) / 1000;
-  printReport(results, wallSeconds, max);
+  const results = new Array(commands.length);
+  let next = 0;
 
-  if (results.some((r) => !r.ok)) {
-    process.exitCode = 1;
+  try {
+    async function worker() {
+      while (true) {
+        const idx = next++;
+        if (idx >= commands.length) return;
+        const file = join(dir, `${idx}.log`);
+        process.stderr.write(`started: ${commands[idx]}\n`);
+        const result = await runOne(commands[idx], file, shell);
+        results[idx] = result;
+        printBlock(result, readFileSync(file));
+        rmSync(file, { force: true });
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(max, commands.length) }, () => worker()));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
+
+  printSummary(results, (performance.now() - wallStart) / 1000, max);
+  if (results.some((r) => !r.ok)) process.exitCode = 1;
 }
 
 await main();

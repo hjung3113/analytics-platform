@@ -1017,87 +1017,232 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
 });
 
 // #5083: every guard, test-count, boundary-fixture, lint, and SDK tarball command stays in `Platform static`
-// when independent commands run side by side, and conditional branches keep their exact conditions.
-test('Platform static keeps every guard, lint, boundary, test-count and SDK tarball command', () => {
-  const staticSteps = parse(workflow).jobs['platform-static'].steps;
-  const lines = new Set(
-    staticSteps
-      .flatMap((step) => (typeof step.run === 'string' ? step.run.split('\n') : []))
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !line.startsWith('#')),
-  );
-  const required = [
-    'node .github/scripts/check-platform-turbo-scope.mjs',
-    'node .github/scripts/check-platform-turbo-scope.mjs --self-test',
-    'node .github/scripts/check-turbo-cross-reads.mjs',
-    'node .github/scripts/check-turbo-cross-reads.mjs --self-test',
-    'node --test apps/platform-e2e/contract-reporter.test.ts',
-    "node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'",
-    'node .github/scripts/classify-changes.mjs --self-test',
-    'node .github/scripts/pr-guard.mjs --self-test',
-    'node .github/scripts/select-e2e.mjs --self-test',
-    'node .github/scripts/e2e-shard.mjs --self-test',
-    'node .github/scripts/last-green-main-sha.mjs --self-test',
-    'node .github/scripts/ci-run-metrics.mjs --self-test',
-    'node .github/scripts/ci-failure-summary.mjs --self-test',
-    'bash .github/scripts/e2e-verdict.sh --self-test',
-    'bash .github/scripts/require-success.sh --self-test',
-    'node --test apps/platform-e2e/tests-kit/*.test.mjs',
-    'node --test tooling/scripts/quality-report.test.mjs',
-    'node --test tooling/scripts/test-proof.test.mjs',
-    'node --test tooling/scripts/test-faults.test.mjs',
-    'node --test tooling/scripts/test-count.test.mjs',
-    'node --test tooling/scripts/show-and-pick.test.mjs',
-    'node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs',
-    'node --test tooling/test-support/node-project-setup.test.mjs',
-    'node --test tooling/test-support/vm-project-setup.test.mjs',
-    'node --test tooling/test-support/late-timers-setup.test.mjs',
-    'node --test tooling/test-support/test-limits.test.mjs',
-    'node --test .github/scripts/side-by-side.test.mjs',
-    'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"',
-    'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"',
-    'node tooling/architecture/check-boundaries.test.mjs',
-    'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs',
-    'pnpm lint',
-    'pnpm sdk:pack --out "$out"',
-    'pnpm sdk:consumer-check "$out"',
-    'node tooling/sdk/sdk-consumer-negatives.mjs "$out"',
-    'node tooling/sdk/sdk-kit.mjs --tarballs "$out"',
-    'node tooling/sdk/sdk-kit-check.mjs "$out"',
-    'node tooling/sdk/sdk-kit-offline.mjs "$out"',
-  ];
-  const missing = required.filter((cmd) => !lines.has(cmd));
-  assert.deepEqual(missing, [], `missing commands from platform-static:\n${missing.join('\n')}`);
-  const scriptsTestLine = [...lines].find((line) => line.startsWith('node --test .github/scripts/check-unified-ci.test.mjs '));
-  assert.ok(scriptsTestLine, 'missing .github/scripts node --test line');
-  for (const file of ['check-ci-scope.test.mjs', 'check-ci-lists.test.mjs', 'check-doc-links.test.mjs', 'pages-site.test.mjs', 'passed-tasks.test.mjs']) {
-    assert.ok(scriptsTestLine.includes(`.github/scripts/${file}`), `missing ${file} on .github/scripts node --test line`);
-  }
+// with its exact condition, placement, concurrency cap (or sequential execution), and token isolation.
+function checkPlatformStaticWorkflow(yaml) {
+  const staticSteps = parse(yaml).jobs['platform-static'].steps;
+  const findStep = (name) => {
+    const matches = staticSteps.filter((step) => step.name === name);
+    assert.equal(matches.length, 1, `expected exactly one "${name}" step in platform-static`);
+    return matches[0];
+  };
 
-  // Verify the combined lint/test-count/boundary step feeds the exact expected commands for each event and ARCH_SELF_TESTS state.
-  const combined = staticSteps.find((step) => step.name === 'Lint, test count ratchet and server boundary fixtures');
-  assert.ok(combined, 'missing combined lint/test-count/boundary step');
-  assert.equal(combined.if, "${{ env.DOCS_ONLY != 'true' }}");
-  const dir = mkdtempSync(join(tmpdir(), 'static-combined-'));
+  const guardStep = findStep('Guard unified root task graphs');
+  const testCountStep = findStep('Check test count ratchet');
+  const lintStep = findStep('Lint and server boundary fixtures');
+  const sdkStep = findStep('SDK release tarballs and outside consumer');
+
+  assert.equal(guardStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'guard step condition');
+  assert.equal(testCountStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'test-count step condition');
+  assert.equal(lintStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'lint/boundary step condition');
+  assert.equal(
+    sdkStep.if,
+    "${{ env.DOCS_ONLY != 'true' && (github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false') }}",
+    'SDK tarball step condition',
+  );
+
+  // Token isolation: GITHUB_TOKEN, REPO and PR_NUMBER belong only to Check test count ratchet.
+  assert.deepEqual(testCountStep.env, {
+    EVENT_NAME: '${{ github.event_name }}',
+    REPO: '${{ github.repository }}',
+    PR_NUMBER: '${{ github.event.pull_request.number }}',
+    GITHUB_TOKEN: '${{ github.token }}',
+  }, 'test-count step env must match origin/main');
+  assert.equal(lintStep.env?.GITHUB_TOKEN, undefined, 'lint/boundary step must not receive GITHUB_TOKEN');
+
+  const dir = mkdtempSync(join(tmpdir(), 'platform-static-exec-'));
   try {
-    writeFileSync(join(dir, 'node'), '#!/bin/sh\ncat\n', { mode: 0o755 });
-    for (const [EVENT_NAME, ARCH_SELF_TESTS, expected] of [
-      ['pull_request', 'true', ['pnpm lint', 'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs', 'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"', 'node tooling/architecture/check-boundaries.test.mjs']],
-      ['pull_request', 'false', ['pnpm lint', 'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"']],
-      ['push', 'true', ['pnpm lint', 'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs', 'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"', 'node tooling/architecture/check-boundaries.test.mjs']],
-      ['push', 'false', ['pnpm lint', 'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"']],
-    ]) {
-      const run = spawnSync('bash', ['-e', '-c', combined.run], {
+    // Stub node and pnpm to record exact argv and (for side-by-side.mjs) stdin lines.
+    const stubNode = [
+      '#!/bin/sh',
+      'printf "NODE" >> "$TRACE"',
+      'for a in "$@"; do printf "\\t%s" "$a" >> "$TRACE"; done',
+      'printf "\\n" >> "$TRACE"',
+      'if [ "$1" = ".github/scripts/side-by-side.mjs" ]; then',
+      '  cat >> "$SBS_STDIN"',
+      '  printf "__END_SBS__\\n" >> "$SBS_STDIN"',
+      'fi',
+    ].join('\n');
+    const stubPnpm = [
+      '#!/bin/sh',
+      'printf "PNPM" >> "$TRACE"',
+      'for a in "$@"; do printf "\\t%s" "$a" >> "$TRACE"; done',
+      'printf "\\n" >> "$TRACE"',
+    ].join('\n');
+    writeFileSync(join(dir, 'node'), `${stubNode}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, 'pnpm'), `${stubPnpm}\n`, { mode: 0o755 });
+
+    const runStep = (script, extraEnv = {}) => {
+      const trace = join(dir, 'trace.log');
+      const sbsStdin = join(dir, 'sbs-stdin.log');
+      writeFileSync(trace, '');
+      writeFileSync(sbsStdin, '');
+      const res = spawnSync('bash', ['-e', '-c', script], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVENT_NAME, ARCH_SELF_TESTS },
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TRACE: trace, SBS_STDIN: sbsStdin, ...extraEnv },
       });
-      assert.equal(run.status, 0, run.stderr);
-      const emitted = run.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
-      assert.deepEqual(emitted, expected, JSON.stringify({ EVENT_NAME, ARCH_SELF_TESTS }));
+      assert.equal(res.status, 0, `step failed (${res.status}): ${res.stderr}`);
+      const calls = readFileSync(trace, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.split('\t'));
+      const sbsBlocks = readFileSync(sbsStdin, 'utf8')
+        .split('__END_SBS__\n')
+        .slice(0, -1)
+        .map((block) => block.split('\n').map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith('#')));
+      return { calls, sbsBlocks };
+    };
+
+    // 1. Guard step: runs side-by-side.mjs with default cap (no --max), then late-timers-setup and perf tests in sequence.
+    const guardRun = runStep(guardStep.run);
+    assert.deepEqual(guardRun.calls, [
+      ['NODE', '.github/scripts/side-by-side.mjs'],
+      ['NODE', '--test', 'tooling/test-support/late-timers-setup.test.mjs'],
+      ['NODE', '--test', 'apps/platform-e2e/scripts/perf/*.test.mjs'],
+    ], 'guard step must run side-by-side.mjs (no cap override) followed by sequential tail tests');
+    assert.equal(guardRun.sbsBlocks.length, 1);
+    const guardPool = new Set(guardRun.sbsBlocks[0]);
+    const expectedGuardPool = [
+      'node .github/scripts/check-platform-turbo-scope.mjs',
+      'node .github/scripts/check-platform-turbo-scope.mjs --self-test',
+      'node .github/scripts/check-turbo-cross-reads.mjs',
+      'node .github/scripts/check-turbo-cross-reads.mjs --self-test',
+      'node --test apps/platform-e2e/contract-reporter.test.ts',
+      'node .github/scripts/classify-changes.mjs --self-test',
+      'node .github/scripts/pr-guard.mjs --self-test',
+      'node .github/scripts/select-e2e.mjs --self-test',
+      'node .github/scripts/e2e-shard.mjs --self-test',
+      'node .github/scripts/last-green-main-sha.mjs --self-test',
+      'node .github/scripts/ci-run-metrics.mjs --self-test',
+      'node .github/scripts/ci-failure-summary.mjs --self-test',
+      'bash .github/scripts/e2e-verdict.sh --self-test',
+      'bash .github/scripts/require-success.sh --self-test',
+      'node --test apps/platform-e2e/tests-kit/*.test.mjs',
+      'node --test tooling/scripts/quality-report.test.mjs',
+      'node --test tooling/scripts/test-proof.test.mjs',
+      'node --test tooling/scripts/test-faults.test.mjs',
+      'node --test tooling/scripts/test-count.test.mjs',
+      'node --test tooling/scripts/show-and-pick.test.mjs',
+      'node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs',
+      'node --test tooling/test-support/node-project-setup.test.mjs',
+      'node --test tooling/test-support/vm-project-setup.test.mjs',
+      'node --test tooling/test-support/test-limits.test.mjs',
+      'node --test .github/scripts/side-by-side.test.mjs',
+    ];
+    const missingGuard = expectedGuardPool.filter((cmd) => !guardPool.has(cmd));
+    assert.deepEqual(missingGuard, [], `missing guard pool commands:\n${missingGuard.join('\n')}`);
+    const scriptsTestLine = [...guardPool].find((line) => line.startsWith('node --test .github/scripts/check-unified-ci.test.mjs '));
+    assert.ok(scriptsTestLine, 'missing .github/scripts node --test line in guard pool');
+    for (const file of ['check-ci-scope.test.mjs', 'check-ci-lists.test.mjs', 'check-doc-links.test.mjs', 'pages-site.test.mjs', 'passed-tasks.test.mjs']) {
+      assert.ok(scriptsTestLine.includes(`.github/scripts/${file}`), `missing ${file} on .github/scripts node --test line`);
+    }
+
+    // 2. Test count ratchet: own step, --check on pull_request only.
+    for (const [EVENT_NAME, expectedArgs] of [
+      ['pull_request', ['NODE', 'tooling/scripts/test-count.mjs', '--check', '--event', 'pull_request']],
+      ['push', ['NODE', 'tooling/scripts/test-count.mjs', '--event', 'push']],
+      ['workflow_dispatch', ['NODE', 'tooling/scripts/test-count.mjs', '--event', 'workflow_dispatch']],
+    ]) {
+      const tcRun = runStep(testCountStep.run, { EVENT_NAME });
+      assert.deepEqual(tcRun.calls, [expectedArgs], `test-count step on ${EVENT_NAME}`);
+    }
+
+    // 3. Lint and server boundary fixtures: side-by-side with default cap when ARCH_SELF_TESTS != false, plain pnpm lint when false.
+    for (const ARCH_SELF_TESTS of ['true', '']) {
+      const lintRun = runStep(lintStep.run, ARCH_SELF_TESTS === '' ? {} : { ARCH_SELF_TESTS });
+      assert.deepEqual(lintRun.calls, [['NODE', '.github/scripts/side-by-side.mjs']], `lint step must run side-by-side.mjs without cap override (${ARCH_SELF_TESTS || 'unset'})`);
+      assert.deepEqual(lintRun.sbsBlocks, [[
+        'pnpm lint',
+        'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs',
+        'node tooling/architecture/check-boundaries.test.mjs',
+      ]]);
+    }
+    const lintOnlyRun = runStep(lintStep.run, { ARCH_SELF_TESTS: 'false' });
+    assert.deepEqual(lintOnlyRun.calls, [['PNPM', 'lint']], 'lint step with ARCH_SELF_TESTS=false must run pnpm lint directly');
+    assert.deepEqual(lintOnlyRun.sbsBlocks, []);
+
+    // 4. SDK release tarballs and outside consumer: strictly sequential (no side-by-side.mjs) in exact order.
+    const sdkRun = runStep(sdkStep.run);
+    assert.equal(sdkRun.sbsBlocks.length, 0, 'SDK tarball step must run sequentially without side-by-side.mjs');
+    assert.equal(sdkRun.calls.length, 6, `expected 6 sequential SDK calls, got ${JSON.stringify(sdkRun.calls)}`);
+    const outDir = sdkRun.calls[0][3];
+    assert.ok(outDir && outDir.length > 0, 'mktemp -d must populate $out');
+    try {
+      assert.deepEqual(sdkRun.calls, [
+        ['PNPM', 'sdk:pack', '--out', outDir],
+        ['PNPM', 'sdk:consumer-check', outDir],
+        ['NODE', 'tooling/sdk/sdk-consumer-negatives.mjs', outDir],
+        ['NODE', 'tooling/sdk/sdk-kit.mjs', '--tarballs', outDir],
+        ['NODE', 'tooling/sdk/sdk-kit-check.mjs', outDir],
+        ['NODE', 'tooling/sdk/sdk-kit-offline.mjs', outDir],
+      ], 'SDK tarball step must run all six commands in sequence with the same $out');
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('Platform static keeps every guard, lint, boundary, test-count and SDK tarball command with exact conditions and placement', () => {
+  checkPlatformStaticWorkflow(workflow);
+
+  // Disabled guard, lint or SDK step must fail.
+  const disabledGuard = workflow.replace(
+    "      - name: Guard unified root task graphs\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Guard unified root task graphs\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledGuard, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledGuard), /guard step condition/);
+
+  const disabledLint = workflow.replace(
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Lint and server boundary fixtures\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledLint, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledLint), /lint\/boundary step condition/);
+
+  const disabledSdk = workflow.replace(
+    "      - name: SDK release tarballs and outside consumer\n        if: ${{ env.DOCS_ONLY != 'true' && (github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false') }}\n",
+    "      - name: SDK release tarballs and outside consumer\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledSdk, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledSdk), /SDK tarball step condition/);
+
+  // Adding or changing a concurrency cap must fail.
+  const cappedGuard = workflow.replace(
+    "          node .github/scripts/side-by-side.mjs <<'EOF'\n          # #4451:",
+    "          node .github/scripts/side-by-side.mjs --max 2 <<'EOF'\n          # #4451:",
+  );
+  assert.notEqual(cappedGuard, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(cappedGuard), /guard step must run side-by-side\.mjs/);
+
+  const cappedLint = workflow.replace(
+    "            node .github/scripts/side-by-side.mjs <<'EOF'\n          pnpm lint",
+    "            node .github/scripts/side-by-side.mjs --max 2 <<'EOF'\n          pnpm lint",
+  );
+  assert.notEqual(cappedLint, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(cappedLint), /lint step must run side-by-side\.mjs/);
+
+  // Removing a command from the guard pool must fail.
+  const missingProof = workflow.replace('          node --test tooling/scripts/test-proof.test.mjs\n', '');
+  assert.notEqual(missingProof, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(missingProof), /test-proof\.test\.mjs/);
+
+  // Parallelizing the SDK step must fail.
+  const parallelSdk = workflow.replace(
+    '          pnpm sdk:consumer-check "$out"\n',
+    '          node .github/scripts/side-by-side.mjs --max 2 <<\'EOF\'\n          pnpm sdk:consumer-check "$out"\n          EOF\n',
+  );
+  assert.notEqual(parallelSdk, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(parallelSdk), /SDK tarball step must run sequentially/);
+
+  // Passing GITHUB_TOKEN to lint/boundary step must fail.
+  const leakedToken = workflow.replace(
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n",
+  );
+  assert.notEqual(leakedToken, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(leakedToken), /must not receive GITHUB_TOKEN/);
 });
 
 // #5083: Passed-tasks hash list reuse is restricted to platform-typecheck and platform-test,
@@ -1282,6 +1427,8 @@ function checkPassedTasksWorkflow(yaml) {
 
     if (!allowedJobs.has(id)) {
       assert.equal(touchesPassed.length, 0, `${id} must not use passed-tasks.mjs or passed-tasks-* artifacts`);
+      const usesArtifactIds = steps.filter((step) => Object.hasOwn(step.with ?? {}, 'artifact-ids'));
+      assert.equal(usesArtifactIds.length, 0, `${id} must not download artifacts by artifact-ids`);
       continue;
     }
 
@@ -1555,11 +1702,11 @@ test('passed-tasks reuse stays on platform-typecheck and platform-test only, sem
   assert.notEqual(noTee, workflow);
   assert.throws(() => checkPassedTasksWorkflow(noTee), /push must write main-vitest\.log/);
 
-  // Mutation 18: another job downloads a list by artifact ID, without the artifact name.
+  // Mutation 18: another job downloads a list by artifact ID, without the artifact name, even into a generic path.
   const byIdElsewhere = workflow.replace(
     '      - run: pnpm build\n',
-    '      - uses: actions/download-artifact@v8\n        with:\n          artifact-ids: 1\n          path: ${{ runner.temp }}/passed-tasks-in\n      - run: pnpm build\n',
+    '      - uses: actions/download-artifact@v8\n        with:\n          artifact-ids: 1\n          path: ${{ runner.temp }}/other-dir\n      - run: pnpm build\n',
   );
   assert.notEqual(byIdElsewhere, workflow);
-  assert.throws(() => checkPassedTasksWorkflow(byIdElsewhere), /platform-static must not use passed-tasks/);
+  assert.throws(() => checkPassedTasksWorkflow(byIdElsewhere), /platform-static must not download artifacts by artifact-ids/);
 });

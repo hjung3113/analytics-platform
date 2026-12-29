@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const runner = fileURLToPath(new URL('./side-by-side.mjs', import.meta.url));
+const RULE = '='.repeat(72);
+const SUBRULE = '-'.repeat(72);
 
 function runRunner(input, args = [], env = {}) {
   return spawnSync(process.execPath, [runner, ...args], {
@@ -14,6 +16,54 @@ function runRunner(input, args = [], env = {}) {
     encoding: 'utf8',
     env: { ...process.env, ...env },
   });
+}
+
+function runRunnerRaw(input, args = [], env = {}) {
+  return spawnSync(process.execPath, [runner, ...args], {
+    input,
+    env: { ...process.env, ...env },
+  });
+}
+
+function parseBlocks(stdout) {
+  const parts = stdout.split(`${RULE}\n`);
+  const blocks = [];
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    const subIdx = part.indexOf(`\n${SUBRULE}\n`);
+    if (subIdx < 0) continue; // summary section
+    const header = part.slice(0, subIdx);
+    const body = part.slice(subIdx + SUBRULE.length + 2);
+    const m = /^\[(PASS|FAIL)\] \((\d+\.\d+)s, ([^)]+)\) (.+)$/.exec(header);
+    assert.ok(m, `unexpected block header: ${header}`);
+    blocks.push({ tag: m[1], seconds: Number(m[2]), status: m[3], command: m[4], body });
+  }
+  return blocks;
+}
+
+function waitFor(predicate, timeoutMs = 15000, intervalMs = 10) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const check = () => {
+      if (predicate()) return resolve();
+      if (Date.now() >= deadline) return reject(new Error(`timed out after ${timeoutMs}ms`));
+      setTimeout(check, intervalMs);
+    };
+    check();
+  });
+}
+
+function killGroup(child) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
 }
 
 test('empty or comment-only stdin fails with an error', () => {
@@ -31,35 +81,146 @@ test('invalid --max or unknown option fails', () => {
   }
 });
 
-test('a failing command fails the run while siblings finish, failed blocks print last, and summary table follows', () => {
+test('a failing command fails the run while siblings finish, blocks print on completion, and summary table lists failed last', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sbs-fail-'));
+  const ready = join(dir, 'slow-ready');
+  const go = join(dir, 'slow-go');
   const marker = join(dir, 'sibling-done');
+  const slowWorker = [
+    `const fs = require('node:fs');`,
+    `fs.writeFileSync(${JSON.stringify(ready)}, 'ready');`,
+    `const wait = () => {`,
+    `  if (fs.existsSync(${JSON.stringify(go)})) {`,
+    `    fs.writeFileSync(${JSON.stringify(marker)}, 'done');`,
+    `    console.log('SLOW_OK');`,
+    `    return;`,
+    `  }`,
+    `  setTimeout(wait, 10);`,
+    `};`,
+    `wait();`,
+  ].join(' ');
+  const child = spawn(process.execPath, [runner, '--max', '2'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (c) => { stdout += c; });
+  child.stderr.on('data', (c) => { stderr += c; });
+  const closed = new Promise((resolve) => child.on('close', (code) => resolve(code)));
   try {
-    const input = [
+    child.stdin.end([
       '# comments and blank lines are ignored',
       '',
       'echo "FAIL_OUT"; echo "FAIL_ERR" >&2; exit 3',
-      `node -e 'setTimeout(() => { require("node:fs").writeFileSync(process.argv[1], "done"); console.log("SLOW_OK"); }, 200)' ${JSON.stringify(marker)}`,
+      `${JSON.stringify(process.execPath)} -e ${JSON.stringify(slowWorker)}`,
       'echo "FAST_OK"',
-    ].join('\n');
-    const res = runRunner(input, ['--max', '2']);
-    assert.notEqual(res.status, 0);
+    ].join('\n'));
+
+    await waitFor(() => existsSync(ready));
+    await waitFor(() => stdout.includes('FAIL_OUT') && stdout.includes('FAIL_ERR') && stdout.includes('FAST_OK'));
+    writeFileSync(go, 'go');
+    const code = await closed;
+
+    assert.notEqual(code, 0);
     assert.equal(existsSync(marker), true, 'slower sibling must run to completion after an earlier failure');
     assert.equal(readFileSync(marker, 'utf8'), 'done');
 
-    const slowIdx = res.stdout.indexOf('SLOW_OK');
-    const fastIdx = res.stdout.indexOf('FAST_OK');
-    const failOutIdx = res.stdout.indexOf('FAIL_OUT');
-    const failErrIdx = res.stdout.indexOf('FAIL_ERR');
-    const summaryIdx = res.stdout.indexOf('Summary:');
+    const blocks = parseBlocks(stdout);
+    assert.equal(blocks.length, 3, stdout);
+    const failBlock = blocks.find((b) => b.tag === 'FAIL');
+    assert.ok(failBlock, stdout);
+    assert.equal(failBlock.status, 'exit 3');
+    assert.ok(failBlock.body.includes('FAIL_OUT\n'));
+    assert.ok(failBlock.body.includes('FAIL_ERR\n'));
+    assert.ok(blocks.some((b) => b.tag === 'PASS' && b.body.includes('SLOW_OK\n')));
+    assert.ok(blocks.some((b) => b.tag === 'PASS' && b.body.includes('FAST_OK\n')));
 
-    assert.ok(slowIdx >= 0 && fastIdx >= 0 && failOutIdx >= 0 && failErrIdx >= 0, res.stdout);
-    assert.ok(slowIdx < failOutIdx && fastIdx < failOutIdx, 'failed command block must print after passed blocks');
-    assert.ok(failOutIdx < summaryIdx && failErrIdx < summaryIdx, 'summary table must print after all blocks');
-    assert.match(res.stdout, /exit 3/);
-    assert.match(res.stdout, /\d+\.\d+s/);
-    assert.match(res.stdout, /Summary: 2 passed, 1 failed/);
+    const summarySection = stdout.slice(stdout.lastIndexOf(`${RULE}\n`));
+    const passRowIdx = summarySection.indexOf('PASS  ');
+    const failRowIdx = summarySection.indexOf('FAIL  ');
+    assert.ok(passRowIdx >= 0 && failRowIdx > passRowIdx, `summary must list passed before failed:\n${summarySection}`);
+    assert.match(summarySection, /Summary: 2 passed, 1 failed/);
+    assert.ok(stderr.includes('started: '), stderr);
   } finally {
+    killGroup(child);
+    await closed.catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed command diagnostic is already in the log while a sibling is still running, and survives runner kill', async () => {
+  const child = spawn(process.execPath, [runner, '--max', '2'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let stdout = '';
+  child.stdout.on('data', (c) => { stdout += c; });
+  const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
+  try {
+    child.stdin.end([
+      'echo "DIAG_OUT_5083"; echo "DIAG_ERR_5083" >&2; exit 7',
+      'exec sleep 30',
+    ].join('\n'));
+
+    let sawDiagnostic = false;
+    try {
+      await waitFor(() => stdout.includes('DIAG_OUT_5083') && stdout.includes('DIAG_ERR_5083') && stdout.includes('exit 7'), 15000);
+      sawDiagnostic = true;
+    } catch {
+      sawDiagnostic = false;
+    }
+    killGroup(child);
+    await closed;
+
+    assert.equal(sawDiagnostic, true, `expected failed command diagnostic in stdout before sibling finished, got:\n${stdout}`);
+    const blocks = parseBlocks(`${stdout}${RULE}\n`);
+    assert.equal(blocks.length, 1, stdout);
+    assert.equal(blocks[0].tag, 'FAIL');
+    assert.equal(blocks[0].status, 'exit 7');
+    assert.ok(blocks[0].body.includes('DIAG_OUT_5083\n'));
+    assert.ok(blocks[0].body.includes('DIAG_ERR_5083\n'));
+  } finally {
+    killGroup(child);
+    await closed.catch(() => {});
+  }
+});
+
+test('a shell killed while its background child still holds output is reported at once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sbs-bg-'));
+  const pidFile = join(dir, 'bg.pid');
+  const child = spawn(process.execPath, [runner, '--max', '1'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let stdout = '';
+  child.stdout.on('data', (c) => { stdout += c; });
+  const closed = new Promise((resolve) => child.on('close', (code) => resolve(code)));
+  try {
+    const cmd = `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; echo "BEFORE_KILL"; kill -KILL $$`;
+    child.stdin.end(`${cmd}\n`);
+
+    const outcome = await Promise.race([
+      closed.then((code) => ({ done: true, code })),
+      new Promise((resolve) => setTimeout(() => resolve({ done: false, code: null }), 15000)),
+    ]);
+
+    assert.equal(outcome.done, true, 'runner must report shell death at once without waiting for background child holding output');
+    assert.notEqual(outcome.code, 0);
+    const blocks = parseBlocks(stdout);
+    assert.equal(blocks.length, 1, stdout);
+    assert.equal(blocks[0].tag, 'FAIL');
+    assert.equal(blocks[0].status, 'signal SIGKILL');
+    assert.ok(blocks[0].body.includes('BEFORE_KILL\n'), stdout);
+  } finally {
+    if (existsSync(pidFile)) {
+      const bgPid = Number(readFileSync(pidFile, 'utf8').trim());
+      if (Number.isSafeInteger(bgPid) && bgPid > 0) {
+        try { process.kill(bgPid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }
+    killGroup(child);
+    await closed.catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -71,16 +232,20 @@ test('signal death fails the run and reports the signal', () => {
   ].join('\n');
   const res = runRunner(input, ['--max', '2']);
   assert.notEqual(res.status, 0);
-  assert.match(res.stdout, /SURVIVOR_OK/);
-  assert.match(res.stdout, /SIGKILL/);
+  const blocks = parseBlocks(res.stdout);
+  assert.equal(blocks.length, 2, res.stdout);
+  assert.ok(blocks.some((b) => b.tag === 'PASS' && b.body.includes('SURVIVOR_OK\n')));
+  assert.ok(blocks.some((b) => b.tag === 'FAIL' && b.status === 'signal SIGKILL'));
   assert.match(res.stdout, /Summary: 1 passed, 1 failed/);
 });
 
 test('a missing program fails both via bash (exit 127) and when the shell itself cannot start', () => {
   const missingCmd = runRunner('definitely-no-such-program-5083\necho "SIBLING_OK"\n', ['--max', '2']);
   assert.notEqual(missingCmd.status, 0);
-  assert.match(missingCmd.stdout, /SIBLING_OK/);
-  assert.match(missingCmd.stdout, /exit 127/);
+  const blocks = parseBlocks(missingCmd.stdout);
+  assert.equal(blocks.length, 2, missingCmd.stdout);
+  assert.ok(blocks.some((b) => b.tag === 'PASS' && b.body.includes('SIBLING_OK\n')));
+  assert.ok(blocks.some((b) => b.tag === 'FAIL' && b.status === 'exit 127'));
   assert.match(missingCmd.stdout, /Summary: 1 passed, 1 failed/);
 
   const missingShell = runRunner('echo hi\n', ['--max', '1'], { SIDE_BY_SIDE_SHELL: '/no/such/shell/5083' });
@@ -89,61 +254,134 @@ test('a missing program fails both via bash (exit 127) and when the shell itself
   assert.match(missingShell.stdout, /Summary: 0 passed, 1 failed/);
 });
 
+test('split UTF-8 Korean character with stderr in between preserves raw bytes and whole Korean lines stay intact', () => {
+  const script = [
+    `const fs = require('node:fs');`,
+    `const han = Buffer.from('한', 'utf8');`,
+    `fs.writeSync(1, Buffer.from('한국어 표준출력 줄\\n', 'utf8'));`,
+    `fs.writeSync(2, Buffer.from('한국어 오류출력 줄\\n', 'utf8'));`,
+    `fs.writeSync(1, han.subarray(0, 1));`,
+    `fs.writeSync(2, Buffer.from('diagnostic\\n', 'utf8'));`,
+    `fs.writeSync(1, Buffer.concat([han.subarray(1), Buffer.from('\\n', 'utf8')]));`,
+  ].join(' ');
+  const res = runRunnerRaw(`${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}\n`, ['--max', '1']);
+  assert.equal(res.status, 0, res.stderr.toString('utf8'));
+
+  const han = Buffer.from('한', 'utf8');
+  const expectedBytes = Buffer.concat([
+    Buffer.from('한국어 표준출력 줄\n', 'utf8'),
+    Buffer.from('한국어 오류출력 줄\n', 'utf8'),
+    han.subarray(0, 1),
+    Buffer.from('diagnostic\n', 'utf8'),
+    han.subarray(1),
+    Buffer.from('\n', 'utf8'),
+  ]);
+  assert.equal(
+    res.stdout.includes(expectedBytes),
+    true,
+    `raw bytes must be preserved in write order without UTF-8 corruption; got:\n${res.stdout.toString('utf8')}`,
+  );
+
+  const blocks = parseBlocks(res.stdout.toString('utf8'));
+  assert.equal(blocks.length, 1);
+  assert.ok(blocks[0].body.includes('한국어 표준출력 줄\n'));
+  assert.ok(blocks[0].body.includes('한국어 오류출력 줄\n'));
+});
+
 test('output blocks are not mixed and no output is lost under concurrency', () => {
   const tags = ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA'];
-  const script = `const tag = process.argv[1]; let i = 0; const tick = () => { i++; console.log(tag + ':OUT:' + i); console.error(tag + ':ERR:' + i); if (i < 15) setTimeout(tick, 5); }; tick();`;
+  const script = `const fs = require('node:fs'); const tag = process.argv[1]; for (let i = 1; i <= 15; i++) { fs.writeSync(1, tag + ':OUT:' + i + '\\n'); fs.writeSync(2, tag + ':ERR:' + i + '\\n'); }`;
   const input = tags.map((t) => `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)} ${t}`).join('\n');
   const res = runRunner(input, ['--max', '4']);
   assert.equal(res.status, 0, res.stderr + res.stdout);
 
+  const blocks = parseBlocks(res.stdout);
+  assert.equal(blocks.length, tags.length, res.stdout);
   for (const tag of tags) {
-    const first = res.stdout.indexOf(`${tag}:OUT:1\n`);
-    const last = res.stdout.indexOf(`${tag}:ERR:15\n`);
-    assert.ok(first >= 0 && last > first, `missing output for ${tag}`);
-    const slice = res.stdout.slice(first, last + `${tag}:ERR:15\n`.length);
+    const block = blocks.find((b) => b.command.endsWith(` ${tag}`));
+    assert.ok(block, `missing block for ${tag}`);
+    assert.equal(block.tag, 'PASS');
     for (let i = 1; i <= 15; i++) {
-      assert.ok(slice.includes(`${tag}:OUT:${i}\n`), `lost stdout ${tag}:${i}`);
-      assert.ok(slice.includes(`${tag}:ERR:${i}\n`), `lost stderr ${tag}:${i}`);
+      assert.ok(block.body.includes(`${tag}:OUT:${i}\n`), `lost stdout ${tag}:${i}`);
+      assert.ok(block.body.includes(`${tag}:ERR:${i}\n`), `lost stderr ${tag}:${i}`);
     }
     for (const other of tags) {
       if (other !== tag) {
-        assert.equal(slice.includes(`${other}:`), false, `output of ${other} mixed into ${tag} block`);
+        assert.equal(block.body.includes(`${other}:`), false, `output of ${other} mixed into ${tag} block`);
       }
     }
   }
 });
 
-test('concurrency cap holds and commands launch in input order', () => {
+test('concurrency cap holds and commands launch in input order', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sbs-cap-'));
   const eventsLog = join(dir, 'events.log');
+  const worker = [
+    `const fs = require('node:fs');`,
+    `const [dir, log, id] = process.argv.slice(1);`,
+    `fs.appendFileSync(log, 'START ' + id + '\\n');`,
+    `fs.writeFileSync(dir + '/ready-' + id, '1');`,
+    `const wait = () => {`,
+    `  if (fs.existsSync(dir + '/go-' + id)) {`,
+    `    fs.appendFileSync(log, 'END ' + id + '\\n');`,
+    `    return;`,
+    `  }`,
+    `  setTimeout(wait, 10);`,
+    `};`,
+    `wait();`,
+  ].join(' ');
+  const commands = ['1', '2', '3', '4', '5'].map(
+    (id) => `${JSON.stringify(process.execPath)} -e ${JSON.stringify(worker)} ${JSON.stringify(dir)} ${JSON.stringify(eventsLog)} ${id}`,
+  );
+  const child = spawn(process.execPath, [runner, '--max', '2'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let stderr = '';
+  child.stderr.on('data', (c) => { stderr += c; });
+  const closed = new Promise((resolve) => child.on('close', (code) => resolve(code)));
   try {
-    const worker = `const fs = require('node:fs'); const [log, id] = process.argv.slice(1); fs.appendFileSync(log, 'START ' + id + '\\n'); setTimeout(() => { fs.appendFileSync(log, 'END ' + id + '\\n'); }, 150);`;
-    const input = ['1', '2', '3', '4', '5']
-      .map((id) => `${JSON.stringify(process.execPath)} -e ${JSON.stringify(worker)} ${JSON.stringify(eventsLog)} ${id}`)
-      .join('\n');
-    const res = runRunner(input, ['--max', '2']);
-    assert.equal(res.status, 0, res.stderr + res.stdout);
+    child.stdin.end(`${commands.join('\n')}\n`);
+
+    await waitFor(() => existsSync(join(dir, 'ready-1')) && existsSync(join(dir, 'ready-2')));
+    assert.equal(existsSync(join(dir, 'ready-3')), false, '3rd command must not start while 2 slots are held');
+
+    writeFileSync(join(dir, 'go-1'), '1');
+    await waitFor(() => existsSync(join(dir, 'ready-3')));
+    assert.equal(existsSync(join(dir, 'ready-4')), false, '4th command must not start while 2 slots are held');
+
+    writeFileSync(join(dir, 'go-2'), '1');
+    await waitFor(() => existsSync(join(dir, 'ready-4')));
+    assert.equal(existsSync(join(dir, 'ready-5')), false, '5th command must not start while 2 slots are held');
+
+    writeFileSync(join(dir, 'go-3'), '1');
+    await waitFor(() => existsSync(join(dir, 'ready-5')));
+
+    writeFileSync(join(dir, 'go-4'), '1');
+    writeFileSync(join(dir, 'go-5'), '1');
+    const code = await closed;
+    assert.equal(code, 0, stderr);
 
     const lines = readFileSync(eventsLog, 'utf8').trim().split('\n');
     let active = 0;
     let peak = 0;
-    const starts = [];
     for (const line of lines) {
-      const [kind, id] = line.split(' ');
+      const [kind] = line.split(' ');
       if (kind === 'START') {
         active++;
         peak = Math.max(peak, active);
-        starts.push(id);
       } else if (kind === 'END') {
         active--;
       }
     }
     assert.equal(active, 0);
     assert.equal(peak, 2, `expected peak concurrency 2, got ${peak}`);
-    // First two launched immediately; next two after those; 5th last.
-    assert.deepEqual(new Set(starts.slice(0, 2)), new Set(['1', '2']));
-    assert.deepEqual(new Set(starts.slice(2, 4)), new Set(['3', '4']));
-    assert.equal(starts[4], '5');
+
+    const startedIds = stderr
+      .split('\n')
+      .filter((l) => l.startsWith('started: '))
+      .map((l) => l.trim().split(' ').at(-1));
+    assert.deepEqual(startedIds, ['1', '2', '3', '4', '5'], `launch order from started: lines was ${JSON.stringify(startedIds)}`);
 
     // With --max 1, commands run strictly in input order.
     const seqLog = join(dir, 'seq.log');
@@ -154,6 +392,8 @@ test('concurrency cap holds and commands launch in input order', () => {
     assert.equal(seqRes.status, 0, seqRes.stderr + seqRes.stdout);
     assert.deepEqual(readFileSync(seqLog, 'utf8').trim().split('\n'), ['a', 'b', 'c']);
   } finally {
+    killGroup(child);
+    await closed.catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -180,16 +420,28 @@ test('quoting, globs, and environment variables behave as in bash', () => {
 });
 
 test('a command that hangs is named in the log before the run ends', async () => {
-  const child = spawn(process.execPath, [runner, '--max', '2'], { stdio: ['pipe', 'ignore', 'pipe'] });
+  const child = spawn(process.execPath, [runner, '--max', '2'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let seenErr = '';
+  let seenOut = '';
+  const closed = new Promise((resolve) => child.on('close', () => resolve()));
   try {
-    let seen = '';
     const named = new Promise((resolve) => {
-      child.stderr.on('data', (chunk) => { seen += chunk; if (/^started: exec sleep 5$/m.test(seen) && /^finished: true \(exit 0, /m.test(seen)) resolve('named'); });
+      const check = () => {
+        if (/^started: exec sleep 30$/m.test(seenErr) && /^\[PASS\] \(\d+\.\d+s, exit 0\) true$/m.test(seenOut)) {
+          resolve('named');
+        }
+      };
+      child.stderr.on('data', (chunk) => { seenErr += chunk; check(); });
+      child.stdout.on('data', (chunk) => { seenOut += chunk; check(); });
       child.on('close', () => resolve('closed'));
     });
-    child.stdin.end('exec sleep 5\ntrue\n');
+    child.stdin.end('exec sleep 30\ntrue\n');
     assert.equal(await named, 'named');
   } finally {
-    child.kill('SIGKILL');
+    killGroup(child);
+    await closed.catch(() => {});
   }
 });
