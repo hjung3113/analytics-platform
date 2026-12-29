@@ -3,7 +3,7 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { settleRefused, withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
@@ -27,6 +27,8 @@ import {
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
 import {
+  type QueryClient,
+  onlineManager,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -36,7 +38,10 @@ import { useCallback, useRef } from 'react';
 import { z } from 'zod';
 import {
   type SurveyRead,
+  type SurveyReadDenial,
   hasCurrentSurveyReadDenial,
+  nextSurveyReadOrder,
+  recordSurveyReadDenialError,
   surveyResultsReadDenialKeys,
   unwrapSurveyRead,
   useSurveyReadDenial,
@@ -214,6 +219,56 @@ export function useSurveyResults(id: string, enabled = true) {
   }));
 }
 
+async function readSurveyDetail(id: string, signal: AbortSignal): Promise<SurveyDetailWithOutcomeLink> {
+  return (await apiRequest<SurveyDetailWithOutcomeLink>(
+    'GET',
+    apiPath`/surveys/${id}`,
+    withRequestedId(surveyDetailWithOutcomeLinkSchema, id),
+    { signal },
+  )).data;
+}
+
+/** A builder confirmation has its own transport lifetime. The detail cache only receives its answer. */
+export async function confirmSurveyWrite(
+  client: QueryClient,
+  id: string,
+  signal: AbortSignal,
+): Promise<SurveyDetailWithOutcomeLink> {
+  const queryKey = surveyKeys.detail(id);
+  const readStartedAt = nextSurveyReadOrder();
+  let data: SurveyDetailWithOutcomeLink;
+  try {
+    if (!onlineManager.isOnline()) throw new Error('Offline');
+    data = await readSurveyDetail(id, signal);
+  } catch (error) {
+    if (!signal.aborted && withdrawsRecord(error)) {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query) settleRefused(query, error);
+      recordSurveyReadDenialError(client, id, error);
+    }
+    throw error;
+  }
+  signal.throwIfAborted();
+
+  const query = client.getQueryCache().find<SurveyRead<SurveyDetailWithOutcomeLink>>({ queryKey, exact: true });
+  const current = query?.state.data;
+  const denial = client.getQueryData<SurveyReadDenial>(surveyKeys.resultsReadDenial(id));
+  if (hasCurrentSurveyReadDenial(denial, readStartedAt) || withdrawsRecord(query?.state.error)) {
+    throw query?.state.error ?? new Error('Survey access changed');
+  }
+  const version = Date.parse(data.updated_at);
+  const currentVersion = current ? Date.parse(current.data.updated_at) : null;
+  if (
+    !current || currentVersion === null || currentVersion < version ||
+    (currentVersion === version && current.readStartedAt < readStartedAt)
+  ) {
+    // The shared fetch may have captured its response before this one completed.
+    void client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData<SurveyRead<SurveyDetailWithOutcomeLink>>(queryKey, { data, readStartedAt });
+  }
+  return data;
+}
+
 export function useSurvey(id: string) {
   const denial = useSurveyReadDenial(id);
   const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailWithOutcomeLink>) => {
@@ -227,13 +282,7 @@ export function useSurvey(id: string) {
   }, [denial]);
   return useTrackedSurveyRead(id, {
     queryKey: surveyKeys.detail(id),
-    queryFn: async ({ signal }) =>
-      (await apiRequest<SurveyDetailWithOutcomeLink>(
-        'GET',
-        apiPath`/surveys/${id}`,
-        withRequestedId(surveyDetailWithOutcomeLinkSchema, id),
-        { signal },
-      )).data,
+    queryFn: ({ signal }) => readSurveyDetail(id, signal),
     enabled: Boolean(id),
     retry: false,
     behavior: withdrawOnRefusal<SurveyRead<SurveyDetailWithOutcomeLink>>(),
@@ -291,12 +340,12 @@ function createWriteTimeout(timeoutMs = SURVEY_WRITE_TIMEOUT_MS): {
   };
 }
 
-async function settleSurveyWrite(
-  queryClient: ReturnType<typeof useQueryClient>,
-  surveyId: string,
-): Promise<void> {
-  await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
-  void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
+function invalidateSurveyWriteDependencies(queryClient: QueryClient, surveyId: string): void {
+  void queryClient.invalidateQueries({
+    queryKey: surveyKeys.list,
+    // This detail is read by the attempt that owns the write. Related observers keep their usual refresh.
+    predicate: ({ queryKey }) => queryKey.length !== 2 || queryKey[1] !== surveyId,
+  });
   void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
 }
 
@@ -317,7 +366,7 @@ export function useSaveSurveyDraft(surveyId: string) {
         return undefined;
       } finally {
         clear();
-        await settleSurveyWrite(queryClient, surveyId);
+        invalidateSurveyWriteDependencies(queryClient, surveyId);
       }
     },
   });
@@ -338,7 +387,7 @@ export function useOpenSurvey(surveyId: string) {
         return undefined;
       } finally {
         clear();
-        await settleSurveyWrite(queryClient, surveyId);
+        invalidateSurveyWriteDependencies(queryClient, surveyId);
       }
     },
   });

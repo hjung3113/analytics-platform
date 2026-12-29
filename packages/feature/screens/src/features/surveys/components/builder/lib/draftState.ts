@@ -94,7 +94,7 @@ export function draftEqualsSurvey(
 }
 
 /**
- * Rule 1 — ONE pure function called during render when a confirmed read arrives.
+ * Reconciles the local edit with a confirmed read inside the builder reducer.
  *
  * For a non-draft survey, any existing edit is kept as-is so the person's text stays readable
  * until they discard it.

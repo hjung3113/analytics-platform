@@ -380,10 +380,18 @@ function renderBuilderRouteWithRouter(
 ) {
   let latestSurvey: Survey = structuredClone(survey);
   let readSeq = 1;
+  let version = 1;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   client.setQueryData(['surveys', survey.id], { data: latestSurvey, readStartedAt: readSeq });
+  const baseRead = apiRequest.getMockImplementation();
+  apiRequest.mockImplementation(async (method: string, path: string, schema: unknown, options: unknown) => {
+    if (method === 'GET' && path === `/surveys/${SURVEY_ID}`) {
+      return { data: structuredClone(latestSurvey) };
+    }
+    return baseRead?.(method, path, schema, options);
+  });
   const baseImpl = apiClient.getMockImplementation();
   apiClient.mockImplementation(async (method: string, path: string, opts?: { body?: unknown }) => {
     const result = baseImpl ? await baseImpl(method, path, opts) : { data: latestSurvey };
@@ -393,7 +401,7 @@ function renderBuilderRouteWithRouter(
         ...latestSurvey,
         ...(body.title !== undefined ? { title: body.title } : {}),
         ...(body.description !== undefined ? { description: body.description } : {}),
-        updated_at: `2026-07-20T00:00:${String(readSeq + 1).padStart(2, '0')}.000Z`,
+        updated_at: `2026-07-20T00:00:${String(++version).padStart(2, '0')}.000Z`,
       };
       return { data: structuredClone(latestSurvey) };
     }
@@ -1367,12 +1375,13 @@ describe('설문 screens', () => {
 
       if (action === 'saved draft') {
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-        await waitFor(() =>
+        await waitFor(() => {
+          expect(screen.getByRole('textbox', { name: '설문 제목' })).not.toHaveAttribute('readonly');
           expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
             'aria-disabled',
             'true',
-          ),
-        );
+          );
+        });
         await act(async () => {
           void router.navigate({ to: '/away' as never });
           await Promise.resolve();

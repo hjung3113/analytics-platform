@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../../../lib/api/types';
 import { mapUnknownError } from '../../../../../lib/api/errorMapper';
 import { SURVEY_BUILDER_COPY } from '../../../../../lib/copy/surveys';
@@ -5,11 +6,15 @@ import type { ConfirmedQueryValue } from '../../../../../lib/query/useConfirmedQ
 import type { RereadFailure } from '../../../../../components/RereadFailedNotice';
 import * as React from 'react';
 import { useSelectedOutcomeTask } from '../../../hooks/useSelectedOutcomeTask';
-import { useOpenSurvey, useSaveSurveyDraft } from '../../../hooks/useSurveys';
+import { confirmSurveyWrite, surveyKeys, useOpenSurvey, useSaveSurveyDraft } from '../../../hooks/useSurveys';
 import type { QuestionKind, Survey, SurveyQuestion } from '../../../types';
 import { messageFor as surveyStatusErrorMessage } from '../../SurveyStatusConfirmationDialog';
 import {
+  type BuilderAttempt,
+  type BuilderEvent,
+  type WriteOutcome,
   builderReducer,
+  canOpenComparison,
   createInitialBuilderState,
   isDefiniteClientRejection,
   isDisplayableRejection,
@@ -18,7 +23,6 @@ import {
   type Draft,
   type StoredTaskProjection,
   draftFromSurvey,
-  isChoiceOwed,
   storedTaskFromSurvey,
 } from '../lib/draftState';
 import { hasInvalidChoiceOptions } from '../lib/optionValidation';
@@ -87,6 +91,7 @@ export function useSurveyBuilderController(args: {
   waitingOpenConfirm: boolean;
   sendLocked: boolean;
   checking: boolean;
+  confirmationFailure: RereadFailure | undefined;
   saveFailed: boolean;
   saveError: string | null;
   startError: string | null;
@@ -138,76 +143,71 @@ export function useSurveyBuilderController(args: {
     childCount: number;
   } | null>(null);
 
-  const saveDraft = useSaveSurveyDraft(survey.id);
-  const openSurvey = useOpenSurvey(survey.id);
+  const client = useQueryClient();
+  const { mutateAsync: saveDraft, isPending: savePending } = useSaveSurveyDraft(survey.id);
+  const { mutateAsync: openSurvey, isPending: openPending } = useOpenSurvey(survey.id);
 
-  const { step: activeStep, edit: activeEdit, sentWrite, startNotice } = state;
-  const writeRunning = sentWrite.kind === 'running';
-  const choiceOwed = isChoiceOwed(activeEdit, storedSurvey);
-
+  const { step: activeStep, edit: activeEdit, attempt, startNotice } = state;
+  const attemptRunning = attempt !== null;
+  const choiceOwed = canOpenComparison(state, storedSurvey);
   const confirmedValue = confirmedSurvey.state === 'known' ? confirmedSurvey.value : null;
-  const confirmedReadFailed = confirmedSurvey.state === 'unknown' && !confirmedSurvey.pending;
 
+  const dialog = activeStep.kind === 'editing' ? activeStep.dialog : undefined;
+  if (
+    dialog &&
+    confirmedValue !== null &&
+    (confirmedValue.status !== 'draft' || confirmedValue.updated_at !== dialog.version)
+  ) {
+    dispatch({ type: 'stored_changed', survey: confirmedValue });
+  }
   React.useEffect(() => {
-    if (writeRunning) return;
-    if (confirmedValue !== null) {
-      dispatch({ type: 'read_succeeded', survey: confirmedValue });
-    } else if (confirmedReadFailed) {
-      dispatch({ type: 'read_failed' });
+    if (activeStep.kind === 'editing' && confirmedValue !== null) {
+      dispatch({ type: 'stored_changed', survey: confirmedValue });
     }
-  }, [confirmedValue, confirmedReadFailed, writeRunning]);
+  }, [activeStep.kind, confirmedValue, dialog]);
 
-  const saveMutateRef = React.useRef(saveDraft.mutate);
-  const openMutateRef = React.useRef(openSurvey.mutate);
-  React.useEffect(() => {
-    saveMutateRef.current = saveDraft.mutate;
-    openMutateRef.current = openSurvey.mutate;
-  });
+  const attemptRef = React.useRef<{ id: number; owner: AbortController } | null>(null);
+  React.useLayoutEffect(() => () => attemptRef.current?.owner.abort(), []);
 
-  const lastLaunchedWriteIdRef = React.useRef(0);
   React.useEffect(() => {
-    if (sentWrite.kind !== 'running') return;
-    if (sentWrite.id === lastLaunchedWriteIdRef.current) return;
-    lastLaunchedWriteIdRef.current = sentWrite.id;
-    const { id } = sentWrite;
-    if (sentWrite.write === 'save') {
-      saveMutateRef.current(
-        { body: sentWrite.body, ifMatch: sentWrite.ifMatch },
-        {
-          onSuccess: () => {
-            dispatch({ type: 'write_ended', write: 'save', id, outcome: 'ok' });
-          },
-          onError: (cause) => {
-            dispatch({
-              type: 'write_ended',
-              write: 'save',
-              id,
-              outcome: isDefiniteClientRejection(cause) ? 'rejected' : 'lost',
-              cause,
-            });
-          },
-        },
-      );
-    } else {
-      openMutateRef.current(
-        { ifMatch: sentWrite.ifMatch },
-        {
-          onSuccess: () => {
-            dispatch({ type: 'write_ended', write: 'open', id, outcome: 'ok' });
-          },
-          onError: (cause) => {
-            dispatch({
-              type: 'write_ended',
-              write: 'open',
-              id,
-              outcome: isDefiniteClientRejection(cause) ? 'rejected' : 'lost',
-              cause,
-            });
-          },
-        },
-      );
+    if (attempt === null || attemptRef.current?.id === attempt.id) return;
+    const { id } = attempt;
+    const owner = new AbortController();
+    attemptRef.current = { id, owner };
+    const isCurrent = () => attemptRef.current?.owner === owner && !owner.signal.aborted;
+
+    async function runAttempt(command: BuilderAttempt) {
+      let write: WriteOutcome = { kind: 'skipped' };
+      try {
+        if (command.kind === 'save') {
+          await saveDraft({ body: command.body, ifMatch: command.ifMatch });
+          write = { kind: 'ok' };
+        } else if (command.kind === 'open') {
+          await openSurvey({ ifMatch: command.ifMatch });
+          write = { kind: 'ok' };
+        }
+      } catch (cause) {
+        write = { kind: isDefiniteClientRejection(cause) ? 'rejected' : 'lost', cause };
+      }
+      if (!isCurrent()) {
+        // A write can still land after Back. A newly mounted observer needs a read of its own.
+        const detail = { queryKey: surveyKeys.detail(survey.id), exact: true };
+        void client.cancelQueries(detail);
+        void client.invalidateQueries(detail);
+        return;
+      }
+
+      let read: Extract<BuilderEvent, { type: 'attempt_settled' }>['read'];
+      try {
+        read = { kind: 'ok', survey: await confirmSurveyWrite(client, survey.id, owner.signal) };
+      } catch {
+        read = { kind: 'failed' };
+      }
+      if (isCurrent()) dispatch({ type: 'attempt_settled', id, write, read });
     }
-  }, [sentWrite]);
+
+    void runAttempt(attempt);
+  }, [client, openSurvey, saveDraft, attempt, survey.id]);
 
   const onBackRef = React.useRef(onBack);
   React.useEffect(() => {
@@ -226,7 +226,7 @@ export function useSurveyBuilderController(args: {
   }, [dirty, onDirtyChange]);
 
   const editable = canManage && storedSurvey.status === 'draft' && !gateState;
-  const inputLocked = activeStep.kind !== 'editing';
+  const inputLocked = activeStep.kind !== 'editing' || dialog !== undefined;
   const displayedDraft = activeEdit ? activeEdit.draft : draftFromSurvey(storedSurvey);
   const { title, description, questions } = displayedDraft;
 
@@ -235,21 +235,29 @@ export function useSurveyBuilderController(args: {
       ? selectedId
       : (questions[0]?.id ?? null);
   const selected = questions.find((question) => question.id === effectiveSelectedId) ?? null;
+  if (selectedId !== effectiveSelectedId) {
+    setSelectedId(effectiveSelectedId);
+  }
 
-  const checking = confirmedSurvey.state === 'unknown' && confirmedSurvey.pending;
-  const saveRunning = sentWrite.kind === 'running' && sentWrite.write === 'save';
-  const openRunning = sentWrite.kind === 'running' && sentWrite.write === 'open';
-  const isSaving = activeStep.kind === 'waiting' && activeStep.sent === 'save' && saveRunning;
-  const waitingSaveConfirm =
-    activeStep.kind === 'waiting' && activeStep.sent === 'save' && !saveRunning;
-  const isOpening = activeStep.kind === 'waiting' && activeStep.sent === 'open' && openRunning;
-  const waitingOpenConfirm =
-    activeStep.kind === 'waiting' && activeStep.sent === 'open' && !openRunning;
+  const isSaving = attempt?.kind === 'save' && savePending;
+  const waitingSaveConfirm = activeStep.kind === 'waiting' && activeStep.sent === 'save' && !isSaving;
+  const isOpening = attempt?.kind === 'open' && openPending;
+  const waitingOpenConfirm = activeStep.kind === 'waiting' && activeStep.sent === 'open' && !isOpening;
+  const checking = activeStep.kind === 'waiting'
+    ? attemptRunning
+    : confirmedSurvey.state === 'unknown' && confirmedSurvey.pending;
+  const confirmationFailure = activeStep.kind === 'waiting' && state.confirmationFailures > 0
+    ? {
+        count: state.confirmationFailures,
+        retrying: attemptRunning,
+        onRetry: () => dispatch({ type: 'retry_confirmation' }),
+      }
+    : undefined;
   const sendLocked =
     confirmedSurvey.state !== 'known' ||
     activeStep.kind === 'waiting' ||
     activeStep.kind === 'leaving' ||
-    writeRunning ||
+    attemptRunning ||
     writeInFlight;
 
   // Rule 4: Task label always comes from a current read, never from the draft.
@@ -349,7 +357,7 @@ export function useSurveyBuilderController(args: {
   };
 
   const add = (kind: QuestionKind = 'single_choice') => {
-    if (activeStep.kind !== 'editing') return;
+    if (inputLocked) return;
     const existingIds = new Set(questions.map((question) => question.id));
     const question = newQuestion(survey.id, questions.length, kind, existingIds);
     mutateDraft((current) => ({
@@ -360,26 +368,17 @@ export function useSurveyBuilderController(args: {
   };
 
   const removeQuestion = (id: string) => {
-    mutateDraft((current) => {
-      const next = current.questions
-        .filter((question) => question.id !== id)
-        .map((question) =>
-          question.branch_parent_question_id === id
-            ? {
-                ...question,
-                branch_depth: 0,
-                branch_parent_question_id: null,
-                branch_trigger_option_key: null,
-              }
-            : question,
-        );
-      if (effectiveSelectedId === id) setSelectedId(next[0]?.id ?? null);
-      return { ...current, questions: denseQuestions(next) };
+    if (!editable || !questions.some((question) => question.id === id)) return;
+    dispatch({
+      type: 'remove_question',
+      id,
+      survey: storedSurvey,
+      confirmed: confirmedValue !== null,
     });
   };
 
   const remove = (id: string) => {
-    if (activeStep.kind !== 'editing') return;
+    if (inputLocked) return;
     const childCount = questions.filter(
       (question) => question.branch_parent_question_id === id,
     ).length;
@@ -391,7 +390,7 @@ export function useSurveyBuilderController(args: {
   };
 
   const confirmRemoval = () => {
-    if (!pendingRemoval || activeStep.kind !== 'editing') return;
+    if (!pendingRemoval || inputLocked) return;
     const { id } = pendingRemoval;
     setPendingRemoval(null);
     removeQuestion(id);
@@ -400,7 +399,7 @@ export function useSurveyBuilderController(args: {
   const cancelRemoval = () => setPendingRemoval(null);
 
   const reorder = (fromId: string, toId: string) => {
-    if (activeStep.kind !== 'editing' || fromId === toId) return;
+    if (inputLocked || fromId === toId) return;
     mutateDraft((current) => {
       const fromIndex = current.questions.findIndex((question) => question.id === fromId);
       const toIndex = current.questions.findIndex((question) => question.id === toId);
@@ -449,6 +448,10 @@ export function useSurveyBuilderController(args: {
 
   const requestBack = () => {
     dispatch({ type: 'back' });
+    if (!dirty) {
+      leftRef.current = true;
+      attemptRef.current?.owner.abort();
+    }
     onBack();
   };
 
@@ -475,16 +478,16 @@ export function useSurveyBuilderController(args: {
   };
 
   const discardLeftoverEdit = () => {
-    dispatch({ type: 'show_stored' });
+    dispatch({ type: 'show_stored', survey: storedSurvey });
   };
 
   const saveFailure =
-    sentWrite.kind === 'failed' && sentWrite.write === 'save' ? sentWrite.cause : null;
+    state.writeFailure?.write === 'save' ? state.writeFailure.cause : null;
   const startFailure =
-    sentWrite.kind === 'failed' && sentWrite.write === 'open' ? sentWrite.cause : null;
+    state.writeFailure?.write === 'open' ? state.writeFailure.cause : null;
 
   const saveError =
-    activeEdit !== null && activeStep.kind === 'editing' && saveFailure
+    activeEdit !== null && !inputLocked && saveFailure
       ? choiceOwed
         ? isDisplayableRejection(saveFailure)
           ? formatSaveError(saveFailure)
@@ -493,7 +496,7 @@ export function useSurveyBuilderController(args: {
       : null;
 
   const startError =
-    activeStep.kind === 'editing' && startFailure
+    !inputLocked && startFailure
       ? choiceOwed
         ? isDisplayableRejection(startFailure)
           ? surveyStatusErrorMessage(startFailure, 'open')
@@ -522,7 +525,7 @@ export function useSurveyBuilderController(args: {
     hasLeftoverEditOnNonDraft: storedSurvey.status !== 'draft' && activeEdit !== null,
     discardLeftoverEdit,
     choiceOwed,
-    comparing: activeStep.kind === 'choosing',
+    comparing: dialog?.kind === 'choosing',
     openComparison,
     closeComparison,
     useStoredDraft,
@@ -534,6 +537,7 @@ export function useSurveyBuilderController(args: {
     waitingOpenConfirm,
     sendLocked,
     checking,
+    confirmationFailure,
     saveFailed: saveError !== null,
     saveError,
     startError,
@@ -549,7 +553,7 @@ export function useSurveyBuilderController(args: {
     clearOutcomeTask,
     preview,
     setPreview,
-    launchOpen: activeStep.kind === 'asking',
+    launchOpen: dialog?.kind === 'asking',
     closeLaunch,
     requestStart,
     confirmLaunch,

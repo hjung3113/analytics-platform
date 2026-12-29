@@ -4,7 +4,7 @@ import { RereadFailedNotice, type RereadFailure } from '../../../components/Rere
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ap/ui';
 import { useRef } from 'react';
 
-export function messageFor(error: ApiError | null, target: 'open' | 'close') {
+export function messageFor(error: unknown, target: 'open' | 'close') {
   // #561: a network TypeError or non-JSON body is not an ApiError and has no envelope.
   if (target === 'open' && hasValidationField(error, 'questions', 'required'))
     return '설문 시작 전에 질문을 하나 이상 추가해야 합니다.';

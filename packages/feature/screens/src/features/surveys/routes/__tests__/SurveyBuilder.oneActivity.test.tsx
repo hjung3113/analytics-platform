@@ -698,6 +698,133 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     }
   });
 
+  it('C31: confirmation survives a refresh started by the cache success notification', async () => {
+    const server = new FakeSurveyServer();
+    const holdPost = deferred<Response>();
+    server.onOpen = (_req, apply) => holdPost.promise.then(apply);
+    server.install();
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(within(await screen.findByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+    await screen.findByRole('dialog');
+
+    const key = surveyKeys.detail(SURVEY_ID);
+    const refreshed = deferred<undefined>();
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success') return;
+      if (event.query !== client.getQueryCache().find({ queryKey: key, exact: true })) return;
+      unsubscribe();
+      server.onGet = () => json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      void client.refetchQueries({ queryKey: key, exact: true }).then(() => refreshed.resolve(undefined));
+    });
+    await act(async () => {
+      holdPost.resolve(new Response(null, { status: 200 }));
+      await refreshed.promise;
+    });
+    expect(client.getQueryState(key)?.status).toBe('error');
+    expect(onBack).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('C31: a background success after failed confirmation cannot send Start', async () => {
+    const server = new FakeSurveyServer();
+    const answer = deferred<Response>();
+    server.onPut = (_request, apply) => {
+      const written = apply();
+      server.onGet = () => answer.promise;
+      return written;
+    };
+    server.install();
+    mountScreen();
+    fireEvent.change(await screen.findByLabelText('설문 제목'), { target: { value: '확인할 초안' } });
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(within(await screen.findByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.gets).toBe(2));
+
+    const key = surveyKeys.detail(SURVEY_ID);
+    await act(async () => {
+      answer.resolve(json({ code: 'internal.unexpected', message: 'boom' }, 503));
+      // Let the request settle without letting React commit the failure.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      server.onGet = null;
+      await client.refetchQueries({ queryKey: key, exact: true });
+    });
+    expect(server.opens).toHaveLength(0);
+    expect(screen.getByLabelText('설문 제목')).toHaveAttribute('readonly');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(screen.getByLabelText('설문 제목')).not.toHaveAttribute('readonly'));
+    expect(server.opens).toHaveLength(0);
+  });
+
+  it('C31: a GET already running during the write cannot stand in for its confirmation', async () => {
+    const server = new FakeSurveyServer();
+    const holdPut = deferred<Response>();
+    const olderGet = deferred<Response>();
+    const confirmingGet = deferred<Response>();
+    server.onPut = (_req, apply) => holdPut.promise.then(apply);
+    server.install();
+    mountScreen();
+    fireEvent.change(await screen.findByLabelText('설문 제목'), { target: { value: '새 초안' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    const key = surveyKeys.detail(SURVEY_ID);
+    const previous = structuredClone(server.survey);
+    server.onGet = () => olderGet.promise;
+    void client.refetchQueries({ queryKey: key, exact: true });
+    await waitFor(() => expect(server.gets).toBe(2));
+    server.onGet = () => confirmingGet.promise;
+    await act(async () => holdPut.resolve(new Response(null, { status: 200 })));
+    await waitFor(() => expect(server.gets).toBe(3));
+
+    // Keep a second shared refresh running while the dedicated read publishes.
+    const refreshGet = deferred<Response>();
+    server.onGet = () => refreshGet.promise;
+    const refresh = client.refetchQueries({ queryKey: key, exact: true });
+    await waitFor(() => expect(server.gets).toBe(4));
+    await act(async () => olderGet.resolve(json(previous, 200)));
+    expect(screen.getByLabelText('설문 제목')).toHaveAttribute('readonly');
+
+    await act(async () => confirmingGet.resolve(json(server.survey, 200)));
+    await waitFor(() => expect(screen.getByLabelText('설문 제목')).not.toHaveAttribute('readonly'));
+    await act(async () => {
+      refreshGet.resolve(json(previous, 200));
+      await refresh;
+    });
+    expect(client.getQueryData<{ data: Survey }>(key)?.data.title).toBe('새 초안');
+  });
+
+  it('C33: comparison is withheld while Save and its confirming read are held', async () => {
+    const server = new FakeSurveyServer();
+    const holdPut = deferred<Response>();
+    const confirmation = deferred<Response>();
+    server.onPut = () => holdPut.promise;
+    server.install();
+    mountScreen();
+    fireEvent.change(await screen.findByLabelText('설문 제목'), { target: { value: '내 초안' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    server.survey.title = '다른 초안';
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: surveyKeys.detail(SURVEY_ID), exact: true });
+    });
+    expect(screen.queryByRole('button', { name: '비교하고 고르기' })).toBeNull();
+
+    server.onGet = () => confirmation.promise;
+    await act(async () => holdPut.resolve(json({ code: 'conflict.stale_write', message: 'stale' }, 409)));
+    await waitFor(() => expect(server.gets).toBe(3));
+    expect(screen.queryByRole('button', { name: '비교하고 고르기' })).toBeNull();
+    await act(async () => confirmation.resolve(json(server.survey, 200)));
+    expect(await screen.findByRole('button', { name: '비교하고 고르기' })).toBeEnabled();
+  });
+
   it('C27: Start confirmed behind Preview survives a later failed refresh and leaves once when Preview closes', async () => {
     const server = new FakeSurveyServer();
     const holdPost = deferred<Response>();
@@ -799,7 +926,10 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     mountScreen();
     const titleInput = await screen.findByLabelText('설문 제목');
     fireEvent.change(titleInput, { target: { value: '보류 중 제목' } });
-    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    const save = screen.getByRole('button', { name: '초안 저장' });
+    save.focus();
+    fireEvent.click(save);
+    expect(save).toHaveFocus();
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
     // Another window starts the survey while PUT is held; background GET reads open.
@@ -812,6 +942,8 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
       const qs = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
       expect(qs?.data?.data.status).toBe('open');
     });
+
+    expect(screen.getByTestId('survey-builder')).toHaveFocus();
 
     // While PUT is still pending: retained title stays, «저장된 설문 보기» is NOT offered.
     expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
@@ -883,6 +1015,28 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
         expect(q.state.data).toBeUndefined();
       }
     });
+  });
+
+  it('C36: only the question list drag can highlight or move a question', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+    mountScreen();
+    const editor = await screen.findByTestId('survey-builder');
+    const first = within(editor).getByTestId(`survey-question-row-${Q1_ID}`);
+    const second = within(editor).getByTestId(`survey-question-row-${Q2_ID}`);
+    const text = within(editor).getByLabelText('설명 (선택)');
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
+    fireEvent.dragStart(text, { dataTransfer });
+    fireEvent.dragOver(second, { dataTransfer });
+    fireEvent.dragEnd(text, { dataTransfer });
+    expect(second).not.toHaveAttribute('data-drag-over');
+
+    fireEvent.dragStart(first, { dataTransfer });
+    fireEvent.dragOver(second, { dataTransfer });
+    expect(second).toHaveAttribute('data-drag-over', 'true');
+    fireEvent.dragEnd(first, { dataTransfer });
+    expect(second).not.toHaveAttribute('data-drag-over');
+    expect(within(editor).getAllByTestId(/^survey-question-row-/)[0]).toBe(first);
   });
 
   it('C30: warm-cache entry retry keeps the same focused Retry button through failure and hands focus to editor on recovery', async () => {

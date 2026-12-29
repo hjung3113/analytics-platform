@@ -1,6 +1,7 @@
 import { ApiError } from '../../../../../lib/api/types';
 import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_UI_COPY } from '../../../../../lib/copy/survey-builder';
 import type { DraftSaveInput, Survey } from '../../../types';
+import { denseQuestions } from './questionDraft';
 import {
   type Draft,
   type DraftEdit,
@@ -12,29 +13,31 @@ import {
 } from './draftState';
 
 export type BuilderStep =
-  | { kind: 'editing' }
-  | { kind: 'choosing'; version: string }
-  | { kind: 'asking'; version: string }
+  | { kind: 'editing'; dialog?: { kind: 'choosing' | 'asking'; version: string } }
   | { kind: 'waiting'; sent: 'save'; thenStart: boolean }
   | { kind: 'waiting'; sent: 'open'; version: string }
   | { kind: 'leaving' };
 
-export type SentWrite =
-  | { kind: 'none' }
-  | { kind: 'running'; write: 'save'; id: number; body: DraftSaveInput; ifMatch: string }
-  | { kind: 'running'; write: 'open'; id: number; ifMatch: string }
-  | { kind: 'failed'; write: 'save' | 'open'; cause: ApiError | undefined };
+export type BuilderAttempt =
+  | { kind: 'save'; id: number; body: DraftSaveInput; ifMatch: string }
+  | { kind: 'open'; id: number; ifMatch: string }
+  | { kind: 'retry'; id: number };
+
+type WriteFailure = { write: 'save' | 'open'; cause: unknown };
 
 export interface BuilderState {
   step: BuilderStep;
   edit: DraftEdit;
-  sentWrite: SentWrite;
-  nextWriteId: number;
+  attempt: BuilderAttempt | null;
+  nextAttemptId: number;
+  confirmationFailures: number;
+  writeFailure: WriteFailure | null;
   startNotice: string | null;
   savedAt: string | null;
 }
 
 export type BuilderEvent =
+  | { type: 'remove_question'; survey: Survey; confirmed: boolean; id: string }
   | { type: 'edit_draft'; survey: Survey; confirmed: boolean; update: (current: Draft) => Draft }
   | { type: 'press_save'; survey: Survey; sendLocked: boolean; valid: boolean }
   | {
@@ -50,24 +53,30 @@ export type BuilderEvent =
   | { type: 'close_comparison' }
   | { type: 'use_stored_draft'; sendLocked: boolean }
   | { type: 'save_mine_from_comparison'; survey: Survey | null; sendLocked: boolean; valid: boolean }
-  | { type: 'show_stored' }
+  | { type: 'show_stored'; survey: Survey }
   | { type: 'back' }
+  | { type: 'retry_confirmation' }
   | {
-      type: 'write_ended';
-      write: 'save' | 'open';
+      type: 'attempt_settled';
       id: number;
-      outcome: 'ok' | 'rejected' | 'lost';
-      cause?: ApiError;
+      write: WriteOutcome;
+      read: { kind: 'ok'; survey: Survey } | { kind: 'failed' };
     }
-  | { type: 'read_succeeded'; survey: Survey }
-  | { type: 'read_failed' };
+  | { type: 'stored_changed'; survey: Survey };
+
+export type WriteOutcome =
+  | { kind: 'ok' }
+  | { kind: 'rejected' | 'lost'; cause: unknown }
+  | { kind: 'skipped' };
 
 export function createInitialBuilderState(): BuilderState {
   return {
     step: { kind: 'editing' },
     edit: null,
-    sentWrite: { kind: 'none' },
-    nextWriteId: 1,
+    attempt: null,
+    nextAttemptId: 1,
+    confirmationFailures: 0,
+    writeFailure: null,
     startNotice: null,
     savedAt: null,
   };
@@ -94,78 +103,107 @@ function startSaveWrite(
   targetEdit: NonNullable<DraftEdit>,
   thenStart: boolean,
 ): BuilderState {
-  const id = state.nextWriteId;
+  const id = state.nextAttemptId;
   return {
     ...state,
     step: { kind: 'waiting', sent: 'save', thenStart },
     edit: targetEdit,
-    sentWrite: {
-      kind: 'running',
-      write: 'save',
+    attempt: {
+      kind: 'save',
       id,
       body: toDraftSaveBody(targetEdit.draft),
       ifMatch: targetEdit.basedOn,
     },
-    nextWriteId: id + 1,
+    nextAttemptId: id + 1,
+    writeFailure: null,
     startNotice: null,
   };
 }
 
 function startOpenWrite(state: BuilderState, version: string, savedAt?: string): BuilderState {
-  const id = state.nextWriteId;
+  const id = state.nextAttemptId;
   return {
     ...state,
     step: { kind: 'waiting', sent: 'open', version },
     edit: null,
-    sentWrite: {
-      kind: 'running',
-      write: 'open',
+    attempt: {
+      kind: 'open',
       id,
       ifMatch: version,
     },
-    nextWriteId: id + 1,
+    nextAttemptId: id + 1,
+    writeFailure: null,
     startNotice: null,
     ...(savedAt !== undefined ? { savedAt } : {}),
   };
 }
 
 /**
- * ONE pure reducer owning Step, the draft (`edit`), and the sent-write mark (`sentWrite`).
+ * Owns the builder step, local edit, and numbered attempt.
  * Every state transition enters through an explicit event.
  */
+export function canOpenComparison(state: BuilderState, survey: Survey): boolean {
+  return state.step.kind === 'editing' && !state.step.dialog && isChoiceOwed(state.edit, survey);
+}
+
+function removeQuestion(draft: Draft, id: string): Draft {
+  if (!draft.questions.some((question) => question.id === id)) return draft;
+  const questions = draft.questions
+    .filter((question) => question.id !== id)
+    .map((question) =>
+      question.branch_parent_question_id === id
+        ? {
+            ...question,
+            branch_depth: 0,
+            branch_parent_question_id: null,
+            branch_trigger_option_key: null,
+          }
+        : question,
+    );
+  return { ...draft, questions: denseQuestions(questions) };
+}
+
 export function builderReducer(state: BuilderState, event: BuilderEvent): BuilderState {
   if (state.step.kind === 'leaving') {
     return state;
   }
 
   switch (event.type) {
+    case 'remove_question':
     case 'edit_draft': {
-      if (state.step.kind !== 'editing') return state;
+      if (state.step.kind !== 'editing' || state.step.dialog || event.survey.status !== 'draft') return state;
       const base: NonNullable<DraftEdit> = state.edit ?? {
         basedOn: event.survey.updated_at,
         baseLinkId: storedLinkIdFromSurvey(event.survey),
         draft: draftFromSurvey(event.survey),
         saveMayLand: false,
       };
-      const updated: NonNullable<DraftEdit> = {
-        ...base,
-        draft: event.update(base.draft),
-      };
+      const draft = event.type === 'remove_question'
+        ? removeQuestion(base.draft, event.id)
+        : event.update(base.draft);
+      if (draft === base.draft) return state;
+      const updated = { ...base, draft };
       const nextEdit = event.confirmed ? reconcileDraft(updated, event.survey) : updated;
       return {
         ...state,
         edit: nextEdit,
-        sentWrite: { kind: 'none' },
+        writeFailure: null,
         startNotice: null,
       };
     }
 
     case 'press_save': {
-      if (state.step.kind !== 'editing' || event.sendLocked || state.edit === null) return state;
-      if (isChoiceOwed(state.edit, event.survey)) {
+      if (
+        state.step.kind !== 'editing' ||
+        state.step.dialog ||
+        event.survey.status !== 'draft' ||
+        event.sendLocked ||
+        state.edit === null
+      ) return state;
+      if (canOpenComparison(state, event.survey)) {
         return {
           ...state,
-          step: { kind: 'choosing', version: event.survey.updated_at },
+          step: { kind: 'editing', dialog: { kind: 'choosing', version: event.survey.updated_at } },
         };
       }
       if (!event.valid) return state;
@@ -173,68 +211,71 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
     }
 
     case 'press_start': {
-      if (state.step.kind !== 'editing' || event.sendLocked || !event.hasQuestions) return state;
-      if (isChoiceOwed(state.edit, event.survey)) {
+      if (
+        state.step.kind !== 'editing' ||
+        state.step.dialog ||
+        event.survey.status !== 'draft' ||
+        event.sendLocked ||
+        !event.hasQuestions
+      ) return state;
+      if (canOpenComparison(state, event.survey)) {
         return {
           ...state,
-          step: { kind: 'choosing', version: event.survey.updated_at },
+          step: { kind: 'editing', dialog: { kind: 'choosing', version: event.survey.updated_at } },
         };
       }
       if (!event.valid) return state;
       return {
         ...state,
-        step: { kind: 'asking', version: event.survey.updated_at },
-        sentWrite:
-          state.sentWrite.kind === 'failed' && state.sentWrite.write === 'open'
-            ? { kind: 'none' }
-            : state.sentWrite,
+        step: { kind: 'editing', dialog: { kind: 'asking', version: event.survey.updated_at } },
+        writeFailure: state.writeFailure?.write === 'open' ? null : state.writeFailure,
         startNotice: null,
       };
     }
 
     case 'confirm_start': {
-      if (state.step.kind !== 'asking' || event.sendLocked) return state;
+      if (state.step.kind !== 'editing' || state.step.dialog?.kind !== 'asking' || event.sendLocked) return state;
       if (state.edit === null) {
-        return startOpenWrite(state, state.step.version);
+        return startOpenWrite(state, state.step.dialog.version);
       }
       return startSaveWrite(state, state.edit, true);
     }
 
     case 'cancel_start': {
-      if (state.step.kind !== 'asking') return state;
+      if (state.step.kind !== 'editing' || state.step.dialog?.kind !== 'asking') return state;
       return { ...state, step: { kind: 'editing' } };
     }
 
     case 'open_comparison': {
-      if (state.step.kind !== 'editing' || !isChoiceOwed(state.edit, event.survey)) return state;
+      if (!canOpenComparison(state, event.survey)) return state;
       return {
         ...state,
-        step: { kind: 'choosing', version: event.survey.updated_at },
+        step: { kind: 'editing', dialog: { kind: 'choosing', version: event.survey.updated_at } },
       };
     }
 
     case 'close_comparison': {
-      if (state.step.kind !== 'choosing') return state;
+      if (state.step.kind !== 'editing' || state.step.dialog?.kind !== 'choosing') return state;
       return { ...state, step: { kind: 'editing' } };
     }
 
     case 'use_stored_draft': {
-      if (state.step.kind !== 'choosing' || event.sendLocked) return state;
+      if (state.step.kind !== 'editing' || state.step.dialog?.kind !== 'choosing' || event.sendLocked) return state;
       return {
         ...state,
         step: { kind: 'editing' },
         edit: null,
-        sentWrite: { kind: 'none' },
+        writeFailure: null,
         startNotice: null,
       };
     }
 
     case 'save_mine_from_comparison': {
       if (
-        state.step.kind !== 'choosing' ||
+        state.step.kind !== 'editing' || state.step.dialog?.kind !== 'choosing' ||
         event.sendLocked ||
         state.edit === null ||
-        event.survey === null
+        event.survey?.status !== 'draft'
       ) {
         return state;
       }
@@ -251,11 +292,11 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
     }
 
     case 'show_stored': {
-      if (state.step.kind !== 'editing' || state.edit === null) return state;
+      if (state.step.kind !== 'editing' || state.step.dialog || state.edit === null || event.survey.status === 'draft') return state;
       return {
         ...state,
         edit: null,
-        sentWrite: { kind: 'none' },
+        writeFailure: null,
         startNotice: null,
       };
     }
@@ -271,132 +312,127 @@ export function builderReducer(state: BuilderState, event: BuilderEvent): Builde
       return state;
     }
 
-    case 'write_ended': {
-      if (
-        state.sentWrite.kind !== 'running' ||
-        state.sentWrite.id !== event.id ||
-        state.sentWrite.write !== event.write
-      ) {
-        return state;
+    case 'stored_changed': {
+      if (state.step.kind !== 'editing') return state;
+      const { dialog } = state.step;
+      const edit = reconcileDraft(state.edit, event.survey);
+      const ownsCurrentVersion = event.survey.status === 'draft' && event.survey.updated_at === dialog?.version;
+      const choiceOwed = isChoiceOwed(edit, event.survey);
+      if (!dialog || (ownsCurrentVersion && (dialog.kind !== 'choosing' || choiceOwed))) {
+        return edit === state.edit ? state : { ...state, edit };
       }
-      const nextSentWrite: SentWrite =
-        event.outcome === 'ok'
-          ? { kind: 'none' }
-          : { kind: 'failed', write: event.write, cause: event.cause };
-      const nextEdit =
-        event.write === 'save' && event.outcome === 'lost' && state.edit !== null
-          ? { ...state.edit, saveMayLand: true }
-          : state.edit;
       return {
         ...state,
-        edit: nextEdit,
-        sentWrite: nextSentWrite,
+        step: { kind: 'editing' },
+        edit,
+        startNotice:
+          dialog.kind === 'asking' &&
+          event.survey.status === 'draft' &&
+          !choiceOwed
+            ? SURVEY_BUILDER_UI_COPY.startMovedNotice
+            : state.startNotice,
       };
     }
 
-    case 'read_failed': {
+    case 'retry_confirmation': {
       if (
-        state.step.kind === 'waiting' &&
-        state.step.sent === 'save' &&
-        state.step.thenStart &&
-        state.sentWrite.kind !== 'running'
-      ) {
+        state.step.kind !== 'waiting' ||
+        state.attempt !== null ||
+        state.confirmationFailures === 0
+      ) return state;
+      const id = state.nextAttemptId;
+      return {
+        ...state,
+        attempt: { kind: 'retry', id },
+        nextAttemptId: id + 1,
+      };
+    }
+
+    case 'attempt_settled': {
+      if (
+        state.step.kind !== 'waiting' ||
+        state.attempt === null ||
+        state.attempt.id !== event.id
+      ) return state;
+
+      const { step, attempt } = state;
+      const writeFailure = attempt.kind !== 'retry' &&
+        (event.write.kind === 'rejected' || event.write.kind === 'lost')
+        ? { write: attempt.kind, cause: event.write.cause }
+        : state.writeFailure;
+      const edit = attempt.kind === 'save' && event.write.kind === 'lost' && state.edit !== null
+        ? { ...state.edit, saveMayLand: true }
+        : state.edit;
+      const settled: BuilderState = { ...state, attempt: null, writeFailure, edit };
+      if (event.read.kind === 'failed') {
+        const failed = { ...settled, confirmationFailures: state.confirmationFailures + 1 };
+        if (step.sent !== 'save' || !step.thenStart) return failed;
         return {
-          ...state,
-          step: { kind: 'waiting', sent: 'save', thenStart: false },
+          ...failed,
+          step: { ...step, thenStart: false },
           startNotice: SURVEY_BUILDER_UI_COPY.startDroppedByReadErrorNotice,
         };
       }
-      return state;
-    }
-
-    case 'read_succeeded': {
-      if (state.sentWrite.kind === 'running') return state;
-
-      const nextEdit = reconcileDraft(state.edit, event.survey);
-      const choiceOwed = isChoiceOwed(nextEdit, event.survey);
-
-      switch (state.step.kind) {
-        case 'editing': {
-          return nextEdit === state.edit ? state : { ...state, edit: nextEdit };
-        }
-
-        case 'choosing': {
-          if (!choiceOwed || event.survey.updated_at !== state.step.version) {
-            return { ...state, step: { kind: 'editing' }, edit: nextEdit };
-          }
-          return nextEdit === state.edit ? state : { ...state, edit: nextEdit };
-        }
-
-        case 'asking': {
-          if (event.survey.status !== 'draft') {
-            return { ...state, step: { kind: 'editing' }, edit: nextEdit };
-          }
-          if (event.survey.updated_at !== state.step.version) {
-            return {
-              ...state,
-              step: { kind: 'editing' },
-              edit: nextEdit,
-              startNotice: choiceOwed ? state.startNotice : SURVEY_BUILDER_UI_COPY.startMovedNotice,
-            };
-          }
-          return nextEdit === state.edit ? state : { ...state, edit: nextEdit };
-        }
-
-        case 'waiting': {
-          if (state.step.sent === 'save') {
-            if (nextEdit === null && event.survey.status === 'draft') {
-              if (state.step.thenStart) {
-                return startOpenWrite(state, event.survey.updated_at, event.survey.updated_at);
-              }
-              return {
-                ...state,
-                step: { kind: 'editing' },
-                edit: null,
-                sentWrite: { kind: 'none' },
-                savedAt: event.survey.updated_at,
-              };
-            }
-
-            let nextNotice = state.startNotice;
-            if (state.step.thenStart) {
-              if (event.survey.status === 'closed') {
-                nextNotice = SURVEY_BUILDER_UI_COPY.startDroppedByClosedNotice;
-              } else if (event.survey.status === 'draft') {
-                nextNotice = choiceOwed
-                  ? SURVEY_BUILDER_UI_COPY.startDroppedByDraftChangeNotice
-                  : SURVEY_BUILDER_UI_COPY.startDroppedBySaveErrorNotice;
-              }
-            }
-            return {
-              ...state,
-              step: { kind: 'editing' },
-              edit: nextEdit,
-              startNotice: nextNotice,
-            };
-          }
-
-          // waiting open
-          if (event.survey.status === 'open') {
-            return {
-              ...state,
-              step: { kind: 'leaving' },
-              edit: nextEdit,
-              sentWrite: { kind: 'none' },
-              startNotice: null,
-            };
-          }
-          return {
-            ...state,
-            step: { kind: 'editing' },
-            edit: nextEdit,
-            startNotice:
-              event.survey.status === 'draft' && event.survey.updated_at !== state.step.version
-                ? SURVEY_BUILDER_UI_COPY.startMovedNotice
-                : state.startNotice,
-          };
-        }
-      }
+      return settleConfirmation({ ...settled, step, confirmationFailures: 0 }, event.read.survey);
     }
   }
+}
+
+function settleConfirmation(
+  state: BuilderState & { step: Extract<BuilderStep, { kind: 'waiting' }> },
+  survey: Survey,
+): BuilderState {
+  const nextEdit = reconcileDraft(state.edit, survey);
+  const choiceOwed = isChoiceOwed(nextEdit, survey);
+  if (state.step.sent === 'save') {
+    if (nextEdit === null && survey.status === 'draft') {
+      if (state.step.thenStart) {
+        return startOpenWrite(state, survey.updated_at, survey.updated_at);
+      }
+      return {
+        ...state,
+        step: { kind: 'editing' },
+        edit: null,
+        writeFailure: null,
+        savedAt: survey.updated_at,
+      };
+    }
+
+    let nextNotice = state.startNotice;
+    if (state.step.thenStart) {
+      if (survey.status === 'closed') {
+        nextNotice = SURVEY_BUILDER_UI_COPY.startDroppedByClosedNotice;
+      } else if (survey.status === 'draft') {
+        nextNotice = choiceOwed
+          ? SURVEY_BUILDER_UI_COPY.startDroppedByDraftChangeNotice
+          : SURVEY_BUILDER_UI_COPY.startDroppedBySaveErrorNotice;
+      }
+    }
+    return {
+      ...state,
+      step: { kind: 'editing' },
+      edit: nextEdit,
+      startNotice: nextNotice,
+    };
+  }
+
+  // waiting open
+  if (survey.status === 'open') {
+    return {
+      ...state,
+      step: { kind: 'leaving' },
+      edit: nextEdit,
+      writeFailure: null,
+      startNotice: null,
+    };
+  }
+  return {
+    ...state,
+    step: { kind: 'editing' },
+    edit: nextEdit,
+    startNotice:
+      survey.status === 'draft' && survey.updated_at !== state.step.version
+        ? SURVEY_BUILDER_UI_COPY.startMovedNotice
+        : state.startNotice,
+  };
 }

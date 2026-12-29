@@ -1,3 +1,4 @@
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
@@ -6,7 +7,7 @@ import type { ConfirmedQueryValue } from '../../../../lib/query/useConfirmedQuer
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
 import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ComponentProps, useEffect, useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
 import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
@@ -61,13 +62,19 @@ function FirstQuestionOnboarding({
   );
 }
 
+function DraftToolbarButton(props: ComponentProps<typeof Button>) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useFocusHandOver(ref);
+  return <Button {...props} ref={ref} />;
+}
+
 export function SurveyBuilder({
   survey,
   confirmedSurvey,
   writeInFlight,
   canManage,
   gateState,
-  failure,
+  failure: backgroundFailure,
   focusOnMount = false,
   managedSystemNamesById,
   onBack,
@@ -115,6 +122,7 @@ export function SurveyBuilder({
     waitingOpenConfirm,
     sendLocked,
     checking,
+    confirmationFailure,
     saveFailed,
     saveError,
     startError,
@@ -152,6 +160,9 @@ export function SurveyBuilder({
     onBack,
     ...(onDirtyChange ? { onDirtyChange } : {}),
   });
+  const failure = waitingSaveConfirm || waitingOpenConfirm || isSaving || isOpening
+    ? confirmationFailure
+    : backgroundFailure;
   const editorRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!focusOnMount) return;
@@ -255,7 +266,7 @@ export function SurveyBuilder({
                           ? '저장되지 않은 변경 사항'
                           : savedStatus}
             </span>
-            <Button
+            <DraftToolbarButton
               variant="secondary"
               size="sm"
               aria-disabled={!dirty || sendLocked || undefined}
@@ -268,7 +279,7 @@ export function SurveyBuilder({
             >
               <Check className="h-4 w-4" />
               초안 저장
-            </Button>
+            </DraftToolbarButton>
           </>
         )}
         <PreviewPane
@@ -283,7 +294,7 @@ export function SurveyBuilder({
                 {SURVEY_BUILDER_COPY.addQuestionBeforeLaunch}
               </span>
             )}
-            <Button
+            <DraftToolbarButton
               variant="default"
               size="sm"
               disabled={questions.length === 0}
@@ -298,7 +309,7 @@ export function SurveyBuilder({
             >
               <Megaphone className="h-4 w-4" />
               설문 시작
-            </Button>
+            </DraftToolbarButton>
           </>
         )}
       </header>
@@ -329,7 +340,7 @@ export function SurveyBuilder({
           )}
         </div>
       )}
-      {choiceOwed && (
+      {(choiceOwed || comparing) && (
         <div
           role="alert"
           data-testid="survey-builder-choice-notice"
@@ -340,7 +351,7 @@ export function SurveyBuilder({
             icon={<TriangleAlert className="size-3.5" aria-hidden />}
             action={
               <div className="-my-1.5 flex">
-                <Button type="button" variant="secondary" size="sm" onClick={openComparison}>
+                <Button type="button" variant="secondary" size="sm" aria-disabled={comparing || undefined} onClick={openComparison}>
                   {SURVEY_BUILDER_COPY.compareAndChoose}
                 </Button>
               </div>

@@ -24,9 +24,11 @@ export function QuestionList({
   onReorder: (fromId: string, toId: string) => void;
 }) {
   const listMotion = useListMotion();
-  const [dragId, setDragId] = React.useState<string | null>(null);
-  const [overId, setOverId] = React.useState<string | null>(null);
+  const [drag, setDrag] = React.useState<{ fromId: string; overId?: string } | null>(null);
   const canMutate = editable && !locked;
+  if (drag && (!canMutate || !questions.some(({ id }) => id === drag.fromId))) {
+    setDrag(null);
+  }
   return (
     <section className="min-h-0 overflow-y-auto border-r border-border-subtle p-3">
       <div className="mb-3 flex items-center justify-between">
@@ -43,30 +45,37 @@ export function QuestionList({
             key={question.id}
             draggable={canMutate}
             data-testid={`survey-question-row-${question.id}`}
-            data-drag-over={overId === question.id ? 'true' : undefined}
+            data-drag-over={drag?.overId === question.id ? 'true' : undefined}
             onDragStart={(event) => {
-              if (!canMutate) return;
+              if (!canMutate || event.target !== event.currentTarget) return;
               event.dataTransfer.effectAllowed = 'move';
               event.dataTransfer.setData('text/plain', question.id);
-              setDragId(question.id);
+              setDrag({ fromId: question.id });
             }}
             onDragOver={(event) => {
-              if (!canMutate) return;
+              if (!canMutate || drag === null) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = 'move';
-              setOverId(question.id);
+              setDrag({ fromId: drag.fromId, overId: question.id });
+            }}
+            onDragLeave={(event) => {
+              if (
+                drag?.overId === question.id &&
+                !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+              ) {
+                setDrag({ fromId: drag.fromId });
+              }
             }}
             onDrop={(event) => {
+              if (drag === null) return;
               event.preventDefault();
-              if (canMutate && dragId !== null) onReorder(dragId, question.id);
-              setDragId(null);
-              setOverId(null);
+              if (canMutate) onReorder(drag.fromId, question.id);
+              setDrag(null);
             }}
             onDragEnd={() => {
-              setDragId(null);
-              setOverId(null);
+              setDrag(null);
             }}
-            className={`relative w-full rounded text-left text-sm hover:bg-surface-card ${selectedId === question.id ? 'bg-surface-card' : ''} ${overId === question.id ? 'ring-2 ring-focus-ring' : ''}`}
+            className={`relative w-full rounded text-left text-sm hover:bg-surface-card ${selectedId === question.id ? 'bg-surface-card' : ''} ${drag?.overId === question.id ? 'ring-2 ring-focus-ring' : ''}`}
           >
             <button
               type="button"

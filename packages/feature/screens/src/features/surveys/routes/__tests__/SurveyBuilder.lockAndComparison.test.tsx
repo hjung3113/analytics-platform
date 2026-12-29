@@ -902,16 +902,35 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     titleInput.focus();
     expect(titleInput).toHaveFocus();
 
-    // Back leaves and unmounts the owner; releasing outstanding work causes no second callback.
+    const retry = deferred<Response>();
+    const getsBeforeRetry = server.gets;
+    server.onGet = () => retry.promise;
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(server.gets).toBe(getsBeforeRetry + 1);
+
+    // Leave with a retry already in flight, then deliver its successful answer.
     fireEvent.click(screen.getByRole('button', { name: '뒤로' }));
     expect(onBack).toHaveBeenCalledTimes(1);
     server.survey.status = 'open';
     server.survey.opened_at = server.bumpVersion();
-    failNextGet = false;
+    const lateAnswer = json(server.survey, 200);
+    const readBody = vi.spyOn(lateAnswer, 'text');
+    const publishedOpen = vi.fn();
+    const key = ['surveys', SURVEY_ID];
+    const unsubscribe = client.getQueryCache().subscribe(() => {
+      if (client.getQueryData<{ data: Survey }>(key)?.data.status === 'open') publishedOpen();
+    });
     await act(async () => {
+      retry.resolve(lateAnswer);
       await vi.runOnlyPendingTimersAsync();
     });
+    unsubscribe();
+    expect(readBody).toHaveBeenCalledTimes(1);
     expect(onBack).toHaveBeenCalledTimes(1);
+    expect(publishedOpen).not.toHaveBeenCalled();
   });
 
   it('aborts a hanging Start after timeout and recovers once on Retry when staying in the owner', async () => {
