@@ -8,6 +8,7 @@ import { manifests } from '../../index';
 import { MANAGE_PERMISSION, type ItemRow, type QuestSearchPage } from '../../endpoints';
 import ImprovementDetail from '../ImprovementDetail';
 import { CreateDrawer } from '../CreateDrawer';
+import { pickEffect } from './pickEffect';
 
 type ActionAnswer = ActionResponse<unknown>;
 type SentAction = { action: string; idempotencyKey: string; expectedVersion?: string; input: Record<string, unknown> };
@@ -249,11 +250,7 @@ describe('StatusMove server field refusals (#4889)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    const result = within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' });
-    fireEvent.click(result);
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
-    // The list gives focus back to its box one task after it closed. Pressed before that, the refusal reads it as a move of the person.
-    await waitFor(() => expect(document.activeElement === result).toBe(true));
+    await pickEffect(dialog, '효과 있음');
     const note = within(dialog).getByLabelText('판단 메모');
     const compare = within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' });
     const confirm = within(dialog).getByRole('button', { name: '상태 변경 확인' });
@@ -289,8 +286,7 @@ describe('StatusMove server field refusals (#4889)', () => {
     mountDetail({ ...baseItem, status: 'done' }, { menuAction });
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    await pickEffect(dialog, '효과 있음');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
 
     const alert = await within(dialog).findByRole('alert');
@@ -672,8 +668,7 @@ describe('W-4889-FIX regressions (C3-C13)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    await pickEffect(dialog, '효과 있음');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
 
     await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
@@ -953,8 +948,7 @@ describe('W-4889-FIX2 regressions (R1-R3)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    await pickEffect(dialog, '효과 있음');
     fireEvent.change(within(dialog).getByLabelText('판단 메모'), { target: { value: 'bad note' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
 
@@ -1021,8 +1015,7 @@ describe('W-4889-FIX2 regressions (R1-R3)', () => {
     expect(within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }).getAttribute('data-state')).toBe('checked');
 
     // A new request still carries the comparison link.
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    await pickEffect(dialog, '효과 있음');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(1));
     expect((menuAction.mock.calls[0]![0].input.effect as Record<string, unknown>).compareLink).toBeTruthy();
