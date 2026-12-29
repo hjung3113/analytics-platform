@@ -47,34 +47,89 @@ function horizontallyVisible(area: HTMLElement, element: Element, width = area.c
 type FocusFrameProps = {
   area: RefObject<HTMLElement | null>;
   picture: Picture | null;
-  pressed: RefObject<ReadonlySet<number>>;
+  held: RefObject<boolean>;
   dockCommitted: () => boolean;
   children: ReactNode;
 };
+type LayoutReveal = { target: Element | null; offset: number };
+
+const clampOffset = (area: HTMLElement, offset: number) => Math.min(offset, Math.max(0, area.scrollWidth - area.clientWidth));
 
 /** Reads the live scroll position just before the draw, then checks focus after cards and dock have been placed. */
-export class PaneLayoutFocus extends Component<FocusFrameProps, object, Element | null> {
+export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutReveal | null> {
+  private pending: LayoutReveal | null = null;
+
   getSnapshotBeforeUpdate(previous: FocusFrameProps) {
-    const { area: { current: area }, picture: next, pressed } = this.props;
+    const { area: { current: area }, picture: next, held } = this.props;
     const before = previous.picture;
-    if (!area || !before || next?.kind !== 'dock' || !next.layout.scrolls || pressed.current.size
-      || before.owner !== next.owner || before.tab !== next.tab) return null;
-    if (area.querySelector('[data-pane-dock] [data-dock-dragging]')) return null;
-    if (before.kind === 'dock' && before.box.width === next.box.width && before.layout.width === next.layout.width
+    if (!area || !before || !next || before.owner !== next.owner || before.tab !== next.tab) {
+      this.pending = null;
+      return null;
+    }
+    if (before === next) return null;
+    if (before.kind === 'dock' && next.kind === 'dock' && before.box.width === next.box.width && before.layout.width === next.layout.width
       && before.layout.placesKey === next.layout.placesKey) return null;
+    if ((before.kind === 'one' && next.kind === 'one') || (before.kind === 'pair' && next.kind === 'pair'
+      && before.box.width === next.box.width && before.share === next.share && before.side === next.side)) return null;
+    if (!held.current && (next.kind !== 'dock' || !next.layout.scrolls)) return null;
+    if (this.pending) {
+      this.checkScroll();
+      return this.pending;
+    }
     const at = area.ownerDocument.activeElement;
-    if (!at) return null;
-    const pane = paneAround(area, at);
-    if (!pane || pane.closest('[hidden], [inert]')) return null;
+    const pane = at && paneAround(area, at);
     // ResizeObserver reports after the viewport resized. The old cards still stand in their previous places.
     const width = before.kind !== 'one' && before.box.width > 0 && area.offsetWidth > 0
       ? area.clientWidth + before.box.width - area.offsetWidth : area.clientWidth;
-    return horizontallyVisible(area, at, width) ? at : null;
+    const target = at && pane && !pane.closest('[hidden], [inert]') && horizontallyVisible(area, at, width) ? at : null;
+    return { target, offset: area.scrollLeft };
   }
 
-  componentDidUpdate(_previous: FocusFrameProps, _state: object, at: Element | null) {
-    const { area: { current: area }, picture, pressed, dockCommitted } = this.props;
-    if (!at || !area || picture?.kind !== 'dock' || pressed.current.size || !dockCommitted()
+  componentDidUpdate(_previous: FocusFrameProps, _state: object, snapshot: LayoutReveal | null) {
+    const area = this.props.area.current;
+    if (!snapshot || !area) return;
+    if (this.props.held.current) {
+      this.pending = snapshot;
+      if (area.ownerDocument.activeElement !== snapshot.target) snapshot.target = null;
+      // Resizing can clamp scrollLeft without a manual scroll.
+      snapshot.offset = clampOffset(area, snapshot.offset);
+    } else this.reveal(snapshot.target);
+  }
+
+  checkScroll = () => {
+    const area = this.props.area.current;
+    if (area && this.pending?.target && area.scrollLeft !== clampOffset(area, this.pending.offset)) {
+      this.pending.target = null;
+    }
+  };
+
+  leaveFocus = (at: Element) => {
+    // A window losing focus sends focusout while its active element stays put.
+    if (this.pending?.target === at && at.ownerDocument.activeElement !== at) this.pending.target = null;
+  };
+
+  componentWillUnmount() { this.pending = null; }
+
+  isPointerDragging() {
+    return !!this.props.area.current?.querySelector('[data-pane-dock] [data-dock-shield]');
+  }
+
+  revealForFocus(picture: Extract<Picture, { kind: 'dock' }>, area: HTMLElement, pane: HTMLElement, focused?: Element) {
+    this.checkScroll();
+    picture.part.revealPane(area, pane, focused);
+    if (this.pending) this.pending.offset = area.scrollLeft;
+  }
+
+  finishHold = () => {
+    this.checkScroll();
+    const at = this.pending?.target;
+    this.pending = null;
+    if (at) this.reveal(at);
+  };
+
+  private reveal(at: Element | null) {
+    const { area: { current: area }, picture, dockCommitted } = this.props;
+    if (!at || !area || picture?.kind !== 'dock' || !picture.layout.scrolls || !dockCommitted()
       || area.ownerDocument.activeElement !== at || horizontallyVisible(area, at)) return;
     const pane = paneAround(area, at);
     if (pane && !pane.closest('[hidden], [inert]')) picture.part.revealPane(area, pane, at);
@@ -115,13 +170,13 @@ function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElemen
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  * All that is done to the focus for an address uses the places of the current drawing.
  */
-export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, layoutFocus, working, resize, arrange, closePane, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
   main?: ReactNode; shownTab?: RefObject<string | null>; menuId?: string; revision?: number; reportDownload?: (error: unknown) => void;
   mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
   /** An approval review stands over the panes. */ covered: boolean;
   /** The code of the tab list could not be loaded. */ gaveUp: boolean;
   /** The address has a menu screen. */ page: boolean;
-  area: RefObject<HTMLElement | null>; working: string;
+  area: RefObject<HTMLElement | null>; layoutFocus?: RefObject<PaneLayoutFocus | null>; working: string;
   resize?: ((tab: string, side: string, share: number) => void) | null;
   arrange?: (tab: string, tree: LayoutNode) => void;
   onWork?: (pane: string) => void;
@@ -266,7 +321,9 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // The boundary can reject the dock in the same commit that presents the cards.
   const dockCommitted = () => !dock || failure !== null || committed.current === dock;
   const reveal = (pane: HTMLElement, focused?: Element) => {
-    if (scrolls && area.current) dock?.part.revealPane(area.current, pane, focused);
+    if (!scrolls || !dock || !area.current) return;
+    if (layoutFocus?.current) layoutFocus.current.revealForFocus(dock, area.current, pane, focused);
+    else dock.part.revealPane(area.current, pane, focused);
   };
 
   /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */

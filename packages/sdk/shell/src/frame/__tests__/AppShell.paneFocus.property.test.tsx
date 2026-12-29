@@ -4,18 +4,30 @@
  * and content width             | tab list arrives, dock code arrives, dock fails, Retry
  * Scroll offset                 | manual scroll, keyboard focus, shell focus, moved layout
  * Focused control and visibility| press with/without native focus, Tab, controls handing off focus
- * Last input and held pointer   | press, hold, right button with no release, release, Tab, Escape
+ * Last input and held pointer   | press, hold, divider/tab drag, drop, release, cancel, blur, Tab, Escape
  * Maximized card                | size button, Escape, address/width changes, Retry
  * Dock ready / waiting / failed | delivery of list or code, dock failure, Retry
  */
 
-import { act, fireEvent } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import * as shell from '../../tabs/__tests__/test-support';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
 import { tabDockModule } from '../usePanes';
-import { dock, first, geometry, group, probe, readDrawing, resize, seed, side, split } from './test-support';
+import { dock, first, geometry, group, MAIN_CARD_ID, probe, readDrawing, resize, seed, side, split } from './test-support';
+
+vi.mock('@ap/components/dock', async importOriginal => {
+  const actual = await importOriginal<typeof import('@ap/components/dock')>();
+  const { createElement, useMemo } = await import('react');
+  const ignoreGeometryReport = () => {};
+  return { ...actual, DockLayout: function ProjectedDock({ outside, ...props }: React.ComponentProps<typeof actual.DockLayout>) {
+    // jsdom has no CSS layout. Keep the shell's projected card boxes as the
+    // fixture's source of geometry, including when Retry remounts the dock.
+    const projectedOutside = useMemo(() => outside && { ...outside, onPlaces: ignoreGeometryReport }, [outside]);
+    return createElement(actual.DockLayout, { ...props, outside: projectedOutside });
+  } };
+});
 
 const ids = ['s1', 's2', 's3'];
 const menus = ['b', 'c', 'b-detail'];
@@ -30,6 +42,7 @@ const actions = [
   'press', 'press without focus', 'hold', 'right button with no release', 'release', 'Tab', 'open', 'choose', 'close',
   'Back', 'Forward', 'size', 'size without focus', 'Escape', 'scroll', 'resize',
   'delay list', 'list arrives', 'code arrives', 'dock fails', 'Retry',
+  'drag divider', 'drag tab', 'drop', 'pointercancel', 'blur', 'resize under hold', 'scroll under hold',
 ] as const;
 type Action = typeof actions[number];
 const stepArb = fc.record({
@@ -59,16 +72,48 @@ function visible(element: Element | null): element is HTMLElement {
 }
 
 function installGeometry() {
-  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-    if (this.closest('[data-pane-dock]')) return new DOMRect();
+  const cardBox = (card: HTMLElement, area: HTMLElement) => {
+    const px = (edge: string) => Number.parseFloat(card.style.getPropertyValue(`--pane-${edge}`));
+    return new DOMRect((px('left') || 0) - area.scrollLeft, px('top') || 0, px('width') || geometry.width, px('height') || 700);
+  };
+  const controlled = (control: Element, area: HTMLElement, index = 0) => {
+    const id = control.getAttribute('aria-controls')?.split(' ')[index];
+    const card = id ? document.getElementById(id) : null;
+    return card && cardBox(card, area);
+  };
+  vi.mocked(Element.prototype.getBoundingClientRect).mockClear().mockImplementation(function (this: Element) {
+    const area = this.closest<HTMLElement>(areaSelector);
+    if (!area) return new DOMRect(0, 0, geometry.width, 700);
+    const root = this.closest('[data-pane-dock]');
+    if (root) {
+      const frame = this.closest('[data-dock-group]');
+      if (this.matches('[data-dock-separator]')) {
+        const before = controlled(this, area);
+        const after = controlled(this, area, 1);
+        if (!before || !after) return new DOMRect();
+        return this.getAttribute('aria-orientation') === 'vertical'
+          ? new DOMRect(before.right, before.top, after.left - before.right, before.height)
+          : new DOMRect(before.left, before.bottom, before.width, after.top - before.bottom);
+      }
+      if (!frame) return new DOMRect(8 - area.scrollLeft, 8, area.scrollWidth - 16, 684);
+      const active = frame.querySelector('[data-tab-panel-id][aria-selected="true"]');
+      const bounds = active && controlled(active, area);
+      if (!bounds) return new DOMRect();
+      const tab = this.closest('[data-tab-panel-id]');
+      if (tab) {
+        const tabs = [...frame.querySelectorAll('[data-tab-panel-id]')];
+        return new DOMRect(bounds.left + 8 + 80 * tabs.indexOf(tab), bounds.top, 72, 24);
+      }
+      // Host cards already have the projected boxes. Reporting them from the dock
+      // models the same layout before and after its live measurements take over.
+      return bounds;
+    }
     const card = this.closest<HTMLElement>(cardSelector);
     if (!card) return new DOMRect(0, 0, geometry.width, 700);
-    const area = card.parentElement!;
-    const width = Number.parseFloat(card.style.getPropertyValue('--pane-width')) || geometry.width;
-    const left = (Number.parseFloat(card.style.getPropertyValue('--pane-left')) || 0) - area.scrollLeft;
-    if (this === card) return new DOMRect(left, 0, width, 700);
-    if (this.matches(sizeSelector)) return new DOMRect(left + width - 36, 0, 28, 24);
-    return new DOMRect(left + 16, 80, 100, 24);
+    const bounds = cardBox(card, area);
+    if (this === card) return bounds;
+    if (this.matches(sizeSelector)) return new DOMRect(bounds.right - 36, bounds.top, 28, 24);
+    return new DOMRect(bounds.left + 16, bounds.top + 80, 100, 24);
   });
 }
 
@@ -99,28 +144,32 @@ function inView(element: HTMLElement | null, area: HTMLElement, offset = area.sc
   const { left } = area.getBoundingClientRect();
   const shift = area.scrollLeft - offset;
   if (bounds.width === 0) return false;
-  if (element.matches(cardSelector) && bounds.width > area.clientWidth) {
+  if (bounds.width > area.clientWidth) {
     return bounds.right + shift > left && bounds.left + shift < left + area.clientWidth;
   }
   return bounds.left + shift >= left - 1 && bounds.right + shift <= left + area.clientWidth + 1;
 }
 
 function picture(area: HTMLElement) {
-  const drawing = readDrawing();
+  const boxes = [...document.querySelectorAll<HTMLElement>(cardSelector)].flatMap(card =>
+    card.hidden || (card.id === MAIN_CARD_ID && card.querySelector(':scope > *[hidden]:not([data-side-scroll])'))
+      ? []
+      : [[card.id, ['left', 'top', 'width', 'height'].map(edge => card.style.getPropertyValue(`--pane-${edge}`))]]);
   const active = document.activeElement as HTMLElement | null;
   return {
-    drawing,
     active,
     inView: inView(active, area),
     offset: area.scrollLeft,
     width: area.clientWidth,
     content: area.scrollWidth,
-    places: JSON.stringify([drawing.basis, drawing.stack, drawing.cards.filter(card => !card.hidden).map(card => [card.id, card.box])]),
+    places: JSON.stringify([area.style.getPropertyValue('--split-basis'), area.classList.contains('flex-col'), boxes]),
   };
 }
 
-function pointer(target: HTMLElement, type: 'pointerdown' | 'pointerup', button = 0) {
-  const event = new MouseEvent(type, { bubbles: true, button, buttons: type === 'pointerup' ? 0 : button === 2 ? 2 : 1 });
+function pointer(target: HTMLElement, type: 'pointerdown' | 'pointerup' | 'pointermove' | 'pointercancel', button = 0, dx = 0) {
+  const { left, top, width, height } = target.getBoundingClientRect();
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, buttons: type === 'pointerup' ? 0 : button === 2 ? 2 : 1,
+    clientX: left + width / 2 + dx, clientY: top + Math.min(height / 2, 20) });
   Object.defineProperty(event, 'pointerId', { value: 1 });
   fireEvent(target, event);
 }
@@ -140,6 +189,7 @@ const pick = <T,>(options: readonly T[], index: number): T | undefined => option
 const sideSet = () => JSON.stringify(shell.main.sides.map(pane => pane.id).sort());
 const seeds = (process.env.PANE_FOCUS_SEEDS ?? '5067').split(',').map(Number);
 const runs = Number(process.env.PANE_FOCUS_RUNS ?? 36);
+const replay = process.env.PANE_FOCUS_PATH;
 
 function mountTab(withHistory: boolean) {
   const arrange = () => seed(split(group(['p0']), ...ids.map(id => group([id]))), ids,
@@ -178,6 +228,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       { weight: 1, arbitrary: shuffled(['size', 'size without focus', 'Tab', 'Escape', 'resize', 'dock fails', 'Retry', 'resize']) },
       { weight: 1, arbitrary: shuffled(['press', 'Tab', 'scroll', 'Back', 'delay list', 'hold', 'list arrives', 'release']) },
       { weight: 1, arbitrary: shuffled(['right button with no release', 'Tab', 'Escape', 'resize', 'choose', 'Back']) },
+      { weight: 2, arbitrary: shuffled(['drag divider', 'drag tab', 'Escape', 'resize under hold', 'scroll under hold', 'release', 'drop', 'blur', 'pointercancel']) },
       { weight: 2, arbitrary: recoverySteps },
     ),
   });
@@ -187,6 +238,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
     probe.releaseList = undefined;
     probe.breakDock = false;
     probe.reports.length = 0;
+    consoleErrors.mockClear();
     resetLiveTabsForTests();
     status = lateCode ? { status: 'loading' } : ready;
     const trace = [`width ${width}${lateCode ? ', waiting for code' : ''}${withHistory ? ', three cards with a four-card Back entry' : ''}`];
@@ -198,22 +250,32 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
     try {
       const area = getArea();
       const scrollport = installScrollport(area);
-      let held: { target: HTMLElement; releaseExpected: boolean } | undefined;
+      let held: { target: HTMLElement; kind: 'pointer' | 'missing release' | 'divider' | 'cancelled divider' | 'tab' } | undefined;
+      let firstHeldChange: { target: HTMLElement | null } | undefined;
       let claimedFocus: HTMLElement | undefined;
-      let lastInput: 'key' | 'pointer' | null = null;
       let furthest = withHistory ? 1 : 0;
       let sawMaximized = false;
       let retired = false;
       await shell.settle();
+      if (!lateCode) await waitFor(() => {
+        expect(dock()).toBeTruthy();
+        expect(side('s3')?.querySelector('input')).toBeTruthy();
+      });
       let reportedSides = sideSet();
+      let before = picture(area);
 
       for (const { action, choice } of steps) {
         // LiveTabs reports a new address before input can reach its size controls, except when this fixture withholds the report.
         if (probe.holdList && reportedSides !== sideSet() && (action === 'size' || action === 'size without focus' || action === 'Escape')) continue;
-        const before = picture(area);
+        // A press ends older requests. A new request can still arrive while
+        // the pointer is held, just like a layout change or async delivery.
+        if (held && !(['release', 'Tab', 'Escape', 'resize', 'resize under hold', 'scroll under hold', 'drop', 'pointercancel', 'blur', 'choose', 'list arrives', 'code arrives', 'dock fails', 'Back', 'Forward'] as Action[]).includes(action)) continue;
+        if (!held && (action === 'resize under hold' || action === 'scroll under hold')) continue;
+        if (held?.kind === 'tab' && (action === 'Tab' || action === 'Escape' || action === 'choose')) continue;
+        const heldBefore = held !== undefined;
+
         const cards = [first(), ...shell.main.sides.map(({ id }) => side(id))].filter(visible);
         const controls = cards.flatMap(card => [...card.querySelectorAll<HTMLElement>(`input, ${sizeSelector}`)].filter(visible));
-        const pressTarget = pick([...controls.filter(control => inView(control, area)), outside], choice)!;
         const sizes = cards.flatMap(card => [...card.querySelectorAll<HTMLButtonElement>(sizeSelector)].filter(visible));
         const enlarged = sizes.find(button => button.getAttribute('aria-label') === '원래 크기로');
         const historyIndex = Number(history.state.apIdx);
@@ -228,44 +290,79 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         let manualOffset: number | undefined;
         let detail = '';
 
-        // A press ends older requests. A new request can still arrive while
-        // the pointer is held, just like a layout change or async delivery.
-        if (held && !(['release', 'Tab', 'Escape', 'resize', 'choose', 'list arrives', 'code arrives', 'dock fails', 'Back', 'Forward'] as Action[]).includes(action)) continue;
-
         await act(async () => {
           switch (action) {
             case 'press':
             case 'press without focus':
             case 'hold':
             case 'right button with no release': {
+              const pressTarget = pick([...controls.filter(control => inView(control, area)), outside], choice)!;
               const lostRelease = action === 'right button with no release';
               pointer(pressTarget, 'pointerdown', lostRelease ? 2 : 0);
-              lastInput = 'pointer';
               if (action === 'press' || (action === 'hold' && choice % 2 === 0)) {
                 focusIntent = pressTarget;
                 nativeFocus(pressTarget);
               } else if (visible(before.active)) focusIntent = before.active;
-              if (action === 'hold' || lostRelease) held = { target: pressTarget, releaseExpected: !lostRelease };
+              if (action === 'hold' || lostRelease) held = { target: pressTarget, kind: lostRelease ? 'missing release' : 'pointer' };
               else pointer(pressTarget, 'pointerup');
               detail = [pressTarget.closest(cardSelector)?.id ?? 'outside', pressTarget.matches(sizeSelector) ? 'size' : pressTarget.tagName.toLowerCase()].join(' ');
               break;
             }
             case 'release':
-              if (held?.releaseExpected) {
+              if (held && held.kind !== 'missing release' && held.kind !== 'tab') {
                 pointer(held.target.isConnected ? held.target : document.body, 'pointerup');
                 held = undefined;
               }
               break;
+            case 'drag divider':
+            case 'drag tab': {
+              const selector = action === 'drag divider' ? '[data-dock-separator]' : '[data-tab-panel-id][draggable="true"]';
+              const target = pick([...area.querySelectorAll<HTMLElement>(`[data-pane-dock] ${selector}`)].filter(item => inView(item, area)), choice);
+              if (!target) break;
+              pointer(target, 'pointerdown');
+              if (action === 'drag divider') {
+                pointer(target, 'pointermove', 0, 24);
+                held = { target, kind: target.closest('[data-dock-resizing]') ? 'divider' : 'pointer' };
+              } else {
+                fireEvent.dragStart(target);
+                pointer(target, 'pointercancel');
+                held = { target, kind: 'tab' };
+              }
+              detail = target.getAttribute('aria-controls') ?? '';
+              break;
+            }
+            case 'drop':
+              if (held?.kind === 'tab') {
+                // Drop outside the dock, then deliver dragend even for a detached source.
+                fireEvent.drop(outside);
+                fireEvent.dragEnd(held.target);
+                held = undefined;
+              }
+              break;
+            case 'pointercancel':
+              if (held && held.kind !== 'tab') {
+                pointer(held.target.isConnected ? held.target : document.body, 'pointercancel');
+                held = undefined;
+              }
+              break;
+            case 'blur':
+              if (before.active) {
+                fireEvent.blur(before.active);
+                fireEvent.focusOut(before.active);
+              }
+              fireEvent.blur(window);
+              if (held?.kind !== 'tab') held = undefined;
+              break;
             case 'Tab': {
-              const stops = [...controls, outside];
+              const dockStops = [...area.querySelectorAll<HTMLElement>('[data-pane-dock] [role="tab"][tabindex="0"], [data-pane-dock] [data-dock-separator]')].filter(visible);
+              const stops = [...dockStops, ...controls, outside];
               const shiftKey = choice % 2 !== 0;
               const from = stops.indexOf(before.active!);
               const to = from < 0 ? (shiftKey ? stops.length - 1 : 0) : (from + (shiftKey ? -1 : 1) + stops.length) % stops.length;
               focusIntent = stops[to];
               fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
               nativeFocus(focusIntent);
-              lastInput = 'key';
-              held = undefined;
+              if (held?.kind !== 'divider') held = undefined;
               detail = `${focusIntent.closest(cardSelector)?.id ?? 'outside'}${shiftKey ? ' backwards' : ''}`;
               break;
             }
@@ -308,7 +405,6 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               if (!button || !inView(button, area)) break;
               const card = button.closest<HTMLElement>(cardSelector)!;
               detail = card.id;
-              lastInput = 'pointer';
               claimedFocus = undefined;
               if (enlarged) buttonRestore = card;
               else {
@@ -320,7 +416,11 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               break;
             }
             case 'Escape': {
-              lastInput = 'key';
+              if (held?.kind === 'divider') {
+                fireEvent.keyDown(before.active ?? document.body, { key: 'Escape' });
+                held = { ...held, kind: 'cancelled divider' };
+                break;
+              }
               held = undefined;
               const target = before.active ?? document.body;
               const card = enlarged?.closest<HTMLElement>(cardSelector);
@@ -344,12 +444,14 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               break;
             }
             case 'scroll':
+            case 'scroll under hold':
               area.scrollLeft = (area.scrollWidth - area.clientWidth) * (choice % 4) / 3;
               manualOffset = area.scrollLeft;
               fireEvent.scroll(area);
               detail = String(area.scrollLeft);
               break;
-            case 'resize': {
+            case 'resize':
+            case 'resize under hold': {
               const next = pick(widths, choice)!;
               resize(next);
               detail = String(next);
@@ -384,11 +486,11 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               shellMayFocus = true;
               if (choice % 2 === 0) claimedFocus = undefined;
               click(button, choice % 2 === 0);
-              lastInput = 'pointer';
               break;
             }
           }
         });
+        if ((heldBefore && !held) || action === 'size' || action === 'size without focus' || action === 'Retry') await shell.settle();
         if (!probe.holdList) reportedSides = sideSet();
         if (addressChanged) furthest = Number(history.state.apIdx);
         scrollport.settle();
@@ -402,11 +504,20 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         const wouldClip = !inView(after.active, area, previousOffset);
         const wrote = scrollport.writes.length > writes;
         const pointerHeld = Boolean(held);
-        const keyboardFocus = action === 'Tab' && lastInput === 'key' && after.active !== before.active;
+        const keyboardFocus = action === 'Tab' && after.active !== before.active;
         const focusedByShell = shellMayFocus && after.active !== before.active && area.contains(after.active);
         const restoreFocus = buttonRestore?.querySelector<HTMLElement>(sizeSelector);
         const chosenCard = chosen === undefined ? null : chosen === '' ? first() : side(chosen);
-        const revealChoice = chosenCard?.contains(after.active) && wouldClip;
+        const choiceTarget = chosenCard?.contains(after.active)
+          ? chosenCard.getBoundingClientRect().width <= after.width ? chosenCard : after.active
+          : null;
+        const revealChoice = choiceTarget !== null && !inView(choiceTarget, area, previousOffset);
+        if (pointerHeld && changed && !firstHeldChange) firstHeldChange = { target: before.inView ? before.active : null };
+        if ((manualOffset !== undefined && manualOffset !== before.offset) || !retained) {
+          if (firstHeldChange) firstHeldChange.target = null;
+        }
+        const deferredReveal = !pointerHeld && firstHeldChange?.target === after.active && after.active !== null;
+        if (!pointerHeld) firstHeldChange = undefined;
 
         if (focusIntent) claimedFocus = focusIntent;
         if (visible(claimedFocus ?? null)) expect(after.active === claimedFocus, `focus taken: ${context}`).toBe(true);
@@ -420,11 +531,13 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
           expect(inView(restoreFocus, area), `restore visibility: ${context}`).toBe(true);
           claimedFocus = restoreFocus;
         }
-        if (action !== 'scroll' && !pointerHeld && keptInView) {
+        if (keyboardFocus && area.contains(after.active)) expect(after.inView, `key focus clipped: ${context}`).toBe(true);
+        if (choiceTarget) expect(inView(choiceTarget, area), `chosen card clipped: ${context}`).toBe(true);
+        if (manualOffset === undefined && !pointerHeld && (keptInView || deferredReveal)) {
           expect(after.inView, `retained focus clipped: ${context}`).toBe(true);
         }
         const otherShellFocus = focusedByShell && chosen === undefined;
-        if (action !== 'scroll' && !(keyboardFocus || otherShellFocus || revealChoice || restoreFocus || (keptInView && wouldClip && !pointerHeld))) {
+        if (manualOffset === undefined && !(keyboardFocus || otherShellFocus || revealChoice || restoreFocus || ((keptInView || deferredReveal) && wouldClip && !pointerHeld))) {
           expect(wrote, `unexpected horizontal scroll ${before.offset} → ${after.offset}: ${context}`).toBe(false);
           expect(after.offset, context).toBe(previousOffset);
         }
@@ -433,8 +546,10 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
           expect(after.offset, `manual scroll undone: ${context}`).toBe(manualOffset);
         }
 
-        const dockReady = dock() && !after.drawing.dockHidden && !after.drawing.retry && !after.drawing.loading;
-        if (!after.drawing.visibleNotice && !after.drawing.loading) {
+        const dockElement = dock();
+        const loading = !!area.querySelector('[data-pane-loading]');
+        const dockReady = dockElement && !dockElement.hidden && !loading && !retry();
+        if (!loading && !document.querySelector('[data-shell-boundary]:not([hidden] *)')) {
           const nowMaximized = sizesForDrawing().some(button => button.getAttribute('aria-label') === '원래 크기로');
           if (dockReady && buttonRestore) expect(nowMaximized, `restore did not end maximize: ${context}`).toBe(false);
           if (retired) expect(nowMaximized, `retired maximize: ${context}`).toBe(false);
@@ -442,11 +557,12 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
           sawMaximized ||= nowMaximized;
         }
         if (dockReady && action === 'Retry' && detail === 'activate') {
-          const tabs = after.drawing.groups.flatMap(group => group.tabs);
+          const drawing = readDrawing();
+          const tabs = drawing.groups.flatMap(group => group.tabs);
           expect(tabs.map(tab => tab.id).sort(), `missing tab: ${context}`)
             .toEqual([first().id, ...shell.main.sides.map(({ id }) => side(id).id)].sort());
-          const active = after.drawing.groups.filter(group => !group.hidden).flatMap(group => group.tabs.filter(tab => tab.active));
-          const front = after.drawing.cards.filter(card => !card.hidden && !card.inert && card.mounted);
+          const active = drawing.groups.filter(group => !group.hidden).flatMap(group => group.tabs.filter(tab => tab.active));
+          const front = drawing.cards.filter(card => !card.hidden && !card.inert && card.mounted);
           expect(front.map(card => card.id).sort(), `missing Retry card: ${context}`).toEqual(active.map(tab => tab.id).sort());
           expect(front.length, `empty Retry: ${context}`).toBeGreaterThan(0);
         }
@@ -455,16 +571,26 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         const unexpected = consoleErrors.mock.calls.slice(errors).flat().map(String)
           .filter(message => /Too many re-renders|Maximum update depth exceeded/.test(message));
         expect(unexpected, `render loop: ${context}`).toEqual([]);
+        before = after;
       }
     } finally {
       probe.breakDock = false;
       probe.holdList = false;
       probe.releaseList = undefined;
       view.unmount();
+      view.container.remove();
       outside.remove();
     }
-  }), { seed: randomSeed, numRuns: runs, path: process.env.PANE_FOCUS_PATH });
-}, seeds.length === 1 && runs <= 48 ? 30_000 : Math.max(120_000, runs * 1_000));
+  }), { seed: randomSeed, numRuns: runs + 2, path: replay, endOnFailure: replay !== undefined, examples: [
+    [{ width: 1060, lateCode: false, withHistory: true, steps: [
+      { action: 'press', choice: 4 }, { action: 'drag divider', choice: 0 }, { action: 'Escape', choice: 0 },
+      { action: 'resize under hold', choice: 1 }, { action: 'release', choice: 0 },
+    ] }],
+    [{ width: 810, lateCode: false, withHistory: false, steps: [
+      { action: 'Tab', choice: 1 }, { action: 'Tab', choice: 1 },
+    ] }],
+  ] });
+}, Math.max(120_000, runs * 1_000));
 
 function sizesForDrawing() {
   return [...getArea().querySelectorAll<HTMLElement>(sizeSelector)].filter(visible);

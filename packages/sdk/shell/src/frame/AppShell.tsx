@@ -189,14 +189,14 @@ function ShellLayout({ children }: { children: ReactNode }) {
     wasOpen.current = surfaceOpen;
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
+  const layoutFocus = useRef<PaneLayoutFocus>(null);
   const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
+    area: mainArea, layoutFocus, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
     main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
-  const pressed = useRef(new Set<number>());
-  const lastInputIsKey = useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs, pressed });
+  const { lastInputIsKey, held } = useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs, layoutFocus });
   const { shown } = panes;
   const pair = shown?.kind === 'pair' ? shown : null;
   const dock = shown?.kind === 'dock' ? shown : null;
@@ -247,8 +247,9 @@ function ShellLayout({ children }: { children: ReactNode }) {
       {menuTabs.strip(pair?.stacked ?? false, inFront)}
       {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <PaneLayoutFocus area={mainArea} picture={panes.picture} pressed={pressed} dockCommitted={panes.dockCommitted}>
-      <div ref={mainArea} data-board-window-area onFocusCapture={panes.onFocusCapture && (event => {
+      <PaneLayoutFocus ref={layoutFocus} area={mainArea} picture={panes.picture} held={held} dockCommitted={panes.dockCommitted}>
+      <div ref={mainArea} data-board-window-area onScroll={() => layoutFocus.current?.checkScroll()} onBlurCapture={event => layoutFocus.current?.leaveFocus(event.target)}
+        onFocusCapture={panes.onFocusCapture && (event => {
         if (lastInputIsKey()) panes.onFocusCapture?.(event);
       })} style={{
         '--split-basis': pair?.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px`,

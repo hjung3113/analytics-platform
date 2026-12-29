@@ -4,6 +4,7 @@ import type { useMainTabOptional } from '@ap/kernel/host';
 import { isFocusUnclaimed } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MAIN_PANE, paneElementId } from './sideSplit';
+import type { PaneLayoutFocus } from './usePanes';
 
 /** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
@@ -28,14 +29,15 @@ function focusedPane(working: string | null): string | null {
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
-export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }: {
+export function useSideFocus({ mainTab, drawn, working, onPersonActs, layoutFocus }: {
   mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
-  pressed?: RefObject<Set<number>>;
+  layoutFocus?: RefObject<PaneLayoutFocus | null>;
 }) {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
   const drawnRequest = useRef(mainTab?.focusRequest);
   const lastKey = useRef(true);
+  const held = useRef(false);
   useLayoutEffect(() => { drawnRequest.current = mainTab?.focusRequest; });
   useLayoutEffect(() => {
     if (!sideFocus) return;
@@ -45,19 +47,61 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }:
       const now = sideFocus.get();
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
-    const pointers = pressed?.current;
-    const onBlur = () => { lastKey.current = false; pointers?.clear(); };
+    const pointers = new Set<number>();
+    let nativeDrag: HTMLElement | null = null;
+    let afterRelease: ReturnType<typeof setTimeout> | undefined;
+    const finish = (afterEvent = false) => {
+      if (pointers.size || nativeDrag || !held.current) return;
+      clearTimeout(afterRelease);
+      const flush = () => {
+        if (pointers.size || nativeDrag) return;
+        held.current = false;
+        layoutFocus?.current?.finishHold();
+      };
+      // Pointerup and drop handlers still need the old hit positions, as does the click that follows pointerup.
+      if (afterEvent) afterRelease = setTimeout(flush, 0);
+      else flush();
+    };
+    const clearDrag = () => {
+      nativeDrag?.removeEventListener('dragend', endDrag);
+      nativeDrag = null;
+    };
+    const endDrag = () => {
+      if (!nativeDrag) return;
+      clearDrag();
+      finish(true);
+    };
+    const onBlur = () => { lastKey.current = false; pointers.clear(); finish(true); };
     const onPointerDown = (event: PointerEvent) => {
       lastKey.current = false;
-      pointers?.add(event.pointerId);
+      clearTimeout(afterRelease);
+      // Native drag suppresses pointer input. A new press retires a drag
+      // whose detached source never sent dragend.
+      clearDrag();
+      pointers.add(event.pointerId);
+      held.current = true;
       onPress(event);
     };
-    const onRelease = (event: PointerEvent) => { pointers?.delete(event.pointerId); };
+    const onRelease = (event: PointerEvent) => {
+      if (pointers.delete(event.pointerId)) finish(true);
+    };
+    const onDragStart = (event: DragEvent) => {
+      const source = event.target;
+      if (!(source instanceof HTMLElement) || !source.draggable || !source.closest('[data-pane-dock] [data-dock-group]')) return;
+      clearDrag();
+      nativeDrag = source;
+      held.current = true;
+      // Native dragstart is followed by pointercancel. Dragend can target the detached source.
+      source.addEventListener('dragend', endDrag);
+      queueMicrotask(() => { if (event.defaultPrevented && nativeDrag === source) endDrag(); });
+    };
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
       lastKey.current = true;
-      // The last input decides, and a native context menu can take the release of its press.
-      pointers?.clear();
+      // A key can end a press whose release was lost. A dock drag that is still
+      // running owns its pointer until release or cancellation.
+      if (pointers.size && !layoutFocus?.current?.isPointerDragging()) pointers.clear();
+      finish();
       if (!event.repeat) onPress(event);
     };
     const onFocus = () => {
@@ -70,6 +114,8 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }:
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('pointerup', onRelease, true);
     document.addEventListener('pointercancel', onRelease, true);
+    document.addEventListener('dragstart', onDragStart, true);
+    document.addEventListener('drop', endDrag, true);
     window.addEventListener('blur', onBlur);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
@@ -78,11 +124,15 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }:
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('pointerup', onRelease, true);
       document.removeEventListener('pointercancel', onRelease, true);
-      pointers?.clear();
+      document.removeEventListener('dragstart', onDragStart, true);
+      document.removeEventListener('drop', endDrag, true);
+      clearDrag();
+      clearTimeout(afterRelease);
+      held.current = false;
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
     };
-  }, [sideFocus, page, onPersonActs, pressed]);
-  return () => lastKey.current;
+  }, [sideFocus, page, onPersonActs, layoutFocus]);
+  return { lastInputIsKey: () => lastKey.current, held };
 }

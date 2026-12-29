@@ -475,7 +475,7 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(right).toBeInViewport({ ratio: 1 });
 });
 
-test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스를 유지하며 다시 보인다 (#5067 C11)', async ({ page }) => {
+test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스를 유지하며 다시 보인다 (#5067 C11)', async ({ page }, testInfo) => {
   await open(page, 4, FOUR_ACROSS);
   await page.keyboard.press('[');
   const area = paneArea(page);
@@ -493,6 +493,71 @@ test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스�
   await expect(size).toBeFocused();
   await expect(size).toBeInViewport({ ratio: 1 });
   await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await evidence(page, testInfo, '5067-back-revealed-focus');
+});
+
+test('경계 끌기를 취소하고 너비가 줄면 마우스를 놓은 뒤에 포커스가 다시 보인다 (#5067 C13)', async ({ page }, testInfo) => {
+  await open(page, 4, FOUR_ACROSS);
+  await page.keyboard.press('[');
+  await page.setViewportSize({ width: 1720, height: 900 });
+  const area = paneArea(page);
+  const size = card(page, 'p3').locator('[data-pane-maximize]');
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await expect(size).toBeInViewport({ ratio: 1 });
+  const sash = dock(page).getByRole('separator').first();
+  const { x, y, width, height } = await box(sash);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 24, y + height / 2, { steps: 4 });
+  const resizing = dock(page).locator('[data-dock-resizing]');
+  await expect(resizing).toBeAttached();
+  await size.evaluate(el => el.focus({ preventScroll: true }));
+  await page.keyboard.press('Escape');
+  await expect(resizing).toHaveCount(0);
+  await expect(size).toBeFocused();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await expect(size).not.toBeInViewport({ ratio: 1 });
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await page.mouse.up();
+  await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
+  await evidence(page, testInfo, '5067-release-revealed-focus');
+});
+
+test('너비가 줄어도 누른 단추가 클릭을 받은 뒤에 화면을 가로로 스크롤한다 (#5067)', async ({ page }) => {
+  await open(page, 4, FOUR_ACROSS);
+  await page.keyboard.press('[');
+  await page.setViewportSize({ width: 1720, height: 900 });
+  const area = paneArea(page);
+  const size = card(page, 'p3').locator('[data-pane-maximize]');
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await expect(size).toBeInViewport({ ratio: 1 });
+  const first = card(page, '');
+  await first.evaluate(pane => {
+    const button = document.createElement('button');
+    button.textContent = '누름 확인';
+    Object.assign(button.style, { position: 'absolute', left: '8px', top: '64px' });
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => {
+      button.dataset.clickedAt = String(pane.parentElement!.scrollLeft);
+    });
+    pane.append(button);
+  });
+  const target = first.getByRole('button', { name: '누름 확인' });
+  const { x, y, width, height } = await box(target);
+  await size.evaluate(el => el.focus({ preventScroll: true }));
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await expect(size).not.toBeInViewport({ ratio: 1 });
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await page.mouse.up();
+  await expect(target).toHaveAttribute('data-clicked-at', '0');
+  await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
 });
 
 test('다른 메뉴를 옆에 열면 새 화면이 포커스를 받고 오른쪽에 보인다 (#5067 C3)', async ({ page }) => {

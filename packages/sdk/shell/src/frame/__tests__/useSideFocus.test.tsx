@@ -16,7 +16,7 @@ const sideFocus = { get: () => request, end, attach: (reader: Reader) => { reade
 function Host({ drawn = 't', drawnRequest = null, onFocus }: {
   drawn?: string | null; drawnRequest?: typeof request; onFocus?: (lastInputIsKey: boolean) => void;
 }) {
-  const lastInputIsKey = useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
+  const { lastInputIsKey } = useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
   return onFocus ? <button onFocus={() => onFocus(lastInputIsKey())}>Test press</button> : null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
