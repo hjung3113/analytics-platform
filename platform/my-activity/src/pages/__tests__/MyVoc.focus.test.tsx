@@ -479,4 +479,26 @@ describe('VOC detail focus when replaced (#4993)', () => {
       css.remove();
     }
   });
+
+  it('MyVoc: browser back to a rejected address and forward from it keep focus in the body of the page', async () => {
+    vocFetch();
+    const user = userEvent.setup();
+    mountAt(session().adapter, `/voc?v=1&mine=false&focus=${ID_B}`);
+    await user.click(await screen.findByRole('button', { name: '값 지우기' }));
+    const pane = await screen.findByRole('region', { name: 'VOC 상세' });
+    await within(pane).findByText('차트가 안 열립니다 본문', {}, LAZY_MOUNT_WAIT);
+    const bodyControl = within(pane).getByRole('button', { name: '이전 항목 더보기' });
+    bodyControl.focus();
+    expect(document.activeElement === bodyControl).toBe(true);
+
+    window.history.back();
+    const clear = await screen.findByRole('button', { name: '값 지우기' });
+    const heldAround = (element: HTMLElement) => document.activeElement !== document.body && document.activeElement?.contains(element);
+    await waitFor(() => expect(heldAround(clear)).toBe(true));
+
+    clear.focus();
+    window.history.forward();
+    const detail = await screen.findByRole('region', { name: 'VOC 상세' });
+    await waitFor(() => expect(heldAround(detail)).toBe(true));
+  });
 });

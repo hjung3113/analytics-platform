@@ -43,6 +43,8 @@ export default function MyVoc() {
   // Where focus goes once a rejected value is cleared and the list takes the warning's place (never `<body>`).
   const [clearedFocus, setClearedFocus] = useState<PublicVocInitialFocus | undefined>(undefined);
   const listPaneRef = useRef<HTMLDivElement>(null);
+  // The body of the page stays mounted while a rejected address swaps the list and the detail for the warning, and back.
+  const pageHome = useFocusHome<HTMLDivElement>();
   // The detail stays on screen while what is in it is replaced (other VOC, not found, refused), so it is the home of a focus a control inside it loses.
   const detailHome = useFocusHome<HTMLElement>();
   const focusedAction = useRef(-1);
@@ -71,8 +73,11 @@ export default function MyVoc() {
     shown?.focus();
   }, [selection, detailHome.ref]);
 
+  const page = (body: ReactNode) => <PlatformPage layout="fill" bodyInset={parsed.ok ? 'none' : 'default'}>
+    <div className="h-full outline-hidden" {...pageHome}>{body}</div>
+  </PlatformPage>;
   if (!parsed.ok) {
-    return <PlatformPage>
+    return page(
       <StateMessage tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
         title={parsed.unsupported
           ? m('myVocTheVOCListDoesNotSupportThe', { key: parsed.key })
@@ -80,8 +85,8 @@ export default function MyVoc() {
         body={parsed.unsupported
           ? m('myVocTheConditionWasNeitherAppliedNorChanged')
           : m('myVocNothingWasSubstituted')}
-        action={<Button size="sm" variant="secondary" onClick={() => { setClearedFocus(CLEARED_FOCUS[parsed.key]); setPage({ [parsed.key]: null }); }}>{m('myVocClearValue')}</Button>} />
-    </PlatformPage>;
+        action={<Button size="sm" variant="secondary" onClick={() => { setClearedFocus(CLEARED_FOCUS[parsed.key]); setPage({ [parsed.key]: null }); }}>{m('myVocClearValue')}</Button>} />,
+    );
   }
   const { query, focus } = parsed;
   const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailHome.ref}>
@@ -89,7 +94,7 @@ export default function MyVoc() {
     {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
     {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
   </PaneActions>;
-  return <PlatformPage layout="fill" bodyInset="none">
+  return page(
     <FeatureBridge>
       {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list scrolls inside it
           and a `focus` push (which resets #platform-main) never moves the selected row. */}
@@ -107,6 +112,6 @@ export default function MyVoc() {
           </section>
         </div>
       </div>
-    </FeatureBridge>
-  </PlatformPage>;
+    </FeatureBridge>,
+  );
 }
