@@ -77,6 +77,7 @@ const meQueryFn = ({ signal }: { signal: AbortSignal }) => fetchMeViaClient(sign
 export function meBridgeQueryOptions() {
   return {
     queryKey: ME_QUERY_KEY,
+    meta: { sessionIdentity: true },
     queryFn: meQueryFn,
     staleTime: ME_STALE_TIME,
     retry: shouldRetryRateLimit,

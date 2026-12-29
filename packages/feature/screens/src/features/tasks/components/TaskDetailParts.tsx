@@ -183,12 +183,6 @@ export function useTaskDetailParts({
   const { canLink, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
   const queryClient = useQueryClient();
-  const [savedLabel, setSavedLabel] = React.useState<{
-    taskId: string;
-    id: string | null;
-    label: string | null;
-    at: number;
-  } | null>(null);
   const taskQuery = useCheckQuery({
     ...taskDetailQueryOptions(taskId),
   });
@@ -209,7 +203,9 @@ export function useTaskDetailParts({
     enabled: milestoneId !== null,
     staleTime: 30 * 1000,
   });
-  const { data: me } = useMeBridge();
+  const session = useMeBridge();
+  const me = session.data;
+  const confirmedRole = session.isSuccess ? me?.actor.role_level : undefined;
   // Team candidates for the assignee picker: Managed System defaults (FO ADR-0067).
   const managedSystems = useTaskManagedSystems();
   // #377: backend gates Task comment GET+POST behind finding.manage + elevated
@@ -225,11 +221,11 @@ export function useTaskDetailParts({
   const canManageNotes =
     me?.actor.role_level === 'admin' || notesManageQuery.data?.state === 'approved';
   const canWriteNotes = taskQuery.confirmed !== undefined &&
-    (me?.actor.role_level === 'admin' || (notesManageQuery.isSuccess && canManageNotes));
+    (confirmedRole === 'admin' || (notesManageQuery.isSuccess && notesManageQuery.data.state === 'approved'));
   // Status-PATCH authority: Admin, or Developer with finding.manage on the
   // Task's Managed System — the same rule behind the responsibility editor.
   const canManageAssignment =
-    canWriteNotes && (me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer');
+    canWriteNotes && (confirmedRole === 'admin' || confirmedRole === 'developer');
   const statusPermissionReasonId = React.useId();
   const showStatusPermissionReason =
     me !== undefined && notesManageQuery.isSuccess && !canManageAssignment;
@@ -319,25 +315,9 @@ export function useTaskDetailParts({
   const vocLink = (vocId: string) =>
     hostLink(searchHref('/vocs', { view: 'inbox', selected: vocId }));
   const findingLink = (findingId: string) => hostLink(`/findings/${findingId}`);
-  // #1181 fix round 1: after a successful Milestone save the row keeps the
-  // submitted choice's label until the refetched Task and the new Milestone
-  // detail have settled, so it never flashes the old value or `—` in between.
-  // A failed save must not pin the row, so the label is recorded on success
-  // only; entries from another Task are inert.
-  const savedMilestone = savedLabel !== null && savedLabel.taskId === task.id ? savedLabel : null;
-  const taskSaveSettled = savedMilestone === null ||
-    (queryClient.getQueryState(['task', taskId])?.dataUpdatedAt ?? 0) >= savedMilestone.at;
-  const destinationPending =
-    savedMilestone !== null &&
-    savedMilestone.id !== null &&
-    task.milestone_id === savedMilestone.id &&
-    milestoneQuery.data === undefined;
-  const milestoneLabel =
-    savedMilestone !== null && (!taskSaveSettled || destinationPending)
-      ? savedMilestone.label
-      : milestoneQuery.data
-        ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
-        : null;
+  const milestoneLabel = milestoneQuery.data
+    ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
+    : null;
   const overviewBadges = (
     <>
       <InternalTaskBadge status={task.status} />
@@ -477,32 +457,9 @@ export function useTaskDetailParts({
                   milestoneId={milestoneId}
                   valueLabel={milestoneLabel}
                   canEdit={canManageAssignment}
-                  onSave={(nextMilestoneId, key, ifMatch) => {
-                    const options = queryClient.getQueryData<{
-                      items: Array<{ id: string; display_id: string; title: string }>;
-                    }>(['milestones', 'task-options', task.primary_managed_system_id]);
-                    const chosen =
-                      nextMilestoneId === null
-                        ? null
-                        : (options?.items.find((milestone) => milestone.id === nextMilestoneId) ??
-                          null);
-                    const chosenLabel =
-                      chosen === null ? null : `${chosen.display_id} ${chosen.title}`;
-                    return assignTaskMilestone(
-                      task.id,
-                      { milestone_id: nextMilestoneId },
-                      key,
-                      ifMatch,
-                    ).then((saved) => {
-                      setSavedLabel({
-                        taskId: task.id,
-                        id: nextMilestoneId,
-                        label: chosenLabel,
-                        at: Date.now(),
-                      });
-                      return saved;
-                    });
-                  }}
+                  onSave={(nextMilestoneId, key, ifMatch) =>
+                    assignTaskMilestone(task.id, { milestone_id: nextMilestoneId }, key, ifMatch)
+                  }
                 />
               </FieldRow>
             </FieldList>

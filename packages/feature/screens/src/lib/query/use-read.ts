@@ -21,6 +21,24 @@ export type ReadResult<T, E = DefaultError> =
     readonly refetch: (options?: RefetchOptions) => Promise<{ error: E | null }>;
   };
 
+declare const sealed: unique symbol;
+
+export interface Decided<T> {
+  readonly [sealed]: true;
+  readonly value: T;
+}
+
+/** A derived input is available only while all its source reads are confirmed. */
+export function fromConfirmed<Reads extends Record<string, Pick<ReadResult<unknown>, 'confirmed'>>, T>(
+  reads: Reads,
+  pick: (answers: { [Key in keyof Reads]: Exclude<Reads[Key]['confirmed'], undefined> }) => T | undefined,
+): Decided<T> | undefined {
+  const answers = Object.fromEntries(Object.entries(reads).map(([key, read]) => [key, read.confirmed]));
+  if (Object.values(answers).some((answer) => answer === undefined)) return undefined;
+  const value = pick(answers as { [Key in keyof Reads]: Exclude<Reads[Key]['confirmed'], undefined> });
+  return value === undefined ? undefined : { value } as Decided<T>;
+}
+
 export type PagedRead<T, E = DefaultError> = ReadResult<T, E> &
   Pick<UseInfiniteQueryResult<T, E>,
     'hasNextPage' | 'hasPreviousPage' | 'isFetchingNextPage' | 'isFetchingPreviousPage' |

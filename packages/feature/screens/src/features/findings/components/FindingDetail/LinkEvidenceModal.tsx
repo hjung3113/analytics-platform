@@ -101,7 +101,7 @@ export function LinkEvidenceModal({
   }
 
   const isSubmitting = mutation.isPending || recordReading;
-  const submitVoc = armWrite({ candidate: voc.confirmed }, ({ candidate }) =>
+  const submitVoc = armWrite({ candidate: fromConfirmed({ voc }, ({ voc }) => voc) }, ({ candidate }) =>
     canSubmit && !isSubmitting ? (values: LinkEvidenceRequest) => {
       if (values.source_id === candidate.value) send(values);
     } : undefined,
@@ -169,3 +169,4 @@ export function LinkEvidenceModal({
     </Dialog>
   );
 }
+import { fromConfirmed } from '../../../../lib/query/use-read';

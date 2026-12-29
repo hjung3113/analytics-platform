@@ -1,6 +1,7 @@
 import { PermissionDeniedCard } from '../../../components/PermissionDeniedCard';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { rereadFailure, RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
 import { useMeBridge } from '../../../lib/api/me';
 import { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from '../../../lib/copy/enum-labels';
@@ -11,6 +12,7 @@ import { useIsArchivedSystem } from '../../../lib/cross-system/useIsArchivedSyst
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { EvidenceInventoryItem, ListEvidenceInventoryResponse } from '@ap/feature-shared';
 import {
   Button,
@@ -73,7 +75,7 @@ export function EvidenceScreen({ capability = 'finding.read', renderDetail }: Ev
   const { search, write } = useHostSearchWriter('/integration/evidence', validateEvidenceSearch);
   const me = useMeBridge();
   const context = JSON.stringify([search.managedSystem, search.source, search.q]);
-  if (!me.isSuccess || me.isError)
+  if (!me.data || withdrawsRecord(me.error))
     return (
       <ListShell
         list={
@@ -85,13 +87,14 @@ export function EvidenceScreen({ capability = 'finding.read', renderDetail }: Ev
         }
       />
     );
-  const viewer = `${me.data.workspace_id}:${me.data.actor.id}:${me.data.actor.role_level}:${me.dataUpdatedAt}`;
+  const viewer = `${me.data.workspace_id}:${me.data.actor.id}:${me.data.actor.role_level}`;
   return (
     <EvidenceSession
       key={`${viewer}:${context}`}
       search={search}
       write={write}
       viewer={viewer}
+      sessionFailure={rereadFailure(me)}
       capability={capability}
       renderDetail={renderDetail}
     />
@@ -102,12 +105,14 @@ function EvidenceSession({
   search,
   write,
   viewer,
+  sessionFailure,
   capability,
   renderDetail,
 }: {
   search: Search;
   write: (update: (previous: Search) => Search, options?: { replace?: boolean }) => void;
   viewer: string;
+  sessionFailure: RereadFailure | null;
   capability: string;
   renderDetail: EvidenceScreenProps['renderDetail'];
 }) {
@@ -298,7 +303,7 @@ function EvidenceSession({
                   }
                   action={
                     <fieldset disabled={blocked} className="flex items-center gap-2">
-                      <div ref={searchRef}>
+                      <div ref={searchRef} tabIndex={-1}>
                         <SearchInput
                           placeholder={COPY.search}
                           value={draft}
@@ -327,6 +332,9 @@ function EvidenceSession({
                     </fieldset>
                   }
                 />
+                {sessionFailure && (
+                  <RereadFailedNotice failure={sessionFailure} detailRef={searchRef} framed />
+                )}
                 <p className="border-b border-border-subtle px-5 py-3 text-xs text-text-muted">
                   {COPY.description}
                 </p>

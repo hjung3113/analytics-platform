@@ -242,7 +242,7 @@ export function AddEvidenceModal({
   }
 
   const isSubmitting = mutation.isPending || surveyMutation.isPending || recordReading;
-  const submitVoc = armWrite({ candidate: voc.confirmed }, ({ candidate }) =>
+  const submitVoc = armWrite({ candidate: fromConfirmed({ voc }, ({ voc }) => voc) }, ({ candidate }) =>
     canSubmit && !isSubmitting ? (values: AddEvidenceHighlightRequest) => {
       if (values.source_id === candidate.value) send(values);
     } : undefined,
@@ -464,3 +464,4 @@ export function AddEvidenceModal({
     </>
   );
 }
+import { fromConfirmed } from '../../../../lib/query/use-read';

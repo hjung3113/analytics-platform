@@ -485,6 +485,18 @@ describe('TaskMilestoneEditor', () => {
     expect(screen.queryByRole('option', { name: MS2_OPTION })).not.toBeInTheDocument();
   });
 
+  it('blocks an assignment when a successful reload omits the selected Milestone', async () => {
+    const harness = renderHarness({ milestoneId: MS1_ID, valueLabel: MS1_LABEL });
+    await openEditorAndPick(MS2_OPTION);
+    router.config.listResponse = jsonResponse({ items: [MS1] });
+    await act(() => harness.client.refetchQueries({ queryKey: ['milestones', 'task-options', SYSTEM_ID] }));
+    const save = screen.getByRole('button', { name: '저장' });
+    fireEvent.submit(save.closest('form')!);
+    await act(async () => { await Promise.resolve(); });
+    expect(router.requests.filter(({ method, path }) => method === 'POST' && /\/milestone$/.test(path))).toHaveLength(0);
+    expect(save).toBeDisabled();
+  });
+
   describe('progress refresh', () => {
     it.each([
       {

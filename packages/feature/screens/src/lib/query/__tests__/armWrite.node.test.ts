@@ -1,10 +1,14 @@
 import { expect, it, vi } from 'vitest';
 import { armWrite } from '../armWrite';
+import { fromConfirmed } from '../use-read';
 
 it('arms a write only when the selected record is in a confirmed answer and permission is confirmed', () => {
   const save = vi.fn();
   const prepare = (registry: { id: string }[] | undefined, permission: boolean | undefined) =>
-    armWrite({ registry, permission }, ({ registry, permission }) => {
+    armWrite({
+      registry: fromConfirmed({ registry: { confirmed: registry } }, ({ registry }) => registry),
+      permission: fromConfirmed({ permission: { confirmed: permission } }, ({ permission }) => permission),
+    }, ({ registry, permission }) => {
       const target = registry.find(row => row.id === 'selected');
       return target && permission ? (name: string) => save(target.id, name) : undefined;
     });

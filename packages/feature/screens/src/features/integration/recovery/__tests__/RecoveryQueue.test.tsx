@@ -783,6 +783,35 @@ it('appends a bounded continuation without dropping loaded rows or selected deta
   expect(screen.queryByRole('button', { name: '더 불러오기' })).toBeNull();
 });
 
+it('keeps a restored cursor and loaded rows when a later Recovery page is rejected', async () => {
+  let reject = true;
+  const requests = setup({
+    list: (url) => {
+      const later = url.searchParams.get('cursor') === 'later';
+      if (later && reject) return response({ code: 'validation.failed', message: 'Invalid cursor' }, 422);
+      return response({
+        computed_at: time,
+        items: later ? [{ ...item, recovery_item_id: SECOND, reason: '다른 VOC 담당자 배정' }] : [item],
+        total: 2,
+        visible_total: 2,
+        hidden_total: 0,
+        page: later ? { has_more: false } : { has_more: true, cursor: 'later' },
+      });
+    },
+  });
+  const { router } = await mount('/integration?cursor=restored');
+  await screen.findByRole('button', { name: /VOC 담당자 배정이 필요/ });
+  fireEvent.click(await screen.findByRole('button', { name: '더 불러오기' }));
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(router.state.location.search.cursor).toBe('restored');
+  expect(screen.getByRole('button', { name: /VOC 담당자 배정이 필요/ })).toBeVisible();
+  reject = false;
+  fireEvent.click(retry);
+  await screen.findByRole('button', { name: /다른 VOC 담당자 배정/ });
+  expect(requests.filter(({ url }) => url.pathname === '/dashboard/recovery-items')
+    .map(({ url }) => url.searchParams.get('cursor'))).toEqual(['restored', 'later', 'later']);
+});
+
 it('restores a non-first-page cursor with its filter on Back and Forward', async () => {
   setup();
   const { router, history } = await mount('/integration?category=unassigned-voc&cursor=page-two');

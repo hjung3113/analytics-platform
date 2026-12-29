@@ -179,7 +179,7 @@ export function useRecoveryQueueCore(
     enabled: false,
   });
   const current = search.history ? history : list;
-  const cursorError =
+  const cursorError = current.data === undefined && !current.isFetchNextPageError &&
     current.error instanceof ApiError && current.error.code === 'validation.failed';
   useEffect(() => {
     if (cursorError && search.cursor) write({ cursor: undefined }, { replace: true });

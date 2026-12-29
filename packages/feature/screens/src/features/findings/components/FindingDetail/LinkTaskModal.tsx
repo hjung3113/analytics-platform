@@ -72,10 +72,11 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit }: LinkTaskMod
     },
   });
   const busy = mutation.isPending || recordReading;
-  const submit = armWrite({ candidates: tasksQuery.confirmed }, ({ candidates }) =>
-    canSubmit && !busy && candidates.items.some(task =>
-      task.id === selectedTaskId && task.primary_managed_system_id === finding.primary_managed_system_id)
-      ? () => mutation.mutate(selectedTaskId, { onSuccess: () => { if (isSessionCurrent()) onClose(); } })
+  const target = fromConfirmed({ tasks: tasksQuery }, ({ tasks }) => tasks.items.find(task =>
+    task.id === selectedTaskId && task.primary_managed_system_id === finding.primary_managed_system_id));
+  const submit = armWrite({ target }, ({ target }) =>
+    canSubmit && !busy
+      ? () => mutation.mutate(target.id, { onSuccess: () => { if (isSessionCurrent()) onClose(); } })
       : undefined,
   );
 
@@ -149,3 +150,4 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit }: LinkTaskMod
     </Dialog>
   );
 }
+import { fromConfirmed } from '../../../../lib/query/use-read';

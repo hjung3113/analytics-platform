@@ -89,6 +89,7 @@ function installFetch(
       listEvidenceInventoryResponseSchema.parse({ items: [item], page: { has_more: false } }),
     ),
   detail: () => Response | Promise<Response> = () => response(item),
+  me?: () => Response | undefined,
 ) {
   vi.stubGlobal(
     'fetch',
@@ -96,7 +97,7 @@ function installFetch(
       const url = new URL(input, 'http://localhost');
       if (url.pathname === '/me')
         return Promise.resolve(
-          response({
+          me?.() ?? response({
             actor: {
               id: 'actor',
               external_id: 'external',
@@ -577,6 +578,28 @@ it('re-checks source permission on every tab return, in the list and the detail'
     focusManager.setFocused(undefined);
   }
 });
+it('keeps a focused Evidence search draft and selection through a session reread failure', async () => {
+  let outage = false;
+  installFetch(undefined, undefined, () => outage ? response({ code: 'internal.unexpected' }, 503) : undefined);
+  const { client } = await mount();
+  fireEvent.click(await screen.findByRole('button', { name: /월간 다운로드/ }));
+  await screen.findByRole('link', { name: 'Finding 보기' });
+  const search = screen.getByRole('searchbox');
+  search.focus();
+  fireEvent.change(search, { target: { value: '미완성 검색' } });
+  outage = true;
+  await act(() => client.refetchQueries({ queryKey: ['me'], exact: true }));
+  expect(search).toBeVisible();
+  expect(search).toHaveValue('미완성 검색');
+  expect(search).toHaveFocus();
+  expect(screen.getByRole('link', { name: 'Finding 보기' })).toBeVisible();
+  outage = false;
+  await act(() => client.refetchQueries({ queryKey: ['me'], exact: true }));
+  expect(search).toBeVisible();
+  expect(search).toHaveValue('미완성 검색');
+  expect(search).toHaveFocus();
+});
+
 it('resets draft, selection focus lifetime and old caches when the session changes', async () => {
   let block = false;
   installFetch(() =>

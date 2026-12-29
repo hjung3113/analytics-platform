@@ -1,5 +1,7 @@
-import type { Query, QueryClient, QueryKey, QueryOptions } from '@tanstack/react-query';
+import { isCancelledError, type Query, type QueryClient, type QueryKey, type QueryOptions } from '@tanstack/react-query';
 
+import { ME_QUERY_KEY, type MeResponse } from '../api/me';
+import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
 
 /** Both the feature API and the bridge's system reads carry their HTTP status on the error. */
@@ -36,14 +38,101 @@ export function withdrawsRecord(error: unknown): boolean {
 
 /** Retire a refused response at the cache, for all readers of the key and future mounts. */
 export function retireRefusedAnswers(client: QueryClient): void {
-  client.getQueryCache().subscribe((event) => {
+  const cache = client.getQueryCache();
+  let generation = 0;
+  let rechecking = false;
+  let lastRole: string | undefined;
+  const requests = new WeakMap<Query, { generation: number; page: boolean; recheck: boolean }>();
+  const answers = new WeakMap<Query, number>();
+  const errors = new WeakMap<Query, Error>();
+  const older = (query: Query) => query.state.data !== undefined && (answers.get(query) ?? 0) < generation;
+  const identity = (query: Query) => query.meta?.sessionIdentity === true;
+  const ask = (query: Query) => void query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
+  const askAgain = (query: Query) => queueMicrotask(() => {
+    if (query.isActive() && query.state.fetchStatus === 'idle') ask(query);
+  });
+  const roleChanged = (source: Query) => {
+    generation++;
+    rechecking = true;
+    try {
+      for (const query of cache.getAll()) {
+        if (query === source || !requests.has(query) || !older(query)) continue;
+        if (query.isActive()) ask(query);
+        else if (!identity(query)) {
+          if (query.getObserversCount() === 0 && query.state.fetchStatus !== 'idle') dropAnswer(query);
+          else clearAnswer(client, query);
+        }
+      }
+    } finally {
+      rechecking = false;
+    }
+  };
+
+  cache.subscribe((event) => {
+    const { query } = event;
+    if (event.type === 'observerRemoved' && !query.getObserversCount() &&
+      requests.has(query) && older(query) && !identity(query)) {
+      clearAnswer(client, query);
+    }
     if (event.type !== 'updated') return;
-    const { action, query } = event;
-    if ((action.type !== 'error' && action.type !== 'failed') || !withdrawsRecord(action.error)) return;
-    const status = httpStatus(action.error);
-    if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
-    if (action.type === 'failed') settleRefused(query, action.error);
-    else dropAnswer(query);
+    const { action } = event;
+    const request = requests.get(query);
+    if (action.type === 'fetch') {
+      requests.set(query, { generation, page: Boolean(query.state.fetchMeta?.fetchMore), recheck: rechecking });
+      return;
+    }
+    if (action.type === 'success') {
+      if (action.manual) {
+        const error = errors.get(query);
+        if (error) query.setState({ status: 'error', error });
+        return;
+      }
+      errors.delete(query);
+      if (!request) return;
+      if (!request.page) answers.set(query, request.generation);
+      if (identity(query)) {
+        const role = (query.state.data as MeResponse | undefined)?.actor?.role_level;
+        const previousRole = lastRole;
+        lastRole = role;
+        if (previousRole !== undefined && role !== previousRole) roleChanged(query);
+        answers.set(query, generation);
+      } else if (older(query)) {
+        if (!request.page || !query.isActive()) dropAnswer(query);
+        askAgain(query);
+      }
+      return;
+    }
+
+    const error = action.type === 'error' || action.type === 'failed' ? action.error
+      : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
+    if (!error || isCancelledError(error) || (action.type === 'setState' && error === errors.get(query))) return;
+    if (withdrawsRecord(error)) {
+      const status = httpStatus(error);
+      if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
+      if (action.type === 'failed') {
+        settleRefused(query, error);
+        return;
+      }
+      const hadAnswer = answers.has(query) || query.state.data !== undefined;
+      answers.delete(query);
+      errors.delete(query);
+      if (action.type === 'error' && !identity(query)) dropAnswer(query);
+      const heldRole = client.getQueryData<MeResponse>(ME_QUERY_KEY)?.actor?.role_level;
+      if (request?.generation === generation && !request.recheck &&
+        status === 403 && error instanceof ApiError && error.detail?.reason === 'role_required' &&
+        (hadAnswer || heldRole === undefined || heldRole === 'admin' || heldRole === 'developer')) {
+        roleChanged(query);
+        if (!hadAnswer) askAgain(query);
+      }
+      return;
+    }
+    if (action.type !== 'error') return;
+    if (older(query) && !identity(query)) {
+      dropAnswer(query);
+      if (request?.page) askAgain(query);
+    } else if (!request?.page && query.state.data !== undefined) {
+      errors.set(query, error);
+    }
   });
 }
 
