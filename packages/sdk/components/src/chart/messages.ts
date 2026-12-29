@@ -294,6 +294,7 @@ export const CHART_MESSAGES = {
   timelineFailed: { ko: '읽지 못함', en: 'Could not be read' },
   timelineEveryRow: { ko: '모든 행', en: 'All rows' },
   timelineGroupCount: { ko: '{count}행', en: '{count} rows' },
+  timelineOverview: { ko: "전체 기간", en: "Full period" },
   timelineBars: { ko: '막대 목록', en: 'Bar list' },
   timelineRow: { ko: '행', en: 'Row' },
   timelineCategory: { ko: '구분', en: 'Category' },

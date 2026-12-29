@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`에 높이 맞춤, 행 이름 위의 제어 자리, 전체 기간 띠와 막대 표 표시 옵션을 추가한다. `describeBar`는 막대가 위치한 조각과 인덱스도 받는다. | 기존 호출은 그대로 두고 필요한 화면만 `fill`, `rowHeader`, `overview`, `showBarTable`을 지정한다. |

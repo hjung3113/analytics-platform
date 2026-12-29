@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
@@ -1402,4 +1403,27 @@ it('keeps code moves out of the undo history', () => {
   expect(view.get()).not.toEqual(zoomed);
   undo();
   expect(view.get().time).toEqual([5 * S, 75 * S]);
+});
+
+it('can fill the panel, put a control at the row names and show the full time without a bar-table action', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+  shown({
+    fill: true,
+    rowHeader: <button type="button">Row basis</button>,
+    overview: true,
+    showBarTable: false,
+  });
+  expect(region().classList.contains('flex-1')).toBe(true);
+  expect(screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' }).height).toBe(600 - HEADER_HEIGHT);
+  expect(screen.getByRole('button', { name: 'Row basis' }).compareDocumentPosition(screen.getByRole('img', { name: 'Bars' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole('img', { name: /1970-01-01 00:00:00.*00:07:04/u })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '표로 보기' }) === null).toBe(true);
+});
+
+it('passes the original chunk and bar index to the keyboard detail', () => {
+  const detail = vi.fn(() => 'Transfer from LL1 to PM1');
+  shown({ describeBar: detail });
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  expect(detail).toHaveBeenCalledWith('a', { chunk, index: 0 });
+  expect(screen.getByRole('status').textContent).toContain('Transfer from LL1 to PM1');
 });

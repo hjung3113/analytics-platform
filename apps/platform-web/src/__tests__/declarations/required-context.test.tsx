@@ -17,6 +17,7 @@ const READY_TIMEOUT_MS = 2_000;
 // These 17 endpoints need a gesture or a successful prerequisite response on the ready screen.
 // The hook witnesses their ready request because this suite exercises neither of those steps.
 const HOOK_ONLY = new Set([
+  'mcc.bars',
   'analytics.cycle.export',
   'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix',
   'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution', 'hwTime.motionDays', 'hwTime.runRows', 'hwTime.equipmentDays', 'hwTime.boundHistory',
