@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useAnalysisSelectionInputs, useAnalysisSelectionOutput } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from '@ap/ui';
 import { House } from 'lucide-react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -363,4 +364,47 @@ it('returns grid cell focus to the scrollport when grid mode ends', async () => 
 
   expect(screen.getByRole('table').parentElement).toBe(port);
   expect(port).toHaveFocus();
+});
+
+it('does not undo an analysis selection on Ctrl+Z while the SDK AlertDialog is open, and resumes after it closes', async () => {
+  function Fixture() {
+    const selection = useAnalysisSelectionOutput(output.panelId, output.key);
+    const [open, setOpen] = useState(false);
+    return <>
+      <button type="button" onClick={() => selection.select({ shape: 'set', values: ['E-1'] })}>Pick E-1</button>
+      <button type="button" onClick={() => selection.select({ shape: 'set', values: ['E-2'] })}>Pick E-2</button>
+      <button type="button" onClick={() => setOpen(true)}>Open confirm</button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogTitle>작업 확인</AlertDialogTitle>
+          <AlertDialogDescription>계속 진행할까요?</AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>취소</AlertDialogCancel>
+            <AlertDialogAction>확인</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>;
+  }
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Fixture /></PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Pick E-1' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pick E-2' }));
+  expect(new URLSearchParams(window.location.search).getAll(output.key)).toEqual(['E-2']);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open confirm' }));
+  const cancel = await screen.findByRole('button', { name: '취소' });
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(cancel, { key: 'z', metaKey: true });
+    expect(go).not.toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).getAll(output.key)).toEqual(['E-2']);
+
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).getAll(output.key)).toEqual(['E-1']));
+    expect(go).toHaveBeenCalledWith(-1);
+  } finally { go.mockRestore(); }
 });

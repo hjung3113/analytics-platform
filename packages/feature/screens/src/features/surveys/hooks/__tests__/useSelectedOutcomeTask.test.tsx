@@ -21,6 +21,19 @@ const OUTCOME_SURVEY = {
   type: 'outcome' as const,
   status: 'draft' as const,
 };
+const OTHER_SYSTEM_ID = 'ms-other-system-b';
+const OTHER_OUTCOME_TASK = {
+  ...linkedTask,
+  id: 'task-other-system-b',
+  display_id: 'TSK-202',
+  title: 'Other Managed System outcome task',
+  primary_managed_system_id: OTHER_SYSTEM_ID,
+};
+const OTHER_OUTCOME_SURVEY = {
+  ...OUTCOME_SURVEY,
+  id: 'survey-other-system-b',
+  primary_managed_system_id: OTHER_SYSTEM_ID,
+};
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -124,7 +137,7 @@ describe('Outcome Task picker reads', () => {
     expect(listbox.queryByRole('option')).not.toBeInTheDocument();
   });
 
-  it('keeps the selected exact title visible beside a failed candidate search in Builder', async () => {
+  it('keeps the stored Survey title for the Task visible beside a failed candidate search in Builder', async () => {
     const user = userEvent.setup();
     const exactTitle = '정확 조회의 Task 제목';
     const taskRequests = vi.fn(async (input: RequestInfo | URL) => {
@@ -156,15 +169,140 @@ describe('Outcome Task picker reads', () => {
     );
 
     const picker = screen.getByRole('combobox');
-    await waitFor(() => expect(picker).toHaveTextContent(exactTitle));
+    await waitFor(() => expect(client.getQueryState(['task', OUTCOME_TASK.id])?.status).toBe('success'));
+    expect(picker).toHaveTextContent(OUTCOME_TASK.title);
     await user.click(picker);
     await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
-    expect(picker).toHaveTextContent(exactTitle);
+    expect(picker).toHaveTextContent(OUTCOME_TASK.title);
     expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
     expect(taskRequests.mock.calls.filter(([input]) => String(input).endsWith(`/tasks/${OUTCOME_TASK.id}`)))
       .toHaveLength(1);
+  });
+
+  it('does not replay an earlier picker answer after a 403 exact read and an observer remount (C27)', async () => {
+    const user = userEvent.setup();
+    const heldList = deferred<Response>();
+    const page = { items: [OUTCOME_TASK], page: { has_more: false } };
+    let refused = false;
+    let heldListReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return refused
+          ? json({ code: 'permission.denied', message: 'Forbidden' }, 403)
+          : json(OUTCOME_TASK);
+      }
+      if (!refused) return json(page);
+      heldListReads += 1;
+      return heldListReads === 1 ? heldList.promise : json(page);
+    }));
+    const client = createFeatureQueryClient();
+    const settings = (
+      <SurveySettings
+        survey={OUTCOME_SURVEY}
+        editable
+        outcomeTaskId={null}
+        outcomeTask={null}
+        hasOutcomeTask={false}
+        onOutcomeTaskChange={vi.fn()}
+        onOutcomeTaskClear={vi.fn()}
+      />
+    );
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+        {settings}
+      </QueryClientProvider>,
+    );
+    const candidate = { name: new RegExp(OUTCOME_TASK.display_id) };
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    refused = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    await user.click(screen.getByRole('combobox'));
+    await waitFor(() => expect(heldListReads).toBe(1));
+    expect(screen.queryByRole('option', candidate)).not.toBeInTheDocument();
+
+    rerender(<QueryClientProvider client={client}>{null}</QueryClientProvider>);
+    await act(async () => heldList.resolve(json(page)));
+    rerender(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+    expect(heldListReads).toBe(2);
+  });
+
+  it('withholds stale options during a 500 in another Managed System and recovers on a fresh read (C29)', async () => {
+    const user = userEvent.setup();
+    const onOutcomeTaskChange = vi.fn();
+    let refusedSystemA = false;
+    let failListSystemB = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return refusedSystemA
+          ? json({ code: 'permission.denied', message: 'Forbidden' }, 403)
+          : json(OUTCOME_TASK);
+      }
+      if (url.searchParams.get('managed_system_id') === OTHER_SYSTEM_ID) {
+        return failListSystemB
+          ? json({ code: 'internal.error', message: 'Temporary error' }, 500)
+          : json({ items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
+      }
+      return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+    }));
+    const client = createFeatureQueryClient();
+    const settings = (
+      <SurveySettings
+        survey={OTHER_OUTCOME_SURVEY}
+        editable
+        outcomeTaskId={null}
+        outcomeTask={null}
+        hasOutcomeTask={false}
+        onOutcomeTaskChange={onOutcomeTaskChange}
+        onOutcomeTaskClear={vi.fn()}
+      />
+    );
+    const { rerender } = render(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    const candidate = { name: new RegExp(OTHER_OUTCOME_TASK.display_id) };
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    refusedSystemA = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    failListSystemB = true;
+    rerender(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    const picker = screen.getByRole('combobox');
+    await user.click(picker);
+    expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
+    expect(screen.queryByRole('option', candidate)).not.toBeInTheDocument();
+
+    failListSystemB = false;
+    await user.keyboard('{Escape}');
+    await user.click(picker);
+    const option = await screen.findByRole('option', candidate);
+    expect(option).toBeVisible();
+    await user.click(option);
+    expect(onOutcomeTaskChange).toHaveBeenCalledWith(OTHER_OUTCOME_TASK.id);
   });
 
   it('keeps retryFailure retrying through a cold 503 refetch and resets it when disabled (dialog closed)', async () => {

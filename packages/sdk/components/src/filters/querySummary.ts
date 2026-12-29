@@ -10,17 +10,24 @@ export type QuerySummaryOptions = {
   pageSummary?: readonly PageFilterSummaryItem[];
   /** Condition preset the summary is read in (ADR-0083); absent for a menu without presets. */
   preset?: SummaryPreset;
+  /** Server reference year (`YYYY`, from `defaultRangeTo`) for setting `shortValue` on same-year closed periods. */
+  currentYear?: string;
 };
 /** The preset page key, the declared presets and the one this summary shows (the draft's or the applied one). */
 export type SummaryPreset = { key: string; presets: readonly ConditionPreset[]; id: string };
-export type QuerySummaryItem = PageFilterSummaryItem & { contextKey: ContextKey; capability?: Capability };
+export type QuerySummaryItem = PageFilterSummaryItem & { contextKey: ContextKey; capability?: Capability; shortValue?: string };
 /** Full values stay in DOM text; callers may wrap them but must not drop carried conditions. */
 export function querySummaryItems(g: GlobalContext, options: QuerySummaryOptions): QuerySummaryItem[] {
-  const { lang, axes = [], context } = options;
+  const { lang, axes = [], context, currentYear } = options;
   const items: QuerySummaryItem[] = [];
-  const add = (key: ContextKey, value: string, label = CONTEXT_LABELS[key][lang]) => items.push({ key, contextKey: key, label, value, capability: context?.[key] });
+  const add = (key: ContextKey, value: string, label = CONTEXT_LABELS[key][lang], shortValue?: string) =>
+    items.push({ key, contextKey: key, label, value, capability: context?.[key], ...(shortValue !== undefined && { shortValue }) });
   const ids = (values: readonly string[]) => values.length ? values.join(', ') : formatText(COMPONENTS_MESSAGES.filterExplicitEmpty, lang);
-  if (g.from !== null || g.to !== null) add('time', formatPeriod(g.from, g.to, lang));
+  if (g.from !== null || g.to !== null) {
+    const sameYear = g.from !== null && g.to !== null && currentYear !== undefined && /^\d{4}$/.test(currentYear)
+      && g.from.slice(0, 4) === currentYear && g.to.slice(0, 4) === currentYear;
+    add('time', formatPeriod(g.from, g.to, lang), undefined, sameYear ? formatPeriod(g.from, g.to, lang, { short: true }) : undefined);
+  }
   if (g.roomNames !== null) add('roomNames', ids(g.roomNames), formatText(COMPONENTS_MESSAGES.filterProcess, lang));
   if (g.lineNames !== null) add('line', ids(g.lineNames));
   if (g.prcGroups !== null) add('prcGroup', ids(g.prcGroups));

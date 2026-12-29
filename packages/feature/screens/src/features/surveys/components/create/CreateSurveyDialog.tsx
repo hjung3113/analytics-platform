@@ -1,3 +1,4 @@
+import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
 import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
@@ -14,7 +15,6 @@ import {
 } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
 import {
-  type SurveyCopySourceQuestion,
   type SurveyStartingPoint,
   surveyTypeSchema,
 } from '@ap/feature-shared';
@@ -799,58 +799,7 @@ export function CreateSurveyDialog({
                         <p className="text-xs font-medium text-text-muted">{COPY.preview}</p>
                       )}
                       {template && definition && <p className="text-sm">{template.description}</p>}
-                      {definition && (
-                        <ol className="flex max-h-40 flex-col gap-2 overflow-y-auto text-sm">
-                          {definition.questions.map((question, index) => (
-                            <li key={'key' in question ? question.key : question.id}>
-                              <p>
-                                {index + 1}. {question.prompt} ·{' '}
-                                {question.is_required ? COPY.required : COPY.optional}
-                              </p>
-                              {'options' in question && question.options && (
-                                <p>{question.options.map((option) => option.label).join(' / ')}</p>
-                              )}
-                              {question.kind === 'rating' && (
-                                <p>
-                                  {question.rating_min}–{question.rating_max}
-                                  {(question.rating_low_label || question.rating_high_label) && (
-                                    <>
-                                      {' · '}
-                                      {question.rating_low_label}
-                                      {question.rating_low_label &&
-                                        question.rating_high_label &&
-                                        ' / '}
-                                      {question.rating_high_label}
-                                    </>
-                                  )}
-                                </p>
-                              )}
-                              {'branch_parent_question_id' in question &&
-                                question.branch_parent_question_id && (
-                                  <p>
-                                    {COPY.branch(
-                                      definition.questions.find(
-                                        (parent) =>
-                                          'id' in parent &&
-                                          parent.id === question.branch_parent_question_id,
-                                      )?.prompt ?? '',
-                                      definition.questions
-                                        .find(
-                                          (parent): parent is SurveyCopySourceQuestion =>
-                                            'id' in parent &&
-                                            parent.id === question.branch_parent_question_id,
-                                        )
-                                        ?.options?.find(
-                                          (option) =>
-                                            option.key === question.branch_trigger_option_key,
-                                        )?.label ?? '',
-                                    )}
-                                  </p>
-                                )}
-                            </li>
-                          ))}
-                        </ol>
-                      )}
+                      {definition && <SurveyQuestionsPreview questions={definition.questions} />}
                     </>
                   )}
                 </section>
