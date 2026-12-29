@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { House } from 'lucide-react';
-import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
+import { contextCapabilities, formatPeriod, groupId, spaceId } from '@ap/contracts';
 import { createRegistry } from '@ap/kernel';
 import { testSpace } from '@ap/kernel/testing';
 import { newSheet, type Sheet } from '../../board/boardModel';
@@ -117,6 +117,23 @@ describe('the name of a tab', () => {
       expect([left.startsWith(start), right.startsWith(start), left.includes('08:00'), right.includes('10:00')]).toEqual([true, true, true, true]);
     }
     expect(cards([tab('1', ['time', PUMP1], ['time', PUMP1])])).toEqual(['메뉴 time 1호 | 메뉴 time 1호']);
+  });
+
+  it('tells any two periods apart, in the short form where that does it, and shows the seconds where only they differ', () => {
+    // Whole days and hours, a leap day, two years and seconds: every pair of them.
+    const ends = ['2024-02-27', '2024-02-29', '2024-03-01', '2025-02-27', '2025-03-01'].flatMap(day => ['00:00:00', '00:00:01', '09:00:00'].map(time => `${day}T${time}`));
+    const periods = ends.flatMap(from => ends.filter(to => from < to).map(to => ({ from, to })));
+    const wrong = periods.flatMap((one, at) => periods.slice(at + 1).flatMap(other => {
+      const both = [one, other];
+      const read = named(both.map(({ from, to }, id) => tab(String(id), ['plain', '', `from=${from}&to=${to}`])));
+      const short = both.map(({ from, to }) => `메뉴 plain ${formatPeriod(from, to, 'ko', { short: true })}`);
+      const sameMinutes = one.from.slice(0, 16) === other.from.slice(0, 16) && one.to.slice(0, 16) === other.to.slice(0, 16);
+      const right = read[0][0] !== read[1][0] && read[0][1] !== read[1][1] && (sameMinutes
+        ? both.every(({ from, to }, id) => (from + to).split('T00:00:00').length === 3 || read[id].every(text => text.includes(from.slice(11)) && text.includes(to.slice(11))))
+        : short[0] === short[1] || (read[0][0] === short[0] && read[1][0] === short[1]));
+      return right ? [] : [read];
+    }));
+    expect([periods.length, wrong]).toEqual([105, []]);
   });
 
   it('numbers the open tabs among themselves, and a closed one after them', () => {

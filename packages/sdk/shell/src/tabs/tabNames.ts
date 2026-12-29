@@ -25,12 +25,11 @@ type Words = {
 };
 
 /**
- * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
- * without and with the year, which carry the hours of a range that is not whole days (#5059), then the same two with the seconds.
- * The ones with the year are in the odd places. `shown` is the text, and `ends` the two ends cut to what that way can tell. Only `ends` is compared:
- * a text also has a length, or a calendar form for whole days, and may differ where the ends do not.
+ * `id`: its two ends, which tell one period from another. `minutes`: the same without the seconds. `texts`: the ways to write it, the shortest first:
+ * in the words of the query bar (06 §6.3) without and with the year, which carry the hours of a range that is not whole days (#5059), then the same two
+ * with the seconds. The ones with the year are in the odd places.
  */
-type Period = { id: string; texts: readonly { shown: string; ends: string }[] };
+type Period = { id: string; minutes: string; texts: readonly string[] };
 /** `at`: where it is, whatever the language. */
 type Screen = { menu: MenuEntry | null; title: string; steps: readonly string[] | null; period: Period | null; at: string };
 
@@ -63,12 +62,10 @@ function screenOf(registry: Registry, { menuId, query }: { menuId: string; query
     const steps = drillPlace(menu.drill, page, lang);
     const at = JSON.stringify([menuId, drillPlace(menu.drill, page, 'ko'), from, to]);
     if (menu.context.time !== 'apply' || !from || !to) return { ...known, steps, period: null, at };
-    const texts = (['minute', 'second'] as const).flatMap(precision => [true, false].map(short => ({
-      shown: precision === 'minute' ? formatPeriod(from, to, lang, { short }) : formatExactPeriod(from, to, lang, { short, precision }),
-      // `YYYY-MM-DDTHH:mm:ss`, the one form a period has.
-      ends: [from, to].map(end => end.slice(short ? 'YYYY-'.length : 0, precision === 'minute' ? -':ss'.length : undefined)).join(' '),
-    })));
-    return { ...known, steps, at, period: { id: `${from} ${to}`, texts } };
+    const texts = (['minute', 'second'] as const).flatMap(precision => [true, false].map(short => (
+      precision === 'minute' ? formatPeriod(from, to, lang, { short }) : formatExactPeriod(from, to, lang, { short, precision })
+    )));
+    return { ...known, steps, at, period: { id: `${from} ${to}`, minutes: `${from.slice(0, -3)} ${to.slice(0, -3)}`, texts } };
   } catch { return { ...known, steps: null, period: null }; }
 }
 
@@ -149,8 +146,15 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const copy = numbers.get(one.key) ?? 1;
     const number = copy > 1 ? `(${copy})` : null;
     const told = screens.map(({ menu, title: name, steps, period, place }, part) => {
-      /** The shortest text of the period that no other one of `from` reads as. */
-      const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find(({ ends }, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at]?.ends === ends))?.shown;
+      /**
+       * The shortest text of the period that reads as no other one of `from`. One without seconds does not do beside another period of the same
+       * minutes, also where the two read differently: by a length, or by the calendar form of whole days.
+       */
+      const tells = (from: readonly Screen[], fits: (at: number) => boolean) => {
+        const others = from.flatMap(other => (other.period && other.period.id !== period?.id ? [other.period] : []));
+        const seconds = others.some(({ minutes }) => minutes === period?.minutes);
+        return period?.texts.find((text, at) => fits(at) && (at >= 2 || !seconds) && !others.some(({ texts }) => texts[at] === text));
+      };
       const cards = part >= parts.length ? [] : [...onCard(one).map(other => other.screens[part]), ...parts.filter(other => other.period || (other.menu === menu && other.place === place))];
       return {
         part: { menu, title: name, place, period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
