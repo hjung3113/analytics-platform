@@ -29,6 +29,27 @@ for (const strict of [false, true]) {
   });
 }
 
+it('tells every listener of the focus event of a hold that nobody claimed the focus', async () => {
+  const page = (control: boolean) => <Home name="home">{control && <button type="button">control</button>}<button type="button">other</button></Home>;
+  const view = render(page(true));
+  button('control').focus();
+  const told: [string, boolean][] = [];
+  const note = (event: Event) => { told.push([event.target === screen.getByTestId('home') ? 'home' : 'control', isFocusUnclaimed()]); };
+  // The shell and a dock panel tell a hold from a move of the person by this answer, on the way down and on the way up.
+  document.addEventListener('focusin', note, true);
+  document.addEventListener('focusin', note);
+  try {
+    view.rerender(page(false));
+    await settle();
+    expect(told).toEqual([['home', true], ['home', true]]);
+    button('other').focus();
+    expect(told.slice(2)).toEqual([['control', false], ['control', false]]);
+  } finally {
+    document.removeEventListener('focusin', note, true);
+    document.removeEventListener('focusin', note);
+  }
+});
+
 it('gives focus to the innermost home that stays', async () => {
   const page = (inner: boolean, control: boolean) => <Home name="outer">{inner && <Home name="inner">{control && <button type="button">control</button>}</Home>}</Home>;
   const view = render(page(true, true));
