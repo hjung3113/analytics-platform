@@ -18,11 +18,11 @@ const logs = new Map<HTMLCanvasElement, Op[]>();
 type Blit = { image: ImageData; source: number[]; destination: number[] };
 const images = new Map<HTMLCanvasElement, ImageData>();
 const blits = new Map<HTMLCanvasElement, Blit[]>();
-let sampleColors = 0, swatch = 0;
+let samplePlot = false;
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
-  logs.clear(); images.clear(); blits.clear(); sampleColors = swatch = 0; counter = 0; queue = new Map();
+  logs.clear(); images.clear(); blits.clear(); samplePlot = false; counter = 0; queue = new Map();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
@@ -32,7 +32,7 @@ beforeEach(() => {
     const ops = logs.get(this) ?? []; logs.set(this, ops);
     return new Proxy(recordingContext(ops) as object, {
       get: (target, key) => {
-        if (key === 'putImageData') return (image: ImageData) => { if (sampleColors) images.set(this, image); };
+        if (key === 'putImageData') return (image: ImageData) => { if (samplePlot) images.set(this, image); };
         if (key === 'drawImage') return (sheet: HTMLCanvasElement, ...at: number[]) => {
           ops.push(['drawImage', ...at] as Op);
           const image = images.get(sheet);
@@ -42,7 +42,6 @@ beforeEach(() => {
             blits.set(this, calls);
           }
         };
-        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray([sampleColors ? (++swatch % (sampleColors + 1)) : 1, 2, 3, 255]) });
         return Reflect.get(target, key) as unknown;
       },
       set: (target, key, value) => Reflect.set(target, key, value),
@@ -1127,7 +1126,7 @@ it('C7: reads changed emphasis from a new paint with the same palette', () => {
 });
 
 function drawnPixels(on: HTMLCanvasElement) {
-  const pixels = new Uint8Array(on.width * on.height);
+  const pixels = new Uint8Array(on.width * on.height).fill(itemAt(sampledRed, 0));
   for (const { image, source: [sx = 0, sy = 0, sw = 0, sh = 0], destination: [dx = 0, dy = 0, dw = 0, dh = 0] } of blits.get(on) ?? []) {
     for (let y = Math.max(0, dy); y < Math.min(on.height, dy + dh); y++) {
       const row = Math.floor(sy + (y + 0.5 - dy) * sh / dh);
@@ -1147,6 +1146,9 @@ function seedAfter(seed: number, draws: number) {
 }
 
 const sampledHeights = [1.5, 2.01, 4, 4.2, 8.4, 24], sampledModes = ['plain', 'open', 'folded'], sampledBars = 100;
+const sampledTokens = ['chart-series-1', 'chart-series-2', 'chart-series-3'] as const;
+// Ground and the three token fallbacks have distinct red bytes.
+const sampledRed = [255, 46, 11, 200];
 // One case for each height: all of them in one test pass the time limit on a slow machine.
 it.each([1, 1.25, 2].flatMap(dpr => sampledHeights.map((rowHeight, at) => ({ dpr, rowHeight, at }))))('C32: samples the canvas picture against the pointer at DPR $dpr, row height $rowHeight', ({ dpr, rowHeight, at }) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1168,9 +1170,9 @@ it.each([1, 1.25, 2].flatMap(dpr => sampledHeights.map((rowHeight, at) => ({ dpr
       groups: mode === 'plain' ? undefined : [{ id: 'g', label: 'Group' }],
       placements: new Map([['k', { row: Uint32Array.from(bars, b => b.row) }]]),
     };
-    const palette = Array.from({ length: 3 }, (_, i) => ({ ...itemAt(paint.palette, 0), label: `Color ${i}` }));
+    const palette = sampledTokens.map((colorToken, i) => ({ colorToken, label: `Color ${i}`, emphasis: false }));
     const colors = { palette, colorOf: new Map([['k', Uint8Array.from(bars, b => b.color - 1)]]) };
-    sampleColors = palette.length;
+    samplePlot = true;
     const props = { data: { ...edgeData, chunks: [chunk] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight }), collapsedGroups: new Set(mode === 'folded' ? ['g'] : []) };
     const app = shown(props);
     const on = canvas() as HTMLCanvasElement, renderer = render.mock.results.at(-1)?.value;
@@ -1181,7 +1183,7 @@ it.each([1, 1.25, 2].flatMap(dpr => sampledHeights.map((rowHeight, at) => ({ dpr
       let mismatch: object | undefined;
       for (let y = 0; y < on.height && !mismatch; y++) for (let x = left; x < on.width; x++) {
         const owner = renderer.barAtPoint((x + 0.5) / ratio, (y + 0.5) / ratio);
-        const hit = owner ? itemAt(bars, owner.bar).color : 0, drawn = pixels[y * on.width + x];
+        const hit = owner ? itemAt(bars, owner.bar).color : 0, drawn = sampledRed.indexOf(itemAt(pixels, y * on.width + x));
         if (hit !== drawn) { mismatch = { stage, mode, rowHeight, ratio, x, y, hit, drawn }; break; }
       }
       expect.soft(mismatch).toBeUndefined();

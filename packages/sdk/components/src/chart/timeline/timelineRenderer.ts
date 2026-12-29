@@ -1,8 +1,10 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
+import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { timeWheelAction } from '../input/chartActions';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
@@ -16,6 +18,20 @@ import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineT
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
+
+export type OverviewEnvironment = {
+  ratio: number;
+  pixelColor: (token: ThemeColorToken) => number;
+};
+
+export type OverviewDisplay = {
+  environment: OverviewEnvironment;
+  view: TimelineViewStore;
+  frame: {
+    subscribe: (changed: () => void) => () => void;
+    read: () => { time: AxisRange; spoken: AxisRange; revision: TimelineData['revision']; domain: AxisRange; leastSpan: number | undefined } | undefined;
+  };
+};
 
 /** Room for a row name such as a pair of Modules with its motion. */
 export const NAME_GUTTER = 176;
@@ -31,6 +47,17 @@ const DOTS = { pitch: 16, step: 3, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] 
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
+
+const RGBA = /^rgb\((\d+),(\d+),(\d+)\)$/;
+const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
+/** readColorToken returns an opaque RGB triple, for both the scoped and generated fallback values. */
+function pixelColor(color: string) {
+  const rgb = RGBA.exec(color);
+  if (!rgb) throw new Error(`Invalid timeline colour: ${color}`);
+  const r = Math.min(255, Number(rgb[1])), g = Math.min(255, Number(rgb[2])), b = Math.min(255, Number(rgb[3]));
+  return LITTLE_ENDIAN ? (255 << 24) | (b << 16) | (g << 8) | r : (r << 24) | (g << 16) | (b << 8) | 255;
+}
 
 /** Two names this close, in px, do not touch: row heights are not whole numbers. */
 const SLACK = 0.01;
@@ -53,10 +80,14 @@ export type TimelineState = {
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
   onPlotWidth?: (width: number) => void;
+  onOverviewDisplay?: (display: OverviewDisplay) => void;
+  onViewChange?: (view: TimelineViewStore) => void;
+  onUnavailable?: () => void;
 };
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
-export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, view: TimelineViewStore) {
+export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, initialView: TimelineViewStore) {
+  let view = initialView;
   let state = first; const { root, scroll, spacer, canvas } = elements;
   let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
   /** How far, in rows, the top of the view stands under the top of its row. */
@@ -88,9 +119,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null; image: ImageData | null };
   const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }), image: null }; };
   const opaque = newSheet(false); let clear: Sheet | null = null;
-  const swatch = document.createElement('canvas');
-  swatch.width = swatch.height = 1;
-  const swatchContext = swatch.getContext('2d', { willReadFrequently: true });
   let past: Strip | undefined;
   /** The sharp strip in the making while a coarse one is on screen. */
   let fine: Strip | undefined;
@@ -100,13 +128,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
-  function pixelColor(token: ThemeColorToken) {
-    if (!swatchContext) return 0;
-    swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = host.color(token); swatchContext.fillRect(0, 0, 1, 1);
-    return itemAt(new Uint32Array(swatchContext.getImageData(0, 0, 1, 1).data.buffer), 0);
-  }
   function pixelColors() {
-    colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(colorToken))]), ground: pixelColor(GROUND) };
+    colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(host.color(colorToken)))]), ground: pixelColor(host.color(GROUND)) };
     return colors;
   }
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
@@ -237,8 +260,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const rowNumber = (id: string, { rows } = state.layout) => rowIndex(rows).get(id);
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const last = drawn;
+    let ground: number;
+    try {
+      ground = pixelColors().ground;
+    } catch (cause) {
+      drawn = null;
+      publishOverviewFrame();
+      reportChartUnavailable(cause);
+      state.onUnavailable?.();
+      return false;
+    }
     const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), fine?.frame.dpr === frame.ratio ? fine : past), { width } = strip; fine = undefined;
-    stretch(ctx, frame, strip, opaque, pixelColors().ground, 0, width);
+    stretch(ctx, frame, strip, opaque, ground, 0, width);
     drawGroups(ctx, frame);
     const { write, under } = drawGround(ctx, frame);
     // Marks of single rows can stand at the same time, which is drawn once.
@@ -501,7 +534,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function move(by: MovedBy, run: () => void, kind: 'move' | 'back' = 'move') {
     view.during(() => {
       // Code can follow a range without ending its drag. A drag of the view gives it back before the new move.
-      if (by === 'person' || host.draggingView()) host.dropDrag();
+      owner?.cancelHold();
+      if (by === 'person') host.dropDrag();
       owner?.begin(kind, by);
       try { run(); } finally { owner?.end(kind); }
     });
@@ -539,12 +573,38 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const bar = placesOf(state.layout, id);
     if (!bar?.rows.length) return false;
     view.during(() => {
-      if (by === 'person' || host.draggingView()) host.dropDrag();
+      owner?.cancelHold();
+      if (by === 'person') host.dropDrag();
       owner?.reveal(by, () => revealPlace({ ...bar, row: nearestRow(bar) }));
     });
     return true;
   }
   let owner: ReturnType<TimelineViewStore['attach']> | undefined;
+  let overviewFrame: ReturnType<OverviewDisplay['frame']['read']>;
+  let plotDragTime: AxisRange | undefined;
+  const frameListeners = new Set<() => void>();
+  const frameSource: OverviewDisplay['frame'] = {
+    subscribe(changed) { frameListeners.add(changed); return () => { frameListeners.delete(changed); }; },
+    read: () => overviewFrame,
+  };
+  function publishOverviewFrame(time?: AxisRange) {
+    const spoken = plotDragTime ?? time;
+    if (time && spoken) {
+      if (overviewFrame?.time[0] === time[0] && overviewFrame.time[1] === time[1]
+        && overviewFrame.spoken[0] === spoken[0] && overviewFrame.spoken[1] === spoken[1]) return;
+      overviewFrame = { time, spoken, revision: state.data.revision, domain: state.data.domain, leastSpan: state.leastSpan };
+    } else {
+      if (!overviewFrame) return;
+      overviewFrame = undefined;
+    }
+    for (const changed of frameListeners) changed();
+  }
+  let overviewDisplay: OverviewDisplay | undefined;
+  let lastPlotWidth: number | undefined;
+  function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
+    overviewDisplay = { environment: { ratio, pixelColor: token => pixelColor(color(token)) }, view: initialView, frame: frameSource };
+    state.onOverviewDisplay?.(overviewDisplay);
+  }
   function readPlot() {
     if (!scroll.isConnected || !canvas.isConnected) return null;
     const outer = scroll.getBoundingClientRect();
@@ -560,12 +620,28 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     analysis: {
       during: run => view.during(run),
       onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows,
-      begin: kind => owner?.begin(kind), end: kind => owner?.end(kind), endKey: () => owner?.endKey(),
+      take: (restore, release) => {
+        const hold = owner?.take('drag', restore, () => {
+          const announced = plotDragTime;
+          plotDragTime = undefined;
+          release();
+          // A cancelled hold restores the plot after release. Announce the next drawn time.
+          if (announced && overviewFrame && (announced[0] !== overviewFrame.time[0] || announced[1] !== overviewFrame.time[1])) host.schedule();
+        });
+        if (hold) plotDragTime = overviewFrame?.time;
+        return hold;
+      },
+      beginWheel: () => owner?.begin('wheel') ?? false,
+      endWheel: () => owner?.end('wheel'), endKey: () => owner?.endKey(),
       onViewChange: offset => { owner?.keep(read(offset)); },
     }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
-    ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
-    drawHeader, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
+    ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: (color, ratio, appearanceChanged) => {
+      colors = null;
+      sheets.clear();
+      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
+    },
+    drawHeader, drawRows, drawnNothing: () => { drawn = null; publishOverviewFrame(); }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => {
       focus = null; sayFocus();
       const place = placeAt(x, y);
@@ -577,31 +653,42 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     painted: frame => {
       if (!drawn) return;
       shown = { ...shown, time: frame.view, topRowId: shown.topRowId ?? drawn.strip.layout.rows[0]?.id ?? null };
+      if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown);
     },
-    onResize: width => { state.onPlotWidth?.(width); measurePlot(); },
+    onResize: width => {
+      if (width !== lastPlotWidth) owner?.cancelHold('overview');
+      lastPlotWidth = width;
+      state.onPlotWidth?.(width);
+      measurePlot();
+    },
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
-  view.during(() => {
-    const attachment = view.attach({
+  function attach() {
+    return view.attach({
       apply: (next, by, run) => {
-        if (run !== 'wheel') { move(by, () => { apply(next); }); return; }
+        if (!run) { move(by, () => { apply(next); }); return; }
         view.during(() => {
-          if (host.dragging()) return;
-          owner?.begin('wheel', by);
+          if (host.dragging() || !owner?.begin(run, by)) return;
           apply(next);
           owner?.keep(read());
         });
       },
       revealBar, read, effective,
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
-      // It still draws its own data until it is unmounted; only its gesture is over.
       leave: () => {
         const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
-        host.letDragGo();
         return seen ? { part: 0, wanted: null } : { part: topPart, wanted };
       },
-    }, first.data.revision);
+      continueOn: copy => {
+        view = copy;
+        owner = attach();
+        state.onViewChange?.(copy);
+      },
+    }, state.data.revision);
+  }
+  view.during(() => {
+    const attachment = attach();
     ({ part: topPart, wanted } = view.place);
     // Replacement may have finished a gesture. Start from what it left, after the revision has been chosen.
     shown = view.get();
@@ -610,6 +697,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     owner = attachment;
     owner.settle(read(), readPlot());
   });
+  state.onViewChange?.(view);
   const unobserveDock = observeDockPanelGeometry(root, { measure: measurePlot });
   const dockRoot = root.closest('[data-dock-layout]');
   dockRoot?.addEventListener(RESIZE_END, measurePlot);
@@ -656,6 +744,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const rowsChanged = next.layout.rows !== last.layout.rows, heightChanged = plotHeight(next.height) !== plotHeight(last.height);
     const revised = next.data.revision !== last.data.revision;
     const timeBoundsChanged = next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan;
+    if (timeBoundsChanged && !revised) owner?.cancelHold('overview');
+    if (!next.onOverviewDisplay && last.onOverviewDisplay) owner?.cancelHold('overview');
     if (revised) {
       // End the old gesture without recording a step or giving its range to the new query.
       owner?.revise(next.data.revision);
@@ -681,7 +771,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (offset !== null) write(undefined, 'height');
         else host.schedule();
       }
-      if (timeBoundsChanged) host.setView();
+      if (timeBoundsChanged) { publishOverviewFrame(); host.setView(); }
       if (next.layout !== last.layout) {
         if (focus) {
           const same = copiesOn(next.layout, focus.chunk.barId(focus.bar));
@@ -695,6 +785,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
+    if (next.onOverviewDisplay !== last.onOverviewDisplay) {
+      publishOverviewFrame();
+      if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
+      if (next.onOverviewDisplay) host.schedule();
+    }
     if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth());
     if (next.formatTick !== last.formatTick || next.emptyTimes !== last.emptyTimes || rowsChanged) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
@@ -703,10 +798,32 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     sayFocus();
   }
   return {
+    overview: {
+      time: host.view,
+      wheelAction: (event: WheelEvent) => timeWheelAction(state.gestureOf(event, 'plot')),
+      wheel: (time: AxisRange) => view.during(() => {
+        if (host.dragging() || !owner?.begin('wheel')) return;
+        host.setView(time);
+        owner.keep(read());
+      }),
+      take: (released: () => void) => {
+        const before = host.view();
+        const write = (time: AxisRange) => {
+          host.setView(time);
+          owner?.keep(read());
+        };
+        const hold = owner?.take('overview', () => write(before), released);
+        if (!hold) return;
+        return {
+          move: (time: AxisRange) => view.during(() => { if (hold.start()) write(time); }),
+          finish: hold.finish,
+        };
+      },
+    },
     update: (next: TimelineState) => view.during(() => update(next)), view: host.view,
     goBack() {
       return view.during(() => {
-        if (host.dragging()) return false;
+        if (host.dragging() || view.holding) return false;
         const offset = look();
         owner?.keep(read(offset));
         const next = owner?.back();
@@ -739,12 +856,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     setRowHeight: (next: number | 'all') => { move('person', () => { setRowHeight(next, 0); }); },
     /** By a key: until `letGo` its repeats are one move. */
     zoomByKey: (factor: number, key: string) => view.during(() => {
-      if (host.dragging()) return;
-      owner?.begin(`key:${key}`); host.zoom(factor); owner?.keep(read());
+      if (host.dragging() || !owner?.begin(`key:${key}`)) return;
+      host.zoom(factor); owner.keep(read());
     }),
     resizeRowsByKey: (steps: number, key: string) => view.during(() => {
-      if (host.dragging()) return;
-      owner?.begin(`key:${key}`); resizeRows(rowHeight() * ROW_STEP ** steps, plotHeight(state.height) / 2); owner?.keep(read());
+      if (host.dragging() || !owner?.begin(`key:${key}`)) return;
+      resizeRows(rowHeight() * ROW_STEP ** steps, plotHeight(state.height) / 2); owner.keep(read());
     }),
     /** This key, or without one whatever is held. */
     letGo: (key?: string) => owner?.endKey(key),
@@ -756,14 +873,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }),
     /** The keyboard's place after a key, brought into sight. */
     moveFocus: (key: FocusKey) => view.during(() => {
-      if (host.dragging()) return;
+      if (host.dragging() || view.holding) return;
       owner?.end();
       const prev = focus;
       const top = look() ?? placeOffset();
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(top / rowHeight()), { view: host.view() });
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) chosen = { id: focus.chunk.barId(focus.bar), row: itemAt(state.layout.rows, focus.row) };
-        revealPlace(focus); host.schedule(false); owner?.keep(read());
+        revealPlace(focus);
+        owner?.keep(read());
+        host.schedule(false);
       }
       sayFocus();
     }),
@@ -831,7 +950,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const row = Math.floor(y / drawn.strip.frame.rowHeight), whole = drawn.strip.layout.rows[row]?.label;
       return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
     },
-    clearHover: host.clearHover, dragging: host.dragging, dropDrag: () => view.during(host.dropDrag),
+    clearHover: host.clearHover, dragging: () => host.dragging() || view.holding,
+    dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.

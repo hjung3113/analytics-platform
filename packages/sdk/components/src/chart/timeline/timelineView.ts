@@ -23,8 +23,10 @@ export type MovedBy = 'person' | 'code';
 /** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
-export type ViewRun = 'wheel' | 'drag' | 'reveal' | 'move' | 'back' | `key:${string}`;
+export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
+type HoldKind = 'drag' | 'overview';
 type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
+export type ViewHold = { start: () => boolean; finish: (cancel: boolean) => void };
 /** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
 export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?: number };
 /** What a mounted timeline does for its view. */
@@ -34,8 +36,9 @@ export type ViewTarget = {
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
-  /** Ends the gesture under way and returns the row place to keep, asked while this timeline may still publish. */
+  /** Reads the row place to keep while this timeline is still attached. */
   leave?: () => { part: number; wanted: string | null };
+  continueOn?: (view: TimelineViewStore) => void;
 };
 /** Where a mounted timeline sits on screen, for a scatter that shares its view to line up with it. Internal to the store, not on `TimelineView`. */
 export type TimelinePlotBox = {
@@ -109,6 +112,8 @@ export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   /** Whether a reported view still owes an internal settlement. Cleared by any settlement or revision change. */
   #settleOwed = false;
+  /** The next drawn overview frame also goes straight to the paired chart. */
+  #followOverview = false;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #settledListeners = new ViewNotice<TimelineViewState>();
@@ -121,6 +126,7 @@ export class TimelineViewStore implements TimelineView {
   #revision: string | null = null;
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
+  #hold: (ViewHold & { kind: HoldKind }) | null = null;
   #handHeight: number;
   readonly #escapes = new Set<EscapeTarget>();
   readonly steps = new ViewSteps();
@@ -144,6 +150,7 @@ export class TimelineViewStore implements TimelineView {
     const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop(), this.#settledListeners.stop()];
     this.during(() => {
       if (this.#revision !== null) {
+        this.cancelHold();
         this.end(undefined, false);
         this.steps.clear();
         this.refreshSteps();
@@ -154,12 +161,15 @@ export class TimelineViewStore implements TimelineView {
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
       this.#settleOwed = false;
+      this.#followOverview = false;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
       if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     });
   }
   get(): TimelineViewState { return this.#state; }
+  get holding(): boolean { return this.#hold !== null; }
   set(next: Partial<TimelineViewState>, { by = 'code', run }: ViewSetOptions = {}): void {
+    if (run === 'wheel' && this.#hold) return;
     if (this.#target) { this.#target.apply(next, by, run); return; }
     this.during(() => {
       this.begin(run ?? 'move', by);
@@ -170,10 +180,17 @@ export class TimelineViewStore implements TimelineView {
       if (!run) this.end('move');
     });
   }
-  begin(kind: ViewRun, by: MovedBy = 'person'): void {
+  begin(kind: ViewRun, by: MovedBy = 'person'): boolean {
+    if (this.#hold && (kind === 'wheel' || kind === 'back' || kind.startsWith('key:'))) return false;
+    this.cancelHold();
+    this.#begin(kind, by);
+    return true;
+  }
+  #begin(kind: ViewRun, by: MovedBy = 'person'): void {
     this.during(() => {
       let run = this.#run;
       if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by) {
+        if (kind !== 'overview') this.#followOverview = false;
         this.end();
         const state = this.#read();
         run = { kind, by, before: this.#effective() };
@@ -201,6 +218,42 @@ export class TimelineViewStore implements TimelineView {
   endKey(code?: string): void {
     const kind = this.#run?.kind;
     if (kind?.startsWith('key:') && (code === undefined || kind === `key:${code}`)) this.end(kind);
+  }
+  /** A single attachment owns a draft until it releases it or gives back its starting view. */
+  #take(kind: HoldKind, restore: () => void, release: () => void): ViewHold | undefined {
+    if (this.#hold) return;
+    let started = false;
+    const hold = {
+      kind,
+      start: () => {
+        if (this.#hold !== hold) return false;
+        if (!started) {
+          started = true;
+          this.#begin(kind);
+        }
+        if (kind === 'overview') this.#followOverview = true;
+        return this.#hold === hold;
+      },
+      finish: (cancel: boolean) => this.during(() => {
+        if (this.#hold !== hold) return;
+        this.#hold = null;
+        release();
+        if (started && cancel) {
+          if (kind === 'overview') this.#followOverview = true;
+          restore();
+        }
+        if (started) this.end(kind, !cancel);
+        else this.refreshSteps();
+      }),
+    };
+    this.#hold = hold;
+    return hold;
+  }
+  cancelHold(kind?: HoldKind): boolean {
+    const hold = this.#hold;
+    if (!hold || (kind !== undefined && hold.kind !== kind)) return false;
+    hold.finish(true);
+    return true;
   }
   /** A successful reveal reports each call, while the run keeps the first call's undo origin. */
   reveal(by: MovedBy, apply: () => void): void {
@@ -231,13 +284,15 @@ export class TimelineViewStore implements TimelineView {
   }
   refreshSteps() {
     const run = this.#run;
+    const draft = run?.kind === 'drag' || run?.kind === 'overview';
     let now: TimelineViewState | undefined;
-    const current = () => now ??= this.#effective();
-    // Undo finishes an open run before taking its step. An active drag cannot be undone yet.
-    const provisional = run !== null && run.kind !== 'drag' && this.#isUndoable(run, current);
+    const current = () => now ??= this.#effective(draft ? run.before : undefined);
+    // Undo can finish an open run first. A draft supplies its own step only when it is committed.
+    const provisional = run !== null && !draft && this.#isUndoable(run, current);
     this.steps.refresh(saved => changed(this.#effective(saved), current(), true), provisional);
   }
   back(): Partial<TimelineViewState> | undefined {
+    if (this.#hold) return;
     this.end();
     const now = this.#effective();
     const before = this.steps.back(saved => changed(this.#effective(saved), now, true));
@@ -281,8 +336,9 @@ export class TimelineViewStore implements TimelineView {
     return this.#listeners[when].subscribe(listener);
   }
   /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
-  #leave() {
+  #leave(queryChanged = false) {
     if (!this.#attachment) return;
+    this.#hold?.finish(queryChanged);
     const place = this.#attachment.target.leave?.();
     this.end();
     if (place) this.#place = place;
@@ -292,11 +348,23 @@ export class TimelineViewStore implements TimelineView {
     const attachment = { target };
     const publish = <T>(run: () => T) => this.#attachment === attachment ? run() : undefined;
     this.during(() => {
-      this.#leave();
+      const outgoing = this.#target;
+      this.#leave(revision !== undefined && this.#revision !== null && revision !== this.#revision);
+      const copy = outgoing?.continueOn && new TimelineViewStore(this.initial);
+      if (copy) {
+        copy.#state = copy.#reported = copy.#settled = this.#state;
+        copy.#place = this.#place;
+        copy.#revision = this.#revision;
+        copy.#handHeight = this.#handHeight;
+      }
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
+      if (copy) outgoing.continueOn?.(copy);
     });
     return {
+      take: (kind: HoldKind, restore: () => void, release: () => void) =>
+        publish(() => this.#take(kind, restore, release)),
+      cancelHold: (kind?: HoldKind) => publish(() => this.cancelHold(kind)) ?? false,
       keep: (state: TimelineViewState) => publish(() => this.keep(state)),
       begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
       end: (kind?: ViewRun, record?: boolean) => publish(() => this.end(kind, record)),
@@ -326,6 +394,7 @@ export class TimelineViewStore implements TimelineView {
   }
   /** Commits a lifecycle state (timeline attach or revision reset) as both moving and settled, optionally with its plot box. */
   #settle(state: TimelineViewState, plot?: TimelinePlotBox | null): void {
+    this.#followOverview = false;
     this.keep(state);
     if (plot !== undefined) this.#plot = plot;
     this.#commitSettled(state);
@@ -360,6 +429,8 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
+    const followOverview = this.#followOverview;
+    this.#followOverview = false;
     const told = sameView(this.#reported, state);
     this.keep(state);
     if (told && sameView(this.#settled, state)) return;
@@ -376,7 +447,8 @@ export class TimelineViewStore implements TimelineView {
       if (this.#settleOwed) this.#commitSettled(state);
       if (!told && this.#reported === state) this.#listeners.settled.send(state);
     }, SETTLED_MS);
-    if (!told) this.#listeners.frame.send(state);
+    if (followOverview) this.#commitSettled(state);
+    if (!told && this.#reported === state) this.#listeners.frame.send(state);
   }
 }
 

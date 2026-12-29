@@ -89,6 +89,20 @@ export const CHART_ACTIONS = [
 export type ChartAction = (typeof CHART_ACTIONS)[number];
 export type ChartActionId = ChartAction['id'];
 
+/** Fixed bindings scoped to the overview slider. */
+export const OVERVIEW_KEYS = {
+  window: { earlier: ['ArrowLeft', 'ArrowDown'], later: ['ArrowRight', 'ArrowUp'] },
+  start: { earlier: ['Shift+ArrowLeft'], later: ['Shift+ArrowRight'] },
+  end: { earlier: ['Shift+Comma'], later: ['Shift+Period'] },
+} as const satisfies Record<string, { earlier: readonly string[]; later: readonly string[] }>;
+
+/** The time component of a wheel action on a surface that has no row zoom. */
+export function timeWheelAction(action: string | null): 'time.zoom' | 'time.pan' | null {
+  if (action === 'view.drag') return 'time.pan';
+  if (action === 'time.pan') return action;
+  return action === 'time.zoom' || action === 'both.zoom' ? 'time.zoom' : null;
+}
+
 const ACTION_BY_ID: Record<ChartActionId, ChartAction> = Object.fromEntries(
   CHART_ACTIONS.map((action) => [action.id, action]),
 ) as Record<ChartActionId, ChartAction>;

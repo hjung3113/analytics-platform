@@ -22,9 +22,9 @@ export type TimelineChunk = {
   readonly from: number;
   /** Exclusive end of this chunk's time window (epoch ms). */
   readonly to: number;
-  /** Bar start times in non-decreasing order (whole epoch ms). */
+  /** Bar start times in non-decreasing order (epoch ms, including fractions). The strip reads them once on its time grid. */
   readonly start: Float64Array;
-  /** Bar end times (whole epoch ms); each value is finite and `>= start[i]`. */
+  /** Bar end times (epoch ms, including fractions); each value is finite and `>= start[i]`. The strip treats times rounded to the same grid point as equal. */
   readonly end: Float64Array;
   /** Number of leading bars that started before `from` and are carried into this chunk. */
   readonly carried: number;
@@ -36,7 +36,7 @@ export type TimelineChunk = {
 export type TimelineData = {
   /** Same within one query; changing it resets the view to its initial state. */
   revision: string;
-  /** Full query time span `[from, to]` in epoch ms. */
+  /** Full query time span `[from, to]` in epoch ms, including fractions. The strip rounds both ends once on the finest power-of-two ms grid for which period steps × 16,384 ≤ 2^53. */
   domain: [number, number];
   /** Loaded chunks in time order; earlier chunks may arrive later. Their `[from, to)` windows are not empty and do not overlap. */
   chunks: readonly TimelineChunk[];

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
@@ -18,6 +18,7 @@ import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { clearGutterName, showGutterName } from './gutterName';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
@@ -33,13 +34,13 @@ import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '.
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
-import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
+import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
-import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
+import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
 
@@ -80,8 +81,8 @@ export type TimelineProps = {
   fill?: boolean;
   /** Content above the row names, aligned with the time axis. */
   rowHeader?: ReactNode;
-  /** Show the entire domain and the current view in a strip below the rows. */
-  overview?: boolean;
+  /** Show an adjustable overview below the plot. Pass rows and placements to give it a fixed basis of its own. */
+  overview?: boolean | TimelineRows;
   /** Expose the accessible bar table in the toolbar. Defaults to true. */
   showBarTable?: boolean;
   formatTick?: (time: number) => string;
@@ -97,6 +98,7 @@ export type TimelineProps = {
 };
 const noOverlays: TimelineOverlay[] = [];
 const noHeadings: number[] = [];
+const noEmptyTimes: readonly EmptyTime[] = [];
 const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
 /** The legend of the times without bars, as they are drawn. */
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
@@ -112,6 +114,12 @@ const CHART_KEYS_PREFERENCE = ['chartKeys'] as const;
 const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 /** A row name inside its padding. */
 const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
+
+function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineViewStore }) {
+  const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
+  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
+}
 
 /** Bars over time in rows, for analysis: a drag picks a time range. Zoom, scroll and row height never enter React state. */
 export function Timeline(props: TimelineProps) {
@@ -130,6 +138,10 @@ export function Timeline(props: TimelineProps) {
   const plotBox = useRef<HTMLDivElement>(null);
   const [fittedHeight, setFittedHeight] = useState<number>();
   const [plotWidth, setPlotWidth] = useState<number>();
+  const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
+  const [overviewUnavailable, setOverviewUnavailable] = useState(false);
+  const overviewInput = useCallback(() => engine.current?.overview, []);
+  const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   useLayoutEffect(() => {
     const box = plotBox.current;
     if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
@@ -142,8 +154,8 @@ export function Timeline(props: TimelineProps) {
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
-  const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
+  const attached = local?.of === view ? local.view : view;
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -169,6 +181,11 @@ export function Timeline(props: TimelineProps) {
   const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
   const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
   const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
+  const overviewRows = !unavailable && overviewDisplay && props.overview ? props.overview === true ? rows : props.overview : undefined;
+  const overviewTimes = useMemo(() => {
+    if (!overviewRows || overviewUnavailable) return noEmptyTimes;
+    return emptyTimes(timelineAvailability(data, chunk => overviewRows.placements.has(chunk.key)), data.gaps);
+  }, [data, overviewRows, overviewUnavailable]);
   const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
   /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
   const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
@@ -216,6 +233,8 @@ export function Timeline(props: TimelineProps) {
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPlotWidth: props.overview ? setPlotWidth : undefined,
+    onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
+    onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
@@ -223,10 +242,11 @@ export function Timeline(props: TimelineProps) {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
     },
-    onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
+    onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
+    if (unavailable) { engine.current?.destroy(); engine.current = null; return; }
     if (engine.current) { engine.current.update(state); return; }
     if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
     try {
@@ -247,8 +267,8 @@ export function Timeline(props: TimelineProps) {
   /** The button goes away with the range. */
   function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
-    const { rowHeight } = view.get();
-    engine.current?.setRowHeight(rowHeight === 'all' ? view.handHeight : 'all');
+    const { rowHeight } = attached.get();
+    engine.current?.setRowHeight(rowHeight === 'all' ? attached.handHeight : 'all');
   }
   // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
   function endDrag(): boolean {
@@ -352,9 +372,9 @@ export function Timeline(props: TimelineProps) {
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
-    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
-    <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
-      canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} />
+    <TimelineViewTools view={attached} keymap={keymap} lang={lang} toggleAllRows={toggleAllRows}
+      table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
         'time.zoomIn': () => engine.current?.zoom(0.8),
         'time.zoomOut': () => engine.current?.zoom(1.25),
@@ -376,34 +396,43 @@ export function Timeline(props: TimelineProps) {
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
-      {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
+      {!unavailable && (['gap', 'failed', 'loading'] as const)
+        .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
+        .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
-    {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative scrollbar-panel overflow-x-auto', props.fill && 'min-h-0 flex-1 overflow-y-hidden')}>
-      <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
-        {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
-        <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
-        <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
-          <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
-            onDoubleClick={event => {
-              const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
-              if (place) at?.showBar(place);
-            }}
-            onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
-            onPointerMove={event => {
-              const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
-              const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
-              event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
-              showGutterName(event.currentTarget, hit?.name, hit?.drawn);
-            }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
-          <div className="pointer-events-none sticky top-0 h-0">
-            <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+    <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
+      <div className={cn('min-w-[352px]', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+        {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
+          <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
+            {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
+            <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
+            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+              <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
+                onDoubleClick={event => {
+                  const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
+                  if (place) at?.showBar(place);
+                }}
+                onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
+                onPointerMove={event => {
+                  const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
+                  const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
+                  event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
+                  showGutterName(event.currentTarget, hit?.name, hit?.drawn);
+                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+              <div className="pointer-events-none sticky top-0 h-0">
+                <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+              </div>
+              <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
+            </div>
           </div>
-          <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
-        </div>
+        </div>}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={view}
+          input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
+          times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
+          gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
       </div>
-    </div>}
-    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} />}
+    </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">
