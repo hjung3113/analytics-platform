@@ -36,6 +36,9 @@ export default function SavedViews() {
     toast(mapped.message, { tone: mapped.tone === 'error' ? 'danger' : mapped.tone });
   };
 
+  /** Shows what changed elsewhere. It leaves a read under way alone, and does nothing in a cache that was emptied with its session. */
+  const readAgain = () => { void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY }, { cancelRefetch: false }); };
+
   const saving = useMutation({
     mutationKey: SAVE_KEY,
     mutationFn: createSavedView,
@@ -79,7 +82,7 @@ export default function SavedViews() {
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
         <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
       </button>
-      <button ref={removeFocus} type="button" aria-label={m('remove', { name: view.name })} onClick={() => deleteViewOnce(view.id, deleteSavedView, fail)}
+      <button ref={removeFocus} type="button" aria-label={m('remove', { name: view.name })} onClick={() => deleteViewOnce(view.id, deleteSavedView, readAgain, fail)}
         className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100">
         <X className="size-3.5" aria-hidden />
       </button>
