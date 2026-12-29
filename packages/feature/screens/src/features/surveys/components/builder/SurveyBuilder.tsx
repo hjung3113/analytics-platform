@@ -4,9 +4,9 @@ import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_ERROR_COPY } from '../../../../lib/copy/surveys';
 import type { ConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
-import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
+import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
 import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
@@ -68,6 +68,7 @@ export function SurveyBuilder({
   canManage,
   gateState,
   failure,
+  focusOnMount = false,
   managedSystemNamesById,
   onBack,
   onDirtyChange,
@@ -79,6 +80,8 @@ export function SurveyBuilder({
   gateState?: 'loading' | 'error' | 'absent';
   /** A read behind the open editor that failed in passing. */
   failure?: RereadFailure;
+  /** Hand focus to the editor container on mount when recovering from an entry failure whose Retry button unmounted. */
+  focusOnMount?: boolean;
   managedSystemNamesById?: ReadonlyMap<string, string> | undefined;
   onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -150,6 +153,12 @@ export function SurveyBuilder({
     ...(onDirtyChange ? { onDirtyChange } : {}),
   });
   const editorRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusOnMount) return;
+    if (isFocusUnclaimed()) {
+      editorRef.current?.focus();
+    }
+  }, [focusOnMount]);
   const showsText = editable || hasLeftoverEditOnNonDraft;
   const textLocked = inputLocked || !editable;
   const titleIsBlank = editable && title.trim().length === 0;
@@ -353,21 +362,25 @@ export function SurveyBuilder({
           <Callout
             tone="amber"
             icon={<TriangleAlert className="size-3.5" aria-hidden />}
-            action={
-              <div className="-my-1.5 flex">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    discardLeftoverEdit();
-                    editorRef.current?.focus();
-                  }}
-                >
-                  {SURVEY_BUILDER_COPY.viewStoredSurvey}
-                </Button>
-              </div>
-            }
+            {...(!inputLocked
+              ? {
+                  action: (
+                    <div className="-my-1.5 flex">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          discardLeftoverEdit();
+                          editorRef.current?.focus();
+                        }}
+                      >
+                        {SURVEY_BUILDER_COPY.viewStoredSurvey}
+                      </Button>
+                    </div>
+                  ),
+                }
+              : {})}
           >
             <span className="break-keep">{SURVEY_BUILDER_ERROR_COPY.notDraft}</span>
           </Callout>

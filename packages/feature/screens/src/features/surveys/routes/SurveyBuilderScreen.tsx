@@ -18,7 +18,6 @@ import type { SurveyRead } from '../policy/resultsReadDenial';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
-import { SURVEY_READ_COPY } from '../../../lib/copy/survey-read';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
 import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
 import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
@@ -90,6 +89,15 @@ export function SurveyBuilderView({
     setOpenedId(effectiveId);
   }
 
+  const warmUnread = useSurveyUnread(query, {
+    target: effectiveId,
+    admitted: openedId === effectiveId,
+  });
+  const [focusEditorOnMount, setFocusEditorOnMount] = React.useState(false);
+  if ((unread || (openedId !== effectiveId && warmUnread)) && !focusEditorOnMount) {
+    setFocusEditorOnMount(true);
+  }
+
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
   if (unread) return <SurveyUnread query={query} />;
   if (!query.data || gate.gateState === 'loading') return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
@@ -110,17 +118,8 @@ export function SurveyBuilderView({
 
   // Do not open the editor while a write for this survey is running or before a fresh read is confirmed.
   if (openedId !== effectiveId) {
-    if (query.isError && !query.isFetching && !writeInFlight) {
-      return (
-        <ReadFailed
-          title={SURVEY_READ_COPY.loadFailed}
-          failure={{
-            count: query.errorUpdateCount,
-            retrying: false,
-            onRetry: () => void query.refetch(),
-          }}
-        />
-      );
+    if (warmUnread && !writeInFlight) {
+      return <SurveyUnread query={query} />;
     }
     return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
   }
@@ -145,6 +144,7 @@ export function SurveyBuilderView({
           confirmedSurvey={confirmed}
           writeInFlight={writeInFlight}
           canManage
+          focusOnMount={focusEditorOnMount}
           {...(gate.gateState ? { gateState: gate.gateState } : {})}
           {...(effectiveFailure ? { failure: effectiveFailure } : {})}
           managedSystemNamesById={managedSystemNamesById}

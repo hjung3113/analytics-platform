@@ -3,10 +3,9 @@ import { ReadAgainButton, type RereadFailure } from '../../../../components/Rere
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyOutcomeTaskSection } from '../detail/SurveyOutcomeTaskSection';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
-import { listTasks } from '../../../../lib/api/tasks';
 import { Button, Combobox } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
+import { useOutcomeTaskPickerList } from '../../hooks/useSelectedOutcomeTask';
 import { buildOutcomeTaskPickerOptions } from './lib/outcomeTaskPickerOptions';
 
 export function SurveySettings({
@@ -41,17 +40,10 @@ export function SurveySettings({
   onOutcomeTaskClear: () => void;
 }) {
   const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(`${survey.id}:${survey.primary_managed_system_id}`);
-  const tasks = useQuery({
-    queryKey: ['tasks', 'survey-outcome-picker', survey.primary_managed_system_id, taskSearch],
-    queryFn: ({ signal }) =>
-      listTasks({
-        managed_system_id: survey.primary_managed_system_id,
-        ...(taskSearch.trim() ? { q: taskSearch.trim() } : {}),
-        limit: 20,
-        signal,
-      }),
+  const tasks = useOutcomeTaskPickerList({
+    systemId: survey.primary_managed_system_id,
+    search: taskSearch,
     enabled: survey.type === 'outcome' && editable && !outcomeTaskLoadError,
-    retry: false,
   });
   const confirmedTask =
     outcomeTaskId && outcomeTask ? { id: outcomeTaskId, ...outcomeTask } : null;
@@ -59,8 +51,8 @@ export function SurveySettings({
     confirmedTask,
     pendingTaskId: outcomeTaskId,
     systemId: survey.primary_managed_system_id,
-    listItems: tasks.data?.items,
-    listUnavailable: false,
+    listItems: tasks.items,
+    listUnavailable: tasks.listUnavailable,
   });
   const pickerPlaceholder = outcomeTaskLoading
     ? OUTCOME_LINK_COPY.taskLoading

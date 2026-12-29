@@ -2,7 +2,7 @@ import type { TaskDetailDto } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { getTask } from '../../../lib/api/tasks';
+import { getTask, listTasks } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
 import {
   clearAnswer,
@@ -12,6 +12,39 @@ import {
 } from '../../../lib/query/refused-read';
 
 export const SURVEY_OUTCOME_PICKER_QUERY_KEY = ['tasks', 'survey-outcome-picker'] as const;
+
+/**
+ * Shared scoped Task picker list read for Create and Builder (#4989).
+ * Refused reads withdraw cached pages; failed or pending reads mark the list unavailable so
+ * stale candidates are never presented as selectable results.
+ */
+export function useOutcomeTaskPickerList(args: {
+  systemId: string;
+  search: string;
+  enabled: boolean;
+}) {
+  const { systemId, search, enabled } = args;
+  const query = useQuery({
+    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId, search],
+    queryFn: ({ signal }) =>
+      listTasks({
+        managed_system_id: systemId,
+        ...(search.trim() ? { q: search.trim() } : {}),
+        limit: 20,
+        signal,
+      }),
+    enabled: enabled && Boolean(systemId),
+    retry: false,
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
+  });
+  return {
+    items: query.data?.items,
+    listUnavailable: Boolean(query.isError || query.isPending),
+    isError: query.isError,
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+  };
+}
 
 /**
  * Retires every cached Task picker list page for the selected Managed System (Create and Builder

@@ -44,13 +44,11 @@ import {
   useValidatedSubmit,
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
-import { listTasks } from '../../../../lib/api/tasks';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import * as React from 'react';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
 import { buildOutcomeTaskPickerOptions } from '../builder/lib/outcomeTaskPickerOptions';
 import {
-  SURVEY_OUTCOME_PICKER_QUERY_KEY,
+  useOutcomeTaskPickerList,
   useSelectedOutcomeTask,
 } from '../../hooks/useSelectedOutcomeTask';
 import {
@@ -171,18 +169,10 @@ export function CreateSurveyDialog({
     enabled: open && Boolean(system),
     retry: false,
   });
-  const tasks = useQuery({
-    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, system, taskSearch],
-    queryFn: ({ signal }) =>
-      listTasks({
-        managed_system_id: system,
-        ...(taskSearch.trim() ? { q: taskSearch.trim() } : {}),
-        limit: 20,
-        signal,
-      }),
+  const tasks = useOutcomeTaskPickerList({
+    systemId: system,
+    search: taskSearch,
     enabled: open && type === 'outcome' && Boolean(system),
-    retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
   });
   const selectedOutcomeTask = useSelectedOutcomeTask(outcomeTaskId, {
     enabled: open && canManage && type === 'outcome' && Boolean(system),
@@ -634,8 +624,8 @@ export function CreateSurveyDialog({
                           confirmedTask: confirmedOutcomeTask,
                           pendingTaskId: outcomeTaskId,
                           systemId: system,
-                          listItems: tasks.data?.items,
-                          listUnavailable: tasks.isError || tasks.isPending,
+                          listItems: tasks.items,
+                          listUnavailable: tasks.listUnavailable,
                         })}
                         disabled={!system}
                         loading={tasks.isLoading || tasks.isFetching || selectedOutcomeTask.isFetching}

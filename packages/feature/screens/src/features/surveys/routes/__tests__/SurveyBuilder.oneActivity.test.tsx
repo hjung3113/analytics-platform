@@ -144,6 +144,7 @@ class FakeSurveyServer {
   onGet: (() => Promise<Response> | Response) | null = null;
   onPut: ((req: RecordedPut, apply: () => Response) => Promise<Response> | Response) | null = null;
   onOpen: ((req: RecordedOpen, apply: () => Response) => Promise<Response> | Response) | null = null;
+  onTaskList: ((url: URL) => Promise<Response> | Response) | null = null;
   onTaskGet: ((taskId: string) => Promise<Response> | Response) | null = null;
 
   constructor(overrides?: Partial<Survey & { outcome_task_link: EntityLinkDto | null }>) {
@@ -258,6 +259,7 @@ class FakeSurveyServer {
           return this.applyOpen(req);
         }
         if (method === 'GET' && url.pathname === '/tasks') {
+          if (this.onTaskList) return await this.onTaskList(url);
           return json({
             items: this.tasks.map((t) => ({
               ...t,
@@ -451,15 +453,29 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
     // Release save confirming GET -> POST fires for v2, no Start dialog opens, does not leave while Preview is open.
+    const openGetFinished = deferred<undefined>();
+    const prevOnGet = server.onGet;
+    server.onGet = async () => {
+      const res = prevOnGet ? await prevOnGet() : json(structuredClone(server.survey), 200);
+      if (server.opens.length > 0 && server.survey.status === 'open') {
+        openGetFinished.resolve(undefined);
+      }
+      return res;
+    };
     await act(async () => {
       holdSaveGet.resolve(new Response(null, { status: 200 }));
     });
     await waitFor(() => expect(server.opens).toHaveLength(1));
     expect(server.opens[0]?.ifMatch).toBe(server.versionTimestamp(2));
     expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
-    await act(async () => {
-      await Promise.resolve();
+    // Wait until the confirming open GET has actually completed while Preview is still open.
+    await openGetFinished.promise;
+    await waitFor(() => {
+      const queryState = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
+      expect(queryState?.data?.data.status).toBe('open');
+      expect(queryState?.fetchStatus).toBe('idle');
     });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onBack).not.toHaveBeenCalled();
 
     // Close Preview -> leaves once.
@@ -680,5 +696,238 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     for (const mutation of writeMutations) {
       expect(mutation.state.data).toBeUndefined();
     }
+  });
+
+  it('C27: Start confirmed behind Preview survives a later failed refresh and leaves once when Preview closes', async () => {
+    const server = new FakeSurveyServer();
+    const holdPost = deferred<Response>();
+    let failGet = false;
+    server.onOpen = (_req, apply) => holdPost.promise.then(() => apply());
+    server.onGet = () => {
+      if (failGet) return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      return json(structuredClone(server.survey), 200);
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    // Open Preview while POST is held.
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    // Release POST and wait for confirming GET to settle as open.
+    await act(async () => {
+      holdPost.resolve(new Response(null, { status: 200 }));
+    });
+    await waitFor(() => {
+      const qs = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
+      expect(qs?.data?.data.status).toBe('open');
+      expect(qs?.fetchStatus).toBe('idle');
+    });
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Trigger another detail refresh that fails with 503 while Preview is still open.
+    failGet = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: surveyKeys.detail(SURVEY_ID), exact: true });
+    });
+    await waitFor(() => {
+      const qs = client.getQueryState(surveyKeys.detail(SURVEY_ID));
+      expect(qs?.status).toBe('error');
+    });
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Close Preview -> must still leave once.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('C27 (closed): Start confirmed behind Preview survives a later closed refresh and leaves once when Preview closes', async () => {
+    const server = new FakeSurveyServer();
+    const holdPost = deferred<Response>();
+    server.onOpen = (_req, apply) => holdPost.promise.then(() => apply());
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    await act(async () => {
+      holdPost.resolve(new Response(null, { status: 200 }));
+    });
+    await waitFor(() => {
+      const qs = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
+      expect(qs?.data?.data.status).toBe('open');
+      expect(qs?.fetchStatus).toBe('idle');
+    });
+
+    // Survey closes while Preview is still open.
+    server.survey.status = 'closed';
+    server.survey.closed_at = server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: surveyKeys.detail(SURVEY_ID), exact: true });
+    });
+    await waitFor(() => {
+      const qs = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
+      expect(qs?.data?.data.status).toBe('closed');
+    });
+    expect(onBack).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('C28: remote Start during a pending Save does not offer discard until the write and confirming read settle', async () => {
+    const server = new FakeSurveyServer();
+    const holdPut = deferred<Response>();
+    server.onPut = (_req, apply) => holdPut.promise.then(() => apply());
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '보류 중 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    // Another window starts the survey while PUT is held; background GET reads open.
+    server.survey.status = 'open';
+    server.survey.opened_at = server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: surveyKeys.detail(SURVEY_ID), exact: true });
+    });
+    await waitFor(() => {
+      const qs = client.getQueryState<{ data: Survey }>(surveyKeys.detail(SURVEY_ID));
+      expect(qs?.data?.data.status).toBe('open');
+    });
+
+    // While PUT is still pending: retained title stays, «저장된 설문 보기» is NOT offered.
+    expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
+    expect(screen.queryByRole('button', { name: '저장된 설문 보기' })).toBeNull();
+
+    // Release PUT -> server rejects with not_draft -> confirming GET finishes -> reason & discard appear.
+    await act(async () => {
+      holdPut.resolve(new Response(null, { status: 200 }));
+    });
+    const viewStoredBtn = await screen.findByRole('button', { name: '저장된 설문 보기' });
+    expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
+    // Both the non-draft callout and the rejected-save reason alert are shown once settled.
+    expect(screen.getAllByText(/설문이 더 이상 초안 상태가 아닙니다/).length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(viewStoredBtn);
+    await waitFor(() => expect(screen.queryByLabelText('설문 제목')).toBeNull());
+    expect(screen.getByRole('heading', { name: '제목 A' })).toBeInTheDocument();
+  });
+
+  it('C29: Task picker omits stale cached candidates when its list read fails with 503 and withdraws on 403', async () => {
+    const server = new FakeSurveyServer({ outcome_task_link: null });
+    let listMode: 'ok' | 'fail503' | 'deny403' = 'ok';
+    server.onTaskList = () => {
+      if (listMode === 'fail503') {
+        return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      }
+      if (listMode === 'deny403') {
+        return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+      }
+      return json({
+        items: server.tasks.map((t) => ({
+          ...t,
+          priority: 'medium',
+          assignee_actor_id: null,
+          due_date: null,
+        })),
+        page: { has_more: false },
+      });
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    const combobox = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
+    fireEvent.click(combobox);
+    expect(await screen.findByText(/TSK-1 · 첫 번째 Task/)).toBeInTheDocument();
+
+    // Refresh the picker list with 503 -> stale candidate names must NOT be selectable; error text shows.
+    listMode = 'fail503';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['tasks', 'survey-outcome-picker'], exact: false });
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/TSK-1 · 첫 번째 Task/)).toBeNull();
+      expect(screen.queryByText(/TSK-2 · 두 번째 Task/)).toBeNull();
+    });
+    expect(screen.getByText('Task 연결 정보를 불러오지 못했습니다.')).toBeInTheDocument();
+
+    // Refusal (403) withdraws the cached page from the query cache.
+    listMode = 'deny403';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['tasks', 'survey-outcome-picker'], exact: false });
+    });
+    await waitFor(() => {
+      const queries = client.getQueryCache().findAll({ queryKey: ['tasks', 'survey-outcome-picker'] });
+      expect(queries.length).toBeGreaterThan(0);
+      for (const q of queries) {
+        expect(q.state.data).toBeUndefined();
+      }
+    });
+  });
+
+  it('C30: warm-cache entry retry keeps the same focused Retry button through failure and hands focus to editor on recovery', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    // Warm the cache, then leave.
+    const firstMount = mountScreen();
+    await screen.findByTestId('survey-builder');
+    firstMount.unmount();
+
+    // Reopen with mount GET failing 503.
+    const holdRetry = deferred<Response>();
+    let mode: 'fail' | 'hold' | 'ok' = 'fail';
+    server.onGet = () => {
+      if (mode === 'fail') return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      if (mode === 'hold') return holdRetry.promise;
+      return json(structuredClone(server.survey), 200);
+    };
+
+    mountScreen();
+    const retryBtn = await screen.findByRole('button', { name: '다시 시도' });
+    retryBtn.focus();
+    expect(retryBtn).toHaveFocus();
+
+    // Click Retry and hold the response -> SAME button stays connected, busy and focused.
+    mode = 'hold';
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(retryBtn).toHaveAttribute('aria-busy', 'true'));
+    expect(retryBtn.isConnected).toBe(true);
+    expect(retryBtn).toHaveFocus();
+    expect(screen.queryByText('불러오는 중…')).toBeNull();
+
+    // Retry fails again -> SAME button stays connected and focused.
+    await act(async () => {
+      holdRetry.resolve(json({ code: 'internal.unexpected', message: 'boom again' }, 503));
+    });
+    await waitFor(() => expect(retryBtn).not.toHaveAttribute('aria-busy', 'true'));
+    expect(retryBtn.isConnected).toBe(true);
+    expect(retryBtn).toHaveFocus();
+
+    // Retry succeeds -> editor mounts and takes focus.
+    mode = 'ok';
+    fireEvent.click(retryBtn);
+    const editor = await screen.findByTestId('survey-builder');
+    await waitFor(() => expect(editor).toHaveFocus());
   });
 });

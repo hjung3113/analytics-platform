@@ -192,7 +192,7 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
     ).toBeVisible();
   });
 
-  it('retires only the selected Managed System picker pages on 403 exact read and keeps another Managed System Builder picker usable through a 500 list failure (C32)', async () => {
+  it('retires only the selected Managed System picker pages on 403 exact read and withholds stale options during a 500 list failure before recovering (C29)', async () => {
     const user = userEvent.setup();
     let refusedSystemA = false;
     let failListSystemB = false;
@@ -278,7 +278,8 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
       page: { has_more: false },
     });
 
-    // 3. Reopen Builder in Managed System B while B's Task list has a temporary 500.
+    // 3. Reopen Builder in Managed System B while B's Task list has a temporary 500 (C29):
+    // stale cached rows are withheld while the list read is in error, then become selectable on recovery.
     failListSystemB = true;
     const onOutcomeTaskChange = vi.fn();
     rerender(
@@ -301,7 +302,19 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
 
     const picker = screen.getByRole('combobox');
     await user.click(picker);
-    const option = screen.getByRole('option', {
+    expect(
+      screen.queryByRole('option', {
+        name: new RegExp(OTHER_OUTCOME_TASK.display_id),
+      }),
+    ).toBeNull();
+    expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+
+    // Once B's list read succeeds, the candidate is selectable again.
+    failListSystemB = false;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: systemBDefaultKey, exact: true });
+    });
+    const option = await screen.findByRole('option', {
       name: new RegExp(OTHER_OUTCOME_TASK.display_id),
     });
     expect(option).toBeVisible();
