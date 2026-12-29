@@ -11,8 +11,9 @@ export const TIMELINE_NO_ROW = 4294967295;
 
 /**
  * One time-bounded chunk of bars in columnar typed arrays.
- * Bars in a chunk are ordered by `start`; the first `carried` bars started before `from` and extend into this chunk,
- * and the rest started in `[from, to)`. Every chunk that holds a bar gives it the same id, start and end. Every `end` is finite and not before its `start`.
+ * Bars in a chunk are ordered by `start`; the first `carried` bars started before `from`, including those that end exactly at `from`,
+ * and the rest started in `[from, to)`. It holds every bar with `start < to` and `end >= from`: one left out here and carried by a later chunk
+ * would come after bars that start later, and is not drawn everywhere. Every chunk that holds a bar gives it the same id, start and end. Every `end` is finite and not before its `start`.
  */
 export type TimelineChunk = {
   /** Stable chunk identifier used to pair placements and paint. */
@@ -50,6 +51,7 @@ export type TimelineData = {
  * - Short form `{ row }`: one row per bar; `TIMELINE_NO_ROW` means the bar is not drawn.
  * - List form `{ bar, row }`: explicit `(bar, row)` pairs in bar order so one bar can appear on several rows.
  * Every valid row number is below `TIMELINE_NO_ROW`.
+ * A bar held by several chunks must have the same set of rows in each chunk's placement.
  */
 export type TimelinePlacement =
   | { row: Uint32Array }
@@ -58,6 +60,12 @@ export type TimelinePlacement =
 /** Layer 2 (rows): row definitions and per-chunk placements keyed by `TimelineChunk.key`. */
 export type TimelineRows = {
   rows: readonly { id: string; label: string; group?: string }[];
+  /**
+   * Names the groups of `rows[].group`, whose rows must follow each other. Each group then has a heading row (id `group:<id>`) that folds it.
+   * Omitted, a group is only marked by a line over it. If a row names an unknown group, a group's rows are parted, or a heading id `group:<id>`
+   * that will be created clashes with an original row id, the timeline warns once in development and draws ungrouped.
+   */
+  groups?: readonly { id: string; label: string }[];
   /** Placement per chunk key; a missing key means that chunk is still loading. */
   placements: ReadonlyMap<string, TimelinePlacement>;
 };

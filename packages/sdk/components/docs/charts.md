@@ -160,8 +160,10 @@ const view = useTimelineView({ initial: { time: [from, to] } });
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
 - 보이는 시간은 렌더링에 들어오지 않는다. 따라가야 하는 패널은 `view.subscribe(listener, { when: 'settled' })`로 듣는다.
 - `view.onMove(({ phase, by, state }) => …)`는 움직임 하나의 시작과 끝을 알린다. 화면의 단추가 사람 대신 `view.set`이나 `view.revealBar`를 부르면 `{ by: 'person' }`을 함께 준다. 주지 않으면 코드가 움직인 것이다.
+- `view.revealBar(id)`는 막대가 있는 행을 보여 주고 필요하면 시간도 옮긴다.
 - `leastSpan`(ms)은 보기가 가장 짧아질 수 있는 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. `view.set`으로 더 짧은 시간을 주면 가운데를 지키며 이만큼 넓힌다. 기본은 1ms다.
 - `gestureOf={(event, part) => …}`는 휠 한 번이나 누르기 하나가 무엇을 하는지 정한다. `part`는 `'plot'`·`'axis'`·`'names'`다. `'time.zoom'` 같은 `TimelineGesture`를 돌려주면 그 조작을 하고, `null`이면 페이지에 넘기며, `undefined`면 시간선의 기본 조작을 쓴다. 휠은 막대와 이름 위에서만 묻는다.
+- `rows.groups`에 `{ id, label }`을 주면 `rows[].group`이 같은 행 위에 머리 줄(id `group:<id>`)이 생기고 접을 수 있다. 접으면 머리 줄에 모인 막대도 다른 행과 같은 규칙으로 줄을 나눈다. 같은 묶음의 행은 이어서 주고, 만들어질 머리 줄 id가 원본 행 id와 겹치지 않게 한다. 접힌 묶음은 시간선이 스스로 갖는다. 저장하는 화면은 `collapsedGroups`(묶음 id의 `Set`, 메모이즈)와 `onCollapsedGroupsChange`를 준다. 지금 없는 묶음의 id는 아무 일도 하지 않고 돌려주는 `Set`에 남는다.
 - `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
 - 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
 
