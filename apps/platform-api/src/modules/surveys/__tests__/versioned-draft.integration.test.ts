@@ -205,6 +205,26 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
   });
 
+  it('replays a draft detail larger than the default 16 KiB response bound', async () => {
+    const survey = await createDraft();
+    const key = randomUUID();
+    const questions = [{ ...question(), prompt: 'Long question prompt. '.repeat(1024) }];
+    const body = { ...draftBody, questions };
+
+    const first = await keyedSave(survey, body, key);
+    expect(first.statusCode).toBe(200);
+    expect(Buffer.byteLength(first.body, 'utf8')).toBeGreaterThan(16 * 1024);
+    const committed = first.json<DraftDetail>();
+    expect(committed.questions).toMatchObject(questions);
+    const audits = await surveyUpdateAudits(survey.id);
+    expect(audits).toHaveLength(1);
+
+    const replay = await keyedSave(survey, body, key);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(committed);
+    expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+  });
+
   it.each(['body', 'version', 'Survey'] as const)('rejects a committed draft key reused with a different %s', async (changed) => {
     const survey = await createDraft();
     const key = randomUUID();

@@ -271,7 +271,8 @@ An exact retry returns the stored success before the draft and version checks,
 subject to current Survey read and management access. The replay filters
 the stored Task link through current Entity Link visibility and clears it in
 the response if the link is no longer active. The shared idempotency retention
-and response size limits apply.
+period applies. The draft save stores full success responses for accepted request
+sizes, including responses over the shared default cache limit.
 
 The strict body contains `title`, `description` (string or null), and
 `questions` in their complete desired order. Each question has a UUID `id`,

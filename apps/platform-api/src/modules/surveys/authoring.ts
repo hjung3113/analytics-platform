@@ -64,6 +64,13 @@ import { resolveSurveyResultVisibility } from './result-visibility.js';
 import type { SurveysActor, SurveysServiceDeps } from './service.js';
 import { builtinSurveyTemplates, findBuiltinSurveyTemplate } from './templates.js';
 
+// Draft PUT uses Fastify's 1 MiB JSON limit. Strings serialize to at most 3× their wire bytes,
+// and the link can repeat the Survey title. Each question uses at least 71 structural bytes
+// to carry its ID, kind and prompt, with fewer than 320 additional bytes for DTO fields and
+// defaults. Allow 6× the request plus 4 KiB for Survey and link metadata, including the Task
+// title (at most 200 UTF-16 units or 1,200 serialized bytes).
+const DRAFT_REPLAY_MAX_BYTES = 6 * 1024 * 1024 + 4 * 1024;
+
 export type CreateSurveyInput = {
   type: SurveyType;
   title: string;
@@ -611,6 +618,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
         idempotency.requestHash,
         async () => ({ status: 200, body: await write(tx, await lockManageableSurvey()) }),
         {
+          responseBodyMaxBytes: DRAFT_REPLAY_MAX_BYTES,
           beforeReplay: async ({ body }) => {
             const survey = await lockManageableSurvey();
             const storedLink = body.outcome_task_link;
