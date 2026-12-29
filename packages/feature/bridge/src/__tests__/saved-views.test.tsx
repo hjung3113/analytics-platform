@@ -427,6 +427,22 @@ describe('delete and focus recovery', () => {
     expect(document.activeElement).toBe(removeButton('C'));
   });
 
+  it('sends one delete for one view however often its button is pressed, and again after a failure', async () => {
+    rows = three();
+    failDelete = true;
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    await mount('/flow/dashboard');
+    await settle();
+    const deletes = () => calls.filter(call => call.startsWith('DELETE')).length;
+    await act(async () => { removeButton('B')!.click(); removeButton('B')!.click(); });
+    expect(deletes()).toBe(1);
+    await act(async () => { release(); });
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    expect(deletes()).toBe(2);
+  });
+
   it('keeps focus the user moved to another row in the same list while delete is in flight', async () => {
     rows = three();
     let release!: () => void;

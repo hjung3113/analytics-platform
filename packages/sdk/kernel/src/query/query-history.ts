@@ -124,17 +124,19 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     const view = history.get();
     const token = { ...view, status: 'loading' as const, rows: view.rows.map((row): QueryHistoryRow => ({ ...base(row), status: 'loading', reason: 'checking' })), raw: [] };
     history.put(token);
+    let reading: HistorySnapshot = token;
     void Promise.resolve().then(() => store.list(key)).then(async entries => {
       if (!historyCurrent() || history.get() !== token) return;
       const raw = [...entries].sort(compareQueryHistory).slice(0, 10);
       const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
       const pending = { ...token, status: 'ready' as const, raw, rows: checking, checking: true };
       history.put(pending);
+      reading = pending;
       // Revisit checks only the newest; opening checks every displayed entry in one batch.
       const rows = await validate(pending.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
       if (!historyCurrent() || history.get() !== pending) return;
       history.put({ ...pending, rows: [...rows, ...checking.slice(rows.length)], checking: false });
-    }).catch(fail);
+    }).catch(() => { if (history.get() === reading) fail(); }); // An older read that fails leaves the newer list alone.
   });
   function refresh() {
     if (!enabled) return;

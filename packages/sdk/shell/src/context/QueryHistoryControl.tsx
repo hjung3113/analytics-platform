@@ -123,7 +123,7 @@ function HistorySession() {
       <div ref={list} role="list" aria-label={m('historyListLabel')} tabIndex={-1} onKeyDown={keyboard} className="max-h-80 overflow-auto">
         {history.entries.map((row, index) => {
           const summary = row.status === 'ready' ? formatQuerySummary(row.candidate.global, { lang, axes: equipmentAxes, context: route?.menu.context, pageSummary: historySummary(row.candidate.global, row.candidate.page) }) : row.status === 'loading' ? m('historyChecking') : m('historyRowUnavailable');
-          return <div key={row.id} role="listitem" className="flex items-start gap-1">
+          return <div key={`${row.id}:${index}`} role="listitem" className="flex items-start gap-1">
             <button type="button" data-history-restore="" aria-disabled={row.status !== 'ready' || undefined} onClick={() => choose(row)} className="min-w-0 flex-1 rounded p-2 text-left text-xs text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-ring">
               <span className="block [overflow-wrap:anywhere]">{summary}</span>
               <span className="block text-text-muted">{time(row.lastAppliedAt)}</span>

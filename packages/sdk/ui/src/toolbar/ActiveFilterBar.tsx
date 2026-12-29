@@ -22,7 +22,9 @@ export interface ActiveFilterBarProps {
 
 export function ActiveFilterBar({ items, onClearAll, className, messages, returnFocusRef }: ActiveFilterBarProps) {
   const bar = useRef<HTMLFieldSetElement>(null);
-  const removeFocus = useRowFocus();
+  // Where the focus goes when an answer that comes later empties the bar, found while the bar still stands.
+  const emptied = useRef<HTMLElement | null>(null);
+  const removeFocus = useRowFocus(emptied);
   const findFallback = () => {
     if (!bar.current) return null;
     const candidates = [...document.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')];
@@ -62,7 +64,11 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
                   className="text-current hover:bg-accent-primary/10"
                   aria-label={messages?.remove?.(label) ?? `${label} 필터 제거`}
                   ref={removeFocus}
-                  onClick={event => (items.length === 1 ? handoffFocus(event.currentTarget, onRemove) : onRemove())}
+                  onClick={event => {
+                    if (items.length === 1) { handoffFocus(event.currentTarget, onRemove); return; }
+                    emptied.current = returnFocusRef?.current ?? findFallback();
+                    onRemove();
+                  }}
                 >
                   <X className="size-3" aria-hidden="true" />
                 </Button>

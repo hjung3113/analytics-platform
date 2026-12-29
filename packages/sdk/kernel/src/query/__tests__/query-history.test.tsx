@@ -230,6 +230,20 @@ it('keeps the rows, unchecked, while the same list is read again after a removal
   view.rerender(app('second'));
   expect(history.entries).toEqual([]);
 });
+it('keeps the newer list when an older read of it fails later (#5063)', async () => {
+  let rows = ['one', 'two', 'three'].map((id, at) => ({ ...entry(), id, lastAppliedAt: 9 - at }));
+  const reads: { answer: () => void; refuse: () => void }[] = [];
+  const { store } = mount(rows);
+  await waitFor(() => expect(history.entries).toHaveLength(3));
+  vi.mocked(store.list).mockImplementation(() => new Promise((resolve, reject) => { const now = rows; reads.push({ answer: () => resolve(now), refuse: () => reject(new Error('late')) }); }));
+  vi.mocked(store.remove).mockImplementation(async (_, id) => { rows = rows.filter(row => row.id !== id); });
+  await act(async () => { await history.remove('one'); });
+  await act(async () => { await history.remove('two'); });
+  await act(async () => { at(reads, 1).answer(); });
+  await act(async () => { at(reads, 0).refuse(); });
+  expect(history.status).toBe('ready');
+  expect(history.entries.map(row => row.id)).toEqual(['three']);
+});
 it('refreshes the open history list after an acknowledged record', async () => {
   const items: QueryHistoryEntry[] = [];
   const store: QueryHistoryStore = { list: async () => [...items], record: async (_key, item) => { items.push(item); }, remove: async () => {}, clear: async () => {} };

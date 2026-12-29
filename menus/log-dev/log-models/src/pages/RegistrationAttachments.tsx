@@ -215,7 +215,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
           {displayedRows.map(({ id, name, size, selectedName }) =>
             <WorkspaceFileRow key={id} id={id} name={name} displayName={selectedName} size={size}
               action={<Button ref={removeFocus} type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
-                disabled={locked || batch.checking} onClick={event => {
+                // Marked, not disabled, while the remaining logs are checked again: a disabled button could not take the focus of the removed row.
+                disabled={locked} aria-disabled={batch.checking || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={event => {
+                  if (batch.checking) return;
                   const button = event.currentTarget;
                   if (button.ownerDocument.activeElement === button) restoreFocus.current = true;
                   batch.remove(id);

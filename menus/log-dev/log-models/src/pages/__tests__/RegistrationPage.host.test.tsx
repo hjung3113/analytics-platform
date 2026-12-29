@@ -1337,7 +1337,12 @@ it.each(['remove', 'replace'] as const)('repairs a mixed edited log draft by %s 
   const staged = await screen.findByRole('list', { name: '선택한 파일 3개' });
   within(staged).getByRole('button', { name: `${logNames[0]} 선택에서 제거` }).focus();
   await userEvent.keyboard('{Enter}');
-  expect(staged).toHaveFocus();
+  // The remaining logs are checked again meanwhile: the next row's button has the focus and presses nothing.
+  const next = within(staged).getByRole('button', { name: `${logNames[1]} 선택에서 제거` });
+  expect(next).toHaveFocus();
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getAllByRole('listitem')).toHaveLength(2);
 
   const cancel = button('취소');
   if (repair === 'replace') cancel.focus();

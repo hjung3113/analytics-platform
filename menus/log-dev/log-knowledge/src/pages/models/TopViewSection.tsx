@@ -1,8 +1,8 @@
 import { shortId, type FieldError } from '@ap/contracts';
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useFocusHome, useRowFocus, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useFocusHome, useRowFocus, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -103,33 +103,34 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   </Dialog>;
 }
 
-function UnlinkDialogContent({ modelId, item, onClose, onDone, pendingRef }: { modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void; pendingRef: RefObject<boolean> }) {
+function UnlinkDialog({ id, modelId, item, onClose, onDone }: { id: string; modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void }) {
   const { toast } = usePlatform();
   const { t, tx, lang } = useI18n();
   const unlink = useMenuAction(unlinkTopView);
   const succeeded = useRef(false);
   const confirm = () => {
-    pendingRef.current = true;
     void unlink.run({ modelId, fromSoftwareId: item.fromSoftwareId }, { expectedVersion: item.version }).then(res => {
       if (res.outcome === 'ok') { succeeded.current = true; toast(tx(m.topViewUnlinked)); }
       else if (res.outcome === 'conflict') toast(tx(k.changedFirst), { tone: 'warning', detail: tx(m.reloadAndRetry) });
       else toast(tx(m.unlinkFailed), { tone: 'danger' });
-      pendingRef.current = false;
       onDone(); onClose();
-    }).catch(() => { pendingRef.current = false; onClose(); });
+    }).catch(() => onClose());
   };
-  return <AlertDialogContent onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
-    <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
-      <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
-    <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
-  </AlertDialogContent>;
+  return <AlertDialog open onOpenChange={open => { if (!open && !unlink.pending) onClose(); }}>
+    {/* After a successful unlink the trigger row is gone: the list moves focus itself, so the dialog must not. */}
+    <AlertDialogContent id={id} onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
+      <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
+        <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 }
 
 function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; software: Software; links: TopViewLinkItem[]; onDone: () => void }) {
   const [linking, setLinking] = useState(false);
   const { tx, lang } = useI18n();
   const [unlinking, setUnlinking] = useState<TopViewLinkItem | null>(null);
-  const unlinkPending = useRef(false);
+  const dialogId = useId();
   const addButton = useRef<HTMLButtonElement>(null);
   const removeFocus = useRowFocus(addButton);
   return <div className="grid gap-1 border-t border-border-subtle pt-2">
@@ -137,13 +138,11 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
     {links.length === 0 ? <p className="break-keep py-1 text-xs text-text-muted">{tx(m.noLinks)}</p> : <ul>
       {links.map(l => <li key={l.linkId} className="flex min-h-8 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
         <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all" title={l.layoutId}>{shortId(l.layoutId)}</span>{' · '}<span className="font-mono" title={l.revision}>{shortRevision(l.revision)}</span></span>
-        <AlertDialog open={unlinking?.linkId === l.linkId} onOpenChange={open => { if (open) setUnlinking(l); else if (!unlinkPending.current) setUnlinking(null); }}>
-          <AlertDialogTrigger asChild><Button ref={removeFocus} type="button" size="toolbar" variant="secondary" className="shrink-0">{tx(m.unlink)}</Button></AlertDialogTrigger>
-          {unlinking?.linkId === l.linkId && <UnlinkDialogContent modelId={modelId} item={l} onClose={() => setUnlinking(null)} onDone={onDone} pendingRef={unlinkPending} />}
-        </AlertDialog>
+        <Button ref={removeFocus} aria-controls={unlinking?.linkId === l.linkId ? dialogId : undefined} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={() => setUnlinking(l)}>{tx(m.unlink)}</Button>
       </li>)}
     </ul>}
     {linking && <LinkDialog modelId={modelId} software={software} links={links} onClose={() => setLinking(false)} onDone={onDone} />}
+    {unlinking && <UnlinkDialog id={dialogId} modelId={modelId} item={unlinking} onClose={() => setUnlinking(null)} onDone={onDone} />}
   </div>;
 }
 

@@ -84,6 +84,20 @@ it('focuses the previous chip when removing the last chip in a nonempty bar', ()
   act(() => button.focus()); fireEvent.click(button);
   expect(screen.getByRole('button', { name: 'B 필터 제거' })).toHaveFocus();
 });
+it('goes to the control before the bar when a late answer to one of several chips empties it', () => {
+  let answer!: () => void;
+  function Late() {
+    const [keys, setKeys] = useState(['A', 'B']);
+    answer = () => setKeys([]);
+    return <><button type="button">Before</button><ActiveFilterBar items={keys.map(key => ({ key, label: key, onRemove: () => {} }))} onClearAll={() => {}} /></>;
+  }
+  render(<Late />);
+  const chip = screen.getByRole('button', { name: 'B 필터 제거' });
+  act(() => chip.focus());
+  fireEvent.click(chip);
+  act(() => answer());
+  expect(screen.getByRole('button', { name: 'Before' })).toHaveFocus();
+});
 it('focuses the next chip when removing a middle chip, and keeps focus moved elsewhere while removal waits', () => {
   render(<FocusHarness />);
   const mid = screen.getByRole('button', { name: 'B 필터 제거' });
