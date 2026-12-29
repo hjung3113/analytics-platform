@@ -3,7 +3,7 @@ import { MY_ACTIVITY_MESSAGES } from '../messages';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { PlatformPage, StateMessage } from '@ap/components';
-import { Button, isFocusUnclaimed } from '@ap/ui';
+import { Button, isFocusUnclaimed, useFocusHome } from '@ap/ui';
 import { PublicVocListScreen, VocReadingPane, type PublicVocInitialFocus, type PublicVocQuery } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
 import { pagePatch, parseVocPage } from '../feature/voc-query';
@@ -43,34 +43,33 @@ export default function MyVoc() {
   // Where focus goes once a rejected value is cleared and the list takes the warning's place (never `<body>`).
   const [clearedFocus, setClearedFocus] = useState<PublicVocInitialFocus | undefined>(undefined);
   const listPaneRef = useRef<HTMLDivElement>(null);
-  const detailPaneRef = useRef<HTMLElement>(null);
-  const listFocusRequested = useRef(false);
+  // The detail stays on screen while what is in it is replaced (other VOC, not found, refused), so it is the home of a focus a control inside it loses.
+  const detailHome = useFocusHome<HTMLElement>();
   const focusedAction = useRef(-1);
-  // Set when a row is chosen: the list may be about to disappear under the user's focus.
-  const detailFocusRequested = useRef(false);
-  const onSelect = useCallback((id: string) => { detailFocusRequested.current = true; setPage({ focus: id }); }, [setPage]);
+  const onSelect = useCallback((id: string) => setPage({ focus: id }), [setPage]);
   // The list claims its cleared-value focus once on mount. In a narrow container a retained selection has hidden the list by then,
   // and focus on a `display: none` control falls to <body>: hand it to the pane instead.
   const onInitialFocusClaimed = useCallback(() => {
     setClearedFocus(undefined);
     const list = listPaneRef.current;
-    if (list && getComputedStyle(list).display === 'none') detailPaneRef.current?.focus();
-  }, []);
+    if (list && getComputedStyle(list).display === 'none') detailHome.ref.current?.focus();
+  }, [detailHome.ref]);
   const selection = parsed.ok ? parsed.focus : undefined;
-  const listShown = parsed.ok;
+  // Narrow container: the URL selection chooses the pane, so the other one is `display: none` and a focus inside it would fall to <body>.
+  // The pane that came on screen takes it. In a wide container both stay displayed and focus is left where it is.
+  const selectionBefore = useRef(selection);
   useEffect(() => {
-    if (!detailFocusRequested.current || !listShown || selection === null || selection === undefined) return;
-    detailFocusRequested.current = false;
-    // Narrow container: the list is `display: none` once a VOC is selected, so its focus would fall to <body>. Hand it to the pane.
-    const list = listPaneRef.current;
-    if (list && getComputedStyle(list).display === 'none') detailPaneRef.current?.focus();
-  }, [selection, listShown]);
-  useEffect(() => {
-    if (selection === null && listFocusRequested.current) {
-      listFocusRequested.current = false;
-      listPaneRef.current?.focus();
-    }
-  }, [selection]);
+    const before = selectionBefore.current;
+    selectionBefore.current = selection;
+    const toDetail = before === null && typeof selection === 'string';
+    const toList = typeof before === 'string' && selection === null;
+    if (!toDetail && !toList) return;
+    const gone = toDetail ? listPaneRef.current : detailHome.ref.current;
+    const shown = toDetail ? detailHome.ref.current : listPaneRef.current;
+    if (!gone || getComputedStyle(gone).display !== 'none') return;
+    if (!gone.contains(document.activeElement) && !isFocusUnclaimed()) return;
+    shown?.focus();
+  }, [selection, detailHome.ref]);
 
   if (!parsed.ok) {
     return <PlatformPage>
@@ -85,8 +84,8 @@ export default function MyVoc() {
     </PlatformPage>;
   }
   const { query, focus } = parsed;
-  const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailPaneRef}>
-    <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => { listFocusRequested.current = true; setPage({ focus: null }); }}>{m('myVocShowList')}</Button>
+  const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailHome.ref}>
+    <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => setPage({ focus: null })}>{m('myVocShowList')}</Button>
     {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
     {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
   </PaneActions>;
@@ -101,7 +100,7 @@ export default function MyVoc() {
             <PublicVocListScreen query={query} initialFocus={clearedFocus} onInitialFocusClaimed={onInitialFocusClaimed} onQueryChange={onQueryChange} selectedId={focus} onSelect={onSelect} />
           </div>
           {/* The pane scrolls by itself below the page head, so a sticky line inside it starts at the pane's own top. */}
-          <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
+          <section aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`} {...detailHome}>
             {focus === null
               ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
               : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />}
