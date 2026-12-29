@@ -296,18 +296,19 @@ describe('useRowFocus (#5063)', () => {
    * elsewhere or a new press or key begins. Only that row, once it has left with nobody having the focus, hands the focus on.
    */
   it.each([
-    ['its button', true], ['its button', false], ['the home in its form', true], ['the home in its form', false],
+    ['its button', true], ['its button', false], ['its submit button', true], ['the home in its form', true], ['the home in its form', false],
   ] as const)('hands the focus on only for the row the person is still on, in every order of events (from %s, in a focus home: %s)', async (start, inHome) => {
     function Page({ rows, sending = false }: { rows: string[]; sending?: boolean }) {
       const home = useFocusHome<HTMLDivElement>();
       const inForm = useFocusHome<HTMLDivElement>();
       const control = useRowFocus();
-      return <><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type="button" ref={control} aria-label={row} aria-controls={`form-${row}`} />)}</div>
+      return <><form id="rows"><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type="button" ref={control} aria-label={row} aria-controls={`form-${row}`} />)}</div></form>
         {rows.includes('a') && <form id="form-a"><div {...inForm}><input aria-label="reason" disabled={sending} /></div></form>}
-        <button type="button" aria-label="elsewhere" /><p aria-label="empty" /></>;
+        <form id="other"><button type="button" aria-label="elsewhere" /></form><p aria-label="empty" /></>;
     }
     const at = (name: string) => document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
-    const form = () => document.querySelector('form')!;
+    /** `by`: the control that submits; none for a submit by code, as after a shortcut. */
+    const submit = (id: string, by?: string) => { fireEvent(document.getElementById(id)!, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by ? at(by) : null })); };
     const rowOf = (name: string) => name === 'reason' ? 'a' : /^[abc]$/.test(name) ? name : null;
     type Person = { on: string | null };
     const arrive = (name: string) => (person: Person) => {
@@ -326,7 +327,9 @@ describe('useRowFocus (#5063)', () => {
       'focus to nobody': () => { if (document.activeElement?.matches('button, input')) (document.activeElement as HTMLElement).blur(); },
       'press empty': down('empty'), 'press b': down('b'),
       'click a': click('a'), 'click b': click('b'), 'click empty': click('empty'), 'click elsewhere': click('elsewhere'),
-      'submit the form': person => { fireEvent.submit(form()); person.on = 'a'; },
+      'submit the form': person => { submit('form-a'); person.on = 'a'; },
+      'submit the rows by b': person => { submit('rows', 'b'); person.on = 'b'; },
+      'submit another form': person => { submit('other', 'elsewhere'); person.on = null; },
       key: key({ key: 'ArrowDown' }, true), repeat: key({ key: 'Enter', repeat: true }, false), shift: key({ key: 'Shift' }, false),
     };
     const names = Object.keys(events);
@@ -336,15 +339,16 @@ describe('useRowFocus (#5063)', () => {
       orders += 1;
       const view = render(<Page rows={['a', 'b', 'c']} />);
       const person: Person = { on: 'a' };
-      if (start === 'its button') {
+      if (start !== 'the home in its form') {
         at('a').focus();
         fireEvent.keyDown(at('a'), { key: 'Enter' });
         fireEvent.click(at('a'));
+        if (start === 'its submit button') submit('rows', 'a');
       } else {
         const field = at('reason'), parent = field.parentNode!;
         field.focus();
         fireEvent.keyDown(field, { key: 'Enter' });
-        fireEvent.submit(form());
+        submit('form-a');
         view.rerender(<Page rows={['a', 'b', 'c']} sending />);
         // As a browser does for a control that gets disabled; jsdom leaves the focus on it.
         field.dispatchEvent(new FocusEvent('blur'));

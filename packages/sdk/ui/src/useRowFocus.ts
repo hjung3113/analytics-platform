@@ -45,21 +45,23 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
     };
     const onPress = () => { moveTo(null); };
     const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) moveTo(null); };
-    const onActivate = (event: Event) => { moveTo(event.target); };
+    const onClick = (event: MouseEvent) => { moveTo(event.target); };
+    // The control that submits can be the row's own, in a form around the rows; a form that a row opened can be submitted by code.
+    const onSubmit = (event: SubmitEvent) => { moveTo(rowOf(event.submitter) ?? event.target); };
     moveTo(document.activeElement);
     // A press or key that claims a focus kept for nobody is no arrival.
     const stopListening = listenForFocusClaim(document, (target, held) => { moveTo(held ? null : target); });
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('click', onActivate, true);
-    document.addEventListener('submit', onActivate, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('submit', onSubmit, true);
     return () => {
       last.current = null;
       stopListening();
       document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('click', onActivate, true);
-      document.removeEventListener('submit', onActivate, true);
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('submit', onSubmit, true);
     };
   }, []);
   useLayoutEffect(() => {
