@@ -1,6 +1,6 @@
-import { projectDock } from '@ap/components/dock';
+import { projectDock, removePanel } from '@ap/components/dock';
 import { cellOf } from '@ap/kernel/host';
-import { activateInTree, defaultTree, effectiveTree, groupsOf, toDockTree } from '../board/boardDockTree';
+import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../board/boardDockTree';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
 import type { LayoutNode, Sheet } from '../board/boardTypes';
 import type { PanePlaces } from '../tabs/menuPick';
@@ -51,9 +51,9 @@ type TabDrawing = {
 type Target = { sheet: Sheet | null; paneIds: readonly string[] };
 type Arrangement = Pick<TabDrawing, 'tree' | 'narrow' | 'enlarged'>;
 type Box = { width: number; height: number };
-const firstOf = (target: Target) => target.sheet?.panes[0].id ?? 'main';
+const firstOf = (sheet: Sheet | null) => sheet?.panes[0].id ?? 'main';
 const idsOf = (target: Target) => target.sheet?.panes.map(({ id }) => id) ??
-  target.paneIds.map(id => id === MAIN_PANE ? firstOf(target) : id);
+  target.paneIds.map(id => id === MAIN_PANE ? firstOf(target.sheet) : id);
 
 /** Draw a prepared dock target in the frame's border box. The caller supplies prior state only for the same owner and tab. */
 export function draw(
@@ -65,23 +65,44 @@ export function draw(
 ): TabDrawing {
   const ids = idsOf(target);
   const base = dockBaseTree(target.sheet, ids, before?.tree ?? null);
-  const requestedId = requested === MAIN_PANE ? firstOf(target) : requested;
+  const first = firstOf(target.sheet);
+  const requestedId = requested === MAIN_PANE ? first : requested;
   const asked = requestedId !== null && ids.includes(requestedId) ? requestedId : null;
   const tree = asked === null ? base : activateInTree(base, asked);
   const narrow = isNarrowDock(box.width - 2 * GAP, before?.narrow);
   const enlarged = !narrow && before?.enlarged ? followEnlarged(before.enlarged, tree, asked) : null;
-  return project(target, box, { tree, narrow, enlarged }, asked ?? working);
+  return project(first, ids, box, { tree, narrow, enlarged }, asked ?? working);
 }
 
-/** Fit the committed arrangement to a new box, including when the interactive dock is unavailable. */
-export function project(target: Target, box: Box, arrangement: Arrangement, working: string): TabDrawing {
-  const first = firstOf(target);
+/** Fit the committed arrangement to the current address and box when the interactive dock is unavailable. */
+export function refit(
+  kept: { sheet: Sheet | null; layout: Arrangement },
+  paneIds: readonly string[],
+  box: Box,
+  requested: string | null,
+  working: string,
+): TabDrawing {
+  const first = firstOf(kept.sheet);
+  const ids = paneIds.map(pane => pane === MAIN_PANE ? first : pane);
+  let { tree } = kept.layout;
+  for (const { panes } of groupsOf(tree)) {
+    for (const pane of panes) {
+      if (!ids.includes(pane)) tree = fromDockTree(removePanel(toDockTree(tree), pane));
+    }
+  }
+  const { enlarged: before, narrow } = kept.layout;
+  const enlarged = before ? followEnlarged(before, tree, null) : null;
+  const asked = requested === MAIN_PANE ? first : requested;
+  return project(first, ids, box, { tree, narrow, enlarged }, asked !== null && groupHolding(tree, asked) ? asked : working);
+}
+
+function project(first: string, ids: readonly string[], box: Box, arrangement: Arrangement, working: string): TabDrawing {
   const { tree, enlarged } = arrangement;
   const width = Math.max(0, box.width - 2 * GAP);
   const narrow = isNarrowDock(width, arrangement.narrow);
   const projection = projectDock(toDockTree(tree), {
     box: { width, height: Math.max(0, box.height - 2 * GAP) },
-    fitWidth: true, narrow, panelIds: idsOf(target), maximizedPanelId: enlargedPanel(tree, enlarged),
+    fitWidth: true, narrow, panelIds: ids, maximizedPanelId: enlargedPanel(tree, enlarged),
     currentPanelId: working === MAIN_PANE ? first : working, minPanelSize: MIN_PANEL_SIZE,
   });
   const entries = projection.places.map(({ panelId, ...place }) => [panelId === first ? MAIN_PANE : panelId, place] as const);

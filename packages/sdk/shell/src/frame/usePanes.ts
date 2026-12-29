@@ -46,12 +46,12 @@ function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElemen
   if (!card || card.hidden) return false;
   const active = document.activeElement;
   const focused = active && card.contains(active) ? active : undefined;
-  if (request.focus === 'keep' || focused) {
-    reveal(card, focused);
-    return true;
+  if (request.focus === 'give' && !focused) {
+    card.focus({ preventScroll: true });
+    if (!card.contains(document.activeElement)) return false;
   }
-  card.focus({ preventScroll: true });
-  return card.contains(document.activeElement);
+  reveal(card, focused);
+  return true;
 }
 
 /**
@@ -72,7 +72,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   closePane?: (pane: string, onWritten?: () => void) => void;
 }) {
   const tab = mainTab?.tab ?? null;
-  const ids = page ? (mainTab?.sides ?? []).map(({ id }) => id) : [];
+  const sides = mainTab?.sides;
+  const ids = useMemo(() => page ? (sides ?? []).map(({ id }) => id) : [], [page, sides]);
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
   const set = setKeyOf(ids);
@@ -115,10 +116,11 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     } else if (kind === 'dock' && part) {
       const sheet = listed?.sheet ?? null;
       if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
-        || kept.requested !== requested || kept.working !== working) {
+        || kept.requested !== requested || kept.working !== working || ids.some(id => !kept.layout.places[id])) {
         const before = kept?.kind === 'dock' ? kept.layout : null;
-        view = { owner, tab, kind, box: measured, sheet, ids: [MAIN_PANE, ...ids], requested, working, part,
-          layout: part.draw({ sheet, paneIds: [MAIN_PANE, ...ids] }, measured, before, requested, working) };
+        const paneIds = [MAIN_PANE, ...ids];
+        view = { owner, tab, kind, box: measured, sheet, ids: paneIds, requested, working, part,
+          layout: part.draw({ sheet, paneIds }, measured, before, requested, working) };
       }
       current = true;
     }
@@ -128,11 +130,12 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const rollback = failure?.rollback;
   const picture = useMemo(() => {
     if (!rollback) return view;
-    if (rollback.kind !== 'dock' || !measured || rollback.box === measured) return rollback;
+    if (rollback.kind !== 'dock') return rollback;
     // The committed dock supplies its arrangement and projector even if a download failed.
-    const { part, sheet, ids, layout, requested, working } = rollback;
-    return { ...rollback, box: measured, layout: part.project({ sheet, paneIds: ids }, measured, layout, requested ?? working) };
-  }, [rollback, measured, view]);
+    const box = measured ?? rollback.box;
+    const paneIds = [MAIN_PANE, ...ids];
+    return { ...rollback, box, ids: paneIds, requested, working, layout: rollback.part.refit(rollback, paneIds, box, requested, working) };
+  }, [rollback, measured, view, ids, requested, working]);
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
   const scrolls = exposed?.kind === 'dock' && exposed.layout.scrolls;
@@ -185,7 +188,12 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       return { ...now, view: { ...view, layout: part.draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
     });
   };
-  const onMaximized = (enlarged: readonly string[] | null) => { redraw({ enlarged }); };
+  const onMaximized = (enlarged: readonly string[] | null) => {
+    redraw({ enlarged });
+    if (enlarged !== null || !canWrite || !dock) return;
+    const pane = dock.part.enlargedPanel(dock.layout.tree, dock.layout.enlarged);
+    if (pane !== null) sideFocus?.ask(pane === (dock.sheet?.panes[0].id ?? 'main') ? MAIN_PANE : pane);
+  };
   const writeDock = canWrite && dock ? (tab: string | null, tree: LayoutNode) => {
     if (!dock.sheet) redraw({ tree });
     else if (tab === dock.sheet.id) arrange?.(tab, tree);

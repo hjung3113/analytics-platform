@@ -69,6 +69,7 @@ const named: { name: string; start: Start; path: Step[] }[] = [
   { name: 'C14', start: 'cold', path: ['recover', 'group'] },
   { name: 'C15', start: 'warm', path: ['three', 'throw', 'open', 'one', 'three', 'one', 'three', 'close', 'open', 'one', 'three', 'close'] },
   { name: 'concealed destination', start: 'warm', path: ['open', 'three', 'throw', 'recover', 'close'] },
+  { name: 'remaining cards fill the failed dock after a close', start: 'warm', path: ['three', 'throw', 'group'] },
   { name: 'renewal keeps the plain pair after a grouped dock download failure', start: 'download', path: ['plain', 'group', 'revision'] },
   { name: 'renewal keeps the plain pair after a three-screen dock download failure', start: 'download', path: ['plain', 'three', 'revision'] },
 ];
@@ -82,11 +83,15 @@ const front = (picture: Address, target: Address) => [
 const cardTargets: Readonly<Partial<Record<string, string>>> = { p0: 'platform-main', s1: 'platform-side-s1', s2: 'platform-side-s2' };
 const handleTargets = ['platform-main platform-side-s1', 'platform-side-s1 platform-side-s2'];
 
-function cardBoxes(picture: Address, width: number): number[][] {
+function cardBoxes(picture: Address, width: number, target: Address): number[][] {
   // The fixture is 700px tall, with an 8px frame, 8px gaps and a 40px grouped tab strip.
   if (picture === 'group') return [[9, 49, width - 18, 642]];
   if (picture !== 'three') return [];
   const inner = width - 16;
+  if (target === 'group') {
+    const half = Math.round(inner / 2);
+    return [[8, 8, half - 4, 684], [8 + half + 4, 8, inner - half - 4, 684]];
+  }
   const third = Math.round(inner / 3);
   const gap = 8 / 3;
   return [
@@ -128,7 +133,7 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
     expect(current?.visibleNotice, visited).toBe(!model.review && model.failed);
     const cards = current.cards.filter(card => !card.hidden);
     expect(cards.map(card => card.id), visited).toEqual(model.review ? [] : front(picture, model.target));
-    const boxes = cardBoxes(picture, width);
+    const boxes = cardBoxes(picture, width, model.target);
     cards.forEach(({ box }, index) => {
       if (!boxes.length) expect(box, visited).toEqual(['', '', '', '']);
       else expect(box.map(value => Number.parseFloat(value)), visited)

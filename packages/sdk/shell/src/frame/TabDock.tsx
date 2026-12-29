@@ -10,10 +10,10 @@ import { SHELL_MESSAGES } from '../messages';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing';
+import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
-export { draw, project } from './tabDrawing';
+export { draw, enlargedPanel, refit } from './tabDrawing';
 
 /** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
 export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
@@ -29,8 +29,8 @@ export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Elemen
     // Keep any visible part of an oversized target. Otherwise show its nearest edge.
     if (right <= start) area.scrollLeft += Math.floor(right - end);
     else if (left >= end) area.scrollLeft += Math.ceil(left - start);
-  } else if (left < start) area.scrollLeft += Math.floor(left - start);
-  else if (right > end) area.scrollLeft += Math.ceil(right - end);
+  } else if (left <= start - 1) area.scrollLeft += Math.floor(left - start);
+  else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
 }
 
 export function needsConfirmation(sheet: Sheet, pane: string) {

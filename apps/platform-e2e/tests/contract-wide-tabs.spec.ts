@@ -291,6 +291,21 @@ test('넓은 윗카드를 복원하면 포커스가 있는 최대화 버튼이 �
   expect(await area.evaluate(el => el.scrollLeft)).toBe(offset);
 });
 
+test('사이드바를 펼친 뒤 마지막 카드를 마우스로 복원하면 최대화 버튼이 모두 보인다 (#5067)', async ({ page }) => {
+  await open(page, 4, FOUR_ACROSS);
+  const area = paneArea(page);
+  const last = card(page, 'p3');
+  const size = last.locator('[data-pane-maximize]');
+  await size.click();
+  await expect(card(page, '')).toBeHidden();
+  await page.keyboard.press('[');
+  await expect.poll(async () => (await box(area)).width).toBeLessThan(1200);
+  await size.click();
+  await expect(card(page, '')).toBeVisible();
+  await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
+});
+
 test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전체를 보인다 (#5067)', async ({ page }, testInfo) => {
   await openNarrowRow(page, testInfo);
   const area = paneArea(page);
@@ -304,7 +319,6 @@ test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전�
   await paneTab(page, 'p3').focus();
   const press = { pointerId: 1, isPrimary: true, pointerType: 'mouse' };
   await card(page, '').dispatchEvent('pointerdown', press);
-  await card(page, '').dispatchEvent('pointercancel', press);
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
   await expect.poll(() => fullCard('p3')).toBe(true);

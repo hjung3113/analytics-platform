@@ -34,9 +34,8 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
   const drawnRequest = useRef(mainTab?.focusRequest);
-  const press = useRef<{ target: Element; pointerId: number | null } | null>(null);
+  const lastKey = useRef(true);
   useLayoutEffect(() => { drawnRequest.current = mainTab?.focusRequest; });
-  useLayoutEffect(() => { press.current = null; }, [drawn]);
   useLayoutEffect(() => {
     if (!sideFocus) return;
     const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
@@ -45,21 +44,14 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       const now = sideFocus.get();
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
-    const endPress = () => { press.current = null; };
+    const onBlur = () => { lastKey.current = false; };
     const onPointerDown = (event: PointerEvent) => {
-      press.current = event.button === 0 && event.isPrimary && event.target instanceof Element
-        ? { target: event.target, pointerId: event.pointerId } : null;
+      lastKey.current = false;
       onPress(event);
     };
-    const onMouseDown = (event: MouseEvent) => {
-      if (event.button !== 0) endPress();
-      // Touch compatibility mouse events can come after pointerup, before native focus.
-      else if (!press.current && event.target instanceof Element) press.current = { target: event.target, pointerId: null };
-    };
-    const onPointerEnd = (event: PointerEvent) => { if (press.current?.pointerId === event.pointerId) endPress(); };
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
-      endPress();
+      lastKey.current = true;
       if (!event.repeat) onPress(event);
     };
     const onFocus = () => {
@@ -69,30 +61,17 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       const now = sideFocus.get();
       if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
     };
-    const endEvents = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
-    const mouseEndEvents = ['mouseup', 'dragstart', 'click'] as const;
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('mousedown', onMouseDown, true);
-    for (const event of endEvents) document.addEventListener(event, onPointerEnd, true);
-    for (const event of mouseEndEvents) document.addEventListener(event, endPress, true);
-    window.addEventListener('blur', endPress);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
     return () => {
       detach();
-      endPress();
       document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('mousedown', onMouseDown, true);
-      for (const event of endEvents) document.removeEventListener(event, onPointerEnd, true);
-      for (const event of mouseEndEvents) document.removeEventListener(event, endPress, true);
-      window.removeEventListener('blur', endPress);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
     };
   }, [sideFocus, page, onPersonActs]);
-  return (focused: Element) => {
-    const target = press.current?.target;
-    return target !== undefined && !isProgrammaticFocus()
-      && (focused.contains(target) || target.closest('label')?.control === focused);
-  };
+  return () => lastKey.current;
 }

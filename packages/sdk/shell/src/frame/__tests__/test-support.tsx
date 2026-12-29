@@ -9,7 +9,7 @@ import * as shell from '../../tabs/__tests__/test-support';
 import type { PanePlaces } from '../../tabs/menuPick';
 import { tabDockModule } from '../usePanes';
 
-const probe = vi.hoisted(() => ({ shellCommits: 0, reports: [] as PanePlaces[], holdList: false, breakDock: false, breakForPane: null as string | null, releaseList: undefined as (() => void) | undefined, strip: null as { stacked: boolean; inFront: readonly string[] } | null }));
+const probe = vi.hoisted(() => ({ shellCommits: 0, reports: [] as PanePlaces[], holdList: false, breakList: false, breakDock: false, breakForPane: null as string | null, releaseList: undefined as (() => void) | undefined, strip: null as { stacked: boolean; inFront: readonly string[] } | null }));
 export { probe };
 vi.mock('../usePanes', async importOriginal => {
   const actual = await importOriginal<typeof import('../usePanes')>();
@@ -33,6 +33,7 @@ vi.mock('../../tabs/WindowTabs', async importOriginal => {
       probe.strip = { stacked: props.stacked, inFront: props.inFront };
       return () => { probe.strip = null; };
     });
+    if (probe.breakList) throw new Error('fixture tab list render failed');
     return <actual.LiveTabs {...props} onArranged={onArranged} />;
   } };
 });
@@ -87,6 +88,7 @@ beforeEach(async () => {
   observers = new Map();
   probe.reports.length = 0;
   probe.holdList = false;
+  probe.breakList = false;
   probe.breakDock = false;
   probe.breakForPane = null;
   probe.releaseList = undefined;
