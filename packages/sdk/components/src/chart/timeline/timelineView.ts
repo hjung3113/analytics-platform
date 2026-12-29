@@ -36,7 +36,7 @@ export type ViewTarget = {
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
-  /** Ends the gesture under way and returns the row place to keep, asked while this timeline may still publish. */
+  /** Reads the row place to keep while this timeline is still attached. */
   leave?: () => { part: number; wanted: string | null };
   continueOn?: (view: TimelineViewStore) => void;
 };

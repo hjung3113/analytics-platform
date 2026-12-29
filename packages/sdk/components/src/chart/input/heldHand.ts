@@ -74,5 +74,6 @@ export function holdPointer(on: HTMLElement, press: PointerEvent, move: (event: 
 }
 
 export function holdKey(on: HTMLElement, press: KeyboardEvent, repeat: (event: KeyboardEvent) => void, finish: Finish<KeyboardEvent>) {
+  if (press.repeat) return;
   return takeHand(on, press, event => finish(event as KeyboardEvent | undefined), undefined, repeat);
 }

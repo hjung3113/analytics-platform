@@ -12,8 +12,9 @@ import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../
 import { Timeline, type TimelineProps } from '../Timeline';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { TimelineOverviewPicture } from '../timeline/TimelineOverviewPicture';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
-import { OverviewPixels } from '../timeline/timelineOverviewPixels';
+import { countOverview, OverviewPixels } from '../timeline/timelineOverviewPixels';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 import { installTimelineScrollBox } from './timelineScrollBox.helpers';
@@ -2066,6 +2067,171 @@ describe('timeline replacement place handover', () => {
 });
 
 describe('whole-period strip', () => {
+  // Replay the visible canvas's one-pixel-wide rectangles at the top of its first lane.
+  // Backing size writes clear the bitmap, even if the assigned size is unchanged.
+  function displayedColumns(picture: HTMLCanvasElement) {
+    const ops = logs.get(picture)!;
+    for (const name of ['width', 'height'] as const) {
+      const set = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, name)!.set!;
+      vi.spyOn(picture, name, 'set').mockImplementation(value => { ops.length = 0; set.call(picture, value); });
+    }
+    return () => {
+      const columns = new Set<number>();
+      for (const [op, x, y, width, height] of ops) {
+        if ((op !== 'clearRect' && op !== 'fillRect') || Number(y) !== 0 || Number(height) <= 0) continue;
+        for (let column = Number(x); column < Number(x) + Number(width); column++) {
+          if (op === 'clearRect') columns.delete(column); else if (column < picture.width) columns.add(column);
+        }
+      }
+      return [...columns].sort((a, b) => a - b);
+    };
+  }
+
+  it.each(['removed and failed', 'replaced'] as const)('draws the narrower bitmap in the same update when a chunk is %s', change => {
+    let width = 600;
+    const observers = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly run: () => void) {}
+      observe() { observers.add(this.run); }
+      disconnect() { observers.delete(this.run); }
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('overflow-y-auto') ? width : 0;
+    });
+    const first = { ...chunk, to: 212 * S, start: Float64Array.of(10 * S), end: Float64Array.of(40 * S) };
+    const second = { ...first, key: 'second', from: first.to, to: data.domain[1],
+      start: Float64Array.of(212 * S), end: Float64Array.of(400 * S) };
+    const basis = { ...rows, placements: new Map([first, second].map(part => [part.key, { row: Uint32Array.of(0) }])) };
+    const props = { overview: true, rows: basis, data: { ...data, chunks: [first] } };
+    let readCommit: (() => void) | undefined;
+    const profiled = (next: typeof props) => <Profiler id="strip resize" onRender={() => readCommit?.()}>{tree(next)}</Profiler>;
+    const { rerender } = render(profiled(props));
+    flush();
+    const strip = screen.getByRole('slider'), picture = strip.querySelector('canvas')!;
+    const columns = displayedColumns(picture);
+    rerender(profiled({ ...props, data: { ...data, chunks: [first, second] } }));
+    // The old painter gets time to count the arrival and draw only its first batch.
+    let tick = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (tick += 2));
+    act(() => {
+      const tasks = [...queue.values()];
+      queue.clear();
+      tasks.forEach(run => run(0));
+    });
+    expect(columns()).toContain(220);
+
+    const replacement = { ...second, start: Float64Array.of(320 * S), end: Float64Array.of(330 * S) };
+    const removed = change === 'removed and failed';
+    const commits: { columns: number[]; width: number; status: (string | null)[] }[] = [];
+    readCommit = () => commits.push({
+      columns: columns(),
+      width: picture.width,
+      status: [...new Set([...strip.querySelectorAll('[data-timeline-status]')].map(node => node.getAttribute('data-timeline-status')))],
+    });
+    act(() => {
+      width = 388;
+      observers.forEach(run => run());
+      rerender(profiled({ ...props, data: { ...data, chunks: removed ? [first] : [first, replacement],
+        failed: removed ? [{ from: second.from, to: second.to }] : undefined } }));
+    });
+    expect(commits.length).toBeGreaterThan(0);
+    for (const commit of commits) expect(commit).toEqual({
+      columns: [...Array.from({ length: 15 }, (_, index) => index + 5), ...(removed ? [] : [160, 161, 162, 163, 164])],
+      width: 212,
+      status: removed ? ['failed'] : [],
+    });
+    expect(strip).not.toHaveAccessibleDescription(expect.stringContaining('읽는 중'));
+    expect(within(region()).queryAllByText('읽지 못함').some(node => !strip.contains(node))).toBe(removed);
+    if (removed) expect(strip).toHaveAccessibleDescription(expect.stringContaining('읽지 못함'));
+    else expect(strip).not.toHaveAccessibleDescription(expect.stringContaining('읽지 못함'));
+  });
+
+  it.each(['plot', 'strip'] as const)('uses the matching fallback when the %s canvas fails', failed => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mock = vi.mocked(HTMLCanvasElement.prototype.getContext), available = mock.getMockImplementation()!;
+    mock.mockImplementation(function (this: HTMLCanvasElement, ...args: Parameters<typeof available>) {
+      const target = failed === 'plot' ? this.getAttribute('role') === 'img' : Boolean(this.closest('[data-timeline-track]'));
+      return target ? null : available.apply(this, args);
+    } as typeof available);
+    shown({ overview: true, data: { ...data, gaps: [{ from: 50 * S, to: 80 * S }] } });
+    const unavailable = screen.getByText('이 환경에서는 차트를 그릴 수 없습니다');
+    if (failed === 'plot') {
+      expect(screen.queryByRole('slider') === null).toBe(true);
+      expect(screen.queryByRole('img') === null).toBe(true);
+      expect(within(region()).queryByText('데이터 없음')).toBeNull();
+    } else {
+      expect(screen.getByRole('slider')).toContainElement(unavailable);
+      expect(within(region()).getByText('데이터 없음')).toBeVisible();
+      fireEvent.keyDown(region(), { key: 'ArrowRight' });
+      expect(screen.getByRole('status')).toHaveTextContent('Row 0');
+    }
+  });
+
+  it.each(['plot', 'strip'] as const)('keeps the loading key when the %s gets its placement first', first => {
+    const pending = { ...rows, placements: new Map() };
+    const initial = { rows: first === 'plot' ? rows : pending, overview: first === 'strip' ? rows : pending };
+    const { rerender } = shown(initial);
+    const strip = screen.getByRole('slider');
+    const key = () => within(region()).queryAllByText('읽는 중').some(node => !strip.contains(node));
+    expect(key()).toBe(true);
+    expect(strip.querySelector('[data-timeline-status="loading"]') !== null).toBe(first === 'plot');
+    expect(strip.getAttribute('aria-describedby')?.split(' ').some(id => document.getElementById(id)?.textContent === '읽는 중')).toBe(first === 'plot');
+    rerender(tree({ rows, overview: rows }));
+    expect(key()).toBe(false);
+    expect(strip.querySelector('[data-timeline-status="loading"]')).toBeNull();
+  });
+
+  it('leaves no picture work scheduled when a chunk is withdrawn before its placement', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const environment = { ratio: 1, color: () => '#777' }, onUnavailable = vi.fn();
+      const picture = (input: TimelineData, basis: TimelineRows) => <I18nProvider>
+        <TimelineOverviewPicture data={input} rows={basis} paint={paint} width={424} height={64}
+          environment={environment} statusId="picture-status" times={[]} unavailable={false} onUnavailable={onUnavailable} />
+      </I18nProvider>;
+      const empty = { ...data, chunks: [] };
+      const app = render(picture(empty, rows));
+      app.rerender(picture(data, { ...rows, placements: new Map() }));
+      app.rerender(picture(empty, rows));
+      expect(queue.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      app.rerender(picture(data, rows));
+      expect(queue.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(logs.get(app.container.querySelector('canvas')!)).toContainEqual(['fillRect', 10, 0, 1, expect.any(Number)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps only placed chunks in the counts when a delivery is withdrawn without placement', () => {
+    const size = { width: 424, height: 64, ratio: 1 };
+    const pending = countOverview(data, { ...rows, placements: new Map() }, paint, size);
+    expect(pending.chunks.size).toBe(0);
+    const removed = countOverview({ ...data, chunks: [] }, rows, paint, size, pending);
+    expect(removed.chunks.size).toBe(0);
+    expect(removed.pixels).toBe(pending.pixels);
+  });
+
+  it.each([
+    ['backing width', { width: 212 }],
+    ['backing height', { height: 32 }],
+    ['device ratio', { ratio: 2 }],
+  ] as const)('recounts the strip when %s changes', (_, changed) => {
+    const size = { width: 424, height: 64, ratio: 1 };
+    const original = countOverview(data, rows, paint, size);
+    const resized = countOverview(data, rows, paint, { ...size, ...changed }, original);
+    expect(resized.pixels).not.toBe(original.pixels);
+  });
+
+  it('recounts when the row order, placement or color indices change', () => {
+    const size = { width: 424, height: 64, ratio: 1 };
+    const original = countOverview(data, rows, paint, size);
+    const placed = { ...rows, placements: new Map([[chunk.key, { row: Uint32Array.of(2, 1, 0) }]]) };
+    expect(countOverview(data, { ...rows, rows: [...rows.rows].reverse() }, paint, size, original).pixels).not.toBe(original.pixels);
+    expect(countOverview(data, placed, paint, size, original).pixels).not.toBe(original.pixels);
+    expect(countOverview(data, rows, { ...paint, colorOf: new Map() }, size, original).pixels).not.toBe(original.pixels);
+  });
   it.each([false, true])('breaks equal coverage by palette order across a carry (reverse=%s)', reverse => {
     const pixels = new OverviewPixels(930, 1, 2, [0, 86_400_000]);
     const first = { ...chunk, from: 0, to: 93300, start: Float64Array.of(92914), end: Float64Array.of(93414) };
@@ -2073,7 +2239,7 @@ describe('whole-period strip', () => {
     const parts = [first, second].map(part => ({
       chunk: part, placement: { row: new Uint32Array(part.start.length) }, colors: Uint8Array.of(0, 1),
     }));
-    for (const part of reverse ? parts.reverse() : parts) pixels.add(part, 0, part.chunk.start.length);
+    for (const part of reverse ? parts.reverse() : parts) pixels.add(part);
     const found = vi.fn();
     pixels.paint(1, 2, found);
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1]]);
@@ -2084,7 +2250,7 @@ describe('whole-period strip', () => {
     const found = vi.fn();
     for (const [from, to] of [[0, 100], [100, 200]] as const) {
       const part = { ...chunk, from, to, start: Float64Array.of(100, 100, 100), end: Float64Array.of(100, 100, 101) };
-      pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 1, 1) }, colors: Uint8Array.of(1, 1, 0) }, 0, 3);
+      pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 1, 1) }, colors: Uint8Array.of(1, 1, 0) });
       if (from === 0) {
         pixels.paint(0, 2, found);
         expect(found).not.toHaveBeenCalled();
@@ -2100,10 +2266,10 @@ describe('whole-period strip', () => {
     const part = { ...chunk, from: 0, to: 200, start: Float64Array.of(100, 103.25, 200), end: Float64Array.of(103, 106.25, 200) };
     const outside = { ...chunk, from: 200, to: 300, start: Float64Array.of(200), end: Float64Array.of(200) };
     const found = vi.fn();
-    pixels.add({ chunk: outside, placement: { row: Uint32Array.of(1) }, colors: Uint8Array.of(0) }, 0, 1);
+    pixels.add({ chunk: outside, placement: { row: Uint32Array.of(1) }, colors: Uint8Array.of(0) });
     pixels.paint(0, 2, found);
     expect(found).not.toHaveBeenCalled();
-    pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 0, 1) }, colors: Uint8Array.of(0, 1, 1) }, 0, 3);
+    pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 0, 1) }, colors: Uint8Array.of(0, 1, 1) });
     pixels.paint(0, 2, found);
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1], [1, 1, 1]]);
     expect(found.mock.calls[0]?.[3]).toBeCloseTo(Math.sqrt(0.06));
@@ -2115,15 +2281,14 @@ describe('whole-period strip', () => {
     expect(track.style.getPropertyValue('--timeline-window-width')).toBe('424px');
   });
 
-  it('keeps new data loading through the first canvas paint', () => {
+  it('draws the placed data and clears loading before the first frame', () => {
     render(tree({ overview: true }));
     const strip = screen.getByRole('slider');
-    expect(strip.querySelector('.border-dotted')).toBeInTheDocument();
-    flush();
     expect(strip.querySelector('.border-dotted')).toBeNull();
+    expect(logs.get(strip.querySelector('canvas')!)).toContainEqual(['fillRect', 10, 0, 1, expect.any(Number)]);
   });
 
-  it('publishes a loaded empty interval after the canvas frame and reports a missing context', () => {
+  it('shows a placed empty interval as loaded immediately and reports a missing context', () => {
     const empty = { ...chunk, start: new Float64Array(), end: new Float64Array() };
     const input = { overview: true, data: { ...data, chunks: [empty] },
       rows: { ...rows, placements: new Map([[empty.key, { row: new Uint32Array() }]]) } };
@@ -2134,13 +2299,10 @@ describe('whole-period strip', () => {
     } as typeof available);
     const app = render(tree(input));
     const strip = screen.getByRole('slider');
-    expect(strip.querySelector('.border-dotted')).toBeInTheDocument();
-    flush();
     expect(strip.querySelector('.border-dotted')).toBeNull();
     expect(logs.get(strip.querySelector('canvas')!)?.some(([op]) => op === 'fillRect')).toBe(false);
     fail = true;
     app.rerender(tree({ ...input, data: { ...input.data, revision: 'update' } }));
-    flush();
     expect(within(strip).getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
   });
 
@@ -2157,12 +2319,14 @@ describe('whole-period strip', () => {
     flush();
     const picture = screen.getByRole('slider').querySelector('canvas')!;
     const log = logs.get(picture)!;
+    const add = vi.spyOn(OverviewPixels.prototype, 'add');
     expect(picture.width).toBe(424);
     log.length = 0;
     await act(async () => { app.container.firstElementChild!.setAttribute('data-theme-scope', 'alternate'); });
     flush();
     expect(log).toContainEqual(['=fillStyle', 'rgb(1,2,3)']);
     expect(log).toContainEqual(['fillRect', 10, 0, 1, expect.any(Number)]);
+    expect(add).not.toHaveBeenCalled();
     log.length = 0;
     vi.stubGlobal('devicePixelRatio', 2);
     fireEvent.resize(window);
@@ -2171,6 +2335,7 @@ describe('whole-period strip', () => {
     expect(log).toContainEqual(['=fillStyle', 'rgb(1,2,3)']);
     expect(log).toContainEqual(['fillRect', 20, 0, 1, expect.any(Number)]);
     expect(log).toContainEqual(['fillRect', 21, 0, 1, expect.any(Number)]);
+    expect(add).toHaveBeenCalledTimes(1);
   });
 
   it('keeps adjacent failed and loading markers discoverable beside a painted bar', () => {
@@ -2192,16 +2357,11 @@ describe('whole-period strip', () => {
   });
 
   it.each([1, 257])('paints a shared fractional edge once for adjacent chunks of %s bars', count => {
-    if (count > 1) {
-      let tick = 0;
-      vi.spyOn(performance, 'now').mockImplementation(() => (tick += 2));
-    }
     const start = { ...chunk, to: 200_500, start: new Float64Array(count).fill(200_000), end: new Float64Array(count).fill(200_500), barId: (i: number) => `before-${i}` };
     const end = { ...chunk, key: 'next', from: 200_500, start: new Float64Array(count).fill(200_500), end: new Float64Array(count).fill(201_000), barId: (i: number) => `after-${i}` };
     shown({ overview: true, data: { ...data, chunks: [start, end] }, rows: {
       ...rows, placements: new Map([[start.key, { row: new Uint32Array(count) }], [end.key, { row: new Uint32Array(count) }]]),
     } });
-    for (let i = 0; i < 8; i++) flush();
     const picture = screen.getByRole('slider').querySelector('canvas')!;
     expect(logs.get(picture)?.filter(([op, x]) => op === 'fillRect' && x === 200)).toHaveLength(1);
   });
@@ -2210,7 +2370,7 @@ describe('whole-period strip', () => {
     const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
     const bars = { ...chunk, from: 0, to: 200,
       start: Float64Array.of(0, 10, 15, 30, 100), end: Float64Array.of(10, 15, 30, 38, 200) };
-    pixels.add({ chunk: bars, placement: { row: Uint32Array.of(0, 1, 0, 0, 1) }, colors: Uint8Array.of(0, 1, 1, 0, 0) }, 0, 5);
+    pixels.add({ chunk: bars, placement: { row: Uint32Array.of(0, 1, 0, 0, 1) }, colors: Uint8Array.of(0, 1, 1, 0, 0) });
     const found = vi.fn();
     pixels.paint(0, 2, found);
     expect(found.mock.calls.map(([lane, x, color]) => [lane, x, color])).toEqual([[0, 0, 0], [1, 0, 1], [1, 1, 0]]);
@@ -2244,7 +2404,7 @@ describe('whole-period strip', () => {
     }
     const part = { ...chunk, from: 0, to: period, start: Float64Array.from(starts), end: Float64Array.from(ends) };
     const pixels = new OverviewPixels(width, 2, 1, [0, period]);
-    pixels.add({ chunk: part, placement: { row: Uint32Array.from(lanes) }, colors: undefined }, 0, starts.length);
+    pixels.add({ chunk: part, placement: { row: Uint32Array.from(lanes) }, colors: undefined });
     const rowsOfStrength = [new Map<number, number>(), new Map<number, number>()];
     pixels.paint(0, width, (lane, x, _color, strength) => rowsOfStrength[lane]?.set(x, strength));
     expect(rowsOfStrength[0]?.get(2 * columnsPerHour - 1)).toBe(1);
@@ -2459,6 +2619,25 @@ describe('whole-period strip', () => {
     expect(view.get().time).toEqual(time);
     expect(view.steps.canGoBack()).toBe(false);
     expect(region()).toHaveFocus();
+  });
+
+  it('ignores repeats after Escape until a fresh Right press', () => {
+    const { strip, view, time } = setup();
+    const right = { key: 'ArrowRight', code: 'ArrowRight' };
+    act(() => { strip.focus(); });
+    fireEvent.keyDown(strip, right);
+    expect(view.get().time).toEqual([102.5 * S, 112.5 * S]);
+    fireEvent.keyDown(strip, { ...right, repeat: true });
+    expect(view.get().time).toEqual([105 * S, 115 * S]);
+    fireEvent.keyDown(strip, { key: 'Escape', code: 'Escape' });
+    for (let repeat = 0; repeat < 2; repeat++) fireEvent.keyDown(strip, { ...right, repeat: true });
+    fireEvent.keyUp(strip, right);
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(false);
+    fireEvent.keyDown(strip, right);
+    fireEvent.keyUp(strip, right);
+    expect(view.get().time).toEqual([102.5 * S, 112.5 * S]);
+    expect(view.steps.canGoBack()).toBe(true);
   });
 
   it('detaches before reporting that an unmounted strip cancelled its hold', () => {
@@ -2762,8 +2941,6 @@ describe('whole-period strip', () => {
     expect(draw()).toBe(before);
     const fresh = { ...chunk, start: Float64Array.of(30 * S, 90 * S, 200 * S), end: Float64Array.of(80 * S, 110 * S, 300 * S) };
     rerender(tree({ view, overview: true, data: { ...data, chunks: [fresh] } }));
-    expect(strip).toHaveAccessibleDescription(expect.stringContaining('읽는 중'));
-    flush();
     expect(strip).not.toHaveAccessibleDescription(expect.stringContaining('읽는 중'));
     expect(draw()).toBeGreaterThan(before);
   });
@@ -2771,17 +2948,15 @@ describe('whole-period strip', () => {
   it.each(['one', 'two'])('publishes the replacement bitmap and its coverage together (revision %s)', revision => {
     const props = { overview: true }, { rerender } = shown(props);
     const strip = screen.getByRole('slider'), picture = strip.querySelector('canvas')!;
+    const columns = displayedColumns(picture);
     const width = vi.spyOn(picture, 'width', 'set');
     const revised = { ...chunk, start: Float64Array.of(30 * S, 90 * S, 200 * S), end: Float64Array.of(80 * S, 110 * S, 300 * S) };
     const nextPaint = { ...paint, palette: [...paint.palette].reverse() };
     const next = { ...data, revision, chunks: [revised] };
-    const legend = () => within(region()).getAllByText('읽는 중').some(node => !strip.contains(node));
+    expect(columns()).toContain(10);
     rerender(tree({ ...props, data: next, paint: nextPaint }));
-    expect(width).toHaveBeenCalledWith(424);
-    expect(strip.querySelector('[data-timeline-status="loading"]')).toBeInTheDocument();
-    expect(strip).toHaveAccessibleDescription(expect.stringContaining('읽는 중'));
-    expect(legend()).toBe(true);
-    flush();
+    expect(columns()).not.toContain(10);
+    expect(columns()).toContain(45);
     expect(strip.querySelector('[data-timeline-status="loading"]')).toBeNull();
     expect(strip).not.toHaveAccessibleDescription(expect.stringContaining('읽는 중'));
     expect(within(region()).queryByText('읽는 중')).toBeNull();
@@ -2792,7 +2967,7 @@ describe('whole-period strip', () => {
     expect(within(region()).getAllByText('데이터 없음').some(node => !strip.contains(node))).toBe(true);
     expect(width).not.toHaveBeenCalled();
     const partial = { ...next, chunks: [{ ...revised, to: 300 * S }] };
-    rerender(tree({ ...props, data: partial, paint: nextPaint })); flush();
+    rerender(tree({ ...props, data: partial, paint: nextPaint }));
     width.mockClear();
     rerender(tree({ ...props, data: { ...partial, failed: [{ from: 300 * S, to: 424 * S }] }, paint: nextPaint }));
     expect(strip.querySelector('[data-timeline-status="failed"]')).toBeInTheDocument();
@@ -2802,7 +2977,7 @@ describe('whole-period strip', () => {
     expect(width).not.toHaveBeenCalled();
   });
 
-  it('keeps the painted coverage during a narrow resize', () => {
+  it('redraws covered data at the narrower width without a loading interval', () => {
     let width = 600;
     const observers = new Set<() => void>();
     vi.stubGlobal('ResizeObserver', class {
@@ -2818,26 +2993,33 @@ describe('whole-period strip', () => {
     expect(picture.width).toBe(424);
     width = 352;
     act(() => { observers.forEach(run => run()); });
-    expect(picture.width).toBe(424);
-    expect(within(region()).queryByText('읽는 중')).toBeNull();
-    expect(strip.querySelector('[data-timeline-status]')).toBeNull();
-    flush();
     expect(picture.width).toBe(176);
+    expect(strip.querySelector('[data-timeline-status]')).toBeNull();
     expect(within(region()).queryByText('읽는 중')).toBeNull();
   });
 
-  it('repaints only the new columns when an earlier chunk arrives later', () => {
+  it.each(['earlier', 'later'])('matches a full count after the %s chunk arrives second, is replaced, then removed', last => {
     const later = { ...chunk, from: 200 * S, start: Float64Array.of(220 * S, 250 * S, 270 * S), end: Float64Array.of(240 * S, 260 * S, 310 * S) };
     const early = { ...chunk, key: 'early', to: 200 * S, end: Float64Array.of(40 * S, 90 * S, 200 * S) };
-    const placements = new Map([...rows.placements, ['early', { row: Uint32Array.of(0, 1, 2) }]]);
-    const one = { data: { ...data, chunks: [later] }, rows: { ...rows, placements }, overview: true };
-    const { rerender } = shown(one);
-    const picture = screen.getByRole('slider').querySelector('canvas')!;
-    const log = logs.get(picture)!;
-    log.length = 0;
-    rerender(tree({ ...one, data: { ...data, chunks: [early, later] } })); flush();
-    const painted = log.filter(([op]) => op === 'fillRect');
-    expect(painted.length).toBeGreaterThan(0);
-    expect(painted.every(([, x]) => Number(x) < 200)).toBe(true);
+    const original = last === 'earlier' ? later : early;
+    const basis = { ...rows, placements: new Map([...rows.placements, ['early', { row: Uint32Array.of(0, 1, 2) }]]) };
+    const size = { width: 173, height: 64, ratio: 1 };
+    function snapshot(pixels: OverviewPixels) {
+      const cells: number[][] = [];
+      pixels.paint(0, size.width, (...cell) => cells.push(cell));
+      return cells;
+    }
+    const initial = countOverview({ ...data, chunks: [original] }, basis, paint, size);
+    const full = { ...data, chunks: [early, later] };
+    const arrived = countOverview(full, basis, paint, size, initial);
+    expect(arrived.pixels).toBe(initial.pixels);
+    expect(snapshot(arrived.pixels)).toEqual(snapshot(countOverview(full, basis, paint, size).pixels));
+    const replaced = { ...full, chunks: full.chunks.map(part => part === original ? part : { ...part, end: part.start }) };
+    const replacement = countOverview(replaced, basis, paint, size, arrived);
+    expect(snapshot(replacement.pixels)).toEqual(snapshot(countOverview(replaced, basis, paint, size).pixels));
+    const removed = { ...full, chunks: [original] };
+    const remaining = countOverview(removed, basis, paint, size, replacement);
+    expect(snapshot(remaining.pixels)).toEqual(snapshot(countOverview(removed, basis, paint, size).pixels));
+    expect([...remaining.chunks.keys()]).toEqual([original]);
   });
 });

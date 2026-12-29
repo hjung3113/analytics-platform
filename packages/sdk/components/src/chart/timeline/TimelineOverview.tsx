@@ -6,12 +6,13 @@ import { holdKey, holdPointer } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
-import { TimelineOverviewPicture, type OverviewPresentation } from './TimelineOverviewPicture';
+import { TimelineOverviewPicture } from './TimelineOverviewPicture';
 import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
 import type { createTimelineRenderer, OverviewEnvironment } from './timelineRenderer';
 import { exactTime, timelineTicks } from './timelineTicks';
+import type { EmptyTime } from './timelineTimes';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 export const TIMELINE_OVERVIEW_END_INSET = 'pe-4';
@@ -24,15 +25,16 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, input, environment, presentation, publish, current: drawn, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, input, environment, times, unavailable, onUnavailable, current: drawn, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   input: () => OverviewInput | undefined;
   current?: readonly [number, number];
-  environment?: OverviewEnvironment;
-  presentation: OverviewPresentation;
-  publish: (presentation: OverviewPresentation) => void;
+  environment: OverviewEnvironment;
+  times: readonly EmptyTime[];
+  unavailable: boolean;
+  onUnavailable: (unavailable: boolean) => void;
   watchSlider: (node: HTMLElement | null) => void;
   gutter: number;
   plotWidth?: number;
@@ -185,7 +187,7 @@ export function TimelineOverview({ data, rows, paint, input, environment, presen
         onPointerDown={press}>
         <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{length}</div>
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
-          statusId={pictureStatus} presentation={presentation} publish={publish} />
+          statusId={pictureStatus} times={times} unavailable={unavailable} onUnavailable={onUnavailable} />
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
           style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
           <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />

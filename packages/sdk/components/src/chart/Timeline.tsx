@@ -28,14 +28,13 @@ import { createHeldKeys, isEditable } from './input/heldKeys';
 import { timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
-import { EMPTY_OVERVIEW_PRESENTATION } from './timeline/TimelineOverviewPicture';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
-import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
+import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
 import { createTimelineRenderer, NAME_GUTTER, type OverviewEnvironment, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
@@ -99,6 +98,7 @@ export type TimelineProps = {
 };
 const noOverlays: TimelineOverlay[] = [];
 const noHeadings: number[] = [];
+const noEmptyTimes: readonly EmptyTime[] = [];
 const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
 /** The legend of the times without bars, as they are drawn. */
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
@@ -134,7 +134,7 @@ export function Timeline(props: TimelineProps) {
   const [plotWidth, setPlotWidth] = useState<number>();
   const [overviewTime, setOverviewTime] = useState<AxisRange>();
   const [overviewEnvironment, setOverviewEnvironment] = useState<OverviewEnvironment>();
-  const [overviewPresentation, setOverviewPresentation] = useState(EMPTY_OVERVIEW_PRESENTATION);
+  const [overviewUnavailable, setOverviewUnavailable] = useState(false);
   const overviewInput = useCallback(() => engine.current?.overview, []);
   const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   useLayoutEffect(() => {
@@ -178,6 +178,11 @@ export function Timeline(props: TimelineProps) {
   const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
   const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
   const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
+  const overviewRows = !unavailable && overviewEnvironment && props.overview ? props.overview === true ? rows : props.overview : undefined;
+  const overviewTimes = useMemo(() => {
+    if (!overviewRows || overviewUnavailable) return noEmptyTimes;
+    return emptyTimes(timelineAvailability(data, chunk => overviewRows.placements.has(chunk.key)), data.gaps);
+  }, [data, overviewRows, overviewUnavailable]);
   const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
   /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
   const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
@@ -364,7 +369,7 @@ export function Timeline(props: TimelineProps) {
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
-    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(props.overview)} />
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} />
     <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
       canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
@@ -388,8 +393,9 @@ export function Timeline(props: TimelineProps) {
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
-      {(['gap', 'failed', 'loading'] as const).filter(kind => (props.overview ? overviewPresentation.times : empty).some(time => time.kind === kind)).map(kind =>
-        <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{props.overview && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
+      {!unavailable && (['gap', 'failed', 'loading'] as const)
+        .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
+        .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
     <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
@@ -418,9 +424,9 @@ export function Timeline(props: TimelineProps) {
             </div>
           </div>
         </div>}
-        {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
+        {overviewRows && overviewEnvironment && <TimelineOverview data={data} rows={overviewRows} paint={paint}
           input={overviewInput} current={overviewTime} environment={overviewEnvironment} watchSlider={watchOverview}
-          presentation={overviewPresentation} publish={setOverviewPresentation}
+          times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
       </div>
     </div>

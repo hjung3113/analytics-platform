@@ -1,11 +1,60 @@
 import { itemAt } from '../../itemAt';
-import type { TimelineChunk, TimelinePlacement } from '../timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, TimelineRows } from '../timelineTypes';
 
-export type OverviewChunk = {
+type OverviewChunk = {
   chunk: TimelineChunk;
-  placement: TimelinePlacement | undefined;
+  placement: TimelinePlacement;
   colors: Uint8Array | undefined;
 };
+
+type OverviewSize = { width: number; height: number; ratio: number };
+type OverviewCounts = {
+  pixels: OverviewPixels;
+  revision: TimelineData['revision'];
+  rows: TimelineRows['rows'];
+  size: OverviewSize;
+  /** Only inputs that contributed to the counts. Missing placements have nothing to cache. */
+  chunks: ReadonlyMap<TimelineChunk, OverviewChunk>;
+};
+
+export function countOverview(data: TimelineData, rows: TimelineRows, paint: TimelinePaint, size: OverviewSize, previous?: OverviewCounts): OverviewCounts {
+  const chunks = new Map<TimelineChunk, OverviewChunk>();
+  for (const chunk of data.chunks) {
+    const placement = rows.placements.get(chunk.key);
+    if (placement) chunks.set(chunk, { chunk, placement, colors: paint.colorOf.get(chunk.key) });
+  }
+
+  const { width, height, ratio } = size;
+  const [from, to] = data.domain;
+  const colorCount = Math.max(1, paint.palette.length);
+  // The accumulator only adds. Reuse it exactly when every old contribution still has the same inputs.
+  const reusable = previous && previous.revision === data.revision && previous.rows === rows.rows
+    && previous.size.width === width && previous.size.height === height && previous.size.ratio === ratio
+    && previous.pixels.domain[0] === from && previous.pixels.domain[1] === to && previous.pixels.colorCount === colorCount
+    && [...previous.chunks].every(([chunk, before]) => {
+      const now = chunks.get(chunk);
+      return now && now.placement === before.placement && now.colors === before.colors;
+    }) ? previous : undefined;
+  const pixels = reusable?.pixels ?? new OverviewPixels(width, rows.rows.length, colorCount, [from, to], height);
+  for (const [chunk, part] of chunks) {
+    if (!reusable?.chunks.has(chunk)) pixels.add(part);
+  }
+  return { pixels, revision: data.revision, rows: rows.rows, size, chunks };
+}
+
+export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, colors: readonly string[], fallback: string) {
+  const { pixels, size: { width, height, ratio } } = counts;
+  const pitch = height / Math.max(1, pixels.rowCount);
+  const laneHeight = pitch - Math.min(ratio, pitch / 4);
+  context.clearRect(0, 0, width, height);
+  pixels.paint(0, width, (lane, x, color, strength) => {
+    const y = Math.round(lane * pitch);
+    const high = Math.max(1, Math.round(lane * pitch + laneHeight) - y);
+    context.globalAlpha = strength;
+    context.fillStyle = colors[color] ?? fallback;
+    context.fillRect(x, y, 1, high);
+  });
+}
 
 type Coverage = { time: Float64Array; exact?: Map<number, bigint> };
 // Each populated column stores alternating start/end boundaries of the union.
@@ -74,30 +123,16 @@ export class OverviewPixels {
     this.#busy = Array.from({ length: this.rowCount }, () => ({ time: [] }));
   }
 
-  /** Columns touched by a chunk, using the same boundaries as accumulation. */
-  columns(from: number, to: number): [number, number] {
-    const left = Math.max(this.domain[0], from), right = Math.min(this.domain[1], to);
-    if (left >= right) return [0, 0];
-    if (this.#integerDomain && Number.isSafeInteger(left) && Number.isSafeInteger(right)) {
-      return [Math.floor((left - this.domain[0]) * this.width / this.#span),
-        Math.ceil((right - this.domain[0]) * this.width / this.#span)];
-    }
-    const { start, span, width } = this.#units();
-    return [Number((exactTime(left) - start) * width / span),
-      Number(((exactTime(right) - start) * width + span - 1n) / span)];
-  }
-
   #units() {
     if (this.#exactDomain) return this.#exactDomain;
     const start = exactTime(this.domain[0]);
     return this.#exactDomain = { start, span: exactTime(this.domain[1]) - start, width: BigInt(this.width) };
   }
 
-  add({ chunk, placement, colors }: OverviewChunk, from: number, to: number) {
-    if (!placement) return;
+  add({ chunk, placement, colors }: OverviewChunk) {
     const [start, end] = this.domain;
     const compressed = this.rowCount < this.laneCount;
-    for (let i = from; i < to; i++) {
+    for (let i = 0; i < placement.row.length; i++) {
       const laneIndex = itemAt(placement.row, i);
       const row = compressed ? overviewDeviceRow(laneIndex, this.rowCount, this.laneCount) : laneIndex;
       const lane = this.#lanes[row], busy = this.#busy[row];
