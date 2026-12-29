@@ -57,7 +57,7 @@ export const MCC_COMPARE_MESSAGES = {
   'same-place': { ko: '같은 순번만', en: 'Same occurrence only' },
   'all-occurrences': { ko: '모두 합계', en: 'Sum all occurrences' },
   place: { ko: '{type} {visit}번째 방문 · {motion} {occurrence}번째', en: '{type} visit {visit} · {motion} occurrence {occurrence}' },
-  lane: { ko: '{type} {visit}번째', en: '{type} visit {visit}' },
+  lane: { ko: '{type} {visit}', en: '{type} {visit}' },
   unknownPlace: { ko: '{motion} · 순번 모름', en: '{motion} · Unknown occurrence' },
   selectedMotion: { ko: '고른 동작', en: 'Selected Motion' },
   chooseMotion: { ko: '비교할 Motion을 고르세요.', en: 'Choose a Motion to compare.' },

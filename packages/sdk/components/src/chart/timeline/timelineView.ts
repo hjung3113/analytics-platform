@@ -11,7 +11,7 @@ export const DEFAULT_ROW = 24;
 export const handRowHeight = (height: number) => Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, height));
 
 export type TimelineViewState = {
-  /** The visible time; `null`, until the timeline is on screen, is all of it. */
+  /** The visible time. `null` follows the whole domain as it changes. */
   time: readonly [number, number] | null;
   /** The row at the top; it stays there when the rows change. */
   topRowId: string | null;
@@ -112,6 +112,7 @@ export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   /** Whether a reported view still owes an internal settlement. Cleared by any settlement or revision change. */
   #settleOwed = false;
+  #settledRange: TimelineViewState['time'] = null;
   /** The next drawn overview frame also goes straight to the paired chart. */
   #followOverview = false;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
@@ -134,12 +135,14 @@ export class TimelineViewStore implements TimelineView {
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
     this.#state = this.#reported = this.#settled = this.initial;
+    this.#settledRange = this.initial.time;
     this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
   }
   #commitSettled(state: TimelineViewState): void {
     this.#settleOwed = false;
     this.#settled = state;
-    this.#settledListeners.send(state);
+    this.#settledRange = state.time ?? this.limits?.domain ?? null;
+    this.#settledListeners.send({ ...state, time: this.#settledRange });
   }
   /** The query this place belongs to; another one starts again from the initial view. */
   get revision(): string | null { return this.#revision; }
@@ -157,6 +160,7 @@ export class TimelineViewStore implements TimelineView {
         this.#state = this.initial;
         this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
         this.#settled = this.initial;
+        this.#settledRange = this.initial.time;
       }
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
@@ -280,7 +284,7 @@ export class TimelineViewStore implements TimelineView {
   #isUndoable(run: Run, current: () => TimelineViewState) {
     const trackTop = run.kind === 'move' || run.kind === 'reveal';
     return run.by === 'person' && run.kind !== 'back'
-      && changed(this.#effective(run.before), current(), trackTop);
+      && changed(this.#effective(run.before), current(), trackTop, this.limits?.domain);
   }
   refreshSteps() {
     const run = this.#run;
@@ -289,16 +293,18 @@ export class TimelineViewStore implements TimelineView {
     const current = () => now ??= this.#effective(draft ? run.before : undefined);
     // Undo can finish an open run first. A draft supplies its own step only when it is committed.
     const provisional = run !== null && !draft && this.#isUndoable(run, current);
-    this.steps.refresh(saved => changed(this.#effective(saved), current(), true), provisional);
+    const domain = this.limits?.domain;
+    this.steps.refresh(saved => changed(this.#effective(saved), current(), true, domain), provisional);
   }
   back(): Partial<TimelineViewState> | undefined {
     if (this.#hold) return;
     this.end();
     const now = this.#effective();
-    const before = this.steps.back(saved => changed(this.#effective(saved), now, true));
+    const domain = this.limits?.domain;
+    const before = this.steps.back(saved => changed(this.#effective(saved), now, true, domain));
     this.refreshSteps();
     if (!before) return;
-    const next = difference(this.#effective(before), now);
+    const next = difference(this.#effective(before), now, domain);
     if (next.topRowId !== undefined) next.topRowId = before.topRowId;
     return next;
   }
@@ -356,6 +362,7 @@ export class TimelineViewStore implements TimelineView {
         copy.#place = this.#place;
         copy.#revision = this.#revision;
         copy.#handHeight = this.#handHeight;
+        copy.#settledRange = copy.#state.time ?? outgoing?.limits().domain ?? null;
       }
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
@@ -385,7 +392,7 @@ export class TimelineViewStore implements TimelineView {
     };
   }
   /** The settled time range: `null` with a mounted timeline means its whole domain; without one, `null` (padded points). */
-  get settledTime(): readonly [number, number] | null { return this.#settled.time ?? this.#target?.limits().domain ?? null; }
+  get settledTime(): readonly [number, number] | null { return this.#settledRange; }
   /** The moving time range: `null` with a mounted timeline means its whole domain; without one, `null` (padded points). */
   get movingTime(): readonly [number, number] | null { return this.#state.time ?? this.#target?.limits().domain ?? null; }
   /** Subscribes to the store's settled period (rest end, timeline attach/detach, revision reset). Internal to the store. */
@@ -433,7 +440,8 @@ export class TimelineViewStore implements TimelineView {
     this.#followOverview = false;
     const told = sameView(this.#reported, state);
     this.keep(state);
-    if (told && sameView(this.#settled, state)) return;
+    const range = state.time ?? this.limits?.domain;
+    if (told && sameView(this.#settled, state) && range?.[0] === this.#settledRange?.[0] && range?.[1] === this.#settledRange?.[1]) return;
     this.#settledListeners.stop();
     if (!told) {
       this.#reported = state;

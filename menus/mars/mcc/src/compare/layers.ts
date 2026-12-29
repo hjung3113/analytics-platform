@@ -125,7 +125,7 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
   }
   const keys = new Map(placed.flatMap(bar => bar.place ? [[bar.id, placeKey(bar.place)] as const] : []));
   const timeline = {
-    data: { revision: JSON.stringify([options.revision, options.align]), domain: [from, to], chunks: [chunk], gaps },
+    data: { revision: options.revision, domain: [from, to], chunks: [chunk], gaps },
     rows: { rows: rows.map(({ id, label, group }) => ({ id: compareTimelineRowId(id), label, group })), groups: options.groups,
       placements: new Map([[key, { row: Uint32Array.from(placed, bar => bar.row) }]]) },
     paint: { palette, colorOf: new Map([[key, Uint8Array.from(placed, bar => color.get(bar.motion) ?? remainder)]]) },

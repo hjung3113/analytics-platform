@@ -71,8 +71,9 @@ export default function ComparePanel({
   const mainText = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
   const { align, count, chosen, minMax, mode, out, sort } = state;
-  const pitch = mode === 'lot' ? 8 : 32;
-  const view = useTimelineView({ initial: { rowHeight: pitch } });
+  const lotView = useTimelineView({ initial: { rowHeight: 8 } });
+  const waferView = useTimelineView({ initial: { rowHeight: 32 } });
+  const view = mode === 'lot' ? lotView : waferView;
   const [zoomTime, setZoomTime] = useState(view.get().time);
   useEffect(() => view.subscribe(({ time }) => setZoomTime(current =>
     current?.[0] === time?.[0] && current?.[1] === time?.[1] ? current : time), { when: 'settled' }), [view]);
@@ -148,17 +149,6 @@ export default function ComparePanel({
   const data = useMemo(() => ready ? layers.data : {
     ...layers.data, domain: lastDomain?.align === align ? lastDomain.axis : axis, chunks: [],
   }, [ready, layers.data, lastDomain, align, axis]);
-  const previousAxis = useRef<readonly [number, number] | null>(null);
-  useLayoutEffect(() => {
-    if (!ready) return;
-    const old = previousAxis.current;
-    previousAxis.current = axis;
-    const time = view.get().time;
-    if (old && time && old[0] === time[0] && old[1] === time[1] && (old[0] !== axis[0] || old[1] !== axis[1])) {
-      view.set({ time: null });
-    }
-  }, [axis, ready, view]);
-  useLayoutEffect(() => { view.set({ rowHeight: pitch }); }, [view, pitch, layers.data.revision]);
   useLayoutEffect(() => {
     const target = chipToFocus.current;
     if (target === null) return;
@@ -170,6 +160,12 @@ export default function ComparePanel({
 
   const field = <K extends keyof CompareState>(name: K, value: CompareState[K]) =>
     setState(current => ({ ...current, [name]: value }));
+  const changeMode = (next: CompareState['mode']) => {
+    if (next === mode) return;
+    const target = next === 'lot' ? lotView : waferView;
+    target.set({ time: view.get().time });
+    field('mode', next);
+  };
   const choose = (ref: CompareBarRef | null, reveal = false) => {
     const bar = ref && byId.get(ref.visitId)?.row?.bars.find(item => item.id === ref.barId);
     setState(current => ({ ...current, chosen: ref && { ...ref, place: bar?.place ?? undefined } }));
@@ -292,7 +288,7 @@ export default function ComparePanel({
       activeValue?.kind === 'value' && activeValue.ms === activeMedian && m('equalMedian')].filter(Boolean).join(' · '));
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
     <div data-compare-controls className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2">
-      <SegmentedRadio label={m('title')} value={mode} onChange={value => field('mode', value)}
+      <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
         options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
       <PanelOptions options={sortOptions} values={{ sort: order }} onChange={(_, value) => field('sort', value as CompareSortBy)} collapsed={false} />
       <SegmentedRadio label={m('timeBasis')} value={align ? 'align' : 'elapsed'} onChange={value => field('align', value === 'align')}

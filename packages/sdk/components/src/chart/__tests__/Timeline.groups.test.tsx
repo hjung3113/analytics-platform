@@ -1982,7 +1982,7 @@ describe('kept Timeline row', () => {
     expect(t.scroll().scrollTop).toBe(10 * 24);
     t.hide(); t.show(); flush();
     undo();
-    expect(t.view.get()).toEqual({ topRowId: 'r4', time: data.domain, rowHeight: 24 });
+    expect(t.view.get()).toEqual({ topRowId: 'r4', time: null, rowHeight: 24 });
     expect(screen.getByRole('button', { name: '보기 되돌리기' })).toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -1992,7 +1992,7 @@ describe('kept Timeline row', () => {
     act(() => { t.view.set({ time: [10 * S, 55 * S] }, { by: 'person' }); });
     t.top('r0'); t.hide(); t.ask();
     undo(); t.show(); flush();
-    expect(t.view.get()).toEqual({ time: data.domain, rowHeight: 24, topRowId: 'r6' });
+    expect(t.view.get()).toEqual({ time: null, rowHeight: 24, topRowId: 'r6' });
     t.resize(48);
     expect(t.scroll().scrollTop).toBe(6 * 24);
   });
@@ -2040,7 +2040,8 @@ describe('kept Timeline row', () => {
     if (end === 'discard') t.top('r0');
     if (end === 'undo while hidden') undo();
     t.show(); flush();
-    expect(t.view.get().time).toEqual(data.domain);
+    expect(t.view.get().time).toBeNull();
+    expect(t.view.movingTime).toEqual(data.domain);
     if (end === 'open') {
       expect(t.scroll().scrollTop).toBe(144);
       undo();
@@ -2180,7 +2181,8 @@ describe('kept Timeline row', () => {
     fireEvent.pointerDown(surface, { clientX: 196, clientY: 12, pointerId: 1, button: 0, buttons: 1, shiftKey: true });
     fireEvent.pointerMove(surface, { clientX: 341, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true });
     flush();
-    expect(t.view.get().time).toEqual(data.domain);
+    expect(t.view.get().time).toBeNull();
+    expect(t.view.movingTime).toEqual(data.domain);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
@@ -3021,7 +3023,7 @@ describe('the history of the view and folded groups', () => {
     act(() => { view.set({ topRowId: 'n25' }); }); flush();
     act(() => { view.set({ topRowId: 'n5', time: [50 * S, 200 * S] }, { by: 'person' }); }); flush();
     rerender(tree({ view, rows, collapsedGroups: new Set(['g2']) })); flush(); expect(view.get().topRowId).toBe('n5');
-    undo(); expect(view.get()).toEqual({ time: [0, 424 * S], topRowId: 'group:g2', rowHeight: 24 });
+    undo(); expect(view.get()).toEqual({ time: null, topRowId: 'group:g2', rowHeight: 24 });
   });
   it('fits a bar pressed twice on its row of now, also before the fold is drawn', () => {
     const view = new TimelineViewStore({ rowHeight: 48 }), rows: TimelineRows = { ...many(60, 10), placements: new Map([['k', { row: Uint32Array.of(0, 0, 0, 45) }]]) };

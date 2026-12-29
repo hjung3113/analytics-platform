@@ -123,7 +123,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   // The range under an unfinished brush drag (time, in drag order); drawn instead of the committed range until the pointer lifts.
   let brushDraft: [number, number] | null = null;
   const whole = (): [number, number] => { const [from, to] = scene.domain(); return [from, to]; };
-  let view = whole();
+  let view: AxisRange = whole();
+  // A whole view follows the domain. The numeric range above is the transform for this frame.
+  let savedTime: AxisRange | null = null;
   let width = 600; let height = 320; let raf: number | null = null; let destroyed = false;
   let rightWidth = 0;
   const plotWidth = () => width - gutter - rightWidth;
@@ -327,9 +329,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function inBounds(range: readonly [number, number]): [number, number] {
     return clampTimeRange(range, whole(), scene.leastSpan?.() ?? 0);
   }
-  function setView(next?: readonly [number, number]) {
-    const time = inBounds(next ?? view), changed = time[0] !== view[0] || time[1] !== view[1];
-    if (next || changed) closeTooltip();
+  function setView(next?: AxisRange | null) {
+    const requested = next === undefined ? savedTime : next;
+    const time = requested === null ? whole() : inBounds(requested), changed = time[0] !== view[0] || time[1] !== view[1];
+    // A pan or zoom clamped to the same whole picture leaves it whole.
+    if (requested === null || changed || savedTime !== null) savedTime = requested === null ? null : time;
+    if (next !== undefined || changed) closeTooltip();
     if (changed) { view = time; moved(); }
     schedule();
   }
@@ -397,9 +402,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       drag = held;
       if (ownsView(held)) {
         const rowsBack = analysis.holdRows();
+        const timeBack = savedTime;
         held.hold = analysis.take(() => {
           rowsBack();
-          setView(held.view);
+          setView(timeBack);
           analysis.onViewChange?.();
         }, () => releaseDrag(held));
         if (!held.hold) { releaseDrag(held); return; }
@@ -538,17 +544,21 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     setView, inBounds, zoom, clearHover, closeTooltip, dropDrag, letDragGo,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
+    savedTime: () => savedTime,
     /** Whether a drag is under way. */
     dragging: () => drag !== null,
-    showAll: () => setView(whole()),
+    showAll: () => setView(null),
     setBrush(next: TimelineBrush | null) {
       const last = brush; brush = next;
       if (!brush?.mode) brushDraft = null;
       if (last?.mode !== brush?.mode || last?.range?.[0] !== brush?.range?.[0] || last?.range?.[1] !== brush?.range?.[1]) schedule(false);
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
-    restart(at: readonly [number, number] = whole()) {
-      letDragGo(); view = inBounds(at); discardFrame();
+    restart(at: AxisRange | null = null) {
+      letDragGo();
+      savedTime = at === null ? null : inBounds(at);
+      view = savedTime ?? whole();
+      discardFrame();
       boxOpen = false; sizeKey = ''; resize();
     },
     destroy() {

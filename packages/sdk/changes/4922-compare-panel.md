@@ -1,1 +1,2 @@
 | 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에 행 구간 이름 `rowStretches`, 범례 안내 `legendNote`, 막대 요약 표시 `showSelectionSummary`를 추가했습니다. 고른 막대에 구간 윤곽이 있으면 선택 윤곽을 바깥에 그립니다. | 행 ID마다 시작 순서로 구간과 이름을 넘길 수 있습니다. 다른 곳에서 고른 값을 표시한다면 막대 요약을 숨길 수 있습니다. `fill`은 높이가 정해진 세로 flex 영역에 두세요. |
+| 다음 릴리스 (#4922) | `@ap/components` | `TimelineView`는 그린 뒤에도 전체 시간을 `time: null`로 유지합니다. 높이 16px 미만인 행의 구간 윤곽은 1px 두께입니다. | 보기나 이동 알림의 시간이 `null`이면 현재 데이터의 `domain` 전체를 사용하세요. |

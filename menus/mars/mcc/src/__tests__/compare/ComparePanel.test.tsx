@@ -161,6 +161,132 @@ async function addLotFromTimeline(name = 'Lot B 추가') {
 const compare = () => plot('wafer / Lot 비교');
 const selected = () => wait(() => seen('PM 1번째 방문 · Purge 1번째'));
 
+function recordCompareFrames(width = 800) {
+  const labels = new Map<HTMLCanvasElement, string[]>();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() =>
+    DOMRect.fromRect({ width, height: 300 }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return new Proxy({}, {
+      get: (_, method) => {
+        if (method === 'measureText') return (value: string) => ({ width: value.length * 6 });
+        if (method === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
+        if (method === 'clearRect') return () => labels.set(this, []);
+        if (method === 'fillText') return (value: string) => {
+          const text = labels.get(this) ?? [];
+          text.push(value);
+          labels.set(this, text);
+        };
+        return () => {};
+      },
+    }) as never;
+  });
+  return {
+    labels: () => [...compare()?.querySelectorAll('canvas') ?? []].flatMap(canvas => labels.get(canvas) ?? []),
+    pitch: () => compare()?.querySelector<HTMLElement>('.overflow-y-auto > .relative')?.style.height,
+  };
+}
+
+it('draws the whole axis when Motions follow names and through comparison changes', async () => {
+  const frames = recordCompareFrames();
+  let arrived = false;
+  let version = 'v1';
+  let firstMotionReads = 0;
+  let finishMotions: (() => void) | undefined;
+  const motions = new Promise<void>(resolve => { finishMotions = resolve; });
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      return accepted([{ ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 3, busyMs: 9000 }]);
+    }
+    if (req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third') {
+      return accepted(packColumnarRows([{ ...visits[2]!, leftAt: origin + 60_000 }], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.visitMotions') {
+      if ((req.params as { visitIds: string[] }).visitIds.includes('first')) firstMotionReads++;
+      await motions;
+      arrived = true;
+    }
+    return reply(req);
+  }, true);
+  await open();
+  await wait(() => expect(frames.labels()).toContain('1초'));
+  expect(arrived).toBe(false);
+  await wait(() => expect(frames.pitch()).toBe('24px'));
+  click('wafer 비교');
+  await wait(() => expect(frames.pitch()).toBe('64px'));
+  click('Lot 비교');
+  await wait(() => expect(frames.pitch()).toBe('24px'));
+  await act(async () => finishMotions?.());
+  await selected();
+  const whole = () => wait(() => expect(frames.labels()).toContain('30초'));
+  await whole();
+  await chooseLastInTimeline();
+  await addLotFromTimeline();
+  await wait(() => seen('Lot B − A +3초'));
+  await wait(() => expect(frames.labels()).toContain('60초'));
+  click('wafer 비교');
+  key(named('wafer 3장'), 'Enter');
+  await wait(() => expect(!!named('W3')).toBe(true));
+  click('W3');
+  await whole();
+  click('시작 맞춤');
+  await wait(() => expect(frames.labels()).toContain('PM 1'));
+  click('경과 시간');
+  await whole();
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => expect(firstMotionReads).toBe(2));
+  await whole();
+});
+
+it('draws each mode at its own height and restores the heights changed with the keyboard', async () => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  await wait(() => expect(frames.pitch()).toBe('24px'));
+  const grow = () => act(() => {
+    compare()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+    compare()?.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+  });
+  grow();
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(27.6));
+  click('wafer 비교');
+  await wait(() => expect(frames.pitch()).toBe('64px'));
+  click('시작 맞춤');
+  await wait(() => expect(frames.pitch()).toBe('64px'));
+  await wait(() => expect(frames.labels()).toContain('PM1'));
+  grow();
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(73.6));
+  click('Lot 비교');
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(27.6));
+  click('wafer 비교');
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(73.6));
+});
+
+it('draws short route labels and keeps the full chosen place', async () => {
+  const frames = recordCompareFrames(850);
+  const route: MccVisitMotionRow[] = [
+    { ...bars[0]!, end: origin + 6_000, visitId: 'first' },
+    { ...bars[0]!, id: 'move-a', moduleId: 'robot', fromId: 'pm', toId: 'pm-b', start: origin + 7_000, end: origin + 8_000, motion: 'Get', visitId: 'first' },
+    { ...bars[0]!, id: 'b-purge', moduleId: 'pm-b', start: origin + 9_000, end: origin + 10_000, visitId: 'first' },
+    { ...bars[0]!, id: 'move-b', moduleId: 'robot', fromId: 'pm-b', toId: 'pm', start: origin + 11_000, end: origin + 16_000, motion: 'Get', visitId: 'first' },
+    { ...bars[0]!, id: 'c-purge', start: origin + 17_000, end: origin + 21_000, visitId: 'first' },
+  ];
+  load(req => {
+    if (req.endpoint === 'mcc.summary') return Promise.resolve(accepted([
+      { ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version: 'v1', motion: 'Purge', started: 3, busyMs: 9000 },
+      { ...pm, moduleId: 'pm-b', moduleName: 'PM2', moduleType: 'PM', from, to, version: 'v1', motion: 'Purge', started: 1, busyMs: 1000 },
+      { ...pm, moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', from, to, version: 'v1', motion: 'Get', started: 2, busyMs: 6000 },
+    ]));
+    if (req.endpoint === 'mcc.visitMotions') return Promise.resolve(accepted(packColumnarRows(route, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })));
+    return reply(req);
+  });
+  await open(); await selected();
+  click('시작 맞춤');
+  await wait(() => expect(frames.labels().filter(text => /^(PM|VTM) /u.test(text))).toEqual(['PM 1', 'VTM 1', 'PM 2', 'VTM 2', 'PM 3']));
+  click('다음 Motion');
+  click('다음 Motion');
+  await wait(() => seen('PM 2번째 방문 · Purge 1번째'));
+});
+
 it('gives the fill Timeline a flex column with available height', async () => {
   load(); await open(); await selected();
   const chart = compare();

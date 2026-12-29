@@ -523,7 +523,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       : boundedOffset(placeOffset(shown.topRowId, topPart, high), high, 'request');
     return {
       ...picture,
-      time: saved ? host.inBounds(picture.time ?? state.data.domain) : host.view(),
+      time: saved ? picture.time && host.inBounds(picture.time) : host.savedTime(),
       topRowId: state.layout.rows[Math.floor(top / high)]?.id ?? null,
     };
   }
@@ -558,7 +558,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** What stands now, also before the next frame has drawn it. */
   function read(offset = look()): TimelineViewState {
     const topRowId = shown.topRowId ?? (offset === null ? null : state.layout.rows[0]?.id ?? null);
-    return { ...shown, time: host.view(), topRowId };
+    return { ...shown, time: host.savedTime(), topRowId };
   }
   /** One whole move of the view that no gesture makes: a button or a call. */
   function move(by: MovedBy, run: () => void, kind: 'move' | 'back' = 'move') {
@@ -691,7 +691,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     look, box: { visible: boxVisible, restore: () => write() },
     painted: frame => {
       if (!drawn) return;
-      shown = { ...shown, time: frame.view, topRowId: shown.topRowId ?? drawn.strip.layout.rows[0]?.id ?? null };
+      shown = { ...shown, time: host.savedTime(), topRowId: shown.topRowId ?? drawn.strip.layout.rows[0]?.id ?? null };
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown);
     },
@@ -732,7 +732,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // Replacement may have finished a gesture. Start from what it left, after the revision has been chosen.
     shown = view.get();
     if (wantedRow() === undefined) wanted = null;
-    host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
+    host.restart(shown.time);
     owner = attachment;
     owner.settle(read(), readPlot());
   });
@@ -793,7 +793,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       state = next;
       shown = view.initial; topPart = 0; focus = chosen = wanted = null; colors = null;
       rowIndex(state.layout.rows);
-      host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
+      host.restart(shown.time);
     } else {
       let offset = rowsChanged || heightChanged ? look(false) : null;
       // Row changes preserve the top at the old box height. The height change then judges that picture.
@@ -810,7 +810,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (offset !== null) write(undefined, 'height');
         else host.schedule();
       }
-      if (timeBoundsChanged) { publishOverviewFrame(); host.setView(); }
+      if (timeBoundsChanged) { host.setView(); publishOverviewFrame(); }
       if (next.layout !== last.layout) {
         if (focus) {
           const same = copiesOn(next.layout, focus.chunk.barId(focus.bar));
@@ -857,8 +857,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         owner.keep(read());
       }),
       take: (released: () => void) => {
-        const before = host.view();
-        const write = (time: AxisRange) => {
+        const before = host.savedTime();
+        const write = (time: AxisRange | null) => {
           host.setView(time);
           owner?.keep(read());
         };

@@ -29,7 +29,7 @@ it('uses one coordinate for the same aligned place and hatches a missing visit',
     { id: 'missing', label: 'Missing', missing: true },
   ], { revision: '1', align: true, groups: [], palette: { palette: [], colors: new Uint8Array() }, kinds: [], other: 'Other Motion' });
   expect([...layers.data.chunks[0]!.start]).toEqual([0, 0]);
-  expect(layers.data.revision).not.toBe('1');
+  expect(layers.data.revision).toBe('1');
   expect(layers.data.gaps).toEqual([{ from: 0, to: 1000, rowIds: ['visit:missing'] }]);
 });
 

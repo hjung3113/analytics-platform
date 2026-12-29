@@ -225,7 +225,7 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
         expect(second!.at(-1)).toEqual(first!.at(-1));
       }
       const frame = events.frame[1]!.at(-1) as TimelineViewState | undefined;
-      if (frame) expect(frame.time).toEqual(view.movingTime);
+      if (frame) expect(frame.time ?? view.limits?.domain ?? null).toEqual(view.movingTime);
       if (events.plot[1]!.length) expect(events.plot[1]!.at(-1) as TimelinePlotBox | null).toEqual(view.plot);
       if (events['internal settled'][1]!.length) {
         expect((events['internal settled'][1]!.at(-1) as TimelineViewState).time).toEqual(view.settledTime);
@@ -247,7 +247,8 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
         expect(vi.getTimerCount()).toBe(0);
         expect(view.settledTime).toEqual(view.movingTime);
         for (const channel of PERIOD_CHANNELS) {
-          expect((events[channel][1]!.at(-1) as TimelineViewState).time).toEqual(view.movingTime);
+          const state = events[channel][1]!.at(-1) as TimelineViewState;
+          expect(state.time ?? view.limits?.domain ?? null).toEqual(view.movingTime);
         }
         expect(drawn).toEqual(view.movingTime);
         expect(scatter.style.opacity).toBe('');
