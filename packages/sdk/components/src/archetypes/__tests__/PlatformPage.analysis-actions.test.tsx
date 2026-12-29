@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type AnalysisActionsProps } from '@ap/kernel';
 import { PaneScreenProvider } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { HeaderOverflowItem, PlatformPage } from '../PlatformPage';
+import { HeaderOverflowItem } from '../HeaderOverflowItem';
+import { PlatformPage } from '../PlatformPage';
 import { groupId, spaceId } from '@ap/contracts';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
