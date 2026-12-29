@@ -2,8 +2,8 @@ import { useLayoutEffect, useState, type RefObject } from 'react';
 import { motionScroll } from '@ap/ui';
 
 /** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
-export function isScrollable(element: Element): boolean {
-  return /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
+export function isScrollable(element: Element, readStyle = getComputedStyle): boolean {
+  return /(auto|scroll|overlay)/.test(readStyle(element).overflowY);
 }
 
 function stickyChrome(page: Element | null) {
@@ -14,9 +14,10 @@ function stickyChrome(page: Element | null) {
 }
 
 /** Nearest scrollable ancestor; null = the window (document scrolls). */
-export function scrollContainerOf(element: HTMLElement): HTMLElement | null {
-  for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-    if (isScrollable(node)) return node;
+export function scrollContainerOf(element: HTMLElement, readStyle = getComputedStyle): HTMLElement | null {
+  const { body, documentElement } = element.ownerDocument;
+  for (let node = element.parentElement; node && node !== body && node !== documentElement; node = node.parentElement) {
+    if (isScrollable(node, readStyle)) return node;
   }
   return null;
 }

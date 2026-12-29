@@ -34,8 +34,10 @@ function readOffsets(node: HTMLElement) {
 }
 
 function clearOffsets(node: HTMLElement) {
+  // Walk once without materializing a live indexed collection.
+  const elements = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
   heldOffsets.delete(node);
-  for (const element of node.getElementsByTagName('*')) heldOffsets.delete(element);
+  for (let element = elements.nextNode(); element; element = elements.nextNode()) heldOffsets.delete(element as Element);
 }
 
 function supportsMoveBefore(target: HTMLElement): target is HTMLElement & { moveBefore(node: Node, before: Node | null): void } {
