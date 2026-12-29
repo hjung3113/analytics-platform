@@ -424,6 +424,10 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   expect(namedButton('확대')).toBeDefined();
   act(() => namedButton('확대')?.click());
   await wait(() => expect(overview()).not.toBe(initial));
+  await wait(() => expect(read.mock.calls.map(([req]) => req.endpoint).sort()).toEqual([
+    'mcc.bars', 'mcc.summary', 'mcc.waferLinks', 'mcc.waferVisits',
+  ]));
+  const callsBeforeBasis = read.mock.calls.length;
   const before = overview();
   const trigger = namedButton('행 기준: Module-Motion');
   expect(trigger).toBeDefined();
@@ -439,7 +443,7 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
     expect(new URLSearchParams(window.location.search).get('basis')).toBe('module');
     expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('LL1 → PM1');
     expect(overview()).toBe(before);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(callsBeforeBasis);
   });
 });
 

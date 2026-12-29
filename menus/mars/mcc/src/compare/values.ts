@@ -31,13 +31,17 @@ const median = (numbers: number[]) => {
   return numbers.length % 2 === 0 ? ((numbers[middle - 1] ?? upper) + upper) / 2 : upper;
 };
 
-export function summarizeCompare(rows: readonly CompareRow[], place: ComparePlace, mode: CompareValueMode) {
+export function summarizeCompare(
+  rows: readonly CompareRow[], place: ComparePlace, mode: CompareValueMode,
+  lotOf: (row: CompareRow) => string | null = row => row.input.lotId,
+) {
   const values = new Map<string, CompareCellValue>();
   const lots = new Map<string | null, { rowCount: number; numbers: number[] }>();
   let min = Infinity;
   let max = -Infinity;
   for (const row of rows) {
-    const { visitId, lotId } = row.input;
+    const { visitId } = row.input;
+    const lotId = lotOf(row);
     const cell = compareValueOfRow(row, place, mode);
     values.set(visitId, cell);
     const lot = lots.get(lotId) ?? { rowCount: 0, numbers: [] };
