@@ -297,6 +297,11 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(button).not.toHaveAttribute('title');
   });
 
+  it.each([[undefined, '시간 확대'], ['자기 이름', '자기 이름']])('names the control when its own optional label is %s', (own, name) => {
+    render(<FocusTooltip label="시간 확대" hover="instant"><button type="button" aria-label={own}><svg aria-hidden /></button></FocusTooltip>);
+    expect(screen.getByRole('button')).toHaveAccessibleName(name);
+  });
+
   it('acts when no reason is given', async () => {
     const user = userEvent.setup();
     const { button, onClick } = mountInstant();

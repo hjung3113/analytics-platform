@@ -196,6 +196,8 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
     return {
       ...(described && { 'aria-describedby': described }),
       ...(instant && { title: undefined }),
+      // An optional label left undefined would erase the name the trigger gives.
+      ...(instant && 'aria-label' in own && { 'aria-label': own['aria-label'] ?? label }),
       // The look of a `disabled` button, which this one cannot be.
       ...(disabledReason && { 'aria-disabled': true, className: cn(own.className, 'cursor-default opacity-50') }),
     };
