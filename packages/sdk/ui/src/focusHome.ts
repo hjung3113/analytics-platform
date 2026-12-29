@@ -1,5 +1,7 @@
 /** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
+/** Whether the key is pressed anew: the repeats of a held key belong to the press that began it, which can be the one that lost the focus. */
+export const isKeyPress = (event: KeyboardEvent) => !event.repeat && !MODIFIERS.has(event.key);
 const COVERING_ATTRIBUTES = ['hidden', 'inert', 'aria-hidden'];
 
 type Watch = {
@@ -121,7 +123,7 @@ function createFocusHome(doc: Document) {
     }
   }
   function onKey(event: KeyboardEvent) {
-    if (!MODIFIERS.has(event.key)) onPress();
+    if (isKeyPress(event)) onPress();
   }
   function onBlur(event: FocusEvent) {
     const target = event.target as Element | null;

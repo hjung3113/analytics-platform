@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Activity, StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../components/shadcn/dialog';
+import { useFocusHome } from '../useFocusHome';
 import { useRowFocus } from '../useRowFocus';
 
 afterEach(cleanup);
@@ -59,6 +60,57 @@ describe('useRowFocus (#5063)', () => {
     button(name).focus();
     await act(async () => { view.rerender(<List rows={['a', 'c']} keep />); });
     expect(focused()).toBe(name);
+  });
+
+  /** The server has not answered: the pressed button is disabled, and a home around the list keeps the focus, or nobody does. */
+  async function waiting(inHome: boolean) {
+    function Page({ rows }: { rows: string[] }) {
+      const home = useFocusHome<HTMLDivElement>();
+      return <><div {...(inHome ? home : {})} data-testid="page"><List rows={rows} keep disableOnPress /></div><p>empty</p></>;
+    }
+    const view = render(<Page rows={['a', 'b', 'c']} />);
+    button('remove b').focus();
+    fireEvent.keyDown(button('remove b'), { key: 'Enter' });
+    await press('remove b');
+    // jsdom leaves the focus on a control that gets disabled; a browser sends blur and gives it to nobody.
+    await act(async () => {
+      const pressed = document.activeElement!, next = pressed.nextSibling, row = pressed.parentNode!;
+      pressed.dispatchEvent(new FocusEvent('blur'));
+      pressed.remove();
+      row.insertBefore(pressed, next);
+    });
+    expect(document.activeElement).toBe(inHome ? screen.getByTestId('page') : document.body);
+    return async () => { await act(async () => { view.rerender(<Page rows={['a', 'c']} />); }); };
+  }
+  /** What a browser does for a press on something that takes no focus. */
+  const pressEmpty = (click = true) => {
+    const empty = screen.getByText('empty');
+    fireEvent.pointerDown(empty);
+    fireEvent.mouseDown(empty);
+    (document.activeElement as HTMLElement).blur();
+    if (click) fireEvent.click(empty);
+  };
+  const nothing = () => {};
+
+  it.each([
+    ['nothing', true, nothing, 'remove c'],
+    ['nothing', false, nothing, 'remove c'],
+    ['the repeats of the held key', true, () => { fireEvent.keyDown(document.activeElement!, { key: 'Enter', repeat: true }); }, 'remove c'],
+    ['a press on an empty place', true, () => { pressEmpty(); }, null],
+    ['a press on an empty place', false, () => { pressEmpty(); }, null],
+    ['a press that ends without a click, as a drag does', true, () => { pressEmpty(false); }, null],
+    ['a press that ends without a click, as a drag does', false, () => { pressEmpty(false); }, null],
+    ['a key', false, () => { fireEvent.keyDown(document.body, { key: 'ArrowDown' }); }, null],
+    ['a key, and the focus lost after it', true, () => {
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+      (document.activeElement as HTMLElement).blur();
+    }, null],
+  ] as const)('while the answer is awaited, %s (in a focus home: %s)', async (_, inHome, does, target) => {
+    const answer = await waiting(inHome);
+    await act(async () => { does(); });
+    await answer();
+    if (target) expect(focused()).toBe(target);
+    else expect(document.activeElement).toBe(document.body);
   });
 
   it('keeps the focus another part takes in the commit that removes the row', async () => {

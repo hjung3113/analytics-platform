@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
-import { isFocusUnclaimed } from './focusHome';
+import { isFocusUnclaimed, isKeyPress, listenForFocusClaim } from './focusHome';
 
 const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
 
@@ -26,8 +26,8 @@ const openedBy = (control: HTMLElement) => document.getElementById(control.getAt
  *
  * A row has the focus while its control has it, or what that control opened (`aria-controls`); a control pressed while nobody has
  * the focus counts too. When the control that had it last has left, at once or after a server answer, and nobody has the focus, the
- * focus moves in that same commit; a focus the person moved stays. A held key removes one row: until it is released its repeats
- * press neither the next row nor `fallback`.
+ * focus moves in that same commit; it stays when the person moved it, or pressed another place or a key meanwhile. A held key
+ * removes one row: until it is released its repeats press neither the next row nor `fallback`.
  */
 export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control: HTMLElement | null) => (() => void) | undefined {
   const controls = useRef(new Set<HTMLElement>());
@@ -38,18 +38,23 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   useLayoutEffect(() => {
     const note = (target: EventTarget | null) => {
       const row = target instanceof Node && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target));
-      if (row) { last.current = row; record(); }
-      else if (!isFocusUnclaimed()) last.current = null;
+      last.current = row || null;
+      if (row) record();
     };
-    const onFocusIn = (event: FocusEvent) => { note(event.target); };
-    const onClick = (event: MouseEvent) => { if (isFocusUnclaimed()) note(event.target); };
+    // The presses that no focus home reports: nobody has the focus, and nobody keeps it.
+    const onPress = (event: MouseEvent) => { if (isFocusUnclaimed()) note(event.target); };
+    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event) && isFocusUnclaimed()) last.current = null; };
     note(document.activeElement);
-    document.addEventListener('focusin', onFocusIn, true);
-    document.addEventListener('click', onClick, true);
+    const stopListening = listenForFocusClaim(document, note);
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('click', onPress, true);
+    document.addEventListener('keydown', onKey, true);
     return () => {
       last.current = null;
-      document.removeEventListener('focusin', onFocusIn, true);
-      document.removeEventListener('click', onClick, true);
+      stopListening();
+      document.removeEventListener('pointerdown', onPress, true);
+      document.removeEventListener('click', onPress, true);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, []);
   useLayoutEffect(() => {
