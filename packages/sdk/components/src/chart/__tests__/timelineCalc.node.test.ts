@@ -73,7 +73,7 @@ function cutIntoChunks(
     const cFrom = c * chunkWidth;
     const cTo = cFrom + chunkWidth;
     const carriedBars = bars
-      .filter(b => b.start < cFrom && b.end > cFrom)
+      .filter(b => b.start < cFrom && b.end >= cFrom)
       .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
     const startedBars = bars
       .filter(b => b.start >= cFrom && b.start < cTo)
@@ -373,8 +373,8 @@ describe('sumTimelineRange property test (#4934)', () => {
           for (let i = origCarried; i < origBarCount; i++) {
             const id = target.chunk.barId(i);
             const cur = updatedBars.get(id);
-            if (!cur || cur.end > origTo) continue;
-            const newEnd = Math.min(origTo, cur.start + ((cur.end - cur.start + 1) % (s.chunkWidth + 1)));
+            if (!cur || cur.end >= origTo) continue;
+            const newEnd = Math.min(origTo - 1, cur.start + ((cur.end - cur.start + 1) % (s.chunkWidth + 1)));
             shiftedEnd[i] = newEnd;
             updatedBars.set(id, { ...cur, end: newEnd });
           }
@@ -401,11 +401,11 @@ describe('sumTimelineRange property test (#4934)', () => {
         const spanningOwnBars: FlatBar[] = [];
         for (let i = curTarget.chunk.carried; i < curTarget.chunk.start.length; i++) {
           const b = allBarsById.get(curTarget.chunk.barId(i));
-          if (b && b.end > origTo) spanningOwnBars.push(b);
+          if (b && b.end >= origTo) spanningOwnBars.push(b);
         }
         const replacementOwnBars: FlatBar[] = s.replacementOffsets.map((r, idx) => {
           const st = origFrom + r.offset;
-          const en = Math.min(origTo, st + r.duration);
+          const en = Math.min(origTo - 1, st + r.duration);
           return { id: `rep-${idx}`, start: st, end: en, kind: r.kind, members: r.members };
         });
         const ownCombined = [...spanningOwnBars, ...replacementOwnBars].sort(
@@ -803,5 +803,36 @@ describe('placeTimelineBars and paintTimelineBars (#4934)', () => {
     const columns: TimelineColumns = { kind: Uint16Array.from([0, 1, 2, 5]) };
     const colorOfKind = Uint8Array.from([3, 7, 1]);
     expect([...paintTimelineBars(columns, colorOfKind)]).toEqual([3, 7, 1, 0]);
+  });
+
+  it('carries a bar ending exactly at chunk from without adding to started, carriedIn, or ms', () => {
+    const bars: FlatBar[] = [
+      { id: 'boundary', start: 4, end: 10, kind: 0, members: [0] },
+      { id: 'inside', start: 12, end: 15, kind: 1, members: [1] },
+    ];
+    const [c0, c1] = cutIntoChunks(bars, 2, 10);
+    expect(c0!.chunk.carried).toBe(0);
+    expect(c1!.chunk.carried).toBe(1);
+    expect(c1!.chunk.barId(0)).toBe('boundary');
+
+    const basis: TimelineRowBasis = {
+      by: 'kind',
+      rowOf: Uint32Array.from([0, 1]),
+      rowCount: 2,
+    };
+    const cols = new Map<string, TimelineColumns>([
+      [c0!.chunk.key, c0!.columns],
+      [c1!.chunk.key, c1!.columns],
+    ]);
+
+    const c1Only = sumTimelineRange([c1!.chunk], cols, basis, [10, 20]);
+    expect([...c1Only.started]).toEqual([0, 1]);
+    expect([...c1Only.carriedIn]).toEqual([0, 0]);
+    expect([...c1Only.ms]).toEqual([0, 3]);
+
+    const both = sumTimelineRange([c0!.chunk, c1!.chunk], cols, basis, [10, 20]);
+    expect([...both.started]).toEqual([0, 1]);
+    expect([...both.carriedIn]).toEqual([0, 0]);
+    expect([...both.ms]).toEqual([0, 3]);
   });
 });
