@@ -29,7 +29,7 @@ concurrency:
 # 바뀐 PR(#1018, 코드나 시험이 읽는 Markdown `CODE_READS_MD`는 코드로 센다 #1884)을 가려 `code=false`를 내면, 필수 Job 둘(workspace·E2E 병합)은 그대로 돌되 무거운 단계만 건너뛴다(#671 B6, D2). 필수 Job을 Job 수준 `if`로
 # 건너뛰면 Success로 보고되어, `changes`가 실패해도 필수 검사가 통과해 버린다 — 그래서 쓰지 않는다. 판정은 fail-safe다: `code`가
 # 정확히 'false'이고 `changes`가 성공했을 때만 건너뛴다. 실패한 Job의 부분 출력은 무시하고 전부 돈다.
-# workspace 검사(#1019)는 turbo 캐시로 바뀐 패키지와 그 의존자만 다시 돈다(`.turbo/cache`는 main push만 저장한다. `Platform typecheck`과 `Platform test`는 같은 저장소 PR 실행에서 통과한 항목 가운데 main 캐시에 없는 것만 3일짜리 아티팩트로 넘겨 같은 PR의 다음 push와 병합된 main push가 재사용한다, #5083). 전체·cold는 `full`일 때뿐이다(바뀐 패키지가 많은 보통 PR은 20분대까지 걸릴 수 있고, 서버 시험은 `Platform test`가 아니라 `integration`이 한 번만 돈다):
+# workspace 검사(#1019)는 turbo 캐시로 바뀐 패키지와 그 의존자만 다시 돈다(`.turbo/cache`는 main push만 저장한다. `Platform typecheck`과 `Platform test`는 통과한 작업의 이름·해시·설정 목록만 넘긴다. main은 캐시에, 같은 저장소의 PR은 3일짜리 아티팩트에 두고, 같은 PR의 다음 push와 병합된 main push가 목록에 있는 작업을 건너뛴다. PR이 만든 파일은 넘어가지 않는다, #5083). 전체·cold는 `full`일 때뿐이다(바뀐 패키지가 많은 보통 PR은 20분대까지 걸릴 수 있고, 서버 시험은 `Platform test`가 아니라 `integration`이 한 번만 돈다):
 # `workflow_dispatch`의 `full=true`(주 1회 수동, #2153), 또는 `changes`가 판단하지 못해 `full`이 'false'가 아닐 때(출력 없음 포함) → 캐시를 복원하지 않고 `TURBO_FORCE=true`.
 # `Platform workspace (pnpm monorepo)`는 병렬 Job(Platform static, 추가 검사까지 도는 Platform typecheck, Platform test 조각 4개(#1680), 백엔드 통합, PR guard)의 모음 Job이고, 하위 결과가 모두 정확히 success일 때만 통과한다.
 # PR은 직접 바꾼 E2E spec만 실행하되, 예상 소요 시간에 따라 여러 shard로 나눈다(#3355, #3471). 제품 코드만 바꾼 PR은 E2E를 돌리지 않는다. 예외(#4044, #4443, #4493, #4903): `.github/scripts/select-e2e.mjs`의 `WATCHED`에 적힌 소스를 바꾼 PR은 거기 이어진 spec이나 base-path 실행도 돌린다. 목록과 이유는 그 파일에만 적는다.
@@ -249,7 +249,7 @@ jobs:
           # #2029, #4306: cached test and typecheck tasks must hash the external files they consume.
           node .github/scripts/check-turbo-cross-reads.mjs
           node .github/scripts/check-turbo-cross-reads.mjs --self-test
-          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-site.test.mjs .github/scripts/pr-turbo-results.test.mjs
+          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-site.test.mjs .github/scripts/passed-tasks.test.mjs
           node --test apps/platform-e2e/contract-reporter.test.ts
           # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
           node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'
@@ -430,15 +430,18 @@ jobs:
       - id: install
         run: pnpm install --frozen-lockfile
         if: ${{ env.DOCS_ONLY != 'true' }}
-      # Main's cache is restored on every non-full run and saved only by a push to main; PR runs also hand on the passed typecheck entries main does not have via 3-day artifacts (#5083).
+      # Main's cache and passed-tasks list are restored on every non-full run and saved only by a push to main; PR runs also hand on their passed typecheck hash list via 3-day artifacts (#5083).
       - uses: actions/cache/restore@v6
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' }}
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-
-      - name: Restore PR turbo results
+      - id: passed_find
+        name: Find PR passed tasks
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        continue-on-error: true
+        timeout-minutes: 1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -450,25 +453,45 @@ jobs:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-        run: node .github/scripts/pr-turbo-results.mjs restore --slot typecheck --snapshot-out "$RUNNER_TEMP/pr-turbo-before.json"
+        run: node .github/scripts/passed-tasks.mjs find --slot typecheck
+      - name: Download PR passed tasks
+        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.run_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          name: passed-tasks-typecheck
+          path: ${{ runner.temp }}/passed-tasks-in
+          run-id: ${{ steps.passed_find.outputs.run_id }}
+          github-token: ${{ github.token }}
       # Nothing else runs beside it, so it may use all 4 vCPUs (turbo.json keeps 2 for local runs and the vitest jobs).
-      - run: pnpm typecheck --concurrency=4
+      - run: node .github/scripts/passed-tasks.mjs run --slot typecheck -- pnpm typecheck --concurrency=4
         if: ${{ env.DOCS_ONLY != 'true' }}
-      - name: Stage PR turbo results
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-        run: node .github/scripts/pr-turbo-results.mjs stage --slot typecheck --snapshot "$RUNNER_TEMP/pr-turbo-before.json" --out "$RUNNER_TEMP/pr-turbo-stage"
-      - name: Upload PR turbo results
+          PASSED_EXPECTED_RUN_ID: ${{ steps.passed_find.outputs.run_id }}
+          PASSED_EXPECTED_RUN_ATTEMPT: ${{ steps.passed_find.outputs.run_attempt }}
+          PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}
+          PASSED_EXPECTED_PR_NUMBER: ${{ steps.passed_find.outputs.pr_number }}
+          PASSED_PR_DIR: ${{ runner.temp }}/passed-tasks-in
+          PASSED_OUT_FILE: ${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-typecheck.json', runner.temp) || '.turbo/cache/passed-tasks-typecheck.json' }}
+      - name: Upload PR passed tasks
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
+        timeout-minutes: 1
         uses: actions/upload-artifact@v7
         with:
-          name: pr-turbo-typecheck
-          path: ${{ runner.temp }}/pr-turbo-stage
+          name: passed-tasks-typecheck
+          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json
           if-no-files-found: ignore
           retention-days: 3
           overwrite: true
@@ -540,15 +563,18 @@ jobs:
       - id: install
         run: pnpm install --frozen-lockfile
         if: ${{ env.DOCS_ONLY != 'true' }}
-      # Main's cache is restored on every non-full run and saved only by a push to main; PR runs also hand on the passed shard entries main does not have via 3-day artifacts (#5083).
+      # Main's cache and passed-tasks list are restored on every non-full run and saved only by a push to main; PR runs also hand on their passed shard hash list via 3-day artifacts (#5083).
       - uses: actions/cache/restore@v6
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' }}
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-test-${{ matrix.shard }}-
-      - name: Restore PR turbo results
+      - id: passed_find
+        name: Find PR passed tasks
         if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        continue-on-error: true
+        timeout-minutes: 1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -560,7 +586,17 @@ jobs:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-        run: node .github/scripts/pr-turbo-results.mjs restore --slot "test-${{ matrix.shard }}" --snapshot-out "$RUNNER_TEMP/pr-turbo-before.json"
+        run: node .github/scripts/passed-tasks.mjs find --slot "test-${{ matrix.shard }}"
+      - name: Download PR passed tasks
+        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.run_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          name: passed-tasks-test-${{ matrix.shard }}
+          path: ${{ runner.temp }}/passed-tasks-in
+          run-id: ${{ steps.passed_find.outputs.run_id }}
+          github-token: ${{ github.token }}
       # Load context for a vitest `Timeout calling "onTaskUpdate"` or a test timeout (#1227): runner CPUs, load and the worker cap in force.
       - name: Runner load context
         if: ${{ env.DOCS_ONLY != 'true' }}
@@ -572,29 +608,38 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
           SHARD_FILTER: ${{ matrix.filter }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PASSED_EXPECTED_RUN_ID: ${{ steps.passed_find.outputs.run_id }}
+          PASSED_EXPECTED_RUN_ATTEMPT: ${{ steps.passed_find.outputs.run_attempt }}
+          PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}
+          PASSED_EXPECTED_PR_NUMBER: ${{ steps.passed_find.outputs.pr_number }}
+          PASSED_PR_DIR: ${{ runner.temp }}/passed-tasks-in
+          PASSED_OUT_FILE: ${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-test-{1}.json', runner.temp, matrix.shard) || format('.turbo/cache/passed-tasks-test-{0}.json', matrix.shard) }}
         run: |
           set -f
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             set -o pipefail
-            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }} 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
+            node .github/scripts/passed-tasks.mjs run --slot "test-${{ matrix.shard }}" -- pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }} 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"
           else
-            pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }}
+            node .github/scripts/passed-tasks.mjs run --slot "test-${{ matrix.shard }}" -- pnpm exec turbo run test $SHARD_FILTER --concurrency=${{ matrix.packages }}
           fi
-      - name: Stage PR turbo results
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-        run: node .github/scripts/pr-turbo-results.mjs stage --slot "test-${{ matrix.shard }}" --snapshot "$RUNNER_TEMP/pr-turbo-before.json" --out "$RUNNER_TEMP/pr-turbo-stage"
-      - name: Upload PR turbo results
+      - name: Upload PR passed tasks
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
+        timeout-minutes: 1
         uses: actions/upload-artifact@v7
         with:
-          name: pr-turbo-test-${{ matrix.shard }}
-          path: ${{ runner.temp }}/pr-turbo-stage
+          name: passed-tasks-test-${{ matrix.shard }}
+          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-test-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 3
           overwrite: true

@@ -786,7 +786,7 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.doesNotMatch(staticJob, /pnpm typecheck/);
   assert.match(typecheckJob, /needs: changes\n/);
   assert.match(typecheckJob, /if: \$\{\{ !cancelled\(\) \}\}/);
-  assert.match(typecheckJob, /- run: pnpm typecheck --concurrency=4/);
+  assert.match(typecheckJob, /pnpm typecheck --concurrency=4/);
   assert.match(typecheckJob, /-typecheck-\$\{\{ github\.sha \}\}/);
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
 });
@@ -799,7 +799,7 @@ test('static-extra runs once, after the typecheck in its job, and a failure of e
   const [[, extra]] = callers;
   const { steps } = jobs['platform-typecheck'];
   assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
-  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  const typecheck = steps.find((step) => String(step.run ?? '').includes('pnpm typecheck --concurrency=4') && !step.name?.includes('5.9'));
   assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
   // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
   assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
@@ -1016,87 +1016,279 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
   assert.deepEqual(violations, []);
 });
 
-// #5083: PR turbo test/typecheck result reuse is restricted to platform-typecheck and platform-test,
-// skipped on cold runs (TURBO_FORCE) and docs-only runs, and keeps least permissions.
-function checkPrTurboResultsWorkflow(yaml) {
+// #5083: Passed-tasks hash list reuse is restricted to platform-typecheck and platform-test,
+// evaluated semantically across cold, docs-only, fork, manual, push, pull_request and failed-changes contexts.
+function evalGhExpr(raw, ctx) {
+  if (raw === undefined) return true;
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw).trim();
+  const body = s.startsWith('${{') && s.endsWith('}}') ? s.slice(3, -2).trim() : s;
+
+  // Recursive-descent parser for GitHub Actions boolean/comparison expressions.
+  const tokens = [];
+  let i = 0;
+  while (i < body.length) {
+    if (/\s/.test(body[i])) { i += 1; continue; }
+    if (body.startsWith('&&', i) || body.startsWith('||', i) || body.startsWith('==', i) || body.startsWith('!=', i)) {
+      tokens.push({ t: 'op', v: body.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (body[i] === '(' || body[i] === ')' || body[i] === '!') {
+      tokens.push({ t: body[i], v: body[i] });
+      i += 1;
+      continue;
+    }
+    if (body[i] === "'") {
+      let j = i + 1;
+      let val = '';
+      while (j < body.length) {
+        if (body[j] === "'" && body[j + 1] === "'") { val += "'"; j += 2; continue; }
+        if (body[j] === "'") { j += 1; break; }
+        val += body[j];
+        j += 1;
+      }
+      tokens.push({ t: 'str', v: val });
+      i = j;
+      continue;
+    }
+    const m = /^[A-Za-z_][A-Za-z0-9_.-]*(?:\(\))?/.exec(body.slice(i));
+    assert.ok(m, `unsupported token in expression: ${body.slice(i)}`);
+    tokens.push({ t: 'id', v: m[0] });
+    i += m[0].length;
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const lookup = (id) => {
+    if (id === 'true') return true;
+    if (id === 'false') return false;
+    if (id === 'cancelled()') return Boolean(ctx.cancelled);
+    if (id === 'failure()') return Boolean(ctx.failure);
+    if (id === 'success()') return !ctx.failure && !ctx.cancelled;
+    const parts = id.split('.');
+    let cur = ctx;
+    for (const p of parts) {
+      if (cur == null || typeof cur !== 'object') return '';
+      cur = cur[p];
+    }
+    return cur ?? '';
+  };
+
+  function parseOr() {
+    let left = parseAnd();
+    while (peek()?.t === 'op' && peek().v === '||') {
+      consume();
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  }
+  function parseAnd() {
+    let left = parseEq();
+    while (peek()?.t === 'op' && peek().v === '&&') {
+      consume();
+      const right = parseEq();
+      left = left && right;
+    }
+    return left;
+  }
+  function parseEq() {
+    let left = parseUnary();
+    while (peek()?.t === 'op' && (peek().v === '==' || peek().v === '!=')) {
+      const op = consume().v;
+      const right = parseUnary();
+      const eq = String(left) === String(right);
+      left = op === '==' ? eq : !eq;
+    }
+    return left;
+  }
+  function parseUnary() {
+    if (peek()?.t === '!') { consume(); return !parseUnary(); }
+    if (peek()?.t === '(') {
+      consume();
+      const v = parseOr();
+      assert.equal(consume()?.t, ')', `unclosed paren in: ${body}`);
+      return v;
+    }
+    const tok = consume();
+    assert.ok(tok, `unexpected end of expression: ${body}`);
+    if (tok.t === 'str') return tok.v;
+    if (tok.t === 'id') return lookup(tok.v);
+    assert.fail(`unexpected token ${tok.t} in: ${body}`);
+  }
+
+  const out = parseOr();
+  assert.equal(pos, tokens.length, `trailing tokens in: ${body}`);
+  return out;
+}
+
+function makeStepCtx(job, {
+  eventName = 'pull_request',
+  headRepo = 'acme/repo',
+  repo = 'acme/repo',
+  changesResult = 'success',
+  changesOutputs = { code: 'true', full: 'false' },
+  cancelled = false,
+  failure = false,
+  installOutcome = 'success',
+  findRunId = '12345',
+} = {}) {
+  const effectiveOutputs = changesResult === 'success' ? changesOutputs : {};
+  const baseCtx = {
+    cancelled,
+    failure,
+    github: {
+      event_name: eventName,
+      repository: repo,
+      event: { pull_request: { head: { repo: { full_name: headRepo } } } },
+    },
+    needs: { changes: { result: changesResult, outputs: effectiveOutputs } },
+    steps: {
+      install: { outcome: installOutcome },
+      passed_find: { outputs: { run_id: findRunId } },
+    },
+    env: {},
+  };
+  // Evaluate job-level DOCS_ONLY and TURBO_FORCE from the workflow itself.
+  baseCtx.env.DOCS_ONLY = String(Boolean(evalGhExpr(job.env?.DOCS_ONLY, baseCtx)));
+  baseCtx.env.TURBO_FORCE = String(Boolean(evalGhExpr(job.env?.TURBO_FORCE, baseCtx)));
+  return baseCtx;
+}
+
+function checkPassedTasksWorkflow(yaml) {
   const doc = parse(yaml);
   assert.deepEqual(doc.permissions, { contents: 'read' }, 'top-level permissions must stay contents: read');
 
   const allowedJobs = new Set(['platform-typecheck', 'platform-test']);
   const allowedPerms = { contents: 'read', actions: 'read', 'pull-requests': 'read' };
+  const expectedSlot = {
+    'platform-typecheck': 'typecheck',
+    'platform-test': 'test-${{ matrix.shard }}',
+  };
 
   for (const [id, job] of Object.entries(doc.jobs ?? {})) {
     const steps = job.steps ?? [];
-    const touchesPrTurbo = steps.filter((step) =>
-      String(step.run ?? '').includes('pr-turbo-results.mjs')
-      || String(step.with?.name ?? '').startsWith('pr-turbo-'),
+    const touchesPassed = steps.filter((step) =>
+      String(step.run ?? '').includes('passed-tasks.mjs')
+      || String(step.with?.name ?? '').startsWith('passed-tasks-'),
     );
 
+    // No artifact step anywhere may name a path in .turbo/cache other than the passed-tasks list file.
+    for (const step of steps) {
+      const uses = String(step.uses ?? '');
+      if (uses.startsWith('actions/upload-artifact@') || uses.startsWith('actions/download-artifact@')) {
+        const p = String(step.with?.path ?? '');
+        if (p.includes('.turbo/cache')) {
+          assert.match(p, /^\.turbo\/cache\/passed-tasks-[^/]+\.json$/, `${id}: artifact path in .turbo/cache must be list file only: ${p}`);
+        }
+      }
+    }
+
     if (!allowedJobs.has(id)) {
-      assert.equal(touchesPrTurbo.length, 0, `${id} must not use pr-turbo-results or pr-turbo-* artifacts`);
+      assert.equal(touchesPassed.length, 0, `${id} must not use passed-tasks.mjs or passed-tasks-* artifacts`);
       continue;
     }
 
     assert.deepEqual(job.permissions, allowedPerms, `${id} permissions must stay at most contents/actions/pull-requests: read`);
 
-    const restore = steps.filter((s) => String(s.run ?? '').includes('pr-turbo-results.mjs restore'));
-    const stage = steps.filter((s) => String(s.run ?? '').includes('pr-turbo-results.mjs stage'));
-    const upload = steps.filter((s) => String(s.with?.name ?? '').startsWith('pr-turbo-'));
-    assert.equal(restore.length, 1, `${id}: expected 1 restore step`);
-    assert.equal(stage.length, 1, `${id}: expected 1 stage step`);
-    assert.equal(upload.length, 1, `${id}: expected 1 upload step`);
+    const slot = expectedSlot[id];
+    const artifactName = `passed-tasks-${slot}`;
 
-    for (const [label, step] of [['restore', restore[0]], ['stage', stage[0]], ['upload', upload[0]]]) {
-      const cond = String(step.if ?? '');
-      assert.ok(cond.includes("env.TURBO_FORCE != 'true'"), `${id} ${label} must skip cold runs (TURBO_FORCE)`);
-      assert.ok(cond.includes("env.DOCS_ONLY != 'true'"), `${id} ${label} must skip docs-only runs`);
-    }
+    const findStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs find'));
+    const downloadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && s.with?.name === artifactName);
+    const turboStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs run'));
+    const uploadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.with?.name === artifactName);
 
-    for (const [label, step] of [['stage', stage[0]], ['upload', upload[0]]]) {
-      const cond = String(step.if ?? '');
-      assert.ok(cond.includes('!cancelled()'), `${id} ${label} must still run after a task failure`);
-      assert.ok(cond.includes("github.event_name == 'pull_request'"), `${id} ${label} must run on pull_request only`);
-      assert.ok(cond.includes('github.event.pull_request.head.repo.full_name == github.repository'), `${id} ${label} must refuse forks`);
-    }
+    assert.ok(findStep, `${id}: missing passed-tasks find step`);
+    assert.ok(downloadStep, `${id}: missing passed-tasks download step for ${artifactName}`);
+    assert.ok(turboStep, `${id}: missing passed-tasks run step`);
+    assert.ok(uploadStep, `${id}: missing passed-tasks upload step for ${artifactName}`);
 
-    assert.equal(upload[0].uses, 'actions/upload-artifact@v7', `${id} upload must use pinned upload-artifact@v7`);
-    assert.equal(upload[0].with?.['retention-days'], 3, `${id} upload retention-days must be 3`);
-    assert.equal(upload[0].with?.['if-no-files-found'], 'ignore', `${id} upload must ignore empty stage dir`);
-    assert.equal(upload[0]['continue-on-error'], true, `${id}: a failed upload must not fail the job`);
+    // Slot names match in find and run commands.
+    assert.ok(String(findStep.run).includes(`--slot "${slot}"`) || String(findStep.run).includes(`--slot ${slot}`), `${id}: find slot mismatch`);
+    assert.ok(String(turboStep.run).includes(`--slot "${slot}"`) || String(turboStep.run).includes(`--slot ${slot}`), `${id}: run slot mismatch`);
 
-    // Restore must run after main's cache restore and before the turbo command.
+    // Order: cache restore < find < download < turbo < upload.
     const cacheRestoreIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('actions/cache/restore@'));
-    const prRestoreIdx = steps.indexOf(restore[0]);
-    const prStageIdx = steps.indexOf(stage[0]);
-    const prUploadIdx = steps.indexOf(upload[0]);
-    assert.ok(cacheRestoreIdx >= 0 && cacheRestoreIdx < prRestoreIdx, `${id}: PR restore must follow main cache restore`);
-    assert.ok(prRestoreIdx < prStageIdx && prStageIdx < prUploadIdx, `${id}: restore < stage < upload`);
+    const findIdx = steps.indexOf(findStep);
+    const downloadIdx = steps.indexOf(downloadStep);
+    const turboIdx = steps.indexOf(turboStep);
+    const uploadIdx = steps.indexOf(uploadStep);
+    assert.ok(cacheRestoreIdx >= 0 && cacheRestoreIdx < findIdx, `${id}: find must follow main cache restore`);
+    assert.ok(findIdx < downloadIdx && downloadIdx < turboIdx && turboIdx < uploadIdx, `${id}: order must be find < download < turbo < upload`);
+
+    // Optional steps have continue-on-error: true and short timeout-minutes.
+    for (const [label, step] of [['find', findStep], ['download', downloadStep], ['upload', uploadStep]]) {
+      assert.equal(step['continue-on-error'], true, `${id} ${label} must have continue-on-error: true`);
+      assert.ok(
+        Number.isSafeInteger(step['timeout-minutes']) && step['timeout-minutes'] >= 1 && step['timeout-minutes'] <= 5,
+        `${id} ${label} must have a short timeout-minutes (1..5), got ${step['timeout-minutes']}`,
+      );
+    }
+    assert.equal(turboStep['continue-on-error'], undefined, `${id} turbo step must not have continue-on-error`);
+
+    // Download & upload pin official actions and expected inputs.
+    assert.equal(downloadStep.uses, 'actions/download-artifact@v8', `${id} download must use pinned download-artifact@v8`);
+    assert.equal(downloadStep.with?.['run-id'], '${{ steps.passed_find.outputs.run_id }}', `${id} download must pass run-id`);
+    assert.equal(downloadStep.with?.['github-token'], '${{ github.token }}', `${id} download must pass github-token`);
+    assert.match(String(downloadStep.with?.path ?? ''), /^\$\{\{ runner\.temp \}\}\/passed-tasks-in$/, `${id} download must target empty RUNNER_TEMP folder`);
+
+    assert.equal(uploadStep.uses, 'actions/upload-artifact@v7', `${id} upload must use pinned upload-artifact@v7`);
+    assert.equal(uploadStep.with?.['retention-days'], 3, `${id} upload retention-days must be 3`);
+    assert.equal(uploadStep.with?.['if-no-files-found'], 'ignore', `${id} upload must ignore missing file`);
+    assert.equal(uploadStep.with?.overwrite, true, `${id} upload must set overwrite: true`);
+
+    // Semantic evaluation of step `if` across contexts.
+    const evalAll = (opts) => {
+      const ctx = makeStepCtx(job, opts);
+      return {
+        find: Boolean(evalGhExpr(findStep.if, ctx)),
+        download: Boolean(evalGhExpr(downloadStep.if, ctx)),
+        upload: Boolean(evalGhExpr(uploadStep.if, ctx)),
+      };
+    };
+
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'true', full: 'true' } }), { find: false, download: false, upload: false }, `${id}: cold PR`);
+    assert.deepEqual(evalAll({ changesResult: 'failure', changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, upload: false }, `${id}: failed Changes job`);
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, upload: false }, `${id}: docs-only PR`);
+    assert.deepEqual(evalAll({ headRepo: 'fork/repo' }), { find: false, download: false, upload: false }, `${id}: fork PR`);
+    assert.deepEqual(evalAll({ eventName: 'workflow_dispatch' }), { find: false, download: false, upload: false }, `${id}: manual run`);
+    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, upload: false }, `${id}: main push with run_id`);
+    assert.deepEqual(evalAll({ eventName: 'push', findRunId: '' }), { find: true, download: false, upload: false }, `${id}: main push without run_id`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request' }), { find: true, download: true, upload: true }, `${id}: warm same-repo PR`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', findRunId: '' }), { find: true, download: false, upload: true }, `${id}: PR without earlier run`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', failure: true }), { find: true, download: true, upload: true }, `${id}: PR upload still runs on failure`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', cancelled: true }), { find: true, download: true, upload: false }, `${id}: PR upload skipped on cancel`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', installOutcome: 'failure' }), { find: true, download: true, upload: false }, `${id}: PR upload skipped if install failed`);
   }
 }
 
-test('PR turbo result reuse stays on platform-typecheck and platform-test only, off cold runs, with least permissions', () => {
-  checkPrTurboResultsWorkflow(workflow);
+test('passed-tasks reuse stays on platform-typecheck and platform-test only, semantically gated, with least permissions', () => {
+  checkPassedTasksWorkflow(workflow);
 
   // Mutation 1: another job gets the step.
   const leaked = workflow.replace(
     '      - run: pnpm build\n',
-    '      - run: node .github/scripts/pr-turbo-results.mjs restore --slot static\n      - run: pnpm build\n',
+    '      - run: node .github/scripts/passed-tasks.mjs find --slot static\n      - run: pnpm build\n',
   );
   assert.notEqual(leaked, workflow);
-  assert.throws(() => checkPrTurboResultsWorkflow(leaked), /platform-static must not use pr-turbo-results/);
+  assert.throws(() => checkPassedTasksWorkflow(leaked), /platform-static must not use passed-tasks/);
 
-  // Mutation 2: a cold run would use it.
-  const coldLeak = workflow.replace(
-    "if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}",
-    "if: ${{ env.DOCS_ONLY != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}",
+  // Mutation 2: `true ||` bypasses the find guard on cold/fork/docs-only runs.
+  const bypass = workflow.replace(
+    "      - id: passed_find\n        name: Find PR passed tasks\n        if: ${{ ",
+    "      - id: passed_find\n        name: Find PR passed tasks\n        if: ${{ true || ",
   );
-  assert.notEqual(coldLeak, workflow);
-  assert.throws(() => checkPrTurboResultsWorkflow(coldLeak), /must skip cold runs/);
+  assert.notEqual(bypass, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(bypass), /cold PR/);
 
   // Mutation 3: top-level permissions grow.
   const topPerm = workflow.replace('permissions:\n  contents: read\n', 'permissions:\n  contents: read\n  actions: read\n');
   assert.notEqual(topPerm, workflow);
-  assert.throws(() => checkPrTurboResultsWorkflow(topPerm), /top-level permissions must stay contents: read/);
+  assert.throws(() => checkPassedTasksWorkflow(topPerm), /top-level permissions must stay contents: read/);
 
   // Mutation 4: job permissions grow.
   const jobPerm = workflow.replace(
@@ -1104,5 +1296,13 @@ test('PR turbo result reuse stays on platform-typecheck and platform-test only, 
     '    permissions:\n      contents: write\n      actions: read\n      pull-requests: read\n',
   );
   assert.notEqual(jobPerm, workflow);
-  assert.throws(() => checkPrTurboResultsWorkflow(jobPerm), /permissions must stay at most/);
+  assert.throws(() => checkPassedTasksWorkflow(jobPerm), /permissions must stay at most/);
+
+  // Mutation 5: artifact step uploads raw .turbo/cache.
+  const rawCache = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    '          path: .turbo/cache\n',
+  );
+  assert.notEqual(rawCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(rawCache), /artifact path in \.turbo\/cache must be list file only/);
 });
