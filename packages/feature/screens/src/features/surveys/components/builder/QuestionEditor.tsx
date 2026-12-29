@@ -1,3 +1,4 @@
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
@@ -21,15 +22,25 @@ export function QuestionEditor({
   question,
   questions,
   editable,
+  showsText,
+  locked = false,
   showValidationErrors,
+  returnFocusRef,
   onChange,
 }: {
   question: SurveyQuestion;
   questions: SurveyQuestion[];
   editable: boolean;
+  showsText?: boolean;
+  locked?: boolean;
   showValidationErrors: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   onChange: (question: SurveyQuestion) => void;
 }) {
+  const textEditable = showsText ?? editable;
+  const textLocked = locked || !editable;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  useFocusHandOver(containerRef, returnFocusRef && (() => returnFocusRef.current));
   const [blockedBranchKindChangeId, setBlockedBranchKindChangeId] = React.useState<string | null>(
     null,
   );
@@ -58,12 +69,12 @@ export function QuestionEditor({
     return [candidate.branch_trigger_option_key];
   });
   return (
-    <div className="space-y-4">
+    <div ref={containerRef} className="space-y-4">
       <div className="block text-sm">
         <label htmlFor="question-kind">질문 유형</label>
         <Select
           value={question.kind}
-          disabled={!editable}
+          disabled={!editable || locked}
           onValueChange={(kind) => {
             if (
               question.kind === 'single_choice' &&
@@ -107,7 +118,8 @@ export function QuestionEditor({
           placeholder={SURVEY_BUILDER_COPY.promptPlaceholder}
           aria-invalid={promptIsBlank}
           {...(promptIsBlank ? { 'aria-describedby': promptErrorId } : {})}
-          disabled={!editable}
+          disabled={!textEditable}
+          readOnly={textLocked}
           onChange={(event) => set({ prompt: event.target.value })}
         />
         {promptIsBlank && (
@@ -120,6 +132,8 @@ export function QuestionEditor({
         <OptionsEditor
           question={question}
           editable={editable}
+          showsText={textEditable}
+          locked={textLocked}
           showValidationErrors={showValidationErrors}
           branchTriggerOptionKeys={branchTriggerOptionKeys}
           onChange={set}
@@ -140,7 +154,8 @@ export function QuestionEditor({
               max={10}
               step={1}
               value={Number.isNaN(question.rating_min) ? '' : (question.rating_min ?? 1)}
-              disabled={!editable}
+              disabled={!textEditable}
+              readOnly={textLocked}
               onChange={(event) =>
                 set({
                   rating_min: event.target.value === '' ? Number.NaN : Number(event.target.value),
@@ -161,7 +176,8 @@ export function QuestionEditor({
               max={10}
               step={1}
               value={Number.isNaN(question.rating_max) ? '' : (question.rating_max ?? 5)}
-              disabled={!editable}
+              disabled={!textEditable}
+              readOnly={textLocked}
               onChange={(event) =>
                 set({
                   rating_max: event.target.value === '' ? Number.NaN : Number(event.target.value),
@@ -184,7 +200,7 @@ export function QuestionEditor({
         <input
           type="checkbox"
           checked={question.is_required}
-          disabled={!editable}
+          disabled={!editable || locked}
           onChange={(event) => set({ is_required: event.target.checked })}
         />
         필수 질문
@@ -193,6 +209,7 @@ export function QuestionEditor({
         <BranchEditor
           question={question}
           parents={parents}
+          disabled={locked}
           onChange={set}
           {...(parent ? { parent } : {})}
         />

@@ -30,7 +30,8 @@ function installFetch(options: { canManage: boolean }): void {
   const base = globalThis.fetch;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://localhost').pathname;
-    if (path === `/surveys/${DRAFT_ID}`) return json({ ...S1, id: DRAFT_ID, status: 'draft' });
+    if (path === `/surveys/${DRAFT_ID}`)
+      return json({ ...S1, id: DRAFT_ID, status: 'draft', outcome_task_link: null });
     if (path === '/me/permissions/check' && !options.canManage)
       return json({ state: 'denied', decision: { allow: false, via: 'role', requestable: false } });
     return base(input, init);

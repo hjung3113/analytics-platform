@@ -1,22 +1,31 @@
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
+import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_ERROR_COPY } from '../../../../lib/copy/surveys';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
-import { Button, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
-import { ArrowLeft, Check, Megaphone } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { QuestionKind, Survey } from '../../types';
-import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
+import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed } from '@ap/ui';
+import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
+import { type ComponentProps, useEffect, useRef, useState } from 'react';
+import type { QuestionKind } from '../../types';
+import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
+import { DraftComparisonDialog } from './DraftComparisonDialog';
 import { PreviewPane } from './PreviewPane';
 import { QuestionEditor } from './QuestionEditor';
 import { QuestionList } from './QuestionList';
 import { SurveySettings } from './SurveySettings';
-import { useSurveyBuilderController } from './hooks/useSurveyBuilderController';
+import { type BuilderSharedRead, useSurveyBuilderController } from './hooks/useSurveyBuilderController';
 
-function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => void }) {
+function FirstQuestionOnboarding({
+  disabled,
+  onAdd,
+}: {
+  disabled?: boolean;
+  onAdd: (kind: QuestionKind) => void;
+}) {
   return (
     <div className="flex min-h-full items-center justify-center px-6 py-8">
       <div className="w-full max-w-2xl text-center">
@@ -31,6 +40,7 @@ function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => voi
               <button
                 key={kind}
                 type="button"
+                disabled={disabled}
                 onClick={() => onAdd(kind)}
                 className="rounded-md border border-border-subtle bg-surface-detail p-4 text-left hover:border-border-strong hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-primary"
                 data-testid={`survey-question-kind-${kind}`}
@@ -51,25 +61,38 @@ function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => voi
   );
 }
 
+function DraftToolbarButton(props: ComponentProps<typeof Button>) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useFocusHandOver(ref);
+  return <Button {...props} ref={ref} />;
+}
+
 export function SurveyBuilder({
-  survey,
+  sharedRead,
+  writeInFlight,
   canManage,
   gateState,
-  failure,
+  failure: backgroundFailure,
+  focusOnMount = false,
   managedSystemNamesById,
   onBack,
   onDirtyChange,
 }: {
-  survey: Survey;
+  sharedRead: BuilderSharedRead;
+  writeInFlight?: boolean;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent';
   /** A read behind the open editor that failed in passing. */
   failure?: RereadFailure;
+  /** Hand focus to the editor container on mount when recovering from an entry failure whose Retry button unmounted. */
+  focusOnMount?: boolean;
   managedSystemNamesById?: ReadonlyMap<string, string> | undefined;
   onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const {
+    storedSurvey,
+    storedTask,
     title,
     onTitleChange,
     description,
@@ -79,27 +102,45 @@ export function SurveyBuilder({
     selectedId,
     select,
     editable,
+    inputLocked,
     dirty,
+    hasLeftoverEditOnNonDraft,
+    discardLeftoverEdit,
+    choiceOwed,
+    comparing,
+    openComparison,
+    closeComparison,
+    useStoredDraft,
+    saveMineFromComparison,
     savedAt,
     isSaving,
+    waitingSaveConfirm,
+    isOpening,
+    waitingOpenConfirm,
+    sendLocked,
+    checking,
+    confirmationFailure,
     saveFailed,
     saveError,
+    startError,
+    startNotice,
+    mineTaskUntouched,
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
+    outcomeTaskUnread,
     outcomeTaskLoading,
-    outcomeTaskLoadError,
+    outcomeTaskError,
+    outcomeTaskSelection,
     setOutcomeTask,
     clearOutcomeTask,
     preview,
     setPreview,
     launchOpen,
-    setLaunchOpen,
-    launchPending,
-    launchError,
-    launchSaveFailed,
-    launchOptionValidationFailed,
+    closeLaunch,
+    requestStart,
     confirmLaunch,
+    requestBack,
     patch,
     add,
     remove,
@@ -109,20 +150,32 @@ export function SurveyBuilder({
     reorder,
     save,
   } = useSurveyBuilderController({
-    survey,
+    sharedRead,
+    writeInFlight,
     canManage,
     gateState,
     onBack,
     ...(onDirtyChange ? { onDirtyChange } : {}),
   });
+  const failure = waitingSaveConfirm || waitingOpenConfirm || isSaving || isOpening
+    ? confirmationFailure
+    : backgroundFailure;
   const editorRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusOnMount) return;
+    if (isFocusUnclaimed()) {
+      editorRef.current?.focus();
+    }
+  }, [focusOnMount]);
+  const showsText = editable || hasLeftoverEditOnNonDraft;
+  const textLocked = inputLocked || !editable;
   const titleIsBlank = editable && title.trim().length === 0;
   const titleErrorId = 'survey-title-error';
   const [showValidationErrors, setShowValidationErrors] = useState(false);
-  const confirmLaunchAfterValidation = () => {
-    setShowValidationErrors(true);
-    confirmLaunch();
-  };
+  if (!dirty && showValidationErrors) {
+    setShowValidationErrors(false);
+  }
+
   const savedStatus = savedAt ? (
     <>
       저장 시각 <FeatureTimestamp at={savedAt.toISOString()} notation="summary" />
@@ -145,13 +198,13 @@ export function SurveyBuilder({
         data-testid="survey-builder-toolbar"
         data-toolbar-height="50"
       >
-        <Button variant="secondary" size="sm" onClick={onBack}>
+        <Button variant="secondary" size="sm" onClick={requestBack}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           뒤로
         </Button>
         <span aria-hidden="true" className="h-5 w-px shrink-0 bg-border-subtle" />
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          {editable ? (
+          {showsText ? (
             <>
               <Input
                 aria-label="설문 제목"
@@ -161,6 +214,7 @@ export function SurveyBuilder({
                   // eslint-disable-next-line shadcn/no-restyle -- the editable survey title is styled as heading text inside the builder toolbar
                   'w-80 min-w-0 max-w-full border-transparent bg-transparent font-semibold'
                 }
+                readOnly={textLocked}
                 value={title}
                 onChange={(event) => onTitleChange(event.target.value)}
               />
@@ -178,12 +232,12 @@ export function SurveyBuilder({
             <h1 className="min-w-0 truncate font-semibold">{title}</h1>
           )}
           <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-text-muted">
-            <SurveyStatusBadge status={survey.status} />
+            <SurveyStatusBadge status={storedSurvey.status} />
             <span className="inline-flex shrink-0 items-center rounded border border-border-default bg-surface-card px-1.5 py-0.5 text-text-secondary">
-              {SURVEY_TYPE_LABELS[survey.type]}
+              {SURVEY_TYPE_LABELS[storedSurvey.type]}
             </span>
             <SurveyManagedSystemPill
-              name={managedSystemNamesById?.get(survey.primary_managed_system_id)}
+              name={managedSystemNamesById?.get(storedSurvey.primary_managed_system_id)}
               resolved={managedSystemNamesById !== undefined}
             />
           </div>
@@ -191,26 +245,42 @@ export function SurveyBuilder({
         {editable && (
           <>
             <span className="text-xs text-text-muted">
-              {dirty ? '저장되지 않은 변경 사항' : savedStatus}
+              {isSaving
+                ? SURVEY_BUILDER_COPY.saving
+                : waitingSaveConfirm
+                  ? checking
+                    ? SURVEY_BUILDER_COPY.checking
+                    : SURVEY_BUILDER_COPY.saveConfirmFailed
+                  : isOpening
+                    ? SURVEY_BUILDER_COPY.starting
+                    : waitingOpenConfirm
+                      ? checking
+                        ? SURVEY_BUILDER_COPY.checkingStart
+                        : SURVEY_BUILDER_COPY.startConfirmFailed
+                      : checking
+                        ? SURVEY_BUILDER_COPY.checking
+                        : dirty
+                          ? '저장되지 않은 변경 사항'
+                          : savedStatus}
             </span>
-            <Button
+            <DraftToolbarButton
               variant="secondary"
               size="sm"
-              disabled={!dirty || isSaving}
+              aria-disabled={!dirty || sendLocked || undefined}
+              className="aria-disabled:opacity-50"
               onClick={() => {
+                if (!dirty || sendLocked) return;
                 setShowValidationErrors(true);
-                void save().then((saved) => {
-                  if (saved) setShowValidationErrors(false);
-                });
+                save();
               }}
             >
               <Check className="h-4 w-4" />
               초안 저장
-            </Button>
+            </DraftToolbarButton>
           </>
         )}
         <PreviewPane
-          survey={{ ...survey, title, description: description || null, questions }}
+          survey={{ ...storedSurvey, title, description: description || null, questions }}
           open={preview}
           onOpenChange={setPreview}
         />
@@ -221,25 +291,110 @@ export function SurveyBuilder({
                 {SURVEY_BUILDER_COPY.addQuestionBeforeLaunch}
               </span>
             )}
-            <Button
+            <DraftToolbarButton
               variant="default"
               size="sm"
               disabled={questions.length === 0}
+              aria-disabled={sendLocked || undefined}
+              className="aria-disabled:opacity-50"
               {...(questions.length === 0 ? { 'aria-describedby': 'survey-start-hint' } : {})}
-              onClick={() => setLaunchOpen(true)}
+              onClick={() => {
+                if (questions.length === 0 || sendLocked) return;
+                setShowValidationErrors(true);
+                requestStart();
+              }}
             >
               <Megaphone className="h-4 w-4" />
               설문 시작
-            </Button>
+            </DraftToolbarButton>
           </>
         )}
       </header>
       {failure && (
         <div className="shrink-0 border-b border-border-subtle px-4 py-2">
-          <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+          {waitingOpenConfirm ? (
+            <div role="alert">
+              <Callout
+                tone="amber"
+                icon={<TriangleAlert className="size-3.5" aria-hidden />}
+                action={
+                  <div className="-my-1.5 flex">
+                    <ReadAgainButton
+                      failure={failure}
+                      label={SURVEY_BUILDER_COPY.checkAgain}
+                      returnFocus={editorRef}
+                    />
+                  </div>
+                }
+              >
+                <span key={failure.count} className="break-keep">
+                  {SURVEY_BUILDER_COPY.startConfirmFailed}
+                </span>
+              </Callout>
+            </div>
+          ) : (
+            <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+          )}
         </div>
       )}
-      {editable ? (
+      {(choiceOwed || comparing) && (
+        <div
+          role="alert"
+          data-testid="survey-builder-choice-notice"
+          className="shrink-0 border-b border-border-subtle px-4 py-2"
+        >
+          <Callout
+            tone="amber"
+            icon={<TriangleAlert className="size-3.5" aria-hidden />}
+            action={
+              <div className="-my-1.5 flex">
+                <Button type="button" variant="secondary" size="sm" aria-disabled={comparing || undefined} onClick={openComparison}>
+                  {SURVEY_BUILDER_COPY.compareAndChoose}
+                </Button>
+              </div>
+            }
+          >
+            <span className="break-keep">{SURVEY_BUILDER_COPY.draftChangedNotice}</span>
+          </Callout>
+        </div>
+      )}
+      {startNotice && (
+        <div role="alert" className="shrink-0 border-b border-border-subtle px-4 py-2">
+          <Callout tone="amber" icon={<TriangleAlert className="size-3.5" aria-hidden />}>
+            <span className="break-keep">{startNotice}</span>
+          </Callout>
+        </div>
+      )}
+      {hasLeftoverEditOnNonDraft && (
+        <div role="alert" className="shrink-0 border-b border-border-subtle px-4 py-2">
+          <Callout
+            tone="amber"
+            icon={<TriangleAlert className="size-3.5" aria-hidden />}
+            {...(!inputLocked
+              ? {
+                  action: (
+                    <div className="-my-1.5 flex">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          discardLeftoverEdit();
+                          editorRef.current?.focus();
+                        }}
+                      >
+                        {SURVEY_BUILDER_COPY.viewStoredSurvey}
+                      </Button>
+                    </div>
+                  ),
+                }
+              : {})}
+          >
+            <span className="break-keep">{SURVEY_BUILDER_ERROR_COPY.notDraft}</span>
+          </Callout>
+        </div>
+      )}
+      {showsText ? (
         <div className="border-b border-border-subtle px-4 py-3">
           <label className="block text-sm" htmlFor="survey-builder-description">
             설명 (선택)
@@ -247,6 +402,7 @@ export function SurveyBuilder({
               id="survey-builder-description"
               aria-label="설명 (선택)"
               className="mt-1 min-h-20"
+              readOnly={textLocked}
               value={description}
               onChange={(event) => onDescriptionChange(event.target.value)}
             />
@@ -261,14 +417,19 @@ export function SurveyBuilder({
       )}
       {!editable && (
         <div className="border-b border-border-subtle bg-surface-detail px-4 py-3 text-sm text-text-muted">
-          {survey.status !== 'draft'
-            ? `${surveyStatusLabel(survey.status)} 상태 — 질문 변경은 잠겨 있습니다.`
+          {storedSurvey.status !== 'draft'
+            ? `${surveyStatusLabel(storedSurvey.status)} 상태 — 질문 변경은 잠겨 있습니다.`
             : '설문 관리 권한이 없습니다.'}
         </div>
       )}
       {saveFailed && (
         <div role="alert" className="border-b border-border-subtle px-4 py-2 text-sm text-text-danger-label">
           {saveError}
+        </div>
+      )}
+      {startError && (
+        <div role="alert" className="border-b border-border-subtle px-4 py-2 text-sm text-text-danger-label">
+          {startError}
         </div>
       )}
       <div
@@ -280,6 +441,7 @@ export function SurveyBuilder({
           <QuestionList
             questions={questions}
             editable={editable}
+            locked={inputLocked}
             selectedId={selectedId}
             onSelect={select}
             onRemove={remove}
@@ -290,14 +452,18 @@ export function SurveyBuilder({
         <section className="min-w-0 overflow-auto p-5">
           {selected ? (
             <QuestionEditor
+              key={selected.id}
               question={selected}
               questions={questions}
               editable={editable}
+              showsText={showsText}
+              locked={textLocked}
               showValidationErrors={showValidationErrors}
+              returnFocusRef={editorRef}
               onChange={patch}
             />
           ) : questions.length === 0 && editable ? (
-            <FirstQuestionOnboarding onAdd={add} />
+            <FirstQuestionOnboarding disabled={inputLocked} onAdd={add} />
           ) : questions.length === 0 ? (
             <p className="text-sm text-text-muted">질문이 없습니다.</p>
           ) : (
@@ -305,31 +471,51 @@ export function SurveyBuilder({
           )}
         </section>
         <SurveySettings
-          survey={survey}
-          managedSystemName={managedSystemNamesById?.get(survey.primary_managed_system_id)}
+          survey={storedSurvey}
+          managedSystemName={managedSystemNamesById?.get(storedSurvey.primary_managed_system_id)}
           managedSystemResolved={managedSystemNamesById !== undefined}
           editable={editable}
+          locked={inputLocked}
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
+          outcomeTaskUnread={outcomeTaskUnread}
           outcomeTaskLoading={outcomeTaskLoading}
-          outcomeTaskLoadError={outcomeTaskLoadError}
+          outcomeTaskError={outcomeTaskError}
+          outcomeTaskSelection={outcomeTaskSelection}
           onOutcomeTaskChange={setOutcomeTask}
           onOutcomeTaskClear={clearOutcomeTask}
         />
       </div>
+      <DraftComparisonDialog
+        open={comparing}
+        storedSurvey={storedSurvey}
+        storedTask={storedTask}
+        mine={{ title, description, questions }}
+        mineHasOutcomeTask={hasOutcomeTask}
+        mineOutcomeTask={outcomeTask}
+        mineOutcomeTaskLoading={outcomeTaskLoading}
+        mineOutcomeTaskError={outcomeTaskError}
+        mineTaskUntouched={mineTaskUntouched}
+        sendLocked={sendLocked}
+        {...(failure ? { rereadFailure: failure } : {})}
+        returnFocusRef={editorRef}
+        onClose={closeComparison}
+        onUseStored={useStoredDraft}
+        onSaveMine={() => {
+          setShowValidationErrors(true);
+          saveMineFromComparison();
+        }}
+      />
       <SurveyStatusConfirmationDialog
         open={launchOpen}
         target="open"
-        isPending={launchPending}
-        error={launchError}
-        {...(launchOptionValidationFailed
-          ? { saveError: SURVEY_BUILDER_COPY.launchOptionValidationFailed }
-          : launchSaveFailed
-            ? { saveError: SURVEY_BUILDER_COPY.launchSaveFailed }
-            : {})}
-        onClose={() => setLaunchOpen(false)}
-        onConfirm={confirmLaunchAfterValidation}
+        isPending={false}
+        confirmDisabled={sendLocked}
+        error={null}
+        {...(failure ? { rereadFailure: failure } : {})}
+        onClose={closeLaunch}
+        onConfirm={confirmLaunch}
       />
       {pendingRemoval && (
         <DirtyConfirmation
