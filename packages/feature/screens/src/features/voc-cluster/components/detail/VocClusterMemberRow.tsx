@@ -29,6 +29,7 @@ export function VocClusterMemberRow({
   canRemove,
   onRemove,
   isRemoving,
+  removeButtonRef,
   embedded = false,
 }: {
   member: VocClusterMemberPresentation;
@@ -36,6 +37,7 @@ export function VocClusterMemberRow({
   canRemove: boolean;
   onRemove: () => void;
   isRemoving: boolean;
+  removeButtonRef?: React.Ref<HTMLButtonElement>;
   embedded?: boolean;
 }): React.ReactElement {
   const display = memberDisplay(member);
@@ -73,6 +75,7 @@ export function VocClusterMemberRow({
         {reporterStatus && <ReporterStatusBadge status={reporterStatus} />}
         {canRemove ? (
           <Button
+            ref={removeButtonRef}
             variant="ghost"
             size="sm"
             onClick={onRemove}

@@ -1,6 +1,6 @@
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, disambiguateLabels, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, disambiguateLabels, personFallbackLabel, useRowFocus } from '@ap/ui';
 import { LockKeyhole, Plus, X } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
 import type { SystemPermissionRow } from './VocPermissions';
@@ -10,6 +10,8 @@ type Console = ReturnType<typeof useVocPermissions>;
 export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; state: Console }) {
   const [query, setQuery] = useState('');
   const id = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const removeFocus = useRowFocus(searchRef);
   const saved = state.saved(row.id, row.platform);
   const draft = state.drafts[row.id] ?? saved;
   const dirty = !sameVocSetting(draft, saved);
@@ -110,13 +112,13 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
               <td className="max-w-40 break-words py-1 pr-2">{label}</td>
               <td>{actor ? actor.role_level === 'admin' ? 'Admin' : actor.role_level === 'developer' ? 'Developer' : 'User' : '확인 필요'}</td>
               <td>{grant ? <FeatureTimestamp at={grant.granted_at} notation="list" /> : '미저장'}</td>
-              <td className="text-right"><Button size="icon-sm" variant="subtle" aria-label={`${label} 제거`} disabled={peopleActionDisabled} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
+              <td className="text-right"><Button ref={removeFocus} size="icon-sm" variant="subtle" aria-label={`${label} 제거`} disabled={peopleActionDisabled} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
             </tr>;
           })}</tbody>
         </table>}
         {!row.platform && !archived && <div className="flex flex-col gap-2">
           <label htmlFor={`${id}-search`} className="text-xs font-medium">이름으로 사람 추가</label>
-          <Input id={`${id}-search`} aria-label="추가할 사람 이름 검색" placeholder="이름 검색" value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
+          <Input ref={searchRef} id={`${id}-search`} aria-label="추가할 사람 이름 검색" placeholder="이름 검색" value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
           {directoryState === 'pending' ? <p role="status" className="text-xs text-text-muted">사람을 불러오는 중…</p> : directoryState === 'failed' ? <div role="alert"><p>사람을 불러오지 못했습니다.</p><Button size="sm" variant="secondary" onClick={() => void state.actors.refetch()}>사람 다시 불러오기</Button></div> : <div>
             {candidates.map(({ actor, label }) => <div key={actor.id} className="flex items-center justify-between gap-2 border-b border-border-subtle py-1 text-xs">
               <span className="min-w-0 break-words">{label} · {actor.role_level === 'developer' ? 'Developer' : 'User'}</span>

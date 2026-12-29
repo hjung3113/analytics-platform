@@ -553,11 +553,12 @@ describe('Escape, one thing at a time', () => {
     await openList();
     act(() => { timeline().focus(); });
     await down({ key: 'ArrowRight', code: 'ArrowRight' });
-    act(() => { within(timeline()).getByRole('button', { name: '확대' }).focus(); });
-    // The first one closes the tooltip that the focus opened.
+    act(() => { fireEvent.keyDown(timeline(), { key: 'Tab', code: 'Tab' }); within(timeline()).getByRole('button', { name: '확대' }).focus(); });
+    const tag = () => screen.queryByText('확대', { selector: '[role="tooltip"] span' });
+    expect(tag()).toBeVisible();
+    // One press closes the name tag and ends the keyboard place.
     await escape();
-    expect(within(timeline()).getByRole('status')).not.toBeEmptyDOMElement();
-    await escape();
+    expect(tag()).not.toBeInTheDocument();
     expect(within(timeline()).getByRole('status')).toBeEmptyDOMElement(); expect(button('모든 설정')).toBeInTheDocument();
   });
   it('ends one thing for a key that is held, and the next for the next press', async () => {

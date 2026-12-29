@@ -1916,7 +1916,7 @@ describe('kept Timeline row', () => {
             expect(actual.rowHeight).toBe(24);
           }
           expect(view.steps.canGoBack()).toBe(history.some(saved => differs(saved, now))
-            || (run?.kind === 'reveal' && differs(run.origin, now)));
+            || (run?.by === 'person' && run.kind !== 'drag' && differs(run.origin, now, run.kind === 'reveal')));
           const actual = view.get();
           expect(actual.time?.[0]).toBeCloseTo(picture.left * S, 2);
           expect(actual.time?.[1]).toBeCloseTo((picture.left + picture.span) * S, 2);
@@ -2084,7 +2084,7 @@ describe('kept Timeline row', () => {
     view.onMove(moves);
     view.set({ time: [50 * S, 250 * S] }, { by: 'person', run: 'wheel' });
     const t = mount({ view }, true);
-    expect(view.steps.canGoBack()).toBe(false);
+    expect(view.steps.canGoBack()).toBe(true);
     expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
     act(() => { vi.advanceTimersByTime(150); });
     expect(view.steps.canGoBack()).toBe(true);

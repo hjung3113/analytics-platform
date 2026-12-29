@@ -50,7 +50,7 @@ export function useSurveyBuilderController(args: {
   hasOutcomeTask: boolean;
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
-  setOutcomeTask: (task: { id: string; display_id: string; title: string } | null) => void;
+  setOutcomeTask: (taskId: string) => void;
   clearOutcomeTask: () => void;
   preview: boolean;
   setPreview: (open: boolean) => void;
@@ -146,12 +146,12 @@ export function useSurveyBuilderController(args: {
     setDirty(next);
     args.onDirtyChange?.(next);
   };
-  const setOutcomeTask = (task: { id: string; display_id: string; title: string } | null) => {
+  const setOutcomeTask = (taskId: string) => {
     outcomeTaskTouchedRef.current = true;
     setOutcomeTaskTouched(true);
-    setOutcomeTaskId(task?.id ?? null);
-    setOutcomeTaskSummary(task ? { display_id: task.display_id, title: task.title } : null);
-    setHasOutcomeTask(task !== null);
+    setOutcomeTaskId(taskId);
+    setOutcomeTaskSummary(null);
+    setHasOutcomeTask(true);
     updateDirty(true);
     clearSaveError();
   };

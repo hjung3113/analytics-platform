@@ -126,12 +126,13 @@ Names in the primitive table and the composed list above are design-time names. 
 | Managed System square mark | `ManagedSystemMark` | `packages/feature/screens/src/ui/badges/ManagedSystemMark.tsx` |
 | Loading rows and panel blocks | `SkeletonRows`, `SkeletonBlocks` | `@ap/ui` |
 | Keyboard shortcut hint | `KeyboardShortcut` | `@ap/ui` |
+| Icon button with a name tag | `IconButton` | `@ap/ui` |
 | Workbench toolbar kicker | `ToolbarKicker` | `@ap/ui` |
 | Picker option grid | `PickerOptionGrid` (VOC triage) | `packages/feature/screens/src/features/voc/components/triage/PickerOptionGrid.tsx` |
 
 Built under the same name: `LinkedEntityTrail`, `ManagedSystemPicker`, and `AnalyticsAreaPicker`. `PermissionBlockedPanel` is forwarded from `@ap/ui` through its local compatibility module.
 
-Never built: `IconButton`, `Table` / `DataTable`, `InboxList`, `ScopeFilterBar`, `ReporterSummaryBlock`, `ActionToolbar`, `ReviewerPicker`, `AuditTimeline`.
+Never built: `Table` / `DataTable`, `InboxList`, `ScopeFilterBar`, `ReporterSummaryBlock`, `ActionToolbar`, `ReviewerPicker`, `AuditTimeline`.
 
 ## Implemented Shared Flow Components
 
