@@ -27,7 +27,7 @@ export const PERMISSION_SCOPE_COPY = {
 } as const;
 
 export const GRANT_SCOPE_TEXT = {
-  ko: { ...PERMISSION_SCOPE_COPY, requiredText: '· 필수' },
+  ko: { ...PERMISSION_SCOPE_COPY, requiredText: '· 필수', siteAndRoomMissing: 'Site와 공정을 선택하세요.' },
   en: {
     kind: 'Scope type',
     kindPlaceholder: 'Select an option',
@@ -49,6 +49,7 @@ export const GRANT_SCOPE_TEXT = {
     kindMissing: 'Select a scope type.',
     siteMissing: 'Select a Site.',
     roomMissing: 'Select a process.',
+    siteAndRoomMissing: 'Select a Site and a process.',
     notInCatalog: 'Missing from catalog',
     unknownSpace: 'Unknown space',
   },

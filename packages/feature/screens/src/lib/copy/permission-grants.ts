@@ -118,6 +118,7 @@ export const PERMISSION_GRANTS_COPY = {
       systemActorNote: 'System Actors use service tokens for API calls and have no sign-in session.',
       tokenOnlyHint: 'Token calls only · No sign-in session · Token scope also required',
       optionLabel: 'Permission and scope',
+      permission: 'Permission',
       optionLoading: 'Loading available permission scopes.',
       optionError: 'Could not load permission scopes.',
       optionEmpty: 'There are no permission scopes to grant.',

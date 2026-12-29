@@ -238,8 +238,8 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   const bundleRegistries = [...new Set((opts.menuDispatch ?? []).flatMap((c) => (c.capabilities ? [c.capabilities] : [])))];
   if (bundleRegistries.length > 1) throw new Error('only one menu contribution may carry declared capabilities');
   const capabilities = bundleRegistries[0] ?? PLATFORM_CAPABILITY_REGISTRY;
-  const checkService = createCheckService({ db: dbHandle.db, capabilities });
   const scopeCatalog = opts.scopeCatalog;
+  const checkService = createCheckService({ db: dbHandle.db, capabilities, scopeCatalog });
   const departmentRuleService = createDepartmentRuleService({
     db: dbHandle.db, checkService, auditService, notify, scopeCatalog,
     warn: (message) => app.log.warn(message),

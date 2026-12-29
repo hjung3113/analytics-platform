@@ -18,8 +18,8 @@ export const GRANT_TARGET_KEYS = ['grantCapability', 'grantSystem', 'grantSite',
 
 /**
  * The target the keys name, `null` when none is present, or `invalid` when they do not combine into one target: a key without
- * `grantCapability`, a room without its site, a site or room on any capability but `scope.read`, `scope.read` without a site, or a
- * site together with a Managed System. A raw key that the schema refused counts as present, so a bad value never reads as no target.
+ * `grantCapability`, a room without its site, or a site together with a Managed System. A raw key that the schema refused
+ * counts as present, so a bad value never reads as no target. Grant options decide which unit the capability supports.
  */
 export function grantTargetOf(search: GrantTargetSearch, rawKeys: readonly string[] = []): GrantTarget | 'invalid' | null {
   const present = GRANT_TARGET_KEYS.some(key => search[key] !== undefined || rawKeys.includes(key));
@@ -27,13 +27,9 @@ export function grantTargetOf(search: GrantTargetSearch, rawKeys: readonly strin
   if (GRANT_TARGET_KEYS.some(key => rawKeys.includes(key) && search[key] === undefined)) return 'invalid';
   const { grantCapability: capability, grantSystem, grantSite: site, grantRoom: room } = search;
   if (capability === undefined) return 'invalid';
-  const scoped = site !== undefined || room !== undefined;
-  if (capability === 'scope.read') {
-    if (site === undefined || grantSystem !== undefined) return 'invalid';
-    return { capability, managedSystemId: null, scope: room === undefined ? { kind: 'site', site, room: '' } : { kind: 'site_room', site, room } };
-  }
-  if (scoped) return 'invalid';
-  return { capability, managedSystemId: grantSystem ?? null, scope: null };
+  if (site === undefined) return room === undefined ? { capability, managedSystemId: grantSystem ?? null, scope: null } : 'invalid';
+  if (grantSystem !== undefined) return 'invalid';
+  return { capability, managedSystemId: null, scope: room === undefined ? { kind: 'site', site, room: '' } : { kind: 'site_room', site, room } };
 }
 
 /**

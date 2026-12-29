@@ -55,7 +55,6 @@ import { FeatureTimestamp } from './FeatureTimestamp';
 import {
   PermissionScopeCandidatesStatus,
   PermissionScopeTargetFields,
-  type ScopeTargetState,
   evaluateScopeCandidates,
   evaluateScopeTarget,
 } from './PermissionScopeTargetFields';
@@ -459,33 +458,32 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     if (tracksEligibility && submitted) receiptConfirm.current?.focus();
   }, [tracksEligibility, submitted]);
   const needsScopeCandidates = Boolean(open && scopeTarget);
-  const scopeCandidates = usePermissionScopeCandidates(needsScopeCandidates);
-  const scopeReadState = needsScopeCandidates ? evaluateScopeCandidates(scopeCandidates) : null;
-  let scopeTargetState: ScopeTargetState | null = null;
-  if (scopeReadState !== null) {
-    if (scopeReadState.kind !== 'ready') {
-      scopeTargetState = scopeReadState;
-    } else if (scopeTarget && scopeKind !== '') {
-      scopeTargetState = evaluateScopeTarget(
+  const scopeCandidates = usePermissionScopeCandidates(SCOPE_CAPABILITY, needsScopeCandidates);
+  const scopeTargetState = needsScopeCandidates && scopeKind !== '' && scopeTarget
+    ? evaluateScopeTarget(
         scopeCandidates,
         { kind: scopeKind, site: scopeTarget.site, room: scopeKind === 'site_room' ? scopeRoom : '' },
         'request',
-        { copy: scopeCopy },
-      );
-    }
-  }
+        { copy: scopeCopy, showSite: Boolean(exactTarget) || scopeKind !== 'site_room' },
+      )
+    : null;
+  const scopeReadState = scopeTargetState ?? (needsScopeCandidates ? evaluateScopeCandidates(scopeCandidates, scopeCopy) : null);
   let scopeHoldReason: string | undefined;
-  if (scopeTargetState !== null && scopeTargetState.kind !== 'ready') {
-    if (scopeTargetState.kind === 'missing-room' && !exactTarget && scopeRoom === '') {
+  if (scopeReadState !== null && scopeReadState.kind !== 'ready') {
+    if (scopeReadState.kind === 'missing-room' && !exactTarget && scopeRoom === '') {
       scopeHoldReason = undefined;
-    } else if (scopeTargetState.kind === 'missing-site' || scopeTargetState.kind === 'missing-room') {
+    } else if (scopeReadState.kind === 'missing-site' || scopeReadState.kind === 'missing-room') {
       scopeHoldReason = copy.requestUnavailable;
+    } else if (scopeTargetState?.kind === 'no-rooms' && !scopeTargetState.showSite) {
+      scopeHoldReason = scopeTargetState.sites.length > 0 ? copy.requestUnavailable : scopeCopy.noSites;
     } else {
-      scopeHoldReason = scopeTargetState.notice;
+      scopeHoldReason = scopeReadState.notice;
     }
   }
   const scopeStatusId = `${holdId}-scope-status`;
-  const inlineScopeReadStatus = scopeReadState !== null && scopeReadState.kind !== 'ready';
+  const inlineScopeReadStatus = scopeReadState?.kind === 'loading' || scopeReadState?.kind === 'error'
+    ? { kind: scopeReadState.kind, notice: scopeReadState.notice }
+    : null;
   const actionHeld = holdReason !== undefined || (tracksEligibility && mutation.isPending);
   const holdDescription = holdReason === undefined ? undefined : holdId;
   const holdNotice = holdReason !== undefined ? <p id={holdId} role="status">{holdReason}</p> : null;
@@ -505,16 +503,15 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   let scopeFields: ReactNode = null;
   if (inlineScopeReadStatus) {
     scopeFields = (
-      <PermissionScopeCandidatesStatus id={scopeStatusId} candidates={scopeCandidates} copy={scopeCopy} />
+      <PermissionScopeCandidatesStatus id={scopeStatusId} state={inlineScopeReadStatus}
+        refetch={scopeCandidates.refetch} retry={scopeCopy.retry} />
     );
-  } else if (scopeTarget && !exactTarget && scopeKind === 'site_room') {
+  } else if (scopeTargetState && !exactTarget && scopeKind === 'site_room') {
     scopeFields = (
-      <PermissionScopeTargetFields
+      <PermissionScopeTargetFields target={scopeTargetState}
         idPrefix="permission-request-scope"
-        mode="request"
-        showSite={false}
+        refetch={scopeCandidates.refetch}
         disabled={mutation.isPending}
-        draft={{ kind: 'site_room', site: scopeTarget.site, room: scopeRoom }}
         onChange={(next) => {
           setScopeRoom(next.room);
           setErrorMessage(null);
@@ -629,7 +626,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (submitHeld || mutation.isPending) return;
-                  if (scopeReadState && scopeReadState.kind !== 'ready') return;
+                  if (inlineScopeReadStatus) return;
                   if (scopeTarget && scopeKind === '') {
                     setErrorMessage(scopeCopy.kindMissing);
                     return;

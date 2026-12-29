@@ -13,6 +13,7 @@ export {
   type ActorContext,
   type CheckScope,
   isRequestableDenial,
+  resolveGrantedRooms,
   capabilitiesOf,
   createCapabilityRegistry,
   declaredCapabilityProblems,
