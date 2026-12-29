@@ -10,7 +10,7 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
-import { LoseFocusContext, MAIN_PANE, paneElementId, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
+import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
@@ -189,6 +189,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     wasOpen.current = surfaceOpen;
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
+  const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
@@ -231,7 +232,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
   return <LoseFocusContext.Provider value={panes.loseFocus}><UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
-    <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
+    <a href="#platform-main" onClick={event => { event.preventDefault(); panes.skipToContent(loadingCover.current); }}
+      className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
     {navigation}
@@ -270,7 +272,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
           hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? working === id : undefined} corner={cornerOf(id)}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
           onWork={setWorking} onClose={closePane} onFocusLeft={panes.loseFocus} />)}
-        {panes.loading && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
+        {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
+          className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}

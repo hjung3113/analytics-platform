@@ -97,6 +97,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const measured = box !== null && box.key === key ? box : null;
   const [drawn, setDrawn] = useState<{ view: Picture | null; failure: Failure | null }>({ view: null, failure: null });
   const kept = drawn.view?.owner === owner && drawn.view.tab === tab ? drawn.view : null;
+  const rollback = drawn.failure?.rollback;
+  const previous = kept ?? (rollback?.owner === owner && rollback.tab === tab ? rollback : null);
   const alone = (): Picture => ({ owner, tab, kind: 'one' });
   const needsNoDock = kind === 'one' || kind === 'pair';
   let failure = drawn.failure;
@@ -104,7 +106,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const snapshot = useScreenModule((key !== null && wantsDock) || kept?.kind === 'dock' || failure?.rollback.kind === 'dock' ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
   if (!failure && key !== null && wantsDock && snapshot.status === 'failed') {
-    failure = { kind: 'download', error: snapshot.error, revision, rollback: kept ?? alone() };
+    failure = { kind: 'download', error: snapshot.error, revision, rollback: previous ?? alone() };
   }
   const requested = request && (request.pane === MAIN_PANE || ids.includes(request.pane)) ? request.pane : null;
   let view = kept;
@@ -125,8 +127,6 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       const sheet = listed?.sheet ?? null;
       if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
         || kept.requested !== requested || kept.working !== working) {
-        const rollback = drawn.failure?.rollback;
-        const previous = kept ?? (rollback?.owner === owner && rollback.tab === tab ? rollback : null);
         const before = previous?.kind === 'dock' ? previous.layout : null;
         view = { owner, tab, kind, box: measured, sheet, ids: [MAIN_PANE, ...ids], requested, working,
           layout: part.draw({ sheet, paneIds: [MAIN_PANE, ...ids] }, measured, before, requested, working) };
@@ -227,17 +227,28 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   const mainVisible = shown?.places[MAIN_PANE]?.visible === true;
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
-  const earlyMain = picture === null && !covered && listed?.places[MAIN_PANE]?.visible === true;
+  const loading = picture === null && !covered;
+  const earlyMain = loading && listed?.places[MAIN_PANE]?.visible === true;
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
     shown, loseFocus, onPersonActs,
-    loading: picture === null && !covered,
+    loading,
+    skipToContent: (cover: HTMLElement | null) => {
+      if (cover) {
+        cover.focus();
+        // The link's keydown and the cover's focusin precede this request.
+        loseFocus(working);
+        return;
+      }
+      const places = shown?.places ?? ALONE;
+      document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])))?.focus();
+    },
     main: (render: (body: ReactNode) => ReactElement<ComponentProps<'main'>>, reviewCopy: boolean) => {
       const hidden = !reviewCopy && !mainVisible && !earlyMain;
       const body = createElement('div', { inert: !shown, hidden: !shown && !earlyMain, className: shown || earlyMain ? 'contents' : 'hidden' },
         tab === null || mainSeenIn === tab || mainVisible ? main : null);
-      return cloneElement(render(createElement(TransientOverlayScope, { active: mainVisible, children: body })), { hidden, inert: hidden });
+      return cloneElement(render(createElement(TransientOverlayScope, { active: mainVisible, children: body })), { hidden, inert: hidden || loading });
     },
     notice: failure && exposed && createElement(RegionRetry, {
       onRetry: failure.kind === 'download' || failure.reload ? reloadApp : () => {
