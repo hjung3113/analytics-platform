@@ -26,6 +26,7 @@ import {
 } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
+import { readStoredPairArrangement } from '../storedArrangement';
 import { planMove, type MenuFacts } from '../tabMoves';
 
 /** Per-set arrangements of a live tab (#4523 PR 2): one arrangement per set of pane ids, no parked empty panes. */
@@ -691,6 +692,240 @@ describe('one arrangement per set of screens (#4523)', () => {
       expect(backToChangedSet).toBeGreaterThan(0);
       expect(storeAndRead).toBeGreaterThan(0);
       expect(lateReports).toBeGreaterThan(0);
+    });
+  });
+
+  describe('projected arrangements from remembered trees (#4523 E3)', () => {
+    const otherTab = (): Sheet => ({
+      id: 'other',
+      name: '',
+      panes: [{ id: 'op0', screen: screen('other'), previous: null }],
+      selectedPaneId: 'op0',
+      tree: group('op0'),
+    });
+    const loadSheet = (sheet: Sheet, closed: boolean): LiveTabs => {
+      const raw = closed
+        ? { board: { v: 2, activeSheetId: 'other', sheets: [otherTab()] }, closed: [{ sheet, index: 0 }] }
+        : { board: { v: 2, activeSheetId: sheet.id, sheets: [sheet] }, closed: [] };
+      const loaded = storeRaw(raw);
+      expect(loaded).not.toBeNull();
+      return loaded!;
+    };
+    const saveAndReloadRaw = (tabs: LiveTabs): void => {
+      sessionStorage.clear();
+      resetLiveTabsForTests();
+      const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+      act(() => { result.current.update(() => tabs); });
+      unmount();
+      resetLiveTabsForTests();
+    };
+    const pairMemory = (share: number) => ({ '1x2': { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] } });
+    const treeA = branch(
+      'row',
+      [70, 30],
+      { type: 'group', panes: ['p0', 'b'], active: 'b' },
+      branch('column', [40, 60], group('c'), group('d')),
+    );
+    const subsetTable: readonly [sides: readonly string[], expected: LayoutNode][] = [
+      [[], group('p0')],
+      [['b'], { type: 'group', panes: ['p0', 'b'], active: 'b' }],
+      [['c'], branch('row', [64, 36], group('p0'), group('c'))],
+      [['d'], branch('row', [64, 36], group('p0'), group('d'))],
+      [['b', 'c'], branch('row', [70, 30], { type: 'group', panes: ['p0', 'b'], active: 'b' }, group('c'))],
+      [['b', 'd'], branch('row', [70, 30], { type: 'group', panes: ['p0', 'b'], active: 'b' }, group('d'))],
+      [['c', 'd'], branch('row', [70, 30], group('p0'), branch('column', [40, 60], group('c'), group('d')))],
+      [['b', 'c', 'd'], treeA],
+    ];
+    const sidesOf = (ids: readonly string[]): [string, string][] => ids.map(id => [id, `m-${id}`]);
+
+    describe.each([
+      ['open tab', false],
+      ['closed tab', true],
+    ] as const)('%s', (_label, closed) => {
+      it('(a) projects A/B/C from parked A+B (B in front) | column(C, D) at 70/30', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: treeA,
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+            { id: 'd', screen: null, previous: null },
+          ],
+        };
+        const loaded = loadSheet(legacy, closed);
+        const next = show(loaded, [['b', 'mb'], ['c', 'mc']], 'a', 't1');
+        expect(tabOf(next, 't1').tree).toEqual(
+          branch('row', [70, 30], { type: 'group', panes: ['p0', 'b'], active: 'b' }, group('c')),
+        );
+      });
+
+      it('(b) restores 70 for A/B from parked A | column(B, C) at 50/50 with gridMemory 1x2 at 70', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: branch('row', [50, 50], group('p0'), branch('column', [50, 50], group('b'), group('c'))),
+          gridMemory: pairMemory(70),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+          ],
+        };
+        const loaded = loadSheet(legacy, closed);
+        const next = show(loaded, [['b', 'mb']], 'a', 't1');
+        expect(shareOf(tabOf(next, 't1'))).toBe(70);
+        expect(tabOf(next, 't1').tree).toEqual(branch('row', [70, 30], group('p0'), group('b')));
+      });
+
+      it('(c) restores 70 for A/B when C closes from shown A | column(B, C) at 50/50 with gridMemory 1x2 at 70', () => {
+        const stored: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: branch('row', [50, 50], group('p0'), branch('column', [50, 50], group('b'), group('c'))),
+          gridMemory: pairMemory(70),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: screen('mb'), previous: null },
+            { id: 'c', screen: screen('mc'), previous: null },
+          ],
+        };
+        const loaded = loadSheet(stored, closed);
+        const next = show(loaded, [['b', 'mb']], 'a', 't1');
+        expect(shareOf(tabOf(next, 't1'))).toBe(70);
+        expect(tabOf(next, 't1').tree).toEqual(branch('row', [70, 30], group('p0'), group('b')));
+      });
+
+      it('(d) places s1 into parked s1~2 cell when the entry asks for s1', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: branch('column', [35, 65], group('p0'), group('s1~2')),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 's1~2', screen: null, previous: null },
+          ],
+        };
+        const loaded = loadSheet(legacy, closed);
+        const next = show(loaded, [['s1', 'm1']], 'a', 't1');
+        expect(tabOf(next, 't1').tree).toEqual(branch('column', [35, 65], group('p0'), group('s1')));
+      });
+
+      it('matches the hand-written table for every subset of {b, c, d} with gridMemory 1x2 at 64', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: treeA,
+          gridMemory: pairMemory(64),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+            { id: 'd', screen: null, previous: null },
+          ],
+        };
+        for (const [sides, expected] of subsetTable) {
+          const loaded = loadSheet(legacy, closed);
+          const next = show(loaded, sidesOf(sides), 'a', 't1');
+          expect(tabOf(next, 't1').tree, `subset [${sides.join(',')}]`).toEqual(expected);
+        }
+      });
+
+      it('matches the same table when reaching A/B/C/D, A/B/C, A/B, A/C, A in one list', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: treeA,
+          gridMemory: pairMemory(64),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+            { id: 'd', screen: null, previous: null },
+          ],
+        };
+        const byKey = new Map(subsetTable.map(([sides, tree]) => [sides.join(','), tree]));
+        let doc = loadSheet(legacy, closed);
+        for (const sides of [['b', 'c', 'd'], ['b', 'c'], ['b'], ['c'], []] as const) {
+          doc = show(doc, sidesOf(sides), 'a', 't1');
+          expect(tabOf(doc, 't1').tree, `step [${sides.join(',')}]`).toEqual(byKey.get(sides.join(',')));
+        }
+      });
+
+      it('renames the first pane in the remembered old tree when its id gives way', () => {
+        const legacy: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'side',
+          tree: branch('row', [70, 30], { type: 'group', panes: ['side', 'b'], active: 'b' }, branch('column', [40, 60], group('c'), group('d'))),
+          panes: [
+            { id: 'side', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+            { id: 'd', screen: null, previous: null },
+          ],
+        };
+        let doc = loadSheet(legacy, closed);
+        doc = show(doc, [['side~2', 'ms']], 'a', 't1');
+        expect(tabOf(doc, 't1').panes[0].id).toBe('first');
+        doc = show(doc, [['b', 'mb'], ['c', 'mc']], 'a', 't1');
+        expect(tabOf(doc, 't1').tree).toEqual(
+          branch('row', [70, 30], { type: 'group', panes: ['first', 'b'], active: 'b' }, group('c')),
+        );
+      });
+
+      it('storedArrangement returns null (not new) for s1 in a converted three-screen tree, and agrees or returns null across the table', () => {
+        const legacyThree: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: branch('column', [30, 70], group('p0'), group('s2', 's1')),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 's1', screen: null, previous: null },
+            { id: 's2', screen: null, previous: null },
+          ],
+        };
+        const converted = loadSheet(legacyThree, closed);
+        const convertedSheet = closed ? converted.closed[0].sheet : tabOf(converted, 't1');
+        expect(convertedSheet.panes.map(p => p.id)).toEqual(['p0']);
+        expect(convertedSheet.arrangements).toEqual([legacyThree.tree]);
+        saveAndReloadRaw(converted);
+        expect(readStoredPairArrangement(OWNER, 't1', 's1')).toBeNull();
+
+        const legacyA: Sheet = {
+          id: 't1',
+          name: '',
+          selectedPaneId: 'p0',
+          tree: treeA,
+          gridMemory: pairMemory(64),
+          panes: [
+            { id: 'p0', screen: screen('a'), previous: null },
+            { id: 'b', screen: null, previous: null },
+            { id: 'c', screen: null, previous: null },
+            { id: 'd', screen: null, previous: null },
+          ],
+        };
+        const convertedA = loadSheet(legacyA, closed);
+        saveAndReloadRaw(convertedA);
+        for (const side of ['b', 'c', 'd', 'z']) {
+          const early = readStoredPairArrangement(OWNER, 't1', side);
+          const full = tabOf(show(convertedA, [[side, `m-${side}`]], 'a', 't1'), 't1');
+          const actualKind = dockSheetOf(full) ? 'dock' : 'pair';
+          if (early !== null) {
+            if (early.kind === 'new') expect(actualKind, `side=${side}`).toBe('pair');
+            else if (early.kind === 'pair') expect([actualKind, shareOf(full)], `side=${side}`).toEqual(['pair', early.share]);
+            else expect(actualKind, `side=${side}`).toBe('dock');
+          }
+        }
+      });
     });
   });
 });

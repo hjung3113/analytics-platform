@@ -3,7 +3,6 @@ import { RETURN_TO_KEY } from '@ap/contracts';
 import { cellOf, sideIdsOver, type PaneScreen } from '@ap/kernel/host';
 import { addPane, boardVersionFor, cleanTree, closePane, MAX_GROUPS, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { fromDockTree, groupsOf, reconcileSelection, toDockTree } from '../board/boardDockTree';
-import { memoryOf, withGridMemory } from '../board/boardGrid';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { setKeyOf, type PanePlaces } from './menuPick';
 
@@ -98,8 +97,43 @@ export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length ===
 const isRowPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
   && tree.children.every(child => child.type === 'group' && child.panes.length === 1);
 const treeKeyOf = (tree: LayoutNode): string => setKeyOf(groupsOf(tree).flatMap(group => group.panes));
-const rememberPairShare = (sheet: Sheet, share: number): Sheet =>
-  withGridMemory(sheet, '1x2', { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] });
+/** Keeps the tab's last plain-pair width (including an explicit 50%) in `gridMemory['1x2']`. */
+const rememberPairShare = (sheet: Sheet, share: number): Sheet => ({
+  ...sheet,
+  gridMemory: { ...sheet.gridMemory, '1x2': { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] } },
+});
+
+/** Applies the tab's last plain-pair width (`gridMemory['1x2']`) to a plain-pair tree that has no arrangement of its own. */
+export function withLastPairShare(tree: LayoutNode, firstId: string, sheet: Sheet): LayoutNode {
+  if (!isPlainPairTree(tree, firstId)) return tree;
+  const share = sheet.gridMemory?.['1x2']?.columns[0];
+  return share === undefined ? tree : { ...tree, sizes: [share, 100 - share] };
+}
+
+/** Projects `tree` onto `[firstId, ...sideIds]` when it holds every asked screen (by id, else by `cellOf`), keeping sizes and front tabs. */
+function projectTree(tree: LayoutNode, firstId: string, sideIds: readonly string[]): LayoutNode | null {
+  const leaves = groupsOf(tree).flatMap(group => group.panes);
+  if (!leaves.includes(firstId)) return null;
+  const used = new Set<string>([firstId]);
+  const renames: [from: string, to: string][] = [];
+  const unmatched: string[] = [];
+  for (const sideId of sideIds) {
+    if (leaves.includes(sideId) && !used.has(sideId)) used.add(sideId);
+    else unmatched.push(sideId);
+  }
+  for (const sideId of unmatched) {
+    const leaf = leaves.find(id => !used.has(id) && cellOf(id) === cellOf(sideId));
+    if (!leaf) return null;
+    used.add(leaf);
+    renames.push([leaf, sideId]);
+  }
+  let projected = copyTree(tree);
+  for (const [from, to] of renames) projected = renameInTree(projected, from, to);
+  for (const extra of leaves) {
+    if (!used.has(extra)) projected = fromDockTree(removePanel(toDockTree(projected), extra));
+  }
+  return projected;
+}
 
 /** The sheet showing `screens`, itself when it does already. Without ids the side screens are the ones shown before, in their order. */
 function withScreens(board: Board, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[]): Board {
@@ -157,24 +191,23 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
     arrangements.splice(hit, 1);
   } else if (shown.length === 1) {
     nextTree = { type: 'group', panes: [firstId], active: firstId };
-  } else if (before.panes.length === 1 && shown.length === 2) {
-    const share = memoryOf(base, '1x2').columns[0];
-    nextTree = {
-      type: 'branch', dir: 'row', sizes: [share, 100 - share],
-      children: [{ type: 'group', panes: [firstId], active: firstId }, { type: 'group', panes: [sideIds[0]], active: sideIds[0] }],
-    };
-  } else if (removed.length === 0 && added.length === 0) {
-    nextTree = before.tree;
   } else {
-    let tree = copyTree(before.tree);
-    for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
-    const keptPanes = before.panes.filter(pane => !removed.includes(pane.id));
-    let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
-    for (const sideId of added) {
-      const nextScreen = shown[sideIds.indexOf(sideId) + 1];
-      tmp = addPane(tmp, id, false, { id: sideId, screen: nextScreen, inLargest: true });
+    let derived: LayoutNode | null = null;
+    for (let i = arrangements.length - 1; i >= 0 && derived === null; i -= 1) {
+      derived = projectTree(arrangements[i], firstId, sideIds);
     }
-    nextTree = tmp.sheets[0].tree;
+    if (derived === null) {
+      let tree = copyTree(before.tree);
+      for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
+      const keptPanes = before.panes.filter(pane => !removed.includes(pane.id));
+      let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
+      for (const sideId of added) {
+        const nextScreen = shown[sideIds.indexOf(sideId) + 1];
+        tmp = addPane(tmp, id, false, { id: sideId, screen: nextScreen, inLargest: true });
+      }
+      derived = tmp.sheets[0].tree;
+    }
+    nextTree = withLastPairShare(derived, firstId, base);
   }
 
   const limit = shown.length > 1 ? MAX_ARRANGEMENTS - 1 : MAX_ARRANGEMENTS;
@@ -334,7 +367,7 @@ function applyTree(board: Board, id: string, tree: LayoutNode): Board {
     : at !== -1 ? existing.map((one, i) => (i === at ? clean : one))
     : [...existing, clean].slice(-limit);
   let nextSheet: Sheet = arrangements === existing ? sheet : { ...sheet, arrangements };
-  if (isPlainPairTree(clean, firstId) && memoryOf(nextSheet, '1x2').columns[0] !== clean.sizes[0]) {
+  if (isPlainPairTree(clean, firstId) && nextSheet.gridMemory?.['1x2']?.columns[0] !== clean.sizes[0]) {
     nextSheet = rememberPairShare(nextSheet, clean.sizes[0]);
   }
   if (nextSheet === sheet) return board;

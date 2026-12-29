@@ -5,7 +5,7 @@ import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type La
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
 import { parsePane } from '../board/boardTypes';
-import { isPlainPair, linkOf, MAX_ARRANGEMENTS, MAX_CLOSED, MAX_SCREENS, pruneEmpty, setKeyOf, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
+import { isPlainPair, linkOf, MAX_ARRANGEMENTS, MAX_CLOSED, MAX_SCREENS, pruneEmpty, setKeyOf, withLastPairShare, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
 import { liveTabsKey } from './liveTabsKey';
 
 export { liveTabsKey };
@@ -41,31 +41,19 @@ function parseArrangements(raw: readonly unknown[], sheet: Sheet): LayoutNode[] 
 /** `sheet` without its empty panes, a plain pair with the share it had before. */
 function withoutEmpty(sheet: Sheet): Sheet | null {
   const pruned = pruneEmpty(sheet);
-  if (!pruned || !isPlainPair(pruned) || pruned.tree.type !== 'branch') return pruned;
-  const share = sheet.gridMemory?.['1x2']?.columns[0];
-  return share === undefined ? pruned : { ...pruned, tree: { ...pruned.tree, sizes: [share, 100 - share] } };
+  if (!pruned) return null;
+  const tree = withLastPairShare(pruned.tree, pruned.panes[0].id, sheet);
+  return tree === pruned.tree ? pruned : { ...pruned, tree };
 }
 
-/**
- * The arrangements that a legacy sheet kept as places of closed side screens: with each of them back, and with all. The tree is what counts, so the
- * first screen stands in for the one that has gone.
- */
-function parkedArrangements(sheet: Sheet): LayoutNode[] {
-  const empty = sheet.panes.filter(({ screen }) => screen === null).map(({ id }) => id);
-  return [...empty.map(id => [id]), empty].flatMap(back => {
-    const filled = pruneEmpty({ ...sheet, panes: sheet.panes.map(pane => (back.includes(pane.id) ? { ...pane, screen: sheet.panes[0].screen } : pane)) });
-    return filled ? [filled.tree] : [];
-  });
-}
-
-/** Normalizes a stored tab sheet: legacy empty panes of closed side screens become remembered arrangements, and `arrangements` is parsed. */
+/** Normalizes a stored tab sheet: a legacy sheet with parked empty panes contributes its whole old tree as one remembered arrangement, and `arrangements` is parsed. */
 function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   if (!isWhole(sheet)) return null;
   const parked = sheet.panes.some(pane => pane.screen === null);
   const next = sheet.panes.length > 1 && parked ? withoutEmpty(sheet) : sheet;
   if (!next) return null;
   const stored = isRecord(raw) && Array.isArray(raw.arrangements) ? raw.arrangements : [];
-  const arrangements = parseArrangements(next === sheet ? stored : [...stored, ...parkedArrangements(sheet)], next);
+  const arrangements = parseArrangements(next === sheet ? stored : [...stored, sheet.tree], next);
   return arrangements ? { ...next, arrangements } : next;
 }
 

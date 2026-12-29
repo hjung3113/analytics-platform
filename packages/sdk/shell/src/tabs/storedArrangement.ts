@@ -64,8 +64,9 @@ export function readStoredPairArrangement(owner: string, tab: string, side: stri
     }
     // Two screens or more: the list goes on from their arrangement. The cell of the first one: the list gives that another id.
     if (panes.length > 1 || cellOf(first) === cellOf(side)) return null;
-    // One that names both and cannot be told is not certain.
-    return remembered.some(tree => { const leaves = leavesOf(tree); return leaves === null || (leaves.length === 2 && leaves.includes(side)); }) ? null : { kind: 'new' };
+    // Any remembered tree holding the side's cell (or unreadable) can shape this pair, so only say `new` when none does.
+    const sideCell = cellOf(side);
+    return remembered.some(tree => { const leaves = leavesOf(tree); return leaves === null || leaves.some(id => cellOf(id) === sideCell); }) ? null : { kind: 'new' };
   } catch {
     // Unreadable storage or text falls back to default split.
   }

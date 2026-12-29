@@ -99,8 +99,8 @@ describe('the live tabs of a window (#4523)', () => {
           ...sheet,
           panes: [sheet.panes[0]],
           tree: { type: 'group', panes: ['p1'], active: 'p1' },
-          // Where they stood is kept for the way back to them.
-          arrangements: [['p1', 'p2'], ['p1', 'p3'], ['p1', 'p2', 'p3']].map(panes => ({ type: 'group', panes, active: 'p1' })),
+          // The whole old tree is kept once, and subsets are projected from it on demand.
+          arrangements: [sheet.tree],
         });
       }
     });
