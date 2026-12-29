@@ -24,10 +24,10 @@ const openedBy = (control: HTMLElement) => document.getElementById(control.getAt
  * the empty state). Call it in the component that draws the rows, and put the returned ref on the control of every row that removes
  * it.
  *
- * A row has the focus while its control has it, or what that control opened (`aria-controls`); a control pressed while nobody has
- * the focus counts too. When the control that had it last has left, at once or after a server answer, and nobody has the focus, the
- * focus moves in that same commit; it stays when the person moved it, or pressed another place or a key meanwhile. A held key
- * removes one row: until it is released its repeats press neither the next row nor `fallback`.
+ * The person is on a row from the moment the focus arrives on its control, or on what that control opened (`aria-controls`), or a
+ * click there, until the focus arrives elsewhere or a new press or key begins. When the control of that row has left, at once or after
+ * a server answer, and nobody has the focus, the focus moves in that same commit. A held key removes one row: until it is released
+ * its repeats press neither the next row nor `fallback`.
  */
 export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control: HTMLElement | null) => (() => void) | undefined {
   const controls = useRef(new Set<HTMLElement>());
@@ -36,25 +36,29 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   const record = () => { drawn.current = [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1)); };
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const note = (target: EventTarget | null) => {
-      const row = target instanceof Node && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target));
-      last.current = row || null;
-      if (row) record();
+    const rowOf = (target: EventTarget | null) => target instanceof Node
+      && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target)) || null;
+    const arrive = (target: Element | null) => {
+      last.current = rowOf(target);
+      if (last.current) record();
     };
-    // The presses that no focus home reports: nobody has the focus, and nobody keeps it.
-    const onPress = (event: MouseEvent) => { if (isFocusUnclaimed()) note(event.target); };
-    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event) && isFocusUnclaimed()) last.current = null; };
-    note(document.activeElement);
-    const stopListening = listenForFocusClaim(document, note);
+    const onPress = () => { last.current = null; };
+    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) onPress(); };
+    const onClick = (event: MouseEvent) => {
+      const row = rowOf(event.target);
+      if (row) { last.current = row; record(); }
+    };
+    arrive(document.activeElement);
+    const stopListening = listenForFocusClaim(document, arrive);
     document.addEventListener('pointerdown', onPress, true);
-    document.addEventListener('click', onPress, true);
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('click', onClick, true);
     return () => {
       last.current = null;
       stopListening();
       document.removeEventListener('pointerdown', onPress, true);
-      document.removeEventListener('click', onPress, true);
       document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('click', onClick, true);
     };
   }, []);
   useLayoutEffect(() => {
