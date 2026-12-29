@@ -52,7 +52,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
     || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return false;
   const focused = document.activeElement;
   if ((event.target instanceof Element && event.target.closest(boardOrWindow)) || focused?.closest(boardOrWindow)) return false;
-  if (focused instanceof HTMLElement && (focused.isContentEditable || focused.closest(focusStopsUndo))) return false;
+  if (focused?.closest(focusStopsUndo) || (focused instanceof HTMLElement && focused.isContentEditable)) return false;
   return !Array.from(document.querySelectorAll(openOverlay)).some(node => !node.closest('[hidden], [aria-hidden="true"]'));
 }
 

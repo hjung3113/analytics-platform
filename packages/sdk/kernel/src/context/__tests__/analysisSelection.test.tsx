@@ -822,6 +822,22 @@ it.each([
   } finally { go.mockRestore(); }
 });
 
+it('leaves undo alone when an SVG control inside a non-modal alertdialog has the focus', () => {
+  const result = mount(useWriter);
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    act(() => result.current.output.select({ shape: 'set', values: ['A'] }));
+    act(() => result.current.output.select({ shape: 'set', values: ['B'] }));
+    render(<div role="alertdialog" aria-modal="false"><svg role="button" aria-label="Mark" tabIndex={0} /></div>);
+    const mark = screen.getByRole('button', { name: 'Mark' });
+    mark.focus();
+    expect(mark).toHaveFocus();
+    fireEvent.keyDown(mark, { key: 'z', ctrlKey: true });
+    expect(go).not.toHaveBeenCalled();
+    expect(search().get(setKey)).toBe('B');
+  } finally { go.mockRestore(); }
+});
+
 it('runs undo through the Back guard and waits for discard confirmation', async () => {
   const result = mount(() => {
     const writer = useWriter();
