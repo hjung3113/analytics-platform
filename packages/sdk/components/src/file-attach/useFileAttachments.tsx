@@ -5,7 +5,7 @@ import {
 import { useI18n } from '@ap/kernel';
 import { Button, useRowFocus } from '@ap/ui';
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FilePreview, type FilePreviewProps } from '../file-preview/FilePreview';
 import { RowReferenceChip } from '../file-preview/RowReferenceChip';
 import type { FilePreviewInitialRange } from '../file-preview/rowRange';
@@ -76,12 +76,16 @@ export function useFileAttachments({ linkFile, linkPending, admitLink, onLinked,
   return { ...useFileAttachmentPreview(preview), link };
 }
 
+/** The chips are drawn where the caller puts them, which can be a component that renders later than the one that keeps the draft. */
+function CitationChips({ children }: { children: (removeControl: ReturnType<typeof useRowFocus>) => ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-1">{children(useRowFocus())}</div>;
+}
+
 /** Preview and citations belong to the rendered attachment region. */
 export function useFileAttachmentPreview({
   files, archivedAttachmentIds, citationCheckPending, fileListRefused, canCite, draft, updateDraft, fetchPreview,
 }: FileAttachmentPreviewOptions) {
   const { tx } = useI18n();
-  const removeCitationFocus = useRowFocus();
   const [open, setOpen] = useState<OpenFile | null>(null);
   const checkedDraft = archiveCitations(draft, archivedAttachmentIds);
   const draftChanged = checkedDraft !== draft;
@@ -117,20 +121,20 @@ export function useFileAttachmentPreview({
   else if (citationCheckPending && citations.length) submitBlockedReason = tx(attachmentMessages.referenceChecking);
   function composer(locked: boolean) {
     if (!citations.length) return null;
-    return <div className="flex flex-wrap items-center gap-1">
+    return <CitationChips>{removeControl => <>
       {citations.map(({ file, reference }, index) => citationsHidden && file ? null : <span key={JSON.stringify(reference)} className="inline-flex min-w-0 items-center gap-1">
         {fileListRefused && file
           // The sheet name comes from the file, so it is withheld with the file name.
           ? <RowReferenceChip fileName={null} deleted={false} sheet={null} rowFrom={reference.rowFrom} rowTo={reference.rowTo} />
           : <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
               onOpen={() => { if (file) setOpen({ file, range: reference }); }} />}
-        <Button ref={removeCitationFocus} type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
+        <Button ref={removeControl} type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
           onClick={() => removeCitation(index)}>
           <X className="size-3.5" aria-hidden />
         </Button>
       </span>)}
       {checkedDraft?.overLimit && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.referenceLimit(ROW_REFERENCE_LIMITS.perComment))}</p>}
-    </div>;
+    </>}</CitationChips>;
   }
 
   const dialog = open ? <FilePreview file={open.file} open onOpenChange={next => { if (!next) setOpen(null); }}

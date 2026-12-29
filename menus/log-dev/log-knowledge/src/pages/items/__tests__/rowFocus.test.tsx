@@ -15,9 +15,10 @@ const specQuery = {
   response: { outcome: 'ok' as const, data: { modules: [], events: [] } },
   refetch: vi.fn(),
 };
-vi.mock('../useSubjectData', () => ({ useSubjectPickerSpec: () => specQuery }));
+let spec: { status: 'done'; response: { outcome: 'ok'; data: { modules: never[]; events: never[] } | null }; refetch: () => void } = specQuery;
+vi.mock('../useSubjectData', () => ({ useSubjectPickerSpec: () => spec }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); spec = specQuery; });
 
 const ev = (ref: string): EvidenceRow => ({ ...emptyEvidence(), sourceRef: ref });
 
@@ -84,5 +85,15 @@ describe('SubjectPicker row focus (#5063)', () => {
     only.focus();
     await act(async () => { fireEvent.click(only); });
     expect(document.activeElement).toBe(screen.getByLabelText('대상 검색'));
+  });
+
+  it('goes to the title of the list after the only pick where there is no search', async () => {
+    spec = { ...specQuery, response: { outcome: 'ok', data: null } };
+    render(<SubjectHarness initial={picks.slice(0, 1)} />);
+    expect(screen.queryByLabelText('대상 검색')).toBeNull();
+    const only = screen.getByRole('button', { name: 'M1 빼기' });
+    only.focus();
+    await act(async () => { fireEvent.click(only); });
+    expect(document.activeElement === screen.getByRole('heading', { name: /선택한 대상/ })).toBe(true);
   });
 });

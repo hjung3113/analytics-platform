@@ -1000,19 +1000,23 @@ describe('an unsent delete reason (#4801)', () => {
 });
 
 it.each([
-  ['the middle file', 'b.csv', 'c.csv 삭제'],
-  ['the last file', 'c.csv', 'b.csv 삭제'],
-])('after %s is deleted through its dialog, focus is on the next file, else the previous one (#5063)', async (_, name, target) => {
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'dialog'],
+  ['the last file', 'c.csv', 'b.csv 삭제', 'dialog'],
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'row'],
+] as const)('after %s is deleted through its dialog, focus is on the next file, else the previous one (#5063): %s, %s, %s first', async (_, name, target, first) => {
   const all = ['a.csv', 'b.csv', 'c.csv'].map(fileName => ({ ...existing, id: fileName, fileName }));
   const view = (files: typeof all) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
-    {deleteRegion(async () => ok, { files })}
+    {deleteRegion(remove, { files })}
   </PlatformProvider></I18nProvider></StrictMode>;
+  // The list can be read anew before the action answers its caller.
+  const left = () => { rerender(view(all.filter(file => file.id !== name))); };
+  const remove = async () => { if (first === 'row') left(); return ok; };
   const { rerender } = render(view(all));
   act(() => screen.getByRole('button', { name: `${name} 삭제` }).focus());
   const dialog = await openDelete(`${name} 삭제`);
   fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
   await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '삭제' })); });
   await act(async () => { await new Promise(done => { setTimeout(done, 0); }); });
-  await act(async () => { rerender(view(all.filter(file => file.id !== name))); });
+  if (first === 'dialog') await act(async () => { left(); });
   expect(screen.getByRole('button', { name: target })).toHaveFocus();
 });

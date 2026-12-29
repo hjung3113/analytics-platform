@@ -42,7 +42,9 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   const allowed = can(ITEM_PUBLISH_PERMISSION), query = useSubjectPickerSpec(modelId, allowed);
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
-  const removeFocus = useRowFocus(searchRef);
+  // Without a specification there is no search; the title of the list always stands.
+  const listTitle = useRef<HTMLHeadingElement>(null);
+  const removeFocus = useRowFocus({ get current() { return searchRef.current ?? listTitle.current; } });
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   const malformed = !!data && (!Array.isArray(data.modules) || !Array.isArray(data.events));
   const spec = malformed ? null : data;
@@ -66,7 +68,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   return <section aria-label={tx(itemMessages.selectTargets)} className="grid gap-3 rounded-md border border-border-subtle p-3">
     <div className="flex items-center gap-3"><h3 className="text-sm font-semibold">{tx(itemMessages.selectTargets)}</h3><span role="status" className="text-xs text-text-secondary">{picks.length} / {SUBJECT_LIMIT}</span></div>
     <section aria-label={tx(itemMessages.selectedTargets(picks.length))} className="grid gap-2">
-      <h4 className="text-sm font-semibold">{tx(itemMessages.selectedTargets(picks.length))}</h4>
+      <h4 ref={listTitle} tabIndex={-1} className="text-sm font-semibold">{tx(itemMessages.selectedTargets(picks.length))}</h4>
       <ul className="grid gap-2">{picks.map(p => {
         const node = nodes.get(pickId(p)), subject = subjects?.find(s => s.targetKind === p.kind && s.targetKey === p.key);
         const gone = subject?.state === 'gone' || !!spec && !node;

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
+import { Activity, StrictMode, useLayoutEffect, useRef, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../components/shadcn/dialog';
 import { useRowFocus } from '../useRowFocus';
 
 afterEach(cleanup);
@@ -117,6 +117,95 @@ describe('useRowFocus (#5063)', () => {
       await act(async () => { fireEvent.click(button('remove b')); });
     } finally { window.removeEventListener('focusin', silence, true); }
     expect(document.activeElement).toBe(button('outside'));
+  });
+
+  /** A key as a browser sends it: Enter presses the button that has the focus, and presses it again with each repeat. */
+  const enter = async (repeat = false) => {
+    await act(async () => {
+      const on = document.activeElement as HTMLElement;
+      if (fireEvent.keyDown(on, { key: 'Enter', repeat }) && on instanceof HTMLButtonElement) on.click();
+    });
+  };
+  const release = () => { fireEvent.keyUp(document.activeElement!, { key: 'Enter' }); };
+
+  it('a held Enter removes one row, and the next press after it is released removes the next', async () => {
+    render(<List rows={['a', 'b', 'c', 'd']} />);
+    button('remove b').focus();
+    await enter();
+    await enter(true);
+    await enter(true);
+    expect([focused(), screen.queryAllByRole('button', { name: /^remove/ }).length]).toEqual(['remove c', 3]);
+    release();
+    await enter();
+    expect([focused(), screen.queryAllByRole('button', { name: /^remove/ }).length]).toEqual(['remove d', 2]);
+  });
+
+  it('a held Enter does not press the place after the only row either, nor what listens to the key there', async () => {
+    const pressed = vi.fn();
+    render(<div onClick={event => { if ((event.target as HTMLElement).textContent === 'add') pressed(); }} onKeyDown={event => { if (event.repeat) pressed(); }}><List rows={['a']} /></div>);
+    button('remove a').focus();
+    await enter();
+    await enter(true);
+    expect([focused(), pressed.mock.calls.length]).toEqual(['add', 0]);
+    release();
+    await enter();
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new press works although the release was not seen, and other keys repeat as they do', async () => {
+    render(<List rows={['a', 'b', 'c']} />);
+    button('remove a').focus();
+    await enter();
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab', repeat: true })).toBe(true);
+    await enter();
+    await enter(true);
+    expect(focused()).toBe('remove c');
+  });
+
+  it('a held Enter removes one row also where the rows are told apart by their place and the pressed button stays', async () => {
+    function Places() {
+      const [rows, setRows] = useState(['a', 'b', 'c', 'd']);
+      const control = useRowFocus();
+      return <>{rows.map((_, at) => <button key={at} type="button" ref={control} aria-label={`remove ${at}`} onClick={() => { setRows(list => list.filter((_, other) => other !== at)); }} />)}</>;
+    }
+    render(<Places />);
+    button('remove 1').focus();
+    await enter();
+    await enter(true);
+    expect([focused(), screen.getAllByRole('button').length]).toEqual(['remove 1', 3]);
+  });
+
+  it.each([true, false])('a row removed through the dialog its control opened hands the focus on, also where both leave at once (dialog closes first: %s)', async first => {
+    function Rows({ rows, open }: { rows: string[]; open: string | null }) {
+      const control = useRowFocus();
+      return <>{rows.map(row => <Dialog key={row} open={open === row}>
+        <DialogTrigger ref={control} aria-label={`remove ${row}`} />
+        <DialogContent><DialogTitle>sure</DialogTitle><button type="button">yes {row}</button></DialogContent>
+      </Dialog>)}</>;
+    }
+    const view = render(<Rows rows={['a', 'b', 'c']} open={null} />);
+    button('remove b').focus();
+    await act(async () => { view.rerender(<Rows rows={['a', 'b', 'c']} open="b" />); });
+    button('yes b').focus();
+    if (first) await act(async () => { view.rerender(<Rows rows={['a', 'b', 'c']} open={null} />); });
+    await act(async () => { view.rerender(<Rows rows={['a', 'c']} open={null} />); await new Promise(done => { setTimeout(done, 0); }); });
+    expect(focused()).toBe('remove c');
+  });
+
+  it('a press while nobody has the focus counts as the focus on that row', async () => {
+    render(<List rows={['a', 'b', 'c']} />);
+    await act(async () => { fireEvent.click(button('remove b')); });
+    expect(focused()).toBe('remove c');
+  });
+
+  it('a row that left while the surface was hidden gives no focus as the surface is shown again', async () => {
+    const view = render(<Activity mode="visible"><List rows={['a', 'b', 'c']} keep /></Activity>);
+    button('remove b').focus();
+    await act(async () => { view.rerender(<Activity mode="hidden"><List rows={['a', 'b', 'c']} keep /></Activity>); });
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => { view.rerender(<Activity mode="hidden"><List rows={['a', 'c']} keep /></Activity>); });
+    await act(async () => { view.rerender(<Activity mode="visible"><List rows={['a', 'c']} keep /></Activity>); });
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('skips rows that leave together', async () => {

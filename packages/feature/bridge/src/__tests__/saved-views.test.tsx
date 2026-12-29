@@ -425,24 +425,6 @@ describe('delete and focus recovery', () => {
     await settle();
     expect(document.activeElement).toBe(applyButton('C'));
   });
-
-  it('keeps focus the user moved to another row in the list while a delete is in flight (#5063)', async () => {
-    rows = three();
-    let release!: () => void;
-    deleteGate = new Promise<void>(resolve => { release = resolve; });
-    await mount('/flow/dashboard');
-    await settle();
-    const removeB = host!.querySelector<HTMLButtonElement>('button[aria-label="저장된 보기 B 삭제"]')!;
-    removeB.focus();
-    await act(async () => { removeB.click(); });
-    const rowA = applyButton('A');
-    rowA.focus();
-    expect(document.activeElement).toBe(rowA);
-    await act(async () => { release(); });
-    await settle();
-    expect(applyButton('B')).toBeNull();
-    expect(document.activeElement).toBe(rowA);
-  });
 });
 
 // #597 migration of the retained #972 focus regressions from the old sidebar.

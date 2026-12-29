@@ -6,11 +6,28 @@ const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
 const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLElement =>
   !!element?.isConnected && !element.matches(':disabled') && !element.closest('[inert], [hidden]');
 
+const presses = (event: KeyboardEvent) => event.key === 'Enter' || event.key === ' ';
+
+/** The repeats of a key that is held press nothing until it is pressed anew. */
+const ignoreRepeats = (event: KeyboardEvent) => {
+  if (!presses(event)) return;
+  if (event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); }
+  else window.removeEventListener('keydown', ignoreRepeats, true);
+};
+const ignoreHeldPress = () => { window.addEventListener('keydown', ignoreRepeats, true); };
+
+/** What the control has open, such as the dialog that asks before it removes the row. */
+const openedBy = (control: HTMLElement) => document.getElementById(control.getAttribute('aria-controls') ?? '');
+
 /**
  * The focus after a row is removed: the same control of the next row, else of the previous row, else `fallback` (the add button,
  * the empty state). Call it in the component that draws the rows, and put the returned ref on the control of every row that removes
- * it. When the control that had the focus last in this list has left, at once or after a server answer, and nobody has the focus,
- * the focus moves in that same commit; a focus the person moved stays.
+ * it.
+ *
+ * A row has the focus while its control has it, or what that control opened (`aria-controls`); a control pressed while nobody has
+ * the focus counts too. When the control that had it last has left, at once or after a server answer, and nobody has the focus, the
+ * focus moves in that same commit; a focus the person moved stays. A held key removes one row: until it is released its repeats
+ * press neither the next row nor `fallback`.
  */
 export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control: HTMLElement | null) => (() => void) | undefined {
   const controls = useRef(new Set<HTMLElement>());
@@ -20,16 +37,24 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const note = (target: EventTarget | null) => {
-      if (target instanceof HTMLElement && controls.current.has(target)) { last.current = target; record(); }
+      const row = target instanceof Node && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target));
+      if (row) { last.current = row; record(); }
       else if (!isFocusUnclaimed()) last.current = null;
     };
     const onFocusIn = (event: FocusEvent) => { note(event.target); };
+    const onClick = (event: MouseEvent) => { if (isFocusUnclaimed()) note(event.target); };
     note(document.activeElement);
     document.addEventListener('focusin', onFocusIn, true);
-    return () => { document.removeEventListener('focusin', onFocusIn, true); };
+    document.addEventListener('click', onClick, true);
+    return () => {
+      last.current = null;
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('click', onClick, true);
+    };
   }, []);
   useLayoutEffect(() => {
     const left = last.current;
+    if (left && drawn.current.some(control => !control.isConnected)) ignoreHeldPress();
     if (left && !left.isConnected) {
       last.current = null;
       const at = drawn.current.indexOf(left);

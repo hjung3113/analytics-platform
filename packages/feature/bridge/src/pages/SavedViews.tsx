@@ -65,8 +65,7 @@ export default function SavedViews() {
     if (target === null && inputFallback) target = inputRef.current;
     if (next !== null) setRecovery(next);
     const active = document.activeElement;
-    const activeRow = active instanceof HTMLElement ? active.closest<HTMLElement>('[data-saved-view-row]')?.dataset.savedViewRow : undefined;
-    const free = isFocusUnclaimed() || (activeRow !== undefined && inFlight.has(activeRow));
+    const free = isFocusUnclaimed() || (section?.contains(active) ?? false);
     if (target !== null && free) target.focus();
   }, [recovery, views]);
 
@@ -126,7 +125,7 @@ export default function SavedViews() {
 
   const showHint = views.length === 0 && saveRoute === null && !isPending;
   return <div ref={sectionRef}>
-    {views.map(view => <div key={view.id} data-saved-view-row={view.id} className="group flex items-center gap-1">
+    {views.map(view => <div key={view.id} className="group flex items-center gap-1">
       <button type="button" title={view.name} data-saved-view-apply={view.id} onClick={() => apply(view)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
         <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
