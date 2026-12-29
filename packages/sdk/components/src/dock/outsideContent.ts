@@ -48,14 +48,13 @@ export function useOutsideDock(on: boolean, dock: OutsideDock, onKey: (event: Ke
 }
 
 /** Tells the host where each panel's content belongs: after each drawing, and as the places change their size without one. */
-export function useOutsidePlaces({ outside, ready, slots, groups, visible }: {
-  outside: DockOutside | undefined; ready: boolean; slots: RefObject<ReadonlyMap<string, HTMLElement>>; groups: readonly DrawnGroup[]; visible: ReadonlySet<string>;
+export function useOutsidePlaces({ outside, slots, groups, visible }: {
+  outside: DockOutside | undefined; slots: RefObject<ReadonlyMap<string, HTMLElement>>; groups: readonly DrawnGroup[]; visible: ReadonlySet<string>;
 }) {
-  const live = useRef({ outside, ready, groups, visible });
+  const live = useRef<{ outside: DockOutside; groups: readonly DrawnGroup[]; visible: ReadonlySet<string> } | null>(null);
   const report = useCallback(() => {
-    const { outside, ready, groups, visible } = live.current;
-    // Outside cards need places from the measured layout before they can be drawn.
-    if (!outside || !ready) return;
+    if (!live.current) return;
+    const { outside, groups, visible } = live.current;
     // From a place up: the root's own ref is set only after this has run for the first drawing.
     const base = Array.from(slots.current.values()).at(0)?.closest('[data-dock-layout]')?.getBoundingClientRect();
     if (!base) return;
@@ -68,12 +67,12 @@ export function useOutsidePlaces({ outside, ready, slots, groups, visible }: {
       })) : [];
     }));
   }, [slots]);
-  const on = outside !== undefined && ready;
+  const on = outside !== undefined;
   useLayoutEffect(() => {
-    live.current = { outside, ready, groups, visible };
+    live.current = outside ? { outside, groups, visible } : null;
     report();
-    return () => { live.current.ready = false; };
-  }, [outside, ready, groups, visible, report]);
+    return () => { live.current = null; };
+  }, [outside, groups, visible, report]);
   useLayoutEffect(() => {
     if (!on || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(report);

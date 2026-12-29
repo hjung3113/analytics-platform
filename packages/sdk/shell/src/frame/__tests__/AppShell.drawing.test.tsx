@@ -1,4 +1,8 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useContext, type ContextType } from 'react';
+import { testSavedView } from '@ap/kernel/testing';
+import { OpenApprovalReview } from '../../saved-view/approvalReview';
+import { REVIEW_PARTS } from '../../saved-view/reviewParts';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
@@ -51,6 +55,7 @@ const addThird = () => pushSides([
 ]);
 const shown = (places: PanePlaces) => Object.keys(places).filter(pane => places[pane].visible);
 let width = 1208;
+let deferObserver = false;
 let observers: Map<ResizeObserverCallback, Set<Element>>;
 let tidy: () => void;
 
@@ -65,6 +70,7 @@ function resize(next: number) {
 beforeEach(async () => {
   tidy = shell.setUpTabsApp();
   width = 1208;
+  deferObserver = false;
   observers = new Map();
   probe.reports.length = 0;
   probe.holdList = false;
@@ -77,7 +83,7 @@ beforeEach(async () => {
       const targets = observers.get(this.callback) ?? new Set<Element>();
       targets.add(target);
       observers.set(this.callback, targets);
-      this.callback([{ target, contentRect: new DOMRect(0, 0, width, 700) } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      if (!deferObserver) this.callback([{ target, contentRect: new DOMRect(0, 0, width, 700) } as ResizeObserverEntry], this as unknown as ResizeObserver);
     }
     unobserve(target: Element) { observers.get(this.callback)?.delete(target); }
     disconnect() { observers.delete(this.callback); }
@@ -164,6 +170,77 @@ it('a hidden dock keeps its wide places and maximized pane on return', async () 
   expect(side('s1').hidden).toBe(true);
 });
 
+function reviewer() {
+  let open: ContextType<typeof OpenApprovalReview>;
+  function Reviewer() { open = useContext(OpenApprovalReview); return null; }
+  shell.inPage.draw = name => name === 'a' && <Reviewer />;
+  return async () => {
+    const view = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
+    act(() => {
+      open!({
+        proposal: { view, reason: '검토' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    return within(await screen.findByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ });
+  };
+}
+
+it.each([
+  { before: 1208, after: 500, visible: [''], maximize: true },
+  { before: 1208, after: 500, visible: [''], maximize: false },
+  { before: 500, after: 1208, visible: ['', 's1', 's2'], maximize: false },
+  { before: 1208, after: 0, visible: [''], maximize: true },
+])('review reveal measures $after before the first report (was $before, maximized $maximize)', async ({ before, after, visible, maximize }) => {
+  const review = reviewer();
+  width = before;
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  if (maximize) fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  const close = await review();
+  const cards = ['s1', 's2'].flatMap(id => ['hidden', 'inert'].map(attr => watch(side(id), attr)));
+  deferObserver = true;
+  resize(0);
+  width = after;
+  // A separate reader on the area would still have its pre-review width.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return new DOMRect(0, 0, this.hasAttribute('data-board-window-area') ? before : width, 700);
+  });
+  probe.reports.length = 0;
+  fireEvent.click(close);
+  await waitFor(() => { expect(probe.reports.length).toBeGreaterThan(0); });
+  expect(probe.reports.map(shown)).toEqual(probe.reports.map(() => visible));
+  expect(probe.reports.map(places => places[''].lone)).toEqual(probe.reports.map(() => after !== 500));
+  for (const stop of cards) expect(stop()).toEqual(after > 700 ? [''] : []);
+  expect([first(), dock()!.querySelector('[data-tab-panel-id="p0"]')]).toContain(document.activeElement);
+  if (after === 500) {
+    expect(first().querySelector('[data-pane-maximize]')).toBeNull();
+    resize(1208);
+    expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, false, false]);
+  }
+});
+
+it('switching tabs under review reports the destination arrangement', async () => {
+  const review = reviewer();
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  await review();
+  const from = history.state;
+  const to = { ...from, apIdx: from.apIdx + 1, apTab: { ...from.apTab, tab: 'other' } };
+  width = 500;
+  deferObserver = true;
+  probe.reports.length = 0;
+  await act(async () => {
+    history.pushState(to, '');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: to }));
+  });
+  expect(shell.main.tab).toBe('other');
+  expect(screen.queryByRole('region', { name: '승인 검토' })).toBeNull();
+  await waitFor(() => { expect(probe.reports.length).toBeGreaterThan(0); });
+  expect(probe.reports.map(shown)).toEqual(probe.reports.map(() => ['']));
+  expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, true, true]);
+});
+
 it('Back from the board remounts the dock without reusing maximized places', async () => {
   seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
   await waitFor(() => { expect(side('s1').querySelector('[data-pane-maximize]')).toBeTruthy(); });
@@ -218,8 +295,10 @@ it('crossing the width limit ends maximize and a narrow tab selection shows that
   fireEvent.click(first().querySelector('[data-pane-maximize]')!);
   resize(500);
   expect(first().querySelector('[data-pane-maximize]')).toBeNull();
+  const stable = ['hidden', 'inert'].map(attr => watch(side('s2'), attr));
   await userEvent.click(dock()!.querySelector('[data-tab-panel-id="s1"]')!);
   expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([true, false, true]);
+  for (const stop of stable) expect(stop()).toEqual([]);
   resize(1208);
   expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, false, false]);
 });
@@ -255,17 +334,18 @@ it('a narrow grouped pair mounts only the working screen even when the saved tre
   expect(side('s1').querySelector('input')).toBeNull();
 });
 
-it('opening a fourth pane keeps a maximized group in front', async () => {
+it.each([1208, 500])('opening a fourth pane keeps the current group in front at width %i', async widthInTest => {
+  width = widthInTest;
   seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
-  await waitFor(() => { expect(first().querySelector('[data-pane-maximize]')).toBeTruthy(); });
-  fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  await screen.findByRole('textbox', { name: 'a note' });
+  if (widthInTest > 700) fireEvent.click(first().querySelector('[data-pane-maximize]')!);
   const instance = dock();
-  const stop = watch(first(), 'hidden');
+  const stop = [first(), side('s1'), side('s2')].flatMap(card => ['hidden', 'inert'].map(attr => watch(card, attr)));
   await act(async () => { pushSides([...shell.main.sides, { id: 's3', screen: address('b-detail') }]); });
   expect(dock()).toBe(instance);
   expect(side('s3').hidden).toBe(true);
   expect(side('s3').querySelector('input')).toBeNull();
-  expect(stop()).toEqual([]);
+  for (const changes of stop) expect(changes()).toEqual([]);
 });
 
 it('closing the maximized pane ends maximize and exposes the remaining places', async () => {
@@ -277,12 +357,33 @@ it('closing the maximized pane ends maximize and exposes the remaining places', 
   expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, false, false]);
 });
 
+it('a request draws the requested tab while the list report is held', async () => {
+  seed(split(group(['p0', 's1']), group(['s2'])), ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  const stable = ['hidden', 'inert'].map(attr => watch(side('s2'), attr));
+  probe.holdList = true;
+  await act(async () => { shell.main.sideFocus.ask('s1'); });
+  expect(side('s1').hidden).toBe(false);
+  expect(shell.main.focusRequest?.pane).toBe('s1');
+  const front = ['hidden', 'inert'].map(attr => watch(side('s1'), attr));
+  expect(probe.releaseList).toBeTypeOf('function');
+  probe.holdList = false;
+  await act(async () => { probe.releaseList!(); });
+  expect(shell.main.focusRequest).toBeNull();
+  expect(document.activeElement).toBe(side('s1'));
+  for (const stop of [...stable, ...front]) expect(stop()).toEqual([]);
+});
+
 it('picking a pane by name brings it forward, ends another maximize and focuses its card', async () => {
   seed(split(group(['p0', 's1']), group(['s2'])), ['s1', 's2']);
   await waitFor(() => { expect(side('s2').querySelector('[data-pane-maximize]')).toBeTruthy(); });
   fireEvent.click(side('s2').querySelector('[data-pane-maximize]')!);
   expect(first().hidden).toBe(true);
+  probe.reports.length = 0;
+  const stable = ['hidden', 'inert'].map(attr => watch(side('s2'), attr));
   await shell.search('b');
+  expect(probe.reports.map(shown)).toEqual(probe.reports.map(() => ['s1', 's2']));
+  for (const stop of stable) expect(stop()).toEqual([]);
   expect(side('s1').hidden).toBe(false);
   expect(document.activeElement).toBe(side('s1'));
   expect(side('s2').querySelector('[data-pane-maximize]')?.getAttribute('aria-label')).toBe('최대화');
@@ -311,25 +412,31 @@ it('closing to a plain pair moves focus from the dock handle to a remaining card
   expect(document.activeElement).toBe(first());
 });
 
-it('Back to a stacked pair keeps the maximized pane in the same dock', async () => {
+it.each([1208, 500])('Back and Forward keep the group in front at width %i', async widthInTest => {
+  width = widthInTest;
   seed({ type: 'branch', dir: 'column', sizes: [50, 50], children: [group(['p0']), group(['s1'])] }, ['s1']);
-  await waitFor(() => { expect(first().querySelector('[data-pane-maximize]')).toBeTruthy(); });
+  await screen.findByRole('textbox', { name: 'a note' });
   await act(async () => { addThird(); });
-  fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  if (widthInTest > 700) fireEvent.click(first().querySelector('[data-pane-maximize]')!);
   const instance = dock();
+  const stable = [first(), side('s1')].flatMap(card => ['hidden', 'inert'].map(attr => watch(card, attr)));
   await shell.go(() => { history.back(); });
   expect(dock()).toBe(instance);
   expect(side('s2')).toBeNull();
   expect(side('s1').hidden).toBe(true);
+  await shell.go(() => { history.forward(); });
+  expect(dock()).toBe(instance);
+  expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, true, true]);
+  for (const stop of stable) expect(stop()).toEqual([]);
 });
 
 it('selecting a new tab keeps the other group in front throughout the handoff', async () => {
   seed(split(group(['p0', 's1'], 's1'), group(['s2'])), ['s1', 's2'], undefined, 's1');
   await waitFor(() => { expect(dock()?.querySelector('[data-tab-panel-id="p0"]')).toBeTruthy(); });
-  const stop = watch(side('s2'), 'hidden');
+  const stop = ['hidden', 'inert'].map(attr => watch(side('s2'), attr));
   fireEvent.keyDown(dock()!.querySelector('[data-tab-panel-id="s1"]')!, { key: 'ArrowLeft' });
   expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, true, false]);
-  expect(stop()).toEqual([]);
+  for (const changes of stop) expect(changes()).toEqual([]);
 });
 
 it('an unmeasured pair is side by side at its share and has no splitter', async () => {

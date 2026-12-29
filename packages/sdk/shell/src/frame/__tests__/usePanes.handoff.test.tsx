@@ -137,7 +137,6 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   return Dock ? <Dock
     tab={step.tab}
     shownTab={{ current: step.tab }}
-    area={{ current: null }}
     sheet={panes.dock!.sheet}
     menus={[MAIN_PANE, ...step.sideIds].map(pane => ({ pane, menuId: pane }))}
     working={working}

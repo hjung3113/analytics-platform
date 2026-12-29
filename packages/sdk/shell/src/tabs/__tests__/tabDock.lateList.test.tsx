@@ -21,7 +21,7 @@ beforeEach(async () => {
   tidy = shell.setUpTabsApp();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
-afterEach(() => { tidy(); vi.doUnmock('../WindowTabs'); vi.restoreAllMocks(); });
+afterEach(() => { tidy(); vi.doUnmock('../WindowTabs'); vi.doUnmock('../../frame/TabDock'); vi.restoreAllMocks(); });
 
 const first = () => document.getElementById('platform-main')!;
 const note = () => within(first()).getByRole('textbox', { hidden: true });
@@ -66,6 +66,44 @@ it('L43: the code of the list fails, and the request ends with the pair that is 
   await act(async () => { answer(false); await held; });
   await waitFor(() => { expect(shell.main.focusRequest).toBeNull(); });
   expect([first().hidden, document.getElementById('platform-side-p1')!.hidden, document.activeElement === note()]).toEqual([false, false, true]);
+});
+
+it('the dock without a list keeps the requested tab in its own arrangement', async () => {
+  held = new Promise(resolve => { answer = resolve; });
+  const reports: string[][] = [];
+  vi.doMock('../../frame/TabDock', async importOriginal => {
+    const actual = await importOriginal<typeof import('../../frame/TabDock')>();
+    return { ...actual, TabDock: (props: Parameters<typeof actual.TabDock>[0]) => <actual.TabDock {...props} onPlaces={(token, places, corner) => {
+      reports.push(Object.keys(places).filter(id => places[id].visible));
+      props.onPlaces(token, places, corner);
+    }} /> };
+  });
+  await load();
+  await shell.start('/mars/a?v=1');
+  const current = history.state;
+  const sides = ['b', 'c', 'a', 'b'].map((menuId, i) => ({ id: `p${i + 1}`, menuId, params: {}, query: '?v=1' }));
+  act(() => {
+    const state = { ...current, apIdx: current.apIdx + 1, apTab: { ...current.apTab, side: sides } };
+    history.pushState(state, '');
+    window.dispatchEvent(new PopStateEvent('popstate', { state }));
+  });
+  await act(async () => { answer(false); await held; });
+  await waitFor(() => { expect(tabs()).toHaveLength(5); });
+  const card = (id: string) => document.getElementById(`platform-side-${id}`)!;
+  const selected = (id: string) => document.querySelector(`[data-pane-dock] [data-tab-panel-id="${id}"]`)?.getAttribute('aria-selected');
+  expect([selected('p3'), selected('p4')]).toEqual(['true', 'false']);
+  const mutations: string[] = [];
+  const record = (records: MutationRecord[]) => { mutations.push(...records.map(one => one.attributeName!)); };
+  const observer = new MutationObserver(record);
+  for (const pane of [first(), card('p1'), card('p2')]) observer.observe(pane, { attributes: true, attributeFilter: ['hidden', 'inert'] });
+  reports.length = 0;
+  await act(async () => { shell.main.sideFocus.ask('p4'); });
+  expect(reports[0]).toEqual(expect.arrayContaining(['p4']));
+  expect([selected('p3'), selected('p4'), card('p4').hidden, shell.main.focusRequest]).toEqual(['false', 'true', false, null]);
+  expect(document.activeElement).toBe(card('p4'));
+  record(observer.takeRecords());
+  observer.disconnect();
+  expect(mutations).toEqual([]);
 });
 
 it('L44: a list that still says otherwise is drawn as it says, and the focus in a screen that this hides goes to the one in front', async () => {

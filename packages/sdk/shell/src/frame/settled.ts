@@ -1,13 +1,10 @@
 import type { Arranged, PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE } from './sideSplit';
 
-/**
- * What the address asks for. A pair that is not `final` is a stand-in: the tab list has not told of this set of screens yet, and can still have a dock for it.
- * `unknown`: the list has not told of them, and nothing stands in.
- */
+/** What the address asks for. An unknown target is still waiting for the tab list. */
 export type Target = { owner: string; tab: string | null; name: string } & (
   | { kind: 'one' }
-  | { kind: 'pair'; side: string; final: boolean; share: number }
+  | { kind: 'pair'; side: string; share: number }
   | { kind: 'dock'; dock: Arranged['dock'] }
   | { kind: 'unknown'; several: boolean });
 /** What is known of the dock: its code is on the way or failed, it `broke` as it drew this arrangement, or its last report is of an `old` one or of the one of `now`. */
@@ -25,7 +22,7 @@ export function settledOf(target: Target, dock: DockAnswer, page: boolean, shown
   if (!page) return shown;
   switch (target.kind) {
     case 'one': return ALONE;
-    case 'pair': return target.final ? pairPlaces(target.side) : null;
+    case 'pair': return pairPlaces(target.side);
     // With several side screens only a dock can come, and none does once its code has failed.
     case 'unknown': return target.several && dock.kind === 'failed' ? shown : null;
     case 'dock': switch (dock.kind) {

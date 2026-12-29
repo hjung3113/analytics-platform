@@ -135,6 +135,8 @@ export type DockLayoutProps = {
   minPanelSize?: { width: number; height: number };
   /** Container px: below it every panel sits in ONE tab group (display only, nothing is reported or stored). */
   stackBelow?: number;
+  /** Host-measured narrow projection. When supplied, it takes precedence over `stackBelow`. */
+  narrow?: boolean;
   /** Accessible name of the region. */
   label: string;
 };

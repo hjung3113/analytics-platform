@@ -5,7 +5,7 @@ const place = (visible: boolean, group: number) => ({ visible, lone: false, grou
 const SHOWN = { '': place(false, 0), old: place(true, 0) }, REPORT = { '': place(true, 0), x: place(false, 0) }, PAIR = pairPlaces('x');
 const scope = { owner: "owner", tab: "tab", name: "target" };
 const targets = {
-  one: { ...scope, kind: 'one' }, 'pair, final': { ...scope, kind: 'pair', share: 50, side: 'x', final: true }, 'pair, stand-in': { ...scope, kind: 'pair', share: 50, side: 'x', final: false },
+  one: { ...scope, kind: 'one' }, pair: { ...scope, kind: 'pair', share: 50, side: 'x' },
   dock: { ...scope, kind: 'dock', dock: null }, 'unknown, one side': { ...scope, kind: 'unknown', several: false }, 'unknown, several': { ...scope, kind: 'unknown', several: true },
 } satisfies Record<string, Target>;
 const answers = [{ kind: 'coming' }, { kind: 'failed' }, { kind: 'broke' }, { kind: 'old' }, { kind: 'now', places: REPORT }] satisfies DockAnswer[];
@@ -13,8 +13,7 @@ const answers = [{ kind: 'coming' }, { kind: 'failed' }, { kind: 'broke' }, { ki
 /** Every combination, in the order of `answers`: the table of the design. */
 const TABLE = {
   one: [ALONE, ALONE, ALONE, ALONE, ALONE],
-  'pair, final': [PAIR, PAIR, PAIR, PAIR, PAIR],
-  'pair, stand-in': [null, null, null, null, null],
+  pair: [PAIR, PAIR, PAIR, PAIR, PAIR],
   dock: [null, SHOWN, SHOWN, null, REPORT],
   'unknown, one side': [null, null, null, null, null],
   'unknown, several': [null, SHOWN, null, null, null],

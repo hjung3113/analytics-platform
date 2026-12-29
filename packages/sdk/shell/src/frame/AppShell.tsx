@@ -216,15 +216,16 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    resize: menuTabs.resize, arrange: menuTabs.arrange, closePane });
+    resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking });
   useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
   const split = panes.kind === 'pair' && !review;
+  const concealCards = !!review || panes.revealing;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
   const several = split || docked;
   const halves = useSideSplit(mainArea, split ? panes.pair : null, panes.pair?.share ?? 50, panes.resize);
   const mainPlace = panes.placeOf(MAIN_PANE);
-  const mainHidden = !review && !mainPlace?.visible;
+  const mainHidden = !concealCards && !mainPlace?.visible;
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
   if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
@@ -276,7 +277,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockBroke} onRetry={retry} notice={dockNotice} />}><panes.dock.Dock key={JSON.stringify([menuTabs.owner, tab])} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
+        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockBroke} onRetry={retry} notice={dockNotice} />}><panes.dock.Dock key={JSON.stringify([menuTabs.owner, tab])} tab={tab} shownTab={drawnTab} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
           onPlaces={panes.dock.onPlaces} onArrange={panes.arrange} onWork={setWorking} onClose={panes.closeDockPane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
@@ -284,8 +285,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
           className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
-            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review && !mainHidden}>
-              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{mainMounted ? children : null}</div>
+            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!concealCards && !mainHidden}>
+              <div hidden={concealCards} inert={concealCards} className={concealCards ? 'hidden' : 'contents'}>{mainMounted ? children : null}</div>
             </TransientOverlayScope></OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy
@@ -298,7 +299,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         </main>
         {split && halves.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {mainTab && sides.map(({ id, screen }) => {
-          const place = several ? panes.placeOf(id) : undefined;
+          const place = several && !concealCards ? panes.placeOf(id) : undefined;
           return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
             className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} onFocusLeft={panes.loseFocus} />;
         })}

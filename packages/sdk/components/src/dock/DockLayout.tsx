@@ -198,7 +198,6 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
-  narrow?: boolean;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
@@ -217,7 +216,7 @@ function drawingFor(layout: Layout, rows?: DockRows): Layout {
   return { mode: 'stack', rows: measured };
 }
 
-/** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
+/** Internal workspace capabilities: rows, reveal and floating. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
   const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt, outside } = props;
   const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
@@ -233,34 +232,41 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // Only the side of the limit is state. A hidden element's zero width keeps its last form.
-  const [belowStack, setBelowStack] = useState(false);
-  const [measuredLimit, setMeasuredLimit] = useState<number | undefined>();
+  // A controlled projection already has its width. Observer-driven internal docks only need the side of the limit.
+  const limit = props.narrow === undefined ? stackBelow : undefined;
+  const measureBeforeReport = limit !== undefined && outside !== undefined;
+  const [stack, setStack] = useState<{ narrow: boolean; limit?: number }>({ narrow: false });
   useLayoutEffect(() => {
     const element = container.current;
-    if (!element || stackBelow === undefined) return;
+    if (!element || limit === undefined) return;
+    let live = true;
     const measure = (width: number) => {
-      if (width > 0) setBelowStack(width < stackBelow);
+      if (!live) return;
+      setStack(previous => {
+        const narrow = measureBeforeReport && width <= 0 ? previous.narrow : width < limit;
+        return previous.limit === limit && previous.narrow === narrow ? previous : { narrow, limit };
+      });
     };
-    const style = getComputedStyle(element);
-    const horizontalEdges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-      .reduce((total, value) => total + (parseFloat(value) || 0), 0);
-    measure(element.getBoundingClientRect().width - horizontalEdges);
-    setMeasuredLimit(stackBelow);
-    let active = true;
+    if (measureBeforeReport) {
+      const style = getComputedStyle(element);
+      const edges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+        .reduce((total, value) => total + (parseFloat(value) || 0), 0);
+      measure(element.getBoundingClientRect().width - edges);
+    }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
       const entry = entries.at(-1);
-      if (active && entry) measure(entry.contentRect.width);
+      if (entry) measure(entry.contentRect.width);
     });
     observer?.observe(element);
     return () => {
-      active = false;
+      live = false;
       observer?.disconnect();
-      setMeasuredLimit(undefined);
+      if (measureBeforeReport) setStack(previous => ({ narrow: previous.narrow }));
     };
-  }, [stackBelow]);
-  const outsideReady = stackBelow === undefined || measuredLimit === stackBelow;
-  const narrow = props.narrow ?? (stackBelow !== undefined && belowStack);
+  }, [limit, measureBeforeReport]);
+  const narrow = props.narrow ?? (limit !== undefined && stack.narrow);
+  const waitForWidth = measureBeforeReport && stack.limit !== limit;
+  const placedOutside = useMemo(() => outside && waitForWidth ? { ...outside, onPlaces: () => {} } : outside, [outside, waitForWidth]);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
 
@@ -615,7 +621,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside} outsideReady={outsideReady}
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={placedOutside}
           containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>

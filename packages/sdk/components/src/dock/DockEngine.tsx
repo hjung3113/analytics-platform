@@ -47,7 +47,6 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   /** Panels whose content is on screen; everything else is inert and its overlays are closed. */
   visible: ReadonlySet<string>;
   minPanelSize: { width: number; height: number };
-  outsideReady: boolean;
   onEdit: (edit: DockEdit) => void;
   onTabSelect: (id: string) => void;
   containerRef: RefObject<HTMLElement | null>;
@@ -123,7 +122,7 @@ export default function DockEngine(props: DockEngineProps) {
     const floatingGroups = groups.filter(entry => entry.float);
     return { floatingGroups, floatingSlots: floatingGroups.map(entry => entry.key) };
   }, [groups]);
-  useOutsidePlaces({ outside, ready: props.outsideReady, slots, groups, visible });
+  useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
   const movable = interactive && maximizedPanelId === null;

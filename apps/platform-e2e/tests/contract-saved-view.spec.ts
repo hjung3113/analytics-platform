@@ -691,6 +691,48 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(first).toBeHidden();
   });
 
+  test('최대화한 채 연 승인 검토를 좁은 창에서 닫아도 다른 화면이 잠깐 나오지 않는다 (#4978)', async ({ page }) => {
+    const name = 'E2E 폭';
+    const group = (id: string) => ({ type: 'group', panes: [id], active: id });
+    const panes = ['cycle-time', 'productivity-overview', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } }));
+    const tree = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), { type: 'branch', dir: 'column', sizes: [50, 50], children: [group('p1'), group('p2')] }] };
+    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
+      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '세 칸', panes, selectedPaneId: 'p0', tree }] }));
+    const first = page.locator('#platform-main');
+    await signInAs(page, 'engineer');
+    await openCycle(page);
+    await saveShared(page, name, { official: true });
+    await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+    await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^세 칸,.*새 탭에서 열기$/ }).click();
+    await expect(page.locator('#platform-side-p2')).toBeVisible();
+    await first.locator('[data-pane-maximize]').click();
+    await expect(page.locator('#platform-side-p2')).toBeHidden();
+    // A page beside others keeps its conditions behind «더보기».
+    await first.getByRole('button', { name: '더보기', exact: true }).first().click();
+    await page.getByRole('group', { name: '기타 페이지 동작', exact: true }).getByRole('button', { name: '조회 조건 동작', exact: true }).click();
+    await page.getByRole('menuitem', { name: '뷰 선택', exact: true }).click();
+    const dialog = await openManagement(page);
+    await dialog.getByRole('radio', { name: '승인 대기' }).click();
+    await dialog.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    await dialog.getByRole('button', { name: '검토 열기' }).click();
+    await expect(reviewScreen(page)).toBeVisible();
+
+    await page.setViewportSize({ width: 740, height: 900 });
+    await page.evaluate(() => {
+      const shown: string[] = [];
+      (window as unknown as { shown: string[] }).shown = shown;
+      new MutationObserver(records => {
+        for (const { target } of records) if (target instanceof HTMLElement && target.matches('[data-side-screen]')) shown.push(target.id);
+      }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    });
+    const review = page.getByRole('region', { name: '승인 검토' });
+    await review.getByRole('button', { name: /닫기/ }).press('Enter');
+    await expect(review).toHaveCount(0);
+    await expect(page.locator('[data-pane-dock]').getByRole('tablist')).toHaveCount(1);
+    await expect(first).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toEqual([]);
+  });
+
   for (const action of ['reject', 'withdraw'] as const) {
     test(`승인 검토 #2765: ${action}`, async ({ page, context }, testInfo) => {
       const name = `E2E ${action}`;

@@ -200,7 +200,7 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
       const menus = address.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
-          <TabDock tab={sheet.id} shownTab={shownTab} area={area} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
+          <TabDock tab={sheet.id} shownTab={shownTab} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
             token={TOKEN} onPlaces={noop} onArrange={onArrange} onWork={noop} onClose={(_, onWritten) => { onWritten?.(); }} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;
