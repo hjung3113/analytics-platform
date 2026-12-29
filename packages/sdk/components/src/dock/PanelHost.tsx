@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { TransientOverlayScope } from '@ap/ui';
+import { isFocusUnclaimed, TransientOverlayScope, useFocusHome } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import type { DockEdit, DockPanel } from './dockTypes';
 import { DockChartPaneEngaged, DockChartPaneId } from './DockChartHead';
@@ -32,7 +32,9 @@ export const PanelHost = memo(function PanelHost({
     setFocused(false);
   }, [mergeChartHead, trackEngagement]);
   const sourceHighlighted = useAnalysisSelectionSourceHighlighted(panel?.analysisSelectionSourceId ?? id);
-  const host = useRef<HTMLDivElement>(null);
+  // A panel keeps the focus of a control inside it that goes away, as when a reason turns into the panel's body.
+  const home = useFocusHome<HTMLDivElement>();
+  const host = home.ref;
   const content = useRef<HTMLDivElement>(null);
   const rest = useRef<PanelRestHandle>(null);
   const previous = useRef<{ shown: boolean; geometry: string } | undefined>(undefined);
@@ -99,7 +101,7 @@ export const PanelHost = memo(function PanelHost({
       deferDockPanelReveal(element, false);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [visible, parentVisible, geometry]);
+  }, [visible, parentVisible, geometry, host]);
   useLayoutEffect(() => {
     const element = content.current;
     if (!fitPeek || !element) return;
@@ -128,18 +130,21 @@ export const PanelHost = memo(function PanelHost({
       if (event.currentTarget.contains(event.target as Node) && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setHovered(false);
     } : undefined}
     onBlur={event => {
+      home.onBlur(event);
       rest.current?.blurred();
       if (trackEngagement && event.currentTarget.contains(event.target) && !event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     }}
     onFocus={event => {
+      home.onFocus(event);
       rest.current?.focused(event.target);
       if (trackEngagement && event.currentTarget.contains(event.target)) setFocused(true);
-      // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, or an event of a nested
-      // layout (its panel belongs to that layout's edit channel).
-      if (isProgrammaticFocus()) return;
+      // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, a held recovery focus,
+      // or an event of a nested layout (its panel belongs to that layout's edit channel).
+      if (isProgrammaticFocus() || isFocusUnclaimed(event.currentTarget.ownerDocument)) return;
       const root = event.currentTarget.closest('[data-dock-layout]');
       if (event.target instanceof Element && event.target.closest('[data-dock-layout]') !== root) return;
-      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });
+      // The frame holds unclaimed focus, not a control of the panel: leaving the frame for a control counts as entering from outside.
+      if (!(event.relatedTarget instanceof Node && event.relatedTarget !== event.currentTarget && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });
     }}>
     {/* A panel is a page-flow boundary: a workspace stacked inside it scrolls inside the panel and never changes the page around the dock. */}
     <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelRest ref={rest} host={host} shown={visible && parentVisible} geometry={geometry}><PanelBoundary render={panel?.render} /></PanelRest></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>

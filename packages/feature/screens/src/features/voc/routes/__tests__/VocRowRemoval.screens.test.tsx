@@ -975,6 +975,40 @@ describe('focus stays in the screen when the element that had it leaves with the
   });
 });
 
+describe('the triage panel moves to the next VOC while one of its header controls has the focus (#4819)', () => {
+  it.each(['section button', 'summary header button'] as const)('%s: the panel takes the focus', async (place) => {
+    const fromSummary = place === 'summary header button';
+    let gone = false;
+    installTransport({
+      triage: () => (gone ? json({ items: [listRow(VOC_2, '두 번째 VOC')], page: { has_more: false } }) : twoRows()),
+      detail: (id) => {
+        if (id === VOC_2) return json(detailEnvelope(id, '두 번째 VOC'));
+        if (gone) return json({ code: 'not_found.record', message: 'gone' }, 404);
+        return json(fromSummary ? summaryEnvelope(id) : detailEnvelope(id, '첫 번째 VOC'));
+      },
+    });
+    mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
+    const panel = await screen.findByTestId('triage-panel-column');
+    if (fromSummary) await waitFor(() => expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull());
+    else await screen.findByText('첫 번째 VOC 본문');
+    const control = fromSummary
+      ? within(panel).getAllByRole('button')[0]
+      : within(within(panel).getByRole('navigation', { name: '섹션 이동' })).getAllByRole('button')[1];
+    control?.focus();
+    expect(document.activeElement === control).toBe(true);
+
+    gone = true;
+    await rereadDetail(VOC_1);
+    await act(async () => { await client.refetchQueries({ queryKey: ['vocs', 'triage'] }); });
+    await screen.findByText('두 번째 VOC 본문');
+    await settle();
+    expect(control?.isConnected).toBe(false);
+    const held = document.activeElement;
+    expect(held?.getAttribute('tabindex')).toBe('-1');
+    expect(held?.contains(screen.getByTestId('triage-panel-column'))).toBe(true);
+  });
+});
+
 describe('a list that keeps naming a VOC whose detail is refused', () => {
   it('is not asked by the removal, and an ordinary read that names it again starts no loop', async () => {
     installTransport({

@@ -1,7 +1,7 @@
 import type { FileAttachBatchDecision, FileAttachBatchDropZoneOptions, FileAttachBatchReceipt, FileAttachStagedBatch } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, type Text, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
-import { Button, isFocusUnclaimed } from '@ap/ui';
+import { Button, isFocusUnclaimed, useFocusHome } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
@@ -172,7 +172,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const { lang, tx } = useI18n();
   const listLabelId = useId();
   const logs = kind === 'logs';
-  const upload = useRef<HTMLDivElement>(null);
+  // «다시 선택» and the rows leave when pressed; this part stays.
+  const home = useFocusHome<HTMLDivElement>();
+  const upload = home.ref;
   const restoreFocus = useRef(false);
   const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
     ...batch.lookup(id), id, name: batch.label(index),
@@ -185,14 +187,13 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
     restoreFocus.current = false;
     const region = upload.current;
     if (stagedCount || !region || region.closest('[hidden]')) return;
-    if (!isFocusUnclaimed(region.ownerDocument)) return;
+    if (!isFocusUnclaimed(region.ownerDocument) && region.ownerDocument.activeElement !== region) return;
     const rows = region.querySelector<HTMLUListElement>('ul[tabindex="0"]');
     const chooser = region.querySelector<HTMLButtonElement>('[role="group"] button:not(:disabled):not([aria-disabled="true"])');
     (rows ?? chooser ?? stepHeading.current)?.focus();
-  }, [checking, stagedCount, stepHeading]);
+  }, [checking, stagedCount, stepHeading, upload]);
 
-  return <>
-    <div ref={upload} className="contents">
+  return <div className="grid min-w-0 gap-4 outline-hidden" {...home}>
       <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
         accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
         label={logs ? filesText.logDrop : filesText.materialDrop}
@@ -204,7 +205,6 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         } } : { onBatchUploaded: batch.onReady })}
         generation={batch.generation} notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection}
         onCancel={batch.onCancel} onReset={batch.reset} />
-    </div>
     {batch.stagedNotice && <p role="status" className="t-caption text-text-secondary">{tx(batch.stagedNotice)}</p>}
     {stagedCount > 0 && <>
       <div className="grid gap-1">
@@ -225,7 +225,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
       </div>
       <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(logs ? filesText.clearLogBatch : filesText.clearBatch)}</Button>
     </>}
-  </>;
+  </div>;
 }
 
 export function FileRefusals({ rows, label, kind }: { rows: Refusal[]; label(index: number): string; kind: AttachmentKind }) {

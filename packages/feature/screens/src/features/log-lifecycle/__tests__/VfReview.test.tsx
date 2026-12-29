@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps } from '../contracts';
 import { fakeUi, RoundFrame } from './presentation';
@@ -22,7 +22,7 @@ const title = /로그 검증 항목/;
 const tab = () => screen.getByRole('tab', { name: title });
 const panel = () => within(screen.getByRole('tabpanel', { name: title }));
 
-function setup(initial: Record<string, string> = {}, read: (params: Record<string, unknown>) => { status: 'done' | 'error'; data: unknown; denied?: boolean; code?: string } = () => done(base)) {
+function setup(initial: Record<string, string> = {}, read: (params: Record<string, unknown>) => { status: 'loading' | 'done' | 'error'; data: unknown; denied?: boolean; code?: string } = () => done(base)) {
   const vfRead = vi.fn(read);
   const ui = fakeUi();
   function Host() {
@@ -42,8 +42,8 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
     };
     return <RoundFrame {...props} roundId={round.id} projectId={project.id} projectQuery={{ status: 'done', data: project, retry: vi.fn() }} />;
   }
-  render(<Host />);
-  return vfRead;
+  const view = render(<Host />);
+  return Object.assign(vfRead, { refresh: () => view.rerender(<Host />) });
 }
 afterEach(cleanup);
 
@@ -147,4 +147,42 @@ it.each(['client_timeout', 'http_429'])('keeps page two and offers a retry after
   expect(panel().getByRole('button', { name: '다시 시도' })).toBeVisible();
   expect(tab()).toHaveTextContent(/^로그 검증 항목$/);
   expect(summaries()).toEqual([null, null]);
+});
+
+it('holds the focus in the review list when a control of the list starts a new read (#4971)', async () => {
+  setup({ view: 'vf-review' }, params => done({ ...base, nextCursor: params.cursor ? null : 'page-2' }));
+  const press = async (find: () => HTMLElement) => {
+    const pressed = find();
+    pressed.focus();
+    expect(pressed).toHaveFocus();
+    fireEvent.click(pressed);
+    expect(pressed).not.toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.getByTestId('vf-review-items')).toHaveFocus();
+  };
+  await press(() => panel().getByRole('button', { name: '다음' }));
+  expect(panel().getByText('2페이지')).toBeVisible();
+  await press(() => panel().getByRole('button', { name: '이전' }));
+  await press(() => panel().getByRole('button', { name: '보류 1' }));
+  await press(() => panel().getByRole('radio', { name: '결정 필요 4' }));
+});
+
+it.each(['at once', 'after a wait'])('keeps the focus in the review region when the next page is refused %s (#4971)', async when => {
+  const refused = { status: 'error' as const, data: null, denied: true };
+  let answer: { status: 'loading' | 'error'; data: null; denied?: boolean } = when === 'at once' ? refused : { status: 'loading', data: null };
+  const read = setup({ view: 'vf-review' }, params => params.cursor ? answer : done(base));
+  const region = screen.getByTestId('vf-review-region');
+  const next = panel().getByRole('button', { name: '다음' });
+  next.focus();
+  fireEvent.click(next);
+  await act(async () => {});
+  if (when !== 'at once') {
+    expect(screen.getByTestId('vf-review-items')).toHaveFocus();
+    answer = refused;
+    read.refresh();
+    await act(async () => {});
+  }
+  expect(screen.queryByTestId('vf-review-items')).toBeNull();
+  expect(panel().getByText(/읽기 권한이 없습니다/)).toBeVisible();
+  expect(region).toHaveFocus();
 });
