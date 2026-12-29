@@ -5,7 +5,7 @@ export { CHART_ACTIONS, CHART_KEY_SET_LABELS, CHART_KEY_SETS, chartActionById, t
 export { bindingLabel, formatBinding, normalizeKeyCode, refusal } from './chart/input/chartBinding';
 export {
   changedChartKeys, chartKeymap, chooseChartKeySet, conflictsOf, hasChartKeyChoices, readChartKeys, resetChartKeys, takeChartKey, turnOffChartKey, wantedBinding,
-  type ChartKeys,
+  type ChartKeymap, type ChartKeys,
 } from './chart/input/chartKeymap';
 /** Host-only: the settings window takes Escape before the timeline in it sees the key. */
 export { escapeTimeline } from './chart/timeline/timelineView';
