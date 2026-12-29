@@ -456,7 +456,7 @@ describe('VOC detail focus when replaced (#4993)', () => {
   it.each([
     ['the page heading', 'heading'],
     ['nobody', 'body'],
-  ])('MyVoc narrow container: the first mount with a focus address takes focus from %s', async (_holder, kind) => {
+  ])('MyVoc narrow container: the first mount with a focus address leaves focus with %s', async (_holder, kind) => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     vocFetch({ pub: async id => { await gate; return json(publicView(id, '차트가 안 열립니다')); } });

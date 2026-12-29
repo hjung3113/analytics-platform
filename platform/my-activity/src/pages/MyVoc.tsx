@@ -43,8 +43,6 @@ export default function MyVoc() {
   // Where focus goes once a rejected value is cleared and the list takes the warning's place (never `<body>`).
   const [clearedFocus, setClearedFocus] = useState<PublicVocInitialFocus | undefined>(undefined);
   const listPaneRef = useRef<HTMLDivElement>(null);
-  // The body of the page stays mounted while a rejected address swaps the list and the detail for the warning, and back.
-  const pageHome = useFocusHome<HTMLDivElement>();
   // The detail stays on screen while what is in it is replaced (other VOC, not found, refused), so it is the home of a focus a control inside it loses.
   const detailHome = useFocusHome<HTMLElement>();
   const focusedAction = useRef(-1);
@@ -73,20 +71,29 @@ export default function MyVoc() {
     shown?.focus();
   }, [selection, detailHome.ref]);
 
-  const page = (body: ReactNode) => <PlatformPage layout="fill" bodyInset={parsed.ok ? 'none' : 'default'}>
-    <div className="h-full outline-hidden" {...pageHome}>{body}</div>
-  </PlatformPage>;
+  // Back or forward between a rejected address and a valid one swaps the whole view, and every focus home in it: the new view takes the focus.
+  // «값 지우기» goes the same way, and the list then takes the focus to the cleared control.
+  const viewRef = useRef<HTMLDivElement>(null);
+  const okBefore = useRef(parsed.ok);
+  useEffect(() => {
+    if (okBefore.current === parsed.ok) return;
+    okBefore.current = parsed.ok;
+    if (isFocusUnclaimed()) viewRef.current?.focus({ preventScroll: true });
+  }, [parsed.ok]);
+
   if (!parsed.ok) {
-    return page(
-      <StateMessage tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
-        title={parsed.unsupported
-          ? m('myVocTheVOCListDoesNotSupportThe', { key: parsed.key })
-          : m('myVocTheValueInTheAddressIsNot', { key: parsed.key })}
-        body={parsed.unsupported
-          ? m('myVocTheConditionWasNeitherAppliedNorChanged')
-          : m('myVocNothingWasSubstituted')}
-        action={<Button size="sm" variant="secondary" onClick={() => { setClearedFocus(CLEARED_FOCUS[parsed.key]); setPage({ [parsed.key]: null }); }}>{m('myVocClearValue')}</Button>} />,
-    );
+    return <PlatformPage>
+      <div ref={viewRef} tabIndex={-1} className="outline-hidden">
+        <StateMessage tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
+          title={parsed.unsupported
+            ? m('myVocTheVOCListDoesNotSupportThe', { key: parsed.key })
+            : m('myVocTheValueInTheAddressIsNot', { key: parsed.key })}
+          body={parsed.unsupported
+            ? m('myVocTheConditionWasNeitherAppliedNorChanged')
+            : m('myVocNothingWasSubstituted')}
+          action={<Button size="sm" variant="secondary" onClick={() => { setClearedFocus(CLEARED_FOCUS[parsed.key]); setPage({ [parsed.key]: null }); }}>{m('myVocClearValue')}</Button>} />
+      </div>
+    </PlatformPage>;
   }
   const { query, focus } = parsed;
   const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailHome.ref}>
@@ -94,24 +101,26 @@ export default function MyVoc() {
     {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
     {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
   </PaneActions>;
-  return page(
-    <FeatureBridge>
-      {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list scrolls inside it
-          and a `focus` push (which resets #platform-main) never moves the selected row. */}
-      <div className="@container/voc relative h-full">
-        {/* At 48rem the list's 320px minimum still leaves a usable reading pane. Below it, the URL selection chooses the pane. */}
-        <div className="absolute inset-0 grid grid-cols-1 @3xl/voc:grid-cols-[minmax(320px,2fr)_3fr]">
-          <div ref={listPaneRef} tabIndex={-1} data-voc-list className={`bg-surface-list min-h-0 min-w-0 border-r border-border-subtle @3xl/voc:block ${focus === null ? '' : 'hidden'}`}>
-            <PublicVocListScreen query={query} initialFocus={clearedFocus} onInitialFocusClaimed={onInitialFocusClaimed} onQueryChange={onQueryChange} selectedId={focus} onSelect={onSelect} />
+  return <PlatformPage layout="fill" bodyInset="none">
+    <div ref={viewRef} tabIndex={-1} className="h-full outline-hidden">
+      <FeatureBridge>
+        {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list scrolls inside it
+            and a `focus` push (which resets #platform-main) never moves the selected row. */}
+        <div className="@container/voc relative h-full">
+          {/* At 48rem the list's 320px minimum still leaves a usable reading pane. Below it, the URL selection chooses the pane. */}
+          <div className="absolute inset-0 grid grid-cols-1 @3xl/voc:grid-cols-[minmax(320px,2fr)_3fr]">
+            <div ref={listPaneRef} tabIndex={-1} data-voc-list className={`bg-surface-list min-h-0 min-w-0 border-r border-border-subtle @3xl/voc:block ${focus === null ? '' : 'hidden'}`}>
+              <PublicVocListScreen query={query} initialFocus={clearedFocus} onInitialFocusClaimed={onInitialFocusClaimed} onQueryChange={onQueryChange} selectedId={focus} onSelect={onSelect} />
+            </div>
+            {/* The pane scrolls by itself below the page head, so a sticky line inside it starts at the pane's own top. */}
+            <section aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`} {...detailHome}>
+              {focus === null
+                ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
+                : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />}
+            </section>
           </div>
-          {/* The pane scrolls by itself below the page head, so a sticky line inside it starts at the pane's own top. */}
-          <section aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`} {...detailHome}>
-            {focus === null
-              ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
-              : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />}
-          </section>
         </div>
-      </div>
-    </FeatureBridge>,
-  );
+      </FeatureBridge>
+    </div>
+  </PlatformPage>;
 }
