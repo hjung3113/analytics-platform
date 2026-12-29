@@ -61,6 +61,8 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { HostLink, useHostLang, useHostSeam, useOptionalHostNavigate } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import type { PermissionSelfApproval } from '../settings/use-workspace-settings.js';
 import {
   judgeSelfTargetedPermissionAction,
   useConfirmedSessionActor,
@@ -324,7 +326,6 @@ export function PermissionDirectGrantForm({
     grantOptionsQuery.data?.recipient.id === actorId
       ? grantOptionsQuery.data
       : undefined;
-  const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
   const recipientOptionLabels = React.useMemo(
     () => buildRecipientOptionLabels(actors.actors ?? [], copy),
     [actors.actors, copy],
@@ -555,7 +556,6 @@ export function PermissionDirectGrantForm({
               recipientDirectoryActor={selectedActor}
               recipientActorPending={actors.isPending}
               selectionContext={selectionContext}
-              optionsUnconfirmed={optionsUnconfirmed}
               cacheReturnedGrant={cacheReturnedGrant}
               onClose={() => surface.requestExit()}
               onCreated={handleCreated}
@@ -594,7 +594,6 @@ function DirectGrantFields({
   recipientActorPending,
   activeGrants,
   selectionContext,
-  optionsUnconfirmed,
   cacheReturnedGrant,
   onClose,
   onCreated,
@@ -614,7 +613,6 @@ function DirectGrantFields({
   recipientActorPending: boolean;
   activeGrants: PermissionGrantAdminItem[];
   selectionContext: string;
-  optionsUnconfirmed: boolean;
   cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
   onClose: () => void;
   onCreated: (
@@ -741,8 +739,19 @@ function DirectGrantFields({
     const grant = matchingGrants(candidate).find(item => item.authorizes === false);
     return grant ? [{ grant, candidate }] : [];
   });
-  const selfPolicyConfirmed =
-    options.self_policy === 'allowed' ? options.self_approval_required : true;
+  const optionsQueryKey = permissionGrantOptionsKey(options.recipient.id);
+  const confirmedGrantOptions = useConfirmedQueryValue<PermissionGrantOptions>(
+    optionsQueryKey,
+    (data) => (data.recipient.id === options.recipient.id ? data : undefined),
+  );
+  const confirmedSelfPolicy = useConfirmedQueryValue<PermissionGrantOptions, PermissionSelfApproval>(
+    optionsQueryKey,
+    (data) => {
+      if (data.recipient.id !== options.recipient.id) return undefined;
+      if (data.self_policy === 'allowed' && !data.self_approval_required) return undefined;
+      return data.self_policy;
+    },
+  );
   const selfGrantDecision = judgeSelfTargetedPermissionAction(
     {
       kind: 'compare',
@@ -750,14 +759,7 @@ function DirectGrantFields({
       signedInActorId,
       identityPending,
     },
-    {
-      currentPolicy: {
-        status: selfPolicyConfirmed ? 'success' : 'error',
-        fetchStatus: 'idle',
-        isInvalidated: false,
-        data: selfPolicyConfirmed ? options.self_policy : undefined,
-      },
-    },
+    { currentPolicy: confirmedSelfPolicy },
   );
   const isSelfGrant = selfGrantDecision.isSelf === true;
   const selfGrantForbidden = selfGrantDecision.verdict === 'blocked';
@@ -765,8 +767,11 @@ function DirectGrantFields({
     selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_pending';
   const selfIdentityFailed =
     selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_failed';
+  const selfPolicyPending =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'policy_pending';
   const selfPolicyUnconfirmed =
     selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'policy_failed';
+  const optionsPending = confirmedGrantOptions.state === 'unknown';
   const selfEnvelopeRequired = isSelfGrant && options.self_policy === 'allowed';
   const selfEnvelopeReady =
     !selfEnvelopeRequired ||
@@ -785,11 +790,12 @@ function DirectGrantFields({
   const blockers: readonly [boolean, string][] = [
     [selfIdentityPending, directGrant.sessionLoading],
     [selfIdentityFailed, directGrant.sessionUnavailable],
-    [optionsUnconfirmed, directGrant.optionLoading],
+    [optionsPending, directGrant.optionLoading],
     [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length || !scopeReady, blocked.select],
     [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
     [preflightBlocked, blocked.preflight],
     [selfGrantForbidden, directGrant.selfForbidden],
+    [selfPolicyPending, directGrant.optionLoading],
     [selfPolicyUnconfirmed, directGrant.selfPolicyUnavailable],
     [!reasonReady, blocked.reason],
     [!expirationReady || expirationInvalid, blocked.expiration],

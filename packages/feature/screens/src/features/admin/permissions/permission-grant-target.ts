@@ -1,7 +1,5 @@
 import type { PermissionGrantOptions } from '@ap/feature-shared';
 
-import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy';
-
 /**
  * The prefilled direct-grant target a blocked place links to (#3764 owner decision: «운영 콘솔에서 직접 부여»). The recipient is always
  * the reader: the link exists only for an admin who may grant the target to themself, and the form keeps the self-approval envelope
@@ -43,18 +41,7 @@ export function grantTargetOf(search: GrantTargetSearch, rawKeys: readonly strin
  * preflight is not `available` (an open request to review, a deny to lift) is refused too: the form would only explain why it cannot submit.
  */
 export function grantTargetRefusal(target: GrantTarget, options: PermissionGrantOptions): 'self_forbidden' | 'not_candidate' | null {
-  const decision = judgeSelfTargetedPermissionAction(
-    { kind: 'known', isSelf: true },
-    {
-      currentPolicy: {
-        status: 'success',
-        fetchStatus: 'idle',
-        isInvalidated: false,
-        data: options.self_policy,
-      },
-    },
-  );
-  if (decision.verdict !== 'allowed') return 'self_forbidden';
+  if (options.self_policy !== 'allowed') return 'self_forbidden';
   const scope = target.scope;
   const candidate = scope !== null
     ? options.candidates.find(item => item.capability === target.capability && item.scope_kinds?.includes(scope.kind) && item.preflight.state === 'available')

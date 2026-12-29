@@ -52,13 +52,16 @@ import {
 import { formatDateOnly } from '../../../lib/format/datetime';
 import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 
-import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import {
+  useWorkspaceSettings,
+  type PermissionSelfApproval,
+  type WorkspaceSettings,
+} from '../settings/use-workspace-settings.js';
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
 import {
   judgeSelfTargetedPermissionAction,
-  readSnapshotFromQuery,
-  useOptionalQueryClient,
   WORKSPACE_SETTINGS_QUERY_KEY,
 } from './self-targeted-permission-policy.js';
 import { useDecidePermissionRequest } from './useDecidePermissionRequest.js';
@@ -351,12 +354,15 @@ export function PermissionRequestDecisionForm({
     return () => { exitRef.current = null; };
   }, [exitRef]);
 
-  const queryClient = useOptionalQueryClient();
   const me = useMeBridge();
   const siteCandidateOffered = approvalScopeCandidates.some(
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
   );
   const workspaceSettings = useWorkspaceSettings();
+  const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
+    WORKSPACE_SETTINGS_QUERY_KEY,
+    (settings) => settings.permission_self_approval,
+  );
   const minExpirationDate = localDateInputValue(new Date());
   const selectedAction = actions.find((candidate) => candidate.value === action) ?? null;
   // A declared capability (ADR-0157): the server's registry marks it sensitive through the selected read's risk signals.
@@ -376,12 +382,7 @@ export function PermissionRequestDecisionForm({
     { kind: 'known', isSelf: isSelfApproval },
     {
       recordPolicy: request.administrative_authority.permission_self_approval,
-      currentPolicy: readSnapshotFromQuery(
-        workspaceSettings,
-        (settings) => settings.permission_self_approval,
-        queryClient,
-        WORKSPACE_SETTINGS_QUERY_KEY,
-      ),
+      currentPolicy: confirmedSelfApproval,
     },
   );
   const selfApprovalBlockedByPolicy = selfApprovalDecision.verdict !== 'allowed';

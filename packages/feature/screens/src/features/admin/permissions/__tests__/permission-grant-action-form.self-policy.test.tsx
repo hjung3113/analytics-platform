@@ -493,11 +493,71 @@ describe('PermissionGrantActionForm self-deny policy gate (C8, #4989)', () => {
     expect(client.getQueryState(ME_QUERY_KEY)?.status).toBe('error');
     expect(submit).toBeEnabled();
 
-    // Session changes -> confirmed identity is dropped at once and submit immediately disables.
+    // Session changes (bridge clears the shared feature query cache) -> confirmed identity is dropped at once.
     meMode = 'hold';
     act(() => {
-      configureApiClient({ basePath: '', actorId: OTHER_ID });
+      client.clear();
     });
     expect(submit).toBeDisabled();
+  });
+
+  it('disables self-deny lift immediately on invalidateQueries with refetchType none and restores after retry (C20)', async () => {
+    let settingsMode: 'allowed' | 'forbidden' = 'allowed';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          return jsonResponse(makeSettings({ permission_self_approval: settingsMode }));
+        }
+        if (url.includes('/me')) {
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    // Invalidate without triggering a refetch -> cached 'allowed' is no longer confirmed.
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['workspace-settings'], refetchType: 'none' });
+    });
+    expect(client.getQueryState(['workspace-settings'])?.isInvalidated).toBe(true);
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument();
+
+    // Retry fetches a fresh 'allowed' answer and restores submit.
+    settingsMode = 'allowed';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() => expect(submit).toBeEnabled());
   });
 });

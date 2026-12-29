@@ -8,10 +8,14 @@ import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 
-import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import {
+  useWorkspaceSettings,
+  type PermissionSelfApproval,
+  type WorkspaceSettings,
+} from '../settings/use-workspace-settings.js';
 import {
   judgeSelfTargetedPermissionAction,
-  readSnapshotFromQuery,
   useConfirmedSessionActor,
   WORKSPACE_SETTINGS_QUERY_KEY,
 } from './self-targeted-permission-policy.js';
@@ -44,6 +48,10 @@ export function PermissionGrantActionForm({
   const me = useMeBridge();
   const { signedInActorId, identityPending } = useConfirmedSessionActor(me);
   const workspaceSettings = useWorkspaceSettings();
+  const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
+    WORKSPACE_SETTINGS_QUERY_KEY,
+    (settings) => settings.permission_self_approval,
+  );
   const submitLabel =
     kind === 'grants' ? copy.revokeGrant : copy.liftDeny;
   const selfDenyDecision =
@@ -55,14 +63,7 @@ export function PermissionGrantActionForm({
             signedInActorId,
             identityPending,
           },
-          {
-            currentPolicy: readSnapshotFromQuery(
-              workspaceSettings,
-              (settings) => settings.permission_self_approval,
-              client,
-              WORKSPACE_SETTINGS_QUERY_KEY,
-            ),
-          },
+          { currentPolicy: confirmedSelfApproval },
         )
       : { verdict: 'allowed' as const, isSelf: false };
   const selfDenyBlockedReason =
