@@ -18,6 +18,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFiles } from './build-output-scan.mjs';
 import { BUNDLE_PACKAGES, SBOM_FILE, parseLockfile, readTarEntry, thirdPartyList, verifyBundle } from './sdk-bundle-check.mjs';
 import { releaseTarball, writeKitProject } from './sdk-consumer-check.mjs';
 
@@ -52,16 +53,6 @@ function parseArgs(argv) {
   }
   if (!options.tarballs) fail('--tarballs <dir> is required');
   return { tarballs: options.tarballs, out: options.out ?? options.tarballs };
-}
-
-/** Every file under `root`, as `/`-separated relative paths, sorted. */
-export function listFiles(root, prefix = '') {
-  return readdirSync(join(root, prefix), { withFileTypes: true })
-    .flatMap((entry) => {
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-      return entry.isDirectory() ? listFiles(root, path) : [path];
-    })
-    .sort();
 }
 
 export function sha256File(path) {

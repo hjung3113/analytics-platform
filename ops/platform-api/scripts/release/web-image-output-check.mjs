@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks the static files of a release web image (#2960): no source map and no external origin, the same scan the
-// start kit's build output gets (tooling/sdk/sdk-kit-check.mjs).
+// start kit's build output gets (tooling/sdk/build-output-scan.mjs).
 // Usage: node web-image-output-check.mjs <image>      e.g. platform-release-web:v0.50.0 (linux/amd64, already on this host)
 //        node web-image-output-check.mjs --dir <dist>  the build output itself, no docker: a PR sees the failure before the merge (#5083)
 import { spawnSync } from 'node:child_process';
@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED_ORIGINS, scanBuildOutput } from '../../../../tooling/sdk/sdk-kit-check.mjs';
+import { ALLOWED_ORIGINS, scanBuildOutput } from '../../../../tooling/sdk/build-output-scan.mjs';
 
 /** Where build-web-image.sh puts the platform-web build inside the edge image. */
 export const WEB_ROOT = '/usr/share/nginx/html';
@@ -45,10 +45,12 @@ function docker(args) {
   return result.stdout.trim();
 }
 
-/** Scans a platform-web build output folder. Returns failure strings. */
+const scanWebRoot = (dir) => scanBuildOutput(dir, [...ALLOWED_ORIGINS, ...WEB_IMAGE_ORIGINS]);
+
+/** Scans a platform-web build output folder; a folder without a build is an error. Returns failure strings. */
 export function checkWebDir(dir) {
   if (!existsSync(join(dir, 'index.html'))) throw new Error(`${dir} has no index.html`);
-  return scanBuildOutput(dir, [...ALLOWED_ORIGINS, ...WEB_IMAGE_ORIGINS]);
+  return scanWebRoot(dir);
 }
 
 /** Copies the image's web root out and scans it. Returns failure strings. */
@@ -57,7 +59,7 @@ export function checkWebImage(image) {
   const container = docker(['create', '--platform', 'linux/amd64', image]);
   try {
     docker(['cp', `${container}:${WEB_ROOT}`, join(root, 'html')]);
-    return checkWebDir(join(root, 'html'));
+    return scanWebRoot(join(root, 'html'));
   } finally {
     docker(['rm', container]);
     rmSync(root, { recursive: true, force: true });
