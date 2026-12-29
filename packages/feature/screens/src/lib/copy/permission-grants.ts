@@ -95,7 +95,7 @@ export const PERMISSION_GRANTS_COPY = {
         invalid: 'The grant link is invalid. Open Grant permission to select a recipient.',
         self_forbidden: 'This workspace forbids self-grants. Ask another administrator to grant the permission.',
         not_candidate: 'You cannot grant yourself this permission from the operations console.',
-        unavailable: 'Could not check which permissions you can grant. Open Grant permission to try again.',
+        unavailable: 'Could not check which permissions you can grant. Select Try again to retry.',
       },
       prefillDismiss: 'Close',
       hiddenItems: (count: number) => `${count} unavailable for this recipient`,

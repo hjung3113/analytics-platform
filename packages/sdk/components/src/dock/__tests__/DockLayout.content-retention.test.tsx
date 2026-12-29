@@ -750,7 +750,7 @@ it.each([
   } finally {
     move.restore();
   }
-}, 10_000);
+});
 
 function dockWithReusedBoxes(boxes: readonly HTMLElement[], tree = wide, maximizedPanelId: string | null = null) {
   return withDock(<DockLayoutBase label="Test dock" layout={fitFixture(tree)} onEdit={() => {}} separatorLabel={() => 'Separator'}

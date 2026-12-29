@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin, Rolldown } from 'vite';
 import { runnerImport } from 'vite';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { testLimits } from '../../tooling/test-support/test-limits.mjs';
 import tailwindcss from '@tailwindcss/vite';
 import { ASSEMBLY_SPECIFIER, prodGraphGuard } from './scripts/prod-graph.ts';
 import { startGraphGuard } from './scripts/start-graph.ts';
@@ -106,6 +107,6 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },
     server: choice.kind === 'real-dev' ? { proxy: realDevProxy(BACKEND_ORIGIN) } : undefined,
     build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild && { input: E2E_PAGES }) } },
-    test: { environment: 'jsdom', setupFiles: ['../../tooling/test-support/late-timers-setup.mjs', './src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
+    test: { ...testLimits, environment: 'jsdom', setupFiles: ['../../tooling/test-support/late-timers-setup.mjs', './src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
   };
 });

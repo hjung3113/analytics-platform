@@ -3,9 +3,11 @@
 // for shared options (node env, file glob). Drift is the responsibility
 // of whoever first changes the root convention.
 import { defineConfig } from 'vitest/config';
+import { testLimits } from '../../../tooling/test-support/test-limits.mjs';
 
 export default defineConfig({
   test: {
+    ...testLimits,
     environment: 'node',
     isolate: false,
     include: ['src/**/*.test.ts'],

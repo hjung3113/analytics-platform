@@ -24,13 +24,13 @@
 
 ### Table density
 
-플랫폼 표 동작은 [06 §15](../../../../../docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)가 소유한다. 머리와 본문 셀의 최소 높이는 «표 크기» 메뉴에서 작게 28px, 보통(기본) 32px, 크게 40px로 고른다. 가상 행도 같은 높이를 추정값으로 쓴다. 보통의 셀 위아래 여백은 4px이다. 줄바꿈·대체 글꼴·키보드 포커스 표시·데스크톱 최소 24px 조작 영역을 확보할 때는 행이 커질 수 있다. 정밀도가 낮은 포인터에서는 셀의 최소 높이가 44px(`pointer-coarse:min-h-11`)이다. 나머지 화면의 44px 조작 영역은 MVP 이후 정책이다. 스크린샷의 조밀한 배치를 근거로 기본 높이를 낮추지 않는다.
+플랫폼 표 동작은 [06 §15](../../../../../docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)가 소유한다. 머리와 본문 셀의 최소 높이는 «표 크기» 메뉴에서 작게 28px, 보통(기본) 32px, 크게 40px로 고른다. `rowSize="dense"`인 표는 24px, 28px, 36px이고 셀 좌우 여백은 12px이다. 가상 행도 같은 높이를 추정값으로 쓴다. 보통의 셀 위아래 여백은 4px이다. 줄바꿈·대체 글꼴·키보드 포커스 표시·데스크톱 최소 24px 조작 영역을 확보할 때는 행이 커질 수 있다. 정밀도가 낮은 포인터에서는 셀의 최소 높이가 44px(`pointer-coarse:min-h-11`)이다. 나머지 화면의 44px 조작 영역은 MVP 이후 정책이다. 스크린샷의 조밀한 배치를 근거로 기본 높이를 낮추지 않는다.
 
 행 영역 높이는 내용만큼이고 페이지에 남은 높이(최소 240px)까지만 커진다. 동작 열은 오른쪽에 고정하고 `toolbar`(32px) 버튼을 쓰며, 선택 열은 선택을 쓰는 기능이 있는 표에만 둔다([ADR-0037](../../../../../docs/adr/0037-table-filter-consistency.md)).
 
 [Components §15 — Table size](../../../../../docs/contract/components/15-02-platformdatatable-toolbar-and-result-line.md#toolbar-line-and-result-line) · [Table size code](tableSize.ts) · [Header and body styles](TableBody.tsx)
 
-표가 컨테이너보다 좁으면 남는 폭을 사용자가 폭을 바꾸지 않은 일반 열에 기본 폭 비율로 나눠 컨테이너를 채운다(선택·동작 열, 왼쪽 고정 열, 사용자가 조절한 열은 그대로). 컨테이너보다 넓으면 가로로 스크롤한다. 오른쪽 고정 동작 열 왼쪽에는 `border-strong` 1px 선을 둔다. 고정 열의 불투명 표면을 유지하고 그림자와 배경 틴트를 쓰지 않는다. 가로 스크롤의 끝에 닿기 전에는 선 바깥으로 20px 페이드를 표시한다. 열 묶음 경계는 `border-control`로 구분한다. 헤더 글자는 줄바꿈하지 않고 한 줄에서 말줄임(…)하며 전체 이름은 `title`로 준다(정렬·크기 조절 표시는 그대로 보인다). 셀·헤더 좌우 여백은 16px다. 본문 셀은 기존대로 어디서나 줄바꿈한다(#1166).
+표가 컨테이너보다 좁으면 남는 폭을 사용자가 폭을 바꾸지 않은 일반 열에 기본 폭 비율로 나눠 컨테이너를 채운다(선택·동작 열, 왼쪽 고정 열, 사용자가 조절한 열은 그대로). 컨테이너보다 넓으면 가로로 스크롤한다. 오른쪽 고정 동작 열 왼쪽에는 `border-strong` 1px 선을 둔다. 고정 열의 불투명 표면을 유지하고 그림자와 배경 틴트를 쓰지 않는다. 가로 스크롤의 끝에 닿기 전에는 선 바깥으로 20px 페이드를 표시한다. 열 묶음 경계는 `border-control`로 구분한다. 헤더 글자는 줄바꿈하지 않고 한 줄에서 말줄임(…)하며 전체 이름은 `title`로 준다(정렬·크기 조절 표시는 그대로 보인다). 셀·헤더 좌우 여백은 16px다(`rowSize="dense"`는 12px). 본문 셀은 기존대로 어디서나 줄바꿈한다(#1166).
 
 - 헤더 sunken + secondary, 데이터 primary, 수치 우측 정렬+tabular, ID mono. 상태와 범주 label을 구별한다. 열 제목 case는 Typography roles를 따른다.
 - row divider는 border-subtle; checkbox·검색·filter 경계는 border-control. hover에서 focus와 selected checkbox/표식이 사라지지 않는다.<a name="rule-table-control-borders"></a><!-- cite: checkbox·검색·filter 경계는 --><a name="rule-row-focus-on-hover"></a><!-- cite: hover에서 focus와 selected checkbox/표식이 사라지지 않는다 -->

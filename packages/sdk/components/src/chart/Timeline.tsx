@@ -1,4 +1,5 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
 import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
@@ -11,6 +12,7 @@ import type { ChartTrust } from '../state/trustFormat';
 import { ChartCardHeader, ChartTrustFooter } from './analysisChartFrameParts';
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { formatDurationMs, IntervalTable } from './canvasChartTable';
+import { ChartInteractionToolbar } from './ChartInteractionToolbar';
 import { chartToolVariant } from './chartChrome';
 import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
@@ -24,13 +26,15 @@ import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent 
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
+import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
-import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
+import { HEADER_HEIGHT } from './laneTimelineGeometry';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
@@ -72,11 +76,21 @@ export type TimelineProps = {
   overlays?: TimelineOverlay[];
   /** Height of the axis and the rows. The default is 360 px. */
   height?: number;
+  /** Size the axis and rows to the remaining height in a bounded flex column, instead of using `height`. */
+  fill?: boolean;
+  /** Content above the row names, aligned with the time axis. */
+  rowHeader?: ReactNode;
+  /** Show the entire domain and the current view in a strip below the rows. */
+  overview?: boolean;
+  /** Expose the accessible bar table in the toolbar. Defaults to true. */
+  showBarTable?: boolean;
   formatTick?: (time: number) => string;
   /** The shortest time the view goes to, in ms: finer than the data there is nothing to see. A shorter one is widened around its middle. 1 ms when omitted. */
   leastSpan?: number;
-  /** A further line about a bar, for the tooltip, the summary and the screen reader. */
-  describeBar?: (barId: string) => string | undefined;
+  /** Further text about a bar, for the tooltip, the summary and the screen reader. */
+  describeBar?: (barId: string, location: { chunk: TimelineChunk; index: number }) => string | undefined;
+  /** Use a nonempty `describeBar` as the bar name in those three places, replacing the row and palette labels. */
+  describeBarAsName?: boolean;
   description?: ReactNode;
   trust?: ChartTrust;
   assessments?: Assessment[];
@@ -113,6 +127,18 @@ export function Timeline(props: TimelineProps) {
   const root = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null), spacer = useRef<HTMLDivElement>(null), tooltip = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null), overlay = useRef<HTMLCanvasElement>(null), axis = useRef<HTMLCanvasElement>(null);
   const engine = useRef<ReturnType<typeof createTimelineRenderer> | null>(null);
+  const plotBox = useRef<HTMLDivElement>(null);
+  const [fittedHeight, setFittedHeight] = useState<number>();
+  const [plotWidth, setPlotWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const box = plotBox.current;
+    if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
+    const measure = () => { if (box.clientHeight > 0) setFittedHeight(box.clientHeight); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [props.fill, data.revision]);
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
@@ -158,12 +184,17 @@ export function Timeline(props: TimelineProps) {
   const [hover, setHover] = useState<string | null>(null);
   /** Where the keyboard is, for the screen reader; the renderer draws it. */
   const [focusText, setFocusText] = useState('');
-  const [table, setTable] = useState(false);
+  const [showTable, setTable] = useState(false);
+  const table = props.showBarTable !== false && showTable;
   // The page belongs to one query: more chunks of it keep the page.
   const [pageOf, setPageOf] = useState({ revision: data.revision, page: 0 });
   if (pageOf.revision !== data.revision) { setPageOf({ revision: data.revision, page: 0 }); }
-  const summaryId = useId(), helpId = useId();
-  useDockChartHead(summaryId, { acceptsHead: false });
+  const titleId = useId(), summaryId = useId(), helpId = useId();
+  const { targets, layoutActions, setMaximize } = useDockChartHead(summaryId);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const dockToolbar = targets?.toolbar;
+  const ownsTarget = (target: EventTarget | null) =>
+    target instanceof Node && (root.current?.contains(target) || dockToolbar?.contains(target));
 
   const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
   const timesText = (from: number, to: number) => props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
@@ -171,8 +202,10 @@ export function Timeline(props: TimelineProps) {
   const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
   function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
-    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), timesText(start, end), formatDurationMs(end - start, lang), paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
-    const more = describeBar?.(chunk.barId(bar));
+    const more = describeBar?.(chunk.barId(bar), { chunk, index: bar });
+    const times = timesText(start, end), duration = formatDurationMs(end - start, lang);
+    if (props.describeBarAsName && more) return [more, times, duration].join(' · ');
+    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
@@ -181,7 +214,8 @@ export function Timeline(props: TimelineProps) {
     [chosen, fold, rows.placements, rows.rows.length],
   );
   const state: TimelineState = {
-    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
+    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    onPlotWidth: props.overview ? setPlotWidth : undefined,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
@@ -216,16 +250,31 @@ export function Timeline(props: TimelineProps) {
     const { rowHeight } = view.get();
     engine.current?.setRowHeight(rowHeight === 'all' ? view.handHeight : 'all');
   }
+  // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
+  function endDrag(): boolean {
+    const at = engine.current; if (!at?.dragging()) return false;
+    at.dropDrag(); at.clearHover(); setHover(null);
+    return true;
+  }
+  function endPlace(): boolean {
+    const at = engine.current; if (!at || (selectedId === null && !at.focus())) return false;
+    at.clearFocus(); if (selectedId !== null) select(null);
+    at.clearHover(); setHover(null);
+    return true;
+  }
+  const escape = useRef({ endDrag, endPlace });
+  useLayoutEffect(() => { escape.current = { endDrag, endPlace }; });
+  useLayoutEffect(() => view.onEscape({
+    endDrag: () => escape.current.endDrag(),
+    endPlace: () => root.current !== null && root.current.contains(document.activeElement) && escape.current.endPlace(),
+  }), [view]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
-    if (event.defaultPrevented || !at || !(target instanceof Node) || !currentTarget.contains(target) || isEditable(target)) return;
+    if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
     if (onPlot && key === 'Escape') {
-      // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
-      if (at.dragging()) at.dropDrag();
-      else if (selectedId !== null || at.focus()) { at.clearFocus(); if (selectedId !== null) select(null); }
-      else return;
-      event.preventDefault(); event.stopPropagation(); at.clearHover(); setHover(null);
+      // With nothing to end the key is left to the panel around it.
+      if (endDrag() || endPlace()) { event.preventDefault(); event.stopPropagation(); }
       return;
     }
     if (!onPlot && (key === ' ' || key === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;
@@ -236,7 +285,7 @@ export function Timeline(props: TimelineProps) {
     };
     if (event.ctrlKey !== event.metaKey && keyBindingOf(input) === VIEW_UNDO_BINDING) {
       const overlay = target instanceof Element ? target.closest(UNDO_FOCUS_OVERLAY) : null;
-      if (overlay && currentTarget.contains(overlay)) return;
+      if (overlay && ownsTarget(overlay)) return;
       if (!event.repeat && !at.dragging() && at.goBack()) event.preventDefault();
       return;
     }
@@ -297,33 +346,42 @@ export function Timeline(props: TimelineProps) {
     if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), timeText(line.from), timeText(line.to), emptyNames[line.kind], formatDurationMs(line.to - line.from, lang)] };
     const { chunk, bar } = line;
     const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
-    const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id)].filter(Boolean).join(' · ');
+    const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
     return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
   });
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
+  const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
+  const tools = <>
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
+    <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
+      canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
+      actions={{
+        'time.zoomIn': () => engine.current?.zoom(0.8),
+        'time.zoomOut': () => engine.current?.zoom(1.25),
+        'view.all': () => engine.current?.showAll(),
+        'rows.taller': () => engine.current?.resizeRows(1),
+        'rows.shorter': () => engine.current?.resizeRows(-1),
+        undo: () => engine.current?.goBack(),
+      }} />
+  </>;
+  const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (event.target instanceof Node && event.currentTarget.contains(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
-    className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
-    <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
-      subtitle={props.description && <p className="text-xs text-text-muted">{props.description}</p>} actions={<>
-        <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
-        <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
-          canGoBack={canGoBack} table={table} toggleTable={() => { setTable(shown => !shown); }}
-          actions={{
-            'time.zoomIn': () => engine.current?.zoom(0.8),
-            'time.zoomOut': () => engine.current?.zoom(1.25),
-            'view.all': () => engine.current?.showAll(),
-            'rows.taller': () => engine.current?.resizeRows(1),
-            'rows.shorter': () => engine.current?.resizeRows(-1),
-            undo: () => engine.current?.goBack(),
-          }} />
-      </>} />
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
+    className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+    {dockToolbar
+      ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
+          zoom={tools} table={toggleTable && { shown: table, toggle: toggleTable }} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
+          dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
+      : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
+          subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
       {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
-    {unavailable ? <ChartUnavailable /> : <div className="scrollbar-panel overflow-x-auto">
-      <div className="min-w-[352px]">
+    {dockToolbar && description && <div className="px-4">{description}</div>}
+    {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative scrollbar-panel overflow-x-auto', props.fill && 'min-h-0 flex-1 overflow-y-hidden')}>
+      <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
+        {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
         <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
         <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
@@ -345,6 +403,7 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
     </div>}
+    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} />}
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">

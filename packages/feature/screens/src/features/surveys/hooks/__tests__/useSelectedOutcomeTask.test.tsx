@@ -1,5 +1,5 @@
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,17 +8,20 @@ import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { linkedTask } from '../../../../test/fixtures/finding-detail';
 import { surveyVisualFixture } from '../../../../test/fixtures/surveys';
 import { SurveySettings } from '../../components/builder/SurveySettings';
-import {
-  SURVEY_OUTCOME_PICKER_QUERY_KEY,
-  useSelectedOutcomeTask,
-} from '../useSelectedOutcomeTask';
+import { useSelectedOutcomeTask } from '../useSelectedOutcomeTask';
 
 const SYSTEM_ID = surveyVisualFixture.primary_managed_system_id;
-const OTHER_SYSTEM_ID = 'ms-other-system-b';
 const OUTCOME_TASK = {
   ...linkedTask,
+  title: '성과 확인용 첫 번째 Task',
   primary_managed_system_id: SYSTEM_ID,
 };
+const OUTCOME_SURVEY = {
+  ...surveyVisualFixture,
+  type: 'outcome' as const,
+  status: 'draft' as const,
+};
+const OTHER_SYSTEM_ID = 'ms-other-system-b';
 const OTHER_OUTCOME_TASK = {
   ...linkedTask,
   id: 'task-other-system-b',
@@ -26,17 +29,11 @@ const OTHER_OUTCOME_TASK = {
   title: 'Other Managed System outcome task',
   primary_managed_system_id: OTHER_SYSTEM_ID,
 };
-const OUTCOME_SURVEY = {
-  ...surveyVisualFixture,
-  type: 'outcome' as const,
-  status: 'draft' as const,
-};
 const OTHER_OUTCOME_SURVEY = {
   ...OUTCOME_SURVEY,
   id: 'survey-other-system-b',
   primary_managed_system_id: OTHER_SYSTEM_ID,
 };
-
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -82,210 +79,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
-  it('retires the Builder SurveySettings picker page and unobserved search pages on 403 exact read without reverting on observer unmount', async () => {
+describe('Outcome Task picker reads', () => {
+  it('asks again when returning to an earlier search and only offers its new answer', async () => {
     const user = userEvent.setup();
-    let refused = false;
-    let holdListReads = false;
-    const heldListReads: Array<ReturnType<typeof deferred<Response>>> = [];
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input) => {
-        const url = String(input);
-        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
-          if (refused) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
-          return json(OUTCOME_TASK);
-        }
-        if (url.includes('/tasks')) {
-          if (holdListReads) {
-            const next = deferred<Response>();
-            heldListReads.push(next);
-            return next.promise;
-          }
-          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
-        }
-        return json({ items: [] });
-      }),
-    );
-
+    const returnedPage = deferred<Response>();
+    const emptyPage = { items: [], page: { has_more: false, total: 0 } };
+    let defaultReads = 0;
+    const fetchTaskPage = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/tasks') && url.searchParams.get('managed_system_id') === SYSTEM_ID) {
+        if (url.searchParams.has('q')) return json(emptyPage);
+        defaultReads += 1;
+        return defaultReads === 1
+          ? json({ items: [OUTCOME_TASK], page: { has_more: false, total: 1 } })
+          : returnedPage.promise;
+      }
+      return json(emptyPage);
+    });
+    vi.stubGlobal('fetch', fetchTaskPage);
     const client = createFeatureQueryClient();
-    const cachedSearchKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, 'cached-search'] as const;
-    client.setQueryData(cachedSearchKey, { items: [OUTCOME_TASK], page: { has_more: false } });
-
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
-        <SurveySettings
-          survey={OUTCOME_SURVEY}
-          editable
-          outcomeTaskId={null}
-          outcomeTask={null}
-          hasOutcomeTask={false}
-          outcomeTaskLoading={false}
-          outcomeTaskLoadError={false}
-          onOutcomeTaskChange={vi.fn()}
-          onOutcomeTaskClear={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-
-    // Wait for initial list and exact reads to succeed.
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(
-      client.getQueryData([...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, '']),
-    ).toEqual({ items: [OUTCOME_TASK], page: { has_more: false } });
-
-    // Lose access: exact read returns 403 promptly while list re-read is held.
-    refused = true;
-    holdListReads = true;
-    act(() => {
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-    });
-
-    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
-
-    // Unobserved cached search page is removed from cache.
-    expect(client.getQueryCache().find({ queryKey: cachedSearchKey, exact: true })).toBeUndefined();
-
-    // Opening Builder's SurveySettings picker while list re-read is held must not show the cached row.
-    const picker = screen.getByRole('combobox');
-    await user.click(picker);
-    expect(
-      screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
-    ).not.toBeInTheDocument();
-
-    // Unmounting the picker observer while the post-refusal list read is still held must not revert cached data (FSC-08).
-    rerender(
-      <QueryClientProvider client={client}>
-        <ExactTaskProbe taskId={null} />
-      </QueryClientProvider>,
-    );
-    expect(
-      client.getQueryData([...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, '']),
-    ).toBeUndefined();
-
-    // Remounting and supplying new authorized list evidence allows the row to return.
-    holdListReads = false;
-    rerender(
-      <QueryClientProvider client={client}>
-        <ExactTaskProbe taskId={null} />
-        <SurveySettings
-          survey={OUTCOME_SURVEY}
-          editable
-          outcomeTaskId={null}
-          outcomeTask={null}
-          hasOutcomeTask={false}
-          outcomeTaskLoading={false}
-          outcomeTaskLoadError={false}
-          onOutcomeTaskChange={vi.fn()}
-          onOutcomeTaskClear={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-
-    const remountedPicker = screen.getByRole('combobox');
-    await user.click(remountedPicker);
-    expect(
-      await screen.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
-    ).toBeVisible();
-  });
-
-  it('retires only the selected Managed System picker pages on 403 exact read and withholds stale options during a 500 list failure before recovering (C29)', async () => {
-    const user = userEvent.setup();
-    let refusedSystemA = false;
-    let failListSystemB = false;
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input) => {
-        const url = String(input);
-        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
-          if (refusedSystemA) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
-          return json(OUTCOME_TASK);
-        }
-        if (url.includes('/tasks')) {
-          const parsed = new URL(url, 'http://localhost');
-          const managedSystemId = parsed.searchParams.get('managed_system_id');
-          if (managedSystemId === OTHER_SYSTEM_ID) {
-            if (failListSystemB) {
-              return json({ code: 'internal.error', message: 'Temporary error' }, 500);
-            }
-            return json({ items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
-          }
-          if (managedSystemId === SYSTEM_ID) {
-            return json({ items: [OUTCOME_TASK], page: { has_more: false } });
-          }
-        }
-        return json({ items: [] });
-      }),
-    );
-
-    const client = createFeatureQueryClient();
-    const systemASearchKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, 'search-a'] as const;
-    const systemBDefaultKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, OTHER_SYSTEM_ID, ''] as const;
-    const systemBSearchKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, OTHER_SYSTEM_ID, 'search-b'] as const;
-    client.setQueryData(systemASearchKey, { items: [OUTCOME_TASK], page: { has_more: false } });
-    client.setQueryData(systemBSearchKey, { items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
-
-    // 1. Warm Builder SurveySettings in Managed System B, then leave Builder in the same session.
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <SurveySettings
-          survey={OTHER_OUTCOME_SURVEY}
-          editable
-          outcomeTaskId={null}
-          outcomeTask={null}
-          hasOutcomeTask={false}
-          outcomeTaskLoading={false}
-          outcomeTaskLoadError={false}
-          onOutcomeTaskChange={vi.fn()}
-          onOutcomeTaskClear={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(client.getQueryData(systemBDefaultKey)).toEqual({
-      items: [OTHER_OUTCOME_TASK],
-      page: { has_more: false },
-    });
-
-    // 2. Open exact Task read for Managed System A, then lose access to A while keeping B.
-    rerender(
-      <QueryClientProvider client={client}>
-        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-
-    refusedSystemA = true;
-    act(() => {
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-    });
-    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
-
-    // System A's search page is retired; System B's default and search pages stay cached.
-    expect(client.getQueryCache().find({ queryKey: systemASearchKey, exact: true })).toBeUndefined();
-    expect(client.getQueryData(systemBDefaultKey)).toEqual({
-      items: [OTHER_OUTCOME_TASK],
-      page: { has_more: false },
-    });
-    expect(client.getQueryData(systemBSearchKey)).toEqual({
-      items: [OTHER_OUTCOME_TASK],
-      page: { has_more: false },
-    });
-
-    // 3. Reopen Builder in Managed System B while B's Task list has a temporary 500 (C29):
-    // stale cached rows are withheld while the list read is in error, then become selectable on recovery.
-    failListSystemB = true;
     const onOutcomeTaskChange = vi.fn();
-    rerender(
+    render(
       <QueryClientProvider client={client}>
         <SurveySettings
-          survey={OTHER_OUTCOME_SURVEY}
+          survey={OUTCOME_SURVEY}
           editable
           outcomeTaskId={null}
           outcomeTask={null}
@@ -298,25 +115,190 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await user.click(screen.getByRole('combobox'));
+    const listbox = within(screen.getByRole('listbox'));
+    expect(await listbox.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }))
+      .toBeVisible();
+    const search = screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder);
+    await user.type(search, 'other');
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' }))
+      .toBeVisible();
+
+    await user.clear(search);
+    await waitFor(() => expect(defaultReads).toBe(2));
+    expect(listbox.queryByRole('option')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('불러오는 중…');
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onOutcomeTaskChange).not.toHaveBeenCalled();
+
+    await act(async () => returnedPage.resolve(json(emptyPage)));
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' }))
+      .toBeVisible();
+    expect(listbox.queryByRole('option')).not.toBeInTheDocument();
+  });
+
+  it('keeps the selected exact title visible beside a failed candidate search in Builder', async () => {
+    const user = userEvent.setup();
+    const exactTitle = '정확 조회의 Task 제목';
+    const taskRequests = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return json({ ...OUTCOME_TASK, title: exactTitle });
+      }
+      if (url.searchParams.has('q')) {
+        return json({ code: 'service.unavailable', message: 'Unavailable' }, 503);
+      }
+      return json({ items: [OUTCOME_TASK], page: { has_more: false, total: 1 } });
+    });
+    vi.stubGlobal('fetch', taskRequests);
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveySettings
+          survey={OUTCOME_SURVEY}
+          editable
+          outcomeTaskId={OUTCOME_TASK.id}
+          outcomeTask={OUTCOME_TASK}
+          hasOutcomeTask
+          outcomeTaskLoading={false}
+          outcomeTaskLoadError={false}
+          onOutcomeTaskChange={vi.fn()}
+          onOutcomeTaskClear={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
 
     const picker = screen.getByRole('combobox');
+    await waitFor(() => expect(picker).toHaveTextContent(exactTitle));
     await user.click(picker);
-    expect(
-      screen.queryByRole('option', {
-        name: new RegExp(OTHER_OUTCOME_TASK.display_id),
-      }),
-    ).toBeNull();
-    expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
 
-    // Once B's list read succeeds, the candidate is selectable again.
+    expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
+    expect(picker).toHaveTextContent(exactTitle);
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
+    expect(taskRequests.mock.calls.filter(([input]) => String(input).endsWith(`/tasks/${OUTCOME_TASK.id}`)))
+      .toHaveLength(1);
+  });
+
+  it('does not replay an earlier picker answer after a 403 exact read and an observer remount (C27)', async () => {
+    const user = userEvent.setup();
+    const heldList = deferred<Response>();
+    const page = { items: [OUTCOME_TASK], page: { has_more: false } };
+    let refused = false;
+    let heldListReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return refused
+          ? json({ code: 'permission.denied', message: 'Forbidden' }, 403)
+          : json(OUTCOME_TASK);
+      }
+      if (!refused) return json(page);
+      heldListReads += 1;
+      return heldListReads === 1 ? heldList.promise : json(page);
+    }));
+    const client = createFeatureQueryClient();
+    const settings = (
+      <SurveySettings
+        survey={OUTCOME_SURVEY}
+        editable
+        outcomeTaskId={null}
+        outcomeTask={null}
+        hasOutcomeTask={false}
+        onOutcomeTaskChange={vi.fn()}
+        onOutcomeTaskClear={vi.fn()}
+      />
+    );
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+        {settings}
+      </QueryClientProvider>,
+    );
+    const candidate = { name: new RegExp(OUTCOME_TASK.display_id) };
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    refused = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    await user.click(screen.getByRole('combobox'));
+    await waitFor(() => expect(heldListReads).toBe(1));
+    expect(screen.queryByRole('option', candidate)).not.toBeInTheDocument();
+
+    rerender(<QueryClientProvider client={client}>{null}</QueryClientProvider>);
+    await act(async () => heldList.resolve(json(page)));
+    rerender(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+    expect(heldListReads).toBe(2);
+  });
+
+  it('withholds stale options during a 500 in another Managed System and recovers on a fresh read (C29)', async () => {
+    const user = userEvent.setup();
+    const onOutcomeTaskChange = vi.fn();
+    let refusedSystemA = false;
+    let failListSystemB = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return refusedSystemA
+          ? json({ code: 'permission.denied', message: 'Forbidden' }, 403)
+          : json(OUTCOME_TASK);
+      }
+      if (url.searchParams.get('managed_system_id') === OTHER_SYSTEM_ID) {
+        return failListSystemB
+          ? json({ code: 'internal.error', message: 'Temporary error' }, 500)
+          : json({ items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
+      }
+      return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+    }));
+    const client = createFeatureQueryClient();
+    const settings = (
+      <SurveySettings
+        survey={OTHER_OUTCOME_SURVEY}
+        editable
+        outcomeTaskId={null}
+        outcomeTask={null}
+        hasOutcomeTask={false}
+        onOutcomeTaskChange={onOutcomeTaskChange}
+        onOutcomeTaskClear={vi.fn()}
+      />
+    );
+    const { rerender } = render(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    const candidate = { name: new RegExp(OTHER_OUTCOME_TASK.display_id) };
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', candidate)).toBeVisible();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    refusedSystemA = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    failListSystemB = true;
+    rerender(<QueryClientProvider client={client}>{settings}</QueryClientProvider>);
+    const picker = screen.getByRole('combobox');
+    await user.click(picker);
+    expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
+    expect(screen.queryByRole('option', candidate)).not.toBeInTheDocument();
+
     failListSystemB = false;
-    await act(async () => {
-      await client.refetchQueries({ queryKey: systemBDefaultKey, exact: true });
-    });
-    const option = await screen.findByRole('option', {
-      name: new RegExp(OTHER_OUTCOME_TASK.display_id),
-    });
+    await user.keyboard('{Escape}');
+    await user.click(picker);
+    const option = await screen.findByRole('option', candidate);
     expect(option).toBeVisible();
     await user.click(option);
     expect(onOutcomeTaskChange).toHaveBeenCalledWith(OTHER_OUTCOME_TASK.id);

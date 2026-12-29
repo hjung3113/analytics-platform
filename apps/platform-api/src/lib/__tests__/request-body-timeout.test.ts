@@ -66,7 +66,7 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
     const exchange = await slowPost(port, '/long', { bytes: 100, tickMs: 40 });
     expect(exchange.status).toBe('HTTP/1.1 408 Request Timeout');
     expect(exchange.closedAfterMs).toBeGreaterThanOrEqual(LONG_MS - 40);
-  }, 15_000);
+  });
 
   it.each([
     ['an unmatched path (the not-found handler reads the body first)', '/missing', 'HTTP/1.1 408 Request Timeout', 1],
@@ -83,7 +83,7 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
     expect(timeoutAnswersAsked.size).toBe(asked);
     expect(exchange.bytesSent).toBeLessThan(SLOW_BYTES);
     expect(exchange.closedAfterMs).toBeLessThan(CLIENT_GIVE_UP_MS / 2);
-  }, 10_000);
+  });
 
   it('refuses a route whose budget is above the server backstop, which would cut it first', () => {
     const backstopped = Fastify({ requestTimeout: 1_000 });

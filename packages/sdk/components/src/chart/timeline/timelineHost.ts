@@ -1,9 +1,10 @@
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { paintRangeBand } from '../chartMarks';
-import { clampView, HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 import { plainGesture, type GestureOf, type TimelineGesture, type TimelinePart } from './timelineGestures';
 import type { ViewRun } from './timelineView';
+import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 /** The time, size and scroll one frame is drawn with. */
 export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number };
@@ -77,6 +78,8 @@ export type TimelineScene = {
   press: (x: number, y: number) => void;
   /** A frame was drawn. */
   painted?: (frame: TimelineFrame) => void;
+  /** The timeline container resized or its scrollbar changed. */
+  onResize?: (plotWidth: number) => void;
   /** The offset supplied by the scene. `null` means there is no box to draw. */
   look?: (restore?: boolean) => number | null;
   box?: { visible: () => boolean; restore: () => number | null };
@@ -154,14 +157,17 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
-    const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
     const contentHeight = scene.contentHeight(); const nextHeight = plotHeight(scene.boxHeight());
+    // Layout of the rows can add or remove the scrollbar before the outer box changes.
+    if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
+    if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
+    const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
     if (key === sizeKey) return;
     sizeKey = key; width = nextWidth; height = nextHeight;
-    scroll.style.height = `${height}px`; spacer.style.height = `${contentHeight}px`;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
+    scene.onResize?.(width - gutter);
     restyle();
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
@@ -218,6 +224,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     drawOverlay(next);
     if (drawn !== next) return;
     scene.painted?.(next);
+    if (destroyed) return;
     if (drawn === next && hoverOfFrame && last) refreshHover(last, next, changed);
   }
   function drawAxis(next: TimelineFrame) {
@@ -292,9 +299,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame);
     tooltipFrame = requestAnimationFrame(() => { tooltipFrame = null; place(); });
   }
-  function inBounds([from, to]: readonly [number, number]): [number, number] {
-    const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
-    return clampView([from - missing, to + missing], whole());
+  function inBounds(range: readonly [number, number]): [number, number] {
+    return clampTimeRange(range, whole(), scene.leastSpan?.() ?? 0);
   }
   function setView(next?: readonly [number, number]) {
     const time = inBounds(next ?? view), changed = time[0] !== view[0] || time[1] !== view[1];
@@ -303,8 +309,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     schedule();
   }
   function zoom(factor: number, anchor = 0.5, from: readonly [number, number] = view) {
-    const [start, end] = scene.domain(); const span = from[1] - from[0]; const next = Math.min(end - start, Math.max(Math.min(scene.leastSpan?.() ?? 1, end - start), span * factor));
-    const at = from[0] + span * anchor - next * anchor; setView([at, at + next]);
+    setView(zoomTimeRange(from, factor, anchor, scene.domain(), scene.leastSpan?.()));
   }
   const partAt = (event: MouseEvent): TimelinePart | null => {
     const inNames = event.clientX - canvas.getBoundingClientRect().left < gutter;
@@ -314,18 +319,18 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // Preserve vertical trackpad/document scrolling unless the user requests a gesture of the chart.
     const part = partAt(event), gesture = part && gestureOf(event, part);
     // Browsers turn Shift+wheel sideways, some of them only in the scroll it causes.
-    const turn = event.deltaY || (analysis && event.shiftKey ? event.deltaX : 0);
+    const turn = wheelTurn(event, Boolean(analysis));
     if (!gesture || gesture === 'press' || !turn) return;
     event.preventDefault();
     // A drag that is under way keeps the view to itself.
     if (!drawn || (analysis && drag)) return;
     analysis?.begin('wheel');
     const bounds = canvas.getBoundingClientRect(), { plotWidth } = drawn;
-    if (gesture === 'time.pan' || gesture === 'view.drag') { const by = turn / Math.max(1, plotWidth) * (view[1] - view[0]); setView([view[0] + by, view[1] + by]); }
+    if (gesture === 'time.pan' || gesture === 'view.drag') setView(panTimeRange(view, turn, plotWidth));
     if (gesture === 'rows.zoom' || gesture === 'both.zoom') analysis?.resizeRows(analysis.rowHeight() * ROW_STEP ** -Math.sign(turn), event.clientY - bounds.top);
     if (gesture === 'time.zoom' || gesture === 'both.zoom') {
       const anchor = event.clientX ? Math.max(0, Math.min(1, (event.clientX - bounds.left - gutter) / Math.max(1, plotWidth))) : 0.5;
-      zoom(Math.exp(Math.max(-1, Math.min(1, turn * 0.002))), anchor);
+      zoom(wheelZoomFactor(turn), anchor);
     }
     analysis?.onViewChange?.();
   }
@@ -446,6 +451,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   resize();
   return {
     color, font, schedule,
+    plotWidth: () => width - gutter,
     /** Paint synchronously when an export needs the first frame. */
     drawNow() {
       if (raf !== null) cancelAnimationFrame(raf);

@@ -1,91 +1,14 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
-import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { getTask, listTasks } from '../../../lib/api/tasks';
+import { getTask } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
 import {
-  clearAnswer,
   isFinalAnswer,
   withdrawOnRefusal,
   withdrawsRecord,
 } from '../../../lib/query/refused-read';
-
-export const SURVEY_OUTCOME_PICKER_QUERY_KEY = ['tasks', 'survey-outcome-picker'] as const;
-
-/**
- * Shared scoped Task picker list read for Create and Builder (#4989).
- * Refused reads withdraw cached pages; failed or pending reads mark the list unavailable so
- * stale candidates are never presented as selectable results.
- */
-export function useOutcomeTaskPickerList(args: {
-  systemId: string;
-  search: string;
-  enabled: boolean;
-}) {
-  const { systemId, search, enabled } = args;
-  const query = useQuery({
-    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId, search],
-    queryFn: ({ signal }) =>
-      listTasks({
-        managed_system_id: systemId,
-        ...(search.trim() ? { q: search.trim() } : {}),
-        limit: 20,
-        signal,
-      }),
-    enabled: enabled && Boolean(systemId),
-    retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
-  });
-  return {
-    items: query.data?.items,
-    listUnavailable: Boolean(query.isError || query.isPending),
-    isError: query.isError,
-    isLoading: query.isLoading,
-    isFetching: query.isFetching,
-  };
-}
-
-/**
- * Retires every cached Task picker list page for the selected Managed System (Create and Builder
- * share the same key family) when an exact Task read is refused, cancelling any pre-refusal
- * in-flight list read so a later unmount cannot revert the cache back to the refused row (FSC-08).
- * Pages of other Managed Systems stay intact. Observed enabled pickers for that system start a
- * fresh list read; new authorized list evidence is required before any row returns.
- */
-function retireOutcomeTaskPickerPages(client: QueryClient, systemId: string): void {
-  if (!systemId) return;
-  const queries = client.getQueryCache().findAll({
-    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId],
-  });
-  const toClearOnly: Query[] = [];
-  const toClearAndAsk: Query[] = [];
-
-  for (const query of queries) {
-    if (query.getObserversCount() === 0 || query.isDisabled()) {
-      toClearOnly.push(query);
-      continue;
-    }
-    if (
-      query.state.status === 'error' &&
-      query.state.data === undefined &&
-      query.state.fetchStatus === 'idle'
-    ) {
-      continue;
-    }
-    if (query.state.data !== undefined || query.state.fetchStatus !== 'idle') {
-      toClearAndAsk.push(query);
-    }
-  }
-
-  notifyManager.batch(() => {
-    for (const query of toClearOnly) clearAnswer(client, query);
-    for (const query of toClearAndAsk) {
-      clearAnswer(client, query);
-      void query.fetch().catch(() => undefined);
-    }
-  });
-}
 
 /**
  * Exact read for a user-chosen outcome Task ID (#4989).
@@ -93,8 +16,6 @@ function retireOutcomeTaskPickerPages(client: QueryClient, systemId: string): vo
  * ID (`staleTime: 0`). Absence from a picker list alone never clears it; while reading, refused,
  * or failed, the chosen Task is not confirmed (`task` is `null`) so Create stays disabled until it
  * is confirmed or cleared. A failed (non-refusal) read exposes `retryFailure` for in-place retry.
- * A refused exact read also retires the selected Managed System's Task picker list pages so
- * clearing the choice cannot expose a cached row before new authorized list evidence arrives.
  */
 export function useSelectedOutcomeTask(
   taskId: string | null,
@@ -106,7 +27,6 @@ export function useSelectedOutcomeTask(
   retryFailure: RereadFailure | undefined;
   dataUpdatedAt: number;
 } {
-  const queryClient = useQueryClient();
   const active = options.enabled && taskId !== null && options.systemId !== '';
   const activeKey = active ? `${options.systemId}:${taskId}` : null;
   const [retrying, setRetrying] = React.useState<{ key: string; gen: number } | null>(null);
@@ -120,16 +40,14 @@ export function useSelectedOutcomeTask(
     enabled: active,
     staleTime: 0,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<TaskDetailDto>(() => {
-      retireOutcomeTaskPickerPages(queryClient, options.systemId);
-      return [];
-    }),
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
 
   const isIdle = !query.isFetching && !query.isPaused;
   const confirmed =
     active &&
     query.isSuccess &&
+    !query.isPlaceholderData &&
     isIdle &&
     query.data !== undefined &&
     query.data.id === taskId &&

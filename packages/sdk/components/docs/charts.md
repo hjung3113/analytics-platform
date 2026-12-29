@@ -135,6 +135,12 @@ const drawn = data.chunks.filter(chunk => rows.placements.has(chunk.key));
 const sums = sumTimelineRange(drawn, columnsByKey, basis, [from, to]);
 ```
 
+### 시간선 조각 해독 (`decodeTimelineChunk`)
+
+열 묶음 조각 응답(`ColumnarRows`) 하나를 `TimelineChunk`·`TimelineColumns`·창에 자른 `gaps`로 바꾸는 순수 함수다(#4934). 고정 열은 `type`(사전: `bar`·`gap`·`unknown`), `id`, `start`, `end`(정수 ms)이며, `count: 0`과 빈 열 객체는 유효한 빈 조각이다. `bar`는 응답 순서대로 typed array에 담고 `start < from`인 앞쪽 막대 수(끝이 정확히 `from`인 막대 포함)를 `carried`로 센다. `gap`·`unknown`은 막대에서 빼고 `[from, to)`로 잘라 돌려주므로 여러 조각에 걸친 결측이 겹치지 않는다. 받아들인 `gap`·`unknown` 행은 행마다 구간 하나를 내므로 `end === from`이라 잘랐을 때 길이가 없는 행도 `from === to`인 구간으로 돌아온다. 길이가 없는 구간은 메뉴가 `Timeline`에 넘기기 전에 뺀다(해칭·범례·표가 `gaps`를 읽는다). `kindOf`는 사전 번호 조합마다 한 번만 부른다. `barId`는 id 열만 잡아 전체 응답을 붙잡지 않는다.
+
+다음 입력은 깨진 조각이 빈 시간으로 보이지 않게(훅이 실패 조각으로 다루도록) 데이터 값을 되풀이하지 않고 규칙과 행 번호를 담아 예외를 던진다: 열 누락·모양·길이 불일치, 알 수 없는 `type`, 막대 `id` 누락·중복, 비정수 시각, `end < start`, 비단조 `start`, 창 `[from, to)`에 닿지 않는 행(`start < to && end >= from` 밖), `kindOf`가 `undefined`이거나 `0..65535` 정수가 아닌 값.
+
 ## 플랫폼 밖의 Chart Frame (`AnalysisChartFrame`, #1953 C)
 
 `PlatformProvider` 없이 `I18nProvider`와 `@ap/ui` CSS만으로 `AnalysisChartFrame`을 그린다. Zoom·Brush·로컬 선택·지점 선택(`pointActivation`·`pointActions`·`isPointSelectable`)·툴팁·같은 데이터 표·`selectionActions`·`초기화`는 플랫폼 안과 같다. Compare는 숨기고 Annotate와 `분석 구간으로 적용`은 비활성화 사유를 표시한다. 구간 선택은 Chart Local State라 페이지가 `selectionActions`로 자기 동작을 붙인다.
@@ -160,9 +166,12 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 ```
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
+- 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
+- 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.
+- 산점도와 시간선의 왼쪽과 폭이 같으면 두 플롯에서 같은 시각이 같은 가로 위치에 놓인다. 눈금 글의 가운데를 눈금선에 맞춘다. 플롯이 캔버스 오른쪽 끝에 닿아 마지막 글이 잘릴 때만 글의 오른쪽 끝을 눈금선에 맞춘다. 시간선이 있으면 산점도 플롯 위의 휠(`time.zoom`·`both.zoom`·`time.pan`, 개인 `chartKeys` 포함)로 같은 보기를 움직인다. 두 차트에서 이어서 돌린 휠은 한 걸음으로 되돌린다. 세로축, 표·CSV·요약은 모든 점을 기준으로 한다.
 - 다른 화면 요소에서 막대를 찾아갈 때는 `view.revealBar(id)`를 쓴다. [행 위치 복원](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#행-위치-복원).
 - 다른 차트의 휠을 이으려면 `view.set(next, { by: 'person', run: 'wheel' })`을 쓴다. 다음 휠에 쓸 보기는 그리기 전에도 `view.get()`으로 읽을 수 있다.
 - `leastSpan`(ms)은 보기가 가장 짧아질 수 있는 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. `view.set`으로 더 짧은 시간을 주면 가운데를 지키며 이만큼 넓힌다. 기본은 1ms다.
@@ -196,3 +205,5 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다.
 
 2026-12-28 / #4934: 추가(기존 동작 불변). 시간선 데이터 타입 `TimelineChunk`·`TimelineData`·`TimelinePlacement`·`TimelineRows`·`TimelinePaint`·`TIMELINE_NO_ROW`와 순수 계산 함수 `placeTimelineBars`·`paintTimelineBars`·`sumTimelineRange` 및 타입 `TimelineColumns`·`TimelineRowBasis`·`TimelineRangeSums`.
+
+2026-12-28 / #4934: 추가(기존 동작 불변). 열 묶음 시간선 조각 해독 함수 `decodeTimelineChunk`와 타입 `TimelineChunkDecodeSpec`·`TimelineChunkGap`·`DecodedTimelineChunk`.

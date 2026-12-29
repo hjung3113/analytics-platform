@@ -13,7 +13,6 @@ import { GROUPS, L1, baseSupport, gateOf, holdableStore, menu, mountScreen, peri
 beforeEach(prepareScreen);
 afterEach(resetScreen);
 
-const TIMEOUT = 15_000;
 const LOADING_REASON = '뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.';
 const FAILED_REASON = '뷰의 패널을 다시 불러오지 못했습니다. 뷰 목록에서 다시 시도하거나 뷰를 다시 여세요.';
 
@@ -258,7 +257,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     net.offline = false;
     await net.release('list');
     expect(copies(store.rows.values())).toEqual([]);
-  }, TIMEOUT);
+  });
 
   it('closes a dialog opened before renewal, shows the block on the new screen, and refuses the pre-renewal start with zero store.save calls (C5)', async () => {
     const { user, net, renew } = await open();
@@ -288,7 +287,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     expect(directRes).toMatchObject({ ok: false, reason: 'unavailable' });
     expect(net.saves).toEqual([]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it.each(WAYS)('once the panels are back a new view holds them (%s)', async (_way, copy) => {
     const { user, store, net } = await renewed('running');
@@ -296,7 +295,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await shows('first');
     await copy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('ends the block after a failed read is retried and succeeds, and saves the restored panels', async () => {
     const { user, store, net } = await renewed('failed');
@@ -313,7 +312,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
 
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('allows saving panels made since the renewal as a new view', async () => {
     const { user, store, net } = await renewed('running');
@@ -322,7 +321,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: panelsOf('trend') }]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('re-watches made panels after a Scope change while awaiting renewal (C1)', async () => {
     const { user, store, net } = await renewed('failed');
@@ -343,7 +342,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
     net.offline = false;
-  }, TIMEOUT);
+  });
 
   it.each(READS)('blocks while the page is away before the new Scope panel slot registers, then saves a made panel (%s, C1)', async (read, reason) => {
     const { user, store, net, holdScope, releaseScope, renew } = await openGated();
@@ -381,7 +380,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
     net.offline = false;
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it.each(['renew-scope-renew', 'scope-then-renew'] as const)('keeps blocking across renewal/Scope orders while the slot has not registered (%s, C1)', async order => {
     const { user, store, net, holdScope, releaseScope, renew } = await openGated();
@@ -424,7 +423,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('allows a screen without panels once the page is there after Scope validation (C1)', async () => {
     const { user, store, net, holdScope, releaseScope, renew } = await openGated(mine, { withPanels: false });
@@ -447,7 +446,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY' }]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it.each(['running', 'failed'] as const)('keeps startSave.refused=blocked while overwrite() and saveToSelected() answer not-reopened, and slot block comes first (C2, %s)', async read => {
     const { user, net } = await renewed(read);
@@ -481,7 +480,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     act(() => { setSlotBlock(undefined); });
     net.offline = false;
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('reopens the current view via My Menus even while the picker list failed, lifting the block (C3)', async () => {
     const { user, store, net } = await renewed('failed');
@@ -501,7 +500,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
     net.offline = false;
-  }, TIMEOUT);
+  });
 
   it('updates the shown block text from failed to loading when a list read starts via listRevision (C6)', async () => {
     const { user, net } = await renewed('failed');
@@ -522,21 +521,21 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     expect(screen.queryByText(FAILED_REASON)).toBeNull();
     await user.keyboard('{Escape}');
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('stays allowed when a condition set is open during renewal', async () => {
     const { user, store, net } = await renewed('running', condSet);
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본' }]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('stays allowed on a screen without panels during renewal', async () => {
     const { user, store, net } = await renewed('running', mine, { withPanels: false });
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본' }]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('refuses direct saveAs of a menu-view while blocked (and even if startSave was taken too early), but allows a condition-set', async () => {
     const { store, net } = await renewed('running');
@@ -554,7 +553,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await act(async () => { menuRes = await earlyStart.saveAs({ name: '늦은 시작', kind: 'menu-view' }); });
     expect(menuRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
     expect(copies(store.rows.values()).filter(v => v.kind === 'menu-view')).toEqual([]);
-  }, TIMEOUT);
+  });
 
   it.each(['held', 'failed'] as const)('refuses new menu view after renewal, list success while Scope check runs, then Scope failure with %s list, and saves panels once page returns (C1 recheck 2)', async nextList => {
     const { user, store, net, holdScope, failScope, renew } = await openGated();
@@ -597,7 +596,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await shows('first');
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('first') }]);
-  }, TIMEOUT);
+  });
 
   it.each([
     { row: 'nothing open', kind: 'none', expected: 'allowed' },
@@ -677,7 +676,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     }
     await env.net.release('list');
     await env.releaseScope();
-  }, TIMEOUT);
+  });
 
   it('#4868 reload: body mounted, list held then failed disables with each reason and zero store.save, then saves panels once list ends', async () => {
     const { user, store, net } = await openGated(mine, { reloadId: mine.id, holdInitial: true, holdInitialScope: false });
@@ -711,7 +710,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
 
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('#4868 Scope change without a renewal: body mounted, list held then failed disables with each reason and zero store.save, then saves panels', async () => {
     const { user, store, net } = await open();
@@ -747,7 +746,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
 
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('RECHECK3 C1: renewal, Scope B page away, list ends, then Scope C valid with list held blocks until Scope C list ends', async () => {
     const { user, store, net, holdScope, releaseScope, renew } = await openGated();
@@ -786,7 +785,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await shows('first');
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'SLSI', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('RECHECK3 C7: menu requiring a Scope with none in the address and view kept from tab blocks while list held/failed, unavailable after list, then saves once Scope is chosen', async () => {
     const { user, store, net } = await openGated(mine, { scopeId: null, reloadId: mine.id, holdInitial: true, holdInitialScope: false });
@@ -828,7 +827,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
     await shows('first');
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'MEM', panels: mine.panels }]);
-  }, TIMEOUT);
+  });
 
   it('never blocked: made panels in new Scope without renewal, deleted view once list ends, view without panels, condition set, screen without panels, host reading no lists', async () => {
     // 1. Made panels in the new Scope (no renewal, list held).
@@ -936,7 +935,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
       expect(res).toMatchObject({ ok: true });
       await net.release('list');
     }
-  }, TIMEOUT);
+  });
 
   it('never stays blocked after the renewal list judged arrival and user-made panels are cleared', async () => {
     const { user, store, net } = await renewed('running');
@@ -951,7 +950,7 @@ describe('case 3 & #4868: «save as new view» while the open view has not reach
 
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: null }]);
-  }, TIMEOUT);
+  });
 });
 
 describe('C6: freshly opened view by ID before the list holds it', () => {
@@ -1014,7 +1013,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(heldByViewId).toBeNull();
     await openSaveMenu(user, '새 뷰로 저장');
     expect(screen.queryByRole('menuitem', { name: '현재 뷰에 저장' })).toBeNull();
-  }, TIMEOUT);
+  });
 
   it.each([
     ['denied', 'denied'],
@@ -1056,7 +1055,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(heldByViewId).not.toBe(other.id);
     expect(screen.queryByText('패널: second')).toBeNull();
     expect(savedViews.selected?.view.id).not.toBe(other.id);
-  }, TIMEOUT);
+  });
 
   it('ignores an older list that no longer gives a view when a newer by-ID pick resolves (C4)', async () => {
     const { store, net } = await open();
@@ -1090,7 +1089,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(pickResult).toMatchObject({ ok: true });
     expect(heldByViewId).toBe(other.id);
     await shows('second');
-  }, TIMEOUT);
+  });
 
   it.each([
     ['denied', 'denied'],
@@ -1137,7 +1136,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(screen.queryByText('패널: second')).toBeNull();
     expect(savedViews.selected?.view.id).not.toBe(other.id);
     net.offline = false;
-  }, TIMEOUT);
+  });
 
   it('opens a by-ID pick when this screen has only failed lists and no finished list (C4)', async () => {
     const { net, renew } = await open();
@@ -1155,7 +1154,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(heldByViewId).toBe(other.id);
     await shows('second');
     net.offline = false;
-  }, TIMEOUT);
+  });
 });
 
 describe('case 3 with shared workspace (useWorkspacePanels): handed out after renewal', () => {
@@ -1217,7 +1216,7 @@ describe('case 3 with shared workspace (useWorkspacePanels): handed out after re
     await settle();
     const made = ([...store.rows.values()] as MenuView[]).find(v => v.name === '워크스페이스 복사본');
     expect(made?.panels).toEqual(mine.panels);
-  }, TIMEOUT);
+  });
 
   it('never blocked on tab return with kept panels while the list is held (real useWorkspacePanels)', async () => {
     const user = userEvent.setup();
@@ -1279,7 +1278,7 @@ describe('case 3 with shared workspace (useWorkspacePanels): handed out after re
     const made = ([...store.rows.values()] as MenuView[]).find(v => v.name === '탭 복귀 복사본');
     expect(made?.panels).toEqual(mine.panels);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('blocks «새 뷰로 저장» and the first step of sharing with loading reason on a My Menu arrival pick without X (#4880)', async () => {
     const user = userEvent.setup();
@@ -1332,5 +1331,5 @@ describe('case 3 with shared workspace (useWorkspacePanels): handed out after re
     const made = ([...store.rows.values()] as MenuView[]).find(v => v.name === '공유 뷰');
     expect(made?.panels).toEqual(mine.panels);
     await net.release('list');
-  }, TIMEOUT);
+  });
 });

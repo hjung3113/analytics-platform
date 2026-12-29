@@ -39,7 +39,7 @@ function mount(slots: PlatformSlots = {}, permissions: Parameters<typeof testSes
 const sectionButton = () => document.querySelector('[data-section-undeclared="g-dark"]') as HTMLElement | null;
 const openSwitcher = () => fireEvent.click(screen.getByRole('button', { name: /시스템 및 플랫폼 메뉴/ }));
 
-describe('section- and space-wide undeclared (#2201)', { timeout: 15_000 }, () => {
+describe('section- and space-wide undeclared (#2201)', () => {
   it('draws an all-undeclared section on the rail as a dimmed, non-navigable button named with its permission', async () => {
     mount(slot(LISTED));
     await screen.findByText('screen content');

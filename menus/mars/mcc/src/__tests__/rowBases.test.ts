@@ -1,4 +1,4 @@
-import { placeTimelineBars, type TimelineColumns, type TimelinePlacement } from '@ap/components';
+import { TIMELINE_NO_ROW, placeTimelineBars, sumTimelineRange, type TimelineChunk, type TimelineColumns, type TimelinePlacement } from '@ap/components';
 import { describe, expect, it } from 'vitest';
 import {
   mccRowBasis,
@@ -64,10 +64,9 @@ describe('mccRowBasis', () => {
         'PM1 Purge',
         'PM2 Purge',
         'LL1 Pumping',
-        'VTM Get (PM1 - LL1)',
-        'VTM Get (LL1 - PM1)',
+        'VTM Get',
       ],
-      expectedGroups: ['m-pm1', 'm-pm1', 'm-pm2', 'm-ll1', 'm-vtm', 'm-vtm'],
+      expectedGroups: ['m-pm1', 'm-pm1', 'm-pm2', 'm-ll1', 'm-vtm'],
       expectedGroupDefs: [
         { id: 'm-pm1', label: 'PM1' },
         { id: 'm-pm2', label: 'PM2' },
@@ -79,8 +78,8 @@ describe('mccRowBasis', () => {
         'PM1 Process',
         'PM2 Purge',
         'LL1 Pumping',
-        'VTM Get (LL1 - PM1)',
-        'VTM Get (PM1 - LL1)',
+        'VTM Get',
+        'VTM Get',
       ],
     },
     {
@@ -109,8 +108,9 @@ describe('mccRowBasis', () => {
     },
     {
       basisId: 'module',
-      expectedLabels: ['PM1', 'PM2', 'LL1', 'VTM'],
-      expectedGroups: [undefined, undefined, undefined, undefined],
+      // A Module without bars keeps its row: it can still have missing data to show.
+      expectedLabels: ['PM1', 'PM2', 'LL1', 'VTM', 'IdleChamber'],
+      expectedGroups: [undefined, undefined, undefined, undefined, undefined],
       expectedPlacedLabels: ['PM1', 'PM1', 'PM2', 'LL1', 'VTM', 'VTM'],
     },
     {
@@ -259,7 +259,7 @@ describe('mccRowBasis', () => {
     },
   );
 
-  it('keeps case and symbols distinct and orders non-route before route with numeric motion order', () => {
+  it('keeps case and symbols distinct, merges routed and plain motions, and orders motion numbers', () => {
     const modules: MccModule[] = [
       { id: 'm-1', name: 'VTM', type: 'VTM' },
       { id: 'm-2', name: 'LL1', type: 'LL' },
@@ -275,11 +275,12 @@ describe('mccRowBasis', () => {
       { moduleId: 'm-1', motion: 'Get' },
     ];
 
-    const { rows } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
     const labels = rows.map(r => r.label);
 
-    expect(new Set(rows.map(r => r.id)).size).toBe(kinds.length);
-    expect(labels.indexOf('VTM Get')).toBeLessThan(labels.indexOf('VTM Get (LL1 - VTM)'));
+    expect(new Set(rows.map(r => r.id)).size).toBe(kinds.length - 1);
+    expect(labels.filter(label => label.startsWith('VTM Get'))).toEqual(['VTM Get']);
+    expect(basis.rowOf[6]).toBe(basis.rowOf[7]);
     expect(labels.indexOf('VTM Step 2')).toBeLessThan(labels.indexOf('VTM Step 10'));
     expect(labels).toContain('VTM Purge');
     expect(labels).toContain('VTM purge');
@@ -342,7 +343,7 @@ describe('mccRowBasis', () => {
     },
   );
 
-  it('orders destinations by Module and Motions that compare equal by code unit, whatever the order of kinds', () => {
+  it('merges destinations and orders Motions that compare equal by code unit, whatever the order of kinds', () => {
     const kinds: MccKind[] = [
       { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-ll1' } },
       { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-pm1' } },
@@ -351,7 +352,7 @@ describe('mccRowBasis', () => {
     ];
     for (const given of [kinds, [...kinds].reverse()]) {
       expect(mccRowBasis('module-motion', { modules: MODULES, kinds: given, wafers: [] }).rows.map(r => r.label))
-        .toEqual(['VTM Get (VTM - PM1)', 'VTM Get (VTM - LL1)', 'VTM Step 02', 'VTM Step 2']);
+        .toEqual(['VTM Get', 'VTM Step 02', 'VTM Step 2']);
     }
   });
 
@@ -384,5 +385,79 @@ describe('mccRowBasis', () => {
     expect(() =>
       mccRowBasis(basisId, { modules: MODULES, kinds: [kind], wafers: WAFERS }),
     ).toThrow(missingId);
+  });
+
+  it('accepts null kind entries without creating rows, needing modules, or shifting later rowOf indices', () => {
+    const sparseKinds: (MccKind | null)[] = [
+      null,
+      { moduleId: 'm-pm1', motion: 'Process' },
+      null,
+      { moduleId: 'm-pm2', motion: 'Purge' },
+      { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-ll1', toId: 'm-pm1' } },
+      null,
+    ];
+    const denseKinds: MccKind[] = sparseKinds.filter((k): k is MccKind => k !== null);
+
+    for (const basisId of ['module-motion', 'type-motion', 'module'] as const) {
+      const sparse = mccRowBasis(basisId, { modules: MODULES, kinds: sparseKinds, wafers: WAFERS });
+      const dense = mccRowBasis(basisId, { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
+
+      expect(sparse.rows).toEqual(dense.rows);
+      if (basisId === 'module') {
+        expect('groups' in sparse).toBe(false);
+        expect('groups' in dense).toBe(false);
+      } else {
+        expect(sparse.groups).toEqual(dense.groups);
+      }
+      expect(sparse.basis.rowOf.length).toBe(sparseKinds.length);
+      expect(sparse.basis.rowOf[0]).toBe(TIMELINE_NO_ROW);
+      expect(sparse.basis.rowOf[2]).toBe(TIMELINE_NO_ROW);
+      expect(sparse.basis.rowOf[5]).toBe(TIMELINE_NO_ROW);
+      expect(sparse.basis.rowOf[1]).toBe(dense.basis.rowOf[0]);
+      expect(sparse.basis.rowOf[3]).toBe(dense.basis.rowOf[1]);
+      expect(sparse.basis.rowOf[4]).toBe(dense.basis.rowOf[2]);
+
+      const cols: TimelineColumns = { kind: Uint16Array.from([1, 3, 4, 0, 2]) };
+      const placed = placeTimelineBars(cols, sparse.basis);
+      expect(placed.unplaced).toBe(2);
+      expect(placedRowIds(placed.placement, sparse.rows)).toEqual([
+        dense.rows[dense.basis.rowOf[0]!]!.id,
+        dense.rows[dense.basis.rowOf[1]!]!.id,
+        dense.rows[dense.basis.rowOf[2]!]!.id,
+        'NONE',
+        'NONE',
+      ]);
+
+      const chunk: TimelineChunk = {
+        key: 'c0',
+        from: 0,
+        to: 1000,
+        start: Float64Array.from([10, 20, 30, 40, 50]),
+        end: Float64Array.from([110, 220, 330, 440, 550]),
+        carried: 0,
+        barId: i => `b-${i}`,
+      };
+      const sums = sumTimelineRange([chunk], new Map([['c0', cols]]), sparse.basis, [0, 1000]);
+      const denseCols: TimelineColumns = { kind: Uint16Array.from([0, 1, 2]) };
+      const denseChunk: TimelineChunk = {
+        key: 'c0',
+        from: 0,
+        to: 1000,
+        start: Float64Array.from([10, 20, 30]),
+        end: Float64Array.from([110, 220, 330]),
+        carried: 0,
+        barId: i => `b-${i}`,
+      };
+      const denseSums = sumTimelineRange([denseChunk], new Map([['c0', denseCols]]), dense.basis, [0, 1000]);
+      expect(Array.from(sums.started)).toEqual(Array.from(denseSums.started));
+      expect(Array.from(sums.ms)).toEqual(Array.from(denseSums.ms));
+    }
+
+    // Wafer basis ignores null kinds too without requiring a module for them.
+    const waferSparse = mccRowBasis('wafer', { modules: MODULES, kinds: sparseKinds, wafers: WAFERS });
+    const waferDense = mccRowBasis('wafer', { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
+    expect(waferSparse.rows).toEqual(waferDense.rows);
+    expect('groups' in waferSparse).toBe(false);
+    expect('groups' in waferDense).toBe(false);
   });
 });

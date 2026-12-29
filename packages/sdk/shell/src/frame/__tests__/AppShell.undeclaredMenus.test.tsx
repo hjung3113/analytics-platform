@@ -35,7 +35,7 @@ function mount(slots: PlatformSlots = {}) {
 const sidebar = () => screen.getByRole('navigation', { name: '주 메뉴' });
 const row = () => sidebar().querySelector('[data-undeclared-menu="fixture-hidden"]') as HTMLElement | null;
 
-describe('undeclared menu rows (#1846)', { timeout: 15_000 }, () => {
+describe('undeclared menu rows (#1846)', () => {
   it('draws a greyed, focusable, non-navigable row in its own place with the reason and permission key as its name', async () => {
     mount(slot(LISTED));
     await screen.findByText('screen content');

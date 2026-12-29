@@ -449,6 +449,23 @@ const rows: Row[] = [
   { file: 'modules/fixture/src/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
   { file: 'modules/fixture/src/x.ts', code: `const m = await import('@ap/kernel/host');`, rule: 'ap/restricted-import-source', token: 'ADR-0076' },
 
+  // --- #4934: `@ap/components/host` opens the chart action list to the shell's settings folder only ---
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.tsx', code: `const m = await import('@ap/components/host');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { mockEchartsCanvas } from '@ap/components/testing/engines';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-support.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-setup.ts', code: `const m = await import('@ap/kernel/testing');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { x } from '@ap/components/src/chart/input/chartKeymap';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'no-restricted-imports', token: 'query engine' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+  { file: 'packages/sdk/shell/src/frame/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+
   // --- app mock-server carve-out / D2 (29-36) ---
   { file: 'apps/platform-web/src/menus.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/links/url-contract.test.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
@@ -543,6 +560,14 @@ const rows: Row[] = [
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import('../../platform/home/src/index');`, rule: 'ap/no-relative-package-escape' },
   { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { splitNodeAndJsdomProjects } from '../../../../tooling/test-support/vitest-projects.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/vite.config.ts', code: `import { testLimits } from '../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  // #5053: the shared test limits are read by a Vitest config directly in the package root (an extra one too) and by the web app's
+  // combined Vite/Vitest config. A nested `vite.config.ts` (the pixel fixture builds only) and a source file with such a name stay refused.
+  { file: 'packages/sdk/contract-schemas/vitest.endpoints.config.mjs', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/fixtures/timeline-pixels/vite.config.ts', code: `import { testLimits } from '../../../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/src/vitest.config.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
 
   // --- hand-built query strings in menus (42-55) ---
   { file: MENU, code: `<a href="/equipment?v=1" />`, rule: 'ap/no-hand-built-url', token: 'query string' },

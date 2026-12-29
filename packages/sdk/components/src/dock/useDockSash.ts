@@ -161,7 +161,7 @@ export function useDockSash(settings: Settings) {
     record.phase = 'Closed';
     if (slotRef.current === record) slotRef.current = null;
     if (!edit) return;
-    flushSync(() => { live.current.onEdit(edit); });
+    flushSync(() => { record.report(edit); });
   }, [canCommit, clearTimer, revoke]);
 
   useLayoutEffect(() => { live.current = settings; });
@@ -261,6 +261,7 @@ export function useDockSash(settings: Settings) {
       generation: kind === 'split' ? current.generation : current.rowGeneration,
       ownerRev,
       revision: getRevision(kind),
+      report: current.onEdit,
     });
     slotRef.current = record;
 

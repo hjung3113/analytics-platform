@@ -1076,7 +1076,7 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     expect(screen.getByRole('heading', { name: '제목 A' })).toBeInTheDocument();
   });
 
-  it('C29: Task picker omits stale cached candidates when its list read fails with 503 and withdraws on 403', async () => {
+  it('C29: Task picker withholds old candidates when the current list read returns 503 or 403', async () => {
     const server = new FakeSurveyServer({ outcome_task_link: null });
     let listMode: 'ok' | 'fail503' | 'deny403' = 'ok';
     server.onTaskList = () => {
@@ -1116,18 +1116,14 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     });
     expect(screen.getByText('Task 연결 정보를 불러오지 못했습니다.')).toBeInTheDocument();
 
-    // Refusal (403) withdraws the cached page from the query cache.
+    // A refused current search still offers no candidates.
     listMode = 'deny403';
     await act(async () => {
       await client.refetchQueries({ queryKey: ['tasks', 'survey-outcome-picker'], exact: false });
     });
-    await waitFor(() => {
-      const queries = client.getQueryCache().findAll({ queryKey: ['tasks', 'survey-outcome-picker'] });
-      expect(queries.length).toBeGreaterThan(0);
-      for (const q of queries) {
-        expect(q.state.data).toBeUndefined();
-      }
-    });
+    const listbox = screen.getByRole('listbox');
+    expect(within(listbox).queryByRole('option')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Task 연결 정보를 불러오지 못했습니다.');
   });
 
   it('C36: only the question list drag can highlight or move a question', async () => {

@@ -45,12 +45,8 @@ import {
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
-import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
-import { buildOutcomeTaskPickerOptions } from '../builder/lib/outcomeTaskPickerOptions';
-import {
-  useOutcomeTaskPickerList,
-  useSelectedOutcomeTask,
-} from '../../hooks/useSelectedOutcomeTask';
+import { useOutcomeTaskPicker } from '../../hooks/useOutcomeTaskPicker';
+import { useSelectedOutcomeTask } from '../../hooks/useSelectedOutcomeTask';
 import {
   useCreateSurvey,
   useSurveyCopySource,
@@ -113,7 +109,6 @@ export function CreateSurveyDialog({
     taskId: string;
     dataUpdatedAt: number;
   } | null>(null);
-  const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(system);
   const [description, setDescription] = React.useState('');
   const [analyticsArea, setAnalyticsArea] = React.useState('');
   const [identityProtected, setIdentityProtected] = React.useState<'true' | 'false' | ''>('');
@@ -169,17 +164,18 @@ export function CreateSurveyDialog({
     enabled: open && Boolean(system),
     retry: false,
   });
-  const tasks = useOutcomeTaskPickerList({
-    systemId: system,
-    search: taskSearch,
-    enabled: open && type === 'outcome' && Boolean(system),
-  });
   const selectedOutcomeTask = useSelectedOutcomeTask(outcomeTaskId, {
     enabled: open && canManage && type === 'outcome' && Boolean(system),
     systemId: system,
   });
   const hasChosenOutcomeTask = type === 'outcome' && outcomeTaskId !== null;
   const confirmedOutcomeTask = hasChosenOutcomeTask ? selectedOutcomeTask.task : null;
+  const { candidates, loading, onSearchChange: setTaskSearch, emptyContent } = useOutcomeTaskPicker({
+    enabled: open && canManage && type === 'outcome' && Boolean(system),
+    scope: system,
+    systemId: system,
+    taskId: outcomeTaskId,
+  });
   const outcomeTaskUnconfirmed = hasChosenOutcomeTask && confirmedOutcomeTask === null;
   if (
     rejectedTaskRead !== null &&
@@ -614,25 +610,26 @@ export function CreateSurveyDialog({
                     {(control) => (
                       <Combobox
                         {...control}
+                        key={system}
                         value={confirmedOutcomeTask?.id ?? null}
+                        getLabel={() => confirmedOutcomeTask
+                          ? `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`
+                          : undefined}
                         onChange={(id) => {
                           setOutcomeTaskId(id);
                         }}
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
-                        options={buildOutcomeTaskPickerOptions({
-                          confirmedTask: confirmedOutcomeTask,
-                          pendingTaskId: outcomeTaskId,
-                          systemId: system,
-                          listItems: tasks.items,
-                          listUnavailable: tasks.listUnavailable,
-                        })}
+                        options={candidates.map((task) => ({
+                          value: task.id,
+                          label: `${task.display_id} · ${task.title}`,
+                        }))}
                         disabled={!system}
-                        loading={tasks.isLoading || tasks.isFetching || selectedOutcomeTask.isFetching}
+                        loading={loading}
                         placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                         searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                         listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
-                        emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
+                        emptyContent={emptyContent}
                       />
                     )}
                   </FormField>

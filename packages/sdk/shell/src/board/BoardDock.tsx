@@ -10,7 +10,7 @@ import { MAX_GROUPS } from './boardTypes';
 import { indexOfPane, selectedIndex, setTree, type Board, type Sheet } from './boardModel';
 import { BoardPane, type BoardPaneProps } from './BoardPane';
 import { PaneBadge } from './PaneBadge';
-import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from './layout';
+import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH, useElementWidth } from './layout';
 import { boardText } from './text';
 
 /** Below this container width every pane sits in one tab group (692px, docs/16 §4): two panes side by side at their minimum width plus the gap. */
@@ -43,6 +43,7 @@ export type BoardDockProps = {
   groupAddOff: boolean;
   /** The board body is inert under an expanded detail while its header remains active: no hand-off may start or finish into or past the cover. */
   covered: boolean;
+  visible: boolean;
 };
 
 /** A group's header slot for its active pane: where that pane draws its head (`BoardPane` `dockHead`). */
@@ -61,11 +62,12 @@ function HeadSlot({ paneId, stripWidth, tabs, setHead }: { paneId: string; strip
  * The dock renderer of a sheet (ADR-0067, docs/16 §4): the sheet's layout tree on a `DockLayout`, each pane a `BoardPane` in its panel. The tree
  * is the sheet's own; every change the dock reports or a group command makes goes through `setTree`, which keeps the selection on the active tab.
  */
-export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClosePane, maximizedPaneId, onMaximizedChange, newPane, onNewPaneHandled, heading, onAddInGroup, groupAddOff, covered }: BoardDockProps) {
+export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClosePane, maximizedPaneId, onMaximizedChange, newPane, onNewPaneHandled, heading, onAddInGroup, groupAddOff, covered, visible }: BoardDockProps) {
   const { lang, tx } = useI18n();
   const { registry } = useHostPlatform();
   const text = boardText(lang);
   const wrap = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(wrap, visible);
   const sheetId = sheet.id;
   const selected = selectedIndex(sheet);
   const numberOf = (paneId: string) => indexOfPane(sheet, paneId) + 1;
@@ -253,7 +255,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
 
   return <div ref={wrap} data-board-dock className="h-full min-h-0">
     {groupAddOff && <span id={GROUP_ADD_OFF} className="sr-only">{text.groupAddLimit}</span>}
-    <DockLayout
+    {width !== null && <DockLayout
       panels={panels} layout={toDockTree(tree)} label={text.board}
       onLayoutChange={next => update(b => setTree(b, sheetId, fromDockTree(next)))}
       onActivate={id => { const index = indexOfPane(sheet, id); if (index >= 0) onSelect(index); }}
@@ -266,6 +268,6 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
       separatorLabel={info => (info.dir === 'row' ? text.columnSizeBetween : text.rowSize)(side(info.before), side(info.after))}
       currentPanelId={sheet.selectedPaneId} tabA11y={tabA11y}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
-      minPanelSize={MIN_PANEL_SIZE} stackBelow={STACK_BELOW} mergeChartHead />
+      minPanelSize={MIN_PANEL_SIZE} narrow={width > 0 && width < STACK_BELOW} mergeChartHead />}
   </div>;
 }

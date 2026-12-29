@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, CopyPlus, Plus, X } from 'lucide-react';
 import { useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useHostPlatformSelector } from '@ap/kernel/host';
-import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip } from '@ap/ui';
+import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip, isFocusUnclaimed } from '@ap/ui';
 import type { Sheet } from '../board/boardModel';
 import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
@@ -106,7 +106,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
     <DropdownMenu modal={false} open={menuSheet !== null} onOpenChange={open => { if (!open) setMenuAt(null); }}>
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
-        onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); tab?.focus(); picked.run(event, tab); }}>
+        onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); if (isFocusUnclaimed()) tab?.focus(); picked.run(event, tab); }}>
         <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === 0} onSelect={() => { onMove(menuSheet.id, menuIndex - 1); }}><ArrowLeft className="mr-2 size-3.5" aria-hidden />{text.moveLeft}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === sheets.length - 1} onSelect={() => { onMove(menuSheet.id, menuIndex + 1); }}><ArrowRight className="mr-2 size-3.5" aria-hidden />{text.moveRight}</DropdownMenuItem>

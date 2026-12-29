@@ -5,7 +5,7 @@ import { RETURN_CONTEXT_LABELS, useI18n } from '@ap/kernel';
 import { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions, dockTabElements, isActiveDockTab, dockStripElement, radioGroupsOf, useDockChartMerge, useDockMenuInline, useWorkspaceCommands, type WorkspaceCommand } from '@ap/components/dock';
 import {
   Button, buttonVariants, cn, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
-  Popover, PopoverAnchor, PopoverContent,
+  isFocusUnclaimed, Popover, PopoverAnchor, PopoverContent,
 } from '@ap/ui';
 import { PANE_CHIP } from '../context/contextChip';
 import { PaneBadge } from './PaneBadge';
@@ -412,7 +412,7 @@ export function PaneHeader(props: PaneHeaderProps) {
           event.preventDefault();
           if (ownerHidden.current) return;
           // `Context 바에서 편집` moves focus into the bar itself.
-          if (editing.current) editing.current = false; else lastTrigger.current?.focus({ preventScroll: true });
+          if (editing.current) editing.current = false; else if (isFocusUnclaimed()) lastTrigger.current?.focus({ preventScroll: true });
         }}>
         {signal && signal.rows.length > 0
           ? <dl className="grid gap-1.5 text-xs">

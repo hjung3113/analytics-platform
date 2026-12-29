@@ -106,7 +106,7 @@ export function useSurveyBuilderController(args: {
   outcomeTaskUnread: boolean;
   outcomeTaskLoading: boolean;
   outcomeTaskError: string | undefined;
-  outcomeTaskRetry: RereadFailure | undefined;
+  outcomeTaskSelection: ReturnType<typeof useSelectedOutcomeTask> | undefined;
   setOutcomeTask: (taskId: string) => void;
   clearOutcomeTask: () => void;
   preview: boolean;
@@ -273,7 +273,6 @@ export function useSurveyBuilderController(args: {
   let outcomeTaskUnread = false;
   let outcomeTaskLoading = false;
   let outcomeTaskError: string | undefined;
-  let outcomeTaskRetry: RereadFailure | undefined;
 
   if (activeEdit === null || activeEdit.draft.taskId === undefined) {
     outcomeTaskId = storedTask.kind === 'allowed' ? storedTask.id : null;
@@ -294,7 +293,6 @@ export function useSurveyBuilderController(args: {
     hasOutcomeTask = true;
     outcomeTaskLoading = selectedOutcomeTask.isFetching;
     outcomeTaskError = selectedOutcomeTask.errorMessage;
-    outcomeTaskRetry = selectedOutcomeTask.retryFailure;
   }
 
   const mutateDraft = (updater: (current: Draft) => Draft) => {
@@ -546,7 +544,7 @@ export function useSurveyBuilderController(args: {
     outcomeTaskUnread,
     outcomeTaskLoading,
     outcomeTaskError,
-    outcomeTaskRetry,
+    outcomeTaskSelection: pickedTaskId === null ? undefined : selectedOutcomeTask,
     setOutcomeTask,
     clearOutcomeTask,
     preview,

@@ -131,7 +131,7 @@ export function SurveyBuilder({
     outcomeTaskUnread,
     outcomeTaskLoading,
     outcomeTaskError,
-    outcomeTaskRetry,
+    outcomeTaskSelection,
     setOutcomeTask,
     clearOutcomeTask,
     preview,
@@ -482,7 +482,7 @@ export function SurveyBuilder({
           outcomeTaskUnread={outcomeTaskUnread}
           outcomeTaskLoading={outcomeTaskLoading}
           outcomeTaskError={outcomeTaskError}
-          outcomeTaskRetry={outcomeTaskRetry}
+          outcomeTaskSelection={outcomeTaskSelection}
           onOutcomeTaskChange={setOutcomeTask}
           onOutcomeTaskClear={clearOutcomeTask}
         />

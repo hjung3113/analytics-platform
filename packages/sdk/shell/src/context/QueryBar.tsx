@@ -253,7 +253,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     setChoice(open);
     if (!board) collapsePreference.toggle(!open);
     if (!open) {
-      if (!workspace) disclosure.current?.focus();
+      if (!workspace && !board) disclosure.current?.focus();
       else if (inline) focusQueryHandle();
     }
   };
