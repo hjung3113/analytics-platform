@@ -91,7 +91,7 @@ jobs:
       # The rules live in the script (with --self-test): code=false only for a PR whose every changed file is Markdown or under .agents/;
       # site=false only for a PR with a non-empty diff that touches nothing the intro-site captures depend on (#608; no job reads it while captures are out of CI, #2153);
       # sdk=false only for a PR that changes nothing the SDK tarball, outside-consumer check and upgrade gate read (#2658, #4467);
-      # server=false only for a PR or last-green-main push diff outside the API integration inputs (#5083); arch=false only for a PR that does not change the architecture gate
+      # server=false for a documents-only PR (code=false), and for a PR or last-green-main push diff outside the API integration inputs (#5083); arch=false only for a PR that does not change the architecture gate
       # or its inputs, so its self-tests are skipped (the live check still runs); bundle=false only for a PR that changes nothing the app's
       # real bundle reads (#4665). An undecidable change runs all gates.
       - id: classify

@@ -88,7 +88,7 @@ test('a PR or push may skip integration only with server=false from successful c
           });
           const skipAllowed = GITHUB_EVENT_NAME !== 'workflow_dispatch' && SERVER === 'false';
           const succeeds = INTEGRATION === 'success' || (INTEGRATION === 'skipped' && skipAllowed);
-          assert.equal(run.status === 0, succeeds,
+          assert.equal(run.status, succeeds ? 0 : 1,
             JSON.stringify({ GITHUB_EVENT_NAME, CODE, SERVER, INTEGRATION }));
           if (succeeds && INTEGRATION === 'skipped') assert.match(run.stdout, /^integration=skipped$/m);
         }
