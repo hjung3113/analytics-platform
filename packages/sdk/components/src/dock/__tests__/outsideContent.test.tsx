@@ -219,6 +219,7 @@ it.each([
   area.append(document.querySelector('[data-dock-layout]:not(#nested *)')!.parentElement!, document.getElementById('cards')!);
   const line = document.querySelector<HTMLElement>('#nested [data-dock-split]')!;
   line.dataset.dockScrolls = '';
+  line.style.overflowX = 'auto';
   Object.defineProperties(area, { clientWidth: { value: 600 }, scrollWidth: { value: 1200 } });
   Object.defineProperties(line, { clientWidth: { value: 300 }, scrollWidth: { value: 680 } });
   // The line stands at 100 to 400 px in the area. Its groups are 280 px wide, 400 px apart.

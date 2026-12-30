@@ -5,7 +5,7 @@ import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MESSAGES } from './messages';
 import { observe, observing } from '../observation';
-import { revealDockGroup } from '../visibleArea';
+import { revealDockFocus, revealDockGroup } from '../visibleArea';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -315,7 +315,7 @@ export default function DockEngine(props: DockEngineProps) {
       }}
       onKeyUp={event => {
         if (event.key !== 'Tab' || !ownsDockFocus(event.target, containerRef.current)) return;
-        if (event.target instanceof HTMLElement) revealDockGroup(event.target);
+        if (event.target instanceof HTMLElement) revealDockFocus(event.target);
       }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;

@@ -13,7 +13,7 @@ import { groupOf, preparePercentDockLayout } from './percent';
 import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
-import { revealDockGroup, revealDockKeyFocus } from '../visibleArea';
+import { revealDockFocus, revealDockGroup, revealDockKeyFocus } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
@@ -315,7 +315,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     });
     // The preview fieldset stops keyup before it reaches the dock's handler.
     const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
-      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
+      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockFocus(target);
     };
     root.ownerDocument.addEventListener('keyup', onTabUp, true);
     return () => {

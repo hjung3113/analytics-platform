@@ -304,9 +304,8 @@ export function revealFocused(element: HTMLElement, options?: {
 }
 
 /**
- * Reveals `element` and its dock group inside the horizontally scrolling split (`[data-dock-scrolls]`) around them, if any. A control that shows
- * stays where it is; a tab stands for its group. Shows the whole group when it fits in the view, else from its left edge, unless that would hide
- * `element`: then only `element` counts.
+ * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
+ * Shows the whole group when it fits in the view, or its left edge when wider than the view.
  */
 export function revealDockGroup(element: HTMLElement): void {
   const group = element.closest<HTMLElement>('[data-dock-group]');
@@ -319,25 +318,43 @@ export function revealDockGroup(element: HTMLElement): void {
   const viewRight = viewLeft + viewWidth;
   const rect = group.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
-  const shows = (box: DOMRect) => box.width <= viewWidth ? box.left >= viewLeft - 1 && box.right <= viewRight + 1 : Math.abs(box.left - viewLeft) <= 1;
-  const own = element.getBoundingClientRect();
-  if (!element.closest('[role="tab"]') && shows(own)) return;
-  const target = rect.width <= viewWidth || own.right - rect.left <= viewWidth ? rect : own;
-  if (shows(target)) return;
-  const delta = target.width > viewWidth || target.left < viewLeft ? target.left - viewLeft : target.right - viewRight;
+  const fits = rect.width <= viewWidth;
+  if (fits ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1 : Math.abs(rect.left - viewLeft) <= 1) return;
+  const delta = !fits || rect.left < viewLeft ? rect.left - viewLeft : rect.right - viewRight;
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
 /**
- * Reveals what a key of a dock has focused, sideways only: what is above or below stays put. The line of its own dock moves first and the area that
- * holds the whole dock (`data-dock-reveal-x`) after it, since the first move changes what the second has to show.
+ * Reveals what a key has focused in a dock, sideways only: what is above or below stays put. A tab brings its group. Then every box that scrolls
+ * sideways, from the innermost out to the area that holds the whole dock (`data-dock-reveal-x`) or else the dock itself, moves just far enough to
+ * show the control. An outer box follows only the part that shows through the boxes inside it, so it never moves after something hidden.
+ * `scrollIntoView` with `nearest` takes the same steps but also scrolls down, and it moves a control that already shows near an edge.
  */
+export function revealDockFocus(element: HTMLElement): void {
+  if (element.closest('[role="tab"]')) revealDockGroup(element);
+  const last = element.closest<HTMLElement>('[data-dock-reveal-x]') ?? element.closest<HTMLElement>('[data-dock-layout]');
+  let shown = (): Pick<DOMRect, 'left' | 'right'> => element.getBoundingClientRect();
+  for (let box = element.parentElement; box && last?.contains(box); box = box.parentElement) {
+    const view = box;
+    const { overflowX } = getComputedStyle(view);
+    const scrolls = view === last || /auto|scroll/.test(overflowX);
+    if (!scrolls && !/hidden|clip/.test(overflowX)) continue;
+    const inner = shown;
+    if (scrolls) revealHorizontally(element, inner, view);
+    shown = () => {
+      const start = view.getBoundingClientRect().left + view.clientLeft;
+      const { left, right } = inner();
+      return { left: Math.max(left, start), right: Math.min(right, start + view.clientWidth) };
+    };
+    const { left, right } = shown();
+    if (left >= right) return;
+  }
+}
+
+/** The same as a key goes down, for the focus that the dock has just moved. A dock with no area around it does this as the key comes up. */
 export function revealDockKeyFocus(): void {
   const element = document.activeElement;
-  const area = element?.closest<HTMLElement>('[data-dock-reveal-x]');
-  if (!area || !(element instanceof HTMLElement)) return;
-  revealDockGroup(element);
-  revealHorizontally(element, undefined, area);
+  if (element instanceof HTMLElement && element.closest('[data-dock-reveal-x]')) revealDockFocus(element);
 }
 
 /** Reveals an element sideways in `container` only: the strip around it that opts in with `data-reveal-x`, or the area that the caller names. */
