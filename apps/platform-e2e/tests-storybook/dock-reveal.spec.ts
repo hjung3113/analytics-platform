@@ -29,6 +29,8 @@ const read = (page: Page) => page.evaluate(async () => {
   });
   return {
     focus: at.getAttribute('aria-label') ?? at.textContent, tab: at.getAttribute('role') === 'tab',
+    // The dock's own frames clip and must stay: the layout, its groups and the boxes that hold the panels.
+    frames: Array.from(document.querySelectorAll('[data-dock-layout], [data-dock-group], .dv-render-overlay')).filter(frame => frame.scrollLeft || frame.scrollTop).length,
     boxes, line: Math.round(split.scrollLeft), area: Math.round(area?.scrollLeft ?? 0),
     // Offsets are whole pixels, widths are not.
     hidden: Math.floor(seen.boundingClientRect.width - seen.intersectionRect.width), low: Math.floor(seen.boundingClientRect.height - seen.intersectionRect.height),
@@ -96,20 +98,66 @@ for (const { name, ...size } of SIZES) {
     for (const { step, down, up } of steps) {
       expect.soft([down.hidden, down.low], step).toEqual([0, 0]);
       expect.soft(up, `${step}, as the key comes up`).toEqual(down);
+      expect.soft(down.frames, `${step}, frames that moved`).toBe(0);
     }
   });
 }
 
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+/** Scrolls the closest box that scrolls sideways until 2px of the control show at its right end. */
+const showEdge = (page: Page, name: string) => button(page, name).evaluate(element => {
+  let box = element.parentElement!;
+  while (!(box.scrollWidth > box.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(box).overflowX))) box = box.parentElement!;
+  box.scrollLeft += element.getBoundingClientRect().left - box.getBoundingClientRect().right + 2;
+});
+
+// Chromium's own focus leaves a control alone that shows a little (#5100).
 test('줄의 끝에 2px만 걸친 단추로 브라우저가 옮긴 포커스가 모두 보인다', async ({ page }) => {
   await open(page, { area: 760, line: 340, pane: 1320 });
-  const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('처음').evaluate(element => { element.focus({ preventScroll: true }); });
-  // Chromium does not scroll for a control that shows a little, unless the line keeps room at its ends.
-  await button('중간').evaluate(element => {
-    const split = element.closest<HTMLElement>('[data-dock-scrolls]')!;
-    split.scrollLeft += element.getBoundingClientRect().left - split.getBoundingClientRect().right + 2;
-  });
+  await button(page, '처음').evaluate(element => { element.focus({ preventScroll: true }); });
+  await showEdge(page, '중간');
   const { down, up } = await press(page, 'Tab');
   expect(down).toMatchObject({ focus: '중간', hidden: 0, low: 0 });
   expect(up).toEqual(down);
+});
+
+test('칸 안 상자의 끝에 2px만 걸친 단추로 도크와 브라우저가 옮긴 포커스가 모두 보인다', async ({ page }) => {
+  await open(page, { area: 760, line: 340, pane: 260, boxes: 1 });
+  await showEdge(page, '끝');
+  await tab(page, 'next').evaluate(element => { element.focus({ preventScroll: true }); });
+  const back = await press(page, 'Shift+Tab');
+  expect(back.down).toMatchObject({ focus: '끝', hidden: 0, low: 0 });
+  expect(back.up).toEqual(back.down);
+
+  await button(page, '처음').evaluate(element => { element.focus({ preventScroll: true }); });
+  await showEdge(page, '중간');
+  const on = await press(page, 'Tab');
+  expect(on.down).toMatchObject({ focus: '중간', hidden: 0, low: 0 });
+  expect(on.up).toEqual(on.down);
+});
+
+test('줄에 꼭 맞는 칸의 끝 단추로 가도 칸 전체가 보인다', async ({ page }) => {
+  await open(page, { area: 760, line: 340, pane: 340 });
+  await tab(page, 'next').evaluate(element => { element.focus({ preventScroll: true }); });
+  await setLine(page, 99_999);
+  const { down, up } = await press(page, 'Shift+Tab');
+  expect(down).toMatchObject({ focus: '끝', hidden: 0 });
+  expect(up).toEqual(down);
+  const cut = await tab(page, 'wide').evaluate(element => {
+    const pane = element.closest('[data-dock-group]')!.getBoundingClientRect();
+    const view = element.closest('[data-dock-scrolls]')!.getBoundingClientRect();
+    return Math.max(view.left - pane.left, pane.right - view.right);
+  });
+  expect(cut).toBeLessThanOrEqual(1);
+});
+
+test('머리의 단추가 칸보다 바깥에 있어도 포커스가 칸의 틀을 스크롤하지 않는다', async ({ page }) => {
+  await open(page, { area: 760, line: 340, pane: 260 });
+  // A host's slot can ask for more than the pane has.
+  await page.addStyleTag({ content: '[data-dock-group] .dv-right-actions-container { min-width: 600px; justify-content: flex-end; }' });
+  await button(page, '처음').evaluate(element => { element.focus({ preventScroll: true }); });
+  for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab'] as const) {
+    const { down, up } = await press(page, key);
+    expect([down.frames, up.frames]).toEqual([0, 0]);
+  }
 });

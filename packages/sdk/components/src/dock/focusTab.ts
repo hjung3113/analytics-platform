@@ -18,20 +18,46 @@ export const workspaceTab = (root: HTMLElement | null | undefined, panelId: stri
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
 };
 
+/** The last word on a key step: the browser's own focus shows a control that is out of sight, but leaves one alone of which a little shows. */
+function showFocused(element: HTMLElement): void {
+  element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
 /**
- * Focus for a step the person takes with Tab. The dock lines up its pane and row first, and the browser's own focus comes last: it knows every box
+ * Focus for a step the person takes with Tab. The dock lines up its pane and row first, and the browser shows the control last: it knows every box
  * around the element, so nothing the dock moves can hide the focus.
  */
 export function focusByKey(element: HTMLElement, layout: HTMLElement, rowMode: boolean): void {
   revealDockGroup(element);
   if (rowMode) revealInScrollContainer(element, layout);
   element.focus();
+  showFocused(element);
 }
 
 /** The same order for a tab an arrow key chose: it holds the focus before it is drawn, and a second `focus()` would not scroll. */
 export function revealChosenTab(tab: HTMLElement): void {
   revealDockGroup(tab);
-  if (tab === document.activeElement) tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  if (tab === document.activeElement) showFocused(tab);
+}
+
+/** Shows what the browser's own Tab step focuses in the dock. The browser has scrolled when `focusin` comes. Focus that no Tab moved stays as it is. */
+export function showBrowserSteps(layout: HTMLElement): () => void {
+  const page = layout.ownerDocument;
+  let tabbing = false;
+  const onKey = (event: KeyboardEvent) => { tabbing = event.key === 'Tab'; };
+  const stopFocus = listenForFocusClaim(page, target => {
+    if (tabbing && target instanceof HTMLElement && layout.contains(target)) showFocused(target);
+    tabbing = false;
+  });
+  const stop = () => { tabbing = false; };
+  // Capture on the document: the read-only preview stops keys before they reach the dock, and a step can come from outside it.
+  page.addEventListener('keydown', onKey, true);
+  page.addEventListener('pointerdown', stop, true);
+  return () => {
+    page.removeEventListener('keydown', onKey, true);
+    stopFocus();
+    page.removeEventListener('pointerdown', stop, true);
+  };
 }
 
 type FocusOutcome = 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled';

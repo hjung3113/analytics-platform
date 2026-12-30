@@ -1,7 +1,7 @@
 /* The renderer's layout and theme share the platform's surface and focus tokens. */
 .ap-dock { position: relative; isolation: isolate; }
 .ap-dock [data-dock-split] { position: absolute; }
-.ap-dock [data-dock-split][data-dock-scrolls] { overflow-x: auto; overflow-y: auto; scroll-padding-inline: 60px; } /* Chromium leaves a control alone that shows by 1px; the shell's area has the same. */
+.ap-dock [data-dock-split][data-dock-scrolls] { overflow-x: auto; overflow-y: auto; }
 .ap-dock [data-dock-scrollbar-probe] { position: fixed; width: 50px; height: 50px; visibility: hidden; overflow: scroll; }
 .ap-dock [data-dock-expanded] { display: contents; }
 .ap-dock .dv-groupview {
@@ -88,7 +88,7 @@
   --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
   border: 1px solid rgb(var(--border-card));
   border-radius: var(--radius-xl); /* dock panel area only (#4044); other cards keep --radius-card */
-  overflow: hidden;
+  overflow: clip; /* Not `hidden`: focus scrolls a hidden box, and nothing would bring the frame back. */
   box-shadow: var(--shadow-sm);
 }
 .ap-dock .dv-groupview.dv-active-group {

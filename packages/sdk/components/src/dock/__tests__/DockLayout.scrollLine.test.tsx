@@ -865,3 +865,27 @@ it('keeps a nested column reachable when its minimum height exceeds the line cli
   expect(scrolled.y + scrolled.height).toBe(388);
   expect(readFileSync(`${process.cwd()}/src/dock/dock.css`, 'utf8')).toMatch(/\[data-dock-split\]\[data-dock-scrolls\] \{[^}]*overflow-y: auto/);
 });
+
+describe('what the browser focuses in the dock (#5100)', () => {
+  it('is shown after a Tab, and stays as it is after a click or a focus no key moved', async () => {
+    mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
+    const [first, second] = await screen.findAllByRole('tab');
+    const shown = vi.fn();
+    first!.scrollIntoView = shown;
+    second!.scrollIntoView = shown;
+
+    act(() => { first!.focus({ preventScroll: true }); });
+    expect(shown).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => { second!.focus(); });
+    expect(shown).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' });
+
+    // The Tab is spent, and a press ends one that moved nothing.
+    act(() => { first!.focus({ preventScroll: true }); });
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.pointerDown(document.body);
+    act(() => { second!.focus({ preventScroll: true }); });
+    expect(shown).toHaveBeenCalledTimes(1);
+  });
+});

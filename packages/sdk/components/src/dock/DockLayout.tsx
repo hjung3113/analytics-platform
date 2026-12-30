@@ -12,7 +12,7 @@ import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
 import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
-import { focusByKey, focusRevealing, revealChosenTab } from './focusTab';
+import { focusByKey, focusRevealing, revealChosenTab, showBrowserSteps } from './focusTab';
 import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
@@ -316,6 +316,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     });
     return () => { previewTabs.delete(root); };
   }, [display, failed, focusTab, previewTabs]);
+  useEffect(() => (failed || !container.current ? undefined : showBrowserSteps(container.current)), [failed]);
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
   useEffect(() => () => { menuWork.cancel(); }, [menuWork]);
