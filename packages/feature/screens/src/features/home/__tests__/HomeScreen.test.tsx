@@ -442,6 +442,20 @@ describe('HomeScreen route content', () => {
     );
   });
 
+  it.each([
+    ['unassigned-voc', '복구', 'bg-accent-danger/10', 'text-text-danger-label'],
+    ['actionable-finding-no-execution', '후속 조치', 'bg-accent-warn/10', 'text-text-warning-label'],
+    ['permission-requests-pending', '검토', 'bg-accent-info/10', 'text-text-info-label'],
+  ])('uses readable text on the %s queue badge without changing its tint', async (id, label, fill, text) => {
+    installFetch(dashboardSummarySchema.parse({
+      ...response,
+      action_queues: response.action_queues.map((queue) => ({ ...queue, count: 1 })),
+    }));
+    renderHome('/home');
+    const queue = await screen.findByTestId(`home-queue-${id}`);
+    expect(within(queue).getByText(label, { exact: true })).toHaveClass(fill, text);
+  });
+
   it('keeps queue card and zero-chip links bare without a selected managed system (#1179)', async () => {
     const summary = dashboardSummarySchema.parse({
       ...response,
@@ -628,6 +642,7 @@ describe('HomeScreen route content', () => {
     expect(requests.queryByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).not.toBeInTheDocument();
     expect(requests.getByText('검토 중')).toBeInTheDocument();
     expect(requests.getByText('추가 정보 필요')).toBeInTheDocument();
+    expect(requests.getByText('추가 정보 필요')).toHaveClass('bg-accent-warn/10', 'text-text-warning-label');
     const dates = requests.getAllByText(`list:${createdAt}`);
     expect(dates).toHaveLength(2);
     for (const date of dates) expect(date).toHaveAttribute('datetime', createdAt);

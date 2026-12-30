@@ -40,6 +40,7 @@ export interface SurveyListProps {
   isLoading: boolean;
   error: Error | null;
   selectedId?: string | null;
+  setSurveyRow?: ((id: string, row: HTMLElement | null) => void) | undefined;
   onSelect: (id: string) => void;
   canCreate?: boolean;
   permissionState?: FrontendPermissionState;
@@ -58,6 +59,7 @@ export function SurveyList({
   isLoading,
   error,
   selectedId,
+  setSurveyRow,
   onSelect,
   canCreate = false,
   permissionState,
@@ -266,6 +268,7 @@ export function SurveyList({
                 key={survey.id}
                 survey={survey}
                 selected={selectedId === survey.id}
+                rowRef={setSurveyRow && ((row) => setSurveyRow(survey.id, row))}
                 onSelect={() => onSelect(survey.id)}
                 managedSystemNamesById={managedSystemNamesById}
                 actorNamesById={actorNamesById}
@@ -290,6 +293,7 @@ export function SurveyList({
                   type="button"
                   onClick={() => onSelect(survey.id)}
                   className={`flex w-full items-center gap-3 rounded border border-border-subtle px-4 py-3 text-left hover:bg-surface-card ${selectedId === survey.id ? 'bg-surface-detail' : ''}`}
+                  ref={setSurveyRow && ((row) => setSurveyRow(survey.id, row))}
                   data-testid={`survey-row-${survey.id}`}
                 >
                   <span className="min-w-0 flex-1">

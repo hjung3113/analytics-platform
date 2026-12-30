@@ -2,7 +2,7 @@ import {
   cn, Fact, ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow,
   ListTableLowerLine, ListTableRow, personFallbackLabel, Skeleton,
 } from '@ap/ui';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { Survey } from '../../types';
@@ -25,6 +25,7 @@ export function SurveyTable({ children, busy = false }: { children: ReactNode; b
       label="설문 목록"
       busyLabel={busy ? '설문 목록을 불러오는 중' : undefined}
       columns={COLUMNS}
+      openColumn="title"
       gridClassName={GRID}
       data-testid={busy ? 'survey-list-skeleton' : 'survey-list-rows'}
     >
@@ -51,9 +52,10 @@ function SurveyTableCells({ title, status, facts, owner }: {
   );
 }
 
-export function SurveyTableRow({ survey, selected, onSelect, managedSystemNamesById, actorNamesById }: {
+export function SurveyTableRow({ survey, selected, rowRef, onSelect, managedSystemNamesById, actorNamesById }: {
   survey: Survey;
   selected: boolean;
+  rowRef?: Ref<HTMLElement> | undefined;
   onSelect: () => void;
   managedSystemNamesById: ReadonlyMap<string, string> | undefined;
   actorNamesById: ReadonlyMap<string, string> | undefined;
@@ -72,7 +74,7 @@ export function SurveyTableRow({ survey, selected, onSelect, managedSystemNamesB
   );
 
   return (
-    <ListTableRow data-testid={`survey-row-${survey.id}`} name={ROW_NAME} selected={selected} onSelect={onSelect}>
+    <ListTableRow ref={rowRef} data-testid={`survey-row-${survey.id}`} name={ROW_NAME} selected={selected} onSelect={onSelect}>
       <SurveyTableCells
         title={<span className="line-clamp-2 user-text text-sm font-medium text-text-primary" title={survey.title}>{survey.title}</span>}
         status={<SurveyStatusBadge status={survey.status} appearance="list" />}

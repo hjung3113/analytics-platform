@@ -124,6 +124,7 @@ describe('ManagedSystemScopePicker', () => {
     rerender(<ManagedSystemScopePicker {...props} value="c" />);
     expect(screen.getByTestId('scope-name')).toHaveTextContent('Cygnus');
     expect(screen.getByTestId('scope-out-of-scope-badge')).toHaveTextContent('범위 밖');
+    expect(screen.getByTestId('scope-out-of-scope-badge')).toHaveClass('bg-accent-danger/15', 'text-text-danger-label');
     fireEvent.click(screen.getByTestId('scope-selector'));
     fireEvent.click(screen.getByTestId('scope-option-all'));
     expect(onChange).toHaveBeenLastCalledWith(undefined);

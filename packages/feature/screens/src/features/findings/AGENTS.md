@@ -4,7 +4,7 @@
 
 - Owns Finding screens and hooks. The neutral `TaskRequestDraftCard` form and read presentation live in `features/cross-system/request-task/`.
 - Does not own source object lifecycles or backend authorization truth.
-- Does not own the entity-link inventory or `/integration/links` — `EntityRelationRow`, `EntityLinksInventoryTable`, `LinkStatusBadge`, and `useEntityLinkInventory` stay under `features/integration/`.
+- Does not own the entity-link inventory or `/integration/links` — `EntityLinksInventoryTable`, `EntityLinksTable`, `LinkStatusBadge`, and `useEntityLinkInventory` stay under `features/integration/`.
 
 ## Rules
 

@@ -42,12 +42,21 @@ interface TableLayout {
   id: string;
   columns: readonly ListTableColumn[];
   columnIndex: ReadonlyMap<string, number>;
+  openColumn: string | undefined;
   grid: string;
   rowBox: string;
 }
 
 const TableContext = React.createContext<TableLayout | null>(null);
-const RowIdContext = React.createContext<string | undefined>(undefined);
+interface RowLayout {
+  id: string;
+  opener?: {
+    ref: React.Ref<HTMLButtonElement>;
+    open: () => void;
+  };
+}
+
+const RowContext = React.createContext<RowLayout | undefined>(undefined);
 const LowerLineContext = React.createContext<ListTableBreakpoint | undefined>(undefined);
 
 function useTableLayout() {
@@ -61,6 +70,8 @@ interface ListTableProps {
   /** Pass the loading row group's name while loading. */
   busyLabel?: string | undefined;
   columns: readonly ListTableColumn[];
+  /** Title column for rows with onSelect. Each title cell must be visible at every width and contain plain, non-empty title text without controls or headings. Neither the cell nor its column placement may set CSS positioning. */
+  openColumn?: string;
   /** Complete grid track utilities, including any named container variants. */
   gridClassName: string;
   rowSize?: 'two-line' | 'one-line';
@@ -70,7 +81,7 @@ interface ListTableProps {
 
 /** An operational list with aligned headings and cells that can move onto a lower line at narrower widths. */
 export function ListTable({
-  label, busyLabel, columns, gridClassName, rowSize = 'two-line', 'data-testid': testId, children,
+  label, busyLabel, columns, openColumn, gridClassName, rowSize = 'two-line', 'data-testid': testId, children,
 }: ListTableProps) {
   const id = React.useId();
   const layout = React.useMemo<TableLayout>(() => {
@@ -79,17 +90,24 @@ export function ListTable({
       if (columnIndex.has(key)) throw new Error(`ListTable has a duplicate column id: ${key}`);
       columnIndex.set(key, index);
     });
+    if (openColumn !== undefined) {
+      const index = columnIndex.get(openColumn);
+      if (index === undefined || columns[index]?.columnAt !== undefined) {
+        throw new Error('ListTable openColumn must name a declared column visible at every width.');
+      }
+    }
     return {
       id,
       columns,
       columnIndex,
+      openColumn,
       grid: cn('grid w-full items-center gap-x-3 px-5', gridClassName),
       rowBox: cn(
         'relative content-center gap-y-0.5 border-b border-border-row',
         rowSize === 'one-line' ? 'min-h-row-compact py-1.5' : 'min-h-row-default py-2.5',
       ),
     };
-  }, [id, columns, gridClassName, rowSize]);
+  }, [id, columns, openColumn, gridClassName, rowSize]);
 
   return (
     <TableContext.Provider value={layout}>
@@ -128,41 +146,61 @@ interface ListTableRowProps {
   children: React.ReactNode;
 }
 
-export const ListTableRow = React.forwardRef<HTMLDivElement, ListTableRowProps>(function ListTableRow({
+/** The focus ref points to the opener for a pressable row and the row element for a plain row. */
+export const ListTableRow = React.forwardRef<HTMLElement, ListTableRowProps>(function ListTableRow({
   onSelect, selected = false, name, selectionBarTestId, className, 'data-testid': testId, children,
 }, ref) {
-  const { id: tableId, columns, columnIndex, grid, rowBox } = useTableLayout();
+  const { id: tableId, columns, columnIndex, openColumn, grid, rowBox } = useTableLayout();
   const id = React.useId();
+  const openerRef = React.useRef<HTMLButtonElement>(null);
+  const setOpener = React.useCallback((button: HTMLButtonElement | null) => {
+    if (button === null) return;
+    if (openerRef.current !== null) {
+      throw new Error('ListTable rows can render only one openColumn cell.');
+    }
+    openerRef.current = button;
+    const cleanup = typeof ref === 'function' ? (ref as React.RefCallback<HTMLElement>)(button) : undefined;
+    if (ref && typeof ref !== 'function') ref.current = button;
+    return () => {
+      openerRef.current = null;
+      if (typeof cleanup === 'function') cleanup();
+      else if (typeof ref === 'function') ref(null);
+      else if (ref) ref.current = null;
+    };
+  }, [ref]);
+  const pressable = onSelect !== undefined;
+  if (pressable && openColumn === undefined) {
+    throw new Error('ListTable rows with onSelect require an openColumn on the table.');
+  }
   const nameParts = name ?? columns.map((column) => ({ column: column.id, includeLabel: true }));
   const labelledBy = nameParts.flatMap(({ column, includeLabel = true }) => {
     const index = columnIndex.get(column);
     if (index === undefined) throw new Error(`ListTable row name uses an undeclared column: ${column}`);
-    return includeLabel ? [`${tableId}-${index}`, `${id}-${index}`] : [`${id}-${index}`];
+    const valueId = pressable && column === openColumn ? `${id}-${index}-title` : `${id}-${index}`;
+    return includeLabel ? [`${tableId}-${index}`, valueId] : [valueId];
   }).join(' ');
-  const pressable = onSelect !== undefined;
-  const pressProps = pressable ? {
-    onClick(event: React.MouseEvent<HTMLDivElement>) {
-      if (isRowPress(event, { plainClickOnly: true })) onSelect();
-    },
-    onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-      if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== ' ' && event.key !== 'Enter')) return;
-      event.preventDefault();
+  const opener = pressable ? {
+    ref: setOpener,
+    open() {
+      openerRef.current?.focus({ preventScroll: true });
       onSelect();
     },
-  } : {};
+  } : undefined;
 
   return (
-    <RowIdContext.Provider value={id}>
+    <RowContext.Provider value={opener ? { id, opener } : { id }}>
       <div
-        ref={ref}
+        ref={pressable ? undefined : ref as React.Ref<HTMLDivElement>}
         role="row"
         aria-labelledby={labelledBy || undefined}
         aria-selected={pressable ? selected : undefined}
         data-list-row=""
         data-selected={pressable && selected ? '' : undefined}
         data-testid={testId}
-        tabIndex={pressable ? 0 : -1}
-        {...pressProps}
+        tabIndex={pressable ? undefined : -1}
+        onClick={opener ? (event) => {
+          if (isRowPress(event, { plainClickOnly: true })) opener.open();
+        } : undefined}
         className={cn(
           grid, rowBox,
           'focus-visible:-outline-offset-2',
@@ -174,7 +212,7 @@ export const ListTableRow = React.forwardRef<HTMLDivElement, ListTableRowProps>(
         {pressable && selected && <RowSelectionBar data-testid={selectionBarTestId} />}
         {children}
       </div>
-    </RowIdContext.Provider>
+    </RowContext.Provider>
   );
 });
 
@@ -210,13 +248,19 @@ interface ListTableCellProps {
 }
 
 export function ListTableCell({ column, layout = 'column', textSize = 'inherit', className, children }: ListTableCellProps) {
-  const { columns, columnIndex } = useTableLayout();
-  const rowId = React.useContext(RowIdContext);
+  const { columns, columnIndex, openColumn } = useTableLayout();
+  const row = React.useContext(RowContext);
   const lowerLine = React.useContext(LowerLineContext);
   const index = columnIndex.get(column);
   const declaration = index === undefined ? undefined : columns[index];
   if (declaration === undefined) throw new Error(`ListTable cell uses an undeclared column: ${column}`);
   const { placement, columnAt } = declaration;
+  const cellId = row === undefined ? undefined : `${row.id}-${index}`;
+  const opener = column === openColumn ? row?.opener : undefined;
+  const titleId = opener === undefined ? undefined : `${cellId}-title`;
+  if (opener && (layout !== 'column' || lowerLine !== undefined)) {
+    throw new Error('ListTable openColumn cells must use column layout outside the lower line.');
+  }
   let content = children;
   let classes: string;
   switch (layout) {
@@ -236,8 +280,21 @@ export function ListTableCell({ column, layout = 'column', textSize = 'inherit',
     }
   }
   return (
-    <div role="cell" id={rowId === undefined ? undefined : `${rowId}-${index}`} className={cn(textSize === 'small' && 'text-xs', classes) || undefined}>
-      {content}
+    <div role="cell" id={cellId} aria-labelledby={titleId} className={cn(textSize === 'small' && 'text-xs', classes) || undefined}>
+      {opener ? (
+        <>
+          <div id={titleId} aria-hidden="true" className="contents">{content}</div>
+          {/* The row's bottom border sits outside the button's absolute containing block. */}
+          <button
+            ref={opener.ref}
+            type="button"
+            aria-labelledby={titleId}
+            className="pointer-events-none absolute inset-x-0 top-0 -bottom-px focus-visible:-outline-offset-2"
+            onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
+            onClick={(event) => { if (!event.defaultPrevented) opener.open(); }}
+          />
+        </>
+      ) : content}
     </div>
   );
 }
@@ -245,8 +302,8 @@ export function ListTableCell({ column, layout = 'column', textSize = 'inherit',
 export function ListTableLoadingRow({ children }: { children: React.ReactNode }) {
   const { grid, rowBox } = useTableLayout();
   return (
-    <RowIdContext.Provider value={undefined}>
+    <RowContext.Provider value={undefined}>
       <div role="row" aria-busy="true" className={cn(grid, rowBox)}>{children}</div>
-    </RowIdContext.Provider>
+    </RowContext.Provider>
   );
 }
