@@ -1,7 +1,6 @@
 import { ENTITY_LINK_RELATION_LABELS } from '../../../../lib/copy/enum-labels';
 import { type EntityLinkDto, entityLinkRelationTypeSchema } from '@ap/feature-shared';
-import { ListFilterButton } from '@ap/ui';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { EntityLinksInventoryTable, type EntityLinksInventoryTableProps } from '../EntityLinksInventoryTable';
@@ -115,150 +114,42 @@ describe('entity links table (#4765)', () => {
     expect(dataRow()).toHaveAccessibleName(/ 상태 활성 시스템 40000000 생성자 /);
   });
 
-  it('gives both cut names a native title and opens their keyboard name tags on Tab', async () => {
-    const user = userEvent.setup();
-    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
-    try {
-      renderTable();
-      for (const [heading, text] of [['시스템', 'Power BI'], ['생성자', '김운영']] as const) {
-        const cut = within(cell(heading)).getByText(text);
-        expect(cut).toHaveAttribute('tabindex', '0');
-        await user.tab();
-        expect(cut).toHaveFocus();
-        expect(await screen.findByRole('tooltip')).toHaveTextContent(text);
-        await user.keyboard('{Escape}');
-        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-        expect(cut).toHaveFocus();
-        expect(cut).toHaveAttribute('title', text);
-        // Return to this name by keyboard to exercise blur with the name tag open.
-        await user.tab({ shift: true });
-        await user.tab();
-        expect(await screen.findByRole('tooltip')).toHaveTextContent(text);
-      }
-      await user.tab();
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    } finally {
-      box.mockRestore();
-    }
-  });
-
-  it('closes the filter on the first Escape while the pointer is over a cut name', () => {
-    vi.useFakeTimers();
-    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
-    try {
-      render(<ListFilterButton categories={[]} values={{}} onChange={vi.fn()} />);
-      renderTable();
-      const filter = screen.getByRole('button', { name: '필터' });
-      fireEvent.click(filter);
-      const popover = screen.getByRole('dialog');
-      expect(popover).toContainElement(document.activeElement as HTMLElement);
-
-      const cut = screen.getByText('김운영');
-      fireEvent.pointerMove(cut, { pointerType: 'mouse' });
-      act(() => vi.advanceTimersByTime(1000));
-      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
-      expect(popover).not.toBeInTheDocument();
-      expect(cut).toHaveAttribute('title', '김운영');
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    } finally {
-      box.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps the name tag closed when code returns focus to the cut name', async () => {
-    const user = userEvent.setup();
-    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
-      .mockImplementation(function (this: HTMLElement) { return this.textContent === '김운영' ? 200 : 0; });
-    try {
-      renderTable();
-      const cut = screen.getByText('김운영');
-      await user.tab();
-      expect(cut).toHaveFocus();
-      expect(await screen.findByRole('tooltip')).toHaveTextContent('김운영');
-      act(() => cut.blur());
-      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
-      await user.keyboard('{Escape}');
-      act(() => cut.focus());
-      expect(cut).toHaveFocus();
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    } finally {
-      box.mockRestore();
-    }
-  });
-
-  it('keeps the whole name shown for the keyboard while the pointer rests on a cell that fits', async () => {
-    const user = userEvent.setup();
-    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
-      .mockImplementation(function (this: HTMLElement) { return this.textContent === '김운영' ? 200 : 0; });
-    try {
-      renderTable();
-      const cut = screen.getByText('김운영');
-      await user.tab();
-      expect(cut).toHaveFocus();
-      expect(await screen.findByRole('tooltip')).toHaveTextContent('김운영');
-      const fits = screen.getByText('Power BI');
-      fireEvent.pointerMove(fits, { pointerType: 'mouse' });
-      await act(() => new Promise((resolve) => { setTimeout(resolve, 900); }));
-      expect(screen.getByRole('tooltip')).toHaveTextContent('김운영');
-      expect(fits).not.toHaveAttribute('aria-describedby');
-    } finally {
-      box.mockRestore();
-    }
-  });
-
-  it('removes the name tag when the column widens and brings it back when the column narrows', async () => {
-    const user = userEvent.setup();
-    const observations = new Set<(entries: ResizeObserverEntry[]) => void>();
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly notify: (entries: ResizeObserverEntry[]) => void) {}
-      observe() {
-        observations.add(this.notify);
-      }
-      disconnect() {
-        observations.delete(this.notify);
-      }
+  it('renders the whole system and creator names inside their cells', () => {
+    const system = 'Synthetic Analytics Reporting System';
+    const creator = 'SyntheticOperationsReportingCreator';
+    renderTable({}, {
+      managedSystemsById: { [SYSTEM]: { name: system, archived: false } },
+      actorsById: { [ACTOR]: { display_name: creator } },
     });
-    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
-      .mockImplementation(function (this: HTMLElement) { return this.textContent === '김운영' ? 200 : 0; });
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+
+    expect(within(cell('시스템')).getByText(system)).toBeVisible();
+    expect(within(cell('생성자')).getByText(creator)).toBeVisible();
+  });
+
+  it('skips row contents on Tab even when the names would be wider than their columns', async () => {
+    const user = userEvent.setup();
+    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
     try {
       renderTable();
-      const creator = within(cell('생성자'));
-      const name = () => creator.getByText('김운영', { selector: 'span' });
-      const resize = (nextWidth: number) => {
-        width.mockReturnValue(nextWidth);
-        act(() => {
-          for (const notify of [...observations]) notify([]);
-        });
-      };
       await user.tab();
-      expect(name()).toHaveFocus();
-      expect(await screen.findByRole('tooltip')).toHaveTextContent('김운영');
-
-      resize(250);
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-      const fits = name();
-      expect(fits).not.toHaveAttribute('aria-describedby');
-      expect(fits).not.toHaveAttribute('title');
-      expect(fits).not.toHaveAttribute('tabindex');
-
-      resize(100);
-      const cut = name();
-      expect(cut).toHaveAttribute('tabindex', '0');
-      expect(cut).toHaveAttribute('title', '김운영');
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      expect(dataRow().contains(document.activeElement)).toBe(false);
     } finally {
-      width.mockRestore();
       box.mockRestore();
-      vi.unstubAllGlobals();
     }
   });
 
-  it('adds no Tab stop for a system and a creator that fit', () => {
-    renderTable();
-    for (const text of ['Power BI', '김운영']) expect(screen.getByText(text)).not.toHaveAttribute('tabindex');
-  });
+  it.each([['시스템', 'Power BI'], ['생성자', '김운영']])(
+    'wraps the %s name without truncation or a native title',
+    (heading, text) => {
+      renderTable();
+
+      const name = within(cell(heading)).getByText(text);
+      expect(name).not.toHaveClass('truncate');
+      expect(name).not.toHaveClass('@4xl/list-table:truncate');
+      expect(name).toHaveClass('break-keep', 'wrap-anywhere');
+      expect(name).not.toHaveAttribute('title');
+    },
+  );
 
   it('is not pressable', () => {
     renderTable();

@@ -1,5 +1,5 @@
 /**
- * Entity link columns and cells: one line per link, one kind of value per column. Only a status that needs attention
+ * Entity link columns and cells: one row per link, one kind of value per column. Only a status that needs attention
  * and a restricted end are filled.
  */
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
@@ -10,8 +10,8 @@ import { shortId } from '../../../lib/identity';
 import { EntityIconBadge, type EntityIconType } from '../../../ui/index';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import {
-  FocusTooltip, ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow,
-  Skeleton, cn, personFallbackLabel, useIsTruncated,
+  ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow,
+  Skeleton, cn, personFallbackLabel,
 } from '@ap/ui';
 import { ArrowRight, Lock } from 'lucide-react';
 import * as React from 'react';
@@ -32,8 +32,8 @@ export interface ActorPresentation {
 const LIST_LABEL = '연결 관계 목록';
 
 /** Below @2xl the two ends and the relation stand under each other; from @4xl every fact has its own column.
- * The least widths there add up to what an @4xl list has, so no column is pushed out. An end keeps room for one line; the
- * relation wraps, and the system and the creator are cut, before it would. */
+ * The least widths there add up to what an @4xl list has, so no column is pushed out. The ends stay on one line.
+ * The relation, system and creator can wrap. */
 const GRID = cn(
   'grid-cols-[minmax(0,1fr)_5rem]',
   '@2xl/list-table:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem]',
@@ -55,6 +55,7 @@ const COLUMNS = [
 const STACKED = 'block -ml-3 before:hidden @2xl/list-table:ml-0';
 
 const LOWER_LINE = 'row-start-4 @2xl/list-table:row-start-2';
+const NAME_TEXT = '@4xl/list-table:block break-keep wrap-anywhere';
 
 export function EntityLinksTable({ children, busy = false }: { children: React.ReactNode; busy?: boolean }) {
   return (
@@ -117,13 +118,15 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
         <div className="contents row-meta">
           <ListTableLowerLine until="4xl" className={LOWER_LINE}>
             <ListTableCell column="system" layout="fact" textSize="small">
-              <CutText text={managedSystem !== undefined
-                ? managedSystemText(managedSystem)
-                : `${GLOSSARY.managedSystem} ${shortId(link.managed_system_id)}`} />
+              <span className={NAME_TEXT}>
+                {managedSystem !== undefined
+                  ? managedSystemText(managedSystem)
+                  : `${GLOSSARY.managedSystem} ${shortId(link.managed_system_id)}`}
+              </span>
             </ListTableCell>{' '}
             <ListTableCell column="creator" layout="fact" textSize="small">
               <LowerLineLabel>생성자</LowerLineLabel>
-              <CutText text={creator} className={creatorName ? 'text-text-primary' : undefined} />
+              <span className={cn(NAME_TEXT, creatorName && 'text-text-primary')}>{creator}</span>
             </ListTableCell>{' '}
             <ListTableCell column="updated" layout="fact" textSize="small">
               <LowerLineLabel>업데이트</LowerLineLabel>
@@ -138,20 +141,6 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
     </div>
   );
 });
-
-/** One line in a column of its own. While it is cut it takes focus and shows its whole text, as in the platform table. */
-function CutText({ text, className }: { text: string; className?: string | undefined }) {
-  const ref = React.useRef<HTMLSpanElement>(null);
-  const cut = useIsTruncated(ref);
-  const value = (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard way to the text that is cut
-    <span ref={ref} tabIndex={cut ? 0 : undefined} className={cn('@4xl/list-table:block @4xl/list-table:truncate', className)}>
-      {text}
-    </span>
-  );
-  // The measurement hook follows the same ref when adding or removing the name tag replaces the span.
-  return cut ? <FocusTooltip label={text}>{value}</FocusTooltip> : value;
-}
 
 /** On the lower line the heading is out of sight, so the fact shows its word; it is read from the heading only. */
 function LowerLineLabel({ children }: { children: string }) {
