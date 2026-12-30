@@ -40,7 +40,8 @@ The normative query and response contract is [Workspace actors](../../../../../d
 
 ## Drift guards
 
-- Reverse drift (FE→BE): `apps/platform-api/src/__tests__/fe-call-endpoints-exist.test.ts`.
+- Proxy coverage (BE→FE): `apps/platform-web/scripts/feature-proxy-completeness.test.ts`.
+- Reverse drift (FE→BE): `apps/platform-web/scripts/fe-call-endpoints-exist.test.ts`.
 
 Both discover backend routes by reading source, and both must parse **either**
 fastify registration form — `app.route({ url: '/x' })` or the method shorthand
