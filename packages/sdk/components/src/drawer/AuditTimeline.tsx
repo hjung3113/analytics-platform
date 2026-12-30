@@ -6,7 +6,7 @@ import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
 import { DRAWER_MESSAGES } from './messages';
 import { outcomeTone } from '../state/outcomePresentation';
 import { releaseFocusLater } from '../state/releaseFocusLater';
-import { StateMessageContent, useStateMessageBox } from '../StateView';
+import { StateMessageContent, useStateMessageBox } from '../state/StateMessage';
 
 const ICONS = { create: FilePlus2, update: FilePen, retire: FileX2, sync: RefreshCw, delete: Trash2 };
 const DENIAL_MESSAGE = { compact: true, tone: outcomeTone({ outcome: 'forbidden' }) };

@@ -79,6 +79,40 @@ describe('FormSurface', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('value');
   });
 
+  it('consumes a held submit shortcut without submitting', () => {
+    const { onSubmit } = mount();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'value' } });
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    expect(fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true, repeat: true })).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('value');
+  });
+
+  it.each([
+    ['single-line field', 'textbox', 'Name', false, false],
+    ['submit button', 'button', 'Save', false, false],
+    ['shortcut', 'textbox', 'Note', true, false],
+    ['textarea', 'textbox', 'Note', false, true],
+  ] as const)('lets a fresh Enter through and blocks only a repeat that would submit (%s)', (_, role, name, ctrlKey, typesOn) => {
+    const { onSubmit } = mount();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'value' } });
+    const target = screen.getByRole(role, { name });
+    expect(fireEvent.keyDown(target, { key: 'Enter', ctrlKey, repeat: true })).toBe(typesOn);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(target, { key: 'Enter', ctrlKey })).toBe(!ctrlKey);
+    expect(onSubmit).toHaveBeenCalledTimes(ctrlKey ? 1 : 0);
+  });
+
+  it('leaves a repeated Enter on a button that does not submit', () => {
+    function Host() {
+      const surface = useFormSurface({ values: {}, defaults: {}, onSubmit: vi.fn() });
+      return <form {...surface.formProps}><button type="button">More</button></form>;
+    }
+    render(<Host />);
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: 'More' }), { key: 'Enter', repeat: true })).toBe(true);
+  });
+
   it('preserves native single-line submission', async () => {
     const { onSubmit } = mount();
     await userEvent.setup().type(screen.getByRole('textbox', { name: 'Name' }), 'value{Enter}');

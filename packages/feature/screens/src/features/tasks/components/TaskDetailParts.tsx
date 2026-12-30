@@ -1,9 +1,10 @@
+import { fromConfirmed } from '../../../lib/query/use-read';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ProgressNotesSection } from '../../cross-system/progress-notes/ProgressNotesSection';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../lib/api/me';
 import { getMilestone } from '../../../lib/api/milestones';
-import { assignTaskMilestone, assignTaskResponsibility, getTask } from '../../../lib/api/tasks';
+import { assignTaskMilestone, assignTaskResponsibility } from '../../../lib/api/tasks';
 import { isPermissionDenied } from '../../../lib/api/types';
 import {
   TASK_PRIORITY_LABELS,
@@ -19,7 +20,7 @@ import type { DetailParts, DetailPartsOptions } from '../../../lib/host/detail-p
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostSeam, useHostTitle } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import type { TaskDetailDto, TaskStatus } from '@ap/feature-shared';
 import {
   InternalTaskBadge,
@@ -48,6 +49,8 @@ import {
   SkeletonBlocks,
 } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ReadContentRegion } from '../../../lib/query/ReadContent';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { ArrowRight } from 'lucide-react';
 import * as React from 'react';
 import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
@@ -181,30 +184,29 @@ export function useTaskDetailParts({
   const { canLink, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
   const queryClient = useQueryClient();
-  const taskQuery = useQuery({
-    queryKey: ['task', taskId] as const,
-    queryFn: ({ signal }) => getTask(taskId, signal),
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
+  const taskQuery = useCheckQuery({
+    ...taskDetailQueryOptions(taskId),
   });
   const documentTitle =
-    taskQuery.isSuccess && !taskQuery.isFetching && taskQuery.data?.id === taskId
+    !taskQuery.isFetching && taskQuery.confirmed?.id === taskId
       ? formatRecordDocumentTitle({
-          displayId: taskQuery.data.display_id,
-          title: taskQuery.data.title,
+          displayId: taskQuery.confirmed.display_id,
+          title: taskQuery.confirmed.title,
         })
       : null;
   useHostTitle(documentTitle);
   // #514 B3b + #1181: the Milestone row reads GET /milestones/:id, and
   // TaskMilestoneEditor below owns the assign/move/clear POST.
-  const milestoneId = taskQuery.data?.milestone_id ?? null;
+  const milestoneId = taskQuery.shown?.milestone_id ?? null;
   const milestoneQuery = useQuery({
     queryKey: ['milestone', milestoneId] as const,
     queryFn: ({ signal }) => getMilestone(milestoneId as string, signal),
     enabled: milestoneId !== null,
     staleTime: 30 * 1000,
   });
-  const { data: me } = useMeBridge();
+  const session = useMeBridge(true);
+  const me = session.data;
+  const confirmedRole = session.confirmed?.actor.role_level;
   // Team candidates for the assignee picker: Managed System defaults (FO ADR-0067).
   const managedSystems = useTaskManagedSystems();
   // #377: backend gates Task comment GET+POST behind finding.manage + elevated
@@ -213,16 +215,19 @@ export function useTaskDetailParts({
   // and is superseded by the scoped key (display hint only, backend authoritative).
   const notesManageQuery = usePermissionCheckBridge({
     capability: 'finding.manage',
-    ...(taskQuery.data !== undefined
-      ? { managedSystemId: taskQuery.data.primary_managed_system_id }
+    ...(taskQuery.shown !== undefined
+      ? { managedSystemId: taskQuery.shown.primary_managed_system_id }
       : {}),
   });
   const canManageNotes =
     me?.actor.role_level === 'admin' || notesManageQuery.data?.state === 'approved';
+  const canWriteNotes = taskQuery.confirmed !== undefined &&
+    (confirmedRole === 'admin' || (notesManageQuery.isSuccess && notesManageQuery.data.state === 'approved'));
   // Status-PATCH authority: Admin, or Developer with finding.manage on the
   // Task's Managed System — the same rule behind the responsibility editor.
   const canManageAssignment =
-    me?.actor.role_level === 'admin' || (me?.actor.role_level === 'developer' && canManageNotes);
+    canWriteNotes && (confirmedRole === 'admin' || confirmedRole === 'developer');
+  const statusTarget = canManageAssignment ? fromConfirmed({ taskQuery }, ({ taskQuery: task }) => task.id === taskId ? task : undefined) : undefined;
   const statusPermissionReasonId = React.useId();
   const showStatusPermissionReason =
     me !== undefined && notesManageQuery.isSuccess && !canManageAssignment;
@@ -233,7 +238,7 @@ export function useTaskDetailParts({
 
   const base = { requestClose: onClose };
 
-  if (taskQuery.isLoading) {
+  if (taskQuery.isPending && taskQuery.isFetching) {
     return {
       ...base,
       view: { kind: 'loading' },
@@ -275,7 +280,7 @@ export function useTaskDetailParts({
       ),
     };
   }
-  if (taskQuery.error || !taskQuery.data) {
+  if (!taskQuery.shown) {
     return {
       ...base,
       view: { kind: 'error' },
@@ -298,7 +303,7 @@ export function useTaskDetailParts({
     };
   }
 
-  const task: TaskDetailDto = taskQuery.data;
+  const task: TaskDetailDto = taskQuery.shown;
   const source = task.source;
   const sourceFinding = source?.finding;
   const sourceVoc = source?.voc;
@@ -312,7 +317,7 @@ export function useTaskDetailParts({
   const vocLink = (vocId: string) =>
     hostLink(searchHref('/vocs', { view: 'inbox', selected: vocId }));
   const findingLink = (findingId: string) => hostLink(`/findings/${findingId}`);
-  const milestoneLabel = milestoneQuery.data && milestoneQuery.error === null
+  const milestoneLabel = milestoneQuery.data
     ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
     : null;
   const move = statusTransition.moves.find(({ id }) => id === task.id);
@@ -345,7 +350,12 @@ export function useTaskDetailParts({
         <DetailPanelSectionNav sections={TASK_DETAIL_SECTIONS} scrollRef={scrollRef} />
         {/* #862: first-section top spacing mirrors the sibling detail panels
           (Milestone/VOC scroll bodies carry pt-7 under the section nav). */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pt-7">
+        <ReadContentRegion
+          detailRef={scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto pt-7"
+          reads={[taskQuery, milestoneQuery]}
+          failedSecondaryReads={me?.actor.role_level === 'admin' ? [] : [notesManageQuery]}
+        >
           <div data-anchor="overview">
             <PanelSectionTitle inset="panel">요약</PanelSectionTitle>
             {titleInHeader ? (
@@ -363,15 +373,14 @@ export function useTaskDetailParts({
                 <div className="flex flex-col gap-1">
                   <Select
                     value={displayedStatus}
-                    disabled={!canManageAssignment || statusTransition.isPending ||
-                      (taskQuery.isFetching && writeVersion === undefined) || taskQuery.isError}
-                    onValueChange={(status) =>
-                      statusTransition.mutate({
-                        task,
+                    disabled={!statusTarget || statusTransition.isPending || (taskQuery.isFetching && writeVersion === undefined)}
+                    onValueChange={(status) => {
+                      if (statusTarget) statusTransition.mutate({
+                        task: statusTarget.value,
                         status: status as TaskStatus,
                         ...(writeVersion === undefined ? {} : { ifMatch: writeVersion }),
-                      })
-                    }
+                      });
+                    }}
                   >
                     <SelectTrigger
                       className="w-fit"
@@ -460,14 +469,9 @@ export function useTaskDetailParts({
                   milestoneId={milestoneId}
                   valueLabel={milestoneLabel}
                   canEdit={canManageAssignment}
-                  onSave={(nextMilestoneId, key, ifMatch) => {
-                    return assignTaskMilestone(
-                      task.id,
-                      { milestone_id: nextMilestoneId },
-                      key,
-                      ifMatch,
-                    );
-                  }}
+                  onSave={(nextMilestoneId, key, ifMatch) =>
+                    assignTaskMilestone(task.id, { milestone_id: nextMilestoneId }, key, ifMatch)
+                  }
                 />
               </FieldRow>
             </FieldList>
@@ -585,13 +589,14 @@ export function useTaskDetailParts({
               <ProgressNotesSection
                 resource={{ kind: 'task', id: task.id }}
                 canCompose={canManageNotes}
+                canSubmit={canWriteNotes}
                 actorNamesById={actorNamesById}
                 actorsPending={actorsPending}
                 renderStatusBadge={(status: TaskStatus) => <InternalTaskBadge status={status} />}
               />
             </div>
           </div>
-        </div>
+        </ReadContentRegion>
       </>
     ),
     ...(view === 'board' && task.status !== 'released' && onMoveToNextStatus

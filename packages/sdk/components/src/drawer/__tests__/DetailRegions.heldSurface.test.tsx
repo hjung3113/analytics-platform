@@ -18,7 +18,7 @@ import { PageHeldStatusContext } from '../../archetypes/pageHeldStatus';
 import { PlatformDataTable } from '../../table/PlatformDataTable';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import * as visibleArea from '../../visibleArea';
-import { LoadingBlock } from '../../StateView';
+import { LoadingBlock } from '../../state/StateMessage';
 import { DetailDrawer } from '../DetailDrawer';
 import { DetailRegions, useDetailPartLoading, useDetailReading, type DetailRegionsProps } from '../DetailRegions';
 

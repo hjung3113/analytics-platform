@@ -45,6 +45,15 @@ function SingleGroupWithHeaderButton({ initialMode = 'disable' }: { initialMode?
   );
 }
 
+/** Chromium takes the focus from a disabled control; jsdom leaves it there. Moving the node clears it without another event. */
+function dropFocus(control: HTMLElement) {
+  const place = control.nextSibling;
+  const parent = control.parentElement!;
+  control.remove();
+  parent.insertBefore(control, place);
+  expect(document.body).toHaveFocus();
+}
+
 describe('DockLayout group focus', () => {
   it('keeps dv-active-group without mutating class when a focused header button disables itself', async () => {
     render(<SingleGroupWithHeaderButton initialMode="disable" />);
@@ -76,7 +85,8 @@ describe('DockLayout group focus', () => {
     // Once focus actually lands on another control outside the dock, the group releases focus.
     // Only the document focusin listener sees this: the disabled button is no longer focused, so the dock gets no blur.
     const outside = screen.getByRole('button', { name: 'Outside' });
-    act(() => { outside.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    dropFocus(button);
+    act(() => { outside.focus(); });
     expect(group).not.toHaveClass('dv-active-group');
     expect(screen.getByText('trend:blur')).toBeInTheDocument();
   });
@@ -131,7 +141,8 @@ describe('DockLayout group focus', () => {
       expect(outerGroup).toHaveClass('dv-active-group');
 
       // The disabled button is no longer focused, so the dock gets no blur: only the document focusin can release the outer group.
-      act(() => { innerTab.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+      dropFocus(button);
+      act(() => { innerTab.closest<HTMLElement>('[data-tab-panel-id]')?.focus(); });
     } else {
       // Before any focusin reaches the inner tab, only the outer dock's blur can release the outer group.
       act(() => { button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: innerTab })); });

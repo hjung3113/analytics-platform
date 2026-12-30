@@ -1,6 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
+import { chartColorContrast } from './chartColorContrast';
 
 /** Which stacked-bar labels the Frame draws (horizontal + stacked only). */
 export type ValueLabels = 'segment' | 'total' | 'both';
@@ -14,6 +15,8 @@ export type RowTotal = { value: number; partial: boolean; missing: string[] };
  * A fill outside this set (any other `ThemeColorToken` is accepted by the type) gets `text-primary` on a surface-colour chip.
  */
 /* eslint-disable shadcn/no-raw-colors -- CSS variable names for token(), not classes */
+const PRIMARY_TEXT = 'text-primary';
+const ON_ACCENT_TEXT = 'text-on-accent';
 // #2724 (v3 palette): orange (cat-amber, chart-series-3) takes dark text (4.63:1; white is 3.83:1).
 const SEGMENT_TEXT = {
   'cat-amber': 'text-primary', 'chart-series-3': 'text-primary',
@@ -28,6 +31,17 @@ export const SEGMENT_LABEL_FILLS = Object.keys(SEGMENT_TEXT) as ThemeColorToken[
 export function segmentLabelStyle(fill: ThemeColorToken): { text: 'text-primary' | 'text-on-accent'; chip: boolean } {
   const text = (SEGMENT_TEXT as Partial<Record<ThemeColorToken, 'text-primary' | 'text-on-accent'>>)[fill];
   return text ? { text, chip: false } : { text: 'text-primary', chip: true };
+}
+
+/** Apply the segment text palette to a resolved fill, including a shade made by mixing tokens. */
+export function segmentLabelInk(fill: string, token: ThemeColorToken, color: (name: ThemeColorToken) => string) {
+  const { text } = segmentLabelStyle(token);
+  const preferred = color(text);
+  if (chartColorContrast(preferred, fill) >= 4.5) return preferred;
+  const alternate = color(text === PRIMARY_TEXT ? ON_ACCENT_TEXT : PRIMARY_TEXT);
+  if (chartColorContrast(alternate, fill) >= 4.5) return alternate;
+  const dark = 'rgb(0,0,0)';
+  return chartColorContrast(dark, fill) >= 4.5 ? dark : 'rgb(255,255,255)';
 }
 /** The text of a value that stands past the end of its bar: that of ordinary text. */
 export const OUTSIDE_VALUE_TEXT: ThemeColorToken = 'text-primary';

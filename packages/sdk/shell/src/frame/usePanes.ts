@@ -1,4 +1,4 @@
-import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
@@ -18,20 +18,21 @@ export const tabDockModule = createScreenModule(async () => {
 });
 
 const ignoreLayoutWrite = () => {};
-type Box = { key: string; width: number; height: number };
+export type Box = { key: string; width: number; height: number };
 type DockView = ReturnType<typeof import('./tabDrawing').draw>;
 type Scope = { owner: string; tab: string | null };
-type Picture = Scope & (
+export type Picture = Scope & (
   | { kind: 'one' }
   | { kind: 'pair'; side: string; share: number; box: Box }
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
-      ids: readonly string[]; requested: string | null; working: string; layout: DockView }
+      ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
 
 type Failure = { rollback: Picture; revision: number } & (
   | { kind: 'download'; error: unknown }
   | { kind: 'render'; reload: boolean }
 );
+export type Drawn = { view: Picture | null; failure: Failure | null };
 
 /** The pane whose card has the focus inside although it is not in front: a browser takes the focus out of it. */
 function hiddenWithFocus(settled: PanePlaces): string | undefined {
@@ -40,13 +41,19 @@ function hiddenWithFocus(settled: PanePlaces): string | undefined {
 }
 type Request = NonNullable<NonNullable<ReturnType<typeof useMainTabOptional>>['focusRequest']>;
 /** Does what `request` asks for. Whether it is done. */
-function answer(settled: PanePlaces, request: Request): boolean {
+function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElement, focused?: Element) => void): boolean {
   if (!settled[request.pane]?.visible) return false;
   const card = document.getElementById(paneElementId(request.pane));
   if (!card || card.hidden) return false;
   if (request.focus === 'keep') return true;
-  if (!card.contains(document.activeElement)) card.focus({ preventScroll: true });
-  return card.contains(document.activeElement);
+  const active = document.activeElement;
+  const focused = active && card.contains(active) ? active : undefined;
+  if (!focused) {
+    card.focus({ preventScroll: true });
+    if (!card.contains(document.activeElement)) return false;
+  }
+  reveal(card, focused);
+  return true;
 }
 
 /**
@@ -67,35 +74,21 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   closePane?: (pane: string, onWritten?: () => void) => void;
 }) {
   const tab = mainTab?.tab ?? null;
-  const ids = page ? (mainTab?.sides ?? []).map(({ id }) => id) : [];
+  const sides = mainTab?.sides;
+  const ids = useMemo(() => page ? (sides ?? []).map(({ id }) => id) : [], [page, sides]);
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
   const set = setKeyOf(ids);
   const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, set]);
   const [box, setBox] = useState<Box | null>(null);
   if (key === null && box !== null) setBox(null);
-  useLayoutEffect(() => {
-    const element = area.current;
-    if (key === null || !element) return;
-    return observeBox(element, entry => {
-      const border = entry?.borderBoxSize?.[0];
-      const rect = border ? null : element.getBoundingClientRect();
-      const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
-      const height = border?.blockSize ?? (rect?.height || entry?.contentRect.height || 0);
-      setBox(previous => {
-        if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
-        return { key, width, height };
-      });
-    }, 'border-box');
-  }, [area, key]);
-
   const matching = arranged.tab === tab && arranged.sides === set;
   const listed = matching ? arranged.dock : null;
   const kind = ids.length === 0 ? 'one' : listed ? 'dock'
     : matching || gaveUp ? (ids.length === 1 ? 'pair' : 'dock') : 'unknown';
   const wantsDock = kind === 'dock' || (kind === 'unknown' && ids.length > 1);
   const measured = box !== null && box.key === key ? box : null;
-  const [drawn, setDrawn] = useState<{ view: Picture | null; failure: Failure | null }>({ view: null, failure: null });
+  const [drawn, setDrawn] = useState<Drawn>({ view: null, failure: null });
   const last = drawn.view ?? drawn.failure?.rollback;
   const kept = last?.owner === owner && last.tab === tab ? last : null;
   const alone = (): Picture => ({ owner, tab, kind: 'one' });
@@ -124,20 +117,37 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       current = true;
     } else if (kind === 'dock' && part) {
       const sheet = listed?.sheet ?? null;
-      if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
-        || kept.requested !== requested || kept.working !== working) {
-        const before = kept?.kind === 'dock' ? kept.layout : null;
-        view = { owner, tab, kind, box: measured, sheet, ids: [MAIN_PANE, ...ids], requested, working,
-          layout: part.draw({ sheet, paneIds: [MAIN_PANE, ...ids] }, measured, before, requested, working) };
-      }
+      view = part.drawPicture(kept, owner, tab, measured, sheet, ids, requested, working, part);
       current = true;
     }
   }
   if (view !== drawn.view || failure !== drawn.failure) setDrawn({ view, failure });
 
-  const picture = failure?.rollback ?? view;
+  const rollback = failure?.rollback;
+  const picture = useMemo<Picture | null>(() => {
+    if (!rollback) return view;
+    if (rollback.kind !== 'dock') return rollback;
+    return rollback.part.fitPicture(rollback, measured, ids, requested, working);
+  }, [rollback, measured, view, ids, requested, working]);
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
+  const scrollPart = exposed?.kind === 'dock' && exposed.layout.scrolls ? exposed.part : null;
+  const scrolls = scrollPart !== null;
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (key === null || !element) return;
+    return observeBox(element, entry => {
+      const border = entry?.borderBoxSize?.[0];
+      const rect = border ? null : element.getBoundingClientRect();
+      const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
+      const borderHeight = border?.blockSize ?? (rect?.height || entry?.contentRect.height || 0);
+      const height = scrollPart?.dockHeight(element, borderHeight) ?? borderHeight;
+      setBox(previous => {
+        if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
+        return { key, width, height };
+      });
+    }, scrolls ? 'content-box' : 'border-box');
+  }, [area, key, scrollPart, scrolls]);
   const canWrite = exposed && current && !failure;
   const downloadReportedFor = useRef<string | null>(null);
   const source = JSON.stringify([owner, revision]);
@@ -152,50 +162,41 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // A dock layout effect acknowledges its actual commit. Capture moves that proof into the
   // failure before parent effects run. A concealed rollback is still available to the next draw.
   const committed = useRef<Picture | null>(null);
-  useInsertionEffect(() => { committed.current = null; }, [owner, tab]);
+  const restoreFocus = useRef<string | null>(null);
+  useInsertionEffect(() => { committed.current = null; restoreFocus.current = null; }, [owner, tab]);
   useLayoutEffect(() => {
-    if (failure || (exposed && !dock)) committed.current = picture;
-  }, [failure, exposed, dock, picture]);
+    if (rollback || (exposed && !dock)) committed.current = rollback ?? picture;
+  }, [rollback, exposed, dock, picture]);
   const onDockBroke = (reload: boolean) => {
     const rollback = committed.current ?? alone();
     committed.current = null;
+    restoreFocus.current = null;
     setDrawn(now => now.view !== view ? now : { view: null, failure: { kind: 'render', reload, revision, rollback } });
   };
-  const redraw = (patch: Partial<Pick<DockView, 'tree' | 'enlarged'>>) => {
-    if (!dock || !part || !canWrite) return;
-    setDrawn(now => {
-      const view = now.view;
-      if (now.failure || view?.kind !== 'dock' || view.box.key !== dock.box.key) return now;
-      const { sheet, ids, box, layout, requested, working } = view;
-      return { ...now, view: { ...view, layout: part.draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
-    });
-  };
-  const onMaximized = (enlarged: readonly string[] | null) => { redraw({ enlarged }); };
-  const writeDock = canWrite && dock ? (tab: string | null, tree: LayoutNode) => {
-    if (!dock.sheet) redraw({ tree });
-    else if (tab === dock.sheet.id) arrange?.(tab, tree);
-  } : undefined;
-
   const shown = !exposed ? null : exposed.kind === 'pair' ? {
     kind: exposed.kind, places: pairPlaces(exposed.side), share: exposed.share,
     ...sideSplit(exposed.box.width, exposed.tab === null ? null : { tab: exposed.tab, side: exposed.side }, exposed.share, resize ? (canWrite ? resize : ignoreLayoutWrite) : null),
-  } : exposed.kind === 'dock' ? {
-    kind: exposed.kind, places: exposed.layout.places,
-    cardBox: exposed.layout.cardBoxes, cardOf: (pane: string) => part?.placedCard(exposed.layout.places[pane]?.lone),
-    corner: (!failure && part?.sizeButton(exposed, onMaximized)) || null, writeDock, onMaximized, closePane: canWrite ? closePane : undefined,
-  } : { kind: exposed.kind, places: ALONE };
+  } : exposed.kind === 'dock' ? exposed.part.showPicture(exposed, part, !!canWrite, restoreFocus, setDrawn, arrange, closePane)
+    : { kind: exposed.kind, places: ALONE };
   const settled = shown && (!page || current || failure)
     ? Object.fromEntries(Object.entries(shown.places).filter(([pane]) => pane === MAIN_PANE || ids.includes(pane)))
     : null;
 
   // The boundary can reject the dock in the same commit that presents the cards.
   const dockCommitted = () => !dock || failure !== null || committed.current === dock;
+  const reveal = (pane: HTMLElement, focused?: Element) => {
+    if (!scrolls || !dock || !area.current) return;
+    dock.part.revealPane(area.current, pane, focused);
+  };
 
-  /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
-  const lost = useRef<readonly string[] | null>(null);
+  /**
+   * The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. `skip` is of the link to
+   * the content: that shows the card too, and only in the tab it was pressed in.
+   */
+  const lost = useRef<{ prefer: readonly string[]; skip?: { owner: string; tab: string | null } } | null>(null);
   // Who loses the focus can draw apart from the shell, as the messages do.
   const [, wake] = useReducer((n: number) => n + 1, 0);
-  const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = prefer; wake(); }, []);
+  const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = { prefer }; wake(); }, []);
   const onPersonActs = useCallback(() => { lost.current = null; }, []);
   // A host that hides the shell takes its cards away, and that is no loss to make good as it comes back. Ahead of the effect that gives.
   useLayoutEffect(() => { lost.current = null; }, []);
@@ -203,10 +204,14 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   useLayoutEffect(() => {
     const places = covered ? ALONE : settled;
     if (!places || (!covered && !dockCommitted())) return;
-    const prefer = lost.current;
+    const { prefer, skip } = lost.current ?? {};
     lost.current = null;
+    if (skip && (skip.owner !== owner || skip.tab !== tab)) return;
     const isLost = prefer ? isFocusUnclaimed() || hiddenWithFocus(places) !== undefined : !request && !covered && hiddenWithFocus(places) !== undefined;
-    if (isLost) programmaticFocus(() => document.getElementById(paneElementId(heirOf(places, prefer ?? [])))?.focus({ preventScroll: true }));
+    if (!isLost) return;
+    const card = document.getElementById(paneElementId(heirOf(places, prefer ?? [])));
+    programmaticFocus(() => card?.focus({ preventScroll: true }));
+    if (card && skip && document.activeElement === card) reveal(card);
   });
   // The list stores the tab that was drawn. Its report must catch up before the request can end.
   const sheet = shown?.kind === 'dock' ? dock?.sheet : null;
@@ -218,7 +223,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {
-    if (dockCommitted() && request && sideFocus?.get() === request && settled && answer(settled, request) && (!differs || failure)) {
+    if (dockCommitted() && request && sideFocus?.get() === request && settled && answer(settled, request, reveal) && (!differs || failure)) {
       onWork?.(request.pane);
       sideFocus.end(request);
     }
@@ -231,17 +236,20 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, loseFocus, onPersonActs,
+    shown, loseFocus, onPersonActs, picture: exposed,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {
         cover.focus();
         // The link's keydown and the cover's focusin precede this request.
-        loseFocus(working);
+        lost.current = { prefer: [working], skip: { owner, tab } };
+        wake();
         return;
       }
       const places = shown?.places ?? ALONE;
-      document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])))?.focus();
+      const card = document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])));
+      card?.focus();
+      if (card && document.activeElement === card) reveal(card);
     },
     main: (render: (body: ReactNode) => ReactElement<ComponentProps<'main'>>, reviewCopy: boolean) => {
       const hidden = !reviewCopy && !mainVisible && !earlyMain;
@@ -251,13 +259,13 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     },
     notice: failure && exposed && createElement(RegionRetry, {
       onRetry: failure.kind === 'download' || failure.reload ? reloadApp : () => {
-        setDrawn(now => now.failure === failure ? { view: failure.rollback, failure: null } : now);
+        setDrawn(now => now.failure === failure ? { view: picture, failure: null } : now);
       },
     }),
-    dock: part && !failure && dock && shownTab && menuId && createElement(ShellBoundary, {
+    dock: part && dock && !dock.fitted && shownTab && menuId && createElement(ShellBoundary, {
       onFailure: onDockBroke,
       children: createElement(part.TabDock, {
-        tab, shownTab, drawing: dock, hidden: !liveDock, working, onShown: () => { committed.current = dock; },
+        tab, shownTab, drawing: dock, hidden: !liveDock, working, restoreFocus, onShown: () => { committed.current = dock; },
         menus: [{ pane: MAIN_PANE, menuId }, ...(mainTab?.sides ?? []).map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))],
         onMaximized: liveDock?.onMaximized ?? ignoreLayoutWrite, onArrange: liveDock?.writeDock,
         onWork: onWork ?? ignoreLayoutWrite, onClose: liveDock?.closePane ?? ignoreLayoutWrite,

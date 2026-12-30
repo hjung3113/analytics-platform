@@ -22,7 +22,7 @@ export async function fetchPermissionGroups(query: ListPermissionGroupsQuery = {
   return (await apiRequest('GET', `/permission-groups${suffix}`, listPermissionGroupsResponseSchema, signal ? { signal } : {})).data.items;
 }
 export async function fetchPermissionGroup(id: string, signal?: AbortSignal) {
-  return (await apiRequest('GET', apiPath`/permission-groups/${id}`, withRequestedId(permissionGroupItemSchema, id), signal ? { signal } : {})).data;
+  return (await apiRequest('GET', apiPath`/permission-groups/${id}`, permissionGroupItemSchema, signal ? { signal } : {})).data;
 }
 export async function createPermissionGroup(body: CreatePermissionGroup, idempotencyKey: string) {
   return (await apiRequest('POST', '/permission-groups', permissionGroupItemSchema, { body: createPermissionGroupSchema.parse(body), idempotencyKey })).data;

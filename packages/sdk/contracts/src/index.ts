@@ -55,6 +55,7 @@ export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export {
   chunkParamsProblem,
+  isValidColumnarRows,
   packColumnarRows,
   type ChunkSpec,
   type ColumnarColumn,
@@ -68,7 +69,7 @@ export type { MatrixNode, MatrixColumn, MatrixWindowQuery, MatrixWindow, MatrixE
 export * from './adapter/column-filters.js';
 export * from './adapter/row-groups.js';
 export * from './values/period.js';
-export { formatWallClock, type CalendarPeriodPreset } from './values/period.js';
+export { formatPeriodLength, formatWallClock, type CalendarPeriodPreset } from './values/period.js';
 export * from './adapter/response.js';
 export { isLostRead } from './adapter/response.js';
 export { readQueryRecovery } from './adapter/query-recovery.js';

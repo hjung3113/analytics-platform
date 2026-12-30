@@ -3,6 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { checksum, evenChecksum, LINK, makeBars, makeEvenBars, MOTIONS, T0 } from '../../../platform-web/src/dev/fixtures/timeline-pair/data.ts';
 
 const EXPECTED_FAB = '24 378139 344 56 3bfb52ea';
+const EXPECTED_FAB_EXTRA = [
+  [29, '29 458033 344 56 d71767c6'],
+  [48, '48 761073 344 56 28ad7f59'],
+];
 const EXPECTED_FAB_GAPS = 'PM5:1794790800000-1794791160000:PM5 Stabilize,PM5 Process,PM5 Purge | *:1794813840000-1794814920000:*';
 const EXPECTED_EVEN = '56 378112 c366924b';
 const must = (holds, what) => { if (!holds) throw new Error(`the bars changed: ${what}`); };
@@ -39,6 +43,12 @@ export function checkData() {
     return `${g.module ?? '*'}:${T0 + g.from}-${T0 + g.to}:${rowIds.length ? rowIds.join(',') : '*'}`;
   }).join(' | ');
   must(fabGaps === EXPECTED_FAB_GAPS, `fab gaps «${fabGaps}» instead of «${EXPECTED_FAB_GAPS}»`);
+
+  for (const [hours, expected] of EXPECTED_FAB_EXTRA) {
+    const extra = makeBars(hours);
+    const line = [extra.hours, extra.count, extra.rows.length, extra.modules.length, checksum(extra)].join(' ');
+    must(line === expected, `fab ${hours}h «${line}» instead of «${expected}»`);
+  }
 
   const even = makeEvenBars();
   const evenLine = [even.rowCount, even.count, evenChecksum(even)].join(' ');

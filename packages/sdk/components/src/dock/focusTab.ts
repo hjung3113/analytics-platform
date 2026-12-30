@@ -1,4 +1,4 @@
-import { isFocusUnclaimed } from '@ap/ui';
+import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
@@ -39,11 +39,11 @@ function focusWhenDrawn(
     if (finished) return;
     finished = true;
     clearTimeout(timer);
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     done?.(outcome);
   };
-  function onFocus(event: FocusEvent) {
-    if (!isRecoveryFocus() && !isFocusUnclaimed() && !ignoreFocus?.(event.target)) finish('interrupted');
+  function onFocus(target: Element) {
+    if (!isRecoveryFocus() && !ignoreFocus?.(target)) finish('interrupted');
   }
   const attempt = () => {
     if (finished) return;
@@ -55,7 +55,7 @@ function focusWhenDrawn(
     } else if (++tries < 10) timer = setTimeout(attempt, 30);
     else finish('gave-up');
   };
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   timer = setTimeout(attempt, 0);
   return () => { finish('cancelled'); };
 }
@@ -183,14 +183,12 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   const stop = () => {
     if (activeWatch === stop) activeWatch = null;
     clearTimeout(timer);
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     document.removeEventListener('pointerdown', stop, true);
   };
   // Focus inside the closing menu or on the trigger (Radix returning it) is the hand-off itself; anywhere else is the user's move.
-  function onFocus(event: FocusEvent) {
-    if (isFocusUnclaimed()) return;
-    const target = event.target;
-    if (target instanceof Element && (isTrigger(target) || target.closest('[role="menu"]'))) return;
+  function onFocus(target: Element) {
+    if (isTrigger(target) || target.closest('[role="menu"]')) return;
     stop();
   }
   const unavailable = () => {
@@ -213,7 +211,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   // A newer addition owns the focus hand-off: an earlier watch on the same trigger would otherwise reach its own tab first.
   activeWatch?.();
   activeWatch = stop;
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   document.addEventListener('pointerdown', stop, true);
   timer = setTimeout(attempt, 0);
 }
@@ -241,19 +239,18 @@ export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId
   if (document.activeElement !== menu) return false;
   menuClaims.get(layout)?.release();
   // The engine's own recovery focus moves and focus on this group's (new) menu keep the claim.
-  const onFocus = (event: FocusEvent) => {
-    const target = event.target;
-    if (isRecoveryFocus() || isFocusUnclaimed()) return;
+  const onFocus = (target: Element) => {
+    if (isRecoveryFocus()) return;
     if (target instanceof HTMLElement && target.matches('[data-dock-group-menu]') && target.closest('[data-dock-group-actions]')?.getAttribute('data-dock-active') === panelId) return;
     release();
   };
   const release = () => {
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     document.removeEventListener('pointerdown', release, true);
     if (menuClaims.get(layout)?.release === release) menuClaims.delete(layout);
   };
   menuClaims.set(layout, { panelId, release });
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   document.addEventListener('pointerdown', release, true);
   return true;
 }

@@ -99,9 +99,9 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
     {list.isError ? <p role="status">{COPY.error}<Button type="button" variant="ghost" onClick={() => void list.refetch()}>{COPY.retry}</Button></p> : null}
     {linkId && (!isApiPathId(linkId) || linked.isError) ? <p role="status">{COPY.unavailable}</p> : null}
     <RadioGroup aria-label={COPY.catalogLabel} value={selected ?? ''} disabled={disabled || pick.isPending} onValueChange={id => { const group = items.find(item => item.id === id); if (group) { generation.current += 1; mutate({ group, version: generation.current }); } }}>
-      {!list.isError ? items.map(group => <div key={group.id} className="flex items-center gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`pg-catalog-${group.id}`} value={group.id} /><Label htmlFor={`pg-catalog-${group.id}`}>{group.name} · {COPY.count(group.capabilities.length)} · {COPY.kind[group.kind]}</Label>
+      {items.map(group => <div key={group.id} className="flex items-center gap-2 border-b border-border-subtle py-2"><RadioGroupItem id={`pg-catalog-${group.id}`} value={group.id} /><Label htmlFor={`pg-catalog-${group.id}`}>{group.name} · {COPY.count(group.capabilities.length)} · {COPY.kind[group.kind]}</Label>
         {group.can_edit && group.kind === 'personal' ? <><Button type="button" variant="ghost" size="sm" aria-label={COPY.editItemLabel(group.name)} onClick={() => setDialog({ kind: 'edit', group })}>{COPY.edit}</Button><Button type="button" variant="ghost" size="sm" aria-label={COPY.shareItemLabel(group.name)} onClick={() => setDialog({ kind: 'share', group })}>{COPY.share}</Button></> : null}
-      </div>) : null}
+      </div>)}
     </RadioGroup>
     {pick.isError ? <p role="alert">{mapUnknownError(pick.error, { lang }).message}</p> : null}
     {linkedPick.isError ? <p role="alert">{mapUnknownError(linkedPick.error, { lang }).message}</p> : null}

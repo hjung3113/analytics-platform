@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,7 +20,7 @@ vi.mock('../../../hooks/useEvidenceHighlights', () => ({
 
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 const [eligible] = findingActors.actors;
@@ -110,6 +111,7 @@ function renderDetail(
     return Response.json({ items: [] });
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  retireRefusedAnswers(client);
   render(
     <QueryClientProvider client={client}>
       <FullFindingDetail finding={finding} />

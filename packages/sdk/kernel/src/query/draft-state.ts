@@ -13,6 +13,7 @@ import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import { parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import type { QueryDraft, QueryMissing } from './query-draft';
 import type { ScopeState } from '../platform/platform';
+import type { ScreenVisit } from '../platform/visit';
 import type { HostPlatform } from '../platform/types';
 import { QUERY_TARGET_LABEL } from '../i18n';
 import { shallowEqual } from '../stable';
@@ -66,6 +67,7 @@ export function createTabDrafts() {
       retain: () => of(current()).history.retain(),
       get: () => of(current()).history.get(),
       put: next => of(current()).history.put(next),
+      hold: entries => of(current()).history.hold(entries),
       subscribe: listener => listen(histories, listener),
     },
   });
@@ -79,6 +81,7 @@ export function createTabDrafts() {
 }
 
 export type DraftInputs = {
+  visit: ScreenVisit;
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
@@ -234,11 +237,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
       const event = pending.record;
       void Promise.resolve().then(async () => {
         if (input.adapter.session() !== input.session) return;
-        await event.port.record(event.key, event.entry);
-        historyChanged(event.port, event.key);
-      }).catch(() => {
-        const view = store.history.get();
-        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
+        try { await event.port.record(event.key, event.entry); historyChanged(event.port, event.key); } catch { historyState.refused(); }
       });
     }
   }

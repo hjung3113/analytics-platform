@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { useFindingStatusMutation } from '../../../findings/hooks/useFindingStatusMutation';
@@ -38,7 +39,7 @@ it('refreshes cluster detail and filtered lists after creating a Finding', async
   const keys = [['voc-cluster', id], ['voc-clusters', { managedSystemId: other }]];
   for (const key of keys) client.setQueryData<unknown>(key, { items: [] });
   const { result } = renderHook(() => useCreateFindingFromCluster(), { wrapper });
-  await act(async () => { await result.current.mutateAsync({ clusterId: id, body: { title: 'Synthetic Finding', summary: 'Summary', severity: 'medium' } }); });
+  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), body: { title: 'Synthetic Finding', summary: 'Summary', severity: 'medium' } }); });
   for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
 it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as const)('refreshes cluster lists after member %s', async (_name, useMutation) => {
@@ -46,7 +47,7 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
   const key = ['voc-clusters', { managedSystemId: other }];
   client.setQueryData<unknown>(key, { items: [] });
   const { result } = renderHook(() => useMutation(), { wrapper });
-  await act(async () => { await result.current.mutateAsync({ clusterId: id, vocId: other }); });
+  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }); });
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
 
@@ -64,7 +65,7 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
     }),
   }), { wrapper });
   try {
-    act(() => result.current.write.mutate({ clusterId: id, vocId: other }));
+    act(() => result.current.write.mutate({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }));
     await waitFor(() => expect(result.current.read.isFetching).toBe(true));
     expect(result.current.write.isSuccess).toBe(true);
   } finally {

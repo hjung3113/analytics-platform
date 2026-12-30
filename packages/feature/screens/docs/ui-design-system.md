@@ -951,6 +951,9 @@ column, returning to the origin is announced normally. After a keyboard move, th
 for the optimistic destination card to render, then focuses it only if focus
 is on the body or still inside the board. Focus moved outside the board is respected;
 same-column drops and Escape keep focus on the card. Pointer drops do not change focus.
+After a failed full read, the column keeps its available cards visible and shows a
+retry. Retained cards still open on selection and can move in status grouping.
+When a focused retry disappears, focus returns to its column.
 The route disables dnd-kit's scheduled focus restoration and owns the active copy and per-drop
 animation choice. Its route-lifetime `useTaskBoardKeyboardFocus` hook owns pending keyboard
 focus recovery, with its scope (grouping, Managed System, `public_update`, `q` and the
@@ -961,10 +964,13 @@ is on the body or inside the board and no newer drag has started. Recovery retir
 focus attempt or outside-focus guard declines. Newer drags, scope changes, unmount, and another
 route status mutation of the same Task clear keyboard focus ownership and pending recovery;
 an older move's failure cannot clear a newer drag's request.
-`useTaskStatusTransition` continues to own cache writes and rollback: a move removes the
-Task from its source column pages, inserts it at the destination's first-page top and
-adjusts both first-page totals by one; a failure undoes only that invocation's membership and
-count delta, so a later move of another Task is never overwritten. Settlement invalidates lists
+`useTaskStatusTransition` projects a move through the shared save frame. The card
+moves between rendered columns while totals remain the last values read from the
+server. A failure ends only that move's projection. A second move can start while
+a save is pending. Each drag sends the displayed card's version as `If-Match`.
+The Board drawer's next-status action advances the displayed card when available and
+sends that card's version. A Task outside the loaded Board uses its detail response.
+Settlement invalidates lists
 immediately but defers active list refetches until no status move remains pending or the oldest
 deferred settlement has waited 1,500 ms, whichever comes first. One timer per board is cleared
 on flush and unmount; same-session unmount and scope, grouping or filter changes flush immediately.
@@ -974,14 +980,13 @@ Board reconciliation re-reads the touched columns or open set, all three summary
 and the active detail for each moved Task. A move settling after a same-session context change
 includes the affected keys in the current board. A current-session stale-write conflict or a
 move settling after a same-session unmount re-reads all active Task lists. Reconciliation restarts
-affected in-flight reads. Deadline
-reads rebase outstanding per-invocation deltas on fresh pages so later rollback
-still undoes only that move. Per-Task tokens guard rollback. Rejected keyboard recovery stays
-alive while reconciliation is queued and until that flush's reads settle.
-A detail fallback changes column membership and totals only when it matches the current board
-population. Excluded fallbacks still send the status write and refresh detail/lists. Unloaded
-matching Tasks keep the same total adjustments and mounted destination card; a server-only
-predicate that the detail cannot establish (`public_update`) waits for the server refresh.
+affected in-flight reads. Successful reads that start after the write answer
+retire its projection for the affected columns or open list. Rejected keyboard
+recovery stays alive while reconciliation is queued and until that flush's reads
+settle. A detail fallback projects a card move when it matches the current board
+population. Excluded fallbacks still send the status write and refresh detail and
+lists. A server-only predicate that the detail cannot establish (`public_update`)
+waits for the server refresh.
 
 Layout regions open and close without width transitions (#996): the detail panel, its
 fullscreen toggle, and the sidebar collapse switch width in one frame. A width transition

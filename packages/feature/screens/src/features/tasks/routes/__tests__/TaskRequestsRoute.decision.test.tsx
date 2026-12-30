@@ -183,7 +183,10 @@ vi.mock('../../../../lib/api/me', async (importOriginal) => {
     ...actual,
     // The session read is one shared query; forward its fetch to the barrel fake so `setActor` still decides the actor.
     meBridgeQueryOptions: () => ({ ...actual.meBridgeQueryOptions(), queryFn: () => barrel.fetchMe() }),
-    useMeBridge: () => useMe(),
+    useMeBridge: () => {
+    const me = useMe();
+    return { ...me, confirmed: me.isSuccess ? me.data : undefined };
+  },
   };
 });
 

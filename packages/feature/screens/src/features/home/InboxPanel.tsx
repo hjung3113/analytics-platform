@@ -1,3 +1,4 @@
+import { fromConfirmed, useQueryReadResult, type Decided } from '../../lib/query/use-read';
 import { actorLabelsById } from '../../lib/cross-system/actor-labels';
 import { type DeclaredCapabilityItem, type NotificationDto, isCapability, isDeclaredCapabilityId } from '@ap/feature-shared';
 import {
@@ -161,6 +162,8 @@ export function InboxPanel({
       !recent && lastPage.page.has_more ? lastPage.page.cursor : undefined,
     retry: false,
   });
+  const listRead = useQueryReadResult(list, { queryKey: listKey });
+  const confirmedItems = { confirmed: listRead.confirmed?.pages.flatMap((page) => page.items) };
   const invalidateNotifications = () => {
     void queryClient.invalidateQueries({ queryKey: notificationsQueryKey });
   };
@@ -197,13 +200,13 @@ export function InboxPanel({
     focusAfterAction.current = null;
   };
   type SingleRead = NonNullable<ReturnType<typeof readState.beginSingleRead>>;
-  const markRead = useMutation<NotificationDto, ApiError, { id: string; read: SingleRead }>({
-    mutationFn: ({ id, read }) => {
+  const markRead = useMutation<NotificationDto, ApiError, { target: Decided<string>; read: SingleRead }>({
+    mutationFn: ({ target: { value: id }, read }) => {
       if (!read.isCurrent()) throw new CancelledError();
       return markNotificationRead(id);
     },
-    onMutate: ({ id }) => updatePendingActionCount(id, 1),
-    onSettled: (_data, _error, { id, read }) => {
+    onMutate: ({ target }) => updatePendingActionCount(target.value, 1),
+    onSettled: (_data, _error, { target: { value: id }, read }) => {
       updatePendingActionCount(id, -1);
       read.finish();
     },
@@ -215,10 +218,10 @@ export function InboxPanel({
   });
   const unreadCount = list.data?.pages[0]?.unread_count ?? 0;
   const showMarkAllRead = readState.active || (!list.isError && unreadCount > 0);
-  const archive = useMutation<NotificationDto, ApiError, string>({
-    mutationFn: archiveNotification,
-    onMutate: (id) => updatePendingActionCount(id, 1),
-    onSettled: (_data, _error, id) => updatePendingActionCount(id, -1),
+  const archive = useMutation<NotificationDto, ApiError, Decided<string>>({
+    mutationFn: ({ value }) => archiveNotification(value),
+    onMutate: ({ value }) => updatePendingActionCount(value, 1),
+    onSettled: (_data, _error, { value }) => updatePendingActionCount(value, -1),
     onSuccess: invalidateNotifications,
     onError: (error) => {
       forgetFocus();
@@ -346,25 +349,30 @@ export function InboxPanel({
                 : 'overflow-hidden rounded-md border border-border-subtle bg-surface-card'
             }
           >
-            {items.map((notification) => (
-              <NotificationRow
+            {items.map((notification) => {
+              const target = fromConfirmed({ confirmedItems }, ({ confirmedItems: rows }) =>
+                rows.find((row) => row.id === notification.id)?.id);
+              return <NotificationRow
                 key={notification.id}
                 notification={notification}
                 compact={recent}
                 actorName={actorNames.get(String(notification.detail['actor_id'])) ?? null}
                 actionsDisabled={rowActionPending(notification.id)}
+                canWrite={target !== undefined}
                 onMarkRead={() => {
+                  if (!target) return;
                   const read = readState.beginSingleRead();
                   if (!read) return;
                   rememberFocus(notification.id);
-                  markRead.mutate({ id: notification.id, read });
+                  markRead.mutate({ target, read });
                 }}
                 onArchive={() => {
+                  if (!target) return;
                   rememberFocus(notification.id);
-                  archive.mutate(notification.id);
+                  archive.mutate(target);
                 }}
-              />
-            ))}
+              />;
+            })}
           </ul>
         </TooltipProvider>
       ) : null}
@@ -429,6 +437,7 @@ function NotificationRow({
   compact,
   actorName,
   actionsDisabled,
+  canWrite,
   onMarkRead,
   onArchive,
 }: {
@@ -437,6 +446,7 @@ function NotificationRow({
   compact: boolean;
   actorName: string | null;
   actionsDisabled: boolean;
+  canWrite: boolean;
   onMarkRead: () => void;
   onArchive: () => void;
 }): React.ReactElement {
@@ -521,7 +531,7 @@ function NotificationRow({
         {mainContent}
       </HostLink>
     ) : notification.read_at === null && !hostCannotLink ? (
-      <button type="button" className={interactiveClassName} disabled={actionsDisabled} onClick={onMainClick}>
+      <button type="button" className={interactiveClassName} disabled={actionsDisabled || !canWrite} onClick={onMainClick}>
         {mainContent}
       </button>
     ) : (
@@ -533,7 +543,7 @@ function NotificationRow({
       variant="ghost"
       size="icon-sm"
       aria-label={HOME_INBOX_COPY.archive}
-      disabled={actionsDisabled}
+      disabled={actionsDisabled || !canWrite}
       onClick={onArchive}
     >
       <Archive className="h-4 w-4" />
@@ -574,7 +584,7 @@ function NotificationRow({
             variant="ghost"
             size="icon-sm"
             aria-label={HOME_INBOX_COPY.markAsRead}
-            disabled={actionsDisabled}
+            disabled={actionsDisabled || !canWrite}
             onClick={onMarkRead}
           >
             <Check className="h-4 w-4" />

@@ -1,3 +1,6 @@
+import { rereadFailure } from '../../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
+import { fromConfirmed, useQueryReadResult } from '../../../../lib/query/use-read';
 import { getMilestone } from '../../../../lib/api/milestones';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
@@ -53,24 +56,26 @@ export function useMilestoneDetailParts({
   onTitleDirtyChange,
 }: MilestoneDetailPanelProps): MilestoneDetailParts {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const queryKey = ['milestone', milestoneId] as const;
   const milestoneQuery = useQuery({
-    queryKey: ['milestone', milestoneId] as const,
+    queryKey,
     queryFn: ({ signal }) => getMilestone(milestoneId, signal),
     staleTime: 30 * 1000,
   });
-  const error = milestoneQuery.error;
+  const read = useQueryReadResult(milestoneQuery, { queryKey });
+  const error = read.error;
   const denied = listDenied || isPermissionDenied(error);
   const loading = !denied && milestoneQuery.isLoading;
-  // Query data can outlive a permission failure. Keep the editor state in this
-  // slot, and use only a permitted record for rendering and writes.
-  const milestone = !denied && error === null ? milestoneQuery.data : undefined;
+  const milestone = denied || withdrawsRecord(error) ? undefined : read.shown;
   useHostTitle(
     milestone?.id === milestoneId && milestoneQuery.isSuccess && !milestoneQuery.isFetching
       ? formatRecordDocumentTitle({ displayId: milestone.display_id, title: milestone.title })
       : null,
   );
-  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, milestoneQuery.isFetching);
-  const statusEdit = useMilestoneStatusEdit({ milestone, titleEdit });
+  const target = denied || milestoneQuery.isFetching ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
+    detail.id === milestoneId ? detail : undefined);
+  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, target);
+  const statusEdit = useMilestoneStatusEdit({ target, titleEdit });
   const { titleDirty, discardTitleEdit } = titleEdit;
   React.useLayoutEffect(() => {
     onTitleDirtyChange?.(titleDirty);
@@ -147,6 +152,7 @@ export function useMilestoneDetailParts({
           key={milestone.id}
           milestone={milestone}
           scrollRef={scrollRef}
+          readFailure={rereadFailure(read)}
           actorNamesById={actorNamesById}
           actorsPending={actorsPending}
           managedSystemNamesById={managedSystemNamesById}

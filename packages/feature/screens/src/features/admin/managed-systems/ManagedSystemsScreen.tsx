@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 // /admin/managed-systems — Managed System Registry (issue #87).
 //
@@ -129,7 +130,10 @@ function ManagedSystemsBody({
     diagnosticsQuery,
     invalidate,
   } = useManagedSystemsRegistry(includeArchived);
+  const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
+  const confirmedEditTarget = listQuery.isSuccess ? shownEditTarget : undefined;
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);
+  if (editTarget && withdrawsRecord(listQuery.error)) setEditTarget(null);
 
   return (
     <section className="space-y-8">
@@ -151,13 +155,16 @@ function ManagedSystemsBody({
           </div>
         </div>
 
-        {listQuery.isPending ? (
-          <p className="text-sm text-text-muted">불러오는 중…</p>
-        ) : listQuery.isError ? (
+        {listQuery.isPending && <p className="text-sm text-text-muted">불러오는 중…</p>}
+        {listQuery.isError && (
           <p className="text-sm text-accent-danger" data-testid="ms-list-error">
             오류: {envelopeMessage(listQuery.error)}
+            <Button variant="subtle" size="sm" onClick={() => void listQuery.refetch()}>
+              {MANAGED_SYSTEM_COPY.retry}
+            </Button>
           </p>
-        ) : systems.length === 0 ? (
+        )}
+        {systems.length === 0 ? listQuery.isSuccess && (
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
             data-testid="ms-empty-state"
@@ -180,6 +187,7 @@ function ManagedSystemsBody({
                 warning={Boolean(
                   diagnosticsQuery.data?.items.some((item) => item.managed_system_id === m.id),
                 )}
+                canConfigure={listQuery.isSuccess}
                 onConfigure={(trigger) => openSettings(m, trigger)}
               />
             ))}
@@ -191,7 +199,8 @@ function ManagedSystemsBody({
         <output className="block text-sm text-text-muted">
           {MANAGED_SYSTEM_COPY.diagnosticsLoading}
         </output>
-      ) : diagnosticsQuery.isError ? (
+      ) : null}
+      {diagnosticsQuery.isError && (
         <Callout
           tone="red"
           title={MANAGED_SYSTEM_COPY.diagnostics}
@@ -203,7 +212,8 @@ function ManagedSystemsBody({
         >
           <p role="alert">{MANAGED_SYSTEM_COPY.diagnosticsError}</p>
         </Callout>
-      ) : diagnosticsQuery.data.items.length > 0 ? (
+      )}
+      {diagnosticsQuery.data && diagnosticsQuery.data.items.length > 0 && (
         <Callout tone="amber" title={MANAGED_SYSTEM_COPY.diagnostics}>
           <p className="mb-2">{MANAGED_SYSTEM_COPY.diagnosticsHint}</p>
           <ul className="flex flex-col gap-2">
@@ -244,6 +254,7 @@ function ManagedSystemsBody({
                     onClick={(event) => {
                       if (target) openSettings(target, event.currentTarget);
                     }}
+                    disabled={!target || !listQuery.isSuccess || !diagnosticsQuery.isSuccess}
                     aria-label={`${systemLabel} 설정 열기`}
                   >
                     설정
@@ -253,7 +264,7 @@ function ManagedSystemsBody({
             })}
           </ul>
         </Callout>
-      ) : null}
+      )}
 
       {/* ── Permission requests ───────────────────────────────────── */}
       <div>
@@ -305,7 +316,8 @@ function ManagedSystemsBody({
         }}
       />
       <EditDialog
-        target={editTarget ? (systems.find((s) => s.id === editTarget.id) ?? editTarget) : null}
+        confirmedTarget={confirmedEditTarget}
+        target={shownEditTarget ?? editTarget}
         resolvedActors={resolved?.actors}
         actorsPending={actorsPending}
         onOpenChange={(open) => {
@@ -396,6 +408,7 @@ function RegistryRow({
   actorsPending,
   last,
   warning,
+  canConfigure,
   onConfigure,
 }: {
   row: ManagedSystemDto;
@@ -404,6 +417,7 @@ function RegistryRow({
   actorsPending: boolean;
   last: boolean;
   warning: boolean;
+  canConfigure: boolean;
   onConfigure: (trigger: HTMLElement) => void;
 }) {
   const mark = scopeMark(row.slug, row.name);
@@ -456,6 +470,7 @@ function RegistryRow({
         <Button
           variant="subtle"
           size="sm"
+          disabled={!canConfigure}
           onClick={(event) => onConfigure(event.currentTarget)}
           aria-label={`${row.name} 설정`}
           data-testid={`ms-configure-${row.slug}`}

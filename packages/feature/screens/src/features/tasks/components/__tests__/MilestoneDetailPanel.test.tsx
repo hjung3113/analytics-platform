@@ -5,7 +5,7 @@ import { registerDefaultHost } from '../../../../lib/host/host-seam';
 import { MilestoneDetailPanel } from '../../../../test/host-adapters/features/tasks/components/MilestoneDetailPanel';
 import type { MilestoneDetailDto, MilestoneDto, TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -284,6 +284,35 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
 
     await user.click(screen.getByRole('button', { name: '패널 닫기' }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the read Milestone visible and disables edits when its reread fails temporarily', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(getMilestone).mockResolvedValueOnce(linkedDetail);
+    render(
+      <QueryClientProvider client={client}>
+        <MilestoneDetailPanel
+          milestoneId={MILESTONE_ID}
+          onClose={() => {}}
+          actorNamesById={ACTOR_NAMES}
+          managedSystemNamesById={MANAGED_SYSTEM_NAMES}
+          analyticsAreaNamesById={AREA_NAMES}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '제목 편집' })).toBeEnabled();
+
+    vi.mocked(getMilestone).mockRejectedValueOnce(new ApiError(503, {
+      code: 'internal.unexpected',
+      message: 'Unavailable',
+    }));
+    await act(() => client.refetchQueries({ queryKey: ['milestone', MILESTONE_ID], exact: true }));
+
+    expect(screen.getByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '제목 편집' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
 
   // R2-1 — React Query keeps the successful record when a later read fails.

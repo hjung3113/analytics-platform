@@ -1,5 +1,6 @@
+import { setLastFocusHolder } from '@ap/ui';
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -644,4 +645,28 @@ describe('TreeMatrix emphasis', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onEmphasisChange).not.toHaveBeenCalled();
   });
+});
+
+it.each(['hold', 'move', 'press'])('keeps the delayed matrix focus only while outside focus is a %s', async kind => {
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  const onWindowChange = vi.fn();
+  const grid = (arrived: boolean) => <I18nProvider><TreeMatrix {...base} totalVisible={100} windowSize={8}
+    nodes={arrived ? [leaf('remote')] : base.nodes} offset={arrived ? 4 : 0} onWindowChange={onWindowChange} /></I18nProvider>;
+  try {
+    const view = render(grid(false));
+    Object.defineProperty(screen.getByRole('treegrid'), 'clientHeight', { configurable: true, value: 160 });
+    const source = cell('a', 'x');
+    act(() => source.focus());
+    fireEvent.keyDown(source, { key: 'PageDown' });
+    expect(onWindowChange).toHaveBeenCalledWith(4);
+    if (kind !== 'move') {
+      source.blur();
+      source.hidden = true;
+      await waitFor(() => expect(outside).toHaveFocus());
+      if (kind === 'press') fireEvent.mouseDown(outside);
+    } else act(() => outside.focus());
+    view.rerender(grid(true));
+    expect(kind === 'hold' ? cell('remote', 'x') : outside).toHaveFocus();
+  } finally { remove(); outside.remove(); }
 });

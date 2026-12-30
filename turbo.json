@@ -75,6 +75,11 @@
       "dependsOn": ["transit"],
       "cache": false
     },
+    "@ap/platform-api-ops#test": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$"],
+      "env": ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "ImageOS", "ImageVersion"]
+    },
     "@ap/contract-schemas#build": {
       "dependsOn": ["transit", "^build"],
       "outputs": ["dist/**"],

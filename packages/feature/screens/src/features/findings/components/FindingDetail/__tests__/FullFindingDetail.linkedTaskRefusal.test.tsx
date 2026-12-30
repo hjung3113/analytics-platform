@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -34,7 +35,7 @@ vi.mock('../../../../../lib/auth/useMe', () => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 const TASK_ID = '20000000-0000-4000-8000-000000000002';
@@ -118,6 +119,7 @@ describe('FullFindingDetail linked Task refusal (#4855)', () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: 0 } },
       });
+      retireRefusedAnswers(queryClient);
       const firstMount = render(
         <QueryClientProvider client={queryClient}>
           <FullFindingDetail finding={FINDING} />
@@ -145,6 +147,7 @@ describe('FullFindingDetail linked Task refusal (#4855)', () => {
       expect(screen.queryByText('결제 오류 수정')).not.toBeInTheDocument();
       expect(screen.queryByText('TASK-901')).not.toBeInTheDocument();
       expect(screen.getByText(shortId(TASK_ID))).toBeInTheDocument();
+      expect(screen.getByText(shortId(TASK_ID)).closest('a')).toBeNull();
       expect(taskCalls).toBe(2);
 
       // Remount within staleTime (30s): a transient 503 after refusal must not bring back the withdrawn title.

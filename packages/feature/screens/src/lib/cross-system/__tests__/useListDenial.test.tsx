@@ -1,3 +1,4 @@
+import { setLastFocusHolder } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
@@ -251,4 +252,31 @@ describe('useScopedEmptyListPermission', () => {
     expect(result.current).toEqual({ state: 'unchecked' });
     expect(fetchCheck).not.toHaveBeenCalled();
   });
+});
+
+it.each(['hold', 'move'])('recovers a denied list only while outside focus is a %s', async kind => {
+  const forbidden = new ApiError(403, { code: 'permission.denied', message: 'denied' });
+  function List({ error }: { error: unknown }) {
+    const { denied, deniedRef } = useListDenial({ error, managedSystemId: SYSTEM });
+    return denied ? <div ref={deniedRef} tabIndex={-1}><button type="button">Request access</button></div> : <input aria-label="search" />;
+  }
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  try {
+    const view = render(<List error={null} />);
+    const source = screen.getByRole('textbox', { name: 'search' });
+    source.focus();
+    if (kind === 'hold') {
+      // Detach after blur capture, before the microtask that classifies the loss.
+      const parent = source.parentElement;
+      if (!parent) throw new Error('Expected the list input to be mounted');
+      source.blur();
+      source.remove();
+      await waitFor(() => expect(outside).toHaveFocus());
+      // Restore the node before React removes it on the denial commit.
+      parent.append(source);
+    } else outside.focus();
+    view.rerender(<List error={forbidden} />);
+    expect(kind === 'hold' ? screen.getByRole('button', { name: 'Request access' }) : outside).toHaveFocus();
+  } finally { remove(); outside.remove(); }
 });

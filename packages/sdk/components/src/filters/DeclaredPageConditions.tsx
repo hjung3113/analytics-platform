@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { useContext, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { pageConditionKeys, type PageConditions, type Pair } from '@ap/contracts';
-import { decodePageConditions, derivePageConditionExtension, encodePageConditions, PageConditionError, useI18n, useMessages, useQueryDraft, type PageConditionValues } from '@ap/kernel';
+import { decodePageConditions, derivePageConditionExtension, encodePageConditions, PageConditionError, queryMissingSentence, useI18n, useMessages, useQueryDraft, type PageConditionValues } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { WorkspaceQueryBarContext } from '../archetypes/WorkspaceQueryBar';
@@ -132,7 +132,7 @@ function ConditionSession({ declaration, options, extension: legacy, children }:
     <EditableLayer id={id} open={open} focusCategoryId={state.status === 'open' ? state.focusCategoryId : undefined} onClose={close}
     declaration={declaration} values={decoded.values} rawPairs={query.draft.page} issues={decoded.issues} onChange={change} loadOptions={options?.loadOptions} treeSources={options?.treeSources} inputsKey={inputsKey}
     globalSummary={globalSummary} notice={writeRefusal} footer={query.mode === 'apply' ? <>
-      {missingCategory && <p className="w-full text-xs text-text-secondary">{m('required', { label: missingCategory.label[lang] })}</p>}
+      {missingCategory && <p className="w-full text-xs text-text-secondary">{queryMissingSentence(lang, missingCategory.label)}</p>}
       <Button type="button" variant="secondary" size="toolbar" onClick={query.revert}>{m('revert')}</Button>
       <Button type="button" size="toolbar" disabled={!query.canApply} aria-busy={query.applying} onClick={query.apply}>{m('apply')}</Button>
     </> : undefined} />

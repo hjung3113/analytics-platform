@@ -4,13 +4,14 @@ import { useManagedSystemNames } from '../../../../lib/cross-system/useManagedSy
 import { Button, Combobox, FieldLabel, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { useEffect } from 'react';
 import {
-  useSurveyEvidenceCandidates,
+  type useSurveyEvidenceCandidates,
   useSurveyEvidenceCatalog,
 } from '../../hooks/useSurveyEvidence';
 
 interface Props {
   managedSystemId: string;
   surveyId: string | null;
+  candidates: ReturnType<typeof useSurveyEvidenceCandidates>;
   value: string | null;
   disabled: boolean;
   onSurveyChange: (id: string) => void;
@@ -20,6 +21,7 @@ interface Props {
 export function SurveyEvidencePicker({
   managedSystemId,
   surveyId,
+  candidates,
   value,
   disabled,
   onSurveyChange,
@@ -27,7 +29,6 @@ export function SurveyEvidencePicker({
 }: Props) {
   const systemNames = useManagedSystemNames();
   const catalog = useSurveyEvidenceCatalog();
-  const candidates = useSurveyEvidenceCandidates(surveyId);
   // Never retain previews from a source whose current read failed or was suppressed.
   const unavailable =
     candidates.isError &&

@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 
-import { adminSessionQuery, canReadAdminLists, readAdminList, writeAdminList } from '../admin-read-denial';
+import { adminSessionQuery, canReadAdminLists, readAdminList } from '../admin-read-denial';
 import { ApiError } from '../types';
 import { WORKSPACE_ADMIN_CHECK_KEY } from '../../../test/workspace-admin';
 
@@ -24,7 +24,10 @@ describe('workspace-admin list reads', () => {
     let answer = blocked;
     const unsubscribe = observeAdmin(client, async () => answer);
     client.setQueryData(GRANTS, ['earlier row']);
-    writeAdminList<string[]>(client, DENIES, () => ['sibling row']);
+    await client.fetchQuery({
+      queryKey: DENIES,
+      queryFn: () => readAdminList(client, DENIES, async () => ['sibling row']),
+    });
     try {
       await expect(readAdminList(client, GRANTS, () => Promise.reject(denial()))).rejects.toBeInstanceOf(ApiError);
       await vi.waitFor(() => expect(canReadAdminLists(client)).toBe(false));
@@ -33,7 +36,6 @@ describe('workspace-admin list reads', () => {
 
       await expect(readAdminList(client, DENIES, () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
       await expect(readAdminList(client, DENIES, () => Promise.resolve(['successful read']))).rejects.toThrow('CancelledError');
-      writeAdminList<string[]>(client, GRANTS, () => ['late grant']);
       expect(canReadAdminLists(client)).toBe(false);
       expect(client.getQueryData(GRANTS)).toBeUndefined();
 

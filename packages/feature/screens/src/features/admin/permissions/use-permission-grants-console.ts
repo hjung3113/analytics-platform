@@ -52,7 +52,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   hideRevokedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
   admin: ReturnType<typeof useWorkspaceAdmin>;
-  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
+  selectedConfirmed: boolean;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown; refetch(): Promise<unknown> };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -223,6 +224,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     hideRevokedGrant,
     handleCreatedGrant,
     admin,
+    selectedConfirmed: activeQuery.isSuccess && selected !== null,
     listQuery: activeQuery,
     grantCountKnown: admin.allowed && grantsQuery.isSuccess,
     denyCountKnown: admin.allowed && deniesQuery.isSuccess,

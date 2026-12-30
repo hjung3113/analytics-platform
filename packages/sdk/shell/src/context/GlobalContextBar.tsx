@@ -47,7 +47,7 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
 function LiveContextBar({ label, whenEmpty, line }: {
   label?: { visible: string; region: string }; whenEmpty: ReactNode; line?: { pinnedTarget: HTMLDivElement | null };
 }) {
-  const { route, global, setGlobal, resetContext, revision } = useHostPlatformSelector(({ route, global, setGlobal, resetContext, revision }) => ({ route, global, setGlobal, resetContext, revision }), 'shallow');
+  const { route, global, setGlobal, resetContext, revision, defaultRangeTo } = useHostPlatformSelector(({ route, global, setGlobal, resetContext, revision, defaultRangeTo }) => ({ route, global, setGlobal, resetContext, revision, defaultRangeTo }), 'shallow');
   const { t, lang } = useI18n();
   const m = useMessages(CONDITION_MESSAGES);
   const axes = useEquipmentAxes();
@@ -82,18 +82,23 @@ function LiveContextBar({ label, whenEmpty, line }: {
   const appliedPreset = summaryPreset(preset, 'applied');
   const presetName = appliedPreset?.presets.find(item => item.id === appliedPreset.id)?.label[lang];
   const outside = new Set(appliedPreset ? presetOutsideAxes(global, appliedPreset).map(axis => `condition:${axis}`) : []);
-  const chips = line ? querySummaryItems(global, { lang, axes, context: cap }).map(carriedChip).map(item => {
+  const currentYear = defaultRangeTo?.slice(0, 4);
+  const chips: (QuerySummaryItem & PageFilterAppliedChip)[] = line ? querySummaryItems(global, { lang, axes, context: cap, currentYear }).map(carriedChip).map(item => {
     let value = item.value;
+    const shortValue = item.onClear ? undefined : item.shortValue;
     if (item.key === `condition:${CUSTOM_GROUP_AXIS}` && selectedGroupIds.length) {
       value = selectedGroupIds.map(id => {
         const option = groups.optionsById.get(id);
         return option?.target ? option.label : id;
       }).join(', ');
     }
-    if (presetName && outside.has(item.key)) return { ...item, value: `${value} · ${m('queryNotAppliedInPreset', { name: presetName })}` };
-    if (item.capability === 'unsupported') return { ...item, value: `${value} · ${t('notUsed')}` };
-    if (item.capability === 'reference') return { ...item, value: `${value} · ${t('referenceOnly')}` };
-    return { ...item, value };
+    const suffix = presetName && outside.has(item.key) ? ` · ${m('queryNotAppliedInPreset', { name: presetName })}`
+      : item.capability === 'unsupported' ? ` · ${t('notUsed')}`
+      : item.capability === 'reference' ? ` · ${t('referenceOnly')}`
+      : '';
+    return suffix
+      ? { ...item, value: `${value}${suffix}`, shortValue: shortValue !== undefined ? `${shortValue}${suffix}` : undefined }
+      : { ...item, value, shortValue };
   }) : [];
   if (line && appliedPreset && presetName) chips.push({ key: appliedPreset.key, contextKey: 'condition', label: m('queryConditionSet'), value: presetName });
   const reset = (compact: boolean) => <Button type="button" variant="ghost" size="toolbar" aria-label={t('resetContext')} title={t('resetContext')} onClick={resetContext}>

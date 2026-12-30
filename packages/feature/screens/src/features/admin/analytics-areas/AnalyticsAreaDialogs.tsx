@@ -1,4 +1,5 @@
 import { GLOSSARY } from '../../../lib/copy/glossary';
+import { ReadAgainButton, type RereadFailure } from '../../../components/RereadFailedNotice';
 import { ManagedSystemPicker, type PickerOption } from '../../../ui/index';
 import {
   Button,
@@ -30,11 +31,15 @@ import {
 export function RegisterDialog({
   ctx,
   msOptions,
+  canWrite,
+  readFailure,
   onOpenChange,
   onSaved,
 }: {
   ctx: { open: boolean; msId: string | null };
   msOptions: PickerOption[];
+  canWrite: boolean;
+  readFailure: RereadFailure | null;
   onOpenChange: (v: boolean) => void;
   onSaved: () => void;
 }) {
@@ -45,6 +50,8 @@ export function RegisterDialog({
           <RegisterForm
             key={ctx.msId ?? 'none'}
             msOptions={msOptions}
+            canWrite={canWrite}
+            readFailure={readFailure}
             initialMsId={ctx.msId}
             onSaved={onSaved}
           />
@@ -56,10 +63,14 @@ export function RegisterDialog({
 
 function RegisterForm({
   msOptions,
+  canWrite,
+  readFailure,
   initialMsId,
   onSaved,
 }: {
   msOptions: PickerOption[];
+  canWrite: boolean;
+  readFailure: RereadFailure | null;
   initialMsId: string | null;
   onSaved: () => void;
 }) {
@@ -70,9 +81,9 @@ function RegisterForm({
   const [error, setError] = useState<string | null>(null);
 
   const mutation = useRegisterAnalyticsAreaMutation({
-    onSaved: async () => {
+    onSaved: () => {
       setError(null);
-      await onSaved();
+      onSaved();
     },
     onErrorMessage: (message, err) => {
       // A rejected slug format goes on the slug field, focused; anything else stays the dialog message (#3173, #2574 variant c).
@@ -81,6 +92,7 @@ function RegisterForm({
       setError(badSlug ? null : message);
     },
   });
+  const systemAvailable = msId === null || msOptions.some(option => option.id === msId);
   const create = useValidatedSubmit<{ managedSystem: string | null; slug: string; name: string }>({
     validate: (values) => ({
       ...(values.managedSystem ? {} : { managedSystem: '시스템을 선택해 주세요.' }),
@@ -88,7 +100,7 @@ function RegisterForm({
       ...(values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     }),
     onValid: ({ managedSystem, slug: nextSlug, name: nextName }) => {
-      if (managedSystem) mutation.mutate({ managed_system_id: managedSystem, slug: nextSlug, name: nextName });
+      if (canWrite && systemAvailable && managedSystem) mutation.mutate({ managed_system_id: managedSystem, slug: nextSlug, name: nextName });
     },
   });
 
@@ -100,6 +112,12 @@ function RegisterForm({
           시스템 하위에 새 분석 영역을 등록합니다.
         </DialogDescription>
       </DialogHeader>
+      {readFailure && (
+        <div className="flex items-center gap-2">
+          <p role="alert">시스템을 불러오지 못했습니다.</p>
+          <ReadAgainButton failure={readFailure} />
+        </div>
+      )}
       <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
         data-testid="create-analytics-area-form"
         className="space-y-3"
@@ -174,7 +192,7 @@ function RegisterForm({
           </p>
         )}
         <DialogFooter>
-          <Button type="submit" disabled={mutation.isPending} data-testid="create-aa-submit">
+          <Button type="submit" disabled={!canWrite || !systemAvailable || mutation.isPending} data-testid="create-aa-submit">
             등록
           </Button>
         </DialogFooter>
@@ -185,11 +203,15 @@ function RegisterForm({
 
 export function EditDialog({
   target,
+  canWrite,
+  readFailure,
   onOpenChange,
   onCloseAutoFocus,
   onSaved,
 }: {
   target: AnalyticsAreaDto | null;
+  canWrite: boolean;
+  readFailure: RereadFailure | null;
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onSaved: () => void;
@@ -200,7 +222,7 @@ export function EditDialog({
         data-testid="aa-edit-dialog"
         {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
       >
-        {target && <EditForm key={target.id} target={target} onSaved={onSaved} />}
+        {target && <EditForm key={target.id} target={target} canWrite={canWrite} readFailure={readFailure} onSaved={onSaved} />}
       </DialogContent>
     </Dialog>
   );
@@ -208,9 +230,13 @@ export function EditDialog({
 
 function EditForm({
   target,
+  canWrite,
+  readFailure,
   onSaved,
 }: {
   target: AnalyticsAreaDto;
+  canWrite: boolean;
+  readFailure: RereadFailure | null;
   onSaved: () => void;
 }) {
   const ime = useImeEnterGuard();
@@ -219,18 +245,18 @@ function EditForm({
 
   const updateMutation = useUpdateAnalyticsAreaMutation({
     targetId: target.id,
-    onSaved: async () => {
+    onSaved: () => {
       setError(null);
-      await onSaved();
+      onSaved();
     },
     onErrorMessage: setError,
   });
 
   const archiveMutation = useArchiveAnalyticsAreaMutation({
     targetId: target.id,
-    onSaved: async () => {
+    onSaved: () => {
       setError(null);
-      await onSaved();
+      onSaved();
     },
     onErrorMessage: setError,
   });
@@ -238,6 +264,7 @@ function EditForm({
   const edit = useValidatedSubmit<{ name: string }>({
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     onValid: ({ name: nextName }) => {
+      if (!canWrite) return;
       const body: UpdateAnalyticsAreaBody = {};
       if (nextName !== target.name) body.name = nextName;
       updateMutation.mutate(body);
@@ -252,6 +279,12 @@ function EditForm({
           <span className="font-mono text-xs">analytics-area/{target.slug}</span>
         </DialogDescription>
       </DialogHeader>
+      {readFailure && (
+        <div className="flex items-center gap-2">
+          <p role="alert">분석 영역을 불러오지 못했습니다.</p>
+          <ReadAgainButton failure={readFailure} />
+        </div>
+      )}
       <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
         data-testid={`edit-analytics-area-form-${target.slug}`}
         className="space-y-3"
@@ -283,8 +316,8 @@ function EditForm({
           {target.archived_at === null ? (
             <ArchiveConfirmButton
               name={target.name}
-              disabled={archiveMutation.isPending}
-              onConfirm={() => archiveMutation.mutate()}
+              disabled={!canWrite || archiveMutation.isPending}
+              onConfirm={() => { if (canWrite) archiveMutation.mutate(); }}
               testId={`aa-archive-${target.slug}`}
             />
           ) : (
@@ -292,7 +325,7 @@ function EditForm({
           )}
           <Button
             type="submit"
-            disabled={updateMutation.isPending}
+            disabled={!canWrite || updateMutation.isPending}
             data-testid={`aa-save-${target.slug}`}
           >
             {GLOSSARY.save}

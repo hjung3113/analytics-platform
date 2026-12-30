@@ -90,6 +90,7 @@ vi.mock('../../../hooks/useFindingDetail', () => ({
       source: null,
     },
     isLoading: false,
+    isSuccess: true,
     isError: false,
     error: null,
   }),
@@ -127,7 +128,7 @@ vi.mock('../../../../../lib/auth/useMe', () => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: roleLevel } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: roleLevel } }, confirmed: { actor: { role_level: roleLevel } } }),
 }));
 
 vi.mock('../../../../../lib/api', () => ({

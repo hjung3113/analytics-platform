@@ -1,7 +1,8 @@
 import { gzipSync } from 'node:zlib';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { LoadingBlock, StateMessage } from '@ap/components';
 import { I18nProvider, pathFor, PlatformProvider, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Callout } from '@ap/ui';
@@ -17,7 +18,35 @@ import {
 } from './test-support';
 
 // The first assembled survey covered 95 endpoints; HW Time's 10 are judged in its own file.
-surveyMenus({ takes: family => !SEPARATE_SURVEY_FAMILIES.includes(family), minCovered: 85 });
+surveyMenus({
+  takes: family => !SEPARATE_SURVEY_FAMILIES.includes(family),
+  minCovered: 85,
+  interactiveAddresses: (menu, base) => {
+    if (menu.id !== 'mcc' || !base[0]) return [];
+    // The selection path needs the Timeline engine. A canvas context lets it run the keyboard path in jsdom.
+    vi.stubGlobal('ImageData', class { data = new Uint8ClampedArray(); });
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(() => new Proxy({}, {
+      get: (_, key) => key === 'measureText' ? (text: string) => ({ width: text.length * 6 }) :
+        key === 'getImageData' ? () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }) : () => {},
+    }) as never);
+    const search = new URLSearchParams(base[0].search);
+    search.set('from', '2026-09-25T09:00:00');
+    search.set('to', '2026-09-25T09:30:00');
+    return [{
+      ...base[0],
+      search,
+      setup: async () => {
+        const timeline = document.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"][tabindex="0"]');
+        if (!timeline) throw new Error('The comparison survey requires the Motion timeline plot');
+        act(() => timeline.focus());
+        fireEvent.keyDown(timeline, { key: 'Home', code: 'Home' });
+        fireEvent.keyDown(timeline, { key: 'Enter', code: 'Enter' });
+        await userEvent.click(screen.getByRole('button', { name: '패널 추가' }));
+        await userEvent.click(await screen.findByRole('menuitem', { name: 'wafer / Lot 비교' }));
+      },
+    }];
+  },
+});
 
 it('keeps known failures within the v0.62.0 cutoff without duplicate rows', () => {
   expect(knownFailures).toHaveLength(knownFailureKeys.size);

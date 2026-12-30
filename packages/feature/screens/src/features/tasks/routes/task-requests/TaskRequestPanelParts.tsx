@@ -1,3 +1,6 @@
+import { assignTaskRequestReviewer } from '../../../../lib/api/task-requests';
+import { fromConfirmed } from '../../../../lib/query/use-read';
+import { armWrite } from '../../../../lib/query/armWrite';
 import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -13,6 +16,7 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import {
+  Button,
   DetailPanelFullscreenContext,
   DetailPanelHeader,
   DetailPanelHeaderActions,
@@ -64,6 +68,10 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   getCompletedFocusTarget?: (result: TaskRequestDto) => HTMLElement | null;
   onDecisionCloseComplete?: () => void;
   decisionRecovery?: React.ReactNode;
+  readReady: boolean;
+  confirmedItem?: TaskRequestDto | undefined;
+  approvalHandoff?: boolean;
+  detailRetry?: (() => void) | null;
   /**
    * #2530: the open request is not a row of the shown list (another status tab, a reviewer filter, a page not loaded
    * yet). The panel stays readable, but its decision actions are replaced by this notice, so no decision acts on a row
@@ -107,6 +115,10 @@ export function TaskRequestPanelBody({
   getCompletedFocusTarget,
   onDecisionCloseComplete,
   decisionRecovery,
+  readReady,
+  confirmedItem = item,
+  approvalHandoff = false,
+  detailRetry,
   titleInHeader,
   outsideList = false,
 }: TaskRequestPanelProps) {
@@ -137,6 +149,8 @@ export function TaskRequestPanelBody({
 
   const decision = useTaskRequestDecision({
     item,
+    readReady: readReady && !outsideList,
+    confirmedItem,
     currentActorId,
     currentRole,
     onReopen: onReopenRequest,
@@ -154,7 +168,14 @@ export function TaskRequestPanelBody({
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
   const { sourceFindingQuery, conversion, link, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole });
+    useTaskRequestPanelController({ item, currentRole, readReady: readReady && !outsideList, confirmedItem, approvalHandoff });
+  const reviewerRequest = fromConfirmed({ request: { confirmed: readReady ? confirmedItem : undefined } },
+    ({ request }) => conversion.canAssign ? request : undefined);
+  const assign = armWrite({ request: reviewerRequest }, ({ request }) =>
+    (actorId: string | null, teamId: string | null, key: string) => assignTaskRequestReviewer(request.id, {
+      assigned_reviewer_actor_id: actorId, assigned_reviewer_team_id: teamId,
+    }, key),
+  );
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
   // System defaults plus every team the queue context already names (FO ADR-0067).
@@ -187,6 +208,12 @@ export function TaskRequestPanelBody({
     <>
       <DetailPanelSectionNav sections={sections} scrollRef={scrollRef} />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        {detailRetry && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2">
+            <p>Task 요청을 불러오지 못했습니다.</p>
+            <Button type="button" variant="secondary" size="sm" onClick={detailRetry}>다시 시도</Button>
+          </div>
+        )}
         <div data-anchor="overview">
           {titleInHeader ? (
             // The drawer header already shows `ID · requested_outcome` (#1168 C-1); keep the badges row.
@@ -230,13 +257,13 @@ export function TaskRequestPanelBody({
           />
         )}
 
-        <TaskRequestSourceSection item={item} sourceFinding={sourceFindingQuery.data} />
+        <TaskRequestSourceSection item={item} sourceFinding={sourceFindingQuery.shown} />
 
         <TaskRequestPropertiesSection
           item={item}
           names={names}
           reviewer={reviewer}
-          {...(conversion.canAssign === undefined ? {} : { canAssign: conversion.canAssign })}
+          assign={assign}
         />
 
         <section data-anchor="audit" className="border-t border-border-subtle px-4 py-4">

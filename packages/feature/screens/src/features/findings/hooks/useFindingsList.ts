@@ -16,7 +16,7 @@ export function useFindingsList(
 ): UseQueryResult<ListFindingsResponse> {
   return useQuery({
     queryKey: ['findings', { managedSystemId, execution }] as const,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<ListFindingsResponse> => {
       // Callers pick from the whole set, so follow the cursor of the paged endpoint (cap 100).
       const items: ListFindingsResponse['items'] = [];
       let cursor: string | undefined;

@@ -84,7 +84,12 @@ export function useRevokePermission(
             ? copy.revokeSuccess
             : copy.liftSuccess,
       });
-      refreshSaveRead(queryClient, permissionGrantsListKey);
+      if (waitsForConnection) {
+        // The next batch item may need this read to decide whether it still exists.
+        void queryClient.invalidateQueries({ queryKey: permissionGrantsListKey });
+      } else {
+        refreshSaveRead(queryClient, permissionGrantsListKey);
+      }
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
@@ -124,7 +129,9 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
 
   function canSend(id: string): string | null {
     if (!canReadAdminLists(client)) return copy.denied;
-    const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
+    const list = client.getQueryState<PermissionGrantAdminItem[]>(permissionGrantsListKey);
+    if (list?.status !== 'success') return PERMISSION_GRANTS_COPY[lang].confirmList;
+    const active = list.data?.find(grant => grant.id === id);
     if (!active) return 'gone';
     if (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now()) return copy.inactive;
     return null;
@@ -142,6 +149,15 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       : { kind: 'refused', message } as const;
     if (!reason || reason.length > reasonMaxLength) return blocked(copy.reasonInvalid);
     if (!canWrite()) return blocked(copy.denied);
+    const list = client.getQueryState(permissionGrantsListKey);
+    if (!confirmingUnknown && list?.isInvalidated) {
+      // Join the preceding write's refresh before deciding the next write.
+      // A failed read leaves the record visible but closes the send gate.
+      await client.fetchQuery(permissionGrantsListQuery(client)).catch(() => undefined);
+      if (!canWrite()) return blocked(copy.denied);
+    }
+    const refusal = confirmingUnknown ? null : canSend(id);
+    if (refusal !== null) return refusal === 'gone' ? { kind: 'gone' } as const : blocked(refusal);
     let sent = false;
     try {
       await revoke.mutateAsync({

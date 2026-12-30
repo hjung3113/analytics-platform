@@ -4,7 +4,7 @@ import { isHierarchyFailure, type HierarchyNode, type HierarchySource, type Page
 import { encodePageConditions, PageConditionError, useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, cn, SearchInput } from '@ap/ui';
 import type { PageConditionCategoriesProps } from './PageConditionCategories';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { PAGE_CONDITION_ISSUE_MESSAGES, PAGE_CONDITION_MESSAGES } from './pageConditionMessages';
 import { hierarchyTreeKey } from '../hierarchy/treeKeyboard';
 import { PAGE_CONDITION_TREE_MESSAGES } from './pageConditionTreeMessages';

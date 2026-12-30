@@ -8,7 +8,7 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer } from '../../activity/RichCommentComposer';
 import { DetailRegions } from '../../drawer/DetailRegions';
-import { LoadingBlock } from '../../StateView';
+import { LoadingBlock } from '../../state/StateMessage';
 import { FileAttachmentRegion } from '../FileAttachmentRegion';
 import { useFileAttachments, type FileCitationDraft, type FileAttachmentsOptions } from '../useFileAttachments';
 
@@ -1019,4 +1019,144 @@ it.each([
   await act(async () => { await new Promise(done => { setTimeout(done, 0); }); });
   if (first === 'dialog') await act(async () => { left(); });
   expect(screen.getByRole('button', { name: target })).toHaveFocus();
+});
+
+it('hands focus to the next file when the confirmed row leaves before the delete answers', async () => {
+  const next = { ...existing, id: 'file-1', fileName: 'next.csv' };
+  const result = deferred<ActionResult<unknown>>();
+  const remove = vi.fn(() => result.promise);
+  const view = (files: typeof existing[]) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(remove, { files })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view([existing, next]));
+  const nextButton = screen.getByRole('button', { name: 'next.csv 삭제' });
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  // An outside press ends the trigger's act. Submitting makes the confirmation the latest act.
+  fireEvent.mouseDown(document.body);
+  fireEvent.submit(reason.closest('form')!);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+  expect(screen.getByRole('dialog', { name: '파일 삭제' })).toBeInTheDocument();
+
+  rerender(view([next]));
+  await waitFor(() => expect(nextButton).toHaveFocus());
+  await act(async () => { result.resolve(ok); });
+  expect(nextButton).toHaveFocus();
+});
+
+it.each(['failure', 'success'] as const)('a held Ctrl+Enter sends one file deletion through %s', async outcome => {
+  const next = { ...existing, id: 'file-1', fileName: 'next.csv' };
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValue(requestRejection);
+  const view = (files: typeof existing[], pending = false) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(deleteFile, { files, pending })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view([existing, next]));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  expect(reason).toHaveFocus();
+  const shortcut = (repeat = false) => {
+    const target = document.activeElement!;
+    if (fireEvent.keyDown(target, { key: 'Enter', ctrlKey: true, repeat }) && target instanceof HTMLButtonElement) {
+      fireEvent.click(target);
+    }
+  };
+  shortcut();
+  rerender(view([existing, next], true));
+  expect(dialog.getByRole('button', { name: '삭제' })).toBeDisabled();
+  shortcut(true);
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+  await act(async () => {
+    result.resolve(outcome === 'success' ? ok : reasonRejection);
+    rerender(view(outcome === 'success' ? [next] : [existing, next]));
+  });
+
+  if (outcome === 'success') {
+    await waitFor(() => expect(screen.getByRole('button', { name: 'next.csv 삭제' })).toHaveFocus());
+  } else {
+    expect(reason).toHaveFocus();
+    expect(dialog.getByRole('button', { name: '삭제' })).toBeEnabled();
+  }
+  shortcut(true);
+  shortcut(true);
+  expect(deleteFile).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBe(outcome === 'success' ? null : reason.closest('[role="dialog"]'));
+  fireEvent.keyUp(document.activeElement!, { key: 'Enter', ctrlKey: true });
+  if (outcome === 'failure') {
+    await act(async () => { shortcut(); });
+    expect(deleteFile).toHaveBeenCalledTimes(2);
+  }
+});
+
+it('a fresh Ctrl+Enter held through a refused file deletion sends one request', async () => {
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValue(requestRejection);
+  const view = (pending = false) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(deleteFile, { pending })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view());
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+  fireEvent.keyUp(reason, { key: 'Enter', ctrlKey: true });
+  rerender(view(true));
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter', ctrlKey: true });
+  await act(async () => {
+    result.resolve(reasonRejection);
+    rerender(view());
+  });
+  expect(reason).toHaveFocus();
+  fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true, repeat: true });
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+});
+
+it.each(['dialog open', 'focus vacant'])('a new draft generation moves no focus to another file (%s)', async how => {
+  const last = { ...existing, id: 'file-1', fileName: 'last.csv' };
+  const deleteFile = vi.fn().mockReturnValue(deferred<ActionResult<unknown>>().promise);
+  const view = (generation: string) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(deleteFile, { files: [existing, last], generation })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view('before'));
+  const trigger = screen.getByRole('button', { name: 'last.csv 삭제' });
+  trigger.focus();
+  await act(async () => { fireEvent.click(trigger); });
+  if (how === 'dialog open') await screen.findByRole('dialog');
+  else {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '취소' })); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    (document.activeElement as HTMLElement).blur();
+  }
+  await act(async () => { rerender(view('after')); });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await act(async () => { await new Promise(resolve => { setTimeout(resolve, 20); }); });
+  expect(document.activeElement?.getAttribute('aria-label') ?? 'body').toBe('body');
+});
+
+it('a pending deletion from the previous draft owner cannot hand focus over on answer', async () => {
+  const next = { ...existing, id: 'file-1', fileName: 'next.csv' };
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValue(result.promise);
+  const view = (generation: string, files = [existing, next]) =>
+    <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+      {deleteRegion(deleteFile, { files, generation })}
+    </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view('before'));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+
+  rerender(view('after'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  (document.activeElement as HTMLElement).blur();
+  expect(document.body).toHaveFocus();
+  await act(async () => {
+    result.resolve(ok);
+    rerender(view('after', [next]));
+  });
+  expect(document.body).toHaveFocus();
 });

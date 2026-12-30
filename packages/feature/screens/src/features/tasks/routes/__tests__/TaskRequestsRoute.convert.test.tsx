@@ -1,3 +1,4 @@
+import { readResult } from '../../../../lib/query/use-read';
 import { resolveActors } from '../../../../lib/api';
 import * as barrel from '../../../../lib/api';
 import { fetchManagedSystems } from '../../../../lib/api/managed-systems';
@@ -183,10 +184,10 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('../../../findings/public', () => ({
-  useFindingDetail: api.useFindingDetail,
+  useFindingDetail: (...args: unknown[]) => readResult(api.useFindingDetail(...args)),
 }));
 vi.mock('../../../findings/hooks/useFindingDetail', () => ({
-  useFindingDetail: api.useFindingDetail,
+  useFindingDetail: (...args: unknown[]) => readResult(api.useFindingDetail(...args)),
 }));
 vi.mock('../../../../lib/api/milestones', () => ({
   listMilestones: vi.fn(),
@@ -266,7 +267,10 @@ vi.mock('../../../../lib/api/permission-reads', async (importOriginal) => ({
 }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => useMe(),
+  useMeBridge: () => {
+    const me = useMe();
+    return { ...me, confirmed: me.isSuccess ? me.data : undefined };
+  },
 }));
 
 function renderRoute(requestedOutcome = requestedOutcome225) {
@@ -653,6 +657,56 @@ describe('TaskRequestsRoute 분석 영역 inheritance', () => {
         expect.any(String),
       ),
     );
+  });
+
+  it('keeps inherited and explicit Area labels through failed reads, and arms only the confirmed choice', async () => {
+    const inherited = '30000000-0000-4000-8000-000000000021';
+    const explicit = '30000000-0000-4000-8000-000000000022';
+    const sourceKey = ['conversion-source-reread'];
+    const unavailable = new ApiError(503, { code: 'internal.unexpected', message: 'Unavailable' });
+    let sourceFailure = false;
+    api.useFindingDetail.mockImplementation(function useSourceFinding() {
+      return useQuery({
+        queryKey: sourceKey,
+        queryFn: async () => {
+          if (sourceFailure) throw unavailable;
+          return { id: taskRequest.source_id, analytics_area_id: inherited };
+        },
+      });
+    });
+    const catalog = { items: [
+      { id: inherited, name: 'Inherited Area', archived_at: null, managed_system_id: taskRequest.primary_managed_system_id },
+      { id: explicit, name: 'Explicit Area', archived_at: null, managed_system_id: taskRequest.primary_managed_system_id },
+    ] };
+    api.fetchAnalyticsAreas.mockResolvedValue(catalog);
+    api.convertTaskRequest.mockReset().mockResolvedValue({ display_id: 'TASK-7' });
+    const { queryClient } = await openConvertFormReturnsClient();
+    const picker = screen.getByRole('combobox', { name: '분석 영역' });
+    const submit = screen.getByTestId('task-request-convert-submit');
+    await waitFor(() => expect(picker).toHaveTextContent('Inherited Area'));
+
+    sourceFailure = true;
+    await act(() => queryClient.refetchQueries({ queryKey: sourceKey }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(picker).toHaveTextContent('Inherited Area');
+    const form = submit.closest('form');
+    if (!form) throw new Error('Expected a mounted form');
+    fireEvent.submit(form);
+    expect(api.convertTaskRequest).not.toHaveBeenCalled();
+
+    await chooseOption('분석 영역', 'Explicit Area');
+    expect(submit).toBeEnabled();
+    api.fetchAnalyticsAreas.mockRejectedValueOnce(unavailable);
+    await act(() => queryClient.refetchQueries({ queryKey: analyticsAreasCatalogQuery(taskRequest.primary_managed_system_id).queryKey, exact: true }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(picker).toHaveTextContent('Explicit Area');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(picker).toHaveTextContent('Explicit Area');
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.convertTaskRequest).toHaveBeenCalledWith(
+      taskRequest.id, expect.objectContaining({ analytics_area_id: explicit }), expect.any(String),
+    ));
   });
 
   it('keeps conversion disabled during a deferred source Finding read until an explicit Area choice', async () => {

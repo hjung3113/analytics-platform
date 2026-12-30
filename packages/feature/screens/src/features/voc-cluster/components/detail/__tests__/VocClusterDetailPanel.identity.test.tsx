@@ -7,7 +7,7 @@ import {
   findingSeveritySchema,
 } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -48,15 +48,23 @@ const clusterState = vi.hoisted(() => ({
     },
   ],
   roleLevel: 'user' as 'user' | 'admin' | 'developer',
+  readFailed: false,
+  roleFailed: false,
+  confirm: vi.fn(),
   actorsPending: false,
   actorsError: false,
 }));
 
 vi.mock('../../../hooks/useVocClusterDetail', () => ({
-  useVocClusterDetail: () => ({ data: clusterState.data, isLoading: false, isError: false }),
+  useVocClusterDetail: () => ({
+    shown: clusterState.data, confirmed: clusterState.readFailed ? undefined : clusterState.data,
+    error: clusterState.readFailed ? new Error('Unavailable') : null,
+    rereadFailed: clusterState.readFailed, isPending: false, failed: false,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock('../../../hooks/useConfirmCluster', () => ({
-  useConfirmCluster: () => ({ mutate: vi.fn(), isPending: false }),
+  useConfirmCluster: () => ({ mutate: clusterState.confirm, isPending: false }),
 }));
 vi.mock('../../../hooks/useRemoveClusterMember', () => ({
   useRemoveClusterMember: () => ({ mutate: vi.fn(), isPending: false, variables: undefined }),
@@ -73,7 +81,13 @@ vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
   }),
 }));
 vi.mock('../../../../../lib/api/me', () => ({
-  useMeBridge: () => ({ data: { actor: { role_level: clusterState.roleLevel } } }),
+  useMeBridge: () => ({
+    data: { actor: { role_level: clusterState.roleLevel } },
+    confirmed: clusterState.roleFailed ? undefined : { actor: { role_level: clusterState.roleLevel } },
+    isError: clusterState.roleFailed,
+    isRefetchError: clusterState.roleFailed,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, className }: { children: ReactNode; className?: string }) => (
@@ -108,6 +122,10 @@ const confidenceLabels: Record<FindingConfidence, string> = {
 describe('VocClusterDetailPanel identity', () => {
   beforeEach(() => {
     clusterState.roleLevel = 'user';
+    clusterState.data.status = 'confirmed';
+    clusterState.readFailed = false;
+    clusterState.roleFailed = false;
+    clusterState.confirm.mockClear();
     clusterState.actorsPending = false;
     clusterState.actorsError = false;
     clusterState.data.owner_user_id = '20000000-0000-0000-0000-000000000002';
@@ -127,6 +145,48 @@ describe('VocClusterDetailPanel identity', () => {
         role_level: 'admin',
       },
     ];
+  });
+
+  it.each(['Cluster', 'session'])('keeps a Task Request draft on %s failure and suspends the inline confirm', (read) => {
+    clusterState.roleLevel = 'developer';
+    clusterState.data.status = 'draft';
+    const client = new QueryClient();
+    const body = () => <QueryClientProvider client={client}><VocClusterDetailPanel clusterId={cluster.id} /></QueryClientProvider>;
+    const view = render(body());
+    fireEvent.click(screen.getByTestId('cluster-request-task-button'));
+    const submit = screen.getByTestId('request-task-submit');
+    const draft = submit.closest('form')?.querySelectorAll('textarea')[1];
+    if (!draft) throw new Error('Missing request draft field');
+    fireEvent.change(draft, { target: { value: 'Keep this request draft' } });
+    clusterState.readFailed = read === 'Cluster';
+    clusterState.roleFailed = read === 'session';
+    view.rerender(body());
+    expect(draft).toHaveValue('Keep this request draft');
+    expect(submit).toBeDisabled();
+    const confirm = screen.getByTestId('cluster-confirm-button');
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(clusterState.confirm).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+  });
+
+  it('keeps the open Finding modal and its recovery action when the Cluster read fails', () => {
+    clusterState.roleLevel = 'developer';
+    const client = new QueryClient();
+    const body = () => <QueryClientProvider client={client}><VocClusterDetailPanel clusterId={cluster.id} /></QueryClientProvider>;
+    const view = render(body());
+    fireEvent.click(screen.getByTestId('cluster-create-finding-button'));
+    const dialog = screen.getByRole('dialog');
+    const title = within(dialog).getByLabelText(/제목/);
+    fireEvent.change(title, { target: { value: 'Keep this Finding draft' } });
+    title.focus();
+
+    clusterState.readFailed = true;
+    view.rerender(body());
+    expect(title).toHaveValue('Keep this Finding draft');
+    expect(title).toHaveFocus();
+    expect(within(dialog).getByTestId('create-finding-from-cluster-submit')).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
 
   it('shows owner and confirmer names instead of UUID fragments', () => {

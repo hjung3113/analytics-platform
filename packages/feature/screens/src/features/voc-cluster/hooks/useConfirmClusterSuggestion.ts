@@ -1,9 +1,10 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
-import { apiRequest } from '../../../lib/api/client';
+import { apiRequest, captureApiSession } from '../../../lib/api/client';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import {
-  type ConfirmVocClusterSuggestionRequest,
+  type VocClusterSuggestionItem,
   confirmVocClusterSuggestionResponseSchema,
 } from '@ap/feature-shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -13,25 +14,30 @@ export function useConfirmClusterSuggestion() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (intent: {
-      id: string;
+      target: Decided<Pick<VocClusterSuggestionItem, 'id' | 'revision' | 'embedding_version' | 'source_hashes'>>;
       actorContext?: string | undefined;
-      body: ConfirmVocClusterSuggestionRequest;
       idempotencyKey: string;
       onSaved?: (() => void) | undefined;
     }) =>
       (
         await apiRequest(
           'POST',
-          apiPath`/voc-cluster-suggestions/${intent.id}/confirm`,
+          apiPath`/voc-cluster-suggestions/${intent.target.value.id}/confirm`,
           confirmVocClusterSuggestionResponseSchema,
           {
-            body: intent.body,
+            body: {
+              expected_revision: intent.target.value.revision,
+              embedding_version: intent.target.value.embedding_version,
+              source_hashes: intent.target.value.source_hashes,
+            },
             idempotencyKey: intent.idempotencyKey,
           },
         )
       ).data,
-    onError: (error, intent) => { void evictDeniedClusterSuggestion(client, error, intent); },
-    onSuccess: (_result, intent) => {
+    onMutate: () => captureApiSession(),
+    onError: (error, intent, isCurrent) => { void evictDeniedClusterSuggestion(client, error, { actorContext: intent.actorContext, id: intent.target.value.id }, isCurrent); },
+    onSuccess: (_result, intent, isCurrent) => {
+      if (!isCurrent?.()) return;
       intent.onSaved?.();
       invalidateNavCounts(client);
       void Promise.all([

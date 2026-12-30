@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
 // useConfirmVocRecommendation — POST /vocs/:id/recommendations/:candidate_id/confirm (#168 step 6).
 //
@@ -32,10 +33,10 @@ export function isCrossManagedSystemError(err: ApiError): boolean {
 
 export function useConfirmVocRecommendation(
   vocId: string,
-): UseMutationResult<ConfirmVocRecommendationResponse, ApiError, string> {
+): UseMutationResult<ConfirmVocRecommendationResponse, ApiError, Decided<string>> {
   const qc = useQueryClient();
-  return useMutation<ConfirmVocRecommendationResponse, ApiError, string>({
-    mutationFn: async (candidateVocId) => {
+  return useMutation<ConfirmVocRecommendationResponse, ApiError, Decided<string>>({
+    mutationFn: async ({ value: candidateVocId }) => {
       const res = await apiClient<ConfirmVocRecommendationResponse>(
         'POST',
         apiPath`/vocs/${vocId}/recommendations/${candidateVocId}/confirm`,

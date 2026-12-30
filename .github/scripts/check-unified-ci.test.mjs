@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
@@ -112,7 +112,175 @@ test('the SDK upgrade gate runs on a PR unless sdk=false, and never waits for Pl
   assert.equal(prJobActive(jobs.get('sdk-upgrade-gate-selftest').condition, {}), false, 'the self-test stays off PRs');
   const step = parse(workflow).jobs['platform-static'].steps.find(({ name }) => name === 'SDK release tarballs and outside consumer');
   const sdkTerm = "(github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false')";
-  for (const condition of [step.if, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+  const staticScope = parse(workflow).jobs['platform-static'].env.SDK_RELEASE_CHECKS;
+  assert.ok(step.if.includes("env.SDK_RELEASE_CHECKS == 'true'"), step.if);
+  for (const condition of [staticScope, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+});
+
+const sdkReleaseStep = 'SDK release tarballs and outside consumer';
+const kitStepNames = ['Start kit browser check', 'Upload start kit browser evidence'];
+
+function checkBalancedSdkChecks(yaml) {
+  const jobs = parse(yaml).jobs;
+  const instances = (name) => Object.entries(jobs).flatMap(([id, job]) =>
+    job.steps.filter(step => step.name === name).map(step => ({ id, step })));
+  assert.deepEqual(instances(sdkReleaseStep).map(({ id }) => id), ['platform-static', 'platform-test'],
+    'outside-consumer check has exactly the PR/dispatch and push placements');
+  for (const name of kitStepNames) {
+    assert.deepEqual(instances(name).map(({ id }) => id), ['sdk-upgrade-gate'], `${name} must run once in the upgrade job`);
+  }
+  const { steps, if: upgradeCondition } = jobs['sdk-upgrade-gate'];
+  assert.equal(steps.filter(({ run }) => run?.includes('pnpm sdk:pack --out')).length, 1, 'upgrade and kit share one pack');
+  const pack = steps.find(step => step.id === 'sdk-pack');
+  const upgrade = steps.find(step => step.name === 'SDK upgrade gate');
+  const kit = instances(kitStepNames[0])[0].step;
+  assert.ok(steps.indexOf(pack) < steps.indexOf(kit) && steps.indexOf(kit) < steps.indexOf(upgrade),
+    'pack precedes both readers and standalone browser evidence precedes the upgrade browsers');
+  assert.match(pack.run, /pnpm sdk:pack --out "\$RUNNER_TEMP\/sdk-release"/);
+  assert.equal(upgrade.run, 'node tooling/sdk/sdk-upgrade-gate.mjs "$RUNNER_TEMP/sdk-release"');
+  assert.match(kit.run, /out="\$RUNNER_TEMP\/sdk-release"/);
+  assert.match(kit.run, /AP_SDK_KIT_DIR_FILE="\$kit_dir_file" pnpm sdk:consumer-check "\$out"\n\s*export AP_SDK_KIT_DIR="\$\(cat "\$kit_dir_file"\)"\n\s*pnpm --filter @ap\/platform-e2e exec playwright test --config playwright.kit.config.ts/);
+  const upload = instances(kitStepNames[1])[0].step;
+  assert.ok(steps.indexOf(kit) < steps.indexOf(upload) && steps.indexOf(upload) < steps.indexOf(upgrade), 'upload the standalone report before the upgrade suite writes there');
+  assert.equal(upload.with.name, 'platform-start-kit-browser-report');
+  assert.equal(upload.with.path, [
+    'apps/platform-e2e/playwright-report/kit/',
+    'apps/platform-e2e/contract-report/kit/results.json',
+    'apps/platform-e2e/test-results/kit/',
+    '',
+  ].join('\n'));
+  assert.equal(upload.with['retention-days'], 14);
+  assert.deepEqual(jobs['sdk-upgrade-gate'].needs, ['changes', 'platform-typecheck'], 'reuse the typecheck runner slot on PRs');
+  assert.equal(jobs['sdk-upgrade-gate-selftest'].needs, 'changes', 'the self-test has no input from Platform static');
+  assert.ok(jobs['platform-workspace'].needs.includes('platform-test'), 'required workspace consumes the push SDK result');
+  assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
+  assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
+  const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
+  assert.equal(workspaceVerdict.env.TEST, '${{ needs.platform-test.result }}', 'the verdict reads the real test result');
+  assert.equal(workspaceVerdict.env.STATIC, '${{ needs.platform-static.result }}', 'the verdict reads the real static result');
+  // A tolerated failure would turn a failed check green.
+  const selftest = jobs['sdk-upgrade-gate-selftest'];
+  const selftestStep = selftest.steps.find(step => step.run === 'node tooling/sdk/sdk-upgrade-gate.mjs --self-test');
+  assert.ok(selftestStep, 'SDK upgrade gate self-test command');
+  for (const [eventName, scopeRun] of [['workflow_dispatch', 'true'], ['push', 'true'], ['push', 'false']]) {
+    const ctx = makeStepCtx(selftest, { eventName });
+    ctx.steps.scope = { outputs: { run: scopeRun } };
+    assert.equal(evalStepIf(selftestStep.if, ctx), scopeRun === 'true', `self-test command on ${eventName} with Scope run=${scopeRun}`);
+  }
+  for (const owner of [jobs['platform-static'], jobs['platform-test'], jobs['sdk-upgrade-gate'], selftest, selftestStep, pack, kit, upgrade, ...instances(sdkReleaseStep).map(({ step }) => step)]) {
+    assert.equal(owner['continue-on-error'], undefined, `${owner.name} must fail its job`);
+  }
+
+  for (const [eventName, changesOutputs, changesResult, release, runsUpgrade, runsKit] of [
+    ['pull_request', { code: 'false', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
+    ['pull_request', { code: 'true', sdk: 'true', e2e: 'all' }, 'success', ['platform-static'], true, false],
+    ['pull_request', { code: 'true', sdk: 'false', e2e: 'all' }, 'success', [], false, false],
+    ['pull_request', { code: 'true', sdk: 'true', e2e: 'none' }, 'success', ['platform-static'], true, false],
+    ['pull_request', { code: 'true', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
+    ['push', { code: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-test:2'], true, true],
+    ['workflow_dispatch', { code: 'true', full: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-static'], true, true],
+    ...['pull_request', 'push', 'workflow_dispatch'].map(event => [
+      event, { code: 'false', sdk: 'false', e2e: 'none', e2e_kit: 'false' }, 'failure',
+      [event === 'push' ? 'platform-test:2' : 'platform-static'], true, event !== 'pull_request',
+    ]),
+  ]) {
+    const options = { eventName, changesOutputs, changesResult };
+    const label = JSON.stringify(options);
+    const active = instances(sdkReleaseStep).flatMap(({ id, step }) => {
+      const job = jobs[id];
+      if (!evalStepIf(job.if, makeStepCtx(job, options))) return [];
+      const shards = job.strategy?.matrix.include.map(({ shard }) => shard) ?? [''];
+      return shards.flatMap(shard => {
+        const ctx = makeStepCtx(job, options);
+        ctx.matrix = { shard };
+        ctx.env.SDK_RELEASE_CHECKS = String(Boolean(evalGhExpr(job.env.SDK_RELEASE_CHECKS, ctx)));
+        return evalStepIf(step.if, ctx) ? [shard === '' ? id : `${id}:${shard}`] : [];
+      });
+    });
+    assert.deepEqual(active, release, `outside consumer scope: ${label}`);
+    const ctx = makeStepCtx(jobs['sdk-upgrade-gate'], options);
+    ctx.steps['sdk-pack'] = { outcome: 'success' };
+    const gateActive = evalStepIf(upgradeCondition, ctx);
+    assert.equal(gateActive, runsUpgrade, `upgrade scope: ${label}`);
+    assert.equal(gateActive && evalStepIf(kit.if, ctx), runsKit, `kit scope: ${label}`);
+    for (const failure of [false, true]) {
+      assert.equal(gateActive && evalStepIf(upload.if, { ...ctx, failure }), runsKit, `kit evidence scope, also after a failed browser: ${label}`);
+    }
+    const selftestActive = evalStepIf(selftest.if, makeStepCtx(selftest, options));
+    assert.equal(selftestActive, runsUpgrade && eventName !== 'pull_request', `self-test scope: ${label}`);
+    assert.equal(gateActive && evalStepIf(upgrade.if, { ...ctx, failure: true }), runsUpgrade,
+      `the kit cannot suppress upgrade after a successful pack: ${label}`);
+    ctx.steps['sdk-pack'].outcome = 'failure';
+    assert.equal(evalStepIf(kit.if, ctx) || evalStepIf(upgrade.if, ctx), false, `both readers require a successful pack: ${label}`);
+
+    const verdict = jobs['platform-contracts-e2e'].steps.find(step => step.name === 'SDK upgrade verdict');
+    assert.match(verdict.env.UPGRADE, /needs\.sdk-upgrade-gate\.result/);
+    assert.match(verdict.env.SELFTEST, /needs\.sdk-upgrade-gate-selftest\.result/);
+    const code = evalGhExpr(verdict.env.CODE, ctx);
+    const sdk = evalGhExpr(verdict.env.SDK, ctx);
+    for (const [UPGRADE, succeeds] of [['success', true], ['skipped', !runsUpgrade], ['failure', code === 'false']]) {
+      const result = spawnSync('bash', ['-e', '-c', verdict.run], {
+        cwd: root, encoding: 'utf8',
+        env: { ...process.env, CODE: code, SDK: sdk, GITHUB_EVENT_NAME: eventName, UPGRADE, SELFTEST: selftestActive ? 'success' : 'skipped' },
+      });
+      assert.equal(result.status === 0, succeeds, `SDK verdict for ${UPGRADE}: ${label}`);
+    }
+    if (selftestActive) {
+      const result = spawnSync('bash', ['-e', '-c', verdict.run], {
+        cwd: root, encoding: 'utf8',
+        env: { ...process.env, CODE: code, SDK: sdk, GITHUB_EVENT_NAME: eventName, UPGRADE: 'success', SELFTEST: 'failure' },
+      });
+      assert.equal(result.status, 1, `SDK verdict for a failed self-test: ${label}`);
+    }
+  }
+}
+
+test('balanced SDK placements keep every check once and connect its result to a required check', () => {
+  checkBalancedSdkChecks(workflow);
+});
+
+test('all E2E shards give the partitioner the same event-wide addon flags', () => {
+  const { steps } = parse(workflow).jobs['platform-contracts-e2e-shard'];
+  const contracts = steps.find(step => step.name === 'Run contracts');
+  for (const [flag, step] of [
+    ['BASE_PATH', steps.find(step => step.run === 'pnpm e2e:base-path')],
+    ['STORYBOOK', steps.find(step => step.name === 'Run Storybook table states')],
+  ]) {
+    const expression = contracts.env[`E2E_LOAD_${flag}`];
+    assert.ok(expression, `partition needs the ${flag} addon flag`);
+    assert.ok(!expression.includes('matrix.'), `every shard sees the same ${flag} flag`);
+    assert.ok(step.if.includes(expression.slice(4, -3).trim()), `the ${flag} flag matches its step condition`);
+  }
+});
+
+test('Storybook runs once on the first shard and base-path once on the last, on one shard and on eight', () => {
+  const job = parse(workflow).jobs['platform-contracts-e2e-shard'];
+  const storybook = job.steps.find(step => step.name === 'Run Storybook table states');
+  const basePath = job.steps.find(step => step.run === 'pnpm e2e:base-path');
+  for (const [label, eventName, e2e, total, storySelected, baseSelected, changesResult = 'success'] of [
+    ['one shard with addons', 'pull_request', 'all', 1, true, true],
+    ['one shard without addons', 'pull_request', 'all', 1, false, false],
+    ['eight shards without addons', 'pull_request', 'all', 8, false, false],
+    ['eight shards with addons', 'pull_request', 'all', 8, true, true],
+    ['Storybook-only PR', 'pull_request', 'none', 1, true, false],
+    ['base-path-only PR', 'pull_request', 'base-path-only', 1, false, true],
+    ['full run', 'push', 'all', 8, true, true],
+    ['manual dispatch', 'workflow_dispatch', 'all', 8, true, true],
+    ['failed Changes fallback', 'pull_request', 'none', 8, true, true, 'failure'],
+  ]) {
+    const changesOutputs = changesResult === 'failure'
+      ? { code: 'false', e2e, e2e_total: '1', e2e_shards: '[1]', e2e_storybook: 'false', e2e_base_path: 'false' }
+      : { code: 'true', e2e, e2e_total: String(total),
+        e2e_shards: JSON.stringify(Array.from({ length: total }, (_, index) => index + 1)),
+        e2e_storybook: String(storySelected), e2e_base_path: String(baseSelected) };
+    const ctx = makeStepCtx(job, { eventName, changesOutputs, changesResult });
+    ctx.steps['playwright-image'] = { outcome: 'success' };
+    const axis = job.strategy.matrix.shard;
+    const shards = evalStepIf(job.if, ctx) ? (Array.isArray(axis) ? axis : evalGhExpr(axis, ctx)) : [];
+    const on = step => shards.filter(shard => evalStepIf(step.if, { ...ctx, matrix: { shard } }));
+    assert.deepEqual(on(storybook), storySelected ? [1] : [], `Storybook, ${label}`);
+    assert.deepEqual(on(basePath), baseSelected ? [total] : [], `base-path, ${label}`);
+  }
 });
 
 test('pull requests run CI on open, synchronize and reopen', () => {
@@ -176,7 +344,11 @@ test('a PR that can change the app bundle builds the real bundle; main keeps the
   const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
   const steps = staticJob.split('\n      - ');
   const step = (text) => { const found = steps.filter((s) => s.includes(text)); assert.equal(found.length, 1, text); return found[0]; };
-  const onPr = step('run: pnpm --filter @ap/platform-web check:start-size');
+  const onPr = step('pnpm --filter @ap/platform-web check:start-size');
+  // #5083: the scan reads the real bundle right after its build, in the same step.
+  assert.match(onPr, /check:start-size\n {10}node ops\/platform-api\/scripts\/release\/web-image-output-check\.mjs --dir apps\/platform-web\/dist(\n|$)/);
+  const scan = readFileSync(new URL('../../tooling/sdk/build-output-scan.mjs', import.meta.url), 'utf8');
+  assert.ok([...scan.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('node:')), 'the classifier names this one file, so the scan imports nothing else of the repository');
   assert.match(onPr, /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name == 'pull_request' && \(needs\.changes\.result == 'success' && needs\.changes\.outputs\.bundle \|\| ''\) != 'false' \}\}/);
   // Only the size gate and the guards inside that build. The marker check on the real output stays with the main push.
   assert.match(step('check-lazy-chunks.mjs apps/platform-web/dist'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
@@ -782,7 +954,7 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.doesNotMatch(staticJob, /pnpm typecheck/);
   assert.match(typecheckJob, /needs: changes\n/);
   assert.match(typecheckJob, /if: \$\{\{ !cancelled\(\) \}\}/);
-  assert.match(typecheckJob, /- run: pnpm typecheck --concurrency=4/);
+  assert.match(typecheckJob, /pnpm typecheck --concurrency=4/);
   assert.match(typecheckJob, /-typecheck-\$\{\{ github\.sha \}\}/);
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
 });
@@ -795,7 +967,7 @@ test('static-extra runs once, after the typecheck in its job, and a failure of e
   const [[, extra]] = callers;
   const { steps } = jobs['platform-typecheck'];
   assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
-  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  const typecheck = steps.find((step) => String(step.run ?? '').includes('pnpm typecheck --concurrency=4') && !step.name?.includes('5.9'));
   assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
   // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
   assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
@@ -824,18 +996,34 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 // before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
 // NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
 const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
-function stageTestFiles(body, inherited = '') {
-  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
+function stageTestFiles(body, inherited = '', pkgDir = '') {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `
+step() {
+  local word
+  for word in "$@"; do
+    case "$word" in
+      pnpm|turbo) echo "second run of the backup suite through a package runner: $*" >&2; exit 1 ;;
+    esac
+  done
+  [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }
+  printf '%s\\0' "$@"
+  printf '\\0'
+}
+pnpm() { step pnpm "$@"; }
+turbo() { step turbo "$@"; }
+env() { step env "$@"; }
+${body}`], {
+    cwd: join(root, pkgDir), encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
   });
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
     const first = args.findIndex((arg) => !arg.startsWith('-'));
     const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
     assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
+    if (pkgDir) assert.deepEqual(args.slice(0, first), ['--test', `--test-concurrency=${availableParallelism()}`]);
     if (first < 0) return [];
     return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
-  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path)).map((file) => pkgDir ? join(pkgDir, file) : file);
 }
 
 test('a test file that a stage names without running it does not count as listed', () => {
@@ -857,14 +1045,44 @@ test('a test file that a stage names without running it does not count as listed
   ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
 });
 
-// New focused Node tests must enter static-extra even though these packages have no test script.
-test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
+test('static-extra refuses package runners that could run the backup suite a second time', () => {
+  for (const command of [
+    'pnpm --filter @ap/platform-api-ops test',
+    'turbo run test --filter=@ap/platform-api-ops',
+    'pnpm exec turbo run test --filter=@ap/platform-api-ops',
+    'env CI=1 pnpm --filter @ap/platform-api-ops test',
+  ]) {
+    for (const prefix of ['step ', '']) {
+      assert.throws(() => stageTestFiles(prefix + command), /second run of the backup suite/, prefix + command);
+    }
+  }
+});
+
+function packageTestFiles(pkgDir, script, inherited = '') {
+  assert.ok(typeof script === 'string' && script.trim().length > 0, `${pkgDir}: missing scripts.test`);
+  // Record the test invocation with the same stub as the gate. Let the concurrency expression query the real Node.
+  return stageTestFiles(`node() {
+    if [ "\${1:-}" = "-p" ]; then command node "$@"; else step node "$@"; fi
+  }
+  ${script}`, inherited, pkgDir);
+}
+
+// Tracked ops and real-server Node tests split cleanly between `@ap/platform-api-ops#test` (backup suite, cached by Turbo)
+// and `gate.sh static-extra` (everything else): no file runs nowhere, and no file runs in both places.
+test('static-extra and @ap/platform-api-ops#test partition every tracked ops and real-server Node test once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  // A value that the CI step or the caller's shell hands down must not reach the tests either.
-  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
-  const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
-  assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
-  assert.deepEqual(listed, tracked);
+  const opsPkg = JSON.parse(readFileSync(new URL('../../ops/platform-api/package.json', import.meta.url), 'utf8'));
+  // A value that the CI step or the caller's shell hands down must not reach either runner.
+  const staticListed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2');
+  const opsListed = packageTestFiles('ops/platform-api', opsPkg.scripts?.test, '--test-shard=1/2');
+  const trackedBackup = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/scripts/backup/*.test.mjs'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+  const trackedAll = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+  assert.ok(trackedBackup.length > 0, 'tracked backup test discovery must be nonempty');
+  assert.ok(trackedAll.length > 0, 'tracked test discovery must be nonempty');
+  assert.deepEqual([...opsListed].sort(), trackedBackup, '@ap/platform-api-ops#test must list every backup test exactly once');
+  const overlap = opsListed.filter((file) => staticListed.includes(file));
+  assert.deepEqual(overlap, [], 'backup tests must not run in both static-extra and @ap/platform-api-ops#test');
+  assert.deepEqual([...staticListed, ...opsListed].sort(), trackedAll, 'every tracked ops and real-server Node test must run in exactly one place');
 });
 
 // static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
@@ -1010,4 +1228,709 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
   }
   assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
   assert.deepEqual(violations, []);
+});
+
+// #5083: every guard, test-count, boundary-fixture, lint, and SDK tarball command stays in `Platform static`
+// with its exact condition, placement, concurrency cap (or sequential execution), and token isolation.
+function checkPlatformStaticWorkflow(yaml) {
+  const staticSteps = parse(yaml).jobs['platform-static'].steps;
+  const findStep = (name) => {
+    const matches = staticSteps.filter((step) => step.name === name);
+    assert.equal(matches.length, 1, `expected exactly one "${name}" step in platform-static`);
+    return matches[0];
+  };
+
+  const guardStep = findStep('Guard unified root task graphs');
+  const testCountStep = findStep('Check test count ratchet');
+  const lintStep = findStep('Lint and server boundary fixtures');
+  const sdkStep = findStep('SDK release tarballs and outside consumer');
+
+  assert.equal(guardStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'guard step condition');
+  assert.equal(testCountStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'test-count step condition');
+  assert.equal(lintStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'lint/boundary step condition');
+  assert.equal(
+    sdkStep.if,
+    "${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}",
+    'SDK tarball step condition',
+  );
+
+  // Token isolation: GITHUB_TOKEN, REPO and PR_NUMBER belong only to Check test count ratchet.
+  assert.deepEqual(testCountStep.env, {
+    EVENT_NAME: '${{ github.event_name }}',
+    REPO: '${{ github.repository }}',
+    PR_NUMBER: '${{ github.event.pull_request.number }}',
+    GITHUB_TOKEN: '${{ github.token }}',
+  }, 'test-count step env must match origin/main');
+  assert.equal(lintStep.env?.GITHUB_TOKEN, undefined, 'lint/boundary step must not receive GITHUB_TOKEN');
+
+  const dir = mkdtempSync(join(tmpdir(), 'platform-static-exec-'));
+  try {
+    // Stub node and pnpm to record exact argv and (for side-by-side.mjs) stdin lines.
+    const stubNode = [
+      '#!/bin/sh',
+      'printf "NODE" >> "$TRACE"',
+      'for a in "$@"; do printf "\\t%s" "$a" >> "$TRACE"; done',
+      'printf "\\n" >> "$TRACE"',
+      'if [ "$1" = ".github/scripts/side-by-side.mjs" ]; then',
+      '  cat >> "$SBS_STDIN"',
+      '  printf "__END_SBS__\\n" >> "$SBS_STDIN"',
+      'fi',
+    ].join('\n');
+    const stubPnpm = [
+      '#!/bin/sh',
+      'printf "PNPM" >> "$TRACE"',
+      'for a in "$@"; do printf "\\t%s" "$a" >> "$TRACE"; done',
+      'printf "\\n" >> "$TRACE"',
+    ].join('\n');
+    writeFileSync(join(dir, 'node'), `${stubNode}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, 'pnpm'), `${stubPnpm}\n`, { mode: 0o755 });
+    // Each `mktemp` gives its own directory, as the real one does, and all stay inside the fixture that cleanup removes.
+    const outDir = join(dir, 'sdk-out');
+    writeFileSync(join(dir, 'mktemp'), '#!/bin/sh\nout="$SDK_OUT"\nwhile ! mkdir "$out" 2>/dev/null; do out="$out-next"; done\nprintf "%s\\n" "$out"\n', { mode: 0o755 });
+
+    const runStep = (script, extraEnv = {}) => {
+      const trace = join(dir, 'trace.log');
+      const sbsStdin = join(dir, 'sbs-stdin.log');
+      writeFileSync(trace, '');
+      writeFileSync(sbsStdin, '');
+      const res = spawnSync('bash', ['-e', '-c', script], {
+        encoding: 'utf8',
+        // Nothing is inherited but PATH: this test itself runs in a job that sets ARCH_SELF_TESTS and EVENT_NAME.
+        env: { PATH: `${dir}:${process.env.PATH}`, TRACE: trace, SBS_STDIN: sbsStdin, SDK_OUT: outDir, ...extraEnv },
+      });
+      assert.equal(res.status, 0, `step failed (${res.status}): ${res.stderr}`);
+      const calls = readFileSync(trace, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.split('\t'));
+      const sbsBlocks = readFileSync(sbsStdin, 'utf8')
+        .split('__END_SBS__\n')
+        .slice(0, -1)
+        .map((block) => block.split('\n').map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith('#')));
+      return { calls, sbsBlocks };
+    };
+
+    // 1. Guard step: runs side-by-side.mjs with default cap (no --max), then late-timers-setup and perf tests in sequence.
+    const guardRun = runStep(guardStep.run);
+    assert.deepEqual(guardRun.calls, [
+      ['NODE', '.github/scripts/side-by-side.mjs'],
+      ['NODE', '--test', 'tooling/test-support/late-timers-setup.test.mjs'],
+      ['NODE', '--test', 'apps/platform-e2e/scripts/perf/*.test.mjs'],
+    ], 'guard step must run side-by-side.mjs (no cap override) followed by sequential tail tests');
+    assert.equal(guardRun.sbsBlocks.length, 1);
+    const guardPool = new Set(guardRun.sbsBlocks[0]);
+    const expectedGuardPool = [
+      'node .github/scripts/check-platform-turbo-scope.mjs',
+      'node .github/scripts/check-platform-turbo-scope.mjs --self-test',
+      'node .github/scripts/check-turbo-cross-reads.mjs',
+      'node .github/scripts/check-turbo-cross-reads.mjs --self-test',
+      'node --test apps/platform-e2e/contract-reporter.test.ts',
+      'node .github/scripts/classify-changes.mjs --self-test',
+      'node .github/scripts/pr-guard.mjs --self-test',
+      'node .github/scripts/select-e2e.mjs --self-test',
+      'node .github/scripts/e2e-shard.mjs --self-test',
+      'node .github/scripts/last-green-main-sha.mjs --self-test',
+      'node .github/scripts/ci-run-metrics.mjs --self-test',
+      'node .github/scripts/ci-failure-summary.mjs --self-test',
+      'bash .github/scripts/e2e-verdict.sh --self-test',
+      'bash .github/scripts/require-success.sh --self-test',
+      'node --test apps/platform-e2e/tests-kit/*.test.mjs',
+      'node --test tooling/scripts/quality-report.test.mjs',
+      'node --test tooling/scripts/test-proof.test.mjs',
+      'node --test tooling/scripts/test-faults.test.mjs',
+      'node --test tooling/scripts/test-count.test.mjs',
+      'node --test tooling/scripts/show-and-pick.test.mjs',
+      'node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs',
+      'node --test tooling/test-support/node-project-setup.test.mjs',
+      'node --test tooling/test-support/vm-project-setup.test.mjs',
+      'node --test tooling/test-support/test-limits.test.mjs',
+      'node --test .github/scripts/side-by-side.test.mjs',
+    ];
+    const missingGuard = expectedGuardPool.filter((cmd) => !guardPool.has(cmd));
+    assert.deepEqual(missingGuard, [], `missing guard pool commands:\n${missingGuard.join('\n')}`);
+    const scriptsTestLine = [...guardPool].find((line) => line.startsWith('node --test .github/scripts/check-unified-ci.test.mjs '));
+    assert.ok(scriptsTestLine, 'missing .github/scripts node --test line in guard pool');
+    for (const file of ['check-ci-scope.test.mjs', 'check-ci-lists.test.mjs', 'check-doc-links.test.mjs', 'pages-site.test.mjs', 'passed-tasks.test.mjs']) {
+      assert.ok(scriptsTestLine.includes(`.github/scripts/${file}`), `missing ${file} on .github/scripts node --test line`);
+    }
+
+    // 2. Test count ratchet: own step, --check on pull_request only.
+    for (const [EVENT_NAME, expectedArgs] of [
+      ['pull_request', ['NODE', 'tooling/scripts/test-count.mjs', '--check', '--event', 'pull_request']],
+      ['push', ['NODE', 'tooling/scripts/test-count.mjs', '--event', 'push']],
+      ['workflow_dispatch', ['NODE', 'tooling/scripts/test-count.mjs', '--event', 'workflow_dispatch']],
+    ]) {
+      const tcRun = runStep(testCountStep.run, { EVENT_NAME });
+      assert.deepEqual(tcRun.calls, [expectedArgs], `test-count step on ${EVENT_NAME}`);
+    }
+
+    // 3. Lint and server boundary fixtures: side-by-side with default cap when ARCH_SELF_TESTS != false, plain pnpm lint when false.
+    for (const ARCH_SELF_TESTS of ['true', '']) {
+      const lintRun = runStep(lintStep.run, ARCH_SELF_TESTS === '' ? {} : { ARCH_SELF_TESTS });
+      assert.deepEqual(lintRun.calls, [['NODE', '.github/scripts/side-by-side.mjs']], `lint step must run side-by-side.mjs without cap override (${ARCH_SELF_TESTS || 'unset'})`);
+      assert.deepEqual(lintRun.sbsBlocks, [[
+        'pnpm lint',
+        'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs',
+        'node tooling/architecture/check-boundaries.test.mjs',
+      ]]);
+    }
+    const lintOnlyRun = runStep(lintStep.run, { ARCH_SELF_TESTS: 'false' });
+    assert.deepEqual(lintOnlyRun.calls, [['PNPM', 'lint']], 'lint step with ARCH_SELF_TESTS=false must run pnpm lint directly');
+    assert.deepEqual(lintOnlyRun.sbsBlocks, []);
+
+    // 4. SDK release tarballs and outside consumer: strictly sequential (no side-by-side.mjs) in exact order.
+    const sdkRun = runStep(sdkStep.run);
+    assert.equal(sdkRun.sbsBlocks.length, 0, 'SDK tarball step must run sequentially without side-by-side.mjs');
+    assert.equal(sdkRun.calls.length, 6, `expected 6 sequential SDK calls, got ${JSON.stringify(sdkRun.calls)}`);
+    assert.deepEqual(sdkRun.calls, [
+      ['PNPM', 'sdk:pack', '--out', outDir],
+      ['PNPM', 'sdk:consumer-check', outDir],
+      ['NODE', 'tooling/sdk/sdk-consumer-negatives.mjs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit.mjs', '--tarballs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit-check.mjs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit-offline.mjs', outDir],
+    ], 'SDK tarball step must run all six commands in sequence with the same $out');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('Platform static keeps every guard, lint, boundary, test-count and SDK tarball command with exact conditions and placement', () => {
+  checkPlatformStaticWorkflow(workflow);
+
+  // Disabled guard, lint or SDK step must fail.
+  const disabledGuard = workflow.replace(
+    "      - name: Guard unified root task graphs\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Guard unified root task graphs\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledGuard, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledGuard), /guard step condition/);
+
+  // Packing into another directory than the one the consumers read must fail.
+  const splitOut = workflow.replace('pnpm sdk:pack --out "$out"', 'pnpm sdk:pack --out "$(mktemp -d)"');
+  assert.notEqual(splitOut, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(splitOut), /same \$out/);
+
+  const disabledLint = workflow.replace(
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Lint and server boundary fixtures\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledLint, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledLint), /lint\/boundary step condition/);
+
+  const disabledSdk = workflow.replace(
+    "        name: SDK release tarballs and outside consumer\n        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}\n",
+    "        name: SDK release tarballs and outside consumer\n        if: ${{ false }}\n",
+  );
+  assert.notEqual(disabledSdk, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(disabledSdk), /SDK tarball step condition/);
+
+  // Adding or changing a concurrency cap must fail.
+  const cappedGuard = workflow.replace(
+    "          node .github/scripts/side-by-side.mjs <<'EOF'\n          # #4451:",
+    "          node .github/scripts/side-by-side.mjs --max 2 <<'EOF'\n          # #4451:",
+  );
+  assert.notEqual(cappedGuard, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(cappedGuard), /guard step must run side-by-side\.mjs/);
+
+  const cappedLint = workflow.replace(
+    "            node .github/scripts/side-by-side.mjs <<'EOF'\n          pnpm lint",
+    "            node .github/scripts/side-by-side.mjs --max 2 <<'EOF'\n          pnpm lint",
+  );
+  assert.notEqual(cappedLint, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(cappedLint), /lint step must run side-by-side\.mjs/);
+
+  // Removing a command from the guard pool must fail.
+  const missingProof = workflow.replace('          node --test tooling/scripts/test-proof.test.mjs\n', '');
+  assert.notEqual(missingProof, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(missingProof), /test-proof\.test\.mjs/);
+
+  // Parallelizing the SDK step must fail.
+  const parallelSdk = workflow.replace(
+    '          pnpm sdk:consumer-check "$out"\n',
+    '          node .github/scripts/side-by-side.mjs --max 2 <<\'EOF\'\n          pnpm sdk:consumer-check "$out"\n          EOF\n',
+  );
+  assert.notEqual(parallelSdk, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(parallelSdk), /SDK tarball step must run sequentially/);
+
+  // Passing GITHUB_TOKEN to lint/boundary step must fail.
+  const leakedToken = workflow.replace(
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n",
+  );
+  assert.notEqual(leakedToken, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(leakedToken), /must not receive GITHUB_TOKEN/);
+});
+
+// #5083: Passed-tasks hash list reuse is restricted to platform-typecheck and platform-test,
+// evaluated semantically across cold, docs-only, fork, manual, push, pull_request and failed-changes contexts.
+function evalGhExpr(raw, ctx) {
+  if (raw === undefined) return true;
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw).trim();
+  const body = s.startsWith('${{') && s.endsWith('}}') ? s.slice(3, -2).trim() : s;
+
+  // Recursive-descent parser for GitHub Actions boolean/comparison expressions.
+  const tokens = [];
+  let i = 0;
+  while (i < body.length) {
+    if (/\s/.test(body[i])) { i += 1; continue; }
+    if (body.startsWith('&&', i) || body.startsWith('||', i) || body.startsWith('==', i) || body.startsWith('!=', i)) {
+      tokens.push({ t: 'op', v: body.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (body[i] === '(' || body[i] === ')' || body[i] === '!') {
+      tokens.push({ t: body[i], v: body[i] });
+      i += 1;
+      continue;
+    }
+    if (body[i] === "'") {
+      let j = i + 1;
+      let val = '';
+      while (j < body.length) {
+        if (body[j] === "'" && body[j + 1] === "'") { val += "'"; j += 2; continue; }
+        if (body[j] === "'") { j += 1; break; }
+        val += body[j];
+        j += 1;
+      }
+      tokens.push({ t: 'str', v: val });
+      i = j;
+      continue;
+    }
+    const number = /^\d+/.exec(body.slice(i));
+    if (number) {
+      tokens.push({ t: 'number', v: Number(number[0]) });
+      i += number[0].length;
+      continue;
+    }
+    const m = /^[A-Za-z_][A-Za-z0-9_.-]*(?:\(\))?/.exec(body.slice(i));
+    assert.ok(m, `unsupported token in expression: ${body.slice(i)}`);
+    tokens.push({ t: 'id', v: m[0] });
+    i += m[0].length;
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const lookup = (id) => {
+    if (id === 'true') return true;
+    if (id === 'false') return false;
+    if (id === 'cancelled()') return Boolean(ctx.cancelled);
+    if (id === 'failure()') return Boolean(ctx.failure);
+    if (id === 'success()') return !ctx.failure && !ctx.cancelled;
+    const parts = id.split('.');
+    let cur = ctx;
+    for (const p of parts) {
+      if (cur == null || typeof cur !== 'object') return '';
+      cur = cur[p];
+    }
+    return cur ?? '';
+  };
+
+  function parseOr() {
+    let left = parseAnd();
+    while (peek()?.t === 'op' && peek().v === '||') {
+      consume();
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  }
+  function parseAnd() {
+    let left = parseEq();
+    while (peek()?.t === 'op' && peek().v === '&&') {
+      consume();
+      const right = parseEq();
+      left = left && right;
+    }
+    return left;
+  }
+  function parseEq() {
+    let left = parseUnary();
+    while (peek()?.t === 'op' && (peek().v === '==' || peek().v === '!=')) {
+      const op = consume().v;
+      const right = parseUnary();
+      const eq = String(left) === String(right);
+      left = op === '==' ? eq : !eq;
+    }
+    return left;
+  }
+  function parseUnary() {
+    if (peek()?.t === '!') { consume(); return !parseUnary(); }
+    if (peek()?.t === '(') {
+      consume();
+      const v = parseOr();
+      assert.equal(consume()?.t, ')', `unclosed paren in: ${body}`);
+      return v;
+    }
+    const tok = consume();
+    assert.ok(tok, `unexpected end of expression: ${body}`);
+    if (tok.t === 'str' || tok.t === 'number') return tok.v;
+    if (tok.t === 'id' && tok.v === 'fromJSON') return JSON.parse(parseUnary());
+    if (tok.t === 'id') return lookup(tok.v);
+    assert.fail(`unexpected token ${tok.t} in: ${body}`);
+  }
+
+  const out = parseOr();
+  assert.equal(pos, tokens.length, `trailing tokens in: ${body}`);
+  return out;
+}
+
+function makeStepCtx(job, {
+  eventName = 'pull_request',
+  headRepo = 'acme/repo',
+  repo = 'acme/repo',
+  changesResult = 'success',
+  changesOutputs = { code: 'true', full: 'false' },
+  cancelled = false,
+  failure = false,
+  installOutcome = 'success',
+  findRunId = '12345',
+  findArtifactId = '98765',
+} = {}) {
+  const effectiveOutputs = changesResult === 'success' ? changesOutputs : {};
+  const baseCtx = {
+    cancelled,
+    failure,
+    github: {
+      event_name: eventName,
+      repository: repo,
+      event: { pull_request: { head: { repo: { full_name: headRepo } } } },
+    },
+    needs: { changes: { result: changesResult, outputs: effectiveOutputs } },
+    steps: {
+      install: { outcome: installOutcome },
+      passed_find: { outputs: { run_id: findRunId, artifact_id: findArtifactId } },
+    },
+    env: {},
+  };
+  // Evaluate job-level DOCS_ONLY and TURBO_FORCE from the workflow itself.
+  baseCtx.env.DOCS_ONLY = String(Boolean(evalGhExpr(job.env?.DOCS_ONLY, baseCtx)));
+  baseCtx.env.TURBO_FORCE = String(Boolean(evalGhExpr(job.env?.TURBO_FORCE, baseCtx)));
+  return baseCtx;
+}
+
+function evalStepIf(expr, ctx) {
+  const succeeded = !ctx.failure && !ctx.cancelled && ctx.steps.install.outcome === 'success';
+  if (expr === undefined) return succeeded;
+  const hasStatusFn = /\b(?:always|cancelled|success|failure)\(\)/.test(String(expr));
+  const val = Boolean(evalGhExpr(expr, ctx));
+  return hasStatusFn ? val : (succeeded && val);
+}
+
+function checkPassedTasksWorkflow(yaml) {
+  const doc = parse(yaml);
+  assert.deepEqual(doc.permissions, { contents: 'read' }, 'top-level permissions must stay contents: read');
+
+  const allowedJobs = new Set(['platform-typecheck', 'platform-test']);
+  const allowedPerms = { contents: 'read', actions: 'read', 'pull-requests': 'read' };
+  const expectedSlot = {
+    'platform-typecheck': 'typecheck',
+    'platform-test': 'test-${{ matrix.shard }}',
+  };
+
+  for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+    const steps = job.steps ?? [];
+    const touchesPassed = steps.filter((step) =>
+      String(step.run ?? '').includes('passed-tasks.mjs')
+      || /passed-tasks|passed_find/.test(JSON.stringify(step.with ?? {})),
+    );
+
+    // No artifact step anywhere may name a path in .turbo/cache other than the passed-tasks list file.
+    for (const step of steps) {
+      const uses = String(step.uses ?? '');
+      if (uses.startsWith('actions/upload-artifact@') || uses.startsWith('actions/download-artifact@')) {
+        const p = String(step.with?.path ?? '');
+        if (p.includes('.turbo/cache')) {
+          assert.match(p, /^\.turbo\/cache\/passed-tasks-[^/]+\.json$/, `${id}: artifact path in .turbo/cache must be list file only: ${p}`);
+        }
+      }
+    }
+
+    if (!allowedJobs.has(id)) {
+      assert.equal(touchesPassed.length, 0, `${id} must not use passed-tasks.mjs or passed-tasks-* artifacts`);
+      const usesArtifactIds = steps.filter((step) => Object.hasOwn(step.with ?? {}, 'artifact-ids'));
+      assert.equal(usesArtifactIds.length, 0, `${id} must not download artifacts by artifact-ids`);
+      continue;
+    }
+
+    assert.deepEqual(job.permissions, allowedPerms, `${id} permissions must stay at most contents/actions/pull-requests: read`);
+
+    const slot = expectedSlot[id];
+    const artifactName = `passed-tasks-${slot}`;
+
+    const findStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs find'));
+    const downloadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && s.with?.['artifact-ids'] === '${{ steps.passed_find.outputs.artifact_id }}');
+    const turboStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs run'));
+    const uploadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.with?.name === artifactName);
+    const cacheSaveSteps = steps.filter((s) => String(s.uses ?? '').startsWith('actions/cache/save@'));
+
+    assert.ok(findStep, `${id}: missing passed-tasks find step`);
+    assert.ok(downloadStep, `${id}: missing passed-tasks download-by-id step`);
+    assert.ok(turboStep, `${id}: missing passed-tasks run step`);
+    assert.ok(uploadStep, `${id}: missing passed-tasks upload step for ${artifactName}`);
+    assert.equal(cacheSaveSteps.length, 1, `${id}: must have exactly one actions/cache/save step`);
+    const cacheSaveStep = cacheSaveSteps[0];
+
+    // Order: cache restore < find < download < turbo < upload.
+    const cacheRestoreIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('actions/cache/restore@'));
+    const findIdx = steps.indexOf(findStep);
+    const downloadIdx = steps.indexOf(downloadStep);
+    const turboIdx = steps.indexOf(turboStep);
+    const uploadIdx = steps.indexOf(uploadStep);
+    assert.ok(cacheRestoreIdx >= 0 && cacheRestoreIdx < findIdx, `${id}: find must follow main cache restore`);
+    assert.ok(findIdx < downloadIdx && downloadIdx < turboIdx && turboIdx < uploadIdx, `${id}: order must be find < download < turbo < upload`);
+
+    // Optional steps have continue-on-error: true and short timeout-minutes.
+    for (const [label, step] of [['find', findStep], ['download', downloadStep], ['upload', uploadStep]]) {
+      assert.equal(step['continue-on-error'], true, `${id} ${label} must have continue-on-error: true`);
+      assert.ok(
+        Number.isSafeInteger(step['timeout-minutes']) && step['timeout-minutes'] >= 1 && step['timeout-minutes'] <= 5,
+        `${id} ${label} must have a short timeout-minutes (1..5), got ${step['timeout-minutes']}`,
+      );
+    }
+    assert.equal(turboStep['continue-on-error'], undefined, `${id} turbo step must not have continue-on-error`);
+
+    // Download & upload pin official actions, exact file path, and expected inputs (download by ID without name).
+    assert.equal(downloadStep.uses, 'actions/download-artifact@v8', `${id} download must use pinned download-artifact@v8`);
+    assert.equal(downloadStep.with?.['artifact-ids'], '${{ steps.passed_find.outputs.artifact_id }}', `${id} download must pass artifact-ids`);
+    assert.equal(downloadStep.with?.name, undefined, `${id} download must not set name alongside artifact-ids`);
+    assert.equal(downloadStep.with?.['run-id'], '${{ steps.passed_find.outputs.run_id }}', `${id} download must pass run-id`);
+    assert.equal(downloadStep.with?.['github-token'], '${{ github.token }}', `${id} download must pass github-token`);
+    assert.equal(downloadStep.with?.path, '${{ runner.temp }}/passed-tasks-in', `${id} download must target exact RUNNER_TEMP folder`);
+
+    const expectedUploadPath = `\${{ runner.temp }}/passed-tasks-out/${artifactName}.json`;
+    assert.equal(uploadStep.uses, 'actions/upload-artifact@v7', `${id} upload must use pinned upload-artifact@v7`);
+    assert.equal(uploadStep.with?.path, expectedUploadPath, `${id} upload must name exact list file path`);
+    assert.equal(uploadStep.with?.['retention-days'], 3, `${id} upload retention-days must be 3`);
+    assert.equal(uploadStep.with?.['if-no-files-found'], 'ignore', `${id} upload must ignore missing file`);
+    assert.equal(uploadStep.with?.overwrite, true, `${id} upload must set overwrite: true`);
+
+    // Expected-value inputs and producer/consumer paths on turboStep.env (no run attempt).
+    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ID, '${{ steps.passed_find.outputs.run_id }}', `${id}: PASSED_EXPECTED_RUN_ID`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ATTEMPT, undefined, `${id}: no PASSED_EXPECTED_RUN_ATTEMPT`);
+    assert.equal(turboStep.env?.RUN_ATTEMPT, undefined, `${id}: no RUN_ATTEMPT`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_HEAD_SHA, '${{ steps.passed_find.outputs.head_sha }}', `${id}: PASSED_EXPECTED_HEAD_SHA`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_PR_NUMBER, '${{ steps.passed_find.outputs.pr_number }}', `${id}: PASSED_EXPECTED_PR_NUMBER`);
+    assert.equal(turboStep.env?.PASSED_PR_DIR, downloadStep.with.path, `${id}: PASSED_PR_DIR must match download path`);
+    const expectedOutExpr = id === 'platform-typecheck'
+      ? "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-typecheck.json', runner.temp) || '.turbo/cache/passed-tasks-typecheck.json' }}"
+      : "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-test-{1}.json', runner.temp, matrix.shard) || format('.turbo/cache/passed-tasks-test-{0}.json', matrix.shard) }}";
+    assert.equal(turboStep.env?.PASSED_OUT_FILE, expectedOutExpr, `${id}: PASSED_OUT_FILE must match upload path and cache path`);
+
+    // Semantic evaluation of step `if` (with implicit success()) across contexts.
+    const evalAll = (opts) => {
+      const ctx = makeStepCtx(job, opts);
+      return {
+        find: evalStepIf(findStep.if, ctx),
+        download: evalStepIf(downloadStep.if, ctx),
+        turbo: evalStepIf(turboStep.if, ctx),
+        upload: evalStepIf(uploadStep.if, ctx),
+        cacheSave: evalStepIf(cacheSaveStep.if, ctx),
+      };
+    };
+
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'true', full: 'true' } }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: cold PR`);
+    assert.deepEqual(evalAll({ changesResult: 'failure', changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: failed Changes job`);
+    assert.deepEqual(evalAll({ changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: docs-only PR`);
+    assert.deepEqual(evalAll({ headRepo: 'fork/repo' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: fork PR`);
+    assert.deepEqual(evalAll({ eventName: 'workflow_dispatch' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: manual run`);
+    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, turbo: true, upload: false, cacheSave: true }, `${id}: main push with artifact_id`);
+    assert.deepEqual(evalAll({ eventName: 'push', findArtifactId: '' }), { find: true, download: false, turbo: true, upload: false, cacheSave: true }, `${id}: main push without artifact_id`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request' }), { find: true, download: true, turbo: true, upload: true, cacheSave: false }, `${id}: warm same-repo PR`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', findArtifactId: '' }), { find: true, download: false, turbo: true, upload: true, cacheSave: false }, `${id}: PR without earlier artifact_id`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', failure: true }), { find: false, download: false, turbo: false, upload: true, cacheSave: false }, `${id}: PR upload still runs on failure`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', cancelled: true }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: PR upload skipped on cancel`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', installOutcome: 'failure' }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: skipped if install failed`);
+
+    // Execute the real shell command of findStep and turboStep with a stand-in `node` in every event context.
+    if (id === 'platform-test') {
+      assert.equal(turboStep.env?.SHARD_FILTER, '${{ matrix.filter }}', `${id}: SHARD_FILTER must map matrix.filter`);
+    }
+    const tmpDir = mkdtempSync(join(tmpdir(), `ci-cmd-${id}-`));
+    try {
+      writeFileSync(join(tmpDir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CALLS"\necho "fake-node-out"\nexit "${FAKE_NODE_EXIT:-0}"\n', { mode: 0o755 });
+      const runShell = (script, extraEnv, expectedExit = 0) => {
+        const log = join(tmpDir, 'calls');
+        writeFileSync(log, '');
+        const r = spawnSync('bash', ['-e', '-c', script], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, CALLS: log, RUNNER_TEMP: tmpDir, ...extraEnv },
+        });
+        assert.equal(r.status, expectedExit, `${id} shell exit ${r.status} != ${expectedExit}: ${r.stderr}`);
+        return readFileSync(log, 'utf8').split('\0').slice(0, -1);
+      };
+      if (id === 'platform-typecheck') {
+        assert.deepEqual(runShell(findStep.run, {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', 'typecheck']);
+        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+          assert.deepEqual(
+            runShell(turboStep.run, { GITHUB_EVENT_NAME: ev }),
+            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', 'typecheck', '--', 'pnpm', 'typecheck', '--concurrency=4'],
+            `${id} command on ${ev}`,
+          );
+        }
+      } else {
+        for (const shardRow of job.strategy.matrix.include) {
+          const subst = (s) => s.replaceAll('${{ matrix.shard }}', String(shardRow.shard)).replaceAll('${{ matrix.packages }}', String(shardRow.packages));
+          assert.deepEqual(runShell(subst(findStep.run), {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', `test-${shardRow.shard}`]);
+          for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+            assert.deepEqual(
+              runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: ev, SHARD_FILTER: shardRow.filter }),
+              ['.github/scripts/passed-tasks.mjs', 'run', '--slot', `test-${shardRow.shard}`, '--', 'pnpm', 'exec', 'turbo', 'run', 'test', ...shardRow.filter.trim().split(/\s+/), `--concurrency=${shardRow.packages}`],
+              `${id} shard ${shardRow.shard} command on ${ev}`,
+            );
+          }
+          // On push, a failing node makes the step fail (pipefail) and the log file is written (tee).
+          const vitestLog = join(tmpDir, 'main-vitest.log');
+          rmSync(vitestLog, { force: true });
+          runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: 'push', SHARD_FILTER: shardRow.filter, FAKE_NODE_EXIT: '7' }, 7);
+          assert.ok(existsSync(vitestLog), `${id} shard ${shardRow.shard}: push must write main-vitest.log`);
+          assert.match(readFileSync(vitestLog, 'utf8'), /fake-node-out/, `${id} shard ${shardRow.shard}: main-vitest.log must contain node output`);
+        }
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}
+
+test('passed-tasks reuse stays on platform-typecheck and platform-test only, semantically gated, with least permissions', () => {
+  checkPassedTasksWorkflow(workflow);
+
+  // Mutation 1: another job gets the step.
+  const leaked = workflow.replace(
+    '      - run: pnpm build\n',
+    '      - run: node .github/scripts/passed-tasks.mjs find --slot static\n      - run: pnpm build\n',
+  );
+  assert.notEqual(leaked, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(leaked), /platform-static must not use passed-tasks/);
+
+  // Mutation 2: `true ||` bypasses the find guard on cold/fork/docs-only runs.
+  const bypass = workflow.replace(
+    "      - id: passed_find\n        name: Find PR passed tasks\n        if: ${{ ",
+    "      - id: passed_find\n        name: Find PR passed tasks\n        if: ${{ true || ",
+  );
+  assert.notEqual(bypass, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(bypass), /cold PR/);
+
+  // Mutation 3: top-level permissions grow.
+  const topPerm = workflow.replace('permissions:\n  contents: read\n', 'permissions:\n  contents: read\n  actions: read\n');
+  assert.notEqual(topPerm, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(topPerm), /top-level permissions must stay contents: read/);
+
+  // Mutation 4: job permissions grow.
+  const jobPerm = workflow.replace(
+    '    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n',
+    '    permissions:\n      contents: write\n      actions: read\n      pull-requests: read\n',
+  );
+  assert.notEqual(jobPerm, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(jobPerm), /permissions must stay at most/);
+
+  // Mutation 5: artifact step uploads raw .turbo/cache.
+  const rawCache = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    '          path: .turbo/cache\n',
+  );
+  assert.notEqual(rawCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(rawCache), /artifact path in \.turbo\/cache must be list file only/);
+
+  // Mutation 6: workspace-wide upload glob.
+  const globUpload = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    "          path: '**/*'\n",
+  );
+  assert.notEqual(globUpload, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(globUpload), /upload must name exact list file path/);
+
+  // Mutation 7: output-directory upload instead of exact file.
+  const dirUpload = workflow.replace(
+    '          path: ${{ runner.temp }}/passed-tasks-out/passed-tasks-typecheck.json\n',
+    '          path: ${{ runner.temp }}/passed-tasks-out\n',
+  );
+  assert.notEqual(dirUpload, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(dirUpload), /upload must name exact list file path/);
+
+  // Mutation 8: test step runs only when cold.
+  const coldOnlyTest = workflow.replace(
+    "      - name: Test (shard ${{ matrix.shard }})\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",
+    "      - name: Test (shard ${{ matrix.shard }})\n        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE == 'true' }}\n",
+  );
+  assert.notEqual(coldOnlyTest, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(coldOnlyTest), /fork PR/);
+
+  // Mutation 9: typecheck step executes `true` with old command left in a comment.
+  const commentedCmd = workflow.replace(
+    '      - run: node .github/scripts/passed-tasks.mjs run --slot typecheck -- pnpm typecheck --concurrency=4\n',
+    '      - run: |\n          # node .github/scripts/passed-tasks.mjs run --slot typecheck -- pnpm typecheck --concurrency=4\n          true\n',
+  );
+  assert.notEqual(commentedCmd, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(commentedCmd), /command on pull_request/);
+
+  // Mutation 10: empty expected-head mapping.
+  const emptyHead = workflow.replace(
+    '          PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}\n',
+    "          PASSED_EXPECTED_HEAD_SHA: ''\n",
+  );
+  assert.notEqual(emptyHead, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(emptyHead), /PASSED_EXPECTED_HEAD_SHA/);
+
+  // Mutation 11: main cache save with push-only restriction removed.
+  const nonPushCache = workflow.replace(
+    "      - uses: actions/cache/save@v6\n        if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}\n        with:\n          path: .turbo/cache\n          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+    "      - uses: actions/cache/save@v6\n        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' }}\n        with:\n          path: .turbo/cache\n          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+  );
+  assert.notEqual(nonPushCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(nonPushCache), /cold PR/);
+
+  // Mutation 12: second PR-only cache-save step.
+  const secondCache = workflow.replace(
+    "          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n",
+    "          key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}\n      - uses: actions/cache/save@v6\n        if: ${{ github.event_name == 'pull_request' }}\n        with:\n          path: .turbo/cache\n          key: pr-cache\n",
+  );
+  assert.notEqual(secondCache, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(secondCache), /must have exactly one actions\/cache\/save step/);
+
+  // Mutation 13: download sets name alongside artifact-ids.
+  const downloadWithName = workflow.replace(
+    '          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}\n',
+    '          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}\n          name: passed-tasks-typecheck\n',
+  );
+  assert.notEqual(downloadWithName, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(downloadWithName), /download must not set name alongside artifact-ids/);
+
+  // Mutation 14: SHARD_FILTER replaced with a fixed filter.
+  const fixedShardFilter = workflow.replace(
+    '          SHARD_FILTER: ${{ matrix.filter }}\n',
+    '          SHARD_FILTER: --filter=@ap/ui\n',
+  );
+  assert.notEqual(fixedShardFilter, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(fixedShardFilter), /SHARD_FILTER must map matrix\.filter/);
+
+  // Mutation 15: shard command hardcodes shard 1's filter instead of $SHARD_FILTER (caught on shard 2).
+  const hardcodedShard1 = workflow.replaceAll(
+    'turbo run test $SHARD_FILTER',
+    'turbo run test --filter=@ap/feature-screens --filter=@ap/platform-web',
+  );
+  assert.notEqual(hardcodedShard1, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(hardcodedShard1), /shard 2 command on pull_request/);
+
+  // Mutation 16: pipefail removed from main push shard command.
+  const noPipefail = workflow.replace('            set -o pipefail\n', '');
+  assert.notEqual(noPipefail, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(noPipefail), /shell exit 0 != 7/);
+
+  // Mutation 17: tee removed from main push shard command.
+  const noTee = workflow.replace(' 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"', '');
+  assert.notEqual(noTee, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(noTee), /push must write main-vitest\.log/);
+
+  // Mutation 18: another job downloads a list by artifact ID, without the artifact name, even into a generic path.
+  const byIdElsewhere = workflow.replace(
+    '      - run: pnpm build\n',
+    '      - uses: actions/download-artifact@v8\n        with:\n          artifact-ids: 1\n          path: ${{ runner.temp }}/other-dir\n      - run: pnpm build\n',
+  );
+  assert.notEqual(byIdElsewhere, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(byIdElsewhere), /platform-static must not download artifacts by artifact-ids/);
 });

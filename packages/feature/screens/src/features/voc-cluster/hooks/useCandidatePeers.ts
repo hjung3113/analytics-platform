@@ -8,12 +8,12 @@ import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { listSameManagedSystemCandidatePeersResponseSchema } from '@ap/feature-shared';
 import type { ListSameManagedSystemCandidatePeersResponse } from '@ap/feature-shared';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
 
 const PAGE_SIZE = 20;
 
 export function useCandidatePeers(clusterId: string | null | undefined, q: string) {
-  return useInfiniteQuery({
+  return useCheckInfiniteQuery({
     queryKey: ['voc-cluster-candidate-peers', clusterId, { q }] as const,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }) => {

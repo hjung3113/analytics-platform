@@ -115,6 +115,16 @@ describe('F2 · modes are judged against the latest server state', () => {
 });
 
 describe('F3 · idempotency intent ends once a refetch confirms it', () => {
+  it('does not revoke a previously shown grant missing from the deciding read', async () => {
+    mount();
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole('button', { name: '김민서 제거' }));
+    grants = [];
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('VOC 등록 권한을 저장했습니다.')).toBeInTheDocument();
+    expect(writes).toHaveLength(0);
+  });
+
   it('a lost add response is retried safely, but a later remove-then-re-add uses a new key', async () => {
     mount(); const dialog = await open();
     fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));

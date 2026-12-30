@@ -491,8 +491,8 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const firstRoomChip = first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true });
     await expect(firstHead).toContainText('생산성 개요');
     await expect(firstRoomChip).toBeVisible();
-    const originalPeriodChip = '기간 2026-09-25 → 2026-09-27 (2일)';
-    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' });
+    const originalPeriodChip = '기간 2026-09-25 09:00 ~ 2026-09-26 09:00';
+    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' });
     await expect(originalPeriod).toBeVisible();
 
     await boardPane(page, 2).getByRole('button', { name: '칸 2 선택' }).click();
@@ -503,7 +503,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(firstRoomChip).toBeVisible();
 
     await first.getByRole('button', { name: '칸 1 선택' }).click();
-    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' })).toBeVisible();
     // Opening the board from the rail replaces the main screen's entry (ADR-0087, #893): going back to it is `최소화`, which returns to the recorded address.
     await page.getByRole('button', { name: '최소화' }).click();
     await expect.poll(() => page.url()).toBe(originalMainUrl);
@@ -515,7 +515,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 
   test('일괄 적용: 모든 칸이 같은 조건이 되고 실행 취소가 차이 칩을 복원한다', async ({ page }, testInfo) => {
     const paneQuery = `v=1&scopeId=MEM&${PERIOD}`;
-    const sourcePeriod = '기간: 2026-09-25 → 2026-09-27 (2일)';
+    const sourcePeriod = '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
     await signInWithBoard(page, 'engineer', boardOf(boardSheet('apply', '적용', '1x2', [
       boardScreen(`${paneQuery}&roomNames=PHOTO`), boardScreen(`${paneQuery}&roomNames=ETCH`),
     ])));
@@ -1332,14 +1332,22 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     for (const index of [0, 1, 2]) await expect(page.locator(`[data-pane-index="${index}"]`).getByRole('radio', { name: '시간' })).toBeVisible();
     const outside = () => page.evaluate(() => { const focus = document.activeElement; return focus !== null && focus !== document.body && !focus.closest('[data-dock-layout]'); });
     const visited: number[] = [];
+    // One read after each press: about 200 stops lie between the first tab and the end of the board.
     const note = async () => {
-      const label = await page.evaluate(() => (document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement.getAttribute('aria-label') : null));
-      const number = label ? Number(/^칸 (\d) · /.exec(label)?.[1]) : NaN;
+      const stop = await page.evaluate(() => {
+        const focus = document.activeElement;
+        return {
+          label: focus?.getAttribute('role') === 'tab' ? focus.getAttribute('aria-label') : null,
+          outside: focus !== null && focus !== document.body && !focus.closest('[data-dock-layout]'),
+        };
+      });
+      const number = stop.label ? Number(/^칸 (\d) · /.exec(stop.label)?.[1]) : NaN;
       if (!Number.isNaN(number) && visited.at(-1) !== number) visited.push(number);
+      return stop.outside;
     };
     await paneTab(page, 1).focus();
-    await note();
-    for (let step = 0; step < 400 && !(await outside()); step++) { await page.keyboard.press('Tab'); await note(); }
+    let left = await note();
+    for (let step = 0; step < 400 && !left; step++) { await page.keyboard.press('Tab'); left = await note(); }
     expect(visited).toEqual([1, 2, 4, 3]);
     expect(await outside()).toBe(true);
     // Back: out of the layout before the first group.

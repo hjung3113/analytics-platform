@@ -29,7 +29,7 @@ export function MilestoneTitlePresenter({
     titleError,
     setTitleError,
     titleMutation,
-    readPending,
+    canEditTitle,
     startTitleEdit,
     cancelTitleEdit,
     submitTitleEdit,
@@ -73,7 +73,7 @@ export function MilestoneTitlePresenter({
               type="submit"
               variant="primary"
               size="sm"
-              disabled={readPending || titleMutation.isPending || statusMutation.isPending}
+              disabled={!canEditTitle || titleMutation.isPending || statusMutation.isPending}
             >
               {GLOSSARY.save}
             </Button>
@@ -92,7 +92,7 @@ export function MilestoneTitlePresenter({
             variant="subtle"
             size="sm"
             spacing="compact"
-            disabled={readPending || titleMutation.isPending || statusMutation.isPending}
+            disabled={!canEditTitle || titleMutation.isPending || statusMutation.isPending}
             onClick={() => startTitleEdit(statusMutation.isPending)}
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />

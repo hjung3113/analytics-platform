@@ -166,11 +166,13 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 ```
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
+- `overview`를 켜면 전체 기간 띠에서 창을 옮기거나 양 끝을 조절할 수 있다. 창과 양 끝의 선은 실제 시각을 표시한다. 본 시간선과 다른 행 순서나 배치를 쓰려면 `overview={overviewRows}`에 `TimelineRows`를 넘긴다. [띠의 그림과 상태 표시](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)는 각 그림에 넘긴 행 배치를 따른다.
+- 같은 `view`에 새 시간선을 연결하면 이전 시간선의 띠와 도구는 자체 보기를 조절한다. 연결한 산점도는 공유 보기를 따른다.
 - 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
-- 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.
+- 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 전체 기간 띠의 창을 끌 때는 움직이는 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.
 - 산점도와 시간선의 왼쪽과 폭이 같으면 두 플롯에서 같은 시각이 같은 가로 위치에 놓인다. 눈금 글의 가운데를 눈금선에 맞춘다. 플롯이 캔버스 오른쪽 끝에 닿아 마지막 글이 잘릴 때만 글의 오른쪽 끝을 눈금선에 맞춘다. 시간선이 있으면 산점도 플롯 위의 휠(`time.zoom`·`both.zoom`·`time.pan`, 개인 `chartKeys` 포함)로 같은 보기를 움직인다. 두 차트에서 이어서 돌린 휠은 한 걸음으로 되돌린다. 세로축, 표·CSV·요약은 모든 점을 기준으로 한다.
 - 다른 화면 요소에서 막대를 찾아갈 때는 `view.revealBar(id)`를 쓴다. [행 위치 복원](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#행-위치-복원).
 - 다른 차트의 휠을 이으려면 `view.set(next, { by: 'person', run: 'wheel' })`을 쓴다. 다음 휠에 쓸 보기는 그리기 전에도 `view.get()`으로 읽을 수 있다.
@@ -179,6 +181,9 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 - [차트 조작 목록](../../../../docs/contract/chart/16-16-chart-actions-and-keys.md)의 기본 키와 개인 설정을 읽는다. 도구 줄에서 현재 키와 보기 되돌리기를 제공한다. 시간 축과 행 이름을 끄는 동작과 되돌리기 키는 [시간선의 고정 조작](../../../../docs/contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)을 따른다.
 - `rows.groups`에 `{ id, label }`을 주면 `rows[].group`이 같은 행 위에 머리 줄(id `group:<id>`)이 생기고 접을 수 있다. 접으면 머리 줄에 모인 막대도 다른 행과 같은 규칙으로 줄을 나눈다. 같은 묶음의 행은 이어서 주고, 만들어질 머리 줄 id가 원본 행 id와 겹치지 않게 한다. 접힌 묶음은 시간선이 스스로 갖는다. 저장하는 화면은 `collapsedGroups`(묶음 id의 `Set`, 메모이즈)와 `onCollapsedGroupsChange`를 준다. 지금 없는 묶음의 id는 아무 일도 하지 않고 돌려주는 `Set`에 남는다.
 - `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
+- 오른쪽에 행 값을 보이려면 `rowValues={{ name, of }}`를 준다. `of`는 행 ID에서 `{ text, share?, mark? }`를 찾는 `ReadonlyMap`이다. 숫자로 길이를 줄 값을 `share`에 0~1로 주고, 짧은 선이나 빗금이 필요하면 `mark`에 `'none'` 또는 `'unknown'`을 준다. 묶음 머리 값은 `group:<id>`로 찾는다. 값이 바뀔 때 새 객체와 맵을 넘긴다.
+- 이름 있는 자리를 보이려면 `ticks={(view, width) => …}`에서 `{ time, text }`를 돌려준다. 좌표에 맞는 구간 텍스트는 `formatTimes={(from, to) => …}`로 정한다. `gapName`은 결측 이름을 바꾸고, `segments`의 `dash`는 윤곽의 점선을 정한다.
+- 행 사이에서 같은 자리를 찾으려면 `rowKey={barId => …}`를 준다. 같은 키가 있는 행으로 ↑↓가 이동한다. 막대 선택이 있으면 첫 이동은 그 자리에서 시작한다.
 - 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
 
 ## 변경 기록

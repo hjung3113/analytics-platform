@@ -45,7 +45,7 @@ describe('the bars of a folded group', () => {
   ] as const)('use the same lines for the picture, hits and boxes at $rowHeight px', ({ rowHeight, lineCount, samples, boxes }) => {
     const chunk: TimelineChunk = { key: 'k', from: 0, to: 100, carried: 0, start: Float64Array.of(0, 10), end: Float64Array.of(40, 20), barId: i => `b${i}` };
     const data: TimelineData = { revision: 'r', domain: [0, 100], chunks: [chunk] }, paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.of(1, 2)]]) };
-    const frame: StripFrame = { view: [0, 100], width: 100, height: 240, scroll: 0, rowHeight: 24, dpr: 1 };
+    const frame: StripFrame = { view: [0, 100], columns: 100, height: 240, scroll: 0, rowHeight: 24, dpr: 1 };
     const of = (by: RowFold) => layoutTimeline(data, { rows: by.rows, placements: foldPlacements(by, new Map([['k', list([0, 1], [1, 1], [1, 2])]])) });
     const open = of(fold()), shut = of(fold('pm')), at = { ...frame, rowHeight };
     expect(rowBars(open, 1).count).toBe(0); expect(drawStrip(open, paint, frame).lines.filter(line => line.row === 2)).toHaveLength(3);

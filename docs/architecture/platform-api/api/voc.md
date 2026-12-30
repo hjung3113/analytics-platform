@@ -107,8 +107,8 @@ Dismiss, Recommendation confirm/dismiss, Cluster-suggestion confirm/discard/rest
 attachment metadata, or their target DTO) and keep their own read requirements.
 Similarity preview returns read-filtered candidates. The shared response schema
 `public_update.voc` accepts the detail-or-summary union. For the remaining
-commands outside the three conversation endpoints, replaying a cached envelope
-after access loss is the accepted limit of #1196.
+commands outside the three conversation endpoints and the two no-follow-up verbs,
+replaying a cached envelope after access loss is the accepted limit of #1196.
 
 ## VOC
 
@@ -146,12 +146,30 @@ analytics_area_id optional
 source_context optional enum: direct_use | proxy_report | operational_discovery | stakeholder_request
 attachment_ids optional uuid[] (max 10, pre-uploaded via POST /attachments)
 trace_id optional string (#606): the client correlation id an error screen shows, `client-` prefix, [A-Za-z0-9._-], at most 80 characters
+screen_context optional strict object (#4694): `{ screen: string | null, items: { label: string, value: string }[], path: string | null }`
 ```
 
 `trace_id` absent stays absent (stored `null`). An invalid value returns `422 validation.failed` at path `trace_id`. It is
 part of the idempotency request hash: replaying the same key with the same `trace_id` replays the first response; a
 different `trace_id` under the same key is `409 conflict.idempotency_key_reuse`. The column `voc.vocs.trace_id` is
 nullable, indexed `(workspace_id, trace_id)`, and a lookup key only — knowing an id grants nothing.
+
+**Screen context (#4694).** `screen_context` is optional on `POST /vocs`, write-once at creation, and stored in nullable
+`voc.vocs.screen_context jsonb` (existing rows stay `NULL`). Bounds: at most 50 `items`, `screen` 1–200 chars (when non-null),
+item `label` 1–100 chars, item `value` and `path` at most 65,536 chars (the bound of the addresses the platform already stores; a page value is
+a part of the address), and all item `value`s together at most 131,072 chars (128 Ki, reported at `screen_context.items`, so 3-byte text
+values plus the address still leave room for the description under the 1 MiB request limit). The app can hold an address over 64 KiB in
+memory (`platform.address-state.test.tsx`); the server refuses it with a field error, and the form of the next release must say so.
+Text with NUL or an unpaired surrogate is refused. Unknown keys on the object or
+any item are refused (`422 validation.failed`); oversized inputs are refused, never truncated or dropped. `path` is an
+address without an origin: it resolves to a fixed origin, its pathname starts with a single `/` and holds no `//` or `\`
+(written, percent-encoded or after dot segments), and it has no `#`, control character or outer whitespace. Create echoes `screen_context` (including on
+idempotency replay) and records only `has_screen_context: boolean` in `voc_created` audit detail (never the content). Both
+`PATCH /vocs/:id` and `PATCH /vocs/:id/description` refuse `screen_context` with `422 validation.unexpected_field`, and a
+description edit leaves it unchanged. `deriveVocEmbeddingText` ignores `screen_context`. On reads, `screen_context` is
+returned only on the internal full-detail envelope (`GET /vocs/:id` and post-write transaction detail responses) to the
+reporter and staff with `voc.read`; it is never present on public detail/list, summary («권한 제한»), internal list rows,
+similar-VOC or cluster responses, notifications, logs, or Finding/Task request drafts.
 
 **Trace id on reads (#606).** `VocListItem` and the detail envelope carry `trace_id: string | null` for every reader of the
 full VOC (the reporter's own view and the operational/triage view). The public projection (`/vocs/public`, `/vocs/public/:id`)
@@ -849,7 +867,10 @@ and required to remain nonblank. `DELETE /vocs/:id/no-follow-up` has no body and
 withdraws the current decision; it never physically deletes it and needs no reopen reason.
 Both commands require a UUIDv4 `Idempotency-Key`, use the mutation rate tier,
 and return HTTP 200 with the existing detail-or-summary write-response matrix.
-Replay follows #1196; route, method, subject and parsed input distinguish intents.
+Route, method, subject and parsed input distinguish intents. A replay checks `voc.triage` and
+both archive guards again and answers with the detail or summary built under current access. The stored
+receipt is the first answer without `screen_context`, the shape the previous release replays (#4694). When
+that receipt is over 16 KiB, its body is not stored and a retry returns `conflict.idempotency_key_reuse`.
 
 Both check workspace ownership and deny-first `voc.triage` inside the transaction.
 An Admin explicit deny returns `permission.denied`; Developer missing, expired or

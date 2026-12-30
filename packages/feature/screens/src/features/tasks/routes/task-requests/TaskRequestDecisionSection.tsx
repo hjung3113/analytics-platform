@@ -167,7 +167,7 @@ export function TaskRequestDecisionSection({
                 title={task.title}
                 density="compact"
                 severity="low"
-                onClick={() => link.link(task.id)}
+                {...(link.link ? { onClick: () => link.link?.(task.id) } : {})}
                 badges={<InternalTaskBadge status={task.status} />}
                 meta={
                   <>

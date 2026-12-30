@@ -200,6 +200,15 @@ function startServer(initial: TaskDto[]) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
       const method = init?.method ?? 'GET';
+      if (url.pathname === '/me') {
+        return json({
+          actor: {
+            id: ACTOR, external_id: 'board-admin', email: 'board@example.test',
+            display_name: 'Board Admin', role_level: 'admin',
+          },
+          workspace_id: '90000000-0000-0000-0000-000000000009',
+        });
+      }
       if (url.pathname === '/tasks') {
         const query = parseBoardQuery(Object.fromEntries(url.searchParams));
         lists.push(query);

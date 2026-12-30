@@ -1,7 +1,7 @@
 import { isApiPathId } from '../lib/api/path';
 import { captureApiSession } from '../lib/api/client';
+import { useCheckQuery } from '../lib/query/use-read';
 import { fetchPermissionRequestOwnerDetail, permissionRequestOwnerDetailKey } from '../lib/api/permission-requests';
-import { withdrawOnRefusal } from '../lib/query/refused-read';
 // Slice 1 #5: functional Request access button.
 //
 // Generates a stable `Idempotency-Key` per logical intent — the key is
@@ -284,14 +284,13 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
       ? formatPermissionScopeTarget(scopeKind, scopeTarget.site, scopeRoom, lang)
       : null;
   const [submitted, setSubmitted] = useState<string | null>(null);
-  const receipt = useQuery({
+  const receipt = useCheckQuery({
     queryKey: permissionRequestOwnerDetailKey(submitted ?? ''),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(submitted ?? '', signal),
     enabled: open && isApiPathId(submitted),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
-  const receiptDetail = receipt.data;
+  const receiptDetail = receipt.shown;
   const submittedScopeLabel = receiptDetail ? scopeTargetLabelOf({
     scope_kind: receiptDetail.requested_scope_kind,
     scope_site: receiptDetail.requested_scope_site,
@@ -573,7 +572,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                     <dd className="text-text-primary">{receiptDetail.requested_expiration}</dd>
                   </>
                 ) : null}
-              </dl> : receipt.isError ? <p role="status">{mapUnknownError(receipt.error, { lang }).message}</p> : null}
+              </dl> : receipt.failed ? <p role="status">{mapUnknownError(receipt.error, { lang }).message}</p> : null}
               {holdNotice}
               <DialogFooter>
                 <Button

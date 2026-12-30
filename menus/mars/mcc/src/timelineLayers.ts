@@ -16,10 +16,10 @@ type Gap = { id: string; from: number; to: number; rowIds?: readonly string[]; m
 type ChunkAnswer = { from: number; to: number; key: string; response: ApiResponse<ColumnarRows> };
 const MOTION_SERIES = [
   { motions: ['Process'], colorToken: 'chart-series-1' },
-  { motions: ['Get'], colorToken: 'chart-series-2' },
+  { motions: ['Get', 'Put'], colorToken: 'chart-series-2' },
   { motions: ['Stabilize'], colorToken: 'chart-series-5' },
   { motions: ['Purge'], colorToken: 'chart-series-4' },
-  { motions: ['Vent', 'Pumping'], colorToken: 'chart-series-3' },
+  { motions: ['Pumping', 'Vent'], colorToken: 'chart-series-3' },
 ] as const;
 
 export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
@@ -28,15 +28,17 @@ export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
   const index = new Map<string, number>();
   const available: (typeof MOTION_SERIES)[number]['colorToken'][] = [];
   for (const series of MOTION_SERIES) {
-    if (!series.motions.some(motion => motions.has(motion))) {
+    const present = series.motions.filter(motion => motions.has(motion));
+    if (!present.length) {
       available.push(series.colorToken);
       continue;
     }
-    for (const motion of series.motions) {
+    for (const motion of present) {
       index.set(motion, palette.length);
       motions.delete(motion);
+      const soft = motion === 'Vent' || (motion === 'Put' && present.length > 1);
+      palette.push({ label: motion, colorToken: series.colorToken, emphasis: false, ...(soft && { soft }) });
     }
-    palette.push({ label: series.motions.join(', '), colorToken: series.colorToken, emphasis: false });
   }
   const overflow: string[] = [];
   for (const motion of [...motions].sort()) {
@@ -144,6 +146,25 @@ export function differingQuality(summary: Pick<ApiResponse<unknown>, 'trust' | '
   return chunks.filter(chunk => qualityKey(chunk.response) !== baseline);
 }
 
+function usePlacedRows(basis: ReturnType<typeof mccRowBasis>, ready: ReadonlyMap<string, DecodedTimelineChunk> | undefined) {
+  // Preserve unchanged placement objects as chunks arrive so both pictures can reuse their work.
+  const place = useMemo(() => {
+    const cache = new WeakMap<TimelineChunk, Placement>();
+    return (part: DecodedTimelineChunk) => {
+      let placement = cache.get(part.chunk);
+      if (!placement) {
+        placement = placeTimelineBars(part.columns, basis.basis).placement;
+        cache.set(part.chunk, placement);
+      }
+      return placement;
+    };
+  }, [basis]);
+  return useMemo<TimelineRows>(() => ({
+    rows: basis.rows,
+    placements: new Map(Array.from(ready ?? [], ([key, part]) => [key, place(part)])),
+  }), [basis, ready, place]);
+}
+
 export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary, domain: TimelineData['domain'], revision: string, basisId: MccScreenBasis, lang: 'ko' | 'en') {
   const info = useMemo(() => basisInfo(summary), [summary]);
   const { ready, failures, quality, gaps } = useMemo(() => readParts(parts, summary, info), [parts, summary, info]);
@@ -151,22 +172,9 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     revision, domain, chunks: Array.from(ready.values(), part => part.chunk),
     failed: failures.map(({ from, to }) => ({ from, to })), gaps,
   }), [revision, domain, ready, failures, gaps]);
-  const basis = info.bases[basisId];
-  // Preserve unchanged placement objects as chunks arrive so Timeline keeps their row indexes.
-  const placementCache = useMemo(() => {
-    const cache = new WeakMap<TimelineChunk, Placement>();
-    return (part: DecodedTimelineChunk) => {
-      const found = cache.get(part.chunk);
-      if (found) return found;
-      const { placement } = placeTimelineBars(part.columns, basis.basis);
-      cache.set(part.chunk, placement);
-      return placement;
-    };
-  }, [basis]);
-  const rows = useMemo<TimelineRows>(() => ({
-    rows: basis.rows,
-    placements: new Map(Array.from(ready, ([key, part]) => [key, placementCache(part)])),
-  }), [basis, ready, placementCache]);
+  const overview = usePlacedRows(info.bases.module, ready);
+  const selectedRows = usePlacedRows(info.bases[basisId], basisId === 'module' ? undefined : ready);
+  const rows = basisId === 'module' ? overview : selectedRows;
   const palette = useMemo(() => motionPalette(summary, lang), [summary, lang]);
   const colorCache = useMemo(() => {
     const cache = new WeakMap<TimelineChunk, Uint8Array>();
@@ -194,5 +202,5 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
     return `${text} · ${formatText(MCC_MESSAGES.route, lang, { from, to })}`;
   }
-  return { data, failures, quality, gaps, timeline: { data, rows, paint, describeBar, describeBarAsName: true } };
+  return { data, failures, quality, gaps, timeline: { data, rows, paint, overview, describeBar, describeBarAsName: true } };
 }

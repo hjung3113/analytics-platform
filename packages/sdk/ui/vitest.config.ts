@@ -9,8 +9,9 @@ export default defineConfig({
   test: {
     ...testLimits,
     globals: true,
+    vmMemoryLimit: '1200MB',
     projects: splitNodeAndJsdomProjects({
-      nodeIsolate: false,
+      jsdomVm: true,
       jsdom: { setupFiles: ['./src/vitest.setup.ts'] },
     }),
   },

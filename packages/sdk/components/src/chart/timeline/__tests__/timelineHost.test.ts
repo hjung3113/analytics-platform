@@ -13,6 +13,7 @@ let written: string[];
 /** How many range bands were drawn since the last look. */
 let bands: number;
 let queue: Map<number, FrameRequestCallback>; let counter: number; let themeChanged: () => void;
+const mountedHosts: (() => void)[] = [];
 const flush = () => { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => run(0)); };
 beforeEach(() => {
   queue = new Map(); counter = 0; written = []; bands = 0; color = 'rgb(1, 1, 1)';
@@ -24,7 +25,7 @@ beforeEach(() => {
   const context = new Proxy({ measureText: () => ({ width: 10 }), fillText: () => { written.push(String(context.fillStyle)); }, strokeRect: () => { bands++; } } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}) });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { mountedHosts.splice(0).forEach(destroy => destroy()); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A timeline of 0–1000 whose scene only notes what it is asked. The plot is 600 px less the names. */
 function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScene> = {}) {
@@ -119,14 +120,27 @@ it('reads the colours again and draws once when the theme changes', () => {
 function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: number) {
   const moves: string[] = [], ranges: unknown[] = []; let high = 24, held = 0;
   const view = new TimelineViewStore();
+  const owner = view.attach({
+    apply: () => {}, read: () => view.get(), effective: state => state ?? view.get(),
+    revealBar: () => false, limits: () => ({ domain: [0, 1000], leastSpan }),
+  });
   view.onMove(({ phase }) => { moves.push(phase); });
   const canvas = document.createElement('canvas'), axis = document.createElement('canvas');
-  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
+  const root = document.createElement('section');
+  root.append(canvas, axis);
+  document.body.append(root);
+  const host = createTimelineHost({ root, scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
     gutter: 112, gestureOf, leastSpan: () => leastSpan,
-    analysis: { during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, begin: kind => view.begin(kind), end: kind => view.end(kind), endKey: () => view.endKey() },
+    analysis: {
+      during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high,
+      resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; },
+      take: (restore, release) => owner.take('drag', restore, release),
+      beginWheel: () => owner.begin('wheel') ?? false, endWheel: () => owner.end('wheel'), endKey: owner.endKey,
+    },
     domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
   }, null);
+  mountedHosts.push(() => { host.destroy(); root.remove(); });
   flush();
   const point = (type: string, x: number, y: number, init: PointerEventInit = {}, on = canvas) => { on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, button: 0, ...init })); };
   const wheel = (init: WheelEventInit) => { canvas.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init })); };
@@ -202,17 +216,17 @@ it('goes to no shorter time than that by a view given to it either', () => {
   const plain = timeline(); plain.host.setView([500, 510]); expect(plain.host.view()).toEqual([500, 510]);
 });
 
-it('stays coarse after the last move until the sharp frame is made, part by part', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); vi.stubGlobal('devicePixelRatio', 2);
+it('keeps full resolution while the resting frame is made part by part', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }); vi.stubGlobal('devicePixelRatio', 2);
   try {
-    let parts = 0; const sharpen = vi.fn((_: TimelineFrame) => ++parts % 3 === 0), { host, frames } = timeline(null, { coarse: () => true, sharpen }); flush();
-    host.zoom(0.5); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    let parts = 0; const sharpen = vi.fn((_: TimelineFrame) => ++parts % 3 === 0 ? 'draw' as const : 'continue' as const), { host, frames } = timeline(null, { sharpen }); flush(); host.prepare(true);
+    host.zoom(0.5); flush(); host.prepare(true); expect(frames.at(-1)?.ratio).toBe(2);
     vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(1); expect(sharpen.mock.calls[0]?.[0].ratio).toBe(2);
     // Something else asks for a frame meanwhile: it does not have to do the rest at once.
-    host.schedule(); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    host.schedule(); flush(); expect(frames.at(-1)?.ratio).toBe(2);
     vi.advanceTimersByTime(5); expect(sharpen).toHaveBeenCalledTimes(3); flush(); expect(frames.at(-1)?.ratio).toBe(2);
     // A move in the middle begins again, and nothing goes on once the timeline is gone.
-    host.zoom(0.5); vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(4); host.zoom(0.5); vi.advanceTimersByTime(100); expect(sharpen).toHaveBeenCalledTimes(4);
+    host.zoom(0.5); flush(); host.prepare(true); vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(4); host.zoom(0.5); flush(); host.prepare(true); vi.advanceTimersByTime(100); expect(sharpen).toHaveBeenCalledTimes(4);
     host.destroy(); vi.advanceTimersByTime(500); expect(sharpen).toHaveBeenCalledTimes(4);
   } finally { vi.useRealTimers(); }
 });
@@ -312,4 +326,142 @@ it('re-judges with the current canvas rect on resize, closes when outside the pl
   getRect.mockClear();
   changed = true; host.schedule(); flush();
   expect(getRect).not.toHaveBeenCalled();
+});
+
+it('suspends preparation while hidden and cancels it on destroy', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let hidden = false;
+    const warm = vi.fn(() => true), sharpen = vi.fn(() => 'draw' as const);
+    const { host } = timeline(null, { look: () => hidden ? null : 0, warm, sharpen });
+    flush();
+    host.prepare(true);
+    vi.advanceTimersByTime(2);
+    expect(warm).toHaveBeenCalled();
+    warm.mockClear();
+    host.zoom(0.5); flush(); host.prepare(true);
+    hidden = true;
+    vi.advanceTimersByTime(120);
+    expect(sharpen).not.toHaveBeenCalled();
+    expect(warm).not.toHaveBeenCalled();
+    hidden = false;
+    host.schedule(); flush();
+    host.prepare(true);
+    host.destroy();
+    vi.advanceTimersByTime(120);
+    expect(warm).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('settles after a held time drag stops changing the view', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const sharpen = vi.fn(() => 'draw' as const);
+    const { host, point, held, frames } = timeline(null, { sharpen, gestureOf: () => 'time.zoom' });
+    flush();
+    point('pointerdown', 250);
+    point('pointermove', 350);
+    flush(); host.prepare(true);
+    expect(held.has(1)).toBe(true);
+    expect(host.view()).not.toEqual([0, 1000]);
+    const before = frames.length;
+    vi.advanceTimersByTime(120); flush();
+    expect(held.has(1)).toBe(true);
+    expect(sharpen).toHaveBeenCalledTimes(1);
+    expect(frames).toHaveLength(before + 1);
+    host.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['width', 'height', 'both', 'height with fitted rows'])('moves on a visible %s resize and sharpens after the last resize', dimension => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    let boxHeight = 200, contentHeight = 300, width = 600;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const resize = () => {
+      if (dimension !== 'width') boxHeight += 10;
+      if (dimension === 'width' || dimension === 'both') width += 20;
+      if (dimension === 'height with fitted rows') contentHeight += 10;
+      host.resize();
+      flush();
+    };
+    const sharpen = vi.fn(() => 'draw' as const);
+    const moved = vi.fn();
+    const look = () => host.openBox(true) ?? 0;
+    let host: ReturnType<typeof createTimelineHost>;
+    ({ host } = timeline(null, {
+      boxHeight: () => boxHeight, contentHeight: () => contentHeight,
+      box: { visible: () => true, restore: () => 0 }, look, moved, sharpen,
+    }));
+    flush();
+    expect(host.moving()).toBe(false);
+    resize();
+    expect(host.moving()).toBe(true);
+    host.prepare(true);
+    vi.advanceTimersByTime(100);
+    resize();
+    host.prepare(true);
+    vi.advanceTimersByTime(119);
+    expect(sharpen).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sharpen).toHaveBeenCalledTimes(1);
+    expect(host.moving()).toBe(false);
+    contentHeight += 10;
+    host.resize();
+    expect(moved).toHaveBeenCalledTimes(2);
+    expect(host.moving()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['pointer move', 'leave', 'press', 'drag', 'zoom', 'pan', 'scroll'])('ends a deferred hover on %s', action => {
+  let exact = true, changed = false, scroll = 0;
+  const onHover = vi.fn();
+  const hoverAt = vi.fn((x: number) => ({ text: x === 300 ? 'Bar' : null, ofFrame: 'recheck' as const }));
+  const { host, point } = timeline(null, {
+    onHover, hoverAt, exactHits: () => exact, drawRows: () => changed, look: () => scroll,
+  });
+  mountedHosts.push(host.destroy);
+  host.setView([100, 900]); flush();
+  point('pointermove', 300);
+  expect(onHover).toHaveBeenLastCalledWith('Bar');
+  exact = false; changed = true;
+  host.schedule(); flush();
+  expect(onHover).toHaveBeenLastCalledWith(null);
+  expect(hoverAt).toHaveBeenCalledTimes(1);
+  if (action === 'pointer move') point('pointermove', 350);
+  if (action === 'leave') point('pointerleave', 300);
+  if (action === 'press' || action === 'drag') point('pointerdown', 300);
+  if (action === 'drag') point('pointermove', 350);
+  if (action === 'zoom') host.zoom(0.8);
+  if (action === 'pan') host.setView([150, 950]);
+  if (action === 'scroll') scroll = 10;
+  hoverAt.mockClear();
+  exact = true;
+  host.schedule(); flush();
+  expect(hoverAt).not.toHaveBeenCalled();
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
+it.each([false, true])('C6: ends hover once when the plot resizes during a held press (moved: %s)', moved => {
+  let exact = true, height = 200;
+  const onHover = vi.fn();
+  const hoverAt = vi.fn(() => ({ text: 'Bar', ofFrame: 'recheck' as const }));
+  const { host, point } = timeline(null, {
+    pixelPlot: true, gestureOf: () => 'press', onHover, hoverAt, exactHits: () => exact, boxHeight: () => height,
+  });
+  mountedHosts.push(host.destroy);
+  flush();
+  point('pointermove', 300);
+  point('pointerdown', 300);
+  if (moved) point('pointermove', 350);
+  exact = false; height++;
+  host.resize(); flush();
+  expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
+  point('pointerup', 300);
+  exact = true;
+  host.schedule(); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(1);
+  expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
 });

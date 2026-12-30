@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { Button, ListShell, ObjectRow, personFallbackLabel } from '@ap/ui';
@@ -43,7 +43,6 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const admin = useWorkspaceAdmin();
   const listState = permissionListState(admin, rules);
   const frame = useSaveFrame<'hide'>();
-  const addRule = useRef<HTMLButtonElement>(null);
   const rows = admin.allowed
     ? (rules.data ?? []).filter((rule) => !frame.commands.some(({ id }) => id === rule.id))
     : [];
@@ -75,7 +74,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
     if (search.selected) write(() => ({}));
   }
 
-  const action = <Button ref={addRule} size="sm" onClick={() => {
+  const action = <Button size="sm" onClick={() => {
     if (search.selected) write(() => ({}));
     setCreating(true);
   }}><Plus className="size-3.5" aria-hidden />{COPY.add}</Button>;
@@ -87,7 +86,6 @@ export function DepartmentRulesScreen({ renderDetail }: {
     pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close}
     onDeleted={(id) => {
       frame.begin(id, 'hide', [departmentRulesKey]).saved();
-      addRule.current?.focus();
     }} />;
 
   const list = <section aria-label={COPY.title}>

@@ -115,7 +115,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
         const draft = memory.drafts.of(at.tab);
         draft.put({ identity: at.screen, session, address: '', addressGeneration: 0, draft: { global: emptyGlobal, page: [['q', 'draft']] },
           editRevision: 1, historyInitialized: true, pending: null });
-        draft.history.put({ ...draft.history.get(), rows: [{ id: 'row', lastAppliedAt: 0, count: 1, status: 'ready', candidate: { global: emptyGlobal, page: [] } }] });
+        draft.history.put({ ...draft.history.get(), raw: [{ key: '1', id: 'row', query: '', schemaVersion: 1, lastAppliedAt: 0, count: 1 }] });
         openRecords.begin({ place: selected, keptAt: openVersionKey(selected), tab: at.tab, scopeId: at.scopeId, revision, view: saved, version: 1, onlyVersion: false });
         openRecords.openings.open(selected, { tab: at.tab, viewId: 'view', scopeId: at.scopeId, revision, source: {} });
         writeSelected(selected, null, 'view');
@@ -127,7 +127,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
         display: memory.display.read(at, 'display') === true,
         recents: memory.recents.of(at.place, at.tab).read(owner).length > 0,
         ...(at.place === 'main' ? {
-          draft: memory.drafts.of(at.tab).get() !== null, history: memory.drafts.of(at.tab).history.get().rows.length > 0,
+          draft: memory.drafts.of(at.tab).get() !== null, history: memory.drafts.of(at.tab).history.get().raw.length > 0,
           selection: storage.getItem(selected), version: storage.getItem(openVersionKey(selected)),
           open: openRecords.at(selected) !== null, groups: openRecords.openings.at(selected) !== null,
           slots: slots.get(key) === slotStore.screen(slotKey),

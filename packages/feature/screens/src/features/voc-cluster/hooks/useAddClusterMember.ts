@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
 // useAddClusterMember — POST /voc-clusters/:id/vocs.
 // Invalidates the cluster detail query on success.
@@ -9,8 +10,8 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export interface AddClusterMemberVariables {
-  clusterId: string;
-  vocId: string;
+  cluster: Decided<string>;
+  vocId: Decided<string>;
 }
 
 export function useAddClusterMember(): UseMutationResult<
@@ -21,10 +22,10 @@ export function useAddClusterMember(): UseMutationResult<
   const qc = useQueryClient();
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- the response/value type is intentionally void here (the former Biome rule allowed void call-site type arguments)
   return useMutation<void, ApiError, AddClusterMemberVariables>({
-    mutationFn: async ({ clusterId, vocId }) => {
+    mutationFn: async ({ cluster: { value: clusterId }, vocId: { value: vocId } }) => {
       await apiClient('POST', apiPath`/voc-clusters/${clusterId}/vocs`, { body: { voc_id: vocId } });
     },
-    onSuccess: (_data, { clusterId }) => {
+    onSuccess: (_data, { cluster: { value: clusterId } }) => {
       invalidateRecovery(qc);
       invalidateNavCounts(qc);
       void qc.invalidateQueries({ queryKey: ['voc-clusters'] });

@@ -250,13 +250,13 @@ export function SurveyBuilder({
                 : waitingSaveConfirm
                   ? checking
                     ? SURVEY_BUILDER_COPY.checking
-                    : SURVEY_BUILDER_COPY.saveConfirmFailed
+                    : null
                   : isOpening
                     ? SURVEY_BUILDER_COPY.starting
                     : waitingOpenConfirm
                       ? checking
                         ? SURVEY_BUILDER_COPY.checkingStart
-                        : SURVEY_BUILDER_COPY.startConfirmFailed
+                        : null
                       : checking
                         ? SURVEY_BUILDER_COPY.checking
                         : dirty
@@ -312,7 +312,7 @@ export function SurveyBuilder({
       </header>
       {failure && (
         <div className="shrink-0 border-b border-border-subtle px-4 py-2">
-          {waitingOpenConfirm ? (
+          {waitingOpenConfirm || waitingSaveConfirm ? (
             <div role="alert">
               <Callout
                 tone="amber"
@@ -321,14 +321,16 @@ export function SurveyBuilder({
                   <div className="-my-1.5 flex">
                     <ReadAgainButton
                       failure={failure}
-                      label={SURVEY_BUILDER_COPY.checkAgain}
+                      {...(waitingOpenConfirm ? { label: SURVEY_BUILDER_COPY.checkAgain } : {})}
                       returnFocus={editorRef}
                     />
                   </div>
                 }
               >
                 <span key={failure.count} className="break-keep">
-                  {SURVEY_BUILDER_COPY.startConfirmFailed}
+                  {waitingOpenConfirm
+                    ? SURVEY_BUILDER_COPY.startConfirmFailed
+                    : SURVEY_BUILDER_COPY.saveConfirmFailed}
                 </span>
               </Callout>
             </div>

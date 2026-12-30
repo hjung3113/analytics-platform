@@ -431,6 +431,10 @@ Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐
 **Wafer**:
 Lot에 속하고 Carrier에 담기는 낱장 웨이퍼. 공정 실행 시간은 Wafer 실행 한 건 단위로 기록된다.
 
+**설비 방문** (`visitId`):
+Wafer 한 장이 설비에 한 번 들어와서 나갈 때까지. 같은 Wafer가 다시 들어오면 다른 설비 방문이다. 그 안에서 Module 하나에 머문 동안은 **Module 체류**라고 한다([MCC 메뉴 명세](menus/mars/mcc/docs/mcc.md#wafer-연결의-뜻)).
+_Avoid_: 방문만 단독으로 — 화면 방문(`ScreenVisit`)과 섞인다.
+
 **Layer** (Process Layer):
 한 PPID 안에서 L1 Process가 나올 때마다 순서대로 증가하는 공정 층. PostProcess 같은 다른 L1은 Layer를 올리지 않는다(#2496 소유자 결정). 한 Layer에서는 Recipe 하나가 실행된다고 보지만 아직 확인하지 않았다(#2694).
 _Avoid_: 레이어 — 화면 겹침 층(«페이지 조건 레이어»)과 섞인다. 공정 층은 라틴 문자 Layer로 쓴다.
@@ -722,6 +726,10 @@ _Avoid_: 업무 시스템이라 부르지 않는다 — MARS가 업무 시스템
 **VOC 등록** / **신고자**:
 VOC를 처음 쓰는 동작은 `등록`이고, 등록한 사람은 `신고자`(Reporter)다. 신고자에게 보이는 담당자의 글은 `담당자 답변`이라 하며 VOC의 Public Update다. 그 글을 신고자에게 보이게 올리는 동작은 `답변 공개`다(소유자 2026-11-08; «게시»·«발행»이 아니다). 신고자가 다시 쓰는 글은 `신고자 답글`(Reporter Reply)이다.
 _Avoid_: 접수 — 등록과 같은 동작을 다른 말로 부르지 않는다.
+
+**화면 정보** (`screen_context`):
+VOC를 등록할 때 신고자 브라우저가 보낸 화면 이름·조건 항목·출처를 뺀 경로(`screen_context`, [ADR-0045](docs/adr/0045-feedbackops-entry-link-mapping-and-scope.md#개정-2026-12-28-4694-새-voc의-화면-정보는-따로-저장한다)). 등록할 때 한 번만 저장하며 신고자와 해당 VOC 열람 권한이 있는 담당자에게만 보인다. 신고자 브라우저가 보낸 값이므로 검증된 근거가 아니며, 경로를 열 때는 여는 사람의 권한으로 다시 판단한다.
+_Avoid_: `source_context` — `source_context`는 직접 사용·대리 등록 같은 VOC 유입 경로 열거값이다.
 
 ### 분석 조건과 분석 보드
 

@@ -1,28 +1,16 @@
 import { apiRequest } from '../../../lib/api/client';
 import { fetchEntityLinksByTarget } from '../../../lib/api/entity-links';
-import { apiPath, withRequestedId } from '../../../lib/api/path';
+import { apiPath } from '../../../lib/api/path';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
-import { type VocDetailResult, vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+import { useCheckQueries, useCheckQuery } from '../../../lib/query/use-read';
 import type {
   EntityLinkDto,
   ListEntityLinksResponse,
-  VocDetailEnvelope,
 } from '@ap/feature-shared';
-import { useQueries, useQuery } from '@tanstack/react-query';
 
 const EVIDENCE_LINKS_STALE_TIME_MS = 30 * 1000;
-
-export type LinkedEvidenceVocItem =
-  | { kind: 'loading'; linkId: string }
-  | { kind: 'restricted'; linkId: string }
-  | { kind: 'error'; linkId: string }
-  | { kind: 'readable'; linkId: string; vocId: string; displayId: string; title: string };
-
-export interface FindingEvidenceVocsResult {
-  status: 'loading' | 'error' | 'loaded';
-  items: LinkedEvidenceVocItem[];
-}
 
 export function evidenceVocLinksFromEntityLinks(
   findingId: string,
@@ -53,20 +41,16 @@ function shouldRetryDetailRead(failureCount: number, error: unknown): boolean {
   );
 }
 
-function hasFullVocTitle(voc: VocDetailResult | undefined): voc is VocDetailEnvelope {
-  return voc !== undefined && 'title' in voc && 'display_id' in voc;
-}
-
-export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsResult {
-  const linksQuery = useQuery({
+export function useFindingEvidenceVocs(findingId: string) {
+  const linksQuery = useCheckQuery({
     queryKey: ['entity-links', 'finding', findingId, 'evidence_of'] as const,
     queryFn: ({ signal }) => fetchEntityLinksByTarget('finding', findingId, { signal }),
     select: (response) => evidenceVocLinksFromEntityLinks(findingId, response),
     staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
     retry: false,
   });
-
-  const links = linksQuery.isSuccess ? (linksQuery.data ?? []) : [];
+  // Each VOC read checks its own access even when the links re-read fails.
+  const links = linksQuery.shown ?? [];
   const allowedVocIds = [
     ...new Set(
       links
@@ -80,7 +64,7 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
 
   // vocEntityLinkProvider.getInternalSummary returns null and entityLinkTargetSummarySchema
   // has no 'voc' variant, so resolve readable VOC display_id + title via GET /vocs/:id.
-  const vocQueries = useQueries({
+  const vocQueries = useCheckQueries({
     queries: allowedVocIds.map((vocId) => ({
       // Own key: useVocDetail caches the raw response under ['voc', id].
       queryKey: ['voc', normalizeVocId(vocId), 'evidence-ref'] as const,
@@ -88,7 +72,7 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
         const res = await apiRequest(
           'GET',
           apiPath`/vocs/${vocId}`,
-          withRequestedId(vocDetailResultSchema, vocId),
+          vocDetailResultSchema,
           { signal },
         );
         return res.data;
@@ -98,41 +82,9 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
     })),
   });
 
-  if (linksQuery.isPending) {
-    return { status: 'loading', items: [] };
-  }
-
-  if (linksQuery.isError) {
-    return { status: 'error', items: [] };
-  }
-
-  const vocQueryById = new Map(allowedVocIds.map((vocId, index) => [vocId, vocQueries[index]]));
-  const items: LinkedEvidenceVocItem[] = links.map((link) => {
-    if (link.visibility_state !== 'allowed') {
-      return { kind: 'restricted', linkId: link.id };
-    }
-    const vocQuery = vocQueryById.get(link.source_id);
-    if (!vocQuery || vocQuery.isPending) {
-      return { kind: 'loading', linkId: link.id };
-    }
-    // A read the server refused stays a placeholder; any other failure (parse, 5xx) is an error.
-    if (
-      vocQuery.isError &&
-      !(vocQuery.error instanceof ApiError && (vocQuery.error.status === 403 || vocQuery.error.status === 404))
-    ) {
-      return { kind: 'error', linkId: link.id };
-    }
-    if (!vocQuery.isError && vocQuery.isSuccess && hasFullVocTitle(vocQuery.data)) {
-      return {
-        kind: 'readable',
-        linkId: link.id,
-        vocId: link.source_id,
-        displayId: vocQuery.data.display_id,
-        title: vocQuery.data.title,
-      };
-    }
-    return { kind: 'restricted', linkId: link.id };
-  });
-
-  return { status: 'loaded', items };
+  return {
+    linksQuery,
+    vocQueryById: new Map(allowedVocIds.map((vocId, index) => [vocId, vocQueries[index]])),
+    rereadQueries: [linksQuery, ...vocQueries],
+  };
 }

@@ -34,14 +34,24 @@ const vitestDirs = tracked.filter((f) => f.endsWith('/package.json'))
   .map((f) => posix.dirname(f));
 const inVitestPackage = (file) => vitestDirs.some((dir) => file.startsWith(`${dir}/`));
 
-test('every tracked node test outside a vitest package is run by a CI step', () => {
+// The shard check and the shell runner check in check-unified-ci.test.mjs establish that this leaf runs here.
+const opsDir = 'ops/platform-api';
+const opsTestScript = JSON.parse(read(`${opsDir}/package.json`)).scripts?.test ?? '';
+const packageNamedTests = [...opsTestScript.matchAll(/(?:^|[\s"'])([\w./-]+\.test\.mjs)\b/g)]
+  .map(([, file]) => posix.join(opsDir, file));
+
+test('every tracked node test outside a vitest package is run by a CI step or package test script once', () => {
   const nodeTests = tracked.filter((f) => /\.test\.[cm]?[jt]s$/.test(f) && !f.includes('/fixtures/') && !inVitestPackage(f));
-  const unrun = nodeTests.filter((file) => !namedTests.some((pattern) => matches(file, pattern)));
-  assert.deepEqual(unrun, [], 'add each file to gate.sh static-extra or a ci.yml `node --test` line');
+  const allNamed = [...namedTests, ...packageNamedTests];
+  const unrun = nodeTests.filter((file) => !allNamed.some((pattern) => matches(file, pattern)));
+  assert.deepEqual(unrun, [], 'add each file to gate.sh static-extra, a workspace test script, or a ci.yml `node --test` line');
+  const duplicated = nodeTests.filter((file) => namedTests.some((pattern) => matches(file, pattern))
+    && packageNamedTests.some((pattern) => matches(file, pattern)));
+  assert.deepEqual(duplicated, [], 'a node test must not run in both a CI step (gate.sh/ci.yml) and a workspace package test script');
 });
 
-test('every test file a CI step names still exists', () => {
-  const missing = namedTests.filter((pattern) => !tracked.some((file) => matches(file, pattern)));
+test('every test file a CI step or package test script names still exists', () => {
+  const missing = [...namedTests, ...packageNamedTests].filter((pattern) => !tracked.some((file) => matches(file, pattern)));
   assert.deepEqual(missing, [], 'a listed test moved or was deleted: update the runner line');
 });
 
@@ -83,4 +93,21 @@ test('a root package#task override restates the generic task\'s outputs and depe
     }
   }
   assert.deepEqual(missing, [], 'add the generic entries to the override, or state why it differs');
+});
+
+// Count the workflow invocations before the inventory sets discard duplicates.
+test('SDK release and browser commands have one definition each in CI', () => {
+  const ci = uncommented(read('.github/workflows/ci.yml'));
+  for (const [command, expected] of [
+    ['pnpm sdk:pack --out', 2], // Outside consumer and upgrade/kit. The self-test handles its own packs.
+    ['pnpm sdk:consumer-check', 2], // The host outside consumer and the browser fixture.
+    ['node tooling/sdk/sdk-consumer-negatives.mjs', 1],
+    ['node tooling/sdk/sdk-kit.mjs', 1],
+    ['node tooling/sdk/sdk-kit-check.mjs', 1],
+    ['node tooling/sdk/sdk-kit-offline.mjs', 1],
+    ['node tooling/sdk/sdk-upgrade-gate.mjs', 2], // Upgrade and self-test.
+    ['playwright test --config playwright.kit.config.ts', 1],
+  ]) {
+    assert.equal(ci.split(command).length - 1, expected, command);
+  }
 });

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Bookmark, X } from 'lucide-react';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useMessages, usePlatform } from '@ap/kernel';
-import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
-import { Button, Input, isFocusUnclaimed } from '@ap/ui';
+import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
+import { useI18n, useMessages, usePlatform } from '@ap/kernel';
+import { captureApiSession, fromConfirmed, useQueryReadResult, type Decided, mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
+import { Button, Input, useFocusHome, useRowRemoval } from '@ap/ui';
+import { deleteViewOnce, useDeletedViews } from './deleted-views';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
 import { isReachable } from '../feature/reachable';
@@ -15,63 +16,39 @@ const QUERY_KEY = ['saved-views', 'voc'] as const;
 const SAVE_KEY = [...QUERY_KEY, 'create'] as const;
 const SAVE_ROUTES = { 'inbox': inboxRoute, 'triage': triageRoute } as const;
 
-type Recovery = { order: string[]; deletedIndex: number };
-
 /**
  * The feature saved VOC views for a ready session (the original `SavedViewsSection`, #595 4c): apply, delete, and save the current 수신함/Triage filter.
  * Applying lands on the menu the stored `view` maps to with exactly the stored keys; every other key, a carried `managedSystem` included, is cleared.
  */
 export default function SavedViews() {
+  return <QueryClientProvider client={featureQueryClient}><SavedViewsBody /></QueryClientProvider>;
+}
+
+function SavedViewsBody() {
   const m = useMessages(SAVED_VIEWS_MESSAGES);
+  const { t } = useI18n();
   const { route, page, registry, linkTo, navigate, toast } = usePlatform();
   const [name, setName] = useState('');
-  const [recovery, setRecovery] = useState(() => new Map<string, Recovery>());
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const sectionRef = useRef<HTMLDivElement | null>(null);
-  // A recovery belongs to the route it was armed on: a route (menu or page) change drops the armed ones and rejects deletes still in flight.
-  const routeKey = `${route?.menu.id ?? ''}|${JSON.stringify([...page])}`;
-  const [seenRouteKey, setSeenRouteKey] = useState(routeKey);
-  if (seenRouteKey !== routeKey) {
-    setSeenRouteKey(routeKey);
-    setRecovery(new Map());
-  }
-  const generation = useRef(0);
-  useEffect(() => { generation.current += 1; }, [routeKey]);
-  const { data, isPending, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
-  const views = data?.items ?? NO_VIEWS;
+  const removal = useRowRemoval(inputRef);
+  const focusHome = useFocusHome<HTMLDivElement>();
+  const query = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
+  const { data, isPending, isError, isFetching, refetch } = query;
+  const read = useQueryReadResult(query, { queryKey: QUERY_KEY });
+  const deleted = useDeletedViews();
+  const views = (data?.items ?? NO_VIEWS).filter(view => !deleted.has(view.id));
   const saveRoute = route !== null && route.menu.id in SAVE_ROUTES ? SAVE_ROUTES[route.menu.id as keyof typeof SAVE_ROUTES] : null;
-
-  // #972 focus recovery: once a deleted row has left the list, focus the next surviving row, else the previous, else the save input; only when focus is free.
-  useEffect(() => {
-    if (recovery.size === 0) return;
-    const survivors = new Set(views.map(view => view.id));
-    const inFlight = new Set(recovery.keys());
-    const section = sectionRef.current;
-    let next: Map<string, Recovery> | null = null;
-    let rowTarget: HTMLElement | null = null;
-    let inputFallback = false;
-    for (const [deletedId, capture] of recovery) {
-      if (survivors.has(deletedId)) continue;
-      inFlight.delete(deletedId);
-      next ??= new Map(recovery);
-      next.delete(deletedId);
-      if (rowTarget !== null) continue;
-      const pick = (ids: string[]) => ids.find(id => survivors.has(id) && !inFlight.has(id));
-      const targetId = pick(capture.order.slice(capture.deletedIndex + 1)) ?? pick(capture.order.slice(0, capture.deletedIndex).reverse()) ?? null;
-      if (targetId !== null) rowTarget = section?.querySelector<HTMLElement>(`[data-saved-view-apply="${targetId}"]`) ?? null;
-      if (rowTarget === null) inputFallback = true;
-    }
-    let target = rowTarget;
-    if (target === null && inputFallback) target = inputRef.current;
-    if (next !== null) setRecovery(next);
-    const active = document.activeElement;
-    const free = isFocusUnclaimed() || (section?.contains(active) ?? false);
-    if (target !== null && free) target.focus();
-  }, [recovery, views]);
 
   const fail = (error: unknown) => {
     const mapped = mapUnknownError(error);
     toast(mapped.message, { tone: mapped.tone === 'error' ? 'danger' : mapped.tone });
+  };
+
+  const remove = ({ value: id }: Decided<string>) => {
+    const isCurrent = captureApiSession();
+    // A confirmed delete is true in every session, so the list open now reads again. An ended session has an emptied cache and nothing to read.
+    deleteViewOnce(id, deleteSavedView, () => { void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY }); },
+      error => { if (isCurrent()) fail(error); });
   };
 
   const saving = useMutation({
@@ -99,19 +76,6 @@ export default function SavedViews() {
     navigate(linkTo(target.menuId, { page: next }));
   };
 
-  const remove = (view: SavedView) => {
-    const order = views.map(item => item.id);
-    const capture = { order, deletedIndex: order.indexOf(view.id) };
-    const armedIn = generation.current;
-    deleteSavedView(view.id).then(
-      () => {
-        if (generation.current === armedIn) setRecovery(prev => prev.has(view.id) ? prev : new Map(prev).set(view.id, capture));
-        void refetch();
-      },
-      fail,
-    );
-  };
-
   const save = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
@@ -124,19 +88,29 @@ export default function SavedViews() {
   };
 
   const showHint = views.length === 0 && saveRoute === null && !isPending;
-  return <div ref={sectionRef}>
-    {views.map(view => <div key={view.id} className="group flex items-center gap-1">
-      <button type="button" title={view.name} data-saved-view-apply={view.id} onClick={() => apply(view)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
-        <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
-      </button>
-      <button type="button" aria-label={m('remove', { name: view.name })} onClick={() => remove(view)}
-        className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100">
-        <X className="size-3.5" aria-hidden />
-      </button>
-    </div>)}
+  return <div {...focusHome}>
+    {views.map(view => {
+      const target = fromConfirmed({ read }, ({ read: confirmed }) => confirmed.items.find(item => item.id === view.id)?.id);
+      return <div key={view.id} className="group flex items-center gap-1">
+        <button type="button" title={view.name} data-saved-view-apply={view.id} onClick={() => apply(view)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
+          <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
+        </button>
+        <button ref={removal.control(view.id)} type="button" aria-label={m('remove', { name: view.name })} aria-disabled={!target || undefined}
+          onClick={() => { if (target) remove(target); }}
+          className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100 aria-disabled:opacity-50 aria-disabled:hover:text-text-muted">
+          <X className="size-3.5" aria-hidden />
+        </button>
+      </div>;
+    })}
     {isPending && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loading')}</p>}
-    {isError && views.length === 0 && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loadError')}</p>}
+    {isError && (
+      <div className="px-3 py-1">
+        <p role="status" className="text-xs leading-4 text-text-muted">{m('loadError')}</p>
+        <Button type="button" variant="ghost" size="toolbar" aria-disabled={isFetching || undefined} aria-busy={isFetching || undefined}
+          onClick={() => { if (!isFetching) void refetch({ cancelRefetch: false }); }}>{t('retry')}</Button>
+      </div>
+    )}
     {showHint && !isError && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('hint')}</p>}
     {saveRoute !== null && <form className="mt-1 flex items-center gap-1 px-2" onSubmit={save}>
       <Input ref={inputRef} inputSize="toolbar" value={name} onChange={event => setName(event.target.value)} maxLength={120} required disabled={saving.isPending} aria-label={m('name')} placeholder={m('placeholder')}

@@ -399,8 +399,10 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/menus.ts', code: `const m = await import('@tanstack/react-query');`, rule: 'ap/restricted-import-source' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `const m = await import('@tanstack/react-query');`, rule: '' },
-  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
-  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
+  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return useQuery({ queryKey: ['counts'] }); }`, rule: '' },
+  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return useQuery({ queryKey: ['views'] }); }`, rule: '' },
+  { file: 'packages/feature/bridge/src/probe.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'ap/no-direct-query-hook' },
+  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return [useQuery({ queryKey: ['a'] }), useQuery({ queryKey: ['b'] })]; }`, rule: 'ap/no-direct-query-hook' },
 
   // --- ADR-0067 (#575): `@ap/components/dock` is a host-only entry (shell, app); the dock engine is components-internal ---
   { file: 'packages/sdk/shell/src/x.ts', code: `import { DockLayout } from '@ap/components/dock';`, rule: '' },
@@ -1252,6 +1254,17 @@ rows.push(
   { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element, r: { body: unknown }) => document.activeElement === e || document.activeElement === null || r.body === e;`, rule: '' },
   { file: 'packages/sdk/components/src/__tests__/support.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
   { file: 'packages/sdk/ui/src/focusHome.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
+);
+
+const RAW_FOCUSIN = 'ap/no-raw-focusin';
+rows.push(
+  { file: 'packages/sdk/components/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN, token: 'listenForFocusClaim()' },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export function bind(node: Element) { const doc = node.ownerDocument; doc.addEventListener('focusin', () => {}); }`, rule: RAW_FOCUSIN },
+  { file: 'packages/sdk/components/src/x.ts', code: `export function bind(doc: Document) { doc.addEventListener('focusin', () => {}); }`, rule: RAW_FOCUSIN },
+  { file: 'packages/sdk/components/src/x.ts', code: `export function bind(node: Element) { node.addEventListener('focusin', () => {}); }`, rule: '' },
+  { file: 'packages/sdk/ui/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/useSideFocus.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/components/src/drawer/DetailDrawer.tsx', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN },
 );
 
 describe('boundary + contract fixtures', () => {

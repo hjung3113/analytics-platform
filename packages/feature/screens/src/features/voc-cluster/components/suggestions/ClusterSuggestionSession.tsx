@@ -1,4 +1,5 @@
 import { useSaveFrame } from '../../../../lib/query/useSaveFrame';
+import { fromConfirmed, type Decided } from '../../../../lib/query/use-read';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -10,7 +11,7 @@ import type {
   DiscardVocClusterSuggestionResponse,
   VocClusterSuggestionItem,
 } from '@ap/feature-shared';
-import { Button, ObjectRow, PermissionBlockedPanel, SkeletonRows } from '@ap/ui';
+import { Button, ObjectRow, PermissionBlockedPanel, SkeletonRows, listenForFocusClaim } from '@ap/ui';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clusterSuggestionsKey, useClusterSuggestions } from '../../hooks/useClusterSuggestions';
 import { useConfirmClusterSuggestion } from '../../hooks/useConfirmClusterSuggestion';
@@ -58,7 +59,7 @@ export function ClusterSuggestionSession({
   children: (slots: { list: ReactNode; panel: ReactNode; count: number | undefined }) => ReactNode;
 }) {
   const query = useClusterSuggestions(managedSystemId, actorContext);
-  const { begin: beginSave, commands, unconfirmed } = useSaveFrame<'hide' | 'keep'>(JSON.stringify([managedSystemId, actorContext]));
+  const { begin: beginSave, commands } = useSaveFrame<'hide' | 'keep'>(JSON.stringify([managedSystemId, actorContext]));
   const { notify } = useHostNotice();
   const { canLink } = useHostSeam();
   const navigate = useHostNavigate();
@@ -72,7 +73,7 @@ export function ClusterSuggestionSession({
   const { mutateAsync: discardSuggestion } = useDiscardClusterSuggestion();
   const { mutateAsync: restoreSuggestion } = useRestoreClusterSuggestion();
   const refetch = query.refetch;
-  const readError = query.isError;
+  const readError = query.failed || query.rereadFailed;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [undos, setUndos] = useState<UndoRecord[]>([]);
   const [{ message: notice, eventId: noticeId }, setNoticeEvent] = useState<{
@@ -94,10 +95,10 @@ export function ClusterSuggestionSession({
   const rowNodes = useRef(new Map<string, HTMLDivElement>());
   const undoNodes = useRef(new Map<string, HTMLButtonElement>());
   const listNode = useRef<HTMLDivElement>(null);
-  const readDenied = query.isError && denied(query.error);
+  const readDenied = readError && denied(query.error);
   const items = useMemo(
-    () => (readDenied ? [] : (query.data?.items ?? []).filter((item) => !commands.some(({ id, target }) => id === item.id && target === 'hide'))),
-    [readDenied, query.data, commands],
+    () => (readDenied ? [] : (query.shown?.items ?? []).filter((item) => !commands.some(({ id, target }) => id === item.id && target === 'hide'))),
+    [readDenied, query.shown, commands],
   );
   const rows = useMemo(() => {
     const rows: SuggestionRow[] = items
@@ -108,6 +109,7 @@ export function ClusterSuggestionSession({
     return rows;
   }, [items, undos]);
   const item = items.find((candidate) => candidate.id === selectedId) ?? null;
+  const confirmed = query.confirmed;
 
   useEffect(() => {
     alive.current = true;
@@ -129,14 +131,14 @@ export function ClusterSuggestionSession({
   }, [readDenied, query.error, setNotice]);
   useEffect(() => {
     if (
-      query.isSuccess &&
+      query.confirmed !== undefined &&
       selectedId &&
-      !query.data.items.some((entry) => entry.id === selectedId)
+      !query.confirmed.items.some((entry) => entry.id === selectedId)
     ) {
       setSelectedId(null);
       if (!locks.current.has(selectedId)) intents.current.delete(selectedId);
     }
-  }, [query.isSuccess, query.data, selectedId]);
+  }, [query.confirmed, selectedId]);
   useEffect(() => {
     const cancelTimers = undos.map((undo) => {
       let timer: ReturnType<typeof setTimeout>;
@@ -167,7 +169,7 @@ export function ClusterSuggestionSession({
           ? undoNodes.current.get(focus.id)
           : listNode.current;
     // Focus that waits for a restored row ends when the person goes on to another control (#4819).
-    const onFocusIn = () => {
+    const onClaim = () => {
       if (focus.restored) setFocus(null);
     };
     if (target) {
@@ -179,22 +181,21 @@ export function ClusterSuggestionSession({
       listNode.current?.focus();
       setFocus(null);
     }, 1000);
-    document.addEventListener('focusin', onFocusIn);
+    const stopListening = listenForFocusClaim(document, onClaim);
     return () => {
       clearTimeout(fallback);
-      document.removeEventListener('focusin', onFocusIn);
+      stopListening();
     };
   }, [focus]);
 
   const actOn = useCallback(
     async (
-      action: 'confirm' | 'discard' | 'restore',
-      captured: ReviewedSuggestion,
-      undo?: UndoRecord,
+      ...args: [action: 'confirm' | 'discard', target: Decided<ReviewedSuggestion>] | [action: 'restore', undo: UndoRecord]
     ) => {
+      const [action, input] = args;
+      const undo = action === 'restore' ? input : undefined;
+      const captured = action === 'restore' ? input.item : input.value;
       if (locks.current.has(captured.id)) return;
-      if (action === 'restore' && !undo) return;
-      if (action !== 'restore' && (readError || blocked.has(reviewedFingerprint(captured)))) return;
       if (undo && Date.now() >= Date.parse(undo.result.undo_until)) {
         setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
         return;
@@ -220,7 +221,7 @@ export function ClusterSuggestionSession({
           },
         };
         if (action === 'confirm') {
-          const result = await confirmSuggestion({ ...intent, body: reviewedBody(captured) });
+          const result = await confirmSuggestion({ ...intent, target: input });
           if (!alive.current) return;
           setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
           setSelectedId(null);
@@ -245,7 +246,7 @@ export function ClusterSuggestionSession({
         } else if (action === 'discard') {
           const result = await discardSuggestion({
             ...intent,
-            body: { expected_revision: captured.revision },
+            target: input,
           });
           if (!alive.current) return;
           setSelectedId(null);
@@ -309,9 +310,7 @@ export function ClusterSuggestionSession({
       }
     },
     [
-      readError,
       actorContext,
-      blocked,
       rows,
       items,
       confirmSuggestion,
@@ -326,7 +325,14 @@ export function ClusterSuggestionSession({
 
   const list = (
     <div ref={listNode} tabIndex={-1} aria-label={COPY.tab}>
-      {unconfirmed ? <p role="status">{COPY.error}</p> : null}
+      {readError && !readDenied && (
+        <ListStateMessage
+          variant="error"
+          title={COPY.error}
+          body={COPY.retryBody}
+          action={{ label: COPY.retry, onClick: () => void refetch() }}
+        />
+      )}
       {query.isPending ? (
         <SkeletonRows count={3} size="compact" />
       ) : readDenied ? (
@@ -336,14 +342,7 @@ export function ClusterSuggestionSession({
           reason={COPY.denied}
           className="m-4"
         />
-      ) : query.isError && query.data === undefined ? (
-        <ListStateMessage
-          variant="error"
-          title={COPY.error}
-          body={COPY.retryBody}
-          action={{ label: COPY.retry, onClick: () => void refetch() }}
-        />
-      ) : query.data?.available === false ? (
+      ) : readError && rows.length === 0 ? null : query.shown?.available === false ? (
         <ListStateMessage variant="empty" title={COPY.unavailable} body={COPY.unavailableBody} />
       ) : rows.length === 0 ? (
         <ListStateMessage variant="empty" title={COPY.empty} body={COPY.emptyBody} />
@@ -370,7 +369,7 @@ export function ClusterSuggestionSession({
                   } else undoNodes.current.delete(row.item.id);
                 }}
                 onClick={() => {
-                  if (!pending.has(row.item.id)) void actOn('restore', row.item, row.undo);
+                  if (!pending.has(row.item.id)) void actOn('restore', row.undo);
                 }}
               >
                 {COPY.undo}
@@ -403,33 +402,37 @@ export function ClusterSuggestionSession({
       )}
     </div>
   );
-  const panel = useMemo(
-    () =>
-      item || notice ? (
-        <ClusterSuggestionPanel
-          item={readDenied ? null : item}
-          notice={notice}
-          noticeId={noticeId}
-          fallbackRef={listNode}
-          pending={item ? pending.has(item.id) : false}
-          blocked={readError || (item ? blocked.has(reviewedFingerprint(item)) : false)}
-          onConfirm={() => {
-            if (item) void actOn('confirm', item);
-          }}
-          onDiscard={() => {
-            if (item) void actOn('discard', item);
-          }}
-          onClose={() => {
-            setSelectedId(null);
-            setNotice(null);
-            setFocus({ kind: 'list', id: '' });
-          }}
-          onReload={() => void refetch()}
-        />
-      ) : null,
-    [item, notice, noticeId, readDenied, pending, blocked, readError, actOn, refetch, setNotice],
-  );
-  const count = readDenied ? undefined : query.data?.items.length;
+  const panel = useMemo(() => {
+    if (!item && !notice) return null;
+    const fingerprint = item && reviewedFingerprint(item);
+    const reviewed = fingerprint && !readError && !blocked.has(fingerprint)
+      ? fromConfirmed({ suggestions: { confirmed } }, ({ suggestions }) =>
+          suggestions.items.find((candidate) => reviewedFingerprint(candidate) === fingerprint))
+      : undefined;
+    return (
+      <ClusterSuggestionPanel
+        item={readDenied ? null : item}
+        notice={notice}
+        noticeId={noticeId}
+        fallbackRef={listNode}
+        pending={item ? pending.has(item.id) : false}
+        blocked={!reviewed}
+        onConfirm={() => {
+          if (reviewed) void actOn('confirm', reviewed);
+        }}
+        onDiscard={() => {
+          if (reviewed) void actOn('discard', reviewed);
+        }}
+        onClose={() => {
+          setSelectedId(null);
+          setNotice(null);
+          setFocus({ kind: 'list', id: '' });
+        }}
+        onReload={() => void refetch()}
+      />
+    );
+  }, [item, notice, noticeId, readDenied, pending, confirmed, readError, blocked, actOn, refetch, setNotice]);
+  const count = query.shown?.available === true && !readDenied ? query.shown.items.length : undefined;
   useEffect(() => {
     onSlots?.({ panel, count });
   }, [onSlots, panel, count]);

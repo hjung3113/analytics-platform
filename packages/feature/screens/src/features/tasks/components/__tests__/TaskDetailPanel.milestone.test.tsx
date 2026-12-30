@@ -5,6 +5,7 @@ import {
   type TaskDetailDto,
   assignTaskMilestoneRequestSchema,
 } from '@ap/feature-shared';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
@@ -22,10 +23,11 @@ const meImpl = vi.hoisted(() => ({
 const permissionImpl = vi.hoisted(() => ({ value: { state: 'denied' } as { state: string } }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: meImpl.value }),
+  useMeBridge: () => ({ data: meImpl.value, confirmed: meImpl.value }),
 }));
-vi.mock('../../../../lib/cross-system/usePermissionCheckBridge', () => ({
-  usePermissionCheckBridge: () => ({ data: permissionImpl.value }),
+vi.mock('../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/cross-system/usePermissionCheckBridge')>()),
+  usePermissionCheckBridge: () => ({ data: permissionImpl.value, isSuccess: true }),
 }));
 vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/registry-reads')>()),
@@ -138,7 +140,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 function makePanelRouter() {
   const requests: RouterRequest[] = [];
-  // Deferred reads can be released by record path when other reads are also pending.
+  // Deferred reads: `held` queues responses made while a gate flag is on;
+  // releaseGated() serves them FIFO with a response built at release time.
   const held: Array<{ path: string; make: () => Response; resolve: (response: Response) => void }> = [];
   const config = {
     taskResponses: {
@@ -148,6 +151,7 @@ function makePanelRouter() {
     gatePost: false,
     gateTaskGets: false,
     gateMilestoneDetailGets: false,
+    milestoneDetailError: 0,
   };
   let releasePost: ((response: Response) => void) | null = null;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -190,7 +194,9 @@ function makePanelRouter() {
     if (method === 'GET' && detailMatch) {
       const found = [AM, MS2, BM].find((row) => row.id === detailMatch[1]);
       if (found) {
-        const make = () => jsonResponse(milestoneDetail(found));
+        const make = () => config.milestoneDetailError
+          ? jsonResponse({ code: 'internal.unexpected', message: 'Unavailable' }, config.milestoneDetailError)
+          : jsonResponse(milestoneDetail(found));
         if (config.gateMilestoneDetailGets) {
           return new Promise<Response>((resolve) => {
             held.push({ path, make, resolve });
@@ -206,8 +212,10 @@ function makePanelRouter() {
     fetchMock,
     config,
     releasePost: (response?: Response) => releasePost?.(response ?? jsonResponse(taskB)),
-    releaseGated: (path: string) => {
-      for (const read of held.filter((entry) => entry.path === path)) read.resolve(read.make());
+    releaseGated: (path?: string) => {
+      const index = path === undefined ? 0 : held.findIndex((read) => read.path === path);
+      const next = index >= 0 ? held.splice(index, 1)[0] : undefined;
+      if (next) next.resolve(next.make());
     },
   };
 }
@@ -418,9 +426,9 @@ describe('Task detail Milestone row', () => {
     expect(await screen.findByRole('button', { name: '마일스톤 수정' })).toBeInTheDocument();
   });
 
-  it('keeps the last read label until Task changes and waits for the new Milestone label from its read', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(['task', TASK_A_ID], taskA);
+  it('keeps the Milestone label through a passing failure and withdraws it on refusal', async () => {
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
     renderPanel(client, TASK_A_ID);
     expect(await screen.findByText('MS-A01 A 마일스톤')).toBeInTheDocument();
     // The commit changed the Task; both follow-up reads are served only on release.
@@ -450,9 +458,17 @@ describe('Task detail Milestone row', () => {
     );
     expect(screen.queryByText('MS-2 릴리스')).not.toBeInTheDocument();
     expect(screen.queryByText('MS-A01 A 마일스톤')).not.toBeInTheDocument();
-    // Detail settles; the row serves the refetched truth.
+    // Both Milestone reads may be queued by assignment invalidation.
+    router.releaseGated(`/milestones/${AM_ID}`);
     router.releaseGated(`/milestones/${MS2_ID}`);
     await waitFor(() => expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument());
+    router.config.gateMilestoneDetailGets = false;
+    router.config.milestoneDetailError = 503;
+    await act(() => client.refetchQueries({ queryKey: ['milestone', MS2_ID], exact: true }));
+    expect(screen.getByText('MS-2 릴리스')).toBeInTheDocument();
+    router.config.milestoneDetailError = 403;
+    await act(() => client.refetchQueries({ queryKey: ['milestone', MS2_ID], exact: true }));
+    await waitFor(() => expect(screen.queryByText('MS-2 릴리스')).not.toBeInTheDocument());
   });
 });
 

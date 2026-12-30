@@ -1,3 +1,5 @@
+import { fromConfirmed, type Decided } from '../../../../lib/query/use-read';
+import { ReadAgainButton, rereadFailure, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Add existing VOCs to a VOC Cluster. Mounted only when the detail panel is canMutate and stays
 // mounted with open=false, so every piece of picker state lives in AddVocPicker, which exists only
 // while the dialog is open: any exit unmounts it, and a POST that settles afterwards writes into
@@ -55,10 +57,14 @@ function removeFromSet(set: ReadonlySet<string>, id: string): Set<string> {
 
 export function AddVocModal({
   open,
+  writeTarget,
+  failure,
   clusterId,
   onClose,
 }: {
   open: boolean;
+  writeTarget: Decided<string> | undefined;
+  failure?: RereadFailure | null;
   clusterId: string;
   onClose: () => void;
 }): React.ReactElement {
@@ -75,7 +81,8 @@ export function AddVocModal({
         <DialogHeader>
           <DialogTitle>VOC 추가</DialogTitle>
         </DialogHeader>
-        {open && <AddVocPicker clusterId={clusterId} onClose={onClose} />}
+        {failure && <ReadAgainButton failure={failure} />}
+        {open && <AddVocPicker clusterId={clusterId} writeTarget={writeTarget} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   );
@@ -83,9 +90,11 @@ export function AddVocModal({
 
 function AddVocPicker({
   clusterId,
+  writeTarget,
   onClose,
 }: {
   clusterId: string;
+  writeTarget: Decided<string> | undefined;
   onClose: () => void;
 }): React.ReactElement {
   const [draft, setDraft] = useState('');
@@ -115,29 +124,35 @@ function AddVocPicker({
   // Rows stay where they were for the session: a refetch after an add no longer returns the
   // member (the backend excludes it), but its row must not vanish or shift the list.
   const [view, setView] = useState<{
-    data: typeof candidatePeers.data;
+    data: typeof candidatePeers.shown;
     rows: Candidate[];
   }>({ data: undefined, rows: [] });
-  if (view.data !== candidatePeers.data) {
-    const fresh: Candidate[] = candidatePeers.data?.pages.flatMap((page) => page.candidates) ?? [];
+  if (view.data !== candidatePeers.shown) {
+    const fresh: Candidate[] = candidatePeers.shown?.pages.flatMap((page) => page.candidates) ?? [];
     const freshIds = new Set(fresh.map((candidate) => candidate.voc_id));
     const kept =
-      candidatePeers.data === undefined
+      candidatePeers.shown === undefined
         ? []
         : view.rows.filter(
             (row) => freshIds.has(row.voc_id) || added.has(row.voc_id) || pending.has(row.voc_id),
           );
     const keptIds = new Set(kept.map((row) => row.voc_id));
     setView({
-      data: candidatePeers.data,
+      data: candidatePeers.shown,
       rows: [...kept, ...fresh.filter((candidate) => !keptIds.has(candidate.voc_id))],
     });
   }
   const rows = view.rows;
+  const candidateFailure = rereadFailure(candidatePeers);
 
-  async function handleAdd(candidate: Candidate) {
-    const vocId = candidate.voc_id;
-    if (inFlight.current.has(vocId) || added.has(vocId)) return;
+  const confirmedCandidates = candidatePeers.confirmed?.pages.flatMap((page) => page.candidates);
+  const candidateRead = { confirmed: confirmedCandidates };
+  const candidateTarget = (id: string) => fromConfirmed({ candidateRead }, ({ candidateRead }) =>
+    candidateRead.find((entry) => entry.voc_id === id)?.voc_id);
+
+  async function handleAdd(target: Decided<string>) {
+    const vocId = target.value;
+    if (!writeTarget || inFlight.current.has(vocId) || added.has(vocId)) return;
     inFlight.current.add(vocId);
     setPending((current) => addToSet(current, vocId));
     setErrors((current) => {
@@ -146,7 +161,7 @@ function AddVocPicker({
       return next;
     });
     try {
-      await mutateAsync({ clusterId, vocId });
+      await mutateAsync({ cluster: writeTarget, vocId: target });
       if (!mounted.current) return;
       setAdded((current) => addToSet(current, vocId));
       notifySuccess('VOC가 반복 VOC에 추가되었습니다.');
@@ -165,13 +180,15 @@ function AddVocPicker({
     <>
       <div className="flex flex-col gap-3">
         <SearchInput placeholder={LIST_SEARCH_PLACEHOLDER} value={draft} onValueChange={setDraft} />
-        {candidatePeers.isLoading ? (
+        {candidateFailure && (
+          <div role="alert" className="flex items-center gap-2">
+            <p className="text-sm text-accent-danger" data-testid="candidate-peers-error">추가 가능한 VOC를 불러오지 못했습니다.</p>
+            <ReadAgainButton failure={candidateFailure} />
+          </div>
+        )}
+        {candidatePeers.isPending && candidatePeers.isFetching ? (
           <Skeleton className="h-9 w-full" data-testid="candidate-peers-loading" />
-        ) : candidatePeers.isError && rows.length === 0 ? (
-          <p className="text-sm text-accent-danger" data-testid="candidate-peers-error">
-            추가 가능한 VOC를 불러오지 못했습니다.
-          </p>
-        ) : rows.length === 0 ? (
+        ) : candidatePeers.failed ? null : rows.length === 0 ? (
           <p className="text-sm text-text-muted" data-testid="candidate-peers-empty">
             {LIST_SEARCH_EMPTY_LABEL}
           </p>
@@ -185,6 +202,7 @@ function AddVocPicker({
               const isAdded = added.has(candidate.voc_id);
               const isPending = pending.has(candidate.voc_id);
               const error = errors.get(candidate.voc_id);
+              const target = candidateTarget(candidate.voc_id);
               return (
                 <li
                   key={candidate.voc_id}
@@ -209,9 +227,9 @@ function AddVocPicker({
                       type="button"
                       size="sm"
                       variant={isAdded ? 'secondary' : 'outline'}
-                      disabled={isPending || isAdded}
+                      disabled={!writeTarget || !target || isPending || isAdded}
                       aria-label={isAdded ? `${label} 추가됨` : `${label} 추가`}
-                      onClick={() => void handleAdd(candidate)}
+                      onClick={() => { if (target) void handleAdd(target); }}
                       data-testid={`add-voc-add-${candidate.voc_id}`}
                     >
                       {isAdded ? '추가됨' : '추가'}

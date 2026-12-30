@@ -31,7 +31,7 @@ test.describe('딥링크 복원 (06 §6.4)', () => {
     await expect(mainHeading(page)).toHaveText('생산성 개요');
     await expectScopeValid(page, 'MEM · 메모리');
     const bar = contextBar(page);
-    await expect(bar.getByRole('button', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' })).toBeVisible();
     await expect(bar.getByRole('button', { name: '공정 PHOTO' })).toBeVisible();
     const grain = bar.getByRole('button', { name: '집계 단위 일별' });
     await expect(grain).toBeVisible();

@@ -28,7 +28,6 @@ import {
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { ApiError } from '../../../lib/api/types';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
@@ -73,7 +72,7 @@ import {
   GroupedSelectionList,
   Label,
   ListTabs,
-  useRowFocus,
+  useRowRemoval,
   Select,
   SelectContent,
   SelectGroup,
@@ -227,7 +226,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
-  const capabilityRemoveFocus = useRowFocus(reasonRef);
+  const removal = useRowRemoval(reasonRef);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. One
   // granted per Site or process (ADR-0192) is asked for in the Site modes only; the others are workspace-wide and take no Managed System.
@@ -706,7 +705,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             return (
               <Button
                 key={capability}
-                ref={capabilityRemoveFocus}
+                ref={removal.control(capability)}
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -843,20 +842,21 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
   return (
     <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
       <Card className="relative overflow-x-auto">
+        {list.isError && (
+          <ListStateMessage
+            variant="error"
+            title={homeCopy.loadError}
+            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
+          />
+        )}
         {list.isPending ? (
           <output className="flex flex-col gap-2 p-4" aria-label={homeCopy.loading}>
             {SKELETON_KEYS.map((k) => (
               <Skeleton key={k} className="h-9 w-full" />
             ))}
           </output>
-        ) : list.isError ? (
-          <ListStateMessage
-            variant="error"
-            title={homeCopy.loadError}
-            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
-          />
-        ) : list.data.requests.length === 0 ? (
-          <ListStateMessage variant="empty" title={COPY.empty} />
+        ) : !list.data ? null : list.data.requests.length === 0 ? (
+          list.isSuccess && <ListStateMessage variant="empty" title={COPY.empty} />
         ) : (
           // A reason can run over many lines, so every cell starts at the top of its row.
           <div className="[&_td]:align-top [&_tr:focus-visible]:-outline-offset-2">
@@ -926,8 +926,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                               type="button"
                               variant="secondary"
                               size="sm"
-                              disabled={withdraw.isPending}
-                              onClick={() => withdraw.mutate(row)}
+                              disabled={withdraw.isPending || !list.isSuccess}
+                              onClick={() => { if (list.isSuccess) withdraw.mutate(row); }}
                             >
                               {COPY.confirmWithdraw}
                             </Button>
@@ -953,6 +953,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                               variant="secondary"
                               size="sm"
                               aria-label={`${homeCopy.withdraw}: ${rowLabel}`}
+                              disabled={!list.isSuccess}
                               onClick={() => {
                                 setConfirmingId(row.id);
                                 setFocusTarget({ kind: 'cancel' });
@@ -1004,21 +1005,24 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   if (!eager && !revealed) {
     return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
   }
-  if (detail.isError) {
-    return <div className="flex flex-wrap items-center gap-2 pt-1" data-row-actions="">
+  const failure = detail.isError && (
+    <div className="flex flex-wrap items-center gap-2 pt-1" data-row-actions="">
       <span className="text-sm text-text-primary">{COPY.refusalReasonFailed}</span>
       <Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonRetry}: ${label}`} onClick={() => void detail.refetch()}>{COPY.refusalReasonRetry}</Button>
-    </div>;
-  }
-  if (!detail.isSuccess) return <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
+    </div>
+  );
+  if (!detail.data) return failure || <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
   const decision = detail.data.latest_admin_decision;
-  if (decision?.outcome === 'denied') return <p className="text-sm text-text-primary">{COPY.refusalDenied}</p>;
-  return <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>;
+  return <>
+    {failure}
+    <p className="text-sm text-text-primary">{decision?.outcome === 'denied'
+      ? COPY.refusalDenied
+      : decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>
+  </>;
 }
 
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement | null {
@@ -1028,7 +1032,6 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   const question = detail.data?.latest_admin_question?.note;
   // A batch is answered in the field below, so only a single request needs the hint.

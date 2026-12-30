@@ -7,17 +7,25 @@
 // - `answer-first`: a reader's detail with a staff answer. The list starts at the newest answer and runs from older to
 //   newer, so the last message stands next to the reply field; the control above it shows the loaded earlier entries
 //   first and then reads pages.
+// - `oldest-first`: the staff detail. Runs from older to newer like `answer-first`, but shows every loaded entry.
 // Focus follows the SDK AuditTimeline, which reads audit events and so cannot draw these entries.
 
-import type { ConversationEntry } from '@ap/feature-shared';
+import type { ConversationEntry, ConversationPage } from '@ap/feature-shared';
 import { Button, EmptyState, SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import type { useVocConversation } from '../../hooks/useVocConversation';
+import {
+  type ScrollAnchor,
+  captureScrollAnchors,
+  revealDeltaIfHidden,
+  scrollerOf,
+  topInScrollView,
+} from './conversationScroll';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
-export type ReadingOrder = 'newest-first' | 'answer-first';
+export type ReadingOrder = 'newest-first' | 'answer-first' | 'oldest-first';
 
 type Entry = Pick<ConversationEntry, 'id' | 'kind' | 'created_at'> & {
   skip_public_update?: boolean | undefined;
@@ -111,91 +119,42 @@ interface EntryListState {
 interface Snapshot {
   /** The control that holds focus. */
   control: HTMLElement | undefined;
-  oldestShown: Element | null;
-  oldestTop: number;
+  /** Visible entries (top to bottom) or the last entry when the whole list is above the view. */
+  anchors: ScrollAnchor[];
 }
 
-function scrollerOf(element: Element): Element | null {
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent;
-  }
-  return element.ownerDocument.scrollingElement;
+interface ViewPosition {
+  element: Element;
+  scroller: Element | null;
+  top: number;
 }
 
-const STICKY_NOTICE_SELECTOR = '[data-voc-reread-notice]';
-// Minimum visible slice (px) for a focused entry's focus ring and text to stay recognisable (WCAG 2.4.11).
-const MIN_USABLE_VISIBLE_PX = 24;
+type Press =
+  | { kind: 'reveal' }
+  | { kind: 'page'; lastPage: ConversationPage; errorUpdateCount: number };
 
-function stickyOffsetOf(target: HTMLElement, scroller: Element): number {
-  const page = target.closest('[data-platform-page]');
-  // A scroll pane inside `[data-platform-page]` sits below the page head, so the page's offset does not cover it.
-  if (page && !scroller.contains(page)) return 0;
-  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
-    const raw = getComputedStyle(node).getPropertyValue('--page-sticky-offset').trim();
-    if (raw) {
-      const parsed = Number.parseFloat(raw);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    }
-    if (node === scroller) break;
-  }
-  return 0;
-}
+type PendingPress = Press & { position: ViewPosition | null; moved: boolean };
 
-// Same `nearest` semantics as `@ap/components` `visibleArea.ts` (`nearestRevealDelta`): least movement to show `rect`
-// within `band`, aligning a taller-than-band entry at the nearer edge.
-function nearestRevealDelta(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): number {
-  if (band.top >= band.bottom) return 0;
-  const above = rect.top - band.top;
-  const below = rect.bottom - band.bottom;
-  if (above < 0 && below < 0) return Math.max(above, below);
-  if (below > 0 && above > 0) return Math.min(above, below);
-  return 0;
-}
-
-// If no usable part of `target` is inside `scroller`'s visible band (below the page's sticky offset and any sticky
-// re-read notice overlapping the visible top), scroll the least amount that shows it.
-function revealIfHidden(target: HTMLElement, scroller: Element): void {
-  const isDocScroller = scroller === target.ownerDocument.scrollingElement;
-  const scrollerHeight = isDocScroller
-    ? target.ownerDocument.defaultView?.innerHeight || scroller.clientHeight
-    : scroller.clientHeight;
-  if (scrollerHeight <= 0) return;
-  const clientTop = !isDocScroller && scroller instanceof HTMLElement ? scroller.clientTop : 0;
-  const scrollerTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top + clientTop;
-  const viewBottom = scrollerTop + scrollerHeight;
-  let viewTop = scrollerTop + stickyOffsetOf(target, scroller);
-  for (const notice of scroller.querySelectorAll(STICKY_NOTICE_SELECTOR)) {
-    if (notice.contains(target)) continue;
-    const noticeRect = notice.getBoundingClientRect();
-    const noticeTop = noticeRect.top;
-    const noticeBottom = noticeRect.bottom ?? noticeTop + (noticeRect.height ?? 0);
-    if (noticeTop <= viewTop + 1 && noticeBottom > viewTop) viewTop = noticeBottom;
-  }
-  const viewHeight = viewBottom - viewTop;
-  if (viewHeight <= 0) return;
-  const rect = target.getBoundingClientRect();
-  const top = rect.top;
-  const bottom = rect.bottom ?? top + (rect.height ?? 0);
-  const height = bottom - top;
-  if (height <= 0) {
-    if (bottom > viewTop && top < viewBottom) return;
-  } else {
-    const visible = Math.min(bottom, viewBottom) - Math.max(top, viewTop);
-    if (visible >= Math.min(MIN_USABLE_VISIBLE_PX, height, viewHeight)) return;
-  }
-  const delta = nearestRevealDelta({ top, bottom }, { top: viewTop, bottom: viewBottom });
-  if (delta !== 0) scroller.scrollTop += delta;
+function topChromeSignature<E extends Entry>(props: EntryListProps<E>, state: EntryListState): string {
+  const { merged, visible } = visibleNewestFirst(props, state.startId);
+  const hasHidden = visible.length < merged.length;
+  const { query, hasMore = false } = props;
+  const showLoadMore = hasHidden || (query?.data ? query.hasNextPage === true : hasMore);
+  const firstError = Boolean(query?.isError && !query.isFetchNextPageError);
+  const nextError = Boolean(query?.isFetchNextPageError);
+  return `${Number(firstError)}${Number(showLoadMore)}${Number(nextError)}`;
 }
 
 const BUSY_BUTTON_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
 
 // A class for getSnapshotBeforeUpdate: only there is it known, just before the control leaves the DOM, whether it
-// still holds focus, which entry was the oldest and where it stood.
+// still holds focus and which visible entry (or last entry when the list is above view) to hold in place.
 export class EntryList<E extends Entry> extends React.Component<EntryListProps<E>, EntryListState, Snapshot> {
   private readonly root = React.createRef<HTMLDivElement>();
   private readonly list = React.createRef<HTMLElement>();
   private readonly loadMore = React.createRef<HTMLButtonElement>();
   private readonly retryNextPage = React.createRef<HTMLButtonElement>();
+  private pendingPress: PendingPress | null = null;
 
   // The start stays where it was when the list opened: a newer answer joins at the end and hides nothing.
   override state: EntryListState = {
@@ -203,51 +162,128 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     startId: this.props.order === 'answer-first' ? (mergeEntries(this.props).find(isStaffAnswer)?.id ?? null) : null,
   };
 
-  private get answerFirst(): boolean {
-    return this.state.order === 'answer-first';
+  /** The old end is the top: earlier entries, the control and the next-page failure stand above the list. */
+  private get runsOldToNew(): boolean {
+    return this.state.order !== 'newest-first';
   }
 
   private oldestShown(): Element | null {
     const list = this.list.current;
-    return (this.answerFirst ? list?.firstElementChild : list?.lastElementChild) ?? null;
+    return (this.runsOldToNew ? list?.firstElementChild : list?.lastElementChild) ?? null;
   }
 
-  override getSnapshotBeforeUpdate(): Snapshot {
+  private anchorsFor(props: EntryListProps<E>, state: EntryListState, scroller: Element | null): ScrollAnchor[] {
+    const list = this.list.current;
+    if (!list?.firstElementChild || !scroller) return [];
+    const renderedIds = [...visibleNewestFirst(props, state.startId).visible].reverse().map((entry) => entry.id);
+    return captureScrollAnchors(list, renderedIds, scroller);
+  }
+
+  private viewPosition(): ViewPosition | null {
+    const source = this.list.current ?? this.root.current;
+    if (!source) return null;
+    const scroller = scrollerOf(source);
+    const [anchor] = this.anchorsFor(this.props, this.state, scroller);
+    // Below the viewport, the first row still moves with the view. An empty list uses the conversation root.
+    const element = anchor?.element ?? this.list.current?.firstElementChild ?? source;
+    return { element, scroller, top: topInScrollView(element, scroller) };
+  }
+
+  private pressArrived(previousState: EntryListState): boolean {
+    const press = this.pendingPress;
+    if (!press) return false;
+    if (press.kind === 'reveal') {
+      const revealed = previousState.startId !== null && this.state.startId === null;
+      if (revealed) this.pendingPress = null;
+      return revealed;
+    }
+
+    const { query } = this.props;
+    const pages = query?.data?.pages ?? [];
+    const index = pages.indexOf(press.lastPage);
+    if (index === -1) {
+      this.pendingPress = null;
+      return false;
+    }
+    const arrived = index < pages.length - 1;
+    // TanStack keeps the old error visible during a retry. Only a new next-page error ends this press.
+    const failed = query?.isFetchNextPageError && query.errorUpdateCount !== press.errorUpdateCount;
+    if (arrived || failed) this.pendingPress = null;
+    return arrived;
+  }
+
+  override getSnapshotBeforeUpdate(previousProps: EntryListProps<E>, previousState: EntryListState): Snapshot {
     const control = [this.loadMore.current, this.retryNextPage.current].find(
       (button) => button !== null && button.ownerDocument.activeElement === button,
     );
-    const oldestShown = this.oldestShown();
+    if (!this.runsOldToNew) {
+      return { control: control ?? undefined, anchors: [] };
+    }
+    const press = this.pendingPress;
+    const position = press?.position;
+    if (press && !press.moved && position) {
+      press.moved = topInScrollView(position.element, position.scroller) !== position.top;
+    }
+    const list = this.list.current;
     return {
       control: control ?? undefined,
-      oldestShown,
-      oldestTop: this.answerFirst ? (oldestShown?.getBoundingClientRect().top ?? 0) : 0,
+      anchors: this.anchorsFor(previousProps, previousState, list ? scrollerOf(list) : null),
     };
   }
 
   override componentDidUpdate(
     previousProps: EntryListProps<E>,
     previousState: EntryListState,
-    { control, oldestShown, oldestTop }: Snapshot,
+    { control, anchors }: Snapshot,
   ): void {
-    const { answerFirst } = this;
+    const { runsOldToNew } = this;
     const list = this.list.current;
-    const addedAbove = answerFirst && oldestShown ? oldestShown.previousElementSibling : null;
     const controlLeft = control !== undefined && !control.isConnected;
+    const previousVisible = visibleNewestFirst(previousProps, previousState.startId).visible;
+    const currentVisible = visibleNewestFirst(this.props, this.state.startId).visible;
 
-    // Entries added above must not push down what the reader looks at. Browsers do not hold it at offset 0.
-    const scroller = answerFirst && oldestShown?.isConnected ? scrollerOf(oldestShown) : null;
-    if (scroller && oldestShown && (addedAbove || controlLeft)) {
-      scroller.scrollTop += oldestShown.getBoundingClientRect().top - oldestTop;
+    // Hold the topmost visible entry (or the last entry when the whole list sits above the view) through
+    // inserts or chrome changes above it. Measuring the remaining viewport shift (`rect.top - anchor.top`)
+    // avoids double correction if the browser already applied native scroll anchoring, and pure appends
+    // cause no programmed scroll.
+    const anchor = runsOldToNew ? anchors.find((candidate) => candidate.element.isConnected) : undefined;
+    const scroller = anchor ? scrollerOf(anchor.element) : null;
+    if (runsOldToNew && anchor && scroller) {
+      const previousEntries = [...previousVisible].reverse();
+      const currentEntries = [...currentVisible].reverse();
+      const prevIdx = previousEntries.findIndex((entry) => entry.id === anchor.id);
+      const currIdx = currentEntries.findIndex((entry) => entry.id === anchor.id);
+      const entriesChangedAbove =
+        prevIdx === -1 ||
+        currIdx === -1 ||
+        currIdx !== prevIdx ||
+        previousEntries.slice(0, prevIdx).some((entry, index) => currentEntries[index]?.id !== entry.id);
+      const chromeChangedAbove =
+        controlLeft || topChromeSignature(previousProps, previousState) !== topChromeSignature(this.props, this.state);
+      if (entriesChangedAbove || chromeChangedAbove) {
+        const delta = anchor.element.getBoundingClientRect().top - anchor.top;
+        if (delta !== 0) scroller.scrollTop += delta;
+      }
+    }
+
+    const press = this.pendingPress;
+    const canReveal = this.pressArrived(previousState) && !press?.moved;
+    const waiting = this.pendingPress;
+    if (waiting && !waiting.moved) {
+      // Measure after the list's changes and scroll correction so they never count as reader movement.
+      const position = waiting.position;
+      if (position?.element.isConnected) {
+        position.top = topInScrollView(position.element, position.scroller);
+      } else {
+        waiting.position = this.viewPosition();
+      }
     }
 
     if (control === undefined) return;
 
     // Ignore newly arrived entries above the first earlier visible entry still present; an older entry added between
     // shown ones still stands after it, and when no earlier entry remains the first newly arrived entry takes focus.
-    const shownBefore = new Set(
-      visibleNewestFirst(previousProps, previousState.startId).visible.map((entry) => entry.id),
-    );
-    const currentVisible = visibleNewestFirst(this.props, this.state.startId).visible;
+    const shownBefore = new Set(previousVisible.map((entry) => entry.id));
     const firstShown = currentVisible.findIndex((entry) => shownBefore.has(entry.id));
     const firstAddedIndex = currentVisible.findIndex(
       (entry, index) => index > firstShown && !shownBefore.has(entry.id),
@@ -255,30 +291,31 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const firstAddedElement =
       firstAddedIndex === -1
         ? null
-        : (list?.children[answerFirst ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
+        : (list?.children[runsOldToNew ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
 
-    if (!answerFirst) {
+    if (!runsOldToNew) {
       if (!controlLeft) return;
       const target = this.loadMore.current ?? firstAddedElement ?? list?.lastElementChild ?? this.root.current;
       if (target instanceof HTMLElement) target.focus();
       return;
     }
 
-    // In `answer-first`, earlier entries appearing above push the control out of view, so move focus to the nearest
-    // added entry even while the control remains.
-    if (addedAbove instanceof HTMLElement) {
-      addedAbove.focus({ preventScroll: true });
-      const targetScroller = scroller ?? scrollerOf(addedAbove);
-      if (targetScroller) revealIfHidden(addedAbove, targetScroller);
-      return;
-    }
+    const oldestSurvivorIndex = currentVisible.map((entry) => shownBefore.has(entry.id)).lastIndexOf(true);
+    const addedAbove =
+      oldestSurvivorIndex !== -1 && oldestSurvivorIndex + 1 < currentVisible.length
+        ? list?.children[currentVisible.length - 2 - oldestSurvivorIndex]
+        : null;
 
-    if (!controlLeft) return;
-    const target = this.loadMore.current ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
-    if (target instanceof HTMLElement) {
-      target.focus({ preventScroll: true });
+    // A surviving control hands over only for its own arrival or reveal while the reader stayed put.
+    // A removed control hands over to the nearest entry newly shown above, then to a surviving control or entry.
+    if (!controlLeft && !(canReveal && addedAbove)) return;
+    const target = addedAbove ?? this.loadMore.current ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
+    if (!(target instanceof HTMLElement)) return;
+    target.focus({ preventScroll: true });
+    if (canReveal && target !== this.root.current) {
       const targetScroller = scroller ?? scrollerOf(target);
-      if (targetScroller && target !== this.root.current) revealIfHidden(target, targetScroller);
+      const delta = targetScroller ? revealDeltaIfHidden(target, targetScroller) : 0;
+      if (targetScroller && delta !== 0) targetScroller.scrollTop += delta;
     }
   }
 
@@ -286,6 +323,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     if (visible.length === merged.length) return this.fetchNextPage(event);
     event.currentTarget.focus({ preventScroll: true });
+    this.pendingPress = { kind: 'reveal', position: this.viewPosition(), moved: false };
     this.setState({ startId: null });
   };
 
@@ -294,7 +332,18 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     if (!query || query.isFetchingNextPage) return;
     // Some browsers do not focus a clicked button; without focus the entries it loads could not take it over.
     event.currentTarget.focus({ preventScroll: true });
-    this.setState({ startId: null });
+    if (this.state.startId !== null) this.setState({ startId: null });
+    const lastPage = query.data?.pages.at(-1);
+    this.pendingPress =
+      this.runsOldToNew && lastPage
+        ? {
+            kind: 'page',
+            lastPage,
+            errorUpdateCount: query.errorUpdateCount,
+            position: this.viewPosition(),
+            moved: false,
+          }
+        : null;
     void query.fetchNextPage();
   };
 
@@ -323,7 +372,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         )}
 
         {query?.isFetchNextPageError && (
-          <LoadFailure>
+          <LoadFailure listMovesFocus>
             <Button
               ref={this.retryNextPage}
               type="button"
@@ -353,9 +402,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
 
   override render(): React.ReactElement {
     const { query, hasMore = false } = this.props;
-    const { answerFirst } = this;
+    const { runsOldToNew } = this;
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
-    const entries = answerFirst ? [...visible].reverse() : visible;
+    const entries = runsOldToNew ? [...visible].reverse() : visible;
     const hasHidden = visible.length < merged.length;
     const hasMorePages = query?.data ? query.hasNextPage === true : hasMore;
     const showLoadMore = hasHidden || hasMorePages;
@@ -374,9 +423,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
               </Button>
             </LoadFailure>
           )}
-          {answerFirst && control}
+          {runsOldToNew && control}
           {this.renderList(entries)}
-          {!answerFirst && control}
+          {!runsOldToNew && control}
         </>
       );
     } else if (query?.isPending) {
@@ -401,7 +450,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     } else if (query?.isError) {
       // D5: failure line only — retry is fetchNextPage for a next-page error, else refetch
       body = query.isFetchNextPageError ? (
-        <LoadFailure>
+        <LoadFailure listMovesFocus>
           <Button
             ref={this.retryNextPage}
             type="button"
@@ -482,9 +531,18 @@ function EntryListBody({
   );
 }
 
-function LoadFailure({ children }: { children: React.ReactNode }): React.ReactElement {
+const LEFT_TO_THE_LIST = () => null;
+
+/** `listMovesFocus`: `EntryList` itself moves focus on from the next-page retry, so the notice must not move it first. */
+function LoadFailure({
+  listMovesFocus = false,
+  children,
+}: {
+  listMovesFocus?: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
   const ref = React.useRef<HTMLDivElement>(null);
-  useFocusHandOver(ref);
+  useFocusHandOver(ref, listMovesFocus ? LEFT_TO_THE_LIST : undefined);
   return (
     <div ref={ref} role="alert" className="flex items-center justify-center gap-2 py-2 text-sm text-text-muted">
       <span>대화를 불러오지 못했습니다.</span>

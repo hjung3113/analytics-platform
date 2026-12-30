@@ -305,6 +305,32 @@ test.describe('HW Time saved views and shared conditions', () => {
   });
 });
 
+test('거절되는 저장에 Enter를 길게 눌러도 저장 요청은 한 번만 간다', async ({ page }) => {
+  await signInAs(page, 'engineer');
+  await page.addInitScript(() => {
+    Object.assign(window, { __saves: 0, __apE2E: { savedViews: (store: object) => Object.assign(Object.create(store), {
+      save: async () => {
+        (window as unknown as { __saves: number }).__saves++;
+        await new Promise(resolve => { setTimeout(resolve, 60); });
+        return { ok: false, reason: 'unavailable' };
+      },
+    }) } });
+  });
+  await openCycle(page);
+  const dialog = await startSave(page, 'E2E 거절');
+  await dialog.getByLabel('뷰 이름').focus();
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(33);
+  }
+  await page.keyboard.up('Enter');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  const saves = () => page.evaluate(() => (window as unknown as { __saves: number }).__saves);
+  expect(await saves()).toBe(1);
+  await page.keyboard.press('Enter');
+  await expect.poll(saves).toBe(2);
+});
+
 test.describe('06 §21 저장된 뷰 삭제 Undo', () => {
   test('삭제한 뷰를 되돌리면 목록에 다시 나타난다', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
@@ -421,7 +447,7 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(review.getByText('현재 화면: 신청본', { exact: true })).toBeVisible();
     const proposal = reviewScreen(adminPage);
     const lane = proposal.locator('[data-context-chip-lane]');
-    const period = lane.getByRole('button', { name: '기간 2026-09-25 → 2026-09-27 (2일)', exact: true });
+    const period = lane.getByRole('button', { name: '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', exact: true });
     const inlinePhoto = lane.getByRole('button', { name: PHOTO_CHIP, exact: true });
     const overflow = lane.getByRole('button', { name: /^조건 \d+개 더 보기$/ });
     const disclosure = adminPage.getByRole('dialog', { name: '나머지 조건', exact: true });

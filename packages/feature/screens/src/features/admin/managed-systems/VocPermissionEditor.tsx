@@ -1,4 +1,4 @@
-import { Button, Callout, Input, RadioGroup, RadioGroupItem, disambiguateLabels, personFallbackLabel, useRowFocus } from '@ap/ui';
+import { Button, Callout, Input, RadioGroup, RadioGroupItem, disambiguateLabels, personFallbackLabel, useRowRemoval } from '@ap/ui';
 import { LockKeyhole, Plus, X } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
@@ -11,7 +11,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
   const [query, setQuery] = useState('');
   const id = useId();
   const searchRef = useRef<HTMLInputElement>(null);
-  const removeFocus = useRowFocus(searchRef);
+  const removal = useRowRemoval(searchRef);
   const saved = state.saved(row.id, row.platform);
   const draft = state.drafts[row.id] ?? saved;
   const dirty = !sameVocSetting(draft, saved);
@@ -112,7 +112,7 @@ export function VocPermissionEditor({ row, state }: { row: SystemPermissionRow; 
               <td className="max-w-40 break-words py-1 pr-2">{label}</td>
               <td>{actor ? actor.role_level === 'admin' ? 'Admin' : actor.role_level === 'developer' ? 'Developer' : 'User' : '확인 필요'}</td>
               <td>{grant ? <FeatureTimestamp at={grant.granted_at} notation="list" /> : '미저장'}</td>
-              <td className="text-right"><Button ref={removeFocus} size="icon-sm" variant="subtle" aria-label={`${label} 제거`} disabled={peopleActionDisabled} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
+              <td className="text-right"><Button ref={removal.control(actorId)} size="icon-sm" variant="subtle" aria-label={`${label} 제거`} disabled={peopleActionDisabled} onClick={() => state.change(row.id, { ...draft, people: draft.people.filter(p => p !== actorId) })}><X aria-hidden /></Button></td>
             </tr>;
           })}</tbody>
         </table>}

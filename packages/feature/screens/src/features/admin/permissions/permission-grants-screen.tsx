@@ -88,6 +88,7 @@ export function PermissionGrantsScreen({
     activeTab,
     selected,
     selectedId,
+    selectedConfirmed,
     actorNames,
     resolveActorName,
     managedSystemNames,
@@ -281,6 +282,7 @@ export function PermissionGrantsScreen({
   const detail = selected ? (
     <PermissionGrantDetail
       permission={selected}
+      canDecide={selectedConfirmed}
       actorNames={actorNames}
       managedSystemNames={managedSystemNames}
       scopeTarget={scopeTarget(selected)}
@@ -457,7 +459,16 @@ export function PermissionGrantsScreen({
           <div className="p-4">
             {/* Clip, not hidden: a hidden card scrolls by the 1px below when focus reaches the last row. */}
             <Card className="overflow-clip">
-              <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
+              <PermissionListNotice
+                layout="panel"
+                admin={admin}
+                query={listQuery}
+                empty={visiblePermissions.length === 0}
+                copy={copy}
+                {...(visiblePermissions.length > 0 ? {
+                  retry: { label: copy.retry, run: () => void listQuery.refetch() },
+                } : {})}
+              />
               {/* The last row's line falls on the card's own border. */}
               <div className="-mb-px">
                 {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}

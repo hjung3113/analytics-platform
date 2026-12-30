@@ -1,20 +1,17 @@
 // Screen reads own server values. These budgets count the existing calls so deleting one also shrinks its exception.
 /** @type {Record<string, number>} */
 const CACHE_WRITE_BUDGETS = {
-  'features/findings/components/FindingDetail/FindingOwnerField.tsx': 1,
-  'features/findings/hooks/useFindingStatusMutation.ts': 1,
   'features/findings/hooks/useSurveyEvidence.ts': 1,
   'features/home/inboxReadState.ts': 1,
   'features/surveys/hooks/useSurveys.ts': 1,
   'features/surveys/policy/resultsReadDenial.ts': 2,
   'features/tasks/routes/task-requests/taskRequestReadState.ts': 2,
   'features/voc-cluster/hooks/evictDeniedClusterSuggestion.ts': 1,
-  'lib/api/admin-read-denial.ts': 2,
+  'lib/api/admin-session-query.ts': 1,
 };
 
 /** @type {Record<string, number>} */
 const SAVE_READ_BUDGETS = {
-  'features/findings/hooks/useEvidenceMutations.ts': 3,
   'features/integration/recovery/RecoveryPanel.tsx': 2,
 };
 

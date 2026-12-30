@@ -3,7 +3,7 @@ import { fetchEntityLinksBySource } from '../../../lib/api/entity-links';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
-import { useQuery } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../lib/query/use-read';
 
 export function SurveyOutcomeTaskSection({
   surveyId,
@@ -19,7 +19,7 @@ export function SurveyOutcomeTaskSection({
 }) {
   const { canLink } = useHostSeam();
   const hasDetailLink = outcomeTaskLink !== undefined;
-  const links = useQuery({
+  const links = useCheckQuery({
     queryKey: ['entity-links', 'source', 'survey', managedSystemId, surveyId],
     queryFn: ({ signal }) => fetchEntityLinksBySource('survey', surveyId, { signal }),
     enabled: !hasDetailLink,
@@ -27,7 +27,7 @@ export function SurveyOutcomeTaskSection({
   });
   const outcomeLink = hasDetailLink
     ? outcomeTaskLink ?? undefined
-    : (links.data?.items ?? []).find(
+    : (links.shown?.items ?? []).find(
         (link) =>
           link.source_type === 'survey' &&
           link.target_type === 'task' &&
@@ -41,7 +41,7 @@ export function SurveyOutcomeTaskSection({
         <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
       </section>
     );
-  if (!hasDetailLink && links.isError)
+  if (!hasDetailLink && links.failed)
     return (
       <section className={className}>
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>

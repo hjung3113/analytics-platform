@@ -11,6 +11,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 
 // What the real shell asks before panels nobody saved go away (#4638): the real menus, view selector, leave dialog and `beforeunload`.
+// `settle` waits until every call is answered, so the mock's delay is only waiting. A test of a waiting state holds the reply itself.
+vi.stubEnv('VITE_MOCK_LATENCY', '0');
 await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 // `main` registers the panels one menu lends another; the host it would start is replaced by the mount below.
 vi.mock('@ap/app-host', async original => {

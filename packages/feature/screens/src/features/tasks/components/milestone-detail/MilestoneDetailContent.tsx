@@ -1,3 +1,4 @@
+import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { DetailPanelSectionNav, EmptyState, NestedTextBlock, ProgressMeter } from '@ap/ui';
@@ -16,6 +17,7 @@ import type { UseMilestoneTitleEditResult } from './useMilestoneTitleEdit';
 interface MilestoneDetailContentProps {
   milestone: MilestoneDetailDto;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  readFailure: RereadFailure | null;
   actorNamesById: ReadonlyMap<string, string>;
   actorsPending?: boolean | undefined;
   managedSystemNamesById: ReadonlyMap<string, string>;
@@ -27,6 +29,7 @@ interface MilestoneDetailContentProps {
 export function MilestoneDetailContent({
   milestone,
   scrollRef,
+  readFailure,
   actorNamesById,
   actorsPending = false,
   managedSystemNamesById,
@@ -58,9 +61,11 @@ export function MilestoneDetailContent({
       />
       <div
         ref={scrollRef}
+        tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto px-6 pt-7 pb-8"
         data-testid="milestone-detail-scroll"
       >
+        {readFailure && <RereadFailedNotice failure={readFailure} detailRef={scrollRef} />}
         {/* CP-pixel finding 3 (.review/pixel-514-findings.md): the panel body
             carries the prototype's density (styles.css): .panel-scroll padding
             28/24/32 here, .panel-section 32px bottom rhythm (mb-8) on the

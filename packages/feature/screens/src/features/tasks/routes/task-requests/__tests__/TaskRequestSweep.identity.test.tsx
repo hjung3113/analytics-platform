@@ -246,7 +246,7 @@ describe('TaskRequestPanelBody, Outcome, and Properties unchecked person labels 
       };
       render(
         withClient(
-          <TaskRequestPanelBody
+          <TaskRequestPanelBody readReady
             item={BASE_REQUEST}
             names={names}
             currentActorId={null}
@@ -266,7 +266,7 @@ describe('TaskRequestPanelBody, Outcome, and Properties unchecked person labels 
   it('shows «…» while pending in panel and properties and updates when actors arrive late', () => {
     const view = render(
       withClient(
-        <TaskRequestPanelBody
+        <TaskRequestPanelBody readReady
           item={BASE_REQUEST}
           names={{ actorsById: {}, managedSystemsById: {}, actorsPending: true }}
           currentActorId={null}
@@ -281,7 +281,7 @@ describe('TaskRequestPanelBody, Outcome, and Properties unchecked person labels 
 
     view.rerender(
       withClient(
-        <TaskRequestPanelBody
+        <TaskRequestPanelBody readReady
           item={BASE_REQUEST}
           names={{
             actorsById: {
@@ -308,11 +308,12 @@ describe('TaskRequestPanelBody, Outcome, and Properties unchecked person labels 
     'validates decider UserChip in TaskRequestPropertiesSection when display_name is %s',
     (_kind, rawName) => {
       render(
-        <TaskRequestPropertiesSection
+        withClient(
+        <TaskRequestPropertiesSection assign={undefined}
           item={BASE_REQUEST}
           names={{ actorsById: {}, managedSystemsById: {} }}
           reviewer={{ id: DECIDER_ID, display_name: rawName, email: 'chip.decider@example.test' }}
-        />,
+        />),
       );
 
       expect(screen.getByText('chip.decider')).toBeInTheDocument();
@@ -575,13 +576,15 @@ describe('useTaskRequestConversion acknowledgement', () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
-      () => useTaskRequestConversion({ item: { ...BASE_REQUEST, status: 'approved' }, currentRole: 'admin' }),
+      () => useTaskRequestConversion({ readReady: true, item: { ...BASE_REQUEST, status: 'approved' }, currentRole: 'admin' }),
       { wrapper },
     );
 
+    act(() => result.current.setOpen(true));
     act(() => {
       result.current.setTitle('전환된 작업');
     });
+    await waitFor(() => expect(result.current.canSubmit).toBe(true));
     act(() => {
       result.current.submit({ preventDefault: () => undefined } as React.FormEvent<HTMLFormElement>);
     });

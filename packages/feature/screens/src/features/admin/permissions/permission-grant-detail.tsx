@@ -58,6 +58,7 @@ type GrantCopy = typeof PERMISSION_GRANTS_COPY[keyof typeof PERMISSION_GRANTS_CO
 
 export function PermissionGrantDetail({
   permission,
+  canDecide = true,
   actorNames,
   managedSystemNames,
   scopeTarget,
@@ -69,6 +70,7 @@ export function PermissionGrantDetail({
   renderDetail,
 }: {
   permission: ActivePermission;
+  canDecide?: boolean;
   actorNames: Record<string, string>;
   managedSystemNames: Record<string, string>;
   scopeTarget: string | null;
@@ -189,6 +191,7 @@ export function PermissionGrantDetail({
       <PermissionGrantActionForm
         key={`${kind}:${item.id}`}
         kind={kind}
+        canDecide={canDecide}
         id={item.id}
         actorId={item.actor_id}
         impactText={revokeImpact}

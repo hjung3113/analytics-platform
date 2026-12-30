@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { group, installResizeObserver, mountDock, row } from './harness';
 
@@ -15,7 +15,8 @@ describe('DockLayout group observation', () => {
     const before = Array.from(document.querySelectorAll('.dv-groupview'));
     expect(before).toHaveLength(2);
     const strips = before.map(group => group.querySelector('.dv-tabs-and-actions-container')!);
-    for (const strip of strips) expect(observer.observed(strip)).toBe(true);
+    // The groups register in a passive effect, which React may run after the tabs are in the document.
+    await waitFor(() => { for (const strip of strips) expect(observer.observed(strip)).toBe(true); });
 
     view.controls.setLayout(row([100], group(['a'])));
     const removedStrip = strips[1]!;

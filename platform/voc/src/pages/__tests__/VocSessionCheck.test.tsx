@@ -61,6 +61,7 @@ beforeEach(() => {
     if (path.startsWith('/vocs?')) return Response.json({ items: [ROW], page: { has_more: false } });
     if (path.startsWith('/me/permissions/check')) return Response.json({ state: 'approved', decision: { allow: true } });
     if (path.startsWith('/actors')) return Response.json({ actors: [] });
+    if (path.startsWith(`/analytics-areas?managed_system_id=${SYSTEM}&`)) return Response.json({ items: [], total: 0 });
     if (path.includes('/conversation')) return Response.json({ items: [], page: { has_more: false } });
     return Response.json({ code: 'internal.unexpected', message: 'not mocked' }, { status: 500 });
   }));

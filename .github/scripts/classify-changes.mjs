@@ -1,7 +1,7 @@
 // CI `changes` job (#671 B6, #1018, #1019): decides which parts of ci.yml do real work. Node builtins only (the job has no setup-node or install).
 //
 //   code  'false' only for a pull request with a non-empty diff whose every file is Markdown or under .agents/ and none is a Markdown file
-//         that code or a test reads (CODE_READS_MD, #1884); the heavy steps then skip.
+//         that code or a test reads (CODE_READS_MD or the ops fixture manifest, #1884); the heavy steps then skip.
 //   site  'false' only for a pull request with a non-empty diff that touches nothing the intro-site captures depend on (#608).
 //   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs, outside-consumer check and upgrade gate read
 //         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, .nvmrc, root package.json, lockfile,
@@ -22,13 +22,18 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import opsInstallationFiles from '../../ops/platform-api/scripts/backup/installation-files.json' with { type: 'json' };
 import { SDK_PACKAGES, releasePackages } from '../../tooling/sdk/sdk-exports.mjs';
 
 export const DOCS_ONLY = /(\.md$|^\.agents\/)/;
 // The packer copies the README of each SDK package into its tarball and refuses one that needs the repository (sdk-pack.mjs, #4467).
 const PACKED_README = new RegExp(`^packages/sdk/(?:${SDK_PACKAGES.join('|')})/README\\.md$`);
+// Route docs read by the backup suite from the same manifest that builds its private installation.
+const OPS_TEST_DOCS = new Set(opsInstallationFiles
+  .filter((file) => file.endsWith('.md'))
+  .map((file) => `ops/platform-api/${file}`));
 // Markdown (or another docs-only path) that code or a test reads as input (#1884): a PR that changes only these must still run the tests, or main is the first to fail.
-// When a test or script starts reading another .md file, add its path here; the self-test checks each pattern still matches a tracked file.
+// When another test or script starts reading a .md file, add its path here; the self-test checks each pattern still matches a tracked file.
 export const CODE_READS_MD = [
   PACKED_README,
   /^(menus\/[^/]+\/[^/]+|platform\/[^/]+)\/CHANGELOG\.md$/, // tooling/gen-menu repo-invariants: first heading = package.json version
@@ -45,7 +50,7 @@ export const CODE_READS_MD = [
   /^docs\/contract\//, // storybook design-sources and guidance tests: quoted contract rules
   /^\.agents\/conductor\/conductor\.json$/, // pr-guard self-test and review row: lanes.tier_full_regex (#3746); .agents/ is docs-only
 ];
-const docsOnly = (file) => DOCS_ONLY.test(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));
+const docsOnly = (file) => DOCS_ONLY.test(file) && !OPS_TEST_DOCS.has(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));
 // Feature screen sources are bundled into the demo through the `@` alias; GLOSSARY.md feeds the site's banned-term check.
 const SITE_DIRS = /^(menus|platform|packages|apps\/feature-screens|apps\/platform-web|site|tooling|patches)\//;
 const SITE_FILES = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|GLOSSARY\.md|apps\/platform-e2e\/package\.json|\.github\/workflows\/(ci|pages)\.yml)$/;
@@ -69,7 +74,7 @@ export function sdkChanged({ event, files }) {
 // input, so a new tree is built until it is ruled out here.
 const NOT_SHIPPED = /\.md$|(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$|(?:^|\/)(?:vitest|eslint)\.[\w.]+$/;
 const OUTSIDE_BUNDLE = /^(?:\.agents|\.planning|\.github|docs|ops|site|tooling|apps\/(?!platform-web\/)[^/]+)\//;
-const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$)/;
+const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$|ops\/platform-api\/scripts\/release\/web-image-output-check\.mjs$|tooling\/sdk\/build-output-scan\.mjs$)/;
 export const isBundleInput = (file) => !NOT_SHIPPED.test(file) && (!OUTSIDE_BUNDLE.test(file) || BUNDLE_STEP_FILES.test(file));
 
 /** 'false' only for a pull request with a known, non-empty diff that changes no input of the real bundle; anything else builds it. */
@@ -380,6 +385,11 @@ function selfTest() {
   check('pr: log-knowledge API doc → code=true', pr(['docs/architecture/platform-api/api/log-knowledge.md']).code, T);
   check('pr: log-knowledge design v0.6 → code=true', pr(['docs/design/features/log-knowledge-hub/design-v0.6-candidate.md']).code, T);
   check('pr: kit README → code=true', pr(['tooling/sdk/fixtures/out-of-repo-assembly/kit/README.md']).code, T);
+  check('pr: backup-restore-upgrade runbook → code=true', pr(['ops/platform-api/docs/release/backup-restore-upgrade.md']).code, T);
+  check('pr: release run-guide → code=true', pr(['ops/platform-api/docs/release/run-guide.md']).code, T);
+  check('pr: other ops release doc (not read by backup tests) → code=false', pr(['ops/platform-api/docs/release/failed-jobs-replay.md']).code, F);
+  check('pr: unrelated Markdown symlink under ops release docs → code=false', pr(['ops/platform-api/docs/release/dangling-link.md']).code, F);
+  check('pr: ops script guide only → code=false', pr(['ops/platform-api/scripts/AGENTS.md']).code, F);
   check('pr: CHANGELOG + other docs → code=true', pr(['docs/a.md', 'menus/mars/hw-time/CHANGELOG.md']).code, T);
   check('pr: menu README (not read by code) → code=false', pr(['menus/mars/hw-time/README.md']).code, F);
   check('pr: nested menu CHANGELOG (not a package root) → code=false', pr(['menus/mars/hw-time/docs/CHANGELOG.md']).code, F);
@@ -442,7 +452,7 @@ function selfTest() {
   const bundle = (event, files) => bundleChanged({ event, files });
   for (const f of ['menus/mars/hw-time/src/a.tsx', 'platform/home/src/a.ts', 'packages/sdk/kernel/src/a.ts', 'packages/feature/screens/src/a.css', 'apps/platform-web/index.html',
     'apps/platform-web/scripts/start-graph.ts', 'apps/platform-web/vite.config.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.nvmrc', 'patches/x.patch', 'tooling/tsconfig/base.json',
-    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
+    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'ops/platform-api/scripts/release/web-image-output-check.mjs', 'tooling/sdk/build-output-scan.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
   for (const f of ['docs/a.md', '.agents/skills/x/run.sh', 'menus/mars/hw-time/CHANGELOG.md', 'packages/sdk/ui/README.md', 'packages/sdk/kernel/src/__tests__/a.ts', 'platform/home/src/a.test.tsx',
     'packages/sdk/ui/src/a.stories.tsx', 'menus/mars/hw-time/vitest.config.ts', 'packages/sdk/ui/vitest.setup.ts', 'menus/mars/hw-time/eslint.config.js', 'apps/platform-api/src/a.ts', 'apps/platform-e2e/tests/a.spec.ts', 'ops/platform-api/paths.mjs', 'site/index.html', 'tooling/storybook/src/a.ts',
     'tooling/eslint/src/prefix.js', 'tooling/scripts/check-lazy-chunks.mjs', '.github/workflows/pages.yml', '.planning/a.json']) check(`bundle: pr ${f} → false`, bundle('pull_request', [f]), F);

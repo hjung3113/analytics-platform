@@ -1,5 +1,5 @@
 import { apiPath } from '../../../lib/api/path';
-import { apiRequest } from '../../../lib/api/client';
+import { apiRequest, captureApiSession } from '../../../lib/api/client';
 import {
   type RestoreVocClusterSuggestionRequest,
   restoreVocClusterSuggestionResponseSchema,
@@ -28,8 +28,10 @@ export function useRestoreClusterSuggestion() {
           },
         )
       ).data,
-    onError: (error, intent) => { void evictDeniedClusterSuggestion(client, error, intent); },
-    onSuccess: (_result, intent) => {
+    onMutate: () => captureApiSession(),
+    onError: (error, intent, isCurrent) => { void evictDeniedClusterSuggestion(client, error, intent, isCurrent); },
+    onSuccess: (_result, intent, isCurrent) => {
+      if (!isCurrent?.()) return;
       intent.onSaved?.();
       void client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
     },

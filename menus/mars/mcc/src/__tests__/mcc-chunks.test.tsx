@@ -22,7 +22,8 @@ import {
 } from '@ap/kernel';
 // eslint-disable-next-line no-restricted-imports -- this test joins the mock server, the Kernel hook and the decoding; pages still never import the mock.
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { MCC_BARS_DICTIONARY, MCC_CONTEXT, MCC_PERMISSION, mcc, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_BARS_DICTIONARY, mcc, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_CONTEXT, MCC_PERMISSION } from '../permission';
 import { mccRowBasis } from '../rowBases';
 import { decodeMccBars, readMccSummary, type MccSummary } from '../summary';
 import { bumpMccChunkVersion, generateMccBars, mccMock, resetMccChunkVersions } from './mock';

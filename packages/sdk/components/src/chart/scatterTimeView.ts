@@ -3,9 +3,10 @@ import { prefersReducedMotion } from '@ap/ui';
 import { observeDockPanelGeometry, RESIZE_END } from '../dock/panelGeometry';
 import { engineClosing } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
+import { timeWheelAction } from './input/chartActions';
 import { actionOf, chartKeymap, readChartKeys, type ChartKeymap } from './input/chartKeymap';
 import { createHeldKeys } from './input/heldKeys';
-import { alignedGrid, drawnTimes } from './scatterTimeAxis';
+import { alignedGrid, drawnTimes, PLOT_EPSILON, type AlignedGrid } from './scatterTimeAxis';
 import { SETTLED_MS, storeOf, type TimelineView } from './timeline/timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timeline/timelineWheel';
 
@@ -26,6 +27,11 @@ export const SCATTER_VIEW_SETTLED_FROM = 0;
 
 function sameTime(a: readonly [number, number] | null, b: readonly [number, number] | null): boolean {
   return a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
+}
+
+function sameGrid(a: AlignedGrid | null, b: AlignedGrid | null): boolean {
+  return a === b || (a !== null && b !== null && a.width === b.width
+    && Math.abs(a.left - b.left) <= PLOT_EPSILON && Math.abs(a.right - b.right) <= PLOT_EPSILON);
 }
 
 export type ScatterTimeViewBinding = {
@@ -93,7 +99,7 @@ export function bindScatterTimeView(
   function sync() {
     if (destroyed || instance.isDisposed?.()) return;
     const drawn = drawnTimes.get(dom), aligned = alignedGrid(dom, store.plot);
-    if (!drawn || !sameTime(drawn.time, store.settledTime) || drawn.aligned?.left !== aligned?.left || drawn.aligned?.right !== aligned?.right) {
+    if (!drawn || !sameTime(drawn.time, store.settledTime) || !sameGrid(drawn.aligned, aligned)) {
       instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
       instance.getZr().flush();
     }
@@ -114,14 +120,14 @@ export function bindScatterTimeView(
     const py = event.clientY - bounds.top;
     if (px < rect.x || px > rect.x + rect.width || py < rect.y || py > rect.y + rect.height) return;
 
-    const action = actionOf(keymap, {
+    const action = timeWheelAction(actionOf(keymap, {
       kind: 'wheel',
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
       shiftKey: event.shiftKey,
       altKey: event.altKey,
-    }, heldKeys.get().held);
-    if (action !== 'time.zoom' && action !== 'both.zoom' && action !== 'time.pan') return;
+    }, heldKeys.get().held));
+    if (!action) return;
 
     const turn = wheelTurn(event, true);
     if (!turn) return;

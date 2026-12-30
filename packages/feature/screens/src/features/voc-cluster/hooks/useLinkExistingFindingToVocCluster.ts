@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
 // useLinkExistingFindingToVocCluster — command-only association that refreshes
 // the cluster detail so its backend-authorized linked_findings are rendered.
@@ -11,7 +12,7 @@ import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 
 export interface LinkExistingFindingToVocClusterVariables {
-  clusterId: string;
+  cluster: Decided<string>;
   findingId: string;
 }
 
@@ -20,7 +21,7 @@ export function useLinkExistingFindingToVocCluster(args?: {
 }): UseMutationResult<LinkedFindingDto, ApiError, LinkExistingFindingToVocClusterVariables> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ clusterId, findingId }) => {
+    mutationFn: async ({ cluster: { value: clusterId }, findingId }) => {
       const response = await apiClient<LinkedFindingDto>(
         'POST',
         apiPath`/voc-clusters/${clusterId}/link-finding`,
@@ -31,7 +32,7 @@ export function useLinkExistingFindingToVocCluster(args?: {
       );
       return response.data;
     },
-    onSuccess: (_finding, { clusterId }) => {
+    onSuccess: (_finding, { cluster: { value: clusterId } }) => {
       invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({

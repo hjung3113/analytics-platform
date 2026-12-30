@@ -9,4 +9,4 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 export type TimelineOverlay =
   | { kind: 'instant'; id: string; time: number; laneId?: string; colorToken?: ThemeColorToken; dash?: boolean | number[]; label?: string }
   | { kind: 'range'; id: string; start: number; end: number; laneId?: string; colorToken?: ThemeColorToken; label?: string }
-  | { kind: 'segments'; id: string; segmentIds: string[]; colorToken?: ThemeColorToken; style: 'outline' | 'fill' };
+  | { kind: 'segments'; id: string; segmentIds: string[]; colorToken?: ThemeColorToken; style: 'outline' | 'fill'; dash?: boolean | number[]; weight?: 'strong' };
