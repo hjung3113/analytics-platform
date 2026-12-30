@@ -10,7 +10,7 @@ import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import type { GroupHeading } from './timelineFold';
 import type { GestureOf } from './timelineGestures';
-import { fitBar, fitRange, NAME_PITCH } from './timelineFit';
+import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
@@ -18,6 +18,7 @@ import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineT
 import { namedTicks, timelineTicks, type NamedTicks } from './timelineTicks';
 import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPixel, rowValueText, rowValuesWidth, type RowValues } from './timelineRowValues';
 import { drawRowStretches } from './timelineRowStretches';
+import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
@@ -70,6 +71,7 @@ export type TimelineState = {
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
   rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
+  barLabels?: readonly (string | undefined)[]; barLabelFont?: number;
   rowPresentation?: {
     /** Only these names rest in the gutter. Otherwise the row's own name is shown at the active rows. */
     restingNames?: ReadonlyMap<string, string>;
@@ -143,6 +145,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
+  const barLabels = timelineBarLabelPainter();
   function pixelColors() {
     colors ??= {
       bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.color))]),
@@ -315,6 +318,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const from = Math.max(done, Math.floor((left - frame.gutter) * frame.ratio)), to = Math.min(width, Math.ceil((right - frame.gutter) * frame.ratio));
       stretch(ctx, frame, strip, clear ??= newSheet(true), 0, from, to); done = Math.max(done, to);
     }
+    if (state.barLabels) {
+      barLabels.draw(ctx, strip, state.barLabels, Math.round(frame.gutter * frame.ratio), pixelColors().bars, host.font(), host.color);
+    }
     write();
     const band = stretchBandHeight(strip.frame.rowHeight);
     if (band && state.rowStretches?.size) {
@@ -456,18 +462,21 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (quiet && !resting) continue;
       if (!quiet) valueLabels?.push({ row, top: row * high });
       else if (resting) restingNames.push({ row, text: resting, top: row * high, bottom: row * high + size });
-      const note = !quiet && entry && size >= 2 * NAME_PITCH ? notes?.get(entry.id) : undefined;
+      const paired = !quiet && !!notes && high >= NAME_PAIR_HEIGHT;
+      const note = paired && entry ? notes.get(entry.id) : undefined;
       const at = row / every % labels.length, label = itemAt(labels, at), short = resting ?? state.nameOf(row), name = resting ?? entry?.label ?? '';
-      const mark = JSON.stringify([row, high, short, name, note]); used.add(at);
+      const mark = JSON.stringify([row, high, short, name, note, paired]); used.add(at);
       label.hidden = false; if (written[at] === mark) continue;
       written[at] = mark;
       writeName(label, name, short);
-      label.style.lineHeight = `${note ? size / 2 : size}px`;
-      label.style.height = `${size}px`;
-      label.style.top = `${row * high}px`;
-      if (note) {
+      label.style.lineHeight = `${paired ? NAME_PITCH : size}px`;
+      label.style.height = `${paired ? NAME_PAIR_HEIGHT : size}px`;
+      label.style.top = `${row * high + (paired ? (high - NAME_PAIR_HEIGHT) / 2 : 0)}px`;
+      if (paired) {
         const caption = document.createElement('span');
-        caption.className = 'block truncate'; caption.textContent = note; caption.title = note;
+        caption.className = 'block truncate';
+        if (note) { caption.textContent = note; caption.title = note; }
+        else caption.style.height = `${NAME_PITCH}px`;
         label.prepend(caption);
       }
     }
@@ -721,7 +730,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     right: {
       width: available => rowValuesWidth(available, state.rowValues),
       header: (ctx, frame) => { if (state.rowValues) values.header(ctx, frame, state.rowValues, host, activeLabels()); },
-      rows: (ctx, frame) => { if (state.rowValues) values.draw(ctx, frame, state.rowValues, state.layout.rows, stripFrame(frame), valueLabels ?? [], host, activeLabels()); },
+      rows: (ctx, frame) => {
+        if (!state.rowValues) return;
+        const dense = activeLabels();
+        values.draw(ctx, frame, state.rowValues, state.layout.rows, stripFrame(frame), valueLabels ?? [], host,
+          { dense, paired: !dense && !!state.rowPresentation?.nameNotes });
+      },
       hover: values.hover,
     },
     analysis: {
@@ -749,6 +763,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       colors = null;
       sheets.clear();
       values.restyle();
+      if (appearanceChanged) barLabels.restyle();
       if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
     },
     drawHeader, drawRows, drawnNothing: () => { drawn = null; pointedRow = undefined; values.clear(); publishOverviewFrame(); }, drawMarks, drawSelection, hoverAt,
@@ -910,6 +925,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     if (next.rowValues && next.nameOf !== last.nameOf) values.restyle();
     if (next.rowStretches !== last.rowStretches) host.schedule();
+    const labelFontChanged = !!next.barLabels && next.barLabelFont !== last.barLabelFont;
+    if (labelFontChanged) barLabels.restyle();
+    if (next.barLabels !== last.barLabels || labelFontChanged) host.schedule();
     if (next.rowPresentation !== last.rowPresentation) {
       if (next.rowPresentation?.plotNotes !== last.rowPresentation?.plotNotes) named = '';
       host.schedule();

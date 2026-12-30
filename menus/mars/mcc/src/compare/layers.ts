@@ -168,7 +168,8 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
     paint: { palette, colorOf: new Map([[key, Uint8Array.from(placed, bar => color.get(bar.motion) ?? remainder)]]) },
     rowKey: (id: string) => keys.get(id),
   } satisfies Pick<TimelineProps, 'data' | 'rows' | 'paint' | 'rowKey'>;
-  return { ...timeline, rowStretches, omitted, outOfOrder, lanes: aligned?.lanes ?? [] };
+  const barLabels = palette.map(entry => entry.colorToken === 'chart-remainder' ? undefined : entry.label);
+  return { ...timeline, barLabels, rowStretches, omitted, outOfOrder, lanes: aligned?.lanes ?? [] };
 }
 
 export function compareValueColumn(

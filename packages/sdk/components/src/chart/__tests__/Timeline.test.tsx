@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { chartColorContrast } from '../chartColorContrast';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { TimelineOverview } from '../timeline/TimelineOverview';
@@ -27,6 +28,7 @@ const pictures = new Map<HTMLCanvasElement, ImageData>();
 const pictureBuffers = new WeakMap<HTMLCanvasElement, ArrayBufferLike>();
 let plotUpload: ((image: ImageData, rect: number[]) => void) | undefined;
 let plotDraw: ((target: HTMLCanvasElement, rect: number[]) => void) | undefined;
+let barText: { widths: ReadonlyMap<string, number>; drawn: Map<string, unknown> } | undefined;
 function picturePixels(canvas: HTMLCanvasElement) {
   const image = pictures.get(canvas);
   const data = image?.width === canvas.width && image.height === canvas.height ? image.data : new Uint8ClampedArray();
@@ -48,7 +50,7 @@ function picturePixels(canvas: HTMLCanvasElement) {
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
-  logs.clear(); pictures.clear(); plotUpload = undefined; plotDraw = undefined; counter = 0; queue = new Map();
+  logs.clear(); pictures.clear(); plotUpload = undefined; plotDraw = undefined; barText = undefined; counter = 0; queue = new Map();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
@@ -74,8 +76,21 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     if (!logs.has(this)) logs.set(this, []);
     const log = logs.get(this)!;
+    let fill: unknown;
     return new Proxy(recordingContext(log) as object, {
+      set: (target, key, value) => {
+        if (key === 'fillStyle') fill = value;
+        return Reflect.set(target, key, value);
+      },
       get: (target, key) => {
+        if (barText && key === 'measureText') return (value: string) => {
+          log.push(['measureText', value]);
+          return { width: barText?.widths.get(value) ?? 100 };
+        };
+        if (barText && key === 'fillText') return (value: string, ...args: number[]) => {
+          barText?.drawn.set(value, fill);
+          log.push(['fillText', value, ...args]);
+        };
         if (key === 'drawImage') return (image: HTMLCanvasElement, ...rect: number[]) => {
           plotDraw?.(this, rect);
           if (logs.get(image)?.some(([op, , , width, height]) => op === 'rect' && width === 2 && height === 2)) log.push(['drawDots']);
@@ -133,6 +148,107 @@ describe('compared rows', () => {
       '9a7bf83dfc8ddfe851b21916a1b5f5868d62cd98156b0b296fe500cf482dd05e',
       '976a2bcc3f9bb2a696a224ce873f1000c6285472faab6eab22c31b1a146a6d63',
     ]);
+  });
+
+  it('keeps same-color neighbors separate when their bars are too short for a whole label', () => {
+    barText = { widths: new Map([['Motion', 5]]), drawn: new Map() };
+    const bars = { ...chunk, start: Float64Array.of(10 * S, 15 * S), end: Float64Array.of(15 * S, 20 * S) };
+    shown({ data: { ...data, chunks: [bars] },
+      rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      view: new TimelineViewStore({ rowHeight: 40 }), paint: { ...paint, colorOf: new Map() }, barLabels: ['Motion'] });
+    expect(barText.drawn.has('Motion')).toBe(false);
+  });
+
+  it('places overlapping bar labels in their separate painted lines', () => {
+    barText = { widths: new Map([['First', 24], ['Second', 30]]), drawn: new Map() };
+    const overlapping = { ...chunk, start: Float64Array.of(10 * S, 40 * S), end: Float64Array.of(80 * S, 100 * S) };
+    shown({ data: { ...data, chunks: [overlapping] },
+      rows: { rows: rows.rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      view: new TimelineViewStore({ rowHeight: 40 }), barLabels: ['First', 'Second'] });
+    expect(logs.get(plot())?.filter(([op, text]) => op === 'fillText' && (text === 'First' || text === 'Second')))
+      .toEqual([['fillText', 'First', 220.5, 10.5], ['fillText', 'Second', 245.5, 29]]);
+  });
+
+  it('draws 50 bar labels with one text measurement and reuses it on a warm frame', () => {
+    barText = { widths: new Map([['Motion', 20]]), drawn: new Map() };
+    const size = 50;
+    const bars = { ...chunk, start: new Float64Array(size).fill(10 * S), end: new Float64Array(size).fill(80 * S), barId: (i: number) => String(i) };
+    const many = {
+      rows: Array.from({ length: size }, (_, i) => ({ id: String(i), label: `Row ${i}` })),
+      placements: new Map([['k', { row: Uint32Array.from({ length: size }, (_, i) => i) }]]),
+    };
+    const view = new TimelineViewStore({ rowHeight: 40 });
+    const props = { data: { ...data, chunks: [bars] }, rows: many, view, height: 2040, paint: { ...paint, colorOf: new Map() } };
+    const { rerender } = shown(props);
+    const count = () => ['fillText', 'measureText'].map(method =>
+      logs.get(plot())?.filter(([op, text]) => op === method && text === 'Motion').length);
+    const calls = () => logs.get(plot())?.length ?? 0;
+    const clear = () => logs.forEach(ops => { ops.length = 0; });
+    clear();
+    act(() => { view.set({ time: [0, 300 * S] }); }); flush();
+    expect(count()).toEqual([0, 0]);
+    const without = calls();
+    clear();
+    rerender(tree({ ...props, barLabels: ['Motion'] })); flush();
+    expect(count()).toEqual([50, 1]);
+    clear();
+    act(() => { view.set({ time: [0, 290 * S] }); }); flush();
+    expect(count()).toEqual([50, 0]);
+    expect(calls() - without).toBe(105);
+  });
+
+  it.each([8, 32, 40])('fits whole bar labels on the drawn strip at %s px through a moving frame', height => {
+    barText = { widths: new Map([['Motion', 25], ['Too wide', 100]]), drawn: new Map() };
+    const view = new TimelineViewStore({ rowHeight: height });
+    const spans = new Map([['r0', [{ from: 10 * S, to: 90 * S, text: 'Module' }]]]);
+    const onSelectBar = vi.fn();
+    shown({ view, barLabels: ['Motion', 'Too wide'], rowStretches: spans, onSelectBar, selectedBarId: 'a',
+      overlays: [{ kind: 'segments', id: 'extreme', segmentIds: ['a'], style: 'outline' }] });
+    const words = (word: string) => logs.get(plot())?.filter(([op, text]) => op === 'fillText' && text === word) ?? [];
+    expect(words('Motion')).toHaveLength(height === 40 ? 2 : height === 32 ? 1 : 0);
+    expect(words('Too wide')).toEqual([]);
+    if (height === 40) {
+      const x = Number(words('Motion')[0]?.[2]), y = Number(words('Motion')[0]?.[3]);
+      fireEvent.pointerDown(plot(), { ...point(20), clientX: x, clientY: y });
+      fireEvent.pointerUp(plot(), { ...point(20), clientX: x, clientY: y });
+      expect(onSelectBar).toHaveBeenCalledWith('a');
+      expect(logs.get(plot().nextElementSibling as HTMLCanvasElement)?.some(([op]) => op === 'strokeRect')).toBe(true);
+      logs.forEach(ops => { ops.length = 0; });
+      act(() => { view.set({ time: [0, 250 * S] }); }); flush();
+      expect(words('Motion')).toHaveLength(2);
+      expect(words('Motion')[0]?.[2]).toBeGreaterThan(x);
+      expect(logs.get(plot())?.filter(([op, text]) => op === 'measureText' && text === 'Motion')).toEqual([]);
+      logs.forEach(ops => { ops.length = 0; });
+      act(() => { view.set({ time: [38 * S, 280 * S] }); }); flush();
+      expect(words('Motion')).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    ['255 255 255', '16 19 27', '200 105 10', '48 166 149', 'rgb(222,165,108)', 'rgb(131,202,191)'],
+    ['24 28 36', '232 238 246', '200 105 10', '48 166 149', 'rgb(130,74,20)', 'rgb(48,166,149)'],
+  ])('paints readable Vent and Get text against the theme with card %s', (surface, foreground, orange, teal, vent, get) => {
+    barText = { widths: new Map([['Vent', 20], ['Get', 16]]), drawn: new Map() };
+    const colors = { 'surface-card': surface, 'text-primary': foreground, 'text-on-accent': '255 255 255',
+      'chart-series-3': orange, 'chart-series-2': teal };
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(element => {
+      const style = computed(element);
+      const property = style.getPropertyValue.bind(style);
+      style.getPropertyValue = name => {
+        const token = name.slice(2) as keyof typeof colors;
+        return colors[token] ?? property(name);
+      };
+      return style;
+    });
+    shown({ view: new TimelineViewStore({ rowHeight: 40 }), barLabels: ['Vent', 'Get'], paint: {
+      ...paint, palette: [
+        { label: 'Vent', colorToken: 'chart-series-3', emphasis: false, soft: true },
+        { label: 'Get', colorToken: 'chart-series-2', emphasis: false, soft: surface.startsWith('255') },
+      ],
+    } });
+    expect(chartColorContrast(String(barText.drawn.get('Vent')), vent)).toBeGreaterThanOrEqual(4.5);
+    expect(chartColorContrast(String(barText.drawn.get('Get')), get)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('keeps the whole view through drawing, late chunks, a person zooming, and undo', () => {

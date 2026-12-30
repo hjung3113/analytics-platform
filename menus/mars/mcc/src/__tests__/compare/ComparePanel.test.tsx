@@ -180,6 +180,33 @@ it('keeps the result before the jump on the Motion line and only extrema in View
   expect([...document.querySelectorAll('[role="menuitemradio"]')]).toHaveLength(0);
 });
 
+it('reserves full wafer results ahead of the extrema with two Lots and synthetic wafer names', async () => {
+  recordCompareFrames(1114);
+  load(async req => {
+    if (req.endpoint !== 'mcc.waferVisits' && req.endpoint !== 'mcc.lotVisits') return reply(req);
+    const long = visits.map((visit, i) => ({ ...visit, waferName: `WF-ABCDEF0${i + 1}` }));
+    return accepted(packColumnarRows(req.endpoint === 'mcc.waferVisits' ? long
+      : (req.params as { visitId: string }).visitId === 'third' ? long.slice(2) : long.slice(0, 2),
+    { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+  });
+  await open(); await selected();
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const trigger = () => host.querySelector<HTMLButtonElement>('[data-compare-result] button');
+  key(named('보기'), 'Enter');
+  await wait(() => expect(!!named('최소·최대: 끔')).toBe(true));
+  click('최소·최대: 끔');
+  await wait(() => {
+    expect(trigger()?.textContent).toMatch(/^Lot B가 3초 더 김 · WF-ABCDEF01 · 2초 · 중앙값과 같음 · 최소 · 최대/u);
+    expect(trigger()?.querySelector('.whitespace-nowrap')?.textContent).toBe('Lot B가 3초 더 김 · WF-ABCDEF01 · 2초 · 중앙값과 같음');
+    expect(trigger()?.querySelector('.truncate')?.textContent).toMatch(/최대 WF-ABCDEF03.*최소 WF-ABCDEF01/u);
+  });
+  click('wafer 비교');
+  await wait(() => expect(trigger()?.querySelector('.whitespace-nowrap')?.textContent)
+    .toBe('중앙 3.5초 (2/3) · WF-ABCDEF01 · 2초 · 중앙값보다 −1.5초'));
+  act(() => trigger()?.click());
+  await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toBe(trigger()?.title));
+});
+
 it('keeps space before Lot B and shows each wafer’s signed difference from the visible wafer median', async () => {
   const frames = recordCompareFrames();
   load(); await open(); await selected();
@@ -193,8 +220,39 @@ it('keeps space before Lot B and shows each wafer’s signed difference from the
   });
 });
 
+it('centers 16 px wafer pairs on both sides and gives up the upper line first', async () => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  click('wafer 비교');
+  const left = () => [...compare()?.querySelectorAll<HTMLElement>('.overflow-y-auto .absolute') ?? []]
+    .find(node => node.firstElementChild?.textContent === '31초' && node.textContent.endsWith('W1'));
+  await wait(() => {
+    expect(left()?.style.top).toBe('4px');
+    expect(left()?.style.lineHeight).toBe('16px');
+    expect(frames.positions('−1.5')).toEqual([12]);
+    expect(frames.positions('2초')).toContain(28);
+    expect(frames.positions('+1.5')).toEqual([92]);
+    expect(frames.labels()).toContain('Purge');
+  });
+  const shrink = () => act(() => {
+    compare()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true, bubbles: true }));
+    compare()?.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true, bubbles: true }));
+  });
+  shrink();
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(120 / 1.15));
+  frames.clear();
+  shrink();
+  await wait(() => {
+    expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(120 / 1.15 ** 2);
+    expect(!!left()).toBe(false);
+    expect(frames.positions('−1.5')).toEqual([]);
+    expect(frames.positions('2초').some(y => Math.abs(y - 20 / 1.15 ** 2) < 0.01)).toBe(true);
+  });
+});
+
 function recordCompareFrames(width = 800) {
-  const labels = new Map<HTMLCanvasElement, string[]>();
+  const labels = new Map<HTMLCanvasElement, { text: string; y: number }[]>();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() =>
     DOMRect.fromRect({ width, height: 300 }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
@@ -203,17 +261,20 @@ function recordCompareFrames(width = 800) {
         if (method === 'measureText') return (value: string) => ({ width: value.length * 6 });
         if (method === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
         if (method === 'clearRect') return () => labels.set(this, []);
-        if (method === 'fillText') return (value: string) => {
-          const text = labels.get(this) ?? [];
-          text.push(value);
-          labels.set(this, text);
+        if (method === 'fillText') return (text: string, _x: number, y: number) => {
+          const entries = labels.get(this) ?? [];
+          entries.push({ text, y });
+          labels.set(this, entries);
         };
         return () => {};
       },
     }) as never;
   });
+  const visible = () => [...compare()?.querySelectorAll('canvas') ?? []].flatMap(canvas => labels.get(canvas) ?? []);
   return {
-    labels: () => [...compare()?.querySelectorAll('canvas') ?? []].flatMap(canvas => labels.get(canvas) ?? []),
+    clear: () => labels.clear(),
+    labels: () => visible().map(({ text }) => text),
+    positions: (value: string) => visible().filter(({ text }) => text === value).map(({ y }) => y),
     pitch: () => compare()?.querySelector<HTMLElement>('.overflow-y-auto > .relative')?.style.height,
   };
 }
@@ -244,7 +305,7 @@ it('draws the whole axis when Motions follow names and through comparison change
   expect(arrived).toBe(false);
   await wait(() => expect(frames.pitch()).toBe('40px'));
   click('wafer 비교');
-  await wait(() => expect(frames.pitch()).toBe('64px'));
+  await wait(() => expect(frames.pitch()).toBe('80px'));
   click('Lot 비교');
   await wait(() => expect(frames.pitch()).toBe('40px'));
   await act(async () => finishMotions?.());
@@ -281,16 +342,16 @@ it('draws each mode at its own height and restores the heights changed with the 
   grow();
   await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(46));
   click('wafer 비교');
-  await wait(() => expect(frames.pitch()).toBe('64px'));
+  await wait(() => expect(frames.pitch()).toBe('80px'));
   click('시작 맞춤');
-  await wait(() => expect(frames.pitch()).toBe('64px'));
+  await wait(() => expect(frames.pitch()).toBe('80px'));
   await wait(() => expect(frames.labels()).toContain('PM1'));
   grow();
-  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(73.6));
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(92));
   click('Lot 비교');
   await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(46));
   click('wafer 비교');
-  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(73.6));
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(92));
 });
 
 it('draws short stay labels without transfer groups and keeps the full chosen place', async () => {

@@ -1,6 +1,6 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
-import { NAME_PITCH } from './timelineFit';
+import { NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import type { TimelineFrame, TimelineHover } from './timelineHost';
 import { rowBox, type StripFrame } from './timelineStrip';
 
@@ -118,14 +118,15 @@ export function createRowValueColumn() {
       const inset = dense ? SIDE_PADDING : TEXT_INSET;
       label(ctx, values.name, columnStart(frame) + inset, 14, COLUMN_WIDTH - inset - SIDE_PADDING, ink);
     },
-    draw(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, rows: readonly Row[], strip: StripFrame, labels: readonly Label[], ink: Ink, activeOnly: boolean) {
+    draw(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, rows: readonly Row[], strip: StripFrame,
+      labels: readonly Label[], ink: Ink, { dense, paired }: { dense: boolean; paired: boolean }) {
       drawn = { frame, values, rows, strip };
       const high = strip.rowHeight;
       const x = columnStart(frame), { scroll, height, ratio } = frame;
-      const barWidth = activeOnly ? DENSE_BAR_WIDTH : COLUMN_WIDTH;
-      const inset = activeOnly ? SIDE_PADDING : TEXT_INSET;
+      const barWidth = dense ? DENSE_BAR_WIDTH : COLUMN_WIDTH;
+      const inset = dense ? SIDE_PADDING : TEXT_INSET;
       const snap = (at: number) => Math.round(at * ratio) / ratio;
-      const textColor = ink.color(COLORS.text), barColor = ink.color(activeOnly ? COLORS.comparison : COLORS.share);
+      const textColor = ink.color(COLORS.text), barColor = ink.color(dense ? COLORS.comparison : COLORS.share);
       ctx.save();
       ctx.fillStyle = ink.color(COLORS.edge);
       ctx.fillRect(x, 0, 1 / ratio, height);
@@ -135,11 +136,11 @@ export function createRowValueColumn() {
         if (!value) continue;
         const band = rowBox(strip, i);
         // Share backgrounds in the ordinary column still fill the cell.
-        const top = activeOnly || value.share === undefined ? band.top / ratio : snap(i * high - scroll);
-        const bottom = activeOnly || value.share === undefined ? (band.top + band.height) / ratio : snap((i + 1) * high - scroll);
+        const top = dense || value.share === undefined ? band.top / ratio : snap(i * high - scroll);
+        const bottom = dense || value.share === undefined ? (band.top + band.height) / ratio : snap((i + 1) * high - scroll);
         if (value.share !== undefined && Number.isFinite(value.share) && value.share > 0) {
           ctx.fillStyle = barColor;
-          ctx.fillRect(x + (activeOnly ? inset : 0), top, snap(barWidth * Math.min(1, value.share)), bottom - top);
+          ctx.fillRect(x + (dense ? inset : 0), top, snap(barWidth * Math.min(1, value.share)), bottom - top);
         }
         if (!value.mark) continue;
         const center = (top + bottom) / 2, left = x + SIDE_PADDING;
@@ -166,9 +167,13 @@ export function createRowValueColumn() {
         ctx.font = ink.font();
         const text = entry?.heading && ctx.measureText(value.text).width <= width ? value.text : value.shortText ?? value.text;
         const annotation = value.annotation;
-        if (!annotation) {
+        if (paired && !entry?.heading) {
+          const offset = high >= NAME_PAIR_HEIGHT ? NAME_PITCH / 2 : 0;
+          label(ctx, text, left, center + offset, width, ink);
+          if (offset && annotation) label(ctx, annotation.text, left, center - offset, width, ink, annotation.warning);
+        } else if (!annotation) {
           label(ctx, text, left, center, width, ink);
-        } else if (high >= 2 * NAME_PITCH) {
+        } else if (high >= NAME_PAIR_HEIGHT) {
           label(ctx, text, left, center + NAME_PITCH / 2, width, ink);
           label(ctx, annotation.text, left, center - NAME_PITCH / 2, width, ink, annotation.warning);
         } else {

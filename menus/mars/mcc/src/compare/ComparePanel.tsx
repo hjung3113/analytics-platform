@@ -71,7 +71,7 @@ export default function ComparePanel({
   const { lang } = useI18n();
   const { align, count, chosen, minMax, mode, out, sort } = state;
   const lotView = useTimelineView({ initial: { rowHeight: 10 } });
-  const waferView = useTimelineView({ initial: { rowHeight: 32 } });
+  const waferView = useTimelineView({ initial: { rowHeight: 40 } });
   const view = mode === 'lot' ? lotView : waferView;
   const focusHome = useFocusHome<HTMLDivElement>();
   const chips = useRef<HTMLDivElement>(null);
@@ -331,12 +331,11 @@ export default function ComparePanel({
     time: seconds(waferMedian.medianMs), count: waferMedian.valueCount, total: visible.length,
   });
   const chosenExtreme = waferResult && extremes.find(extreme => extreme.chosen)?.chosen;
-  const waferDetail = waferResult && [waferResult, selectedRow?.row && !selectedRow.row.originIsEntry && m('entryUnknown')]
-    .filter(Boolean).join(' · ');
-  const extremeText = extremes.map(extreme => extreme.text).join(' · ');
+  const entryNote = waferResult && selectedRow?.row && !selectedRow.row.originIsEntry && m('entryUnknown');
   const leadResult = difference || median;
-  const extraResult = [extremeText, waferDetail, chosenExtreme].filter(Boolean).join(' · ');
-  const fullResult = [leadResult, extraResult].filter(Boolean).join(' · ');
+  const primaryResult = [leadResult, waferResult].filter(Boolean).join(' · ');
+  const trailingResult = [entryNote, chosenExtreme, ...extremes.map(extreme => extreme.text)].filter(Boolean).join(' · ');
+  const fullResult = [primaryResult, trailingResult].filter(Boolean).join(' · ');
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
     <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
@@ -413,14 +412,21 @@ export default function ComparePanel({
             </DropdownMenuSub>)}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {fullResult && <div data-compare-result className="min-w-8 flex-1">
+        {fullResult && <div data-compare-result className="min-w-min flex-1">
           <Popover>
             <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="toolbar" className="w-full"
+              <Button type="button" variant="ghost" size="toolbar" className="w-full justify-start"
                 title={fullResult} aria-label={fullResult}>
-                <span className="block min-w-0 flex-1 truncate text-start text-xs">
-                  {leadResult && <strong>{leadResult}</strong>}
-                  {leadResult && extraResult && ' · '}{extraResult}
+                <span className="flex min-w-0 flex-1 items-center">
+                  {primaryResult && <span className="shrink-0 whitespace-nowrap text-xs">
+                    {leadResult && <strong>{leadResult}</strong>}
+                    {leadResult && waferResult && ' · '}{waferResult}
+                  </span>}
+                  {trailingResult && <span className="@container min-w-0 flex-1">
+                    <span className="hidden truncate text-start text-xs @min-[2rem]:block">
+                      {primaryResult && ' · '}{trailingResult}
+                    </span>
+                  </span>}
                 </span>
               </Button>
             </PopoverTrigger>
@@ -448,6 +454,7 @@ export default function ComparePanel({
     </div>
     {rows.length > 0 && <div className="flex min-h-0 flex-1 flex-col">
       <Timeline ariaLabel={m('title')} data={data} rows={layers.rows} paint={layers.paint} rowKey={layers.rowKey}
+        barLabels={mode === 'wafer' ? layers.barLabels : undefined}
         rowValues={of.size ? { name: place ? mode === 'lot' ? `0–${seconds(max)}` : m('timeAndDifference') : m('selectedMotion'), of } : undefined}
         overlays={overlays} rowPresentation={rowPresentation}
         gapName={m('unknown')} view={view} selectedBarId={mark} rowStretches={layers.rowStretches}

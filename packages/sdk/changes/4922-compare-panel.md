@@ -2,3 +2,4 @@
 | 다음 릴리스 (#4922) | `@ap/components` | `TimelineView`는 그린 뒤에도 전체 시간을 `time: null`로 유지합니다. 높이 16px 미만인 행의 구간 윤곽은 1px 두께입니다. | 보기나 이동 알림의 시간이 `null`이면 현재 데이터의 `domain` 전체를 사용하세요. |
 | 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에 눈금선, 묶음 머리의 플롯 글, 행 이름 표시와 윤곽을 구성하는 `rowPresentation`을 추가했습니다. 행 간격은 공통이며 행에 속한 상태 무늬에도 적용합니다. 행에는 `spacer`, 값에는 `shortText`와 `annotation`을 줄 수 있습니다. | 값을 짧게 그릴 때에도 `text`에는 툴팁과 키보드에 쓰일 전체 값을 넘기세요. |
 | 다음 릴리스 (#4922) | `@ap/components` | `TimelinePaint.palette`의 `soft` 색은 같은 토큰을 카드 바탕과 섞어 플롯, 띠, 범례에 표시합니다. | 같은 계열의 옅은 색이 필요할 때 팔레트 항목에 `soft: true`를 지정하세요. |
+| 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에서 막대 안 글자와 행 양쪽의 두 줄 배치를 지원합니다. | `barLabels`에 색상표 순서로 글자를 넘기세요. `nameNotes`와 값의 `annotation`을 쓰면 넉넉한 행에서 16px 간격으로 줄을 맞춥니다. |

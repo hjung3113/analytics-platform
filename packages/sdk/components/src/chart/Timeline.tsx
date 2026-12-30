@@ -16,6 +16,7 @@ import { ChartInteractionToolbar } from './ChartInteractionToolbar';
 import { chartToolVariant } from './chartChrome';
 import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
@@ -92,6 +93,8 @@ export type TimelineProps = {
   showSelectionSummary?: boolean;
   /** Named time spans above bars, by row ID. Provide spans in start order and memoize the map. */
   rowStretches?: ReadonlyMap<string, readonly RowStretch[]>;
+  /** Optional text inside bars, indexed by the paint palette. Omit an entry to leave those bars unlabelled. */
+  barLabels?: readonly (string | undefined)[];
   /** Expose the accessible bar table in the toolbar. Defaults to true. */
   showBarTable?: boolean;
   formatTick?: (time: number) => string;
@@ -220,6 +223,7 @@ export function Timeline(props: TimelineProps) {
   const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: props.gapName ?? m('chartNoData') };
   const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
   const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, countOf);
+  const barLabelFont = useChartFontGeneration({ enabled: !!props.barLabels });
   const rowStretches = useMemo(() => {
     if (!props.rowStretches?.size) return undefined;
     const shown = new Map<number, readonly RowStretch[]>();
@@ -272,6 +276,7 @@ export function Timeline(props: TimelineProps) {
   );
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    barLabels: props.barLabels, barLabelFont,
     onPlotWidth: props.overview ? setPlotWidth : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
