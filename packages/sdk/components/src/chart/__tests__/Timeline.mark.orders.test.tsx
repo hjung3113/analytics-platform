@@ -35,10 +35,13 @@ const key = (element: Element, code: string, init?: KeyboardEventInit) => fireEv
 
 const endings = ['release', 'escape', 'blur', 'pointercancel', 'lostpointercapture', 'second button', 'resize', 'hide', 'domain'] as const;
 const stops = ['plot', 'label', 'clear', 'strip'] as const;
+const namedTags = ['확대', '축소', '전체 시간', '행 높게', '행 낮게', '모든 행 보기', '보기 되돌리기'];
+const heldStops = [...stops, '조작 방법', ...namedTags, '표로 보기', '선택 구간 확대', '구간 지우기', 'Row header', 'Outside', 'body'] as const;
+type HeldStop = typeof heldStops[number];
 type Ending = typeof endings[number];
 type Stop = typeof stops[number];
 
-async function play(marked: boolean, endings: Ending[], stops: Stop[], distant: boolean) {
+async function play(marked: boolean, endings: Ending[], stops: Stop[], distant: boolean, heldStop: HeldStop, openTip: boolean, clearKey: 'Delete' | 'Backspace') {
   box.width = 576;
   const view = new TimelineViewStore();
   const spec: TimeScatterSpec = { kind: 'scatter', xType: 'time', xLabel: 'Time', yLabel: 'Value', timeView: view,
@@ -54,7 +57,7 @@ async function play(marked: boolean, endings: Ending[], stops: Stop[], distant: 
       <button>Outside</button>
       <WorkspacePanelVisibleContext.Provider value={panel}>
         <div style={{ visibility: panel ? 'inherit' : 'hidden' }}>
-          {first && <Timeline ariaLabel="First timeline" overview data={data} rows={rows} paint={paint} view={view} timeMark={optIn} />}
+          {first && <Timeline ariaLabel="First timeline" overview data={data} rows={rows} paint={paint} view={view} timeMark={optIn} rowHeader={<button>Row header</button>} />}
           {second && <Timeline ariaLabel="Second timeline" overview data={{ ...data, revision: distant ? 'other' : revision }} rows={rows} paint={paint} view={view} timeMark={optIn} />}
           <AnalysisChart chartId="mounted-orders" title="Scatter" unit="ms" spec={spec} />
         </div>
@@ -65,6 +68,7 @@ async function play(marked: boolean, endings: Ending[], stops: Stop[], distant: 
   const rebuild = () => scene.rerender(tree());
   const queries = within(scene.container);
   const region = (name = 'First timeline') => scene.container.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+  const namedRegion = () => queries.getByRole('region', { name: 'First timeline' });
   const axis = () => region().querySelector('canvas')!;
   const label = () => region().querySelector<HTMLElement>('[role="slider"][aria-label="시각 선"]')!;
   const clear = () => region().querySelector<HTMLButtonElement>('button[aria-label="지우기"]')!;
@@ -120,6 +124,56 @@ async function play(marked: boolean, endings: Ending[], stops: Stop[], distant: 
     press(axis(), 205);
     if (marked) firstTime = givenTime = 87_000;
     capture('axis press');
+    const plot = region().querySelector('canvas[role="img"]')!;
+    press(plot, 230, 260);
+    if (marked) {
+      const named = within(region());
+      const outside = queries.getByRole('button', { name: 'Outside' });
+      const namedStops: Partial<Record<HeldStop, () => HTMLElement>> = {
+        plot: namedRegion,
+        label: () => named.getByRole('slider', { name: '시각 선' }),
+        clear: () => named.getByRole('button', { name: '지우기' }),
+        strip: () => named.getByRole('slider', { name: /^전체 기간 띠/ }),
+        body: () => document.body,
+        Outside: () => outside,
+      };
+      const target = namedStops[heldStop]?.() ?? named.getByRole('button', { name: heldStop });
+      const knob = label();
+      fireEvent.pointerDown(knob, point(205));
+      fireEvent.pointerMove(knob, point(245));
+      expect(view.mark).toBe(207_000);
+      act(() => {
+        if (openTip && namedTags.includes(heldStop)) key(document.activeElement!, 'Tab');
+        if (target === document.body) (document.activeElement as HTMLElement).blur();
+        else target.focus();
+      });
+      const tip = () => heldStop === '조작 방법'
+        ? document.querySelector('[data-fill-tip][data-state$="open"]')
+        : document.querySelector('[role="tooltip"][aria-hidden="true"]:not([hidden])');
+      expect(document.activeElement).toBe(target);
+      if (heldStop === '조작 방법' || (openTip && namedTags.includes(heldStop))) expect(tip()).toBeTruthy();
+      key(target, 'Escape');
+      expect(view.mark).toBe(firstTime);
+      expect(document.activeElement).toBe(target);
+      if (heldStop === '조작 방법') expect(tip()).toBeTruthy();
+      act(() => outside.focus());
+      expect(key(outside, 'Escape', { repeat: true })).toBe(false);
+      fireEvent.keyUp(outside, { key: 'Escape', code: 'Escape' });
+      fireEvent.pointerUp(knob, point(300, 0));
+      expect(view.mark).toBe(firstTime);
+
+      fireEvent.pointerDown(knob, point(205));
+      fireEvent.pointerMove(knob, point(245));
+      const clearAt = clearKey === 'Delete' ? named.getByRole('slider', { name: '시각 선' }) : named.getByRole('button', { name: '지우기' });
+      act(() => clearAt.focus());
+      key(clearAt, clearKey);
+      expect(view.mark).toBeNull();
+      expect(document.activeElement).toBe(namedRegion());
+      fireEvent.pointerUp(knob, point(300, 0));
+      expect(view.mark).toBeNull();
+      press(axis(), 205);
+    }
+    capture('held key order');
     for (const ending of endings) {
       const origin = firstTime;
       if (marked) {
@@ -262,15 +316,18 @@ it.each(Array.from({ length: count }, (_, index) => index + 1))('keeps the mount
     fc.shuffledSubarray([...endings], { minLength: 3, maxLength: 4 }),
     fc.shuffledSubarray([...stops], { minLength: 1, maxLength: 2 }),
     fc.boolean(),
+    fc.constantFrom(...heldStops),
+    fc.boolean(),
+    fc.constantFrom('Delete' as const, 'Backspace' as const),
   ), { seed, numRuns: 1 });
   try {
-    const [finish, focus, distant] = order!;
-    const marked = await play(true, finish, focus, distant);
-    const baseline = await play(false, finish, focus, distant);
+    const [finish, focus, distant, heldStop, openTip, clearKey] = order!;
+    const marked = await play(true, finish, focus, distant, heldStop, openTip, clearKey);
+    const baseline = await play(false, finish, focus, distant, heldStop, openTip, clearKey);
     expect(marked).toEqual(baseline);
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
-}, 3_000);
+}, 10_000);

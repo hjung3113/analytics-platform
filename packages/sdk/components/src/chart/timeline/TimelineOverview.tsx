@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSync
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
 import { createTextWidths, elementTextFont, useChartFontGeneration } from '../chartTextMeasure';
-import { holdKey, holdPointer } from '../input/heldHand';
+import { holdKey, holdPointer, releaseHeldEscape } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
@@ -64,6 +64,10 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     slider.current = node;
     watchSlider(node);
   }, [watchSlider]);
+  useLayoutEffect(() => {
+    const pointer = track.current, keyboard = slider.current;
+    return () => { releaseHeldEscape(pointer); releaseHeldEscape(keyboard); };
+  }, []);
   const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
   const [pointerFocus, setPointerFocus] = useState(false);
   const markLine = useRef<HTMLDivElement>(null);
@@ -166,7 +170,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     const hand = holdPointer(on, event.nativeEvent, move, up => {
       if (up) move(up);
       hold?.finish(!up);
-    }, { escape: !timeMark });
+    });
     if (!hand) return;
     hold = owner.take(() => { hand.cancel(); setHeld(null); });
     if (!hold) { hand.cancel(); return; }
@@ -188,7 +192,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     if (event.defaultPrevented || !overviewArrow(event.nativeEvent) || !width || !owner) return;
     event.preventDefault();
     let hold: ReturnType<OverviewInput['take']>;
-    const hand = holdKey(event.currentTarget, event.nativeEvent, adjust, up => hold?.finish(!up), { escape: !timeMark });
+    const hand = holdKey(event.currentTarget, event.nativeEvent, adjust, up => hold?.finish(!up));
     if (!hand) return;
     hold = owner.take(hand.cancel);
     if (!hold) { hand.cancel(); return; }

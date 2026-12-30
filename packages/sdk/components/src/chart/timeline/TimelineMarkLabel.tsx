@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useMessages } from '@ap/kernel';
 import { IconButton } from '@ap/ui';
 import { MARK_KEYS } from '../input/chartActions';
-import { holdPointer, type HeldHand } from '../input/heldHand';
+import { holdPointer, releaseHeldEscape, type HeldHand } from '../input/heldHand';
 import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineFrame } from './timelineHost';
@@ -110,6 +110,10 @@ export function TimelineMark({ ref, root, view, domain, input, watchGroup }: {
   }, [view, paintMark]);
 
   useLayoutEffect(() => () => hand.current?.cancel(), [view]);
+  useLayoutEffect(() => {
+    const on = label.current;
+    return () => releaseHeldEscape(on);
+  }, []);
 
   function focused() {
     const box = group.current;
@@ -151,7 +155,7 @@ export function TimelineMark({ ref, root, view, domain, input, watchGroup }: {
       if (!hand.current) return;
       if (up) move(up);
       hold.finish(!up);
-    }, { escape: false });
+    });
     if (!active) { hold.finish(false); return; }
     hand.current = active;
     event.preventDefault();

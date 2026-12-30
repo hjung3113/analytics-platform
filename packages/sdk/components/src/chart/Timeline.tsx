@@ -381,8 +381,7 @@ export function Timeline(props: TimelineProps) {
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
-    // A hand that holds something is ended from wherever the focus went meanwhile.
-    if (key === 'Escape' && (onPlot || onMarkStop || (props.timeMark && attached.holding))) {
+    if (key === 'Escape' && (onPlot || onMarkStop)) {
       const handled = props.timeMark
         ? event.repeat ? escapeHandled.current : attached.escape(escapeTarget.current)
         : endDrag() || endPlace();

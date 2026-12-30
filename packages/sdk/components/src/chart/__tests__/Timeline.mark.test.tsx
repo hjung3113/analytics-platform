@@ -504,7 +504,7 @@ it.each(['query', 'other'])('carries the committed mark to the outgoing timeline
   expect(view.mark).toBe(revision === 'query' ? 74_000 : null);
 });
 
-it('dispatches a local Escape only to the timeline that received the key', () => {
+it('ends the hand first, then dispatches a fresh Escape only to the focused timeline', () => {
   const view = new TimelineViewStore();
   const { rerender } = render(tree(view, { timeMark: true }));
   flush();
@@ -521,9 +521,15 @@ it('dispatches a local Escape only to the timeline that received the key', () =>
   const second = screen.getByRole('region', { name: 'Second' });
   second.focus();
   key(second, 'Escape');
-  expect(view.mark).toBeNull();
-  expect(line().style.transform).toBe('translateX(350px)');
+  expect(view.mark).toBe(74_000);
+  expect(line().style.transform).toBe('translateX(250px)');
+  key(second, 'Escape', { repeat: true });
+  expect(view.mark).toBe(74_000);
+  fireEvent.keyUp(second, { key: 'Escape', code: 'Escape' });
   fireEvent.pointerUp(knob, point(350, { buttons: 0 }));
+  key(second, 'Escape');
+  expect(view.mark).toBeNull();
+  expect(line().style.transform).toBe('translateX(250px)');
 });
 
 it.each(['query', 'domain', 'option'])('restores focus when a %s change retires Clear', reason => {
@@ -535,4 +541,160 @@ it.each(['query', 'domain', 'option'])('restores focus when a %s change retires 
   rerender(tree(view, { data: next, timeMark: reason !== 'option' }));
   flush();
   expect(document.activeElement).toBe(region());
+});
+
+const toolsWithNameTags = ['확대', '축소', '전체 시간', '행 높게', '행 낮게', '모든 행 보기', '보기 되돌리기'];
+const toolStops = ['조작 방법', ...toolsWithNameTags, '표로 보기'];
+const focusStops = ['Timeline', '시각 선', '지우기', '전체 기간 띠', ...toolStops, '선택 구간 확대', '구간 지우기', 'Row header', 'Outside', 'body'];
+const escapeOrders = [
+  ...focusStops.map(stop => ({ held: 'window', stop, open: false })),
+  ...focusStops.map(stop => ({ held: 'label', stop, open: false })),
+  ...['window', 'label'].flatMap(held => ['조작 방법', ...toolsWithNameTags].map(stop => ({ held, stop, open: true }))),
+  ...['start', 'end'].map(held => ({ held, stop: '조작 방법', open: true })),
+  { held: 'arrow', stop: '전체 기간 띠', open: false },
+];
+
+it.each(escapeOrders)('owns Escape for $held at $stop (tooltip open: $open)', ({ held, stop, open }) => {
+  const onSelectBar = vi.fn(), onRangeChange = vi.fn(), panel = vi.fn();
+  const { axis, view } = setup({ overview: true, rowHeader: <button>Row header</button>, onSelectBar, onRangeChange });
+  const outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  document.body.append(outside);
+  document.addEventListener('keydown', panel);
+  try {
+    act(() => { view.set({ time: [30_000, 230_000] }); });
+    flush();
+    press(axis, 280);
+    const canvas = screen.getByRole('img', { name: 'Timeline' });
+    press(canvas, 280);
+    fireEvent.pointerDown(canvas, point(245));
+    fireEvent.pointerMove(canvas, point(270));
+    fireEvent.pointerUp(canvas, point(270));
+    flush();
+    expect(onSelectBar).toHaveBeenLastCalledWith('bar');
+    expect(onRangeChange).toHaveBeenCalled();
+    const range = onRangeChange.mock.lastCall;
+    const strip = screen.getByRole('slider', { name: /^전체 기간 띠/ });
+    const pointerTarget = held === 'label' ? slider() : held === 'window'
+      ? strip.querySelector('[data-timeline-window]')! : strip.querySelector(`[data-timeline-edge="${held}"]`)!;
+    const before = view.get().time, mark = view.mark;
+    if (held === 'arrow') {
+      act(() => strip.focus());
+      key(strip, 'ArrowRight');
+    } else {
+      const x = held === 'start' ? 0 : held === 'end' ? 424 : 200;
+      fireEvent.pointerDown(pointerTarget, point(x));
+      fireEvent.pointerMove(pointerTarget, point(x + 40));
+      flush();
+    }
+    expect(held === 'label' ? view.mark : view.get().time).not.toEqual(held === 'label' ? mark : before);
+
+    const focus = stop === 'Timeline' ? region() : stop === '시각 선' ? slider() : stop === '전체 기간 띠' ? strip
+      : stop === 'body' ? document.body : screen.getByRole('button', { name: stop });
+    act(() => {
+      if (open && toolsWithNameTags.includes(stop)) fireEvent.keyDown(document.activeElement!, { key: 'Tab', code: 'Tab' });
+      if (focus === document.body) (document.activeElement as HTMLElement).blur();
+      else focus.focus();
+    });
+    // Scrolling an ancestor dismisses Help while its trigger retains focus.
+    if (stop === '조작 방법' && !open) fireEvent.scroll(region());
+    expect(document.activeElement).toBe(focus);
+    const tips = () => document.querySelectorAll('[data-fill-tip][data-state$="open"], [role="tooltip"][aria-hidden="true"]:not([hidden])');
+    if (open && stop === '조작 방법') expect(tips().length).toBeGreaterThan(0);
+    else if (open) expect(Array.from(tips(), tip => tip.textContent).some(text => text?.startsWith(stop))).toBe(true);
+    else expect(tips()).toHaveLength(0);
+
+    panel.mockClear();
+    key(focus, 'Escape');
+    expect(view.get().time).toEqual(before);
+    expect(view.mark).toBe(mark);
+    expect(document.activeElement).toBe(focus);
+    if (open && stop === '조작 방법') expect(tips().length).toBeGreaterThan(0);
+    if (held === 'arrow') {
+      key(strip, 'ArrowRight', { repeat: true });
+      fireEvent.keyUp(strip, { key: 'ArrowRight', code: 'ArrowRight' });
+    } else {
+      fireEvent.pointerMove(pointerTarget, point(320));
+      fireEvent.pointerUp(pointerTarget, point(320));
+    }
+    act(() => outside.focus());
+    key(outside, 'Escape', { repeat: true });
+    act(() => region().focus());
+    key(region(), 'Escape', { repeat: true });
+    expect(panel.mock.calls.filter(([event]) => event.key === 'Escape')).toHaveLength(0);
+    expect(onSelectBar).toHaveBeenLastCalledWith('bar');
+    expect(onRangeChange.mock.lastCall).toBe(range);
+    expect(view.mark).toBe(mark);
+    expect(view.get().time).toEqual(before);
+
+    fireEvent.keyUp(region(), { key: 'Escape', code: 'Escape' });
+    key(region(), 'Escape');
+    expect(onSelectBar).toHaveBeenLastCalledWith(null);
+    expect(onRangeChange.mock.lastCall).toBe(range);
+  } finally {
+    fireEvent.keyUp(document.body, { key: 'Escape', code: 'Escape' });
+    document.removeEventListener('keydown', panel);
+    outside.remove();
+  }
+});
+
+it.each(['label', 'window'])('releases the Escape press when the %s surface unmounts', held => {
+  const { axis, view, rerender } = setup({ overview: true });
+  press(axis, 250);
+  act(() => { view.set({ time: [0, 200_000] }); });
+  flush();
+  const target = held === 'label' ? slider() : region().querySelector('[data-timeline-window]')!;
+  fireEvent.pointerDown(target, point(230));
+  fireEvent.pointerMove(target, point(275));
+  try {
+    key(document.activeElement!, 'Escape');
+    const repeat = () => fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape', repeat: true });
+    expect(repeat()).toBe(false);
+    rerender(tree(view, { overview: held === 'label', timeMark: held === 'window' }));
+    expect(repeat()).toBe(true);
+  } finally {
+    fireEvent.keyUp(document.body, { key: 'Escape', code: 'Escape' });
+  }
+});
+
+it.each(['Delete', 'Backspace'])('keeps ordinary %s routing while the strip holds the view', code => {
+  const { axis, view } = setup({ overview: true });
+  press(axis, 250);
+  act(() => { view.set({ time: [0, 200_000] }); });
+  flush();
+  const handle = region().querySelector('[data-timeline-window]')!;
+  fireEvent.pointerDown(handle, point(200));
+  fireEvent.pointerMove(handle, point(245));
+  const draft = view.get().time, mark = view.mark;
+  const strip = screen.getByRole('slider', { name: /^전체 기간 띠/ });
+  expect(fireEvent.keyDown(strip, { key: code, code })).toBe(true);
+  fireEvent.pointerUp(handle, point(245));
+  expect(view.get().time).toEqual(draft);
+  expect(view.mark).toBe(mark);
+});
+
+it('keeps an unmarked strip rollback and leaves a fresh Escape to the panel after a committed drag', () => {
+  const { view } = setup({ overview: true, timeMark: false });
+  act(() => { view.set({ time: [0, 200_000] }); });
+  flush();
+  const handle = region().querySelector('[data-timeline-window]')!;
+  const before = view.get().time;
+  fireEvent.pointerDown(handle, point(200));
+  fireEvent.pointerMove(handle, point(240));
+  try {
+    expect(fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' })).toBe(false);
+    expect(view.get().time).toEqual(before);
+    fireEvent.pointerUp(handle, point(250, { buttons: 0 }));
+    expect(fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape', repeat: true })).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'Escape', code: 'Escape' });
+    fireEvent.pointerDown(handle, point(200));
+    fireEvent.pointerMove(handle, point(240));
+    fireEvent.pointerUp(handle, point(250, { buttons: 0 }));
+    const committed = view.get().time;
+    expect(committed).not.toEqual(before);
+    expect(fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' })).toBe(true);
+    expect(view.get().time).toEqual(committed);
+  } finally {
+    fireEvent.keyUp(document.body, { key: 'Escape', code: 'Escape' });
+  }
 });
