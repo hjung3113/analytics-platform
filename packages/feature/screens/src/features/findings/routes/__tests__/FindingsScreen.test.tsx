@@ -9,7 +9,7 @@ import { focusManager, QueryClient, QueryClientProvider, QueryObserver } from '@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FindingsScreen } from '../FindingsScreen';
 
 const shell = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
@@ -204,6 +204,17 @@ function expectAllFindingsCardTitle() {
   expect(screen.getByRole('heading', { name: '전체 Finding' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Finding' })).toBeNull();
 }
+
+/** Until the test ends, the browser frame that drops focus from a disabled button does not come. */
+async function holdFocusDrop() {
+  // jsdom asks its own window for that frame; in Vitest the global `window` is another object.
+  const { window: own } = (globalThis as unknown as { jsdom: { window: { _requestFocusFixup(): void } } }).jsdom;
+  const request = vi.spyOn(own, '_requestFocusFixup').mockImplementation(() => {});
+  onTestFinished(() => { request.mockRestore(); });
+  // One that is already due still comes: let it pass.
+  await nextFrame();
+}
+const nextFrame = () => new Promise(resolve => { requestAnimationFrame(resolve); });
 
 describe('FindingsScreen under a host seam', () => {
   it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
@@ -696,11 +707,13 @@ describe('FindingsScreen under a host seam', () => {
   });
 
   it.each([
-    { scenario: 'more pages without disabled blur', hasMore: true, disabledBlur: false, focusMoved: false },
-    { scenario: 'more pages after disabled blur', hasMore: true, disabledBlur: true, focusMoved: false },
-    { scenario: 'the last page after disabled blur', hasMore: false, disabledBlur: true, focusMoved: false },
-    { scenario: 'the last page after focus moved', hasMore: false, disabledBlur: true, focusMoved: true },
-  ])('records load-more focus for $scenario', async ({ hasMore, disabledBlur, focusMoved }) => {
+    { scenario: 'more pages before the browser drops focus', hasMore: true, dropped: false, focusMoved: false },
+    { scenario: 'more pages after the browser drops focus', hasMore: true, dropped: true, focusMoved: false },
+    { scenario: 'the last page after the browser drops focus', hasMore: false, dropped: true, focusMoved: false },
+    { scenario: 'the last page after the user focuses search', hasMore: false, dropped: true, focusMoved: true },
+  ])('records load-more focus for $scenario', async ({ hasMore, dropped, focusMoved }) => {
+    // The answer comes before the browser drops focus.
+    if (!dropped) await holdFocusDrop();
     const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
     const page = deferredResponse();
     const original = fetch;
@@ -718,21 +731,12 @@ describe('FindingsScreen under a host seam', () => {
     expect(more).toHaveFocus();
     fireEvent.click(more);
     await waitFor(() => expect(more).toBeDisabled());
-    if (disabledBlur) {
-      // jsdom neither blurs on disable nor accepts blur() on a disabled button.
-      const stop = (event: Event) => event.stopImmediatePropagation();
-      more.addEventListener('blur', stop, true);
-      more.addEventListener('focusout', stop, true);
-      more.disabled = false;
-      more.blur();
-      more.disabled = true;
-      more.removeEventListener('blur', stop, true);
-      more.removeEventListener('focusout', stop, true);
-      more.dispatchEvent(new FocusEvent('blur', { relatedTarget: null }));
-      more.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
-      expect(document.body).toHaveFocus();
+    if (dropped) await waitFor(() => expect(document.body).toHaveFocus());
+    else { await nextFrame(); await nextFrame(); expect(more).toHaveFocus(); }
+    if (focusMoved) {
+      search.focus();
+      expect(search).toHaveFocus();
     }
-    if (focusMoved) search.focus();
     await act(async () => page.resolve(json({
       items: [next],
       page: hasMore ? { total: 3, has_more: true, cursor: 'third' } : { total: 2, has_more: false },
@@ -746,7 +750,7 @@ describe('FindingsScreen under a host seam', () => {
       expect(screen.queryByRole('button', { name: '더 불러오기' })).not.toBeInTheDocument();
     }
     // Findings currently has no focus recovery after the browser blurs the control.
-    expect(focusMoved ? search : disabledBlur ? document.body : more).toHaveFocus();
+    expect(focusMoved ? search : dropped ? document.body : more).toHaveFocus();
   });
 
   it('keeps the domain exit and suppresses a grant CTA for a Finding role denial', async () => {

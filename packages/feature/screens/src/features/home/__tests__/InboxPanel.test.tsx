@@ -818,7 +818,7 @@ describe('focus while a row action is pending', () => {
   const ID_2 = '22222222-2222-4222-8222-222222222222';
 
   it.each(['page', 'recent'] as const)(
-    'keeps waiting on the disabled clicked button, then lands on the same row Archive (%s)',
+    'loses focus while Mark as read is disabled, then focuses the same row Archive (%s)',
     async (variant) => {
       const user = userEvent.setup();
       const { fetchMock } = installNotificationFetch(
@@ -854,10 +854,12 @@ describe('focus while a row action is pending', () => {
       const second = await screen.findByTestId(`home-inbox-row-${ID_2}`);
       const markRead = within(second).getByRole('button', { name: '읽음으로 표시' });
       markRead.focus();
+      expect(markRead).toHaveFocus();
       fireEvent.click(markRead);
 
       await waitFor(() => expect(markRead).toBeDisabled());
-      expect(document.activeElement).toBe(markRead);
+      // The browser drops focus from the disabled button while the request is pending.
+      await waitFor(() => expect(document.body).toHaveFocus());
       await act(async () => {
         releasePost?.();
       });

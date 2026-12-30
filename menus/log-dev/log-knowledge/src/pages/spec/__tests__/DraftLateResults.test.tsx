@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Results that arrive late in an open spec draft (#3930): a file read, a save receipt, and the focus a settled save leaves behind.
 import { StrictMode, useState } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, MenuAction, MenuQuery } from '@ap/contracts';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -64,12 +64,6 @@ function chooseFile() {
   const file = Object.assign(new File(['x'], 'spec.txt', { type: 'text/plain' }), { text: () => text });
   fireEvent.change(fileInput(), { target: { files: [file] } });
   return { load: (value: string) => act(async () => load(value)), fail: () => act(async () => fail()) };
-}
-/** The browser drops focus from a control that is switched off: jsdom does it only by way of a control that then leaves. */
-function browserBlurs() {
-  const passing = document.body.appendChild(document.createElement('button'));
-  act(() => { passing.focus(); passing.remove(); });
-  expect(document.activeElement).toBe(document.body);
 }
 async function save(count: number, outcome: Outcome) {
   await waitFor(() => expect(button('저장').disabled).toBe(false), slow);
@@ -158,17 +152,36 @@ it('a save clears only the edits it sent', async () => {
   expect((await save(3, 'ok')).input).toMatchObject({ sourceDocRef: { docLabel: 'FreshDoc', docVersion: 'late' } });
 });
 
-// A browser may blur a control that is switched off, or leave focus on it.
-it.each([['blurs it', true, false], ['leaves focus on it', false, false], ['blurs it, StrictMode', true, true], ['leaves focus on it, StrictMode', false, true]] as const)(
-  'hands focus from a Save that stays off after a conflict to the recheck button (the browser %s)', async (_name, blurs, strict) => {
+/** Until the test ends, the browser frame that drops focus from a disabled button does not come. */
+async function holdFocusDrop() {
+  // jsdom asks its own window for that frame; in Vitest the global `window` is another object.
+  const { window: own } = (globalThis as unknown as { jsdom: { window: { _requestFocusFixup(): void } } }).jsdom;
+  const request = vi.spyOn(own, '_requestFocusFixup').mockImplementation(() => {});
+  onTestFinished(() => { request.mockRestore(); });
+  // One that is already due still comes: let it pass.
+  await nextFrame();
+}
+const nextFrame = () => new Promise(resolve => { requestAnimationFrame(resolve); });
+
+it.each([
+  ['after the browser drops focus', true, false],
+  ['before the browser drops focus', false, false],
+  ['after the browser drops focus, StrictMode', true, true],
+  ['before the browser drops focus, StrictMode', false, true],
+] as const)(
+  'hands focus from a Save that stays off after a conflict to the recheck button (%s)', async (_name, dropped, strict) => {
+    // The answer comes before the browser drops focus.
+    if (!dropped) await holdFocusDrop();
     await open(strict);
     const saveButton = button('저장');
-    saveButton.focus(); fireEvent.click(saveButton);
+    saveButton.focus();
+    expect(document.activeElement).toBe(saveButton);
+    fireEvent.click(saveButton);
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(saveButton.disabled).toBe(true);
-    if (blurs) browserBlurs();
-    // Still running: nothing moves.
-    expect(document.activeElement).toBe(blurs ? document.body : saveButton);
+    if (dropped) await waitFor(() => expect(document.activeElement).toBe(document.body));
+    // Still running: nothing moves focus, also after the frames in which it would have dropped.
+    else { await nextFrame(); await nextFrame(); expect(document.activeElement).toBe(saveButton); }
     await replies[0]!('conflict');
     await screen.findByText(CONFLICT, {}, slow);
     expect(saveButton.isConnected && saveButton.disabled).toBe(true);
@@ -178,9 +191,12 @@ it.each([['blurs it', true, false], ['leaves focus on it', false, false], ['blur
 it('gives focus back to Save when it comes on again', async () => {
   await open();
   const saveButton = button('저장');
-  saveButton.focus(); fireEvent.click(saveButton);
+  saveButton.focus();
+  expect(document.activeElement).toBe(saveButton);
+  fireEvent.click(saveButton);
   await waitFor(() => expect(writes).toHaveLength(1), slow);
-  browserBlurs();
+  expect(saveButton.disabled).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(document.body));
   await replies[0]!('ok');
   await waitFor(() => expect(document.activeElement).toBe(saveButton), slow);
 });

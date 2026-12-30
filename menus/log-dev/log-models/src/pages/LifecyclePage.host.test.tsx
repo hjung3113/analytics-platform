@@ -625,17 +625,19 @@ describe('lifecycle interactions with the real Kernel host', () => {
     }
     await choose(/^차수/, `${viable.seq}차`);
     expect(dialog.queryByText(closedNotice)).toBeNull();
-    act(() => model.focus());
     click(submit);
     await waitFor(() => expect(host.sent[2]?.request).toMatchObject({
       action: 'logLifecycle.requestCreate', input: { roundId: viable.id },
     }));
     expect(host.sent[2]!.request.idempotencyKey).not.toBe(host.sent[0]!.request.idempotencyKey);
+    const close = dialog.getByRole('button', { name: '상세 닫기' });
+    act(() => close.focus());
+    expect(close).toHaveFocus();
     await settle(1, 'ok', { requestId: ID });
     expect(view).toBeInTheDocument();
     expect(retry()).toBeNull();
     expect(dialog.getByRole('combobox', { name: /^차수/ })).toHaveTextContent(`${viable.seq}차`);
-    expect(model).toHaveFocus();
+    expect(close).toHaveFocus();
     await settle(2, 'ok', { requestId: B });
     await waitFor(() => expect(view).not.toBeInTheDocument());
   });
@@ -1613,7 +1615,8 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     pasteComment('보낼 댓글');
     const submit = button('댓글 남기기', dialog());
     act(() => submit.focus());
-    click(submit);
+    expect(submit).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
     await waitFor(() => {
       expect(commentBox()).not.toBe(original);
       expect(commentBox().textContent).toBe('');

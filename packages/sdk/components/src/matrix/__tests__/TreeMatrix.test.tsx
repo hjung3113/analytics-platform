@@ -38,10 +38,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it('fits unpinned compact columns down to the shared minimum', () => {
   mount({ columns: columns.map(column => column.id === 'name' ? column : { ...column, width: 'compact' }) });
   const grid = screen.getByRole('treegrid');
-  expect(grid.parentElement).toHaveStyle({
-    '--matrix-compact-min-width': 'calc(var(--spacing) * 16)',
-    '--matrix-fit-min-width': 'calc(416px + 2 * var(--matrix-compact-min-width))',
-  });
+  const style = grid.parentElement!.style;
+  expect(style.getPropertyValue('--matrix-compact-min-width')).toBe('calc(var(--spacing) * 16)');
+  expect(style.getPropertyValue('--matrix-fit-min-width')).toBe('calc(416px + 2 * var(--matrix-compact-min-width))');
   expect(grid.firstElementChild).toHaveClass('w-full', 'min-w-(--matrix-fit-min-width)');
   expect(screen.getByRole('columnheader', { name: 'X' })).toHaveClass('grow', 'shrink', 'min-w-(--matrix-compact-min-width)');
   expect(cell('a', 'x')).toHaveClass('grow', 'shrink', 'min-w-(--matrix-compact-min-width)');

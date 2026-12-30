@@ -603,7 +603,8 @@ describe('unsaved compose (#2533)', () => {
     fireEvent.keyDown(ask, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect((within(screen.getByRole('dialog')).getByLabelText(/^제목 \(한국어\)/) as HTMLInputElement).value).toBe('새 공지');
-    fireEvent.pointerDown(document.body);
+    fireEvent.pointerDown(document.body, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(document.body);
     expect(await screen.findByRole('alertdialog')).toBeTruthy();
     // The compose dialog stays mounted under the alert (Radix hides it from the accessibility tree meanwhile).
     expect(screen.getByRole('dialog', { hidden: true })).toBeTruthy();

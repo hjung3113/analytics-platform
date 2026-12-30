@@ -397,7 +397,7 @@ describe('filter editor fix round 1', () => {
     expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(false);
     fireEvent.compositionStart(input);
     fireEvent.compositionEnd(input);
-    await user.keyboard('{Enter}');
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: '이름' })).toBeTruthy();
     await user.keyboard('{Enter}');

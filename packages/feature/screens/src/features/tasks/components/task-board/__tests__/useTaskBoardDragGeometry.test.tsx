@@ -1,5 +1,5 @@
 import type { KeyboardCoordinateGetter } from '@dnd-kit/core';
-import { act, cleanup, fireEvent, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTaskBoardDragGeometry } from '../useTaskBoardDragGeometry';
 
@@ -156,6 +156,7 @@ describe('Task board drag geometry', () => {
     result.current.boardScroller.current = board;
     columnScroller.style.overflowY = 'auto';
     board.style.overflowX = 'auto';
+    render(<div />).container.append(board);
     expect(getScrollableAncestors(dropNode)).toEqual([columnScroller, board]);
     vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(292, 100, 288, 700));
     expect(result.current.measuring?.droppable?.measure?.(dropNode)).toMatchObject({

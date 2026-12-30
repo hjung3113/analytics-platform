@@ -24,7 +24,7 @@ const axes = [{ id: 'maker', label: { ko: 'Maker', en: 'Maker' }, membershipHist
 const session = testSession(['platform:view'], { user: { id: 'user-a' } });
 const adapter = testAdapter({ session: () => session });
 let restore: (() => void) | undefined;
-beforeEach(() => { restore = stubCompactTableGeometry(800); vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('PointerEvent', MouseEvent); });
+beforeEach(() => { restore = stubCompactTableGeometry(800); vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); restore?.(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 
@@ -157,9 +157,9 @@ describe('column groups (#2418)', () => {
     const siblings = [...block.parentElement!.children] as HTMLElement[];
     siblings.forEach((row, i) => { row.getBoundingClientRect = () => ({ top: i * 30, bottom: i * 30 + 30, left: 0, right: 100, width: 100, height: 30, x: 0, y: i * 30, toJSON: () => ({}) }); });
     const handle = block.querySelector<HTMLElement>('span[aria-hidden]')!;
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 40 });
-    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 10 });
-    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 10 });
+    fireEvent.pointerDown(handle, { button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientY: 40 });
+    fireEvent.pointerMove(handle, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientY: 10 });
+    fireEvent.pointerUp(handle, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientY: 10 });
     expect(headerIds()).toEqual(['score', 'qty', 'line', '_action']);
     fireEvent.click(screen.getByRole('button', { name: 'Equipment A 왼쪽 고정' }));
     expect(screen.getByRole('button', { name: 'Equipment A 아래로' })).toBeDisabled();
