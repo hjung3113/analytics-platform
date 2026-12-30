@@ -342,14 +342,15 @@ function referenceLines(bars: ReferenceBar[], height: number): ReferenceLine[] {
   return lines;
 }
 
-function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[]) {
+/** `nudge` moves every edge by a part of a column: an edge on exactly half a column then rounds to the side it names. */
+function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[], nudge = 0) {
   const inset = Math.round(frame.rowHeight * 0.05 * frame.dpr);
   const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset;
   const bottom = Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset;
   const height = Math.max(1, bottom - top);
   const least = Math.max(1, Math.round(1.5 * dpr));
   const scale = width / (view[1] - view[0]);
-  const rasterX = (time: number) => (time - view[0]) * scale;
+  const rasterX = (time: number) => (time - view[0]) * scale + nudge;
   const candidates = lines.filter(({ bar }) => bar.from <= view[1] && bar.to >= view[0]).map(entry => {
     const start = rasterX(entry.bar.from), end = rasterX(entry.bar.to);
     const length = Math.round(end) - Math.round(start);
@@ -367,7 +368,7 @@ function referenceRaster(lines: ReferenceLine[], view: readonly [number, number]
     return bandIndex;
   });
   const bands = edges.map(() => new Array<ReferenceBar | null | undefined>(width));
-  return (x: number, y: number) => {
+  const read = (x: number, y: number) => {
     const band = bands[bandFor[y] ?? -1];
     if (!band) return undefined;
     if (band[x] !== undefined) return band[x] ?? undefined;
@@ -389,6 +390,7 @@ function referenceRaster(lines: ReferenceLine[], view: readonly [number, number]
     band[x] = winner ?? null;
     return winner;
   };
+  return Object.assign(read, { edges });
 }
 
 function referenceWeight(bars: ReferenceBar[], [from, to]: StripFrame['view']) {
@@ -418,6 +420,8 @@ function checkRemovedOverlap(offset: number) {
   expect(after.windows[0]?.records).not.toBe(before.windows[0]?.records);
 }
 
+/** Enough to turn a half column, too little to turn anything else. */
+const HALF = 1e-6;
 const commands = ['zoom', 'pan', 'scroll', 'height', 'all', 'add', 'replace', 'remove', 'same colors', 'colors',
   'emphasis', 'tokens', 'order', 'domain', 'width', 'DPR', 'box height', 'slice', 'rest', 'pan pixels', 'pan fraction'] as const;
 
@@ -642,17 +646,22 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
             sheets.retain(plan.windows);
             sheets.draw(ctx as unknown as CanvasRenderingContext2D, 0,
               frame, plan.windows, { bars: Uint32Array.of(0, 1, 2, 3), ground: 0 }, 0, width, false);
-            const sample = shown.map(({ left, right, edge, made, dpr }) => ({
-              left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags)),
-            }));
-            compare(plan.row, order.map((_, row) => (x, y) => {
-              const window = sample.find(({ left, right }) => x >= left && x < right);
-              if (!window) return undefined;
-              return window.rows[row]!(window.edge + Math.floor((2 * (x - window.left) + 1) * 512 / (window.right - window.left)), y);
-            }), image);
+            const stretched = (nudge: number) => {
+              const sample = shown.map(({ left, right, edge, made, dpr }) => ({
+                left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags, nudge)),
+              }));
+              return order.map((_, row) => Object.assign((x: number, y: number) => {
+                const window = sample.find(({ left, right }) => x >= left && x < right);
+                if (!window) return undefined;
+                return window.rows[row]!(window.edge + Math.floor((2 * (x - window.left) + 1) * 512 / (window.right - window.left)), y);
+              }, { edges: sample.flatMap(({ rows }) => rows[row]!.edges) }));
+            };
+            // Accepted (ADR-0145): at the resting scale an edge on exactly half a column can round to either side.
+            compare(plan.row, stretched(0), image, level === RESTING_LEVEL ? () => [stretched(HALF), stretched(-HALF)] : undefined);
             if (level === RESTING_LEVEL && rest?.span === viewSpan) {
               const offsetPx = (relative[0] - rest.start) * width / rest.span;
               const integral = offsetPx === Math.round(offsetPx);
+              const either = integral ? [HALF, -HALF].map(nudge => rowLines.map((lines, row) => referenceRaster(lines, relative, width, frame.dpr, row, frame, flags, nudge))) : [];
               const margin = Math.round(1.5 * frame.dpr);
               for (let row = first; row < last; row++) {
                 const strip = plan.row(row);
@@ -662,7 +671,7 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
                   for (let x = margin; x < width - margin; x++) {
                     const color = image[y * width + x] ?? 0;
                     const expected = (dx: number) => (exact[row]!(x + dx, y)?.color ?? -1) + 1;
-                    if (!(color === expected(0) || (!integral && (color === expected(-1) || color === expected(1)))) && !onHalfColumn(row, x)) {
+                    if (!(color === expected(0) || (!integral && (color === expected(-1) || color === expected(1))) || either.some(read => color === (read[row]!(x, y)?.color ?? -1) + 1))) {
                       expect.fail(`${command} rest scale differs from exact at ${x},${y}`);
                     }
                   }
@@ -680,24 +689,14 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
             }
           }
 
-          // Accepted: at the resting scale an edge on exactly half a column can round to either side (ADR-0145).
-          function onHalfColumn(row: number, x: number) {
-            const scale = rest, from = frame.view[0] - epoch;
-            if (plan.kind !== 'windows' || plan.level !== RESTING_LEVEL || !scale) return false;
-            return bars[row]!.some(bar => {
-              const columns = (origin: number) => [bar.from, bar.to].map(time => (time - origin) * scale.width / scale.span);
-              // Either edge moves the end, as the gap to the next bar is taken from the rounded length.
-              return columns(scale.start).some(at => Math.abs(at - Math.floor(at) - 0.5) < 1e-6) && columns(from).some(at => Math.abs(at - x) <= 3);
-            });
-          }
-
-          function compare(stripFor: (row: number) => Strip, expected: typeof exact, image?: Uint32Array) {
+          function compare(stripFor: (row: number) => Strip, expected: typeof exact, image?: Uint32Array, others?: () => (typeof exact)[]) {
+            let either: (typeof exact)[] | undefined;
             for (let row = first; row < last; row++) {
               const strip = stripFor(row);
               const top = Math.max(0, Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr));
               const bottom = Math.min(height, Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr));
-              // Inside a band every line is a copy: its first and last lines and their neighbours tell all.
-              const edges = strip.bands.flatMap(band => band.row === row ? [band.top, band.top + band.height] : []);
+              // Lines between two edges are copies, in the picture and in the reference: the lines beside the edges of both tell all.
+              const edges = [...expected[row]!.edges, ...strip.bands.flatMap(band => band.row === row ? [band.top, band.top + band.height] : [])];
               const lines = new Set([top, bottom - 1, ...edges.flatMap(at => [at - 1, at])].filter(y => y >= top && y < bottom));
               for (const y of lines) for (let x = 0; x < width; x++) {
                 const winner = expected[row]!(x, y);
@@ -708,7 +707,12 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
                 const band = strip.bands.find(band => band.row === row && y >= band.top && y < band.top + band.height);
                 const at = band ? winningPixel(strip, band, x) : -1;
                 const actual = [hit?.chunk.barId(hit.bar), strip.pixels[at] ?? 0, image?.[y * width + x] ?? color];
-                if ((actual[0] !== winner?.id || actual[1] !== color || actual[2] !== color) && !onHalfColumn(row, x)) {
+                if (actual[0] !== winner?.id || actual[1] !== color || actual[2] !== color) {
+                  either ??= others?.() ?? [];
+                  if (either.some(read => {
+                    const other = read[row]!(x, y), otherColor = other ? other.color + 1 : 0;
+                    return actual[0] === other?.id && actual[1] === otherColor && actual[2] === otherColor;
+                  })) continue;
                   expect(actual, `${command} row ${row} device pixel ${x},${y}`).toEqual([winner?.id, color, color]);
                 }
               }
