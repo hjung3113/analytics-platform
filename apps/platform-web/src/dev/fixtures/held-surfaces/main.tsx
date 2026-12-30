@@ -124,6 +124,20 @@ function DrawerSlotHost() {
   return <aside ref={slot.ref} data-testid="drawer-slot" className="h-[520px] w-[420px] shrink-0 border-l border-border-subtle" />;
 }
 
+function DraftHelp() {
+  const [helpOpen, setHelpOpen] = useState(false);
+  return <Popover open={helpOpen} onOpenChange={setHelpOpen}>
+    <PopoverTrigger asChild><Button>초안 도움말</Button></PopoverTrigger>
+    <PopoverContent onKeyDown={event => {
+      if (event.key === 'F2') setTimeout(() => setHelpOpen(false), 0);
+      if (event.key === 'F3') {
+        const answer = new Promise<void>(resolve => setTimeout(resolve, 0));
+        void answer.then(() => setHelpOpen(false));
+      }
+    }}>SNTL-DRAFT-POPOVER</PopoverContent>
+  </Popover>;
+}
+
 function ConsumerDialog() {
   return (
     <Dialog>
@@ -132,10 +146,7 @@ function ConsumerDialog() {
         <DialogTitle>초안 편집</DialogTitle>
         <DialogDescription>사용자가 작성 중인 초안</DialogDescription>
         <label>초안 <input className="border p-2" /></label>
-        <Popover>
-          <PopoverTrigger asChild><Button>초안 도움말</Button></PopoverTrigger>
-          <PopoverContent>SNTL-DRAFT-POPOVER</PopoverContent>
-        </Popover>
+        <DraftHelp />
       </DialogContent>
     </Dialog>
   );

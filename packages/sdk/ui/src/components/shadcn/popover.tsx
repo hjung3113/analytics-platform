@@ -1,4 +1,5 @@
 import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { composePopupFocus } from '../../useFocusHome';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import * as React from 'react';
 import { cn } from '../../utils/cn.js';
@@ -69,7 +70,7 @@ export const PopoverContent = React.forwardRef<
         className,
       )}
       {...props}
-      onCloseAutoFocus={onCloseAutoFocus}
+      {...composePopupFocus(props, { onCloseAutoFocus })}
     />
   </PopoverPrimitive.Portal>
 ) : null;
