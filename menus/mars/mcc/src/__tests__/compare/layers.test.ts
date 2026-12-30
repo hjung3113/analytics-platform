@@ -83,8 +83,8 @@ it('outlines all and only the selected Motion places, with tied extremes marked 
   });
   expect(values.max).toBe(400);
   expect(values.of.get('visit:0')?.share).toBe(0.25);
-  expect(values.of.get('group:pass-a')).toEqual({ text: '250' });
-  expect(values.of.get('group:pass-b')).toEqual({ text: '350' });
+  expect(values.of.get('group:pass-a')).toEqual({ text: '250', shortText: '250' });
+  expect(values.of.get('group:pass-b')).toEqual({ text: '350', shortText: '350' });
   expect(compareOverlays(rows, place, 'same-place', stats, true, false)).toMatchObject([
     { id: 'match', segmentIds: ['["3","shared"]'], style: 'outline' },
     { id: 'largest', segmentIds: ['["1","shared"]', '["2","shared"]'], style: 'outline' },

@@ -69,9 +69,11 @@ type Options = {
 
 type Placed = { id: string; row: number; start: number; end: number; motion: string; place: ComparePlace | null };
 type Summary = ReturnType<typeof summarizeCompare>;
+type ValueAnnotation = { text: string; warning?: boolean };
 type ColumnLabels = {
   value: (value: CompareCellValue) => string;
-  median: (ms: number) => string;
+  median: (ms: number, count?: { valueCount: number; rowCount: number }) => string;
+  annotation?: (difference: number) => ValueAnnotation | undefined;
   loading: string;
   missing: string;
   entryUnknown: string;
@@ -174,9 +176,12 @@ export function compareValueColumn(
 ) {
   const max = comparison ? [...comparison.values.values()].reduce((largest, value) =>
     value.kind === 'value' ? Math.max(largest, value.ms) : largest, 0) : 0;
-  const of = new Map<string, { text: string; shortText?: string; share?: number; mark?: 'none' | 'unknown' }>();
+  const of = new Map<string, { text: string; shortText?: string; share?: number; mark?: 'none' | 'unknown'; annotation?: ValueAnnotation }>();
+  const waferMedian = bars ? null : comparison?.lotMedians[0]?.medianMs;
+  const totals = new Map<string, number>();
   for (const row of rows) {
     if (row.spacer) continue;
+    if (row.group !== undefined) totals.set(row.group, (totals.get(row.group) ?? 0) + 1);
     const value = comparison?.values.get(row.id);
     const entryUnknown = row.row && !row.row.originIsEntry;
     const status = row.missing ? labels.missing : !row.row ? labels.loading : entryUnknown ? labels.entryUnknown : undefined;
@@ -188,11 +193,13 @@ export function compareValueColumn(
       ...(entryUnknown && !row.missing && { shortText: [amount, labels.entryUnknownShort, order].filter(Boolean).join(' · ') }),
       ...(value?.kind === 'value' ? bars && { share: max ? value.ms / max : 0 }
         : { mark: value?.kind ?? (row.missing ? 'unknown' : undefined) }),
+      ...(value?.kind === 'value' && waferMedian != null && { annotation: labels.annotation?.(value.ms - waferMedian) }),
     });
   }
-  for (const group of comparison?.lotMedians ?? []) {
+  for (const group of bars ? comparison?.lotMedians ?? [] : []) {
     if (group.medianMs !== null) of.set(`group:${group.lotId}`, {
-      text: labels.median(group.medianMs),
+      text: labels.median(group.medianMs, { valueCount: group.valueCount, rowCount: totals.get(group.lotId ?? '') ?? group.rowCount }),
+      shortText: labels.median(group.medianMs),
     });
   }
   return { of, max };

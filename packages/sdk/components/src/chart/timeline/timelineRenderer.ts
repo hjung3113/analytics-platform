@@ -13,17 +13,18 @@ import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PITCH } from './timelineFit';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { namedTicks, timelineTicks, type NamedTicks } from './timelineTicks';
-import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPixel, rowValuesWidth, type RowValues } from './timelineRowValues';
+import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPixel, rowValueText, rowValuesWidth, type RowValues } from './timelineRowValues';
 import { drawRowStretches } from './timelineRowStretches';
+import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
 export type OverviewEnvironment = {
   ratio: number;
-  pixelColor: (token: ThemeColorToken) => number;
+  pixelColor: (token: ThemeColorToken, soft?: boolean) => number;
 };
 
 export type OverviewDisplay = {
@@ -48,18 +49,6 @@ const WORDS = { top: 6, height: 20, side: 8 };
 const DOTS = { pitch: 16, step: 3, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
-const GROUND: ThemeColorToken = 'surface-card';
-
-const RGBA = /^rgb\((\d+),(\d+),(\d+)\)$/;
-const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
-
-/** readColorToken returns an opaque RGB triple, for both the scoped and generated fallback values. */
-function pixelColor(color: string) {
-  const rgb = RGBA.exec(color);
-  if (!rgb) throw new Error(`Invalid timeline colour: ${color}`);
-  const r = Math.min(255, Number(rgb[1])), g = Math.min(255, Number(rgb[2])), b = Math.min(255, Number(rgb[3]));
-  return LITTLE_ENDIAN ? (255 << 24) | (b << 16) | (g << 8) | r : (r << 24) | (g << 16) | (b << 8) | 255;
-}
 
 /** Two names this close, in px, do not touch: row heights are not whole numbers. */
 const SLACK = 0.01;
@@ -82,7 +71,6 @@ export type TimelineState = {
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
   rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
   rowPresentation?: {
-    gap?: number;
     /** Only these names rest in the gutter. Otherwise the row's own name is shown at the active rows. */
     restingNames?: ReadonlyMap<string, string>;
     /** A second line above a row's name when it is tall enough. */
@@ -138,7 +126,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return Math.max(LEAST_ROW, Math.min(DEFAULT_ROW, plotHeight(state.height) / Math.max(1, state.layout.rows.length)));
   }
   const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({
-    view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio, rowGap: state.rowPresentation?.gap, rowStretches: state.rowStretches,
+    view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio, rowStretches: state.rowStretches,
   });
 
   // The bars as pixel lines on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
@@ -156,7 +144,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
   function pixelColors() {
-    colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(host.color(colorToken)))]), ground: pixelColor(host.color(GROUND)) };
+    colors ??= {
+      bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.color))]),
+      ground: timelinePalettePixel({ colorToken: GROUND }, host.color),
+    };
     return colors;
   }
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
@@ -227,27 +218,36 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
   }
   /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
-  function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const x = timelineX(frame), { gutter, plotWidth, height } = frame, covers: Cover[] = [], under: { left: number; right: number }[] = [];
+  function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame, rows: StripFrame) {
+    const x = timelineX(frame), { gutter, plotWidth, height, ratio } = frame, covers: Cover[] = [], under: { left: number; right: number }[] = [];
+    const paint = (kind: EmptyTime['kind'], left: number, top: number, width: number, high: number) => {
+      if (kind !== 'failed') {
+        fillWith(kind === 'gap' ? 'lines' : 'dots', ctx, frame, left, top, width, high);
+        return;
+      }
+      const pixel = 1 / ratio, half = pixel / 2;
+      ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(left, top, width, high);
+      // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads the scoped theme token.
+      ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = pixel; ctx.setLineDash(FAILED_DASH);
+      ctx.strokeRect(left + half, top + half, Math.max(0, width - pixel), high - pixel); ctx.restore();
+    };
     for (const { kind, from, to, rowIds } of state.emptyTimes) {
       const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)), width = right - left; if (width <= 0) continue;
       under.push({ left, right });
       if (rowIds) {
-        const high = rowHeight(); let overWords = false;
+        let overWords = false;
         for (const id of rowIds) {
           const row = rowNumber(id); if (row === undefined) continue;
-          const y = row * high - frame.scroll; if (y + high <= 0 || y >= height) continue;
-          fillWith('lines', ctx, frame, left, y, width, high); overWords ||= y < WORDS.top + WORDS.height;
+          const box = rowBox(rows, row);
+          const y = box.top / ratio, high = box.height / ratio;
+          if (y + high <= 0 || y >= height) continue;
+          paint(kind, left, y, width, high); overWords ||= y < WORDS.top + WORDS.height;
         }
         if (overWords) covers.push({ left, right });
         continue;
       }
       covers.push({ left, right, text: state.emptyNames[kind] });
-      if (kind === 'failed') {
-        ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(left, 0, width, height);
-        // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-        ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(left + 0.5, 0.5, Math.max(0, width - 1), height - 1); ctx.restore();
-      } else fillWith(kind === 'gap' ? 'lines' : 'dots', ctx, frame, left, 0, width, height);
+      paint(kind, left, 0, width, height);
     }
     const write = () => {
       const places = placeNames(covers, gutter, gutter + plotWidth, 2 * WORDS.side); if (!places.length) return;
@@ -308,7 +308,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       stretch(ctx, frame, strip, clear ??= newSheet(true), 0, 0, width);
     } else stretch(ctx, frame, strip, opaque, ground, 0, width);
     drawGroups(ctx, frame);
-    const { write, under } = drawGround(ctx, frame);
+    const { write, under } = drawGround(ctx, frame, strip.frame);
     // Marks of single rows can stand at the same time, which is drawn once.
     let done = 0;
     for (const { left, right } of under.sort((a, b) => a.left - b.left)) {
@@ -344,7 +344,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     };
     return last !== null && (last.strip.layout !== strip.layout || last.strip.paint !== strip.paint
       || last.strip.frame.rowHeight !== strip.frame.rowHeight || last.strip.frame.dpr !== strip.frame.dpr || last.emptyTimes !== drawn.emptyTimes
-      || last.strip.frame.rowStretches !== strip.frame.rowStretches || last.strip.frame.rowGap !== strip.frame.rowGap
+      || last.strip.frame.rowStretches !== strip.frame.rowStretches
       || last.emptyNames.gap !== drawn.emptyNames.gap || last.formatTimes !== drawn.formatTimes || last.rowValues !== drawn.rowValues);
   }
 
@@ -531,9 +531,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function hoverAt(x: number, y: number): TimelineHover {
     const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
-    const { frame: { view, width, scroll, rowHeight }, layout } = drawn.strip;
-    const time = view[0] + (x - NAME_GUTTER) / width * (view[1] - view[0]), row = layout.rows[Math.floor((y + scroll) / rowHeight)];
-    const empty = emptyTimeAt(drawn.emptyTimes, time, row?.id);
+    const { frame, layout } = drawn.strip;
+    const { view, width, dpr, rowHeight } = frame;
+    const time = view[0] + (x - NAME_GUTTER) / width * (view[1] - view[0]);
+    const row = rowAtPixel(y, drawn.frame, rowHeight), box = rowBox(frame, row);
+    const pixel = Math.floor(y * dpr);
+    const empty = emptyTimeAt(drawn.emptyTimes, time, pixel >= box.top && pixel < box.top + box.height ? layout.rows[row]?.id : undefined);
     return { text: empty ? [drawn.emptyNames[empty.kind], drawn.describeTimes(empty.from, empty.to)].filter(Boolean).join(' · ') : null, ofFrame: empty ? 'recheck' : false };
   }
 
@@ -700,7 +703,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    overviewDisplay = { environment: { ratio, pixelColor: token => pixelColor(color(token)) }, view: initialView, frame: frameSource };
+    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft) => timelinePalettePixel({ colorToken, soft }, color) }, view: initialView, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function readPlot() {
@@ -717,8 +720,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     gutter: NAME_GUTTER, ground: GROUND, gestureOf: (event, part) => state.gestureOf(event, part), leastSpan: () => state.leastSpan,
     right: {
       width: available => rowValuesWidth(available, state.rowValues),
-      header: (ctx, frame) => { if (state.rowValues) values.header(ctx, frame, state.rowValues, host); },
-      rows: (ctx, frame) => { if (state.rowValues) values.draw(ctx, frame, state.rowValues, state.layout.rows, rowHeight(), valueLabels ?? [], host, state.rowPresentation?.gap, state.rowPresentation?.restingNames !== undefined); },
+      header: (ctx, frame) => { if (state.rowValues) values.header(ctx, frame, state.rowValues, host, activeLabels()); },
+      rows: (ctx, frame) => { if (state.rowValues) values.draw(ctx, frame, state.rowValues, state.layout.rows, stripFrame(frame), valueLabels ?? [], host, activeLabels()); },
       hover: values.hover,
     },
     analysis: {
@@ -899,13 +902,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (next.selectedId !== chosen?.id) chosen = null;
     }
     if (next.rowValues !== last.rowValues) {
+      named = '';
       if (!next.rowValues) values.clear();
       if (Boolean(next.rowValues) !== Boolean(last.rowValues)) host.resize();
+      else if (next.rowValues?.name !== last.rowValues?.name) host.redrawAxis();
       host.schedule();
     }
     if (next.rowValues && next.nameOf !== last.nameOf) values.restyle();
     if (next.rowStretches !== last.rowStretches) host.schedule();
-    if (next.rowPresentation !== last.rowPresentation) host.schedule();
+    if (next.rowPresentation !== last.rowPresentation) {
+      if (next.rowPresentation?.plotNotes !== last.rowPresentation?.plotNotes) named = '';
+      host.schedule();
+    }
     if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
@@ -1070,7 +1078,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const bounds = canvas.getBoundingClientRect(), x = clientX - bounds.left, y = clientY - bounds.top;
       if (y < 0 || y >= drawn.frame.height) return;
       const row = x < NAME_GUTTER - DENSE_NAME_LEADER_WIDTH ? gutterLabelAt(x, y, drawn.frame)?.row ?? values.activeNameAt(y) ?? rowAtPixel(y, drawn.frame, drawn.strip.frame.rowHeight)
-        : values.rowAt(x, y, drawn.frame, drawn.strip.frame.rowHeight);
+        : rowAtPixel(y, drawn.frame, drawn.strip.frame.rowHeight);
       if (row !== pointedRow) { pointedRow = row; host.schedule(false); }
     },
     clearPointedRow() {
@@ -1096,7 +1104,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const row = dense ? active ?? rowAtPixel(clientY - bounds.top, drawn.frame, drawn.strip.frame.rowHeight)
         : Math.floor(y / drawn.strip.frame.rowHeight);
       const whole = drawn.strip.layout.rows[row]?.label;
-      if (dense && whole !== undefined) return { name: resting ? `${whole} · ${resting.text}` : whole };
+      if (dense && whole !== undefined) {
+        const value = active !== undefined && !resting ? rowValueText(state.rowValues, drawn.strip.layout.rows[row]?.id ?? '') : undefined;
+        return { name: [whole, resting?.text, value].filter(Boolean).join(' · ') };
+      }
       const id = drawn.strip.layout.rows[row]?.id;
       const note = id === undefined ? undefined : namedNotes?.get(id);
       if (whole !== undefined && note) return { name: `${whole} · ${note}` };

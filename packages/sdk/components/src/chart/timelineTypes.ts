@@ -82,7 +82,13 @@ export type TimelinePaint = {
    * set `emphasis: false` for ordinary state/category colours, where the bar covering more of a pixel wins.
    * Within emphasis colours, within least-width-only bars, and on equal cover, the higher palette index wins.
    */
-  palette: readonly { colorToken: ThemeColorToken; label: string; emphasis: boolean }[];
+  palette: readonly {
+    colorToken: ThemeColorToken;
+    label: string;
+    emphasis: boolean;
+    /** Mix with the chart's card surface while keeping the palette entry opaque. */
+    soft?: boolean;
+  }[];
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;
 };

@@ -2,11 +2,19 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
 import { NAME_PITCH } from './timelineFit';
 import type { TimelineFrame, TimelineHover } from './timelineHost';
-import { rowBox } from './timelineStrip';
+import { rowBox, type StripFrame } from './timelineStrip';
+
+type Cell = {
+  text: string;
+  shortText?: string;
+  share?: number;
+  mark?: 'none' | 'unknown';
+  annotation?: { text: string; warning?: boolean };
+};
 
 export type RowValues = {
   name: string;
-  of: ReadonlyMap<string, { text: string; shortText?: string; share?: number; mark?: 'none' | 'unknown' }>;
+  of: ReadonlyMap<string, Cell>;
 };
 
 const COLUMN_WIDTH = 144;
@@ -14,20 +22,19 @@ const MIN_PLOT_WIDTH = 160;
 const TEXT_INSET = 24;
 const SIDE_PADDING = 8;
 export const DENSE_NAME_LEADER_WIDTH = 2 * SIDE_PADDING;
-const DENSE_BAR_WIDTH = 32;
-const DENSE_TEXT_INSET = DENSE_BAR_WIDTH + SIDE_PADDING;
+const DENSE_BAR_WIDTH = COLUMN_WIDTH - 2 * SIDE_PADDING;
 // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads scoped theme tokens through the host's color resolver
-const COLORS = { text: 'text-secondary', edge: 'border-subtle', share: 'accent-primary-soft', comparison: 'chart-heat-seq-2', selected: 'text-primary' } satisfies Record<string, ThemeColorToken>;
+const COLORS = { text: 'text-secondary', edge: 'border-subtle', share: 'accent-primary-soft', comparison: 'chart-heat-seq-2', selected: 'text-primary', warning: 'text-warning-label' } satisfies Record<string, ThemeColorToken>;
 
 export const rowValuesWidth = (available: number, values: RowValues | undefined) =>
   values && available >= COLUMN_WIDTH + MIN_PLOT_WIDTH ? COLUMN_WIDTH : 0;
 
 export const rowValueText = (values: RowValues | undefined, id: string) => {
   const value = values?.of.get(id);
-  return values && value ? [values.name, value.text].filter(Boolean).join(' · ') : '';
+  return values && value ? [values.name, value.text, value.annotation?.text].filter(Boolean).join(' · ') : '';
 };
 
-type Row = { id: string };
+type Row = { id: string; heading?: unknown };
 type Label = { row: number; top: number };
 export type DenseRowLabel = { row: number; center: number; anchor: number };
 type Ink = { color: (name: ThemeColorToken) => string; font: () => string };
@@ -70,10 +77,10 @@ export function rowAtPixel(y: number, { scroll, ratio }: TimelineFrame, high: nu
 }
 
 export function createRowValueColumn() {
-  let drawn: { frame: TimelineFrame; rows: readonly Row[]; high: number; values: RowValues; gap?: number; activeOnly: boolean } | undefined;
+  let drawn: { frame: TimelineFrame; rows: readonly Row[]; strip: StripFrame; values: RowValues } | undefined;
   const shortText = new Map<string, string>();
   let font = '';
-  function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, width: number, ink: Ink) {
+  function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, width: number, ink: Ink, warning = false) {
     const next = ink.font();
     if (font !== next) { font = next; shortText.clear(); }
     ctx.font = font; ctx.textBaseline = 'middle';
@@ -94,7 +101,7 @@ export function createRowValueColumn() {
       if (shortText.size >= 512) shortText.clear();
       shortText.set(key, short);
     }
-    ctx.fillStyle = ink.color(COLORS.text);
+    ctx.fillStyle = ink.color(warning ? COLORS.warning : COLORS.text);
     ctx.fillText(short, x, y, width);
   }
   let active: readonly DenseRowLabel[] = [];
@@ -106,22 +113,17 @@ export function createRowValueColumn() {
     ctx.lineTo(end, center);
     ctx.stroke();
   }
-  function rowAt(x: number, y: number, frame: TimelineFrame, high: number) {
-    const at = x >= columnStart(frame) + DENSE_TEXT_INSET && drawn?.activeOnly ? denseRowAt(active, y) : undefined;
-    if (at !== undefined && drawn) {
-      const row = drawn.rows[at];
-      if (row && drawn.values.of.has(row.id)) return at;
-    }
-    return rowAtPixel(y, frame, high);
-  }
   return {
-    header(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, ink: Ink) {
-      label(ctx, values.name, columnStart(frame) + TEXT_INSET, 14, COLUMN_WIDTH - TEXT_INSET - SIDE_PADDING, ink);
+    header(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, ink: Ink, dense: boolean) {
+      const inset = dense ? SIDE_PADDING : TEXT_INSET;
+      label(ctx, values.name, columnStart(frame) + inset, 14, COLUMN_WIDTH - inset - SIDE_PADDING, ink);
     },
-    draw(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, rows: readonly Row[], high: number, labels: readonly Label[], ink: Ink, gap?: number, activeOnly = false) {
-      drawn = { frame, values, rows, high, gap, activeOnly };
+    draw(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, rows: readonly Row[], strip: StripFrame, labels: readonly Label[], ink: Ink, activeOnly: boolean) {
+      drawn = { frame, values, rows, strip };
+      const high = strip.rowHeight;
       const x = columnStart(frame), { scroll, height, ratio } = frame;
       const barWidth = activeOnly ? DENSE_BAR_WIDTH : COLUMN_WIDTH;
+      const inset = activeOnly ? SIDE_PADDING : TEXT_INSET;
       const snap = (at: number) => Math.round(at * ratio) / ratio;
       const textColor = ink.color(COLORS.text), barColor = ink.color(activeOnly ? COLORS.comparison : COLORS.share);
       ctx.save();
@@ -131,12 +133,13 @@ export function createRowValueColumn() {
       for (let i = Math.max(0, Math.floor(scroll / high)); i < last; i++) {
         const id = rows[i]?.id, value = id === undefined ? undefined : values.of.get(id);
         if (!value) continue;
-        const band = gap === undefined ? undefined : rowBox({ rowHeight: high, scroll, dpr: ratio, rowGap: gap }, i);
-        const top = band ? band.top / ratio : snap(i * high - scroll);
-        const bottom = band ? (band.top + band.height) / ratio : snap((i + 1) * high - scroll);
+        const band = rowBox(strip, i);
+        // Share backgrounds in the ordinary column still fill the cell.
+        const top = activeOnly || value.share === undefined ? band.top / ratio : snap(i * high - scroll);
+        const bottom = activeOnly || value.share === undefined ? (band.top + band.height) / ratio : snap((i + 1) * high - scroll);
         if (value.share !== undefined && Number.isFinite(value.share) && value.share > 0) {
           ctx.fillStyle = barColor;
-          ctx.fillRect(x, top, snap(barWidth * Math.min(1, value.share)), bottom - top);
+          ctx.fillRect(x + (activeOnly ? inset : 0), top, snap(barWidth * Math.min(1, value.share)), bottom - top);
         }
         if (!value.mark) continue;
         const center = (top + bottom) / 2, left = x + SIDE_PADDING;
@@ -156,8 +159,23 @@ export function createRowValueColumn() {
         }
       }
       for (const { row, top } of labels) {
-        const id = rows[row]?.id, value = id === undefined ? undefined : values.of.get(id);
-        if (value?.text) label(ctx, value.shortText ?? value.text, x + TEXT_INSET, top - scroll + Math.max(NAME_PITCH, high) / 2, COLUMN_WIDTH - TEXT_INSET - SIDE_PADDING, ink);
+        const entry = rows[row], value = entry && values.of.get(entry.id);
+        if (!value?.text) continue;
+        const left = x + inset, width = COLUMN_WIDTH - inset - SIDE_PADDING;
+        const center = top - scroll + Math.max(NAME_PITCH, high) / 2;
+        ctx.font = ink.font();
+        const text = entry?.heading && ctx.measureText(value.text).width <= width ? value.text : value.shortText ?? value.text;
+        const annotation = value.annotation;
+        if (!annotation) {
+          label(ctx, text, left, center, width, ink);
+        } else if (high >= 2 * NAME_PITCH) {
+          label(ctx, text, left, center + NAME_PITCH / 2, width, ink);
+          label(ctx, annotation.text, left, center - NAME_PITCH / 2, width, ink, annotation.warning);
+        } else {
+          const annotationWidth = ctx.measureText(annotation.text).width;
+          label(ctx, text, left, center, width - annotationWidth - SIDE_PADDING, ink);
+          label(ctx, annotation.text, left + width - annotationWidth, center, annotationWidth, ink, annotation.warning);
+        }
       }
       ctx.restore();
     },
@@ -168,18 +186,16 @@ export function createRowValueColumn() {
       const selection = selected === undefined ? undefined : drawn?.rows[selected];
       const share = selection && drawn?.values.of.get(selection.id)?.share;
       if (drawn && x < frame.width && selected !== undefined && share && Number.isFinite(share) && share > 0) {
-        const { ratio, scroll } = frame;
-        const band = rowBox({ rowHeight: drawn.high, scroll, dpr: ratio, rowGap: drawn.gap }, selected);
+        const { ratio } = frame;
+        const band = rowBox(drawn.strip, selected);
         ctx.fillStyle = ink.color(COLORS.selected);
-        ctx.fillRect(x, band.top / ratio, Math.round(DENSE_BAR_WIDTH * Math.min(1, share) * ratio) / ratio, band.height / ratio);
+        ctx.fillRect(x + SIDE_PADDING, band.top / ratio, Math.round(DENSE_BAR_WIDTH * Math.min(1, share) * ratio) / ratio, band.height / ratio);
       }
       for (const { row, center, anchor } of labels) {
-        label(ctx, nameAt(row), SIDE_PADDING, center, gutterLabelWidth - DENSE_NAME_LEADER_WIDTH - SIDE_PADDING, ink);
-        leader(ctx, gutterLabelWidth, gutterLabelWidth - DENSE_NAME_LEADER_WIDTH, anchor, center, ink);
         const id = drawn?.rows[row]?.id, value = id === undefined || x >= frame.width ? undefined : drawn?.values.of.get(id);
-        if (!value?.text) continue;
-        leader(ctx, x + DENSE_BAR_WIDTH, x + DENSE_TEXT_INSET - 2, anchor, center, ink);
-        label(ctx, value.shortText ?? value.text, x + DENSE_TEXT_INSET, center, COLUMN_WIDTH - DENSE_TEXT_INSET - SIDE_PADDING / 2, ink);
+        const width = gutterLabelWidth - DENSE_NAME_LEADER_WIDTH - SIDE_PADDING;
+        label(ctx, [nameAt(row), value?.shortText ?? value?.text].filter(Boolean).join(' · '), SIDE_PADDING, center, width, ink);
+        leader(ctx, gutterLabelWidth, gutterLabelWidth - DENSE_NAME_LEADER_WIDTH, anchor, center, ink);
       }
       ctx.restore();
     },
@@ -187,11 +203,10 @@ export function createRowValueColumn() {
     clear() { drawn = undefined; active = []; },
     clearActive() { active = []; },
     activeNameAt(y: number) { return denseRowAt(active, y); },
-    rowAt,
     hover(x: number, y: number): TimelineHover {
       if (!drawn || x < columnStart(drawn.frame) || x >= drawn.frame.width || y < 0 || y >= drawn.frame.height) return { text: null, ofFrame: false };
-      const { frame, rows, high, values } = drawn;
-      const row = rowAt(x, y, frame, high);
+      const { frame, rows, strip, values } = drawn;
+      const row = rowAtPixel(y, frame, strip.rowHeight);
       const id = rows[row]?.id, text = id === undefined ? '' : rowValueText(values, id);
       return { text: text || null, ofFrame: text ? 'recheck' : false };
     },

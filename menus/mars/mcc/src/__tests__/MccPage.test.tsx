@@ -384,7 +384,8 @@ it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion =>
     expect(details).toEqual(Array(3).fill(
       `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1 · 2026-09-25 09:05:00 – 09:05:04 · 4초`,
     ));
-    if (motion === 'Vent') expect(plot()?.textContent).toContain('Vent, Pumping');
+    if (motion === 'Vent') expect([...plot()?.querySelectorAll('[data-legend-sample="rect"]') ?? []]
+      .map(sample => sample.parentElement?.textContent)).toContain('Vent');
   },
 );
 

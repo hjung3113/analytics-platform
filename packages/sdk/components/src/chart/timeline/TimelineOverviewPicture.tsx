@@ -1,10 +1,10 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
-import type { ThemeColorToken } from '@ap/ui/theme';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
-import { countOverview, overviewDeviceRow, paintOverview, type OverviewScratch } from './timelineOverviewPixels';
+import { countOverview, overviewDeviceRow, paintOverview, type OverviewInk, type OverviewScratch } from './timelineOverviewPixels';
+import { timelineOverviewAlphaFloors } from './timelinePalette';
 import type { OverviewEnvironment } from './timelineRenderer';
 import type { EmptyTime } from './timelineTimes';
 
@@ -45,7 +45,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
   const [from, to] = data.domain;
   const basis = useMemo(() => ({ data, rows, paint, size: { height: backingHeight, ratio } }), [data, rows, paint, backingHeight, ratio]);
   const counts = useRef<{ basis: typeof basis; value: ReturnType<typeof countOverview> }>(undefined);
-  const palette = useRef<{ tokens: TimelinePaint['palette']; environment: OverviewEnvironment; colors: number[]; fallback: number }>(undefined);
+  const palette = useRef<OverviewInk & { tokens: TimelinePaint['palette']; environment: OverviewEnvironment }>(undefined);
   useLayoutEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -68,15 +68,16 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
       try {
         const { pixelColor } = environment;
         const fallback = pixelColor('chart-remainder');
-        const resolved = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
-        const colors = tokens.map(({ colorToken }) => {
-          const previous = resolved.get(colorToken);
+        const resolved = new Map<string, number>([['chart-remainder', fallback]]);
+        const colors = tokens.map(({ colorToken, soft }) => {
+          const key = soft ? `${colorToken}:soft` : colorToken;
+          const previous = resolved.get(key);
           if (previous !== undefined) return previous;
-          const color = pixelColor(colorToken);
-          resolved.set(colorToken, color);
+          const color = soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
+          resolved.set(key, color);
           return color;
         });
-        palette.current = { tokens, environment, colors, fallback };
+        palette.current = { tokens, environment, colors, fallback, alphaFloors: timelineOverviewAlphaFloors(tokens) };
       } catch (cause) {
         reportChartUnavailable(cause);
         element.width = 0;
@@ -84,8 +85,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
         return;
       }
     }
-    const { colors, fallback } = palette.current;
-    scratch.current = paintOverview(context, counts.current.value, backingWidth, colors, fallback, scratch.current);
+    scratch.current = paintOverview(context, counts.current.value, backingWidth, palette.current, scratch.current);
     onUnavailable(false);
   }, [basis, backingWidth, backingHeight, from, to, environment, onUnavailable]);
 

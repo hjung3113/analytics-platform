@@ -41,6 +41,7 @@ import type { RowStretch } from './timeline/timelineStrip';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
 import { rowValueText, type RowValues } from './timeline/timelineRowValues';
+import { timelinePaletteCss } from './timeline/timelinePalette';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
@@ -276,7 +277,8 @@ export function Timeline(props: TimelineProps) {
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
       count: countOf(heading),
-      toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`)].filter(Boolean).join(' · '),
+      toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
+        props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
     }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place), props.rowValues ? [place.row] : []), formatTick: props.formatTick, describeTimes: timesText,
@@ -442,7 +444,7 @@ export function Timeline(props: TimelineProps) {
       : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
+      {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry)} />{entry.label}</span>)}
       {!unavailable && (['gap', 'failed', 'loading'] as const)
         .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
         .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}

@@ -56,8 +56,6 @@ const sortOptions: PanelOption[] = [{
 }];
 const viewOptions: PanelOption[] = [
   { id: 'minMax', pageKey: 'minMax', kind: 'toggle', label: labels.minMax, on: labels.on, off: labels.off },
-  { id: 'zoom', pageKey: 'zoom', kind: 'choice', label: labels.zoomLabel, default: '1',
-    choices: [{ value: '1', label: labels.zoom1 }, { value: '2', label: labels.zoom2 }, { value: '4', label: labels.zoom4 }] },
 ];
 const steps = { prevMotion: ChevronLeft, nextMotion: ChevronRight, prevWafer: ChevronUp, nextWafer: ChevronDown };
 const groupId = (seed: string) => `pass:${seed}`;
@@ -75,9 +73,6 @@ export default function ComparePanel({
   const lotView = useTimelineView({ initial: { rowHeight: 10 } });
   const waferView = useTimelineView({ initial: { rowHeight: 32 } });
   const view = mode === 'lot' ? lotView : waferView;
-  const [zoomTime, setZoomTime] = useState(view.get().time);
-  useEffect(() => view.subscribe(({ time }) => setZoomTime(current =>
-    current?.[0] === time?.[0] && current?.[1] === time?.[1] ? current : time), { when: 'settled' }), [view]);
   const focusHome = useFocusHome<HTMLDivElement>();
   const chips = useRef<HTMLDivElement>(null);
   const addField = useRef<HTMLButtonElement>(null);
@@ -118,7 +113,7 @@ export default function ComparePanel({
 
   const visible = useMemo(() => all.filter(row => !out.has(row.id)), [all, out]);
   const stats = useMemo(() => place ? summarizeCompare(visible.flatMap(toRow), place, count,
-    row => byId.get(row.input.visitId)?.group ?? null) : null, [visible, place, count, byId]);
+    row => mode === 'lot' ? byId.get(row.input.visitId)?.group ?? null : null) : null, [visible, place, count, byId, mode]);
   const order = sort ?? sortFor(mode);
   const orderedStats = order === 'value' ? stats : undefined;
   const rows = useMemo(() => {
@@ -128,9 +123,10 @@ export default function ComparePanel({
     ];
     const readable = visible.filter(row => !cards.some(card => card.group === row.group && (card.lot.failed || card.lot.limited)));
     if (mode === 'wafer') return display(readable).map(row => ({ ...row, group: undefined }));
-    return cards.flatMap(card => {
-      const members = readable.filter(row => row.group === card.group);
-      if (!members.length) return [];
+    const lots = cards.map(card => ({
+      group: card.group, members: readable.filter(row => row.group === card.group),
+    })).filter(({ members }) => members.length > 0);
+    return lots.flatMap(({ group, members }, index) => {
       const arranged = order === 'route' ? withRouteGroups(members, (types, count, routes) => {
         if (!types) return m('routeUnknown', { count });
         const countOf = (route: readonly string[], type: string) => route.filter(item => item === type).length;
@@ -145,7 +141,10 @@ export default function ComparePanel({
         const route = (!ambiguous && [pmName, ...additions].filter(Boolean).join(' + ')) || types.join(' › ') || m('unknown');
         return m('routeGroup', { route, count });
       }) : display(members);
-      return [{ id: JSON.stringify(['heading-space', card.group]), group: card.group, label: '', spacer: true }, ...arranged];
+      return [
+        ...(index > 0 ? [{ id: JSON.stringify(['lot-space', group]), label: '', spacer: true }] : []),
+        { id: JSON.stringify(['heading-space', group]), group, label: '', spacer: true }, ...arranged,
+      ];
     });
   }, [order, mode, orderedStats, byId, visible, cards, m]);
 
@@ -195,7 +194,7 @@ export default function ComparePanel({
   }), [m, lang]);
   const rowPresentation = useMemo((): TimelineProps['rowPresentation'] => {
     // eslint-disable-next-line shadcn/no-raw-colors -- Timeline resolves the scoped neutral on its canvas.
-    const base = { gap: 2, tickLines: true, thinSegments: true, selectedOutline: 'text-primary' } as const;
+    const base = { tickLines: true, thinSegments: true, selectedOutline: 'text-primary' } as const;
     if (mode === 'wafer') return { ...base, nameNotes: new Map(rows.flatMap(({ id, row }) =>
       row?.totalMs == null ? [] : [[compareTimelineRowId(id), seconds(row.totalMs)]])) };
     const restingNames = new Map(rows.flatMap(row => row.gutterLabel ? [[compareTimelineRowId(row.id), row.gutterLabel]] : []));
@@ -210,10 +209,10 @@ export default function ComparePanel({
     }
     return { ...base, restingNames, plotNotes };
   }, [mode, rows, cards, lang, m, seconds]);
-  const deltaText = (ms: number) => {
+  const signedDifference = useCallback((ms: number) => {
     const magnitude = formatNumber(Math.abs(ms) / 1_000, lang, { maximumFractionDigits: 1 });
-    return magnitude === '0' ? null : m('seconds', { seconds: `${ms > 0 ? '+' : '-'}${magnitude}` });
-  };
+    return magnitude === '0' ? null : `${ms > 0 ? '+' : '−'}${magnitude}`;
+  }, [lang]);
   const valueText = useCallback((value: CompareCellValue | undefined) => value?.kind === 'value'
     ? count === 'all-occurrences' ? m('countTime', { time: seconds(value.ms), count: value.count }) : seconds(value.ms)
     : m(value?.kind ?? 'unknown'), [m, count, seconds]);
@@ -221,26 +220,24 @@ export default function ComparePanel({
     type: position.moduleType, motion: position.motion, visit: position.visit, occurrence: position.occurrence,
   });
   const statFor = (group: string | undefined) => stats?.lotMedians.find(lot => lot.lotId === group);
-  const medianText = (card: (typeof cards)[number]) => {
-    const stat = statFor(card.group);
-    const shown = card.rows.filter(row => !out.has(row.id));
-    const unknown = shown.some(row => row.missing || stats?.values.get(row.id)?.kind === 'unknown');
-    const time = stat?.medianMs != null ? seconds(stat.medianMs) :
-      m(card.lot.loading ? 'loading' : card.lot.failed ? 'readMissing' : unknown ? 'unknown' : 'none');
-    return m('median', { lot: card.label, time, count: stat?.valueCount ?? 0, total: shown.length });
-  };
   const { of, max } = useMemo(() => compareValueColumn(rows, stats, layers.outOfOrder, {
     value: valueText, loading: m('loading'), missing: m('readMissing'),
     entryUnknown: m('entryUnknown'), entryUnknownShort: m('entryUnknownShort'), otherOrder: m('otherOrderRow'),
-    median: ms => m('medianInColumn', { time: seconds(ms) }),
-  }, mode === 'lot'), [rows, stats, layers.outOfOrder, valueText, seconds, m, mode]);
+    median: (ms, sample) => sample
+      ? m('medianWithCount', { time: seconds(ms), count: sample.valueCount, total: sample.rowCount })
+      : m('medianInColumn', { time: seconds(ms) }),
+    annotation: ms => {
+      const text = signedDifference(ms);
+      return text ? { text, warning: ms > 0 } : undefined;
+    },
+  }, mode === 'lot'), [rows, stats, layers.outOfOrder, valueText, seconds, signedDifference, m, mode]);
   const mark = chosen && 'visitId' in chosen ? compareTimelineId(chosen) : null;
   const a = cards[0] && statFor(cards[0].group)?.medianMs, b = cards[1] && statFor(cards[1].group)?.medianMs;
   const activeValue = selectedRow?.row && place
     ? stats?.values.get(selectedRow.id) ?? compareValueOfRow(selectedRow.row, place, count) : undefined;
   const activeLot = cards.find(card => card.group === selectedRow?.group);
-  const activeMedian = statFor(activeLot?.group)?.medianMs;
-  const moduleName = summary.modules.find(module => module.id === selectedBar?.moduleId)?.name ?? '';
+  const waferMedian = mode === 'wafer' ? stats?.lotMedians[0] : undefined;
+  const activeMedian = mode === 'wafer' ? waferMedian?.medianMs : statFor(activeLot?.group)?.medianMs;
   const candidateRow = selectedRow?.row && !out.has(selectedRow.id) ? selectedRow : rows.find(row => row.row);
   const candidateBars = candidateRow?.row?.bars.filter(bar => !align || bar.place) ?? [];
   const currentBar = selectedBar ? candidateBars.indexOf(selectedBar) : -1;
@@ -303,15 +300,6 @@ export default function ComparePanel({
   ] as const;
   const outside = selectedBar && (selectedBar.end < domain[0] || selectedBar.start >= domain[1]);
   const firstOnly = rows.some(row => row.row) && !rows.some(row => row.row?.originIsEntry);
-  const zoomScale = zoomTime ? (axis[1] - axis[0]) / (zoomTime[1] - zoomTime[0]) : 1;
-  const zoom = (value: string | boolean) => {
-    const scale = Number(value);
-    const [start, end] = axis;
-    const width = Math.max(1_000, (end - start) / scale);
-    const [left, right] = view.get().time ?? axis;
-    const from = Math.max(start, Math.min((left + right - width) / 2, end - width));
-    view.set({ time: scale === 1 ? null : [from, from + width] }, { by: 'person' });
-  };
   const removeLot = (seed: string) => setState(current => ({
     ...current, lots: current.lots.filter(id => id !== seed),
     chosen: activeLot?.seed === seed ? (place ? { place } : null) : current.chosen,
@@ -322,13 +310,13 @@ export default function ComparePanel({
     else next.add(id);
     return { ...current, out: next };
   });
-  const lotDelta = a != null && b != null ? deltaText(b - a) : undefined;
-  const difference = lotDelta === undefined ? null : lotDelta === null ? m('equalLots') : m('medianDiff', { delta: lotDelta });
-  const waferDelta = activeValue?.kind === 'value' && activeMedian != null ? deltaText(activeValue.ms - activeMedian) : undefined;
-  const waferResult = selectedRow && selectedBar && (waferDelta && activeLot
-    ? m('waferDiff', { wafer: selectedRow.label, module: moduleName, time: valueText(activeValue), lot: activeLot.label, delta: waferDelta })
-    : [m('waferValue', { wafer: selectedRow.label, module: moduleName, time: place ? valueText(activeValue) : seconds(selectedBar.durationMs) }),
-      waferDelta === null && m('equalMedian')].filter(Boolean).join(' · '));
+  const difference = a == null || b == null ? null : signedDifference(b - a)
+    ? m('medianDiff', { lot: b > a ? 'B' : 'A', time: seconds(Math.abs(b - a), 1) }) : m('equalLots');
+  const waferDelta = activeValue?.kind === 'value' && activeMedian != null ? signedDifference(activeValue.ms - activeMedian) : undefined;
+  const waferResult = selectedRow && selectedBar && [
+    m('waferValue', { wafer: selectedRow.label, time: place ? valueText(activeValue) : seconds(selectedBar.durationMs) }),
+    waferDelta ? m('waferDiff', { delta: m('seconds', { seconds: waferDelta }) }) : waferDelta === null && m('equalMedian'),
+  ].filter(Boolean).join(' · ');
   const extremes = minMax && stats ? ([
     { name: m('maximum'), ids: stats.maxVisitIds, ms: stats.maxMs },
     { name: m('minimum'), ids: stats.minVisitIds, ms: stats.minMs },
@@ -339,22 +327,24 @@ export default function ComparePanel({
     return [{ text: m('extremeResult', { extreme: name, wafer, time: seconds(ms) }),
       chosen: selectedRow && ids.includes(selectedRow.id) ? name : null }];
   }) : [];
-  const medians = place ? cards.map(card => ({ seed: card.seed, text: medianText(card) })) : [];
+  const median = waferMedian?.medianMs != null && m('medianWithCount', {
+    time: seconds(waferMedian.medianMs), count: waferMedian.valueCount, total: visible.length,
+  });
   const chosenExtreme = waferResult && extremes.find(extreme => extreme.chosen)?.chosen;
   const waferDetail = waferResult && [waferResult, selectedRow?.row && !selectedRow.row.originIsEntry && m('entryUnknown')]
     .filter(Boolean).join(' · ');
   const extremeText = extremes.map(extreme => extreme.text).join(' · ');
-  const fullResult = [difference, ...medians.map(median => median.text),
-    waferDetail && [waferDetail, chosenExtreme].filter(Boolean).join(' · '), extremeText].filter(Boolean).join(' · ');
+  const leadResult = difference || median;
+  const extraResult = [waferDetail, chosenExtreme, extremeText].filter(Boolean).join(' · ');
+  const fullResult = [leadResult, extraResult].filter(Boolean).join(' · ');
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
-    <div data-compare-controls className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2">
+    <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
         options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
       <PanelOptions options={sortOptions} values={{ sort: order }} onChange={(_, value) => field('sort', value as CompareSortBy)} collapsed={false} />
       <SegmentedRadio label={m('timeBasis')} value={align ? 'align' : 'elapsed'} onChange={value => field('align', value === 'align')}
         options={(['elapsed', 'align'] as const).map(value => ({ value, label: m(value) }))} />
-      <PanelOptions options={viewOptions} values={{ minMax, zoom: String(zoomScale) }}
-        onChange={(id, value) => id === 'minMax' ? field('minMax', value === true) : zoom(value)} collapsed />
+      <PanelOptions options={viewOptions} values={{ minMax }} onChange={(_, value) => field('minMax', value === true)} collapsed />
       <div ref={chips} className="ms-auto flex min-w-0 items-center gap-1">
         {mode === 'lot' ? cards.map(({ seed, label, rows: lotRows, lot }) => <Button key={seed} data-compare-chip={seed}
           type="button" size="toolbar" variant="outline" className="min-w-0 shrink"
@@ -397,9 +387,9 @@ export default function ComparePanel({
         </Popover>}
       </div>
     </div>
-    <div aria-live="polite" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-2 text-xs">
-      <div data-compare-motion className="flex min-h-7 flex-wrap items-center gap-1">
-        <strong>{place ? placeText(place) : selectedBar ? m('unknownPlace', { motion: selectedBar.motion }) : m('chooseMotion')}</strong>
+    <div aria-live="polite" className="shrink-0 border-b border-border-subtle px-2 text-xs">
+      <div data-compare-motion className="flex min-h-8 items-center gap-1 overflow-x-auto">
+        <strong className="shrink-0">{place ? placeText(place) : selectedBar ? m('unknownPlace', { motion: selectedBar.motion }) : m('chooseMotion')}</strong>
         {place && <SegmentedRadio label={m('countBasis')} value={count} onChange={value => field('count', value)}
           options={(['same-place', 'all-occurrences'] as const).map(value => ({ value, label: m(value) }))} />}
         {stepButtons.map(({ id, target }) => {
@@ -423,25 +413,24 @@ export default function ComparePanel({
             </DropdownMenuSub>)}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {selectedBar && !outside && <Button type="button" className="ms-auto self-stretch" variant="link" size="toolbar"
+        {fullResult && <div data-compare-result className="min-w-8 flex-1">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="toolbar" className="w-full"
+                title={fullResult} aria-label={fullResult}>
+                <span className="block min-w-0 flex-1 truncate text-start text-xs">
+                  {leadResult && <strong>{leadResult}</strong>}
+                  {leadResult && extraResult && ' · '}{extraResult}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" aria-label={m('fullResult')}><p className="break-words text-xs">{fullResult}</p></PopoverContent>
+          </Popover>
+        </div>}
+        {selectedBar && !outside && <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
           onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
         {outside && <span className="ms-auto">{m('outside')}</span>}
       </div>
-      {fullResult && <div data-compare-result className="min-h-5 whitespace-nowrap">
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" className="flex min-h-5 w-full cursor-pointer items-center gap-x-2 rounded-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
-              title={fullResult} aria-label={fullResult}>
-              {difference && <strong className="shrink-0">{difference}</strong>}
-              {medians.map(({ seed, text }) => <span key={seed} className="truncate">{text}</span>)}
-              {waferDetail && <span className="min-w-0 flex-1 truncate text-start">{waferDetail}</span>}
-              {chosenExtreme && <span className="shrink-0"> · {chosenExtreme}</span>}
-              {extremeText && <span className="truncate">{extremeText}</span>}
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" aria-label={m('fullResult')}><p className="break-words text-xs">{fullResult}</p></PopoverContent>
-        </Popover>
-      </div>}
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{m(sourceMessage[source.status])}
         {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
         {(source.status === 'none' || source.status === 'unknown') && <> · {m('chooseAnotherBar')}</>}
@@ -459,7 +448,7 @@ export default function ComparePanel({
     </div>
     {rows.length > 0 && <div className="flex min-h-0 flex-1 flex-col">
       <Timeline ariaLabel={m('title')} data={data} rows={layers.rows} paint={layers.paint} rowKey={layers.rowKey}
-        rowValues={of.size ? { name: place && mode === 'lot' ? `0–${seconds(max)}` : m('selectedMotion'), of } : undefined}
+        rowValues={of.size ? { name: place ? mode === 'lot' ? `0–${seconds(max)}` : m('timeAndDifference') : m('selectedMotion'), of } : undefined}
         overlays={overlays} rowPresentation={rowPresentation}
         gapName={m('unknown')} view={view} selectedBarId={mark} rowStretches={layers.rowStretches}
         legendNote={ready && <>

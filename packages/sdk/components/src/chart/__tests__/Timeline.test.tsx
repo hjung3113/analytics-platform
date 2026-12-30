@@ -159,7 +159,7 @@ describe('compared rows', () => {
       overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
     const marks = [...logs.values()].find(ops => ops.some(([op]) => op === 'strokeRect'));
     expect(marks?.filter(([op]) => op === '=lineWidth')).toEqual([['=lineWidth', width]]);
-    if (rowHeight === 8) expect(marks?.find(([op]) => op === 'strokeRect')?.slice(1)).toEqual([186.5, 0.5, 28, 7]);
+    if (rowHeight === 8) expect(marks?.find(([op]) => op === 'strokeRect')?.slice(1)).toEqual([186.5, 0.5, 28, 6]);
   });
 
   it('reserves a column with values, and includes the value in pointer and focus text', () => {
@@ -192,7 +192,7 @@ describe('compared rows', () => {
     shown({ view: new TimelineViewStore({ rowHeight }), rowValues, selectedBarId: 'a',
       rowPresentation: rowHeight < 16 ? { restingNames: new Map() } : undefined });
     const words = () => [...logs.values()].flatMap(ops => ops.filter(([op]) => op === 'fillText').map(([, text]) => text));
-    expect(words()).toContain('Half');
+    expect(words()).toContain(rowHeight < 16 ? 'Row 0 · Half' : 'Half');
     expect(words().includes('Unknown')).toBe(rowHeight >= 16);
     expect(words().includes('Time unknown')).toBe(rowHeight >= 16);
     const clearInk = () => { logs.forEach(ops => { ops.length = 0; }); };
@@ -201,15 +201,15 @@ describe('compared rows', () => {
     flush();
     expect(screen.queryByRole('tooltip')?.textContent).toBe('Score · Entry time is unknown');
     if (rowHeight < 16) {
-      expect(words()).toEqual(expect.arrayContaining(['Row 0', 'Half', 'Row 1', 'Time unknown']));
-      expect([...logs.values()].flat()).toContainEqual(['moveTo', 488, 12]);
+      expect(words()).toEqual(expect.arrayContaining(['Row 0 · Half', 'Row 1 · Time unknown']));
+      expect([...logs.values()].flat()).toContainEqual(['moveTo', GUTTER, 12]);
       arrow('ArrowDown');
       clearInk();
       fireEvent.pointerMove(canvas(), { clientX: 170, clientY: rowHeight * 2.5 });
       flush();
-      expect(canvas().title).toBe('Row 2');
-      expect(words()).toEqual(expect.arrayContaining(['Row 0', 'Half', 'Row 1', 'Time unknown', 'Row 2', 'Unknown']));
-      fireEvent.pointerMove(canvas(), { clientX: 500, clientY: 40 });
+      expect(canvas().title).toContain('Row 2');
+      expect(words()).toEqual(expect.arrayContaining(['Row 0 · Half', 'Row 1 · Time unknown', 'Row 2 · Unknown']));
+      fireEvent.pointerMove(canvas(), { clientX: 500, clientY: 20 });
       expect(screen.queryByRole('tooltip')?.textContent).toBe('Score · Unknown');
     } else arrow('ArrowDown');
     expect(read()).toContain('Entry time is unknown');
@@ -217,10 +217,10 @@ describe('compared rows', () => {
 
   it('draws an 8 px bar and leaves two free pixels in a 10 px row', () => {
     shown({ view: new TimelineViewStore({ rowHeight: 10 }), rowValues: values, selectedBarId: 'a',
-      rowPresentation: { gap: 2, tickLines: true, restingNames: new Map() } });
-    expect(logs.get(plot())).toContainEqual(['fillRect', 456, 1, 16, 8]);
+      rowPresentation: { tickLines: true, restingNames: new Map() } });
+    expect(logs.get(plot())).toContainEqual(['fillRect', 464, 1, 64, 8]);
     const overlay = logs.get(plot().nextElementSibling as HTMLCanvasElement);
-    expect(overlay).toContainEqual(['fillRect', 456, 1, 16, 8]);
+    expect(overlay).toContainEqual(['fillRect', 464, 1, 64, 8]);
     expect(logs.get(plot())?.some(([op, x, y, w, h]) =>
       op === 'fillRect' && Number(x) >= GUTTER && Number(x) < 456 && y === 0 && w === 1 && h === 320)).toBe(true);
     fireEvent.pointerMove(canvas(), { clientX: 190, clientY: 0 });
@@ -229,12 +229,36 @@ describe('compared rows', () => {
     expect(screen.queryByRole('tooltip')?.textContent).toContain('Row 0');
   });
 
+  it.each([10, 32])('clips row-scoped gaps to the painted band at %s px', rowHeight => {
+    shown({ view: new TimelineViewStore({ rowHeight }),
+      data: { ...data, gaps: [{ from: 100 * S, to: 120 * S, rowIds: ['r0', 'r1'] }] } });
+    const rects = logs.get(plot())?.filter(([op, , , , h]) => op === 'rect' && Number(h) <= rowHeight);
+    const inset = rowHeight === 10 ? 1 : 2;
+    expect(rects?.map(([, , y, , h]) => [y, h])).toEqual([
+      [inset, rowHeight - 2 * inset], [rowHeight + inset, rowHeight - 2 * inset],
+    ]);
+    fireEvent.pointerMove(canvas(), { clientX: GUTTER + 110, clientY: 0 });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerMove(canvas(), { clientX: GUTTER + 110, clientY: inset });
+    expect(screen.queryByRole('tooltip')?.textContent).toContain('데이터 없음');
+  });
+
+  it('leaves the full value scale available when a dense row is selected', () => {
+    const rowValues = { ...values, of: new Map(values.of).set('r0', { text: 'Half', share: 1 }) };
+    shown({ view: new TimelineViewStore({ rowHeight: 10 }), rowValues, selectedBarId: 'a',
+      rowPresentation: { restingNames: new Map() } });
+    expect(logs.get(plot())).toContainEqual(['fillRect', 464, 1, 128, 8]);
+    const overlay = logs.get(plot().nextElementSibling as HTMLCanvasElement);
+    expect(overlay).toContainEqual(['fillRect', 464, 1, 128, 8]);
+    expect(overlay?.some(([op, label, x]) => op === 'fillText' && label === 'Row 0 · Half' && Number(x) < GUTTER)).toBe(true);
+  });
+
   it('keeps the thin match outline around the heavier selected outline on tall rows', () => {
     shown({ view: new TimelineViewStore({ rowHeight: 32 }), selectedBarId: 'a',
-      rowPresentation: { gap: 2, thinSegments: true },
+      rowPresentation: { thinSegments: true },
       overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
     const strokes = logs.get(plot().nextElementSibling as HTMLCanvasElement)?.filter(([op]) => op === 'strokeRect');
-    expect(strokes?.map(([, , y]) => y)).toEqual([1.5, 3]);
+    expect(strokes?.map(([, , y]) => y)).toEqual([2.5, 4]);
     expect(logs.get(plot().nextElementSibling as HTMLCanvasElement)?.filter(([op]) => op === '=lineWidth'))
       .toEqual([['=lineWidth', 1], ['=lineWidth', 2]]);
   });
@@ -299,8 +323,9 @@ describe('compared rows', () => {
     expect(ops()).toContainEqual(['fillText', 'Half', 480, 8, 112]);
     expect(ops().filter(([op, text]) => op === 'fillText' && (text === 'Absent' || text === 'Unknown'))).toEqual([]);
     expect(ops()).toContainEqual(['fillRect', 464, 12, 8, 1 / ratio]);
-    expect(ops()).toContainEqual(['moveTo', 464, 22]);
-    expect(ops()).toContainEqual(['lineTo', 466, 18]);
+    const markCenter = ratio === 1 ? 19.5 : 20;
+    expect(ops()).toContainEqual(['moveTo', 464, markCenter + 2]);
+    expect(ops()).toContainEqual(['lineTo', 466, markCenter - 2]);
     await act(async () => { app.container.firstElementChild!.setAttribute('data-theme', 'dark'); }); flush();
     expect(ops()).toContainEqual(['=fillStyle', 'rgb(20,30,40)']);
     expect(ops()).toContainEqual(['=strokeStyle', 'rgb(220,225,230)']);
@@ -2345,7 +2370,7 @@ it('marks six-minute overview statuses outside the picture while filling their e
   const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' });
   const plotWidth = plot.width - GUTTER;
   const clip = logs.get(plot)?.find(([op, x, y, , height]) =>
-    op === 'rect' && Number(x) > GUTTER + plotWidth / 2 && y === 0 && height === 24);
+    op === 'rect' && Number(x) > GUTTER + plotWidth / 2 && y === 1 && height === 22);
   expect(clip?.[3]).toBeCloseTo(plotWidth * 6 / 1440);
   const sheets = [...logs].filter(([sheet]) => !sheet.isConnected).map(([, ops]) => ops);
   expect(sheets.some(ops => ops.some(([op, , y]) => op === 'lineTo' && Number(y) > 0))).toBe(true);
@@ -2825,6 +2850,61 @@ describe('whole-period strip', () => {
     app.rerender(picture(425, recolored));
     expect(pictureBuffers.get(canvas) === buffer).toBe(false);
     expect(picturePixels(canvas).painted(0)).toContain(10 * ratio);
+  });
+
+  it('keeps a partly busy strong shade distinct from a fully busy soft shade in the strip', () => {
+    const part = { ...chunk, from: 0, to: 400, start: Float64Array.of(0, 100, 200), end: Float64Array.of(36, 200, 300) };
+    const basis = { rows: rows.rows.slice(0, 1), placements: new Map([[part.key, { row: Uint32Array.of(0, 0, 0) }]]) };
+    const colors: TimelinePaint = {
+      palette: [
+        { label: 'Strong', colorToken: 'chart-series-3', emphasis: false },
+        { label: 'Soft', colorToken: 'chart-series-3', soft: true, emphasis: false },
+      ],
+      colorOf: new Map([[part.key, Uint8Array.of(0, 1, 0)]]),
+    };
+    const pixelColor = vi.fn((_token: string, soft?: boolean) => itemAt(
+      new Uint32Array((soft ? Uint8Array.of(222, 165, 108, 255) : Uint8Array.of(200, 105, 10, 255)).buffer), 0));
+    const picture = render(<I18nProvider>
+      <TimelineOverviewPicture data={{ ...data, domain: [0, 400], chunks: [part] }} rows={basis} paint={colors} width={4} height={1}
+        environment={{ ratio: 1, pixelColor }} statusId="picture-status" times={[]} unavailable={false} onUnavailable={vi.fn()} />
+    </I18nProvider>);
+    const pixels = picturePixels(picture.container.querySelector('canvas')!);
+    const partialAlpha = pixels.at(0, 0)[3] ?? 0;
+    expect(pixelColor).toHaveBeenCalledWith('chart-series-3', true);
+    expect(partialAlpha).toBeGreaterThan(0.7 * 255);
+    expect(partialAlpha).toBeLessThan(255);
+    expect(pixels.at(1, 0)).toEqual([222, 165, 108, 255]);
+    expect(pixels.at(2, 0)).toEqual([200, 105, 10, 255]);
+    expect(pixels.at(3, 0)).toEqual([0, 0, 0, 0]);
+  });
+
+  it.each([
+    ['255 255 255', [222, 165, 108, 255]],
+    ['24 28 36', [130, 74, 20, 255]],
+  ] as const)('paints the same opaque soft fill in the plot and strip on surface %s', (ground, shade) => {
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+      style.getPropertyValue = token => token === '--surface-card' ? ground : resolve(token);
+      return style;
+    });
+    const part = { ...chunk, start: Float64Array.of(10 * S, 50 * S), end: Float64Array.of(14 * S, 54 * S) };
+    const basis = { rows: rows.rows.slice(0, 1), placements: new Map([[part.key, { row: Uint32Array.of(0, 0) }]]) };
+    const colors: TimelinePaint = {
+      palette: [
+        { label: 'Pumping', colorToken: 'chart-series-3', emphasis: false },
+        { label: 'Vent', colorToken: 'chart-series-3', soft: true, emphasis: false },
+      ],
+      colorOf: new Map([[part.key, Uint8Array.of(0, 1)]]),
+    };
+    const samples: number[][] = [];
+    plotUpload = image => samples.push(...[11, 51].map(x => Array.from(image.data.subarray(x * 4, (x + 1) * 4))));
+    shown({ data: { ...data, chunks: [part] }, rows: basis, paint: colors, overview: true });
+    expect(samples).toEqual(expect.arrayContaining([[200, 105, 10, 255], shade]));
+    const strip = screen.getByRole('slider').querySelector('canvas')!;
+    expect(Array.from({ length: strip.width }, (_, x) => picturePixels(strip).at(x, 0))).toEqual(expect.arrayContaining([shade]));
+    const swatch = screen.getByText('Vent', { exact: true }).querySelector<HTMLElement>('[data-legend-sample="rect"]');
+    expect(swatch?.style.backgroundColor).toContain('color-mix(');
   });
 
   it.each([false, true])('weights cut cells and spreads busy time across its extent (reflected=%s) in a half-millisecond domain', reflected => {

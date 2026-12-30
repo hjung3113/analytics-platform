@@ -19,7 +19,7 @@ export type RowBars = {
   /** A bar that meets others takes line `line` of `lines`; one that stands alone has 1 line. */
   line: Uint8Array; lines: Uint8Array;
 };
-export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number; rowGap?: number; rowStretches?: RowStretches };
+export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number; rowStretches?: RowStretches };
 /** One line of pixels and the place it is stretched to, in device px. */
 export type StripLine = { row: number; /** The part of the row it is, of `count`. */ line: number; count: number; top: number; height: number };
 export type Strip = {
@@ -148,13 +148,15 @@ export function firstAt({ count, latest }: RowBars, time: number) {
 }
 
 /** Top and height of a row's painted area in device px. */
-export function rowBox({ rowHeight, scroll, dpr, rowGap, rowStretches }: Pick<StripFrame, 'rowHeight' | 'scroll' | 'dpr' | 'rowGap' | 'rowStretches'>, row: number) {
+export function rowBox({ rowHeight, scroll, dpr, rowStretches }: Pick<StripFrame, 'rowHeight' | 'scroll' | 'dpr' | 'rowStretches'>, row: number) {
   const band = rowStretches?.has(row) ? stretchBandHeight(rowHeight) : 0;
-  const gap = rowGap !== undefined && Number.isFinite(rowGap) ? Math.max(0, Math.min(rowGap, rowHeight - band - 1)) : undefined;
-  const inset = Math.round((gap === undefined ? timelineRowInset(rowHeight) : gap / 2) * dpr);
+  const inset = Math.round(timelineRowInset(rowHeight) * dpr);
+  // At eight device pixels a row can spare one pixel. The regular rounded
+  // inset takes over at ten, adding only one more pixel at that step.
+  const bottomInset = Math.max(inset, rowHeight * dpr >= 8 ? 1 : 0);
   const top = Math.round((row * rowHeight - scroll + band) * dpr) + inset;
-  return { top, height: Math.max(1, Math.round(((row + 1) * rowHeight - scroll) * dpr) - inset - top),
-    pitch: rowHeight - band - (gap === undefined ? 0 : 2 * inset / dpr) };
+  return { top, height: Math.max(1, Math.round(((row + 1) * rowHeight - scroll) * dpr) - bottomInset - top),
+    pitch: rowHeight - band };
 }
 /** Where a row, or line `line` of its `lines`, stands in device px. */
 function lineBox(frame: StripFrame, row: number, line: number, lines: number) {
@@ -198,7 +200,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
   const spareScores = past?.spareScores; let scores = spareScores && spareScores.length >= room ? spareScores : new Int32Array(room);
   const spareOwners = past?.spareOwners; let owners = spareOwners && spareOwners.length >= room ? spareOwners : new Uint32Array(room);
   const same = past && past.layout === layout && past.paint === paint && past.width === width && past.frame.dpr === frame.dpr && past.frame.rowHeight === frame.rowHeight
-    && past.frame.rowGap === frame.rowGap && past.frame.rowStretches === frame.rowStretches
+    && past.frame.rowStretches === frame.rowStretches
     && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1] ? past : null;
   let copied = 0;
   const add = (row: number, line: number, count: number) => {
