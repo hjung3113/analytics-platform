@@ -124,8 +124,8 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
         {/* Put belongs to the receiving entry at selection. Menu cleanup only handles focus. */}
         {canOfferPut && <DropdownMenuItem aria-label={text.put} aria-disabled={putOff ? true : undefined} aria-describedby={putOff ? putReasonId : undefined}
           onSelect={event => { if (putOff) event.preventDefault(); else onPut(menuSheet.id); }}>
-          <PanelRightOpen className="mr-2 size-3.5 shrink-0" aria-hidden />
-          <span>{text.put}{putOff && <span id={putReasonId} className="block text-caption text-text-secondary">{putOff}</span>}</span>
+          <PanelRightOpen className={cn('mr-2 size-3.5 shrink-0', putOff && 'text-text-muted')} aria-hidden />
+          <span className={putOff && 'text-text-muted'}>{text.put}{putOff && <span id={putReasonId} className="block text-caption text-text-secondary">{putOff}</span>}</span>
         </DropdownMenuItem>}
         <DropdownMenuItem disabled={menuIndex === 0} onSelect={() => { onMove(menuSheet.id, menuIndex - 1); }}><ArrowLeft className="mr-2 size-3.5" aria-hidden />{text.moveLeft}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === sheets.length - 1} onSelect={() => { onMove(menuSheet.id, menuIndex + 1); }}><ArrowRight className="mr-2 size-3.5" aria-hidden />{text.moveRight}</DropdownMenuItem>
