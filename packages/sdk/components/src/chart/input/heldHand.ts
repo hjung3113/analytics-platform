@@ -65,7 +65,8 @@ function takeHand(on: HTMLElement, press: PointerEvent | KeyboardEvent, finish: 
     end();
   }
   function keyDown(event: KeyboardEvent) {
-    if (takesEscape && event.key === 'Escape' && !event.defaultPrevented) {
+    // A press that began before the hand took hold belongs to whoever took it then.
+    if (takesEscape && event.key === 'Escape' && !event.repeat && !event.defaultPrevented) {
       event.preventDefault();
       event.stopImmediatePropagation();
       end(undefined, true);

@@ -638,6 +638,45 @@ it.each(escapeOrders)('owns Escape for $held at $stop (tooltip open: $open)', ({
   }
 });
 
+it.each(['label', 'window'])('leaves a new drag of the %s alone while an Escape that cleared a bar is still down', held => {
+  const onSelectBar = vi.fn();
+  const { axis, view } = setup({ overview: true, onSelectBar });
+  press(axis, 250);
+  press(screen.getByRole('img', { name: 'Timeline' }), 250);
+  act(() => { view.set({ time: [0, 200_000] }); });
+  flush();
+  expect(onSelectBar).toHaveBeenLastCalledWith('bar');
+  const now = () => held === 'label' ? view.mark : view.get().time;
+  const target = held === 'label' ? slider() : region().querySelector('[data-timeline-window]')!;
+  try {
+    act(() => region().focus());
+    key(region(), 'Escape');
+    expect(onSelectBar).toHaveBeenLastCalledWith(null);
+    const before = now();
+    fireEvent.pointerDown(target, point(230));
+    fireEvent.pointerMove(target, point(275));
+    flush();
+    const dragged = now();
+    expect(dragged).not.toEqual(before);
+    key(document.activeElement!, 'Escape', { repeat: true });
+    expect(now()).toEqual(dragged);
+    fireEvent.pointerUp(target, point(275));
+    flush();
+    expect(now()).toEqual(dragged);
+    // Let go and pressed anew, Escape ends the next drag.
+    fireEvent.keyUp(document.activeElement!, { key: 'Escape', code: 'Escape' });
+    fireEvent.pointerDown(target, point(275));
+    fireEvent.pointerMove(target, point(290));
+    flush();
+    expect(now()).not.toEqual(dragged);
+    key(document.activeElement!, 'Escape');
+    expect(now()).toEqual(dragged);
+    fireEvent.pointerUp(target, point(290));
+  } finally {
+    fireEvent.keyUp(document.body, { key: 'Escape', code: 'Escape' });
+  }
+});
+
 it.each(['label', 'window'])('releases the Escape press when the %s surface unmounts', held => {
   const { axis, view, rerender } = setup({ overview: true });
   press(axis, 250);
