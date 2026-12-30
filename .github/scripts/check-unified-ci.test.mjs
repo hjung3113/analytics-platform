@@ -155,6 +155,14 @@ function checkBalancedSdkChecks(yaml) {
   assert.ok(jobs['platform-workspace'].needs.includes('platform-test'), 'required workspace consumes the push SDK result');
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
+  const workspaceVerdict = jobs['platform-workspace'].steps.find(step => step.name === 'All workspace gates succeeded');
+  assert.equal(workspaceVerdict.env.TEST, '${{ needs.platform-test.result }}', 'the verdict reads the real test result');
+  assert.equal(workspaceVerdict.env.STATIC, '${{ needs.platform-static.result }}', 'the verdict reads the real static result');
+  // A tolerated failure would turn a failed check green.
+  const selftest = jobs['sdk-upgrade-gate-selftest'];
+  for (const owner of [jobs['platform-static'], jobs['platform-test'], jobs['sdk-upgrade-gate'], selftest, pack, kit, upgrade, ...instances(sdkReleaseStep).map(({ step }) => step)]) {
+    assert.equal(owner['continue-on-error'], undefined, `${owner.name} must fail its job`);
+  }
 
   for (const [eventName, changesOutputs, changesResult, release, runsUpgrade, runsKit] of [
     ['pull_request', { code: 'false', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
@@ -173,6 +181,7 @@ function checkBalancedSdkChecks(yaml) {
     const label = JSON.stringify(options);
     const active = instances(sdkReleaseStep).flatMap(({ id, step }) => {
       const job = jobs[id];
+      if (!evalStepIf(job.if, makeStepCtx(job, options))) return [];
       const shards = job.strategy?.matrix.include.map(({ shard }) => shard) ?? [''];
       return shards.flatMap(shard => {
         const ctx = makeStepCtx(job, options);
@@ -187,7 +196,11 @@ function checkBalancedSdkChecks(yaml) {
     const gateActive = evalStepIf(upgradeCondition, ctx);
     assert.equal(gateActive, runsUpgrade, `upgrade scope: ${label}`);
     assert.equal(gateActive && evalStepIf(kit.if, ctx), runsKit, `kit scope: ${label}`);
-    assert.equal(gateActive && evalStepIf(upload.if, ctx), runsKit, `kit evidence scope: ${label}`);
+    for (const failure of [false, true]) {
+      assert.equal(gateActive && evalStepIf(upload.if, { ...ctx, failure }), runsKit, `kit evidence scope, also after a failed browser: ${label}`);
+    }
+    const selftestActive = evalStepIf(selftest.if, makeStepCtx(selftest, options));
+    assert.equal(selftestActive, runsUpgrade && eventName !== 'pull_request', `self-test scope: ${label}`);
     assert.equal(gateActive && evalStepIf(upgrade.if, { ...ctx, failure: true }), runsUpgrade,
       `the kit cannot suppress upgrade after a successful pack: ${label}`);
     ctx.steps['sdk-pack'].outcome = 'failure';
@@ -201,7 +214,7 @@ function checkBalancedSdkChecks(yaml) {
     for (const [UPGRADE, succeeds] of [['success', true], ['skipped', !runsUpgrade], ['failure', code === 'false']]) {
       const result = spawnSync('bash', ['-e', '-c', verdict.run], {
         cwd: root, encoding: 'utf8',
-        env: { ...process.env, CODE: code, SDK: sdk, GITHUB_EVENT_NAME: eventName, UPGRADE, SELFTEST: 'success' },
+        env: { ...process.env, CODE: code, SDK: sdk, GITHUB_EVENT_NAME: eventName, UPGRADE, SELFTEST: selftestActive ? 'success' : 'skipped' },
       });
       assert.equal(result.status === 0, succeeds, `SDK verdict for ${UPGRADE}: ${label}`);
     }
@@ -223,6 +236,22 @@ test('all E2E shards give the partitioner the same event-wide addon flags', () =
     assert.ok(expression, `partition needs the ${flag} addon flag`);
     assert.ok(!expression.includes('matrix.'), `every shard sees the same ${flag} flag`);
     assert.ok(step.if.includes(expression.slice(4, -3).trim()), `the ${flag} flag matches its step condition`);
+  }
+});
+
+test('Storybook runs once on the first shard and base-path once on the last, on one shard and on eight', () => {
+  const job = parse(workflow).jobs['platform-contracts-e2e-shard'];
+  const storybook = job.steps.find(step => step.name === 'Run Storybook table states');
+  const basePath = job.steps.find(step => step.run === 'pnpm e2e:base-path');
+  for (const total of [1, 8]) {
+    for (const selected of ['true', 'false']) {
+      const changesOutputs = { code: 'true', e2e: 'all', e2e_total: String(total), e2e_storybook: selected, e2e_base_path: selected };
+      const ctx = makeStepCtx(job, { eventName: 'pull_request', changesOutputs, changesResult: 'success' });
+      ctx.steps['playwright-image'] = { outcome: 'success' };
+      const on = (step) => Array.from({ length: total }, (_, index) => index + 1).filter(shard => evalStepIf(step.if, { ...ctx, matrix: { shard } }));
+      assert.deepEqual(on(storybook), selected === 'true' ? [1] : [], `Storybook, ${total} shards`);
+      assert.deepEqual(on(basePath), selected === 'true' ? [total] : [], `base-path, ${total} shards`);
+    }
   }
 });
 
@@ -1511,6 +1540,7 @@ function evalGhExpr(raw, ctx) {
     const tok = consume();
     assert.ok(tok, `unexpected end of expression: ${body}`);
     if (tok.t === 'str' || tok.t === 'number') return tok.v;
+    if (tok.t === 'id' && tok.v === 'fromJSON') return JSON.parse(parseUnary());
     if (tok.t === 'id') return lookup(tok.v);
     assert.fail(`unexpected token ${tok.t} in: ${body}`);
   }

@@ -1331,22 +1331,23 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     // Start once every granted pane has drawn its screen (pane 4, DIFF, has no grant): the number of stops must not depend on load timing.
     for (const index of [0, 1, 2]) await expect(page.locator(`[data-pane-index="${index}"]`).getByRole('radio', { name: '시간' })).toBeVisible();
     const outside = () => page.evaluate(() => { const focus = document.activeElement; return focus !== null && focus !== document.body && !focus.closest('[data-dock-layout]'); });
-    // The page notes every stop itself. About 200 stops lie between the first tab and the end of the board, and reading each one from here took most of the test's time.
-    await page.evaluate(() => {
-      const walk = { visited: [] as number[], left: false };
-      Object.assign(window, { __tabWalk: walk });
-      document.addEventListener('focusin', ({ target }) => {
-        if (walk.left || !(target instanceof Element)) return;
-        if (!target.closest('[data-dock-layout]')) { walk.left = true; return; }
-        const label = target.getAttribute('role') === 'tab' ? target.getAttribute('aria-label') : null;
-        const number = label ? Number(/^칸 (\d) · /.exec(label)?.[1]) : NaN;
-        if (!Number.isNaN(number) && walk.visited.at(-1) !== number) walk.visited.push(number);
-      }, true);
-    });
-    const walk = () => page.evaluate(() => (window as unknown as { __tabWalk: { visited: number[]; left: boolean } }).__tabWalk);
+    const visited: number[] = [];
+    // One read after each press: about 200 stops lie between the first tab and the end of the board.
+    const note = async () => {
+      const stop = await page.evaluate(() => {
+        const focus = document.activeElement;
+        return {
+          label: focus?.getAttribute('role') === 'tab' ? focus.getAttribute('aria-label') : null,
+          outside: focus !== null && focus !== document.body && !focus.closest('[data-dock-layout]'),
+        };
+      });
+      const number = stop.label ? Number(/^칸 (\d) · /.exec(stop.label)?.[1]) : NaN;
+      if (!Number.isNaN(number) && visited.at(-1) !== number) visited.push(number);
+      return stop.outside;
+    };
     await paneTab(page, 1).focus();
-    for (let step = 0; step < 400 && !(await walk()).left; step += 10) for (let press = 0; press < 10; press++) await page.keyboard.press('Tab');
-    const { visited } = await walk();
+    let left = await note();
+    for (let step = 0; step < 400 && !left; step++) { await page.keyboard.press('Tab'); left = await note(); }
     expect(visited).toEqual([1, 2, 4, 3]);
     expect(await outside()).toBe(true);
     // Back: out of the layout before the first group.

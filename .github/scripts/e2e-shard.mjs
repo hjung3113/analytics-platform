@@ -27,7 +27,7 @@ export function testsOf(report) {
   return [...byKey.values()];
 }
 
-/** Partition `tests` into `total` shards (index 0..total-1). Pure and deterministic: the same list always gives the same split. */
+/** Partition `tests` into `total` shards (index 0..total-1). Pure and deterministic: the same list, total, weights and initial load always give the same split. */
 export function partition(tests, total, weights, initialLoad = Array(total).fill(0)) {
   // The weights are checked before anything is assigned, so an invalid entry fails every shard job alike (ci.yml then uses native sharding).
   validateWeights(weights);
@@ -165,7 +165,11 @@ function main() {
   const weights = JSON.parse(readFileSync('apps/platform-e2e/shard-weights.json', 'utf8'));
   const raw = execFileSync('pnpm', ['--filter', '@ap/platform-e2e', 'exec', 'playwright', 'test', '--list', '--reporter=json', ...specs], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: '' } });
   const report = JSON.parse(raw.slice(raw.indexOf('{')));
-  const filters = filtersForShard(shard, total, testsOf(report), weights, process.env);
+  const tests = testsOf(report);
+  let filters;
+  // Every shard has the same tests and weights, so every shard stops here together and uses native sharding.
+  // A listing that fails above is this runner's alone: it fails the job, because native shards beside weighted ones lose tests.
+  try { filters = filtersForShard(shard, total, tests, weights, process.env); } catch (err) { console.error(`e2e-shard: ${err.message}; native sharding`); return; }
   process.stdout.write(filters.join('\n') + '\n');
 }
 

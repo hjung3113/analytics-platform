@@ -1082,8 +1082,11 @@ jobs:
           if [ "$E2E" != all ] && [ -n "$E2E" ]; then for s in $E2E; do set -- "$@" "tests/$s"; done; fi
           total='${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8' }}'
           # #2182: multi-shard runs are split by recorded test time (the same partition in every shard);
-          # One shard or an unusable inventory falls back to native sharding. Full runs have no positional filters.
-          if [ "$total" != 1 ] && files="$(node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} "$total" "$@")" && [ -n "$files" ]; then
+          # One shard, or tests that cannot be split by weight (no output, the same in every shard), uses native sharding.
+          # A failed listing fails this shard. Full runs have no positional filters.
+          files=''
+          if [ "$total" != 1 ]; then files="$(node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} "$total" "$@")"; fi
+          if [ -n "$files" ]; then
             echo "E2E shard ${{ matrix.shard }}/$total: $(echo "$files" | wc -l) filters balanced by recorded time"
             set -f # Split the newline-separated regex arguments without expanding shell globs.
             pnpm e2e --reporter=list,blob $files
@@ -1195,8 +1198,6 @@ jobs:
             apps/platform-e2e/contract-report/
             apps/platform-e2e/playwright-report/
           retention-days: 14
-      # The merge succeeds even when contracts failed; the verdict is the shards' result (failure, or skipped/cancelled when a shard never ran),
-      # except when nothing needed to run. Table-tested in e2e-verdict.sh --self-test; writes the one-line "E2E: …" summary.
       - name: SDK upgrade verdict
         if: ${{ !cancelled() }}
         env:
@@ -1213,6 +1214,8 @@ jobs:
           elif [ "$SDK" != false ] || [ "$UPGRADE" != skipped ]; then
             .github/scripts/require-success.sh "sdk-upgrade=$UPGRADE"
           fi
+      # The merge succeeds even when contracts failed; the verdict is the shards' result (failure, or skipped/cancelled when a shard never ran),
+      # except when nothing needed to run. Table-tested in e2e-verdict.sh --self-test; writes the one-line "E2E: …" summary.
       - name: Shard verdict
         if: ${{ !cancelled() }}
         env:
