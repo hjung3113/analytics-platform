@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import { holdPointer } from '../../workspace/pointerOwner';
 import { DockLayoutBase } from '../DockLayout';
 import type { DockEdit } from '../dockTypes';
 import { fitFixture, group, installResizeObserver } from './harness';
@@ -136,5 +137,55 @@ it('in Firefox a tab released outside the dock is not chosen, and the dock liste
   view.unmount();
   expect(before).toBeGreaterThan(0);
   expect(signals().every(({ aborted }) => aborted)).toBe(true);
+  vi.restoreAllMocks();
+});
+
+it.each(['a finger held on the group handle', 'a pen held on the group handle', 'a release with no click', 'a later press on a control in the tab'] as const)('in Firefox the click of the mouse belongs to the press of the mouse: %s', async between => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  const onEdit = vi.fn<(edit: DockEdit) => void>();
+  render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /></I18nProvider>);
+  const tab = await screen.findByRole('tab', { name: 'b' });
+  const dock = screen.getByRole('region', { name: 'Dock' });
+  contact(tab, 'pointerdown', mouse);
+  const held = between.startsWith('a finger') || between.startsWith('a pen');
+  // What a press on the handle does to the dock before it moves.
+  const free = held ? holdPointer(dock) : undefined;
+  if (between === 'a release with no click') {
+    contact(tab, 'pointerup', mouse);
+    await new Promise(done => { setTimeout(done, 5); });
+  }
+  if (between === 'a later press on a control in the tab') {
+    const control = tab.appendChild(document.createElement('button'));
+    control.dataset.dockTabAction = '';
+    contact(control, 'pointerdown', mouse);
+    control.remove();
+  }
+  fireEvent.click(tab, { detail: 1 });
+  expect(onEdit.mock.calls).toEqual(held ? [[{ kind: 'activate', panelId: 'b', user: true }]] : []);
+  free?.();
+  vi.restoreAllMocks();
+});
+
+it('in Firefox a finger and other keys leave the press of the mouse, which chooses its own tab once', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  const onEdit = vi.fn<(edit: DockEdit) => void>();
+  render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /><button type="button">outside</button></I18nProvider>);
+  const tab = await screen.findByRole('tab', { name: 'b' });
+  const outside = screen.getByRole('button', { name: 'outside' });
+  const chosen = [[{ kind: 'activate', panelId: 'b', user: true }]];
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'keydown']) {
+    onEdit.mockClear();
+    contact(tab, 'pointerdown', mouse);
+    if (type === 'keydown') fireEvent.keyDown(tab, { key: 'Control' });
+    else contact(outside, type, finger);
+    await new Promise(done => { setTimeout(done, 5); });
+    fireEvent.click(tab, { detail: 1 });
+    fireEvent.click(tab, { detail: 1 });
+    expect(onEdit.mock.calls, type).toEqual(chosen);
+  }
+  onEdit.mockClear();
+  contact(tab, 'pointerdown', mouse);
+  fireEvent.click(screen.getByRole('tab', { name: 'a' }), { detail: 1 });
+  expect(onEdit).not.toHaveBeenCalled();
   vi.restoreAllMocks();
 });
