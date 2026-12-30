@@ -247,7 +247,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
         const next = new Set(previous);
         if (next.has(facet.id)) next.delete(facet.id); else next.add(facet.id);
         return next;
-      })}><span aria-hidden>{open ? '−' : '+'}</span>{facet.label}<span className="truncate text-text-secondary" title={caption}>{caption}</span></Button>
+      })}><span aria-hidden>{open ? '−' : '+'}</span>{facet.label}{' '}<span className="truncate text-text-secondary" title={caption}>{caption}</span></Button>
     </li>;
   });
   return <DialogContent closeLabel={direct ? t('close') : m('fsCancel')} aria-describedby={`${id}-description`}

@@ -184,7 +184,7 @@ function PanelChoices({ rows, categorized, live, close }: {
                 <span className="block truncate">{row.label}</span>
                 {(status || detail) && <span id={`${optionId(row)}-detail`} className="block text-xs">
                   {status && <span className={cn('block', row.reason ? 'whitespace-normal break-keep wrap-anywhere text-text-secondary' : 'row-meta')}>{status}</span>}
-                  {detail && <span className="sr-only">{status ? ' · ' : ''}{detail}</span>}
+                  {detail && <>{status && ' '}<span className="sr-only">{status ? '· ' : ''}{detail}</span></>}
                 </span>}
               </span>
             </div>;

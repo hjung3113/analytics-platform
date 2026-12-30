@@ -310,13 +310,13 @@ export function ViewSelector(props: ViewSelectorProps) {
                       <button data-view-row type="button" disabled={selectionDisabled} className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md p-2 text-left text-xs hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring" aria-current={item.view.id === currentId ? 'true' : undefined} onClick={() => choose(item.view.id)}>
                         <Check className={item.view.id === currentId ? 'h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0 invisible'} aria-hidden />
                         <span className="min-w-0 flex-1">
-                          <span className="block break-words">{item.view.name}</span>
+                          <span className="block break-words">{item.view.name}</span>{' '}
                           <span className="flex flex-wrap items-center gap-1 text-text-secondary">
-                            <span>{kindText(item.view.kind, lang)}</span>
-                            <Badge variant="outline">{visibilityShort(item.view.visibility, lang, groupNames)}</Badge>
-                            {props.ownerLabel && item.view.ownerId !== userId && <span>{props.ownerLabel(item.view.ownerId)}</span>}
-                            {props.staleIds?.has(item.view.id) && <Badge variant="outline">{m('svStale')}</Badge>}
-                            {item.view.approval === 'pending' && <Badge variant="secondary">{approvalText('pending', lang)}</Badge>}
+                            <span>{kindText(item.view.kind, lang)}</span>{' '}
+                            <Badge variant="outline">{visibilityShort(item.view.visibility, lang, groupNames)}</Badge>{' '}
+                            {props.ownerLabel && item.view.ownerId !== userId && <span>{props.ownerLabel(item.view.ownerId)}</span>}{' '}
+                            {props.staleIds?.has(item.view.id) && <Badge variant="outline">{m('svStale')}</Badge>}{' '}
+                            {item.view.approval === 'pending' && <Badge variant="secondary">{approvalText('pending', lang)}</Badge>}{' '}
                             {item.view.id === defaultId && <Badge variant="secondary"><Star className="mr-1 h-3 w-3" aria-hidden />{m('svMyDefault')}</Badge>}
                           </span>
                         </span>

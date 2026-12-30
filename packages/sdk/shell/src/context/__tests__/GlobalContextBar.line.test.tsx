@@ -503,7 +503,9 @@ describe('focus when fewer live conditions fold the row', () => {
     await userEvent.click(more()!);
     const list = await screen.findByRole('dialog', { name: '나머지 조건' });
     within(list).getByRole('button', { name: '설비 B' }).focus();
-    fireEvent.pointerDown(screen.getByText('본문'));
+    const outside = screen.getByText('본문');
+    fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(outside);
     await waitFor(() => expect(list).not.toBeInTheDocument());
     expect(document.activeElement).toBe(document.body);
 

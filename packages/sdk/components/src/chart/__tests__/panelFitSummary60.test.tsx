@@ -100,7 +100,7 @@ let sheet: HTMLStyleElement;
 beforeEach(() => {
   observers.clear(); plot = undefined; panel.width = 550; panel.height = 170; rampHeight = 24;
   sheet = document.head.appendChild(document.createElement('style'));
-  sheet.textContent = '.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"],[data-fill-part="side"]{padding-bottom:4px;padding-left:8px;padding-top:4px}';
+  sheet.textContent = '*{margin:0;padding:0}.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"],[data-fill-part="side"]{padding-bottom:4px;padding-left:8px;padding-top:4px}';
   setChartTextMeasurer(text => text.length * 6);
   vi.stubGlobal('ResizeObserver', class {
     private readonly targets = new Set<Element>();

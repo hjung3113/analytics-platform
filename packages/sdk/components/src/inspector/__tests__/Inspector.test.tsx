@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Network, SlidersHorizontal, Target } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -270,8 +271,7 @@ describe('Inspector rail (icon column + peek)', () => {
     render(railShell());
     fireEvent.click(header('범례'));
     await screen.findByText('content legend');
-    fireEvent.pointerDown(header('옵션'));
-    fireEvent.click(header('옵션'));
+    await userEvent.click(header('옵션'));
     await screen.findByText('content options');
     await waitFor(() => expect(screen.queryByText('content legend')).toBeNull());
     expect(screen.getAllByRole('dialog')).toHaveLength(1);

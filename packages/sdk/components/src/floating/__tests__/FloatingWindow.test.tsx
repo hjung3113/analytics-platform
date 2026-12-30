@@ -157,9 +157,9 @@ describe('FloatingWindow handles and pointer', () => {
     fireEvent.pointerUp(bar(), { pointerId: 1 });
     expect(onChange).toHaveBeenLastCalledWith({ ...start, x: 0, y: 0 });
     const se = win().querySelector('[data-resize="se"]')!;
-    fireEvent.pointerDown(se, { button: 0, clientX: 500, clientY: 500, pointerId: 2 });
-    fireEvent.pointerMove(se, { clientX: -5000, clientY: -5000, pointerId: 2 });
-    fireEvent.pointerUp(se, { pointerId: 2 });
+    fireEvent.pointerDown(se, { button: 0, clientX: 500, clientY: 500, pointerId: 1 });
+    fireEvent.pointerMove(se, { clientX: -5000, clientY: -5000, pointerId: 1 });
+    fireEvent.pointerUp(se, { pointerId: 1 });
     expect(onChange).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 640, height: 420 });
   });
 
@@ -170,9 +170,9 @@ describe('FloatingWindow handles and pointer', () => {
     fireEvent.pointerMove(bar(), { clientX: 340, clientY: 340, pointerId: 1 });
     fireEvent.pointerCancel(bar(), { pointerId: 1 });
     const close = screen.getByRole('button', { name: 'close' });
-    fireEvent.pointerDown(close, { button: 0, clientX: 300, clientY: 300, pointerId: 3 });
-    fireEvent.pointerMove(bar(), { clientX: 400, clientY: 400, pointerId: 3 });
-    fireEvent.pointerUp(bar(), { pointerId: 3 });
+    fireEvent.pointerDown(close, { button: 0, clientX: 300, clientY: 300, pointerId: 1 });
+    fireEvent.pointerMove(bar(), { clientX: 400, clientY: 400, pointerId: 1 });
+    fireEvent.pointerUp(bar(), { pointerId: 1 });
     expect(onChange).not.toHaveBeenCalled();
     expect(win()).toHaveStyle({ '--fw-left': '110px', '--fw-top': '100px' });
   });

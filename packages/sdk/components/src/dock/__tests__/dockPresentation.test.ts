@@ -29,7 +29,7 @@ describe('native Dock presentation (#1141)', () => {
   it('switches tabs immediately in Calm', async () => {
     mountDock({ layout: group(['a', 'b']), ids: ['a', 'b'] });
     await screen.findByRole('tab', { name: '패널 b' });
-    fireEvent.pointerDown(nativeTab('b'), { button: 0, pointerType: 'mouse' });
+    fireEvent.pointerDown(nativeTab('b'), { button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true });
     expect(nativeTab('b')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: '패널 b' })).toContainElement(screen.getByTestId('content-b'));
     expect(screen.queryByRole('tabpanel', { name: '패널 a' })).toBeNull();

@@ -912,7 +912,9 @@ it('leaves focus on the page when the list was dismissed outside before fewer ap
   await userEvent.click(screen.getByRole('button', { name: '+2' }));
   const list = await screen.findByRole('dialog', { name: '나머지 조건' });
   expect(list).toHaveFocus();
-  fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+  const outside = screen.getByRole('heading', { name: '홈' });
+  fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+  fireEvent.click(outside);
   await waitFor(() => expect(list).not.toBeInTheDocument());
   expect(document.activeElement).toBe(document.body);
 
@@ -931,7 +933,9 @@ it('leaves focus on the page in Strict Mode when an item added to the open list 
   setValues(['A', 'B', 'C', 'D']);
   expect(screen.getByRole('button', { name: '+3' })).toBeInTheDocument();
   expect(list).toHaveFocus();
-  fireEvent.pointerDown(screen.getByRole('heading', { name: '홈' }));
+  const outside = screen.getByRole('heading', { name: '홈' });
+  fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+  fireEvent.click(outside);
   await waitFor(() => expect(list).not.toBeInTheDocument());
   expect(document.activeElement).toBe(document.body);
 

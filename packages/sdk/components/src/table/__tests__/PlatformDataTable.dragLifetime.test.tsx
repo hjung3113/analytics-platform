@@ -65,7 +65,6 @@ let restoreGeometry: () => void;
 beforeEach(() => {
   restoreGeometry = stubCompactTableGeometry(700);
   vi.stubGlobal('localStorage', memoryStorage());
-  vi.stubGlobal('PointerEvent', MouseEvent);
 });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const columnHandle = () => document.querySelector<HTMLElement>('[role=columnheader][data-column=a] [data-column-resizer]')!;
@@ -73,7 +72,7 @@ const groupHandle = () => screen.getByRole('separator');
 const groupWidth = () => Number(groupHandle().getAttribute('aria-valuenow'));
 const colWidth = () => parseFloat(columnHandle().parentElement!.style.width);
 const clip = () => document.querySelector<HTMLElement>('[role=cell][data-column=b]')!.closest('[data-column-group-clip]')!;
-const pointer = (clientX: number, clientY = 100) => ({ button: 0, clientX, clientY });
+const pointer = (clientX: number, clientY = 100) => ({ button: 0, clientX, clientY, pointerId: 1, pointerType: 'mouse', isPrimary: true });
 const flush = () => fireEvent(window, new Event('pagehide'));
 const read = () => JSON.parse(localStorage.getItem(localKey) ?? 'null');
 const orderRows = () => [...screen.getByRole('dialog').querySelectorAll<HTMLElement>('[data-column-pref-row]')];
@@ -103,12 +102,13 @@ describe('table drag lifetime (#3650)', () => {
     await ready(f);
     const handle = columnHandle();
     const width = colWidth() + 20;
+    fireEvent.pointerDown(handle, { ...pointer(250), buttons: 1 });
     fireEvent.mouseDown(handle, { button: 0, clientX: 250 });
-    fireEvent.mouseMove(document, { clientX: 270, buttons: 1 });
+    fireEvent.pointerMove(document, { ...pointer(270), buttons: 1 });
     expect(colWidth()).toBe(width);
     if (boundary === 'window blur') fireEvent.blur(window);
-    else if (boundary === 'pointer cancellation') fireEvent.pointerCancel(document);
-    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle);
+    else if (boundary === 'pointer cancellation') fireEvent.pointerCancel(document, pointer(270));
+    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle, pointer(270));
     else {
       view.rerender(f.tree({ columnVisibility: { a: false } }));
       expect(handle.isConnected).toBe(false);
@@ -116,8 +116,8 @@ describe('table drag lifetime (#3650)', () => {
     flush();
     expect(read().sizing).toEqual({ a: width });
     const write = vi.spyOn(localStorage, 'setItem');
-    fireEvent.mouseMove(document, { clientX: 350, buttons: 0 });
-    fireEvent.mouseUp(document, { clientX: 350 });
+    fireEvent.pointerMove(document, { ...pointer(350), buttons: 0 });
+    fireEvent.pointerUp(document, pointer(350));
     flush();
     expect(write).not.toHaveBeenCalled();
     if (boundary !== 'handle removal') {
@@ -135,7 +135,7 @@ describe('table drag lifetime (#3650)', () => {
     fireEvent.pointerMove(window, pointer(270));
     expect(groupWidth()).toBe(320);
     if (boundary === 'window blur') fireEvent.blur(window);
-    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle);
+    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle, pointer(270));
     else {
       view.rerender(f.tree({ columnVisibility: { b: false, c: false } }));
       expect(handle.isConnected).toBe(false);
@@ -157,7 +157,7 @@ describe('table drag lifetime (#3650)', () => {
     const { handle, row } = await startOrder();
     fireEvent.pointerMove(handle, pointer(100, 900));
     if (boundary === 'window blur') fireEvent.blur(window);
-    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle);
+    else if (boundary === 'lost pointer capture') fireEvent.lostPointerCapture(handle, pointer(100, 900));
     else {
       view.rerender(f.tree({ columns: columns.slice(1) }));
       expect(handle.isConnected).toBe(false);

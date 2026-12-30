@@ -52,6 +52,11 @@ export interface ListTabsProps {
 /** Edge fade width (px) that masks a partially clipped tab on a scrollable side. */
 const EDGE_FADE_PX = 16;
 
+/** Keep the spoken pause before a count independent of the tab's CSS layout. */
+function countedTabName({ label, badgeCount }: ListToolbarTab): string | undefined {
+  return badgeCount === undefined ? undefined : `${label} , ${badgeCount}`;
+}
+
 export function ListTabs({
   messages,
   tabs,
@@ -197,6 +202,7 @@ export function ListTabs({
                       key={tab.value}
                       value={tab.value}
                       disabled={tab.disabled}
+                      aria-label={countedTabName(tab)}
                       {...(tab.id !== undefined ? { id: tab.id } : {})}
                       {...(tab.controlsId !== undefined ? { 'aria-controls': tab.controlsId } : {})}
                       {...(tab.testId !== undefined ? { 'data-testid': tab.testId } : {})}
@@ -215,9 +221,6 @@ export function ListTabs({
                       {tab.label}
                       {tab.badgeCount !== undefined && (
                         <>
-                          {/* #922: the bare count must not glue onto the label in the
-                              accessible name ("미분류2"); a visually hidden separator
-                              keeps the visual a bare number. */}
                           <span className="sr-only">, </span>
                           <span className="text-tiny text-text-muted tabular-nums group-data-[state=active]:text-text-secondary">
                             {tab.badgeCount}
@@ -250,6 +253,7 @@ export function ListTabs({
                     <DropdownMenuItem
                       key={tab.value}
                       {...(tab.disabled !== undefined ? { disabled: tab.disabled } : {})}
+                      aria-label={countedTabName(tab)}
                       onSelect={() => handleTabChange(tab.value)}
                       {...(tab.testId !== undefined ? { 'data-testid': `${tab.testId}-more` } : {})}
                       {...(tab.tip !== undefined ? { title: tab.tip } : {})}

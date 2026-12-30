@@ -364,7 +364,7 @@ export function TableBody<T>({
             {/* -bottom-px bridges the row divider so adjacent selected cells read as one continuous bar. */}
             {outputSelected && <RowSelectionBar className="pointer-events-none -bottom-px" />}
             {content}
-            {match && <span id={matchId} className="sr-only"> {m('tableHighlightedRow')}</span>}
+            {match && <>{' '}<span id={matchId} className="sr-only">{m('tableHighlightedRow')}</span></>}
           </div>;
         };
         return output && isSelectionValue(value) ? <AnalysisSelectionCell key={cell.id} output={output} value={value} enabled={pageReady}
@@ -403,12 +403,12 @@ export function TableBody<T>({
       className={cn(headerBase, 'group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', actionCompact && h.column.id === '_action' && 'px-2', lineClass(h.column.id), h.column.getIsPinned() === 'right' && pinEdge, fadeClass(inWidthGroup(h.column.id) ? false : h.column.getIsPinned(), false), align(h.column))}>
       {h.column.getCanSort()
         ? <button type="button" onClick={h.column.getToggleSortingHandler()} className="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
-            <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
+            <span className="min-w-0 truncate">{path && <><span className="sr-only">{path},</span>{' '}</>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
             {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : sorted === 'desc' ? <ArrowDown className="size-3 shrink-0" aria-hidden /> : <ArrowUpDown className="size-3 shrink-0 opacity-40" aria-hidden />}
           </button>
         // Inside the text span the checkbox would sit on a text baseline, which moves with its mark. As a flex item it is centred like the row checkboxes.
         : h.column.id === '_select' ? flexRender(h.column.columnDef.header, h.getContext())
-        : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
+        : <span className="min-w-0 truncate">{path && <><span className="sr-only">{path},</span>{' '}</>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
       {(() => {
         const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
         if (!field) return null;

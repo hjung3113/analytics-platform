@@ -130,7 +130,7 @@ function MyMenusGroup({ label, count, children }: { label: string; count: number
   return <div role="group" aria-label={label}>
     <Button type="button" variant="navigation" size="toolbar" aria-expanded={open} onClick={() => setOpen(value => !value)}
       className="h-6 w-full justify-start whitespace-normal break-keep">
-      <Chevron className="size-3" aria-hidden />{label}<span className="ml-auto text-text-muted">{count}</span>
+      <Chevron className="size-3" aria-hidden />{label}{' '}<span className="ml-auto text-text-muted">{count}</span>
     </Button>
     {open && <ul className="space-y-0.5">{children}</ul>}
   </div>;

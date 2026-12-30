@@ -274,7 +274,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
                 ? <input id={id} type="radio" name={`${baseId}-one`} className="size-3.5 accent-accent-primary" checked={checked} onChange={() => patch(choices ? { a: o.value } : { picked: [o.value] })} />
                 : <Checkbox id={id} className="size-3.5" checked={checked}
                     onCheckedChange={v => patch({ picked: v === true ? [...draft.picked, o.value] : draft.picked.filter(x => x !== o.value) })} />}
-              <Label htmlFor={id}>{o.label}{o.detail && <span className="mt-1 block wrap-anywhere text-xs font-normal leading-normal text-text-secondary">{o.detail}</span>}</Label>
+              <Label htmlFor={id}>{o.label}{o.detail && <>{' '}<span className="mt-1 block wrap-anywhere text-xs font-normal leading-normal text-text-secondary">{o.detail}</span></>}</Label>
             </li>;
           })}
           {options.length === 0 && <li className="text-xs text-text-muted">{m('tableFilterNoMatchingValues')}</li>}

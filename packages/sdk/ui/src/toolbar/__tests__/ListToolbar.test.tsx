@@ -605,7 +605,7 @@ describe('ListTabs — edge fade', () => {
       scrollLeft: 0,
       fadeLeft: 'false',
       fadeRight: 'true',
-      mask: 'linear-gradient(to right, black 0, black calc(100% - 16px), transparent 100%)',
+      mask: 'linear-gradient(to right, black 0px, black calc(100% - 16px), transparent 100%)',
     },
     {
       fade: 'left-only',
@@ -614,7 +614,7 @@ describe('ListTabs — edge fade', () => {
       scrollLeft: 180,
       fadeLeft: 'true',
       fadeRight: 'false',
-      mask: 'linear-gradient(to right, transparent 0, black 16px, black 100%)',
+      mask: 'linear-gradient(to right, transparent 0px, black 16px, black 100%)',
     },
     {
       fade: 'both',
@@ -623,7 +623,7 @@ describe('ListTabs — edge fade', () => {
       scrollLeft: 100,
       fadeLeft: 'true',
       fadeRight: 'true',
-      mask: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
+      mask: 'linear-gradient(to right, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)',
     },
     {
       fade: 'neither',

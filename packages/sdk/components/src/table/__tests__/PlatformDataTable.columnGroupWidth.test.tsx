@@ -81,7 +81,7 @@ describe('declared column group width (#2418 N2)', () => {
   it('scales W with the large table size', async () => {
     localStorage.setItem('platform:table-size:width-user', 'large');
     render(<Harness />); await ready();
-    expect(parseFloat(clip().style.width)).toBeCloseTo(369.230769, 5);
+    expect(clip().style.width).toBe('369.231px');
   });
   it('stretches narrow members proportionally and leaves no pan stop', async () => {
     render(<Harness columns={columns.map(c => c.columnGroup ? { ...c, size: c.id === 'a' ? 60 : 90 } : c)} />); await ready();
