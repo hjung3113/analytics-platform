@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../lib/api/client';
 import { mapUnknownError } from '../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../lib/api/idempotency';
 import {
@@ -173,7 +174,9 @@ function OwnerForm({
       args.action === 'withdraw'
         ? withdrawPermissionRequest(detail.id, args.body, args.key)
         : updateOwnPermissionRequest(detail.id, args.action, args.body, args.key),
-    onSuccess: async (result, variables) => {
+    onMutate: () => captureApiSession(),
+    onSuccess: async (result, variables, isCurrent) => {
+      if (!isCurrent?.()) return;
       notifySuccess(
         variables.action === 'edit'
           ? COPY.editSaved
@@ -197,8 +200,8 @@ function OwnerForm({
         qc.invalidateQueries({ queryKey: ['managed-system-scope'] }),
       ]);
     },
-    onError: async (error) => {
-      if (!mounted.current) return;
+    onError: async (error, _variables, isCurrent) => {
+      if (!mounted.current || !isCurrent?.()) return;
       // Focus is restored by the effect below once the error render has
       // cleared `isPending`; calling .focus() here hits a still-disabled field.
       if (error instanceof ApiError && error.code === 'conflict.stale_write') {

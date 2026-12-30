@@ -1,4 +1,5 @@
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
 import type { TaskDetailDto, TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -189,6 +190,7 @@ describe('TaskBoardRoute unloaded detail refusal recovery', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    retireRefusedAnswers(queryClient);
 
     render(
       <QueryClientProvider client={queryClient}>

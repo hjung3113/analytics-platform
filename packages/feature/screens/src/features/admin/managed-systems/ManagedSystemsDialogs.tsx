@@ -41,6 +41,8 @@ import {
   updateManagedSystem,
 } from '../../../lib/api/registry-writes';
 import { ApiError } from '../../../lib/api/types';
+import { fromConfirmed } from '../../../lib/query/use-read';
+import { armWrite } from '../../../lib/query/armWrite';
 import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 import { ArchiveConfirmButton } from '../lib/ArchiveConfirmButton';
 import { envelopeMessage } from '../lib/envelopeMessage.js';
@@ -371,6 +373,7 @@ function RegisterDialog({
 
 function EditDialog({
   target,
+  confirmedTarget,
   resolvedActors,
   actorsPending,
   onOpenChange,
@@ -380,6 +383,7 @@ function EditDialog({
   onSaved,
 }: {
   target: ManagedSystemDto | null;
+  confirmedTarget: ManagedSystemDto | undefined;
   resolvedActors: readonly ResolvedActor[] | undefined;
   actorsPending: boolean;
   onOpenChange: (v: boolean) => void;
@@ -389,11 +393,12 @@ function EditDialog({
   onSaved: () => Promise<void>;
 }) {
   if (!target) return null;
-  return <EditForm key={target.id} {...{ target, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onStale, onSaved }} />;
+  return <EditForm key={target.id} {...{ target, confirmedTarget, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onStale, onSaved }} />;
 }
 
 function EditForm({
   target,
+  confirmedTarget,
   resolvedActors,
   actorsPending,
   onOpenChange,
@@ -403,6 +408,7 @@ function EditForm({
   onSaved,
 }: {
   target: ManagedSystemDto;
+  confirmedTarget: ManagedSystemDto | undefined;
   resolvedActors: readonly ResolvedActor[] | undefined;
   actorsPending: boolean;
   onOpenChange: (open: boolean) => void;
@@ -546,6 +552,12 @@ function EditForm({
       setError(reservedKey ? null : envelopeMessage(err));
     },
   });
+  const editTarget = fromConfirmed({ target: { confirmed: confirmedTarget } }, ({ target }) => target);
+  const save = armWrite({ target: editTarget }, ({ target }) =>
+    target.archived_at === null && !isArchived && staleReload === 'idle'
+      ? () => updateMutation.mutateAsync().catch(() => {})
+      : undefined,
+  );
   // A blank name is caught on the field, focused, before the server's dialog-level rejection (#2574 variant a+c).
   const edit = useFormSurface<RegistryFormValues>({
     modal: true,
@@ -554,9 +566,9 @@ function EditForm({
     dirty,
     disabledReason: staleReload !== 'idle'
       ? { describedBy: errorId }
-      : name.trim()
-        ? undefined
-        : ADMIN_REGISTRY_COPY.nameRequired,
+      : !save
+        ? '시스템을 불러오지 못했습니다.'
+        : name.trim() ? undefined : ADMIN_REGISTRY_COPY.nameRequired,
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     onSubmitAttempt: () => {
       if (staleReload === 'idle') {
@@ -566,7 +578,7 @@ function EditForm({
     },
     onSubmit: async () => {
       // The mutation's onError already publishes the field or form message.
-      await updateMutation.mutateAsync().catch(() => {});
+      await save?.();
     },
   });
 
@@ -581,6 +593,16 @@ function EditForm({
       setError(envelopeMessage(err));
     },
   });
+  const archive = armWrite({ target: editTarget }, ({ target }) =>
+    target.archived_at === null && !archiveMutation.isPending && !edit.pending
+      ? () => archiveMutation.mutate()
+      : undefined,
+  );
+  const confirmedArchived = reloadNotice?.kind === 'loaded' && base.archived_at !== null ? base : undefined;
+  const reregisterTarget = fromConfirmed({ target: { confirmed: confirmedArchived ?? confirmedTarget } }, ({ target }) => target);
+  const reregister = armWrite({ target: reregisterTarget }, ({ target }) =>
+    target.archived_at !== null ? () => onReregister(target) : undefined,
+  );
 
   return (
     <Dialog open onOpenChange={edit.onOpenChange}>
@@ -713,8 +735,8 @@ function EditForm({
           ) : (
             <ArchiveConfirmButton
               name={target.name}
-              disabled={archiveMutation.isPending || edit.pending}
-              onConfirm={() => archiveMutation.mutate()}
+              disabled={!archive}
+              onConfirm={() => archive?.()}
               testId={`archive-${target.slug}`}
             />
           )}
@@ -723,7 +745,8 @@ function EditForm({
             // by contract (FO ADR-0019 §A), so offering it can only fail.
             <Button
               type="button"
-              onClick={() => onReregister(base)}
+              disabled={!reregister}
+              onClick={reregister}
               data-testid={`reregister-${target.slug}`}
             >
               같은 슬러그로 재등록

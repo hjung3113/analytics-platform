@@ -172,3 +172,69 @@ describe('session-expiry drafts (#1887)', () => {
     expect(takeSessionDraft('voc-compose')).toEqual({ title: 'typed' });
   });
 });
+
+const readRole = (role: string) => featureQueryClient.fetchQuery({
+  queryKey: ['me'], meta: { sessionIdentity: true },
+  queryFn: async () => ({ actor: { role_level: role } }),
+});
+
+it.each([
+  ['reading', 'user', 422],
+  ['reading next page', 'developer', 403],
+  ['failed', 'developer', 503],
+  ['stopped', 'user', 422],
+] as const)('retires Recovery pages when %s and the new role is %s (response %i)', async (state, role, status) => {
+  withApi();
+  const hook = renderHook(() => useFeatureSession());
+  const before = hook.result.current;
+  await act(async () => { await readRole(role === 'developer' ? 'user' : 'admin'); });
+  const { InfiniteQueryObserver } = await import('@tanstack/react-query');
+  const key = ['recovery-generation'];
+  const refusal = Object.assign(new Error('Read failed'), { status });
+  const pending: { signal: AbortSignal; reject: (error: Error) => void }[] = [];
+  let initial = true;
+  const pages = new InfiniteQueryObserver(featureQueryClient, {
+    queryKey: key, initialPageParam: 0, getNextPageParam: () => 1, retry: false,
+    queryFn: async ({ signal }) => {
+      if (initial) return 'previous role row';
+      return new Promise<string>((_, reject) => { pending.push({ signal, reject }); });
+    },
+  });
+  const stop = pages.subscribe(() => {});
+  try {
+    await pages.refetch();
+    expect(pages.getCurrentResult().data?.pages).toEqual(['previous role row']);
+    initial = false;
+    if (state === 'reading') void pages.refetch();
+    if (state === 'reading next page') void pages.fetchNextPage();
+    if (state === 'failed') {
+      const refresh = pages.refetch();
+      pending.at(-1)?.reject(refusal);
+      await refresh;
+      expect(featureQueryClient.getQueryData(key)).toBeDefined();
+    }
+    if (state === 'stopped') stop();
+
+    await act(async () => { await readRole(role); });
+    const alreadyRetired = featureQueryClient.getQueryData(key) === undefined;
+    if (!alreadyRetired && state === 'reading') {
+      const more = pages.fetchNextPage();
+      pending.at(-1)?.reject(refusal);
+      await more;
+    }
+    expect(featureQueryClient.getQueryData(key)).toBeUndefined();
+    expect(pending.every(({ signal }) => signal.aborted || state === 'failed')).toBe(true);
+    expect(hook.result.current).toMatchObject({ status: 'ready', epoch: before.status === 'ready' ? before.epoch + 1 : -1 });
+    const after = hook.result.current;
+    if (state === 'stopped') {
+      initial = true;
+      await featureQueryClient.fetchQuery({ queryKey: key, queryFn: async () => 'current role row' });
+    }
+    await act(async () => { await readRole(role); });
+    expect(hook.result.current).toEqual(after);
+    if (state === 'stopped') expect(featureQueryClient.getQueryData(key)).toBe('current role row');
+  } finally {
+    stop();
+    featureQueryClient.clear();
+  }
+});

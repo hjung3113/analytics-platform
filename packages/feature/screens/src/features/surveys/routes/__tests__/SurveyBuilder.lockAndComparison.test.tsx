@@ -908,6 +908,9 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
 
     const retryBtn = await screen.findByRole('button', { name: '다시 시도' });
     expect(screen.getByText('저장됐는지 확인하지 못했습니다')).toBeInTheDocument();
+    expect(within(screen.getByRole('alert')).getByText('저장됐는지 확인하지 못했습니다')).toBeVisible();
+    expect(within(screen.getByTestId('survey-builder-toolbar')).queryByText('저장됐는지 확인하지 못했습니다'))
+      .not.toBeInTheDocument();
     expect(titleInput).toHaveValue('저장한 제목');
     expect(titleInput).toHaveAttribute('readonly');
     expect(titleInput).not.toBeDisabled();

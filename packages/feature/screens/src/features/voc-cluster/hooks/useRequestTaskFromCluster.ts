@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
@@ -7,7 +8,6 @@ import type { CreateTaskRequestFromVocClusterRequest, TaskRequestDto } from '@ap
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export interface UseRequestTaskFromClusterArgs {
-  clusterId: string;
   idempotencyKey: string;
   onSuccess?: (data: TaskRequestDto) => void;
   onError?: (err: ApiError) => void;
@@ -15,12 +15,12 @@ export interface UseRequestTaskFromClusterArgs {
 
 export function useRequestTaskFromCluster(
   args: UseRequestTaskFromClusterArgs,
-): UseMutationResult<TaskRequestDto, ApiError, CreateTaskRequestFromVocClusterRequest> {
-  const { clusterId, idempotencyKey, onSuccess, onError } = args;
+): UseMutationResult<TaskRequestDto, ApiError, { cluster: Decided<string>; body: CreateTaskRequestFromVocClusterRequest }> {
+  const { idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
 
-  return useMutation<TaskRequestDto, ApiError, CreateTaskRequestFromVocClusterRequest>({
-    mutationFn: async (body) => {
+  return useMutation<TaskRequestDto, ApiError, { cluster: Decided<string>; body: CreateTaskRequestFromVocClusterRequest }>({
+    mutationFn: async ({ cluster: { value: clusterId }, body }) => {
       const res = await apiClient<TaskRequestDto>(
         'POST',
         apiPath`/voc-clusters/${clusterId}/request-task`,
@@ -31,7 +31,7 @@ export function useRequestTaskFromCluster(
       );
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, { cluster: { value: clusterId } }) => {
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });

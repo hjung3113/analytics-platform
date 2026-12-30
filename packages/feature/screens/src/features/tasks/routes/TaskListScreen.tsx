@@ -4,7 +4,7 @@ import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useMeBridge } from '../../../lib/api/me';
-import { getTask, listTasks } from '../../../lib/api/tasks';
+import { listTasks } from '../../../lib/api/tasks';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../lib/copy/glossary';
@@ -20,10 +20,10 @@ import { formatCount } from '../../../lib/format/count';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type ListTasksResponse, type TaskDetailDto, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
+import { type ListTasksResponse, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
 import { InternalTaskBadge, OutlineBadge, UnassignedBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -248,12 +248,8 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const total = listPermissionDenied || scopeUnverified ? undefined : tasksQuery.data?.pages[0]?.page?.total;
   const me = useMeBridge();
   const detailQuery = useQuery({
-    queryKey: ['task', selectedId],
-    queryFn: ({ signal }) => getTask(selectedId as string, signal),
+    ...taskDetailQueryOptions(selectedId),
     enabled: selectedId !== null,
-    staleTime: 30_000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
-    retry: false,
   });
   const actorNamesById = React.useMemo(
     () => actorLabelsById(actors),
@@ -371,7 +367,8 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
               capability={capability}
               recoverToMyVocs
             />
-          ) : listUnavailable ? (
+          ) : null}
+          {listUnavailable && !listPermissionDenied && scopedPermission.state !== 'checking' && (
             <ListStateMessage
               variant="error"
               title="Task 목록을 불러오지 못했습니다"
@@ -381,7 +378,9 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                 onClick: scopeCheckFailed ? scopedPermission.retry : () => void tasksQuery.refetch(),
               }}
             />
-          ) : (
+          )}
+          {!tasksQuery.isLoading && !listPermissionDenied && !scopeUnverified &&
+            (!listFailed || (items.length > 0)) && (
             <>
               {items.map((task) => {
                 const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);

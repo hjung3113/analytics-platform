@@ -142,6 +142,7 @@ export type SystemNamesRead = { isFetching: boolean; retry: () => void };
 
 export function PermissionRequestDecisionForm({
   request,
+  canDecide = true,
   footerTarget,
   batch,
   actorName,
@@ -158,6 +159,7 @@ export function PermissionRequestDecisionForm({
   exitRef,
 }: {
   request: PermissionRequestAdminDetail;
+  canDecide?: boolean;
   /** Undefined keeps the submit action inline. Null waits for the hosted footer to mount. */
   footerTarget?: HTMLElement | null;
   batch?: { id: string; items: PermissionRequestAdminDetail[] };
@@ -427,6 +429,7 @@ export function PermissionRequestDecisionForm({
         ? decisionCopy.expirationError
         : null;
   const submitDisabled =
+    !canDecide ||
     (action === 'approve' && (scopeUnavailable || unresolvedGrant)) ||
     siteApprovalBlock !== null ||
     reviewBlocked ||
@@ -439,6 +442,7 @@ export function PermissionRequestDecisionForm({
   // The submit sits in a footer far below the statuses that block it, so the button names the first block (#2574 variant b).
   // Not listed: the review-again alert sits just above, and the label itself says to pick a decision.
   const blockers: readonly [boolean, string][] = [
+    [!canDecide, PERMISSION_REVIEW_TEXT.detailError[lang]],
     [action === 'approve' && scopeUnavailable, copy.reselectScope],
     [action === 'approve' && unresolvedGrant, missingName],
     [siteApprovalBlock !== null, siteApprovalBlock ?? ''],
@@ -581,6 +585,7 @@ export function PermissionRequestDecisionForm({
         aria-describedby={showRefusalHelp ? refusalHelpId : undefined}
         value={action ?? ''}
         disabled={
+          !canDecide ||
           reviewBlocked ||
           mutation.isPending ||
           mutation.isSuccess ||

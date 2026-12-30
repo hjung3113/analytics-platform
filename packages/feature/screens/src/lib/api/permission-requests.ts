@@ -19,7 +19,7 @@ import {
 } from '@ap/feature-shared';
 
 import { apiRequest } from './client';
-import { apiPath, withRequestedId } from './path';
+import { apiPath } from './path';
 
 export type { MinePermissionRequestRow };
 export { fetchPermissionRequestsMine, permissionRequestsMineAllKey, permissionRequestsMineKey } from './permission-requests-mine';
@@ -77,7 +77,7 @@ export async function fetchPermissionRequestOwnerDetail(id: string, signal?: Abo
     await apiRequest(
       'GET',
       apiPath`/permission-requests/${id}`,
-      withRequestedId(permissionRequestOwnerDetailSchema, id),
+      permissionRequestOwnerDetailSchema,
       signal ? { signal } : {},
     )
   ).data;

@@ -1065,7 +1065,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
       if (url.pathname.endsWith('/templates')) return json(surveyTemplateVisualFixture);
       if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
         exactReads += 1;
-        return exactReads === 1 ? json(OUTCOME_TASK) : nextExactRead.promise;
+        return exactReads === 1 ? json(OUTCOME_TASK) : (await nextExactRead.promise).clone();
       }
       if (url.pathname.endsWith('/tasks')) {
         if (url.searchParams.has('q')) return json(refusal, 403);
@@ -1092,6 +1092,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
     expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }))
       .not.toBeInTheDocument();
+    expect(exactReads).toBe(2);
   });
 
   it('asks for a new list page when reopening after clearing an unconfirmed Task', async () => {

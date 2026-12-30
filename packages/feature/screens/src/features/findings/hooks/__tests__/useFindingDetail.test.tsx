@@ -76,8 +76,8 @@ describe('useFindingDetail', () => {
   it('resolves a valid payload to the parsed Finding (positive twin)', async () => {
     global.fetch = mockFetch({ status: 200, jsonBody: FINDING });
     const { result } = renderFindingDetail(FINDING.id);
-    await waitFor(() => expect(result.current.data).toEqual(FINDING), { timeout: 5000 });
-    expect(result.current.isError).toBe(false);
+    await waitFor(() => expect(result.current.shown).toEqual(FINDING), { timeout: 5000 });
+    expect(result.current.failed).toBe(false);
   });
 
   it('drives the query into an error state with ApiParseError on a malformed payload', async () => {
@@ -88,11 +88,11 @@ describe('useFindingDetail', () => {
     global.fetch = fetchMock;
     const { result } = renderFindingDetail(FINDING.id);
 
-    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });
+    await waitFor(() => expect(result.current.failed).toBe(true), { timeout: 5000 });
     // A parse failure is deterministic: it must not be retried (retry: 1 only
     // applies to other errors), so exactly one request was made.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(result.current.data).toBeUndefined();
+    expect(result.current.shown).toBeUndefined();
     const error = result.current.error;
     expect(error).toBeInstanceOf(ApiParseError);
     expect(error).toBeInstanceOf(ApiError);
@@ -104,7 +104,7 @@ it('path values are validated', async () => {
   const fetchMock = vi.fn();
   global.fetch = fetchMock;
   const { result } = renderFindingDetail('invalid-id');
-  await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });
+  await waitFor(() => expect(result.current.failed).toBe(true), { timeout: 5000 });
   expect(result.current.error).toBeInstanceOf(ApiPathError);
   expect(fetchMock).not.toHaveBeenCalled();
 });

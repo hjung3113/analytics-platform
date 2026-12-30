@@ -76,7 +76,7 @@ function renderPanel(item: TaskRequestDto) {
     getParentRoute: () => root,
     path: '/tasks',
     component: () => (
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={item}
         names={{ actorsById: {}, managedSystemsById: {} }}
         currentActorId={request.requester_actor_id}

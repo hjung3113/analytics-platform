@@ -1,4 +1,3 @@
-import { assignTaskRequestReviewer } from '../../../../lib/api/task-requests';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { shortId } from '../../../../lib/identity';
@@ -13,9 +12,9 @@ export function TaskRequestPropertiesSection({
   item,
   names,
   reviewer,
-  canAssign,
+  assign,
 }: {
-  canAssign?: boolean;
+  assign: ((actorId: string | null, teamId: string | null, key: string) => Promise<unknown>) | undefined;
   item: TaskRequestDto;
   names: NameMaps;
   reviewer: NameMaps['actorsById'][string] | undefined;
@@ -33,6 +32,13 @@ export function TaskRequestPropertiesSection({
   const deciderSub =
     deciderLoginId !== undefined && deciderLoginId !== deciderName ? deciderLoginId : undefined;
   const deciderPending = deciderName === '' && names.actorsPending === true;
+  const assignedActor = item.assigned_reviewer_actor_id;
+  const assignedName = assignedActor ? personFallbackLabel({
+    id: assignedActor,
+    displayName: names.actorsById[assignedActor]?.display_name,
+    email: names.actorsById[assignedActor]?.email,
+    pending: names.actorsPending,
+  }) : undefined;
   return (
     <section data-anchor="properties" className="border-t border-border-subtle px-4 py-4">
       <PanelSectionTitle>속성</PanelSectionTitle>
@@ -52,48 +58,25 @@ export function TaskRequestPropertiesSection({
           </span>
         </FieldRow>
         <FieldRow label={RESPONSIBILITY_COPY.reviewer} inset="none">
-          {canAssign !== undefined ? (
-            <ResponsibilityEditor
-              key={`${item.workspace_id}:${item.primary_managed_system_id}:${item.id}`}
-              label={RESPONSIBILITY_COPY.reviewer}
-              actorId={item.assigned_reviewer_actor_id}
-              teamId={item.assigned_reviewer_team_id}
-              workspaceId={item.workspace_id}
-              managedSystemId={item.primary_managed_system_id}
-              canEdit={canAssign}
-              teamCandidates={[
-                ...new Set(
-                  [
-                    names.managedSystemsById[item.primary_managed_system_id]?.defaultReviewerTeamId,
-                    names.managedSystemsById[item.primary_managed_system_id]?.defaultOwnerTeamId,
-                  ].filter((id): id is string => id !== undefined),
-                ),
-              ]}
-              onSave={(actorId, teamId, key) =>
-                assignTaskRequestReviewer(
-                  item.id,
-                  {
-                    assigned_reviewer_actor_id: actorId,
-                    assigned_reviewer_team_id: teamId,
-                  },
-                  key,
-                )
-              }
-            />
-          ) : (
-            <span>
-              {item.assigned_reviewer_actor_id
-                ? personFallbackLabel({
-                    id: item.assigned_reviewer_actor_id,
-                    displayName: names.actorsById[item.assigned_reviewer_actor_id]?.display_name,
-                    email: names.actorsById[item.assigned_reviewer_actor_id]?.email,
-                    pending: names.actorsPending,
-                  })
-                : item.assigned_reviewer_team_id
-                  ? `팀 ${shortId(item.assigned_reviewer_team_id)}`
-                  : '미배정'}
-            </span>
-          )}
+          <ResponsibilityEditor
+            key={`${item.workspace_id}:${item.primary_managed_system_id}:${item.id}`}
+            label={RESPONSIBILITY_COPY.reviewer}
+            actorId={assignedActor}
+            teamId={item.assigned_reviewer_team_id}
+            workspaceId={item.workspace_id}
+            managedSystemId={item.primary_managed_system_id}
+            canEdit={assign !== undefined}
+            readOnlyValue={assignedName === undefined ? undefined : <span>{assignedName}</span>}
+            teamCandidates={[
+              ...new Set(
+                [
+                  names.managedSystemsById[item.primary_managed_system_id]?.defaultReviewerTeamId,
+                  names.managedSystemsById[item.primary_managed_system_id]?.defaultOwnerTeamId,
+                ].filter((id): id is string => id !== undefined),
+              ),
+            ]}
+            onSave={(actorId, teamId, key) => Promise.resolve(assign?.(actorId, teamId, key))}
+          />
         </FieldRow>
         <FieldRow label={RESPONSIBILITY_COPY.decider} inset="none">
           {item.reviewer_actor_id || reviewer ? (

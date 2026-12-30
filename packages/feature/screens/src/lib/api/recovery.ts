@@ -10,7 +10,7 @@ import {
   recoveryPresentationPatchSchema,
 } from '@ap/feature-shared';
 import { apiRequest } from './client';
-import { apiPath, segment } from './path';
+import { apiPath, assertRequestedId, segment } from './path';
 
 function serialize(query: Record<string, unknown>): string {
   const params = new URLSearchParams();
@@ -33,7 +33,11 @@ export async function fetchRecoveryDetail(id: string, signal?: AbortSignal) {
     await apiRequest(
       'GET',
       apiPath`/dashboard/recovery-items/${segment(id)}`,
-      recoveryDetailSchema,
+      (input) => {
+        const detail = recoveryDetailSchema.parse(input);
+        assertRequestedId(detail.recovery_item_id, id, 'recovery_item_id');
+        return detail;
+      },
       { ...(signal ? { signal } : {}) },
     )
   ).data;

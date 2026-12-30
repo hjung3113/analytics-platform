@@ -1,7 +1,7 @@
 import type { ListNotificationsResponse, NotificationDto } from '@ap/feature-shared';
 
 import type { QueryClient, QueryMeta } from '@tanstack/react-query';
-import { refreshAdminForNotifications } from './admin-read-denial';
+import { refreshAdminForNotifications } from './admin-session-query';
 import { apiRequest } from './client';
 import { startParser } from './start-parsers';
 

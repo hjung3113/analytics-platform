@@ -277,7 +277,7 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
   const screenRef = useRef<HTMLDivElement | null>(null);
   const [saveSuccessCount, setSaveSuccessCount] = useState(0);
   const refused = settingsQuery.isError && withdrawsRecord(settingsQuery.error);
-  const settingsData = !settingsQuery.isPending && !refused ? settingsQuery.data : undefined;
+  const settingsData = settingsQuery.data;
   const rereadFailed = settingsData !== undefined && settingsQuery.isError;
   const [layoutShown, setLayoutShown] = useState(settingsData !== undefined);
 
@@ -348,6 +348,7 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
         {showLayout && (
           <WorkspaceSettingsForm
             initialSettings={settingsData}
+            canWrite={settingsQuery.isSuccess}
             onSaveStart={() => setSaveSuccessCount(0)}
             onSaveSuccess={() => setSaveSuccessCount((count) => count + 1)}
             {...(section === undefined ? {} : { section })}
@@ -360,11 +361,13 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
 
 export function WorkspaceSettingsForm({
   initialSettings,
+  canWrite = true,
   onSaveStart,
   onSaveSuccess,
   section,
 }: {
   initialSettings: WorkspaceSettings | undefined;
+  canWrite?: boolean;
   onSaveStart?: () => void;
   onSaveSuccess?: () => void;
   section?: string | null;
@@ -379,7 +382,7 @@ export function WorkspaceSettingsForm({
     !!me?.actor,
   );
   const suggestionsAvailable =
-    suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
+    suggestionsQuery.confirmed?.available === true;
   const serverSettings = initialSettings;
   const [formState, setFormState] = useState<FormState>({
     edits: {},
@@ -459,7 +462,7 @@ export function WorkspaceSettingsForm({
   if (dirtyCoverageMetrics.length > 0) barKeys.push('coverage_thresholds');
 
   const canSave =
-    serverSettings !== undefined && patchKeys.length > 0 && thresholdValid && coverageValid && !saving;
+    canWrite && serverSettings !== undefined && patchKeys.length > 0 && thresholdValid && coverageValid && !saving;
   // The save bar names what blocks it instead of a silently disabled button (#2574).
   const saveBlockedReasonId = useId();
   const coverageBlockedReason =
@@ -474,7 +477,9 @@ export function WorkspaceSettingsForm({
           })
           .join(' · ')
       : undefined;
-  const saveBlockedReason = !thresholdValid
+  const saveBlockedReason = !canWrite
+    ? '플랫폼 설정을 다시 불러온 뒤 저장할 수 있습니다.'
+    : !thresholdValid
     ? '익명성 임계값을 5에서 50 사이의 정수로 고치면 저장할 수 있습니다.'
     : coverageBlockedReason
       ? coverageBlockedReason

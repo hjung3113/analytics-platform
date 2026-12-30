@@ -4,8 +4,11 @@ import { listMilestones } from '../../../lib/api/milestones';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { TASK_MILESTONE_COPY } from '../../../lib/copy/tasks';
 import { useHostSeam } from '../../../lib/host/host-seam';
+import { ReadAgainButton, rereadFailure } from '../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
+import { fromConfirmed, useCheckQuery, type Decided } from '../../../lib/query/use-read';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { MILESTONE_STATUS_LABELS } from './MilestoneStatusBadge';
 
@@ -13,7 +16,7 @@ const NO_MILESTONE = '__none__';
 
 interface AssignMilestoneVars {
   from: string | null;
-  to: string | null;
+  to: Decided<string | null>;
 }
 
 // The whole request identity of one submission. The backend folds If-Match
@@ -41,8 +44,8 @@ function milestoneStatusLabel(status: string): string {
  * select on open and back to the trigger on close. Choices are the Task's
  * Managed System Milestones in every status (FO ADR-0050 D5: assignment does not
  * consult status) plus `Milestone 없음`, which sends `null`. A settled
- * choices read error hides retained options (same terminal-error contract as
- * the Task Request conversion picker).
+ * refused choice is withdrawn. A passing error keeps its label while
+ * assignment waits for confirmation.
  */
 export function TaskMilestoneEditor({
   taskId,
@@ -81,7 +84,7 @@ export function TaskMilestoneEditor({
 
   // Same cache segment as the Milestones route (['milestones', …]) so
   // ['milestones'] invalidations reach it; loads only while open.
-  const choices = useQuery({
+  const choices = useCheckQuery({
     queryKey: ['milestones', 'task-options', managedSystemId] as const,
     queryFn: ({ signal }) => listMilestones({ managed_system_id: managedSystemId, signal }),
     enabled: editing,
@@ -94,21 +97,23 @@ export function TaskMilestoneEditor({
     }
   }, [ifMatch]);
 
-  // R2 (same terminal-error contract as the Task Request conversion picker): a
-  // settled choices read error wins over the data React Query retains — no
-  // retained titles as options, a held pick is blocked, the explicit clear
-  // stays available.
   const choicesError = choices.error;
   const choicesDenied = choicesError !== null && isPermissionDenied(choicesError);
-  const choiceItems = choicesError === null ? (choices.data?.items ?? []) : [];
-  const heldChoiceUnavailable = choicesError !== null && value !== NO_MILESTONE;
+  const choiceItems = withdrawsRecord(choicesError) ? [] : (choices.shown?.items ?? []);
+  const heldChoiceUnavailable = value !== NO_MILESTONE &&
+    (choices.error !== null || choices.shown !== undefined) && !choiceItems.some((choice) => choice.id === value);
+  const destination = value === NO_MILESTONE
+    ? fromConfirmed({}, () => null)
+    : fromConfirmed({ choices }, ({ choices }) =>
+        choices.items.find((choice) => choice.id === value)?.id);
+  const choiceFailure = rereadFailure(choices);
 
   const isStaleWrite = (error: unknown) =>
     error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write';
 
   const save = useMutation<unknown, Error, AssignMilestoneVars>({
     mutationFn: (vars) => {
-      submission.current ??= { key: mintIdempotencyKey(), ifMatch, milestoneId: vars.to };
+      submission.current ??= { key: mintIdempotencyKey(), ifMatch, milestoneId: vars.to.value };
       const attempt = submission.current;
       return onSave(attempt.milestoneId, attempt.key, attempt.ifMatch);
     },
@@ -117,7 +122,7 @@ export function TaskMilestoneEditor({
     onSuccess: (_data, vars) => {
       const milestoneKeys: Array<readonly [string, string]> = [];
       if (vars.from !== null) milestoneKeys.push(['milestone', vars.from]);
-      if (vars.to !== null) milestoneKeys.push(['milestone', vars.to]);
+      if (vars.to.value !== null) milestoneKeys.push(['milestone', vars.to.value]);
       for (const queryKey of [['task'], ['tasks'], ['milestones'], ...milestoneKeys]) {
         void client.invalidateQueries({ queryKey });
       }
@@ -198,11 +203,8 @@ export function TaskMilestoneEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending) return;
-        // A held pick whose read has failed terminally cannot ride; only an
-        // explicit none is allowed through.
-        if (choicesError !== null && value !== NO_MILESTONE) return;
-        save.mutate({ from: milestoneId, to: value === NO_MILESTONE ? null : value });
+        if (!canEdit || save.isPending || !destination) return;
+        save.mutate({ from: milestoneId, to: destination });
       }}
     >
       <Select value={value} disabled={save.isPending} onValueChange={(next) => changeDraft(next)}>
@@ -232,6 +234,7 @@ export function TaskMilestoneEditor({
             : TASK_MILESTONE_COPY.choicesUnavailable}
         </span>
       )}
+      {choiceFailure && <ReadAgainButton failure={choiceFailure} returnFocus={selectRef} />}
       {save.isError && (
         <span role="alert" className="text-xs text-accent-danger">
           {mapUnknownError(save.error).message}
@@ -246,7 +249,7 @@ export function TaskMilestoneEditor({
           </span>
         )}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" loading={save.isPending} disabled={save.isPending}>
+        <Button type="submit" size="sm" loading={save.isPending} disabled={!canEdit || !destination || save.isPending}>
           {TASK_MILESTONE_COPY.save}
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={cancel}>

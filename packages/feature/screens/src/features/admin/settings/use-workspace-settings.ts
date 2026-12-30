@@ -3,7 +3,6 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import type { CoverageThresholds, CoverageThresholdsPatch } from '@ap/feature-shared';
 
 import { apiClient, captureApiSession } from '../../../lib/api/client';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export type PermissionSelfApproval = 'allowed' | 'forbidden';
 
@@ -40,7 +39,6 @@ export function useWorkspaceSettings() {
   return useQuery({
     queryKey: workspaceSettingsQueryKey,
     queryFn: ({ signal }) => fetchWorkspaceSettings(signal),
-    behavior: withdrawOnRefusal<WorkspaceSettings>(),
     retry: false,
   });
 }

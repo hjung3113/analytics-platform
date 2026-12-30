@@ -28,6 +28,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   actorsPending: boolean;
   listQuery: {
     isPending: boolean;
+    isSuccess: boolean;
     isError: boolean;
     isFetching: boolean;
     error: unknown;
@@ -103,6 +104,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     actorsPending: resolveQuery.isPending,
     listQuery: {
       isPending: listQuery.isPending,
+      isSuccess: listQuery.isSuccess,
       isError: listQuery.isError,
       isFetching: listQuery.isFetching || areasQuery.isFetching,
       error: listQuery.error,

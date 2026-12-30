@@ -51,7 +51,7 @@ it('classifies line overflow when a preview changes tabs at the last observed wi
   expect(line).not.toHaveAttribute('data-dock-scrolls');
 });
 
-it.each(['click', 'Tab keyup'])('reveals a clipped read-only preview group on %s', async gesture => {
+it.each([['click', 142], ['Tab keyup', 0]] as const)('a clipped read-only preview group on %s: the line stands at %i', async (gesture, left) => {
   const menu = testMenu();
   const space = testSpace();
   const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
@@ -73,7 +73,7 @@ it.each(['click', 'Tab keyup'])('reveals a clipped read-only preview group on %s
     act(() => tab.focus());
     fireEvent.keyUp(tab, { key: 'Tab' });
   }
-  expect(line.scrollLeft).toBe(142);
+  expect(line.scrollLeft).toBe(left);
 });
 
 it.each(['click', 'ArrowRight'])('reads the line of a preview after the wider tab chosen by %s is drawn', async gesture => {

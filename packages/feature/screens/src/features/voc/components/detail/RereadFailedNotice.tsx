@@ -1,23 +1,14 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
-import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
+import {
+  ReadAgainButton,
+  RereadFailedNotice,
+  type RereadFailure,
+  type RereadQuery,
+  rereadFailure,
+} from '../../../../components/RereadFailedNotice';
 
-export { ReadAgainButton, RereadFailedNotice, type RereadFailure };
-
-export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'>;
-
-/** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
-export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
-  const failed = reads.filter((read) => read.isError);
-  if (failed.length === 0) return null;
-  return {
-    count: reads.reduce((sum, read) => sum + read.errorUpdateCount, 0),
-    retrying: failed.some((read) => read.isFetching),
-    onRetry: () => {
-      for (const read of failed) void read.refetch();
-    },
-  };
-}
+export { ReadAgainButton, RereadFailedNotice, type RereadFailure, type RereadQuery, rereadFailure };
 
 /**
  * The same for a detail that is not on screen because its first read failed: `onRetry` asks again for each of `reads` that failed.

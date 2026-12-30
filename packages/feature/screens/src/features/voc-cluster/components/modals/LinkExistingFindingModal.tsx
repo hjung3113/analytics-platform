@@ -1,3 +1,5 @@
+import type { Decided } from '../../../../lib/query/use-read';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Link an existing Finding from the cluster Managed System. Without the cluster
 // system, disable the read instead of falling back to the unscoped inventory.
 
@@ -30,12 +32,14 @@ const NO_FINDING = '__none__';
 
 export function LinkExistingFindingModal({
   open,
-  clusterId,
+  writeTarget,
+  failure,
   managedSystemId,
   onClose,
 }: {
   open: boolean;
-  clusterId: string;
+  writeTarget: Decided<string> | undefined;
+  failure?: RereadFailure | null;
   managedSystemId?: string;
   onClose: () => void;
 }): React.ReactElement {
@@ -43,7 +47,9 @@ export function LinkExistingFindingModal({
   const [findingId, setFindingId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const findings = useFindingsList(managedSystemId, undefined, !!managedSystemId);
-  const findingItems = managedSystemId ? (findings.data?.items ?? []) : [];
+  const shownFindings = managedSystemId ? findings.data : undefined;
+  const findingItems = shownFindings?.items ?? [];
+  const canSubmit = findings.isSuccess && findingItems.some((finding) => finding.id === findingId);
   const { key, markConsumed } = useIdempotencyKey();
   const mutation = useLinkExistingFindingToVocCluster({ idempotencyKey: key });
   function closeAndReset() {
@@ -54,9 +60,10 @@ export function LinkExistingFindingModal({
   }
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (!writeTarget || !canSubmit || mutation.isPending) return;
     setError(null);
     mutation.mutate(
-      { clusterId, findingId },
+      { cluster: writeTarget, findingId },
       {
         onSuccess: () => {
           markConsumed();
@@ -88,11 +95,15 @@ export function LinkExistingFindingModal({
           className="flex flex-col gap-4"
         >
           <Label htmlFor="cluster-finding-picker">Finding</Label>
+          {findings.isError && (
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void findings.refetch()}>다시 시도</Button>
+            </div>
+          )}
           {findings.isLoading ? (
             <Skeleton className="h-9 w-full" />
-          ) : findings.isError ? (
-            <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
-          ) : (
+          ) : (shownFindings || !managedSystemId) && (
             <Select
               value={findingId || NO_FINDING}
               onValueChange={(value) => setFindingId(value === NO_FINDING ? '' : value)}
@@ -122,6 +133,7 @@ export function LinkExistingFindingModal({
             </p>
           )}
         </form>
+        {failure && <ReadAgainButton failure={failure} />}
         <DialogFooter spacing="compact">
           <Button
             type="button"
@@ -134,7 +146,7 @@ export function LinkExistingFindingModal({
           <Button
             type="submit"
             form="link-existing-finding-form"
-            disabled={mutation.isPending || !managedSystemId || !findingId}
+            disabled={!writeTarget || mutation.isPending || !canSubmit}
             data-testid="link-existing-finding-submit"
           >
             연결

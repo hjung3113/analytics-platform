@@ -1,5 +1,5 @@
 import { FeatureDetailDrawer } from '@ap/feature-bridge';
-import { useFindingDetailParts } from '@ap/feature-screens/operator-screens/finding-detail';
+import { FindingDetail } from '@ap/feature-screens/operator-screens/finding-detail';
 import type { RefObject } from 'react';
 
 /**
@@ -10,6 +10,9 @@ export function FindingDetailDrawer({ findingId, onClose, isInList, listFocusRef
   findingId: string; onClose: () => void; isInList: boolean | undefined;
   listFocusRef: RefObject<HTMLElement | null>;
 }) {
-  const parts = useFindingDetailParts({ findingId, onClose, titleInHeader: true });
-  return <FeatureDetailDrawer parts={parts} onClose={onClose} isInList={isInList} listFocusRef={listFocusRef} />;
+  return (
+    <FindingDetail findingId={findingId} onClose={onClose} titleInHeader>
+      {(parts) => <FeatureDetailDrawer parts={parts} onClose={onClose} isInList={isInList} listFocusRef={listFocusRef} />}
+    </FindingDetail>
+  );
 }

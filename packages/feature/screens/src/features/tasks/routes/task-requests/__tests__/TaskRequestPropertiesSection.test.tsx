@@ -3,7 +3,7 @@ import { resolveActors } from '../../../../../lib/api';
 import { assignTaskRequestReviewer } from '../../../../../lib/api/task-requests';
 import type { ActorListItem, TaskRequestDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render as renderWithTestingLibrary, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaskRequestPropertiesSection } from '../TaskRequestPropertiesSection';
 
@@ -43,19 +43,28 @@ const item: TaskRequestDto = {
   updated_at: '2026-10-13T00:00:00.000Z',
 };
 
+function render(element: Parameters<typeof renderWithTestingLibrary>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderWithTestingLibrary(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
+
 function renderProperties(current: TaskRequestDto, canAssign?: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const props = (request: TaskRequestDto) => (
     <QueryClientProvider client={client}>
       <TaskRequestPropertiesSection
+        assign={canAssign ? (actorId, teamId, key) => assignTaskRequestReviewer(request.id, {
+          assigned_reviewer_actor_id: actorId, assigned_reviewer_team_id: teamId,
+        }, key) : undefined}
         item={request}
         reviewer={undefined}
         names={{ actorsById: {}, managedSystemsById: {} }}
-        {...(canAssign === undefined ? {} : { canAssign })}
       />
     </QueryClientProvider>
   );
-  const view = render(props(current));
+  const view = renderWithTestingLibrary(props(current));
   return { ...view, refetch: (request: TaskRequestDto) => view.rerender(props(request)) };
 }
 
@@ -152,7 +161,7 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
 
   it('shows login ID on the second line without exposing the full email', () => {
     render(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={decidedItem}
         reviewer={{ id: DECIDER_ID, display_name: '김민수', email: 'minsu.kim@example.test' }}
         names={{ actorsById: {}, managedSystemsById: {} }}
@@ -165,7 +174,7 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
 
   it('omits the second line when the decider name equals the login ID', () => {
     render(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={decidedItem}
         reviewer={{ id: DECIDER_ID, display_name: 'minsu.kim', email: 'minsu.kim@example.test' }}
         names={{ actorsById: {}, managedSystemsById: {} }}
@@ -182,7 +191,7 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
     ['bare UUID', BARE_UUID],
   ] as const)('draws empty dashed circle with «이름 확인 불가» when decider display_name is %s and no email is available', (_kind, rawName) => {
     const { container } = render(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={decidedItem}
         reviewer={{ id: DECIDER_ID, display_name: rawName }}
         names={{ actorsById: {}, managedSystemsById: {} }}
@@ -198,7 +207,7 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
 
   it('draws empty dashed circle with «…» while actors are pending and updates on late response without full email', () => {
     const view = render(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={decidedItem}
         reviewer={undefined}
         names={{ actorsById: {}, managedSystemsById: {}, actorsPending: true }}
@@ -211,7 +220,7 @@ describe('TaskRequestPropertiesSection decider identity (#4085 row 4)', () => {
     expect(screen.queryByText('이름 확인 불가')).not.toBeInTheDocument();
 
     view.rerender(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={decidedItem}
         reviewer={{ id: DECIDER_ID, display_name: '김민수', email: 'minsu.kim@example.test' }}
         names={{ actorsById: {}, managedSystemsById: {}, actorsPending: false }}
@@ -228,7 +237,7 @@ it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
   state => {
     const { displayName, email, pending, label } = personStates[state];
     render(
-      <TaskRequestPropertiesSection
+      <TaskRequestPropertiesSection assign={undefined}
         item={{ ...item, assigned_reviewer_actor_id: testPersonId }}
         reviewer={undefined}
         names={{

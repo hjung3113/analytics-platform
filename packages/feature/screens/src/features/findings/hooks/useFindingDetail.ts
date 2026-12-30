@@ -1,12 +1,12 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
+import { type ReadResult, useCheckQuery } from '../../../lib/query/use-read';
 import { findingDtoSchema } from '@ap/feature-shared';
 import type { FindingDto } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 
-export function useFindingDetail(id: string | null | undefined): UseQueryResult<FindingDto> {
-  return useQuery({
+export function useFindingDetail(id: string | null | undefined): ReadResult<FindingDto> {
+  return useCheckQuery({
     queryKey: ['finding', id] as const,
     queryFn: async ({ signal }) => {
       const res = await apiRequest<FindingDto>(

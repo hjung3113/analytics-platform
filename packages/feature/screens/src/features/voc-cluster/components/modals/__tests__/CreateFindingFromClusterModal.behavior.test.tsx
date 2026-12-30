@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../../../lib/query/use-read';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,7 +45,7 @@ function renderModal(clusterValue = cluster) {
   };
   const view = (value: typeof cluster) => (
     <HostSeamProvider value={seam}>
-      <CreateFindingFromClusterModal open cluster={value} onClose={vi.fn()} />
+      <CreateFindingFromClusterModal open cluster={value} confirmedMembers={value.members} writeTarget={fromConfirmed({}, () => value.id)} onClose={vi.fn()} />
     </HostSeamProvider>
   );
   const { rerender } = render(view(clusterValue));
@@ -73,7 +74,7 @@ describe('CreateFindingFromClusterModal evidence selection', () => {
 
     expect(mutate).toHaveBeenCalledWith(
       {
-        clusterId: cluster.id,
+        cluster: { value: cluster.id },
         body: {
           title: cluster.title,
           summary: cluster.summary,

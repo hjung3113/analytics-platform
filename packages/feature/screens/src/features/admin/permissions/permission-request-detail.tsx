@@ -17,12 +17,16 @@ import { type PermissionRequestAdminDetail, grantOpensScreensFor } from '@ap/fea
 
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
+import { ReadContentRegion } from '../../../lib/query/ReadContent';
+import type { RereadQuery } from '../../../components/RereadFailedNotice';
 import { PermissionRequestDecisionForm, type SystemNamesRead } from './permission-request-decision-form.js';
 
 const REVIEW_LIST_ITEM_INSET = 'border-l-2 border-border-subtle pl-3';
 
 export function PermissionRequestDetail({
   request,
+  reads = [],
+  canDecide = true,
   batch,
   actorName,
   managedSystemName,
@@ -39,6 +43,8 @@ export function PermissionRequestDetail({
   renderDetail,
 }: {
   request: PermissionRequestAdminDetail;
+  reads?: RereadQuery[];
+  canDecide?: boolean;
   batch?: { id: string; items: PermissionRequestAdminDetail[] };
   actorName?: string | undefined;
   managedSystemName?: string | undefined;
@@ -62,6 +68,7 @@ export function PermissionRequestDetail({
   const requester = personFallbackLabel({ id: request.requester_actor_id, displayName: actorName, unavailableText: COPY.unknownName[lang] });
   const scope = requestedScopeTargetLabel(request, lang) ??
     (request.requested_managed_system_id ? (managedSystemName ?? COPY.system[lang]) : COPY.all[lang]);
+  const detailRef = React.useRef<HTMLDivElement>(null);
   const staleAlertRef = React.useRef<HTMLParagraphElement>(null);
   const [decisionFooter, setDecisionFooter] = React.useState<HTMLDivElement | null>(null);
   const exitRef = React.useRef<((proceed: () => void) => void) | null>(null);
@@ -78,7 +85,12 @@ export function PermissionRequestDetail({
   }, [staleNotice]);
   const batchDecided = batch?.items.some(item => item.status !== 'pending' && item.status !== 'needs_more_info') ?? false;
   const body = (
-    <div className={cn('flex flex-col gap-5', renderDetail && 'pt-4')}>
+    <ReadContentRegion
+      reads={reads}
+      detailRef={detailRef}
+      noticeCopy={lang === 'en' ? { message: COPY.detailError.en, retry: COPY.retry.en } : undefined}
+      className={cn('flex flex-col gap-5', renderDetail && 'pt-4')}
+    >
       {staleNotice ? (
         <p
           ref={staleAlertRef}
@@ -143,6 +155,7 @@ export function PermissionRequestDetail({
         scopeRadios={renderDetail !== undefined}
         key={`${request.id}:${request.revision}:${reviewEpoch}`}
         request={request}
+        canDecide={canDecide}
         {...(renderDetail ? { footerTarget: decisionFooter } : {})}
         {...(batch ? { batch } : {})}
         actorName={actorName}
@@ -157,7 +170,7 @@ export function PermissionRequestDetail({
         onReviewCompleted={() => setReviewEpoch((epoch) => epoch + 1)}
         exitRef={exitRef}
       />
-    </div>
+    </ReadContentRegion>
   );
   // The capability alone is the title so it stays on one line at 1440 beside the header actions (#2674); the requester
   // moves to the subtitle line under it, for a group too.

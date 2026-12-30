@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../test/confirmed-fixture';
 import { useTriageOwnWrites } from '../../../features/voc/hooks/useTriageOwnWrites';
 import { QueryClient, QueryClientProvider, type UseMutationResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -41,6 +42,12 @@ vi.mock('../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/client')>()),
   apiClient: apiClientMock,
   apiRequest: apiRequestMock,
+}));
+
+vi.mock('../../api/registry-reads', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/registry-reads')>()),
+  fetchAnalyticsAreas: vi.fn(async () => ({ items: [] })),
+  fetchManagedSystems: vi.fn(async () => ({ items: [] })),
 }));
 
 vi.mock('../../../features/voc/lib/triage-transport', async (importOriginal) => ({
@@ -106,27 +113,27 @@ const mutationCases: MutationCase[] = [
     { vocId: '10000000-0000-4000-8000-000000000001' } as never,
   ),
   mutationCase('Create VOC Cluster', useCreateVocCluster, {} as never),
-  mutationCase('Confirm VOC Cluster', useConfirmCluster, '10000000-0000-4000-8000-000000000002'),
+  mutationCase('Confirm VOC Cluster', useConfirmCluster, confirmedFixture('10000000-0000-4000-8000-000000000002')),
   mutationCase('Add VOC Cluster member', useAddClusterMember, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
-    vocId: '10000000-0000-4000-8000-000000000001',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
+    vocId: confirmedFixture('10000000-0000-4000-8000-000000000001'),
   }),
   mutationCase('Remove VOC Cluster member', useRemoveClusterMember, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
-    vocId: '10000000-0000-4000-8000-000000000001',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
+    vocId: confirmedFixture('10000000-0000-4000-8000-000000000001'),
   }),
   mutationCase('Link Finding to VOC Cluster', useLinkExistingFindingToVocCluster, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     findingId: '10000000-0000-4000-8000-000000000003',
   }),
   mutationCase('Create Finding from VOC Cluster', useCreateFindingFromCluster, {
-    clusterId: '10000000-0000-4000-8000-000000000002',
+    cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
     body: {} as never,
   }),
   mutationCase(
     'Request Task from VOC Cluster',
-    () => useRequestTaskFromCluster({ clusterId: '10000000-0000-4000-8000-000000000002', idempotencyKey: 'key' }),
-    {} as never,
+    () => useRequestTaskFromCluster({ idempotencyKey: 'key' }),
+    { cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'), body: {} as never },
   ),
   mutationCase(
     'Create Finding from Survey Response',
@@ -147,7 +154,7 @@ const mutationCases: MutationCase[] = [
   mutationCase(
     'Confirm VOC Cluster recommendation',
     () => useConfirmVocRecommendation('10000000-0000-4000-8000-000000000001'),
-    '10000000-0000-4000-8000-000000000005',
+    confirmedFixture('10000000-0000-4000-8000-000000000005'),
   ),
 ];
 
@@ -273,7 +280,8 @@ describe('nav count mutation invalidation', () => {
       const { result } = renderHook(
         () =>
           useTaskRequestDecision({
-            item,
+            readReady: true,
+             item,
             currentActorId: 'reviewer-1',
             currentRole: 'admin',
           }),
@@ -282,7 +290,7 @@ describe('nav count mutation invalidation', () => {
 
       act(() => result.current.approve());
       await act(async () => {
-        result.current.submitDecision({
+        result.current.submitDecision?.({
           preventDefault: () => undefined,
         } as unknown as FormEvent<HTMLFormElement>);
       });
@@ -303,7 +311,8 @@ describe('nav count mutation invalidation', () => {
       const { result } = renderHook(
         () =>
           useTaskRequestConversion({
-            item: {
+            readReady: true,
+             item: {
               id: 'request-1',
               status: 'approved',
               requested_outcome: 'Finish the requested work',
@@ -314,6 +323,8 @@ describe('nav count mutation invalidation', () => {
         { wrapper: createWrapper(queryClient) },
       );
 
+      act(() => result.current.setOpen(true));
+      await waitFor(() => expect(result.current.canSubmit).toBe(true));
       act(() => {
         result.current.submit({
           preventDefault: () => undefined,
@@ -331,10 +342,14 @@ describe('nav count mutation invalidation', () => {
   it.each(mutationOutcomes)('Task Request link refreshes counts on $outcome', async ({ fails }) => {
     if (fails) taskRequestMutationMock.mockRejectedValue(new Error('link failed'));
     const queryClient = createQueryClient();
+    queryClient.setQueryData(['tasks', 'backlog-picker', 'managed-system-1'], {
+      items: [{ id: 'task-1', primary_managed_system_id: 'managed-system-1' }],
+    });
     const { result } = renderHook(
       () =>
         useTaskRequestLink({
-          item: {
+          readReady: true,
+           item: {
             id: 'request-1',
             status: 'approved',
             requester_actor_id: 'requester-1',
@@ -345,7 +360,7 @@ describe('nav count mutation invalidation', () => {
       { wrapper: createWrapper(queryClient) },
     );
 
-    act(() => result.current.link('task-1'));
+    act(() => result.current.link?.('task-1'));
     await waitFor(() => {
       if (fails) expect(result.current.error).not.toBeNull();
       else expect(result.current.result).not.toBeNull();

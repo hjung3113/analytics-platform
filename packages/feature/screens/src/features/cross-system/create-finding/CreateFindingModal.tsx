@@ -156,9 +156,11 @@ export function CreateFindingModal({
     ...analyticsAreasCatalogQuery(managedSystemId),
     enabled: open,
   });
+  const shownAreas = analyticsAreasQuery.data;
+  const selectedArea = form.watch('analytics_area_id');
   const analyticsAreaOptions = React.useMemo(
     () =>
-      (analyticsAreasQuery.data?.items ?? [])
+      (shownAreas?.items ?? [])
         .filter(
           (area) =>
             area.managed_system_id === managedSystemId &&
@@ -169,8 +171,10 @@ export function CreateFindingModal({
           label: area.archived_at === null ? area.name : `${area.name} (보관됨)`,
           archived: area.archived_at !== null,
         })),
-    [analyticsAreasQuery.data?.items, managedSystemId, sourceAnalyticsAreaId],
+    [shownAreas?.items, managedSystemId, sourceAnalyticsAreaId],
   );
+  const canUseArea = analyticsAreasQuery.isSuccess &&
+    analyticsAreaOptions.some((option) => option.id === selectedArea);
   const titleRegistration = form.register('title');
   const summaryRegistration = form.register('summary');
 
@@ -182,6 +186,7 @@ export function CreateFindingModal({
   }
 
   function handleSubmit(values: CreateFindingRequest): void {
+    if (values.analytics_area_id && !canUseArea) return;
     mutation.mutate(
       { vocId, body: values },
       {
@@ -324,11 +329,15 @@ export function CreateFindingModal({
           {/* Analytics Area */}
           <div className="flex flex-col gap-1.5">
             <FieldLabel>분석 영역 (선택)</FieldLabel>
+            {analyticsAreasQuery.isError && (
+              <div role="alert" className="flex items-center gap-2">
+                <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void analyticsAreasQuery.refetch()}>다시 시도</Button>
+              </div>
+            )}
             {analyticsAreasQuery.isLoading ? (
               <p className="text-xs text-text-muted">분석 영역을 불러오는 중입니다.</p>
-            ) : analyticsAreasQuery.isError ? (
-              <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
-            ) : analyticsAreaOptions.length === 0 ? (
+            ) : shownAreas === undefined ? null : analyticsAreaOptions.length === 0 ? (
               <p className="text-xs text-text-muted">
                 이 시스템에 선택할 수 있는 분석 영역이 없습니다.
               </p>
@@ -362,7 +371,7 @@ export function CreateFindingModal({
           <Button type="button" variant="secondary" onClick={() => surface.requestExit()} disabled={isSubmitting}>
             취소
           </Button>
-          <Button type="submit" form="create-finding-form" disabled={isSubmitting}>
+          <Button type="submit" form="create-finding-form" disabled={isSubmitting || (!!selectedArea && !canUseArea)}>
             Finding 생성
           </Button>
         </DialogFooter>

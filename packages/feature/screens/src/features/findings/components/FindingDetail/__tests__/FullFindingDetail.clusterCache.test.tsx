@@ -1,3 +1,4 @@
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 // FullFindingDetail.clusterCache.test.tsx — #1174 FIX1 regression.
 //
 // TanStack Query keeps cached `data` when a refetch fails, so the mocked-hook
@@ -6,7 +7,7 @@
 // first read is authorized (200), the refetch is denied (403) or missing (404).
 
 import type { FindingDto, VocClusterDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,7 +40,7 @@ vi.mock('../../../../../lib/auth/useMe', () => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 const CLUSTER_ID = '70000000-0000-7000-8000-000000000007';
@@ -105,7 +106,7 @@ function installFetch(): void {
 }
 
 function renderDetail(): QueryClient {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = testFeatureClient();
   render(
     <QueryClientProvider client={queryClient}>
       <FullFindingDetail finding={FINDING} />
@@ -164,3 +165,9 @@ describe('FullFindingDetail source Cluster identity after a denied refetch (#117
     },
   );
 });
+
+function testFeatureClient() {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  return client;
+}

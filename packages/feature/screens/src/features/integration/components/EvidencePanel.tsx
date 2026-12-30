@@ -67,7 +67,8 @@ function EvidencePanelBody({ item, loading, error, mismatch, onRetry }: Evidence
               ? { action: { label: COPY.retry, onClick: onRetry } }
               : {})}
           />
-        ) : mismatch ? (
+        ) : null}
+        {mismatch ? (
           <ListStateMessage variant="filtered" title={COPY.mismatch} />
         ) : item ? (
           <div className="flex flex-col gap-5">
@@ -78,7 +79,7 @@ function EvidencePanelBody({ item, loading, error, mismatch, onRetry }: Evidence
           </div>
         ) : null}
       </div>
-      {item && !loading && !error && !mismatch && canLink(parentHref) && (
+      {item && !loading && !mismatch && canLink(parentHref) && (
         <footer className="shrink-0 border-t border-border-subtle p-4">
           <Button asChild variant="primary" size="sm">
             <HostLink to={parentHref}>{COPY.parent}</HostLink>

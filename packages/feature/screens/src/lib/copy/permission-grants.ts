@@ -7,6 +7,7 @@ import { UNDECLARED_CAPABILITY_LABEL } from './capabilities';
 
 const ko = {
   ...ADMIN_PERMISSIONS_COPY,
+  confirmList: '활성 권한을 다시 확인한 뒤 처리할 수 있습니다.',
   expandPanel: '크게 보기',
   collapsePanel: '원래 크기로',
   personNameUnavailable: '이름 확인 불가',
@@ -43,6 +44,7 @@ export const PERMISSION_GRANTS_COPY = {
     tabLabel: 'Active permission types',
     loading: 'Loading active permissions.',
     error: 'Could not load active permissions.',
+    confirmList: 'Refresh the active permissions list before continuing.',
     retry: 'Try again',
     denied: 'You do not have permission to view the list.',
     empty: 'There are no items to show.',

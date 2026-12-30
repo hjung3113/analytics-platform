@@ -94,6 +94,32 @@ function renderClusterList({
 
 beforeEach(() => meMock.mockReset());
 
+it('keeps the active Cluster Suggestions panel mounted through a transient reread', async () => {
+  meMock.mockReturnValue({ actor: { id: 'admin', role_level: 'admin' }, workspace_id: 'workspace' });
+  let unavailable = false;
+  apiRequestMock.mockImplementation(async (_method: string, path: string) => {
+    if (path === scopePath) return fullScope;
+    if (path.startsWith('/voc-cluster-suggestions')) {
+      if (unavailable) throw new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' });
+      return { data: clusterSuggestionsFixture };
+    }
+    return { data: populatedList };
+  });
+  const { queryClient } = renderClusterList({ onSuggestionModeChange: noop });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('tab', { name: /^반복 VOC 제안/ }));
+  await user.click(await screen.findByRole('button', { name: /VOC-12/ }));
+  const panel = await screen.findByTestId('cluster-suggestion-panel');
+  unavailable = true;
+  await act(() => queryClient.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] }));
+  expect(await screen.findByRole('tab', { name: /^반복 VOC 제안/, selected: true })).toBeVisible();
+  expect(panel).toBeVisible();
+  unavailable = false;
+  await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull());
+  expect(screen.getByTestId('cluster-suggestion-panel')).toBe(panel);
+});
+
 describe('VocClusterListShell list states (#609)', () => {
   beforeEach(() => {
     apiRequestMock.mockReset();

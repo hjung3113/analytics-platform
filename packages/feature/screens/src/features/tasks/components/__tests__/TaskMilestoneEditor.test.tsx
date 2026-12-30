@@ -453,7 +453,7 @@ describe('TaskMilestoneEditor', () => {
     expect(post.body).toEqual({ milestone_id: null });
   });
 
-  it('hides retained choices and blocks a held non-null pick after a settled refetch error', async () => {
+  it('keeps retained choices and blocks a held non-null pick after a passing refetch error', async () => {
     const harness = renderHarness({ milestoneId: MS1_ID, valueLabel: MS1_LABEL });
     await openEditorAndPick(MS2_OPTION);
     // Cached success, then a failed background refetch.
@@ -477,12 +477,27 @@ describe('TaskMilestoneEditor', () => {
         (request) => request.method === 'POST' && /\/milestone$/.test(request.path),
       ),
     ).toHaveLength(0);
-    // Retained titles no longer render as options; the held pick is
-    // identity-free and disabled.
-    fireEvent.click(screen.getByRole('combobox', { name: '마일스톤 선택' }));
-    expect(await screen.findByRole('option', { name: '확인할 수 없음' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: MS1_OPTION })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: MS2_OPTION })).not.toBeInTheDocument();
+    const picker = screen.getByRole('combobox', { name: '마일스톤 선택' });
+    expect(picker).toHaveTextContent(MS2_OPTION);
+    router.config.listResponse = null;
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '저장' })).toBeEnabled());
+    expect(picker).toHaveTextContent(MS2_OPTION);
+  });
+
+  it('blocks an assignment when a successful reload omits the selected Milestone', async () => {
+    const harness = renderHarness({ milestoneId: MS1_ID, valueLabel: MS1_LABEL });
+    await openEditorAndPick(MS2_OPTION);
+    router.config.listResponse = jsonResponse({ items: [MS1] });
+    await act(() => harness.client.refetchQueries({ queryKey: ['milestones', 'task-options', SYSTEM_ID] }));
+    const save = screen.getByRole('button', { name: '저장' });
+    await waitFor(() => expect(save).toBeDisabled());
+    const form = save.closest('form');
+    if (!form) throw new Error('Expected a mounted form');
+    fireEvent.submit(form);
+    await act(async () => { await Promise.resolve(); });
+    expect(router.requests.filter(({ method, path }) => method === 'POST' && /\/milestone$/.test(path))).toHaveLength(0);
+    expect(save).toBeDisabled();
   });
 
   describe('progress refresh', () => {

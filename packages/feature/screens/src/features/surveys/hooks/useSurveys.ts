@@ -3,8 +3,8 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import { settleRefused, withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
-import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
+import { settleRefused, withdrawsRecord } from '../../../lib/query/refused-read';
+import type { ListSurveysQuery } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
   type EntityLinkDto,
@@ -140,7 +140,6 @@ export function useSurveyRespondentForm(surveyId: string) {
       ).data,
     enabled: Boolean(surveyId),
     retry: false,
-    behavior: withdrawOnRefusal<SurveyRespondentFormDto>(),
   });
 }
 
@@ -223,7 +222,7 @@ async function readSurveyDetail(id: string, signal: AbortSignal): Promise<Survey
   return (await apiRequest<SurveyDetailWithOutcomeLink>(
     'GET',
     apiPath`/surveys/${id}`,
-    withRequestedId(surveyDetailWithOutcomeLinkSchema, id),
+    surveyDetailWithOutcomeLinkSchema,
     { signal },
   )).data;
 }
@@ -286,7 +285,6 @@ export function useSurvey(id: string) {
     queryFn: ({ signal }) => readSurveyDetail(id, signal),
     enabled: Boolean(id),
     retry: false,
-    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailWithOutcomeLink>>(),
     select,
   });
 }

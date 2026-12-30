@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../../lib/query/use-read';
 import {
   usePublicUpdateReviewCandidates,
   useResolvePublicUpdateReviewCandidate,
@@ -59,6 +60,9 @@ export function PublicUpdateReviewModal({
   const [dismissalReason, setDismissalReason] = useState('');
   const reviewCandidates = candidates.data?.items ?? [];
 
+  const target = fromConfirmed({ candidates }, ({ candidates: confirmed }) =>
+    confirmed.items.find((item) => item.id === candidateId)?.id);
+
   const resetForm = () => {
     setCandidateId('');
     setStatus('');
@@ -97,19 +101,18 @@ export function PublicUpdateReviewModal({
     onRouteDiscard: close,
   });
   const apply = () => {
-    if (!candidateId || !status || !message.trim()) return;
+    if (!target || !status || !message.trim()) return;
     resolve.mutate(
       {
-        action: 'apply',
-        candidate_id: candidateId,
-        public_update: {
+        target,
+        body: { action: 'apply', public_update: {
           skip_public_update: false,
           body_rich_content: {
             type: 'doc',
             content: [{ type: 'paragraph', content: [{ type: 'text', text: message.trim() }] }],
           },
           next_reporter_facing_status: status,
-        },
+        } },
       },
       {
         onSuccess: () => {
@@ -123,9 +126,9 @@ export function PublicUpdateReviewModal({
     );
   };
   const dismiss = () => {
-    if (!candidateId || !dismissalReason.trim()) return;
+    if (!target || !dismissalReason.trim()) return;
     resolve.mutate(
-      { action: 'dismiss', candidate_id: candidateId, dismissal_reason: dismissalReason.trim() },
+      { target, body: { action: 'dismiss', dismissal_reason: dismissalReason.trim() } },
       {
         onSuccess: () => {
           surface.markSaved();
@@ -245,13 +248,13 @@ export function PublicUpdateReviewModal({
           <Button
             variant="outline"
             onClick={dismiss}
-            disabled={!dismissalReason.trim() || resolve.isPending}
+            disabled={!target || !dismissalReason.trim() || resolve.isPending}
           >
             {GLOSSARY.dismiss}
           </Button>
           <Button
             onClick={apply}
-            disabled={!candidateId || !status || !message.trim() || resolve.isPending}
+            disabled={!target || !status || !message.trim() || resolve.isPending}
           >
             {GLOSSARY.applyPublicUpdate}
           </Button>

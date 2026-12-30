@@ -1,4 +1,5 @@
 import type { TaskDto, TaskRequestDto, TaskRequestStatus } from '@ap/feature-shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   RouterProvider,
   createMemoryHistory,
@@ -6,7 +7,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { render, screen, within } from '@testing-library/react';
+import { render as renderWithTestingLibrary, screen, within } from '@testing-library/react';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,7 +27,7 @@ vi.mock('../useTaskRequestConversion', async (importOriginal) => ({
 }));
 vi.mock('../useTaskRequestLink', () => ({ useTaskRequestLink: useLink }));
 vi.mock('../useTaskRequestConvertedTaskLink', () => ({
-  useTaskRequestConvertedTaskLink: () => ({ isSuccess: false, data: undefined }),
+  useTaskRequestConvertedTaskLink: () => ({ confirmed: undefined, shown: undefined }),
 }));
 
 import { TASK_REQUEST_STATUS_LABELS as STATUS_LABELS } from '../../../../../lib/copy/enum-labels';
@@ -80,13 +81,20 @@ const resultingTask: TaskDto = {
   updated_at: request.updated_at,
 };
 
+function render(element: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderWithTestingLibrary(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
+
 function renderInRouter(item: TaskRequestDto, panelProps: { titleInHeader?: boolean } = {}) {
   const root = createRootRoute();
   const route = createRoute({
     getParentRoute: () => root,
     path: '/tasks',
     component: () => (
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={item}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -104,7 +112,7 @@ function renderInRouter(item: TaskRequestDto, panelProps: { titleInHeader?: bool
 }
 
 beforeEach(() => {
-  useFindingDetail.mockReturnValue({ data: undefined });
+  useFindingDetail.mockReturnValue({ shown: undefined });
   useDecision.mockImplementation(({ item }: { item: TaskRequestDto }) => ({
     dialog: null,
     isSubmitting: false,
@@ -143,7 +151,7 @@ beforeEach(() => {
 describe('TaskRequestPanel next actions', () => {
   it('uses the Task Request header chip and shared missing reviewer badge', () => {
     const { container } = render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={request}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -173,7 +181,7 @@ describe('TaskRequestPanel next actions', () => {
     });
 
     render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={{ ...request, status: 'approved' }}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -194,7 +202,7 @@ describe('TaskRequestPanel next actions', () => {
     'shows the current status and only valid next actions for %s requests',
     (_label, status: TaskRequestStatus, expectedActions) => {
       render(
-        <TaskRequestPanel
+        <TaskRequestPanel readReady
           item={{ ...request, status }}
           names={names}
           currentActorId={request.requester_actor_id}
@@ -214,7 +222,7 @@ describe('TaskRequestPanel next actions', () => {
 
   it('makes Convert the full-width primary action and Link existing secondary when approved', () => {
     render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={{ ...request, status: 'approved' }}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -240,7 +248,7 @@ describe('TaskRequestPanel next actions', () => {
   it('uses a unique visible reason for each disabled Next request action', () => {
     render(
       <>
-        <TaskRequestPanel
+        <TaskRequestPanel readReady
           item={{ ...request, status: 'approved' }}
           names={names}
           currentActorId={request.requester_actor_id}
@@ -250,7 +258,7 @@ describe('TaskRequestPanel next actions', () => {
           hasNextRequest={false}
           onNextRequest={vi.fn()}
         />
-        <TaskRequestPanel
+        <TaskRequestPanel readReady
           item={{ ...request, id: '10000000-0000-0000-0000-000000000002', status: 'approved' }}
           names={names}
           currentActorId={request.requester_actor_id}
@@ -302,7 +310,7 @@ describe('TaskRequestPanel next actions', () => {
     });
 
     render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={request}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -366,7 +374,7 @@ describe('TaskRequestPanel next actions', () => {
     });
 
     render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={{ ...request, status: 'approved' }}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -425,7 +433,7 @@ describe('TaskRequestPanel next actions', () => {
     });
 
     render(
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={{ ...request, status: 'approved' }}
         names={names}
         currentActorId={request.requester_actor_id}
@@ -448,7 +456,7 @@ describe('TaskRequestPanel next actions', () => {
     'shows a decided summary with status, reviewer, date, and optional reason for %s requests',
     (_label, status, reason) => {
       render(
-        <TaskRequestPanel
+        <TaskRequestPanel readReady
           item={{
             ...request,
             status,
@@ -522,7 +530,7 @@ describe('TaskRequestPanel next actions', () => {
 
   it('keeps linked Task and Finding display IDs on one line', async () => {
     useFindingDetail.mockReturnValue({
-      data: { display_id: 'FIN-181', title: 'SSO session recovery', status: 'active' },
+      shown: { display_id: 'FIN-181', title: 'SSO session recovery', status: 'active' },
     });
     useConversion.mockReturnValue({
       analyticsAreaSelection: { kind: 'none' },
