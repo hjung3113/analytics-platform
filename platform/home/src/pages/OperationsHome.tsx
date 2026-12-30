@@ -89,10 +89,10 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
       <PlatformLink href={entry.href} className={cn('flex min-h-9 items-start gap-2.5 rounded-md px-2 py-2', rowFocus)}>
         {Icon && <Icon className="size-4 shrink-0 self-center row-meta" aria-hidden />}
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <span className="break-keep wrap-anywhere text-sm font-semibold">{name}</span>{' '}
-          {screenName && <><span className="break-keep wrap-anywhere text-xs text-text-secondary">{screenName}</span>{' '}</>}
+          <span className="break-keep wrap-anywhere text-sm font-semibold">{name}</span>
+          {screenName && <span className="break-keep wrap-anywhere text-xs text-text-secondary">{screenName}</span>}
           <span title={description} className="min-w-0 grow basis-24 truncate text-xs row-meta">{description}</span>
-          {resumeMenu && <>{' '}<span className="ml-auto break-keep wrap-anywhere text-xs text-text-secondary">{m('operationsHomeContinue', { label: tx(resumeMenu.label) })}</span></>}
+          {resumeMenu && <span className="ml-auto break-keep wrap-anywhere text-xs text-text-secondary">{m('operationsHomeContinue', { label: tx(resumeMenu.label) })}</span>}
         </span>
       </PlatformLink>
     </li>;

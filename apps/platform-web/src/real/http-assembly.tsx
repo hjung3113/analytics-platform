@@ -63,7 +63,7 @@ function acknowledgeLoginNotice({ saveFailed, uploadInterrupted }: { saveFailed:
             <AlertDialogTitle>{uploadInterrupted ? messages.uploadInterruptedTitle : messages.saveFailedTitle}</AlertDialogTitle>
             <AlertDialogDescription>
               {uploadInterrupted && messages.uploadInterrupted}
-              {uploadInterrupted && saveFailed && <><br />{' '}</>}
+              {uploadInterrupted && saveFailed && <br />}
               {saveFailed && messages.saveFailed}
             </AlertDialogDescription>
           </AlertDialogHeader>

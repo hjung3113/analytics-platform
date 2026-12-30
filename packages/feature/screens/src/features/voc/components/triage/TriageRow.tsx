@@ -119,7 +119,6 @@ export function TriageRow({
 
           {showPostponedMarker && voc.review_postponed_at != null && (
             <>
-              {' '}
               <span
                 className="w-0.5 h-0.5 rounded-full bg-text-disabled shrink-0"
                 aria-hidden="true"
@@ -130,7 +129,6 @@ export function TriageRow({
 
           {areaMissing && (
             <>
-              {' '}
               <span
                 className="w-0.5 h-0.5 rounded-full bg-text-disabled shrink-0"
                 aria-hidden="true"
@@ -141,7 +139,6 @@ export function TriageRow({
 
           {ownerMissing && (
             <>
-              {' '}
               <span
                 className="w-0.5 h-0.5 rounded-full bg-text-disabled shrink-0"
                 aria-hidden="true"

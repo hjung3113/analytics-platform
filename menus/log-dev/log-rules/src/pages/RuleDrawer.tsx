@@ -19,7 +19,7 @@ function RequirementIds({ rule, modelId, softwareId }: { rule: RuleDetail; model
       const [module = '', event] = id.split('/');
       const known = membership.status === 'done' && membership.data !== null;
       return <div key={id} className="grid min-w-0 gap-1">{known && membership.data?.has(id) && modelId
-        ? <PlatformLink className="text-xs text-accent-primary" href={linkTo('log-knowledge-spec', { params: { modelId }, page: { ...(softwareId ? { software: softwareId } : {}), module, ...(event ? { event: `${module.replace(/%/g, '%25').replace(/#/g, '%23')}/${event.replace(/%/g, '%25').replace(/#/g, '%23')}` } : {}) }, returnTo: true })}><span className="t-mono break-words" title={id}>{shortUuidsIn(id)}</span>{m.viewSpecification[lang]}</PlatformLink>
+        ? <PlatformLink className="text-xs text-accent-primary" href={linkTo('log-knowledge-spec', { params: { modelId }, page: { ...(softwareId ? { software: softwareId } : {}), module, ...(event ? { event: `${module.replace(/%/g, '%25').replace(/#/g, '%23')}/${event.replace(/%/g, '%25').replace(/#/g, '%23')}` } : {}) }, returnTo: true })}><span className="t-mono break-words" title={id}>{shortUuidsIn(id)}</span><span>{m.viewSpecification[lang]}</span></PlatformLink>
         : <><IdLabel value={id} />{known && <p className="text-xs text-text-warning-label">{m.notInSpecification[lang]}</p>}</>}</div>;
     })}
     {(membership.status !== 'done' || membership.data === null) && <p className="text-xs text-text-muted">{(modelId ? m.membershipUnchecked : m.membershipNeedsModel)[lang]}</p>}

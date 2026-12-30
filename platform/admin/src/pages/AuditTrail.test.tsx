@@ -419,8 +419,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ actor: selected.actor }));
     expect(chip('actor')?.textContent).toBe('행위자 김민서');
     fireEvent.click(screen.getByRole('button', { name: '필터 추가' }));
-    const picker = screen.getByRole('dialog', { name: '필터 추가' });
-    expect(await pick('actor')).toBe(within(picker).getByRole('button', { name: '행위자 김민서' }));
+    expect((await pick('actor')).textContent).toBe('행위자김민서');
 
     read.resolve([{ ...selected, actorLabel: '김민서 새 이름' }]);
     await waitFor(() => expect(chip('actor')?.textContent).toBe('행위자 김민서 새 이름'));

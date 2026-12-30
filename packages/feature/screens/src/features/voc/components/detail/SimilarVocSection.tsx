@@ -46,14 +46,14 @@ function SimilarRow({
   }`;
   const content = (
     <>
-      <span className="font-mono text-xs text-text-muted">{item.display_id}</span>{' '}
+      <span className="font-mono text-xs text-text-muted">{item.display_id}</span>
       <span className="truncate text-sm font-medium text-text-primary">
         {item.title}
-      </span>{' '}
+      </span>
       {/* Severity and status start at the same place in every row, as in the inbox list. */}
       <span className="flex">
         {item.severity !== null && <SeverityBadge severity={item.severity} appearance="plain" />}
-      </span>{' '}
+      </span>
       <span className="flex">
         <ReporterStatusBadge status={item.reporter_facing_status} appearance="list" />
       </span>

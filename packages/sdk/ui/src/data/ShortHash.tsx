@@ -49,7 +49,7 @@ function HashCopyControl({ value, short, text }: { value: string; short: string;
         setState('copying');
         setState(await copyText(value) ? 'copied' : 'failed');
       }}>
-      <span className="sr-only">{text.copy}</span>{' '}
+      <span className="sr-only">{text.copy} </span>
       <code className="t-mono font-mono">{short}</code>
       <Icon className={cn('size-4', state === 'failed' && 'text-text-danger-label')} aria-hidden />
     </Button>

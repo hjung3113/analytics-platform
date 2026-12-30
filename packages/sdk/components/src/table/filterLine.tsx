@@ -125,8 +125,8 @@ function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: r
                 className={cn('flex min-h-7 w-full items-center gap-2 rounded-xs px-1 text-left text-xs hover:bg-surface-sunken aria-disabled:cursor-not-allowed aria-disabled:text-text-muted', slotFocus)}
                 onClick={() => { if (missing === null) setChosen(f.id); }}>
                 <span className="min-w-0 flex-1 truncate">{f.label}{optionOutcomeSuffix(f, i18n)}</span>
-                {missing !== null && <>{' '}<span className="text-text-muted">{m('tableFilterNeedsFirst', { missing })}</span></>}
-                {current && <><Check className="size-3 shrink-0" aria-hidden />{' '}<span className="max-w-24 truncate text-text-secondary">{filterValue(current, f, lang)}</span></>}
+                {missing !== null && <span className="text-text-muted">{m('tableFilterNeedsFirst', { missing })}</span>}
+                {current && <><Check className="size-3 shrink-0" aria-hidden /><span className="max-w-24 truncate text-text-secondary">{filterValue(current, f, lang)}</span></>}
               </button>;
             })}
           </div>)}

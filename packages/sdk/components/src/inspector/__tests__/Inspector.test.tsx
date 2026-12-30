@@ -269,9 +269,15 @@ describe('Inspector rail (icon column + peek)', () => {
 
   it('keeps one peek open at a time and leaves the other sections unmounted', async () => {
     render(railShell());
-    fireEvent.click(header('범례'));
+    const user = userEvent.setup();
+    await user.click(header('범례'));
     await screen.findByText('content legend');
-    await userEvent.click(header('옵션'));
+    await user.click(header('옵션'));
+    await waitFor(() => expect(screen.queryByText('content legend')).toBeNull());
+    expect(header('옵션')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(header('옵션'));
     await screen.findByText('content options');
     await waitFor(() => expect(screen.queryByText('content legend')).toBeNull());
     expect(screen.getAllByRole('dialog')).toHaveLength(1);

@@ -101,7 +101,7 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
     return <li key={r.revisionNo}>
       <button type="button" aria-current={shown ? 'true' : undefined} onClick={() => onSelect(r.revisionNo)}
         className={cn('grid w-full grid-cols-[2.5rem_minmax(0,1fr)] gap-2 rounded-sm px-1.5 py-1 text-left text-sm hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', shown && 'bg-surface-row-selected')}>
-        <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>{' '}
+        <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
           <span className={cn('truncate', shown ? 'text-text-primary' : 'text-text-secondary')}>{r.changeNote ?? r.title}{current && <span className="ml-1.5 text-xs text-text-muted">{tx(itemMessages.current)}</span>}</span>
           <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <ActorName id={r.publishedBy} /></span>

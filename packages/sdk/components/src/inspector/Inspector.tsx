@@ -144,7 +144,7 @@ function InspectorRail({ sections, label }: Shared) {
       const title = tx(section.title);
       const isOpen = peek === section.id;
       const headingId = `${base}-${section.id}-peek-title`;
-      return <Popover key={section.id} open={isOpen} onOpenChange={next => setPeek(current => next ? section.id : current === section.id ? null : current)}>
+      return <Popover key={section.id} open={isOpen} onOpenChange={next => setPeek(next ? section.id : null)}>
         <Tooltip open={tip === section.id && !isOpen} onOpenChange={next => setTip(current => next ? section.id : current === section.id ? null : current)}>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>

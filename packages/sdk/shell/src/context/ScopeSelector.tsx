@@ -109,7 +109,7 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
           if (v === scopeId && scopeStatus === 'error') retryScope(); else setGlobal({ scopeId: v });
         }}>
           {session.scopes.map(s => <DropdownMenuRadioItem key={s.id} value={s.id} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-            <span className="flex-1">{s.label}</span>{' '}
+            <span className="flex-1">{s.label}</span>
             <span className="text-tiny text-text-secondary">{t('roomNames')} {s.grantedRooms}/{s.totalRooms}</span>
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
