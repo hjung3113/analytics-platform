@@ -1,6 +1,7 @@
 /**
  * Times the shipped Timeline + paired time scatter before and after a change, in one browser (#4934).
  *   node apps/platform-e2e/scripts/timeline-pair/run.mjs --before=<path-to-other-checkout>   (--before=. compares this checkout with itself)
+ *   node apps/platform-e2e/scripts/timeline-pair/run.mjs --before=<path> --sweep [--hours=29,48] [--cpu=1,4] [--rounds=5] [--no-gpu]
  * A step runs from a page's first input to that page's next step; the last one of a gesture ends after a wait. The browser's
  * own main-thread counters are read back to back, so within a gesture every ms of work lands in exactly one step, however the
  * page scheduled it.
@@ -22,6 +23,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { checkData } from './data-check.mjs';
+import { runSweep } from './sweep.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const fixtureDir = join(root, 'apps/platform-web/src/dev/fixtures/timeline-pair');
@@ -37,14 +39,39 @@ const METRICS = [
 ];
 
 const fail = message => { console.error(message); process.exit(1); };
-let beforeArg = null;
+const parseNumList = (raw, flag, min) => {
+  if (!raw) fail(`Missing value for ${flag}`);
+  const nums = raw.split(',').map(Number);
+  if (nums.some(n => !Number.isFinite(n) || n < min)) fail(`Invalid ${flag}: ${raw}`);
+  return nums;
+};
+let beforeArg = null, sweep = false, hoursList = null, cpuList = null, rounds = null, noGpu = false;
 for (const arg of process.argv.slice(2)) {
-  if (!arg.startsWith('--before=')) fail(`Unknown argument: ${arg}`);
-  if (beforeArg !== null) fail('Duplicate --before argument');
-  beforeArg = arg.slice('--before='.length);
-  if (!beforeArg) fail('Missing path for --before=');
+  if (arg.startsWith('--before=')) {
+    if (beforeArg !== null) fail('Duplicate --before argument');
+    beforeArg = arg.slice('--before='.length);
+    if (!beforeArg) fail('Missing path for --before=');
+  } else if (arg === '--sweep') {
+    sweep = true;
+  } else if (arg.startsWith('--hours=')) {
+    hoursList = parseNumList(arg.slice('--hours='.length), '--hours=', 1);
+  } else if (arg.startsWith('--cpu=')) {
+    cpuList = parseNumList(arg.slice('--cpu='.length), '--cpu=', 1);
+  } else if (arg.startsWith('--rounds=')) {
+    const raw = arg.slice('--rounds='.length);
+    const n = Number(raw);
+    if (!raw || !Number.isInteger(n) || n < 1) fail(`Invalid --rounds=: ${raw}`);
+    rounds = n;
+  } else if (arg === '--no-gpu') {
+    noGpu = true;
+  } else {
+    fail(`Unknown argument: ${arg}`);
+  }
 }
 if (beforeArg === null) fail('Missing --before=<path-to-other-checkout>');
+if (!sweep && (hoursList !== null || cpuList !== null || rounds !== null || noGpu)) {
+  fail('Sweep options (--hours, --cpu, --rounds, --no-gpu) require --sweep');
+}
 const checkCheckout = (dir, label) => {
   const abs = resolve(dir), web = join(abs, 'apps/platform-web');
   if (!existsSync(abs) || !existsSync(join(web, 'package.json'))) fail(`${label} checkout path not found: ${dir}`);
@@ -215,8 +242,12 @@ const emptyBucket = () => ({ inputTask: [], inputScript: [], restTask: [], restS
 try {
   const tBuild0 = performance.now();
   // Remove the 60 Hz frame cap so per-move frame waits do not add 16.7 ms each; cleanup() owns all shutdown signals.
+  const launchArgs = ['--disable-frame-rate-limit', '--disable-gpu-vsync'];
+  if (noGpu) launchArgs.push('--disable-gpu', '--enable-unsafe-swiftshader');
+  // Headless Chromium draws in software unless it is asked for the graphics card.
+  else if (sweep) launchArgs.push('--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []));
   browserLaunch = chromium.launch({
-    args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'],
+    args: launchArgs,
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
   });
   const [built, browser] = await guard(Promise.all([
@@ -226,93 +257,100 @@ try {
   const buildSec = (performance.now() - tBuild0) / 1000;
   const sides = await guard(Promise.all(built.map(async b => ({ ...b, url: await serve(b.dist) }))));
 
-  const tMeasure0 = performance.now();
-  const parts = [];
-  const tLoad0 = performance.now();
-  const pages = await guard(Promise.all(sides.flatMap(side => DATASETS.map(async dataset => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', reducedMotion: 'reduce' });
-    const page = await context.newPage();
-    page.on('pageerror', err => abort(err));
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Performance.enable');
-    await page.goto(`${side.url}?data=${dataset}`);
-    const plot = page.locator('canvas[role="img"]');
-    await plot.waitFor();
-    const box = await plot.boundingBox();
-    if (!box) throw new Error(`${side.name}/${dataset}: plot canvas has no box`);
-    return { side, dataset, context, page, cdp, box, last: { task: 0, script: 0 }, moves: [], open: null };
-  }))));
-  await guard(sleep(PREP_WAIT_MS));
-  parts.push(`load:${((performance.now() - tLoad0) / 1000).toFixed(1)}s`);
+  if (sweep) {
+    await runSweep(
+      { browser, sides, guard, abort, sleep, readMetrics, span, q, fmt, checkSec, buildSec, loadStart, t0 },
+      { hoursList: hoursList ?? [29, 48], cpuList: cpuList ?? [1, 4], rounds: rounds ?? 5, noGpu },
+    );
+  } else {
+    const tMeasure0 = performance.now();
+    const parts = [];
+    const tLoad0 = performance.now();
+    const pages = await guard(Promise.all(sides.flatMap(side => DATASETS.map(async dataset => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      page.on('pageerror', err => abort(err));
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Performance.enable');
+      await page.goto(`${side.url}?data=${dataset}`);
+      const plot = page.locator('canvas[role="img"]');
+      await plot.waitFor();
+      const box = await plot.boundingBox();
+      if (!box) throw new Error(`${side.name}/${dataset}: plot canvas has no box`);
+      return { side, dataset, context, page, cdp, box, last: { task: 0, script: 0 }, moves: [], open: null };
+    }))));
+    await guard(sleep(PREP_WAIT_MS));
+    parts.push(`load:${((performance.now() - tLoad0) / 1000).toFixed(1)}s`);
 
-  const bySide = new Map(sides.map(s => [s.name, pages.filter(p => p.side.name === s.name)]));
-  const rows = new Map(DATASETS.flatMap(d => GESTURES.map(g => [`${d}:${g.name}`, new Map(sides.map(s => [s.name, emptyBucket()]))])));
+    const bySide = new Map(sides.map(s => [s.name, pages.filter(p => p.side.name === s.name)]));
+    const rows = new Map(DATASETS.flatMap(d => GESTURES.map(g => [`${d}:${g.name}`, new Map(sides.map(s => [s.name, emptyBucket()]))])));
 
-  for (const gesture of GESTURES) {
-    const tG0 = performance.now();
-    if (gesture.prepare) {
-      await guard(Promise.all(pages.map(p => gesture.prepare(p))));
-      await guard(sleep(PREP_WAIT_MS));
-    }
-    for (const p of pages) p.open = null;
-
-    // A step stays open until the same page starts its next step (or the gesture ends).
-    const turn = async (p, step) => {
-      const state = await guard(p.page.evaluate(() => window.timelinePair.state()));
-      const tail = await mark(p);
-      if (p.open) {
-        const o = p.open;
-        if (!gesture.check(o.state, state)) throw new Error(`${p.dataset}/${gesture.name} (${p.side.name}) step ${o.step} had no effect`);
-        if (o.step >= WARMUP) {
-          const bucket = rows.get(`${p.dataset}:${gesture.name}`).get(p.side.name);
-          bucket.inputTask.push(o.moves.reduce((n, m) => n + m.task, 0));
-          bucket.inputScript.push(o.moves.reduce((n, m) => n + m.script, 0));
-          bucket.restTask.push(o.quiet.task + tail.task);
-          bucket.restScript.push(o.quiet.script + tail.script);
-          bucket.busiestInput.push(Math.max(...o.moves.map(m => m.task)));
-          bucket.afterWait.push(tail.task);
-        }
-        p.open = null;
-      }
-      if (step === null) return;
-      p.moves = [];
-      await gesture.run(p, step % 2);
-      p.open = { step, state, moves: p.moves, quiet: null };
-    };
-
-    for (let step = 0; step < WARMUP + STEPS; step++) {
-      for (const side of sides) {
-        const mine = [...bySide.get(side.name)];
-        if (step % 8 >= 4) mine.reverse();
-        for (const p of mine) await turn(p, step);
-        await guard(sleep(WAIT_MS));
-        await guard(Promise.all(mine.map(async p => { p.open.quiet = await mark(p); })));
-      }
-    }
-    await guard(sleep(END_WAIT_MS));
-    await guard(Promise.all(pages.map(p => turn(p, null))));
-    parts.push(`${gesture.name}:${((performance.now() - tG0) / 1000).toFixed(1)}s`);
-  }
-  await guard(Promise.all(pages.map(p => p.context.close())));
-
-  const measureSec = (performance.now() - tMeasure0) / 1000;
-  const totalSec = (performance.now() - t0) / 1000, loadEnd = loadavg();
-  console.log('Timeline pair — numbers belong to this machine and this run (not comparable across hosts).');
-  console.log(`loadavg start: [${loadStart.map(fmt).join(' ')}]  end: [${loadEnd.map(fmt).join(' ')}]  check: ${checkSec.toFixed(1)}s  build: ${buildSec.toFixed(1)}s  measure: ${measureSec.toFixed(1)}s  total: ${totalSec.toFixed(1)}s`);
-  console.log(`parts: ${parts.join('  ')}`);
-  for (const gesture of GESTURES) {
-    const items = DATASETS.map(d => {
-      const rec = rows.get(`${d}:${gesture.name}`);
-      return `${d} before=${fmt(q(rec.get('before').afterWait, 0.95))} after=${fmt(q(rec.get('after').afterWait, 0.95))}`;
-    });
-    console.log(`after-wait p95(ms) ${gesture.name.padEnd(6)} | ${items.join(' | ')}`);
-  }
-  for (const dataset of DATASETS) {
     for (const gesture of GESTURES) {
-      const rec = rows.get(`${dataset}:${gesture.name}`);
-      const a = rec.get('after'), b = rec.get('before');
-      for (const [key, label] of METRICS) {
-        console.log(reportLine(`${dataset.padEnd(4)} ${gesture.name.padEnd(6)} ${label.padEnd(17)}`, a[key], b[key]));
+      const tG0 = performance.now();
+      if (gesture.prepare) {
+        await guard(Promise.all(pages.map(p => gesture.prepare(p))));
+        await guard(sleep(PREP_WAIT_MS));
+      }
+      for (const p of pages) p.open = null;
+
+      // A step stays open until the same page starts its next step (or the gesture ends).
+      const turn = async (p, step) => {
+        const state = await guard(p.page.evaluate(() => window.timelinePair.state()));
+        const tail = await mark(p);
+        if (p.open) {
+          const o = p.open;
+          if (!gesture.check(o.state, state)) throw new Error(`${p.dataset}/${gesture.name} (${p.side.name}) step ${o.step} had no effect`);
+          if (o.step >= WARMUP) {
+            const bucket = rows.get(`${p.dataset}:${gesture.name}`).get(p.side.name);
+            bucket.inputTask.push(o.moves.reduce((n, m) => n + m.task, 0));
+            bucket.inputScript.push(o.moves.reduce((n, m) => n + m.script, 0));
+            bucket.restTask.push(o.quiet.task + tail.task);
+            bucket.restScript.push(o.quiet.script + tail.script);
+            bucket.busiestInput.push(Math.max(...o.moves.map(m => m.task)));
+            bucket.afterWait.push(tail.task);
+          }
+          p.open = null;
+        }
+        if (step === null) return;
+        p.moves = [];
+        await gesture.run(p, step % 2);
+        p.open = { step, state, moves: p.moves, quiet: null };
+      };
+
+      for (let step = 0; step < WARMUP + STEPS; step++) {
+        for (const side of sides) {
+          const mine = [...bySide.get(side.name)];
+          if (step % 8 >= 4) mine.reverse();
+          for (const p of mine) await turn(p, step);
+          await guard(sleep(WAIT_MS));
+          await guard(Promise.all(mine.map(async p => { p.open.quiet = await mark(p); })));
+        }
+      }
+      await guard(sleep(END_WAIT_MS));
+      await guard(Promise.all(pages.map(p => turn(p, null))));
+      parts.push(`${gesture.name}:${((performance.now() - tG0) / 1000).toFixed(1)}s`);
+    }
+    await guard(Promise.all(pages.map(p => p.context.close())));
+
+    const measureSec = (performance.now() - tMeasure0) / 1000;
+    const totalSec = (performance.now() - t0) / 1000, loadEnd = loadavg();
+    console.log('Timeline pair — numbers belong to this machine and this run (not comparable across hosts).');
+    console.log(`loadavg start: [${loadStart.map(fmt).join(' ')}]  end: [${loadEnd.map(fmt).join(' ')}]  check: ${checkSec.toFixed(1)}s  build: ${buildSec.toFixed(1)}s  measure: ${measureSec.toFixed(1)}s  total: ${totalSec.toFixed(1)}s`);
+    console.log(`parts: ${parts.join('  ')}`);
+    for (const gesture of GESTURES) {
+      const items = DATASETS.map(d => {
+        const rec = rows.get(`${d}:${gesture.name}`);
+        return `${d} before=${fmt(q(rec.get('before').afterWait, 0.95))} after=${fmt(q(rec.get('after').afterWait, 0.95))}`;
+      });
+      console.log(`after-wait p95(ms) ${gesture.name.padEnd(6)} | ${items.join(' | ')}`);
+    }
+    for (const dataset of DATASETS) {
+      for (const gesture of GESTURES) {
+        const rec = rows.get(`${dataset}:${gesture.name}`);
+        const a = rec.get('after'), b = rec.get('before');
+        for (const [key, label] of METRICS) {
+          console.log(reportLine(`${dataset.padEnd(4)} ${gesture.name.padEnd(6)} ${label.padEnd(17)}`, a[key], b[key]));
+        }
       }
     }
   }
