@@ -46,7 +46,8 @@ describe('<VocRow>', () => {
     expect(screen.getByRole('row').classList.contains('hover:bg-surface-row-hover')).toBe(!selected);
     expect(screen.getByRole('row')).toHaveAttribute('data-list-row');
     expect(screen.getByRole('row').hasAttribute('data-selected')).toBe(selected);
-    for (const meta of [screen.getByText('Area').parentElement, screen.getByLabelText('첨부 2개')]) expect(meta).toHaveClass('row-meta');
+    expect(screen.getByText('Area').parentElement).toHaveClass('row-meta');
+    expect(screen.getByLabelText('첨부 2개')).toHaveClass('bg-text-muted/10', 'text-text-secondary', 'in-data-selected:text-text-primary');
   });
   it.each([false, true])('keeps the VOC number unbroken (permissionLimited=%s)', (permissionLimited) => {
     render(<VocRow voc={BASE_VOC} selected={false} onSelect={vi.fn()} managedSystem={null} permissionLimited={permissionLimited} />);

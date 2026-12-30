@@ -8,7 +8,8 @@ describe('UnassignedBadge', () => {
 
     expect(screen.getByText('담당자 없음')).toHaveClass(
       'bg-accent-danger/10',
-      'text-accent-danger',
+      'text-text-danger-label',
+      'in-data-selected:text-text-primary',
     );
   });
 
@@ -24,7 +25,7 @@ describe('UnassignedBadge', () => {
     expect(screen.getByText('담당자 없음')).toHaveClass('bg-surface-canvas', 'text-text-muted');
     expect(screen.getByText('담당자 없음')).not.toHaveClass(
       'bg-accent-danger/10',
-      'text-accent-danger',
+      'text-text-danger-label',
     );
   });
 });

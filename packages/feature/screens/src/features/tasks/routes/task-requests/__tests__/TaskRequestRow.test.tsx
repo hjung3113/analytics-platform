@@ -3,7 +3,19 @@ import { type TaskRequestDto, taskRequestStatusSchema } from '@ap/feature-shared
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { TaskRequestRow } from '../TaskRequestRow';
+import { TaskRequestBadge, TaskRequestRow } from '../TaskRequestRow';
+
+it.each([
+  ['pending_review', 'bg-accent-warn/10', 'text-text-warning-label'],
+  ['needs_more_evidence', 'bg-accent-info/10', 'text-text-primary'],
+  ['approved', 'bg-accent-success/10', 'text-text-success-label'],
+  ['rejected', 'bg-accent-danger/10', 'text-text-danger-label'],
+] as const)('keeps the %s text readable on its tint in detail and selected rows', (status, fill, text) => {
+  render(<TaskRequestBadge status={status} />);
+  const badge = screen.getByText(TASK_REQUEST_STATUS_LABELS[status]);
+  expect(badge).toHaveClass(fill, text);
+  if (text !== 'text-text-primary') expect(badge).toHaveClass('in-data-selected:text-text-primary');
+});
 
 const REQUEST: TaskRequestDto = {
   id: '10000000-0000-0000-0000-000000000001',

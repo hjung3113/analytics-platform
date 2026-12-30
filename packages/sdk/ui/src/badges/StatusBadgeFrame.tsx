@@ -108,6 +108,7 @@ export function StatusBadgeFrame({
   const tintToken = plain ? undefined : token ?? (tintClassName === undefined ? dotTone?.token : undefined);
   const dataToken = tintToken;
   const usesTokenTint = tone !== undefined && tintToken !== undefined;
+  const tintClass = usesTokenTint ? 'bg-(--status-badge-tint)' : plain ? undefined : (tintClassName ?? toneStyle?.tint);
   const tintStyle = usesTokenTint
     ? ({
         ...(style ?? {}),
@@ -122,7 +123,9 @@ export function StatusBadgeFrame({
       className={cn(
         APPEARANCE_CLASS[appearance],
         textClassName ?? (plain ? undefined : toneStyle?.label),
-        usesTokenTint ? 'bg-(--status-badge-tint)' : plain ? undefined : (tintClassName ?? toneStyle?.tint),
+        tintClass,
+        // The selected surface can be darker than the built-in themes when someone imports an accent.
+        tintClass && 'in-data-selected:text-text-primary',
         className,
       )}
       {...(tintStyle !== undefined ? { style: tintStyle } : {})}

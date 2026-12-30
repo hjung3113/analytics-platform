@@ -7,12 +7,12 @@ import { EntityIconBadge, type EntityIconType } from '../EntityIconBadge.js';
 // shared token pair fails here.
 const ENTITY_ICON_CASES = [
   ['voc', 'V', 'bg-entity-icon-voc', 'text-entity-icon-foreground-light'],
-  ['evidence', 'E', 'bg-entity-icon-evidence', 'text-entity-icon-foreground-light'],
+  ['evidence', 'E', 'bg-entity-icon-evidence', 'text-entity-icon-foreground-dark'],
   ['finding', 'F', 'bg-entity-icon-finding', 'text-entity-icon-foreground-dark'],
   ['request', 'R', 'bg-entity-icon-request', 'text-entity-icon-foreground-dark'],
-  ['task', 'T', 'bg-entity-icon-task', 'text-entity-icon-foreground-light'],
-  ['survey', 'S', 'bg-entity-icon-survey', 'text-entity-icon-foreground-light'],
-  ['outcome', 'O', 'bg-entity-icon-survey', 'text-entity-icon-foreground-light'],
+  ['task', 'T', 'bg-entity-icon-task', 'text-entity-icon-foreground-dark'],
+  ['survey', 'S', 'bg-entity-icon-survey', 'text-entity-icon-foreground-dark'],
+  ['outcome', 'O', 'bg-entity-icon-survey', 'text-entity-icon-foreground-dark'],
 ] as const satisfies readonly (readonly [EntityIconType, string, string, string])[];
 
 describe('EntityIconBadge', () => {

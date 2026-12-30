@@ -16,6 +16,8 @@ import postcss from 'postcss';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { StatusBadgeFrame } from '../../badges/StatusBadgeFrame';
+import { checkTheme } from '../../theme/checkTheme';
+import { themeVariables } from '../../theme/themePreference';
 
 const TOKENS_CSS_PATH = path.resolve(__dirname, '../tokens.css');
 
@@ -79,6 +81,68 @@ function blend(
 }
 
 const WCAG_AA_TEXT = 4.5;
+
+// An imported accent can carry a deeper selected surface than any built-in theme.
+const ownTheme = {
+  version: 1,
+  from: 'blue',
+  accent: { base: '#172554', hover: '#111b40', soft: '#edf2fa', row: '#b0b0b0' },
+} as const;
+const defaults = parseCustomProps(TOKENS_CSS_PATH);
+const badgeThemes = [
+  ...['blue', 'violet', 'green'].map((name) => ({
+    name,
+    props: new Map([
+      ...defaults,
+      ...parseCustomProps(path.resolve(__dirname, '../themes.css'), `:root[data-theme="${name}"]`),
+    ]),
+  })),
+  { name: 'own', props: new Map([...defaults, ...Object.entries(themeVariables(ownTheme))]) },
+];
+
+describe('#4765 tinted badge contrast (WCAG AA)', () => {
+  it('uses an importable own accent for the deeper selected surface', () => {
+    expect(checkTheme(ownTheme)).toMatchObject({ ok: true });
+  });
+
+  it('keeps the reporter preparation label readable on the rounded amber canvas tint', () => {
+    const tint = resolveRgb(defaults, '--status-reporter-prep');
+    const canvas = resolveRgb(defaults, '--surface-canvas');
+    const painted = blend(tint, canvas, 0.14).map(Math.round) as [number, number, number];
+    expect(contrastRatio(resolveRgb(defaults, '--text-secondary'), painted)).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+  });
+
+  it.each(['success', 'warning', 'danger', 'muted', 'internal-todo', 'internal-doing', 'internal-done'] as const)(
+    'keeps the %s frame readable with its painted tint',
+    (tone) => {
+      const { getAllByText } = render(createElement('div', null,
+        createElement(StatusBadgeFrame, { appearance: 'link', tone, children: 'Example' }),
+        createElement(StatusBadgeFrame, { appearance: 'compact', tone, children: 'Example', dot: true }),
+      ));
+      for (const badge of getAllByText('Example')) {
+        const [text] = [...badge.classList].filter((part) => /^text-(text|status)-/.test(part));
+        const selectedText = [...badge.classList].find((part) => part.startsWith('in-data-selected:text-'));
+        const tint = badge.style.getPropertyValue('--status-badge-tint') || badge.className;
+        const rgbTint = tint.match(/rgb\(var\((--[\w-]+)\)\s*\/\s*(0\.12)\)/);
+        const utilityTint = tint.match(/\bbg-(status-[\w-]+)\/12\b/);
+        const tintToken = rgbTint?.[1] ?? (utilityTint?.[1] && `--${utilityTint[1]}`);
+        if (text === undefined || !tintToken) throw new Error(`Missing badge colours for ${tone}`);
+
+        for (const { name, props } of badgeThemes) {
+          for (const surface of ['card', 'canvas', 'row-hover', 'row-selected', 'detail']) {
+            const color = surface === 'row-selected' && selectedText !== undefined
+              ? selectedText.slice('in-data-selected:'.length)
+              : text;
+            const fill = blend(resolveRgb(props, tintToken), resolveRgb(props, `--surface-${surface}`), 0.12)
+              .map(Math.round) as [number, number, number];
+            expect.soft(contrastRatio(resolveRgb(props, `--${color.slice(5)}`), fill), `${name} ${surface}`)
+              .toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+          }
+        }
+      }
+    },
+  );
+});
 
 describe('#3764 muted StatusBadgeFrame contrast (WCAG AA)', () => {
   const defaults = parseCustomProps(TOKENS_CSS_PATH);

@@ -484,10 +484,10 @@ function ActionQueueRow({
         : 'text-accent-info';
   const chipClass =
     queue.severity === 'urgent'
-      ? 'bg-accent-danger/10 text-accent-danger'
+      ? 'bg-accent-danger/10 text-text-danger-label'
       : queue.severity === 'warn'
-        ? 'bg-accent-warn/10 text-accent-warn'
-        : 'bg-accent-info/10 text-accent-info';
+        ? 'bg-accent-warn/10 text-text-warning-label'
+        : 'bg-accent-info/10 text-text-info-label';
   return (
     <article
       className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-md border border-border-subtle bg-surface-card px-3 py-2"

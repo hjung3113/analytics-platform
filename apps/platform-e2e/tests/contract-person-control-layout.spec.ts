@@ -569,6 +569,8 @@ test('keeps the small fallback chip centered in the VOC timeline', async ({ page
     await route.fulfill({ json: { actors: [author] } });
   });
   const timeline = page.getByRole('tabpanel', { name: '신고자 대화' });
+  const list = page.getByRole('table', { name: 'VOC 목록' });
+  const opener = list.getByRole('button', { name: voc.title });
   try {
     await page.goto(path);
     await page.getByText(voc.display_id, { exact: true }).first().click();
@@ -582,9 +584,11 @@ test('keeps the small fallback chip centered in the VOC timeline', async ({ page
 
   // At 1280 the open detail narrows the list under 42rem; a VOC without severity still has a cell under each of the five column names.
   await page.setViewportSize({ width: 1280, height: 900 });
-  const list = page.getByRole('table', { name: 'VOC 목록' });
   await expect.poll(async () => (await list.boundingBox())?.width ?? Infinity).toBeLessThan(672);
-  await expect(list.getByRole('row', { name: /Sample VOC/ }).getByRole('cell')).toHaveCount(5);
+  await expect(list.getByRole('row').filter({ has: page.getByRole('button', { name: voc.title }) }).getByRole('cell')).toHaveCount(5);
+  await expect(opener).toBeVisible();
+  await page.getByRole('button', { name: '상세 닫기' }).click();
+  await expect(opener).toBeFocused();
 });
 
 async function expectSmallTimelineChip(name: Locator) {

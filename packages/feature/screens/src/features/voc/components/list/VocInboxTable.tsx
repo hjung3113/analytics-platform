@@ -36,7 +36,7 @@ const BADGE_BOX = 'flex w-fit';
 
 export function VocInboxTable({ children, busy = false }: { children: React.ReactNode; busy?: boolean }): React.ReactElement {
   return (
-    <ListTable label={VOC_INBOX_COPY.list} busyLabel={busy ? VOC_INBOX_COPY.loading : undefined} columns={columns} gridClassName={GRID}>
+    <ListTable label={VOC_INBOX_COPY.list} busyLabel={busy ? VOC_INBOX_COPY.loading : undefined} columns={columns} openColumn="title" gridClassName={GRID}>
       {children}
     </ListTable>
   );
@@ -68,7 +68,7 @@ export function VocInboxRow({
   actorsPending,
   unassignedBadgeTone = 'danger',
 }: VocInboxRowProps): React.ReactElement {
-  const rowRef = React.useRef<HTMLDivElement>(null);
+  const rowRef = React.useRef<HTMLElement>(null);
   useFocusHandOver(rowRef);
   const unassigned = voc.owner_user_id === null && voc.owner_team_id === null;
   // The badge already says «담당자 없음», and an empty cell has nothing to name.

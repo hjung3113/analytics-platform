@@ -126,15 +126,16 @@ describe('ListTable', () => {
   it('leaves a plain row out of the press behavior while allowing programmatic focus and forwarding refs and test IDs', async () => {
     const user = userEvent.setup();
     const ref = React.createRef<HTMLDivElement>();
+    const pressRef = React.createRef<HTMLElement>();
     const onSelect = vi.fn();
     const shortColumns = [{ id: 'key', label: 'Key' }, { id: 'value', label: 'Value' }];
     render(
-      <ListTable label="Pairs" columns={shortColumns} gridClassName="grid-cols-[5rem_1fr]" rowSize="one-line">
+      <ListTable label="Pairs" columns={shortColumns} openColumn="key" gridClassName="grid-cols-[5rem_1fr]" rowSize="one-line">
         <ListTableRow data-testid="plain" ref={ref}>
           <ListTableCell column="key">A</ListTableCell>
           <ListTableCell column="value">North</ListTableCell>
         </ListTableRow>
-        <ListTableRow data-testid="pressable" onSelect={onSelect} selected>
+        <ListTableRow data-testid="pressable" ref={pressRef} onSelect={onSelect} selected>
           <ListTableCell column="key">B</ListTableCell>
           <ListTableCell column="value">South</ListTableCell>
         </ListTableRow>
@@ -150,7 +151,15 @@ describe('ListTable', () => {
 
     await user.tab();
     const pressable = screen.getByTestId('pressable');
-    expect(pressable).toHaveFocus();
+    const opener = within(pressable).getByRole('button', { name: 'B' });
+    expect(opener).toHaveFocus();
+    expect(opener.tagName).toBe('BUTTON');
+    expect(opener).toHaveAttribute('type', 'button');
+    expect(opener).toHaveClass('pointer-events-none', 'focus-visible:-outline-offset-2');
+    expect(pressable).not.toHaveAttribute('tabindex');
+    expect(pressable).toHaveAccessibleName('Key B Value South');
+    expect(within(pressable).getByRole('cell', { name: 'B' })).toContainElement(opener);
+    expect(within(pressable).getByRole('cell', { name: 'South' })).toBeInTheDocument();
 
     ref.current?.focus();
     expect(plain).toHaveFocus();
@@ -160,37 +169,48 @@ describe('ListTable', () => {
     expect(fireEvent.keyDown(plain, { key: ' ' })).toBe(true);
     expect(onSelect).not.toHaveBeenCalled();
 
-    pressable.focus();
-    expect(pressable).toHaveFocus();
     expect(pressable).toHaveAttribute('aria-selected', 'true');
     expect(pressable).toHaveClass('bg-surface-row-selected', 'focus-visible:-outline-offset-2');
     expect(pressable).not.toHaveClass('hover:bg-surface-row-hover');
     fireEvent.click(pressable);
-    expect(fireEvent.keyDown(pressable, { key: 'Enter' })).toBe(false);
-    expect(fireEvent.keyDown(pressable, { key: ' ' })).toBe(false);
+    expect(opener).toHaveFocus();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    fireEvent.click(opener);
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    await user.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledTimes(3);
+    await user.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledTimes(4);
+
+    ref.current?.focus();
+    pressRef.current?.focus();
+    expect(opener).toHaveFocus();
   });
 
   it('ignores clicks from portals, nested controls, handled events, modifiers and text selection', () => {
     const onSelect = vi.fn();
     const shortColumns = [{ id: 'key', label: 'Key' }, { id: 'value', label: 'Value' }];
     render(
-      <ListTable label="Pairs" columns={shortColumns} gridClassName="grid-cols-[5rem_1fr]">
+      <ListTable label="Pairs" columns={shortColumns} openColumn="key" gridClassName="grid-cols-[5rem_1fr]">
         <ListTableRow onSelect={onSelect}>
           <ListTableCell column="key">
             <span>Alpha</span>
+          </ListTableCell>
+          <ListTableCell column="value">
             <button type="button">Inline action</button>
             <input id="flag" type="checkbox" />
             <label htmlFor="flag">Flag this pair</label>
             {createPortal(<button type="button">Portal action</button>, document.body)}
-          </ListTableCell>
-          <ListTableCell column="value">
             <span onClick={(event) => event.preventDefault()}>Handled text</span>
           </ListTableCell>
         </ListTableRow>
       </ListTable>,
     );
 
+    const item = screen.getByRole('row', { name: /Key Alpha/ });
+    expect(item).toHaveAttribute('aria-selected', 'false');
+    expect(item).toHaveClass('hover:bg-surface-row-hover');
+    expect(item).not.toHaveAttribute('data-selected');
     fireEvent.click(screen.getByRole('button', { name: 'Inline action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Portal action' }));
     fireEvent.click(screen.getByText('Flag this pair'));
@@ -210,6 +230,34 @@ describe('ListTable', () => {
     window.getSelection()?.removeAllRanges();
     fireEvent.click(alpha);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a pressable row to render its title in an always-visible column', () => {
+    const visible = [{ id: 'name', label: 'Name' }];
+    const responsive = [{ id: 'name', label: 'Name', columnAt: '2xl' }] as const;
+    expect(() => render(
+      <ListTable label="Items" columns={responsive} openColumn="name" gridClassName={grid}>{null}</ListTable>,
+    )).toThrow(/visible at every width/);
+    expect(() => render(
+      <ListTable label="Items" columns={visible} openColumn="name" gridClassName={grid}>
+        <ListTableRow onSelect={() => {}}><span>Maple</span></ListTableRow>
+      </ListTable>,
+    )).toThrow(/render an openColumn cell/);
+    expect(() => render(
+      <ListTable label="Items" columns={visible} openColumn="name" gridClassName={grid}>
+        <ListTableRow onSelect={() => {}}>
+          <ListTableLowerLine until="2xl"><ListTableCell column="name">Maple</ListTableCell></ListTableLowerLine>
+        </ListTableRow>
+      </ListTable>,
+    )).toThrow(/outside the lower line/);
+    expect(() => render(
+      <ListTable label="Items" columns={visible} openColumn="name" gridClassName={grid}>
+        <ListTableRow onSelect={() => {}}>
+          <ListTableCell column="name">Maple</ListTableCell>
+          <ListTableCell column="name">Spruce</ListTableCell>
+        </ListTableRow>
+      </ListTable>,
+    )).toThrow(/only one openColumn cell/);
   });
 
   it('resolves row names for arbitrary unique column keys including spaces and rejects invalid compositions', () => {
