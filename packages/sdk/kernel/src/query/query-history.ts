@@ -19,9 +19,10 @@ export type QueryHistory = {
   clear: () => Promise<void>;
   /**
    * Opening reads the list again, or joins the read under way; a value is shown only after the check that began after that read answered.
+   * Returns the function that ends this opening: its mark goes, and with it what its checks found. Only the current visit opens.
    * An accepted write makes every active list of its key read again, opened or not.
    */
-  open: () => void;
+  open: () => () => void;
 };
 export function useQueryHistory(): QueryHistory { return useHostPlatform().queryHistory; }
 
@@ -35,8 +36,9 @@ type HeldEntry = QueryHistoryEntry & { key: string };
 /**
  * Several providers of one pane share the stored rows, and nothing that was found about them: what a check found lies under the answer
  * about the Scope it was asked for, so no provider and no later answer can take it for its own. `end` aborts when the answer, or its provider, ends.
+ * `tag` is the provider's, so the end of an opening takes what its answers found and no other provider's.
  */
-type Answer = { end: AbortController };
+type Answer = { tag: Tag; end: AbortController };
 /** What the checks under one answer found for one list, by row key. A row that is not in it is still being checked. `opened` says whether they covered every row, or only the newest. */
 type Check = { raw: readonly HeldEntry[]; opened: boolean; found: ReadonlyMap<string, QueryHistoryRow> };
 /**
@@ -44,8 +46,12 @@ type Check = { raw: readonly HeldEntry[]; opened: boolean; found: ReadonlyMap<st
  * until it ends. `refused` holds the visits whose save, removal or clear was refused since that read began, for a refused write leaves the rows.
  */
 type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; reading: object | null; refused: ReadonlySet<ScreenVisit>; checks: ReadonlyMap<Answer, Check> };
-/** Whether the provider's control shows the list: then every row is checked, else only the newest, for a revisit may restore it. It ends with the provider or its tag. */
-type Shown = { now: boolean };
+/**
+ * Whether the provider's control shows the list: `opening` is the present opening, or nothing. While one stands every row is checked, else only
+ * the newest, for a revisit may restore it. `ended` says an opening ended here, after which the newest is not checked in advance once the draft
+ * is initialized. Both end with the provider or its tag.
+ */
+type Shown = { opening: object | null; ended: boolean };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
 let issued = 0;
 export function createHistoryState() {
@@ -118,13 +124,14 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   // The history actions depend on the stable draft inputs (#824).
   const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
   const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
-  const answer = derive<Answer>('query-history/answer', [tag, input.scope], () => ({ end: new AbortController() }));
-  const shown = derive<Shown>('query-history/shown', [tag], () => ({ now: false }));
+  const answer = derive<Answer>('query-history/answer', [tag, input.scope], () => ({ tag, end: new AbortController() }));
+  const shown = derive<Shown>('query-history/shown', [tag], () => ({ opening: null, ended: false }));
   // An action and a notice belong to the visit they came from (Kernel §5); a read of the list belongs to its key.
   const acting = derive('query-history/acting', [historyCurrent, input], () => () => historyCurrent() && input.visit.isCurrent());
   const refused = derive('query-history/refused', [acting, history, input], () => () => { if (acting()) history.put({ ...history.get(), refused: new Set(history.get().refused).add(input.visit) }); });
   const validate = derive('query-history/validate', [input, normalize, authorizedScope, historyCurrent, key], () => async (entries: readonly HeldEntry[], signal: AbortSignal): Promise<QueryHistoryRow[] | null> => {
     if (!entries.length) return [];
+    const list = history.get().raw;
     const candidates = entries.map(entry => candidate(input, entry, normalize));
     if (!authorizedScope()) return entries.map(entry => ({ ...base(entry), status: input.scope.status === 'validating' ? 'loading' : 'unavailable', reason: input.scope.status === 'validating' ? 'checking' : 'permission' }));
     let rooms = new Set<string>();
@@ -136,7 +143,8 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
         rooms = new Set(result.grantedRooms);
       } catch { return signal.aborted ? null : entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
     }
-    if (signal.aborted || !historyCurrent()) return null;
+    // A check belongs to the list it began with: one whose list was replaced while the Scope was asked asks nothing about the equipment.
+    if (signal.aborted || !historyCurrent() || history.get().raw !== list) return null;
     const allowed = candidates.map(value => value !== null && (value.global.roomNames ?? []).every(room => rooms.has(room)));
     const ids = [...new Set(candidates.flatMap((value, index) => allowed[index] ? value?.global.selection ?? [] : []))];
     let resolved: Map<string, string> | null = new Map();
@@ -166,7 +174,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     history.put({ ...view, checks: new Map(view.checks).set(answer, { ...mine, found }) });
   });
   const check = derive('query-history/check', [history, tag, answer, validate, settle, shown], () => () => {
-    const view = history.get(); const { raw } = view; const opened = shown.now; const { signal } = answer.end;
+    const view = history.get(); const { raw } = view; const opened = shown.opening !== null; const { signal } = answer.end;
     const mine = view.checks.get(answer);
     history.put({ ...view, checks: new Map(view.checks).set(answer, { raw, opened, found: mine?.raw === raw ? mine.found : new Map() }) });
     // Revisit checks only the newest; opening checks every displayed entry in one batch.
@@ -190,8 +198,11 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     const view = history.get();
     if (sameTag(view.tag, tag)) {
       const mine = view.checks.get(answer);
-      const due = mine?.raw !== view.raw || mine.opened !== shown.now;
-      if (view.reading === null && view.raw.length > 0 && due && input.scope.status !== 'validating' && (shown.now || historyEmpty(input))) check();
+      const opened = shown.opening !== null;
+      const due = mine?.raw !== view.raw || mine.opened !== opened;
+      // Outside an opening only the newest row is checked, for a revisit may restore it, and after an ended opening only until the draft is initialized.
+      const revisit = historyEmpty(input) && !(shown.ended && store.get()?.historyInitialized);
+      if (view.reading === null && view.raw.length > 0 && due && input.scope.status !== 'validating' && (opened || revisit)) check();
       return;
     }
     history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], reading: null, refused: new Set(), checks: new Map() });
@@ -227,11 +238,20 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     status, entries,
     open() {
       // Every opening reads the list again or joins the read under way, so nothing a check found about the earlier list is shown; the
-      // new list has a new `raw`, and a check's result lies under its `raw`. The mark is the provider's own, also while it is not current:
-      // a screen shown again calls this before its effects run.
-      if (!enabled) return;
-      shown.now = true;
-      if (acting() && history.get().reading === null) load();
+      // new list has a new `raw`, and a check's result lies under its `raw`. Only a current visit opens: an `open` held from an earlier
+      // visit sets no mark. The returned function ends this opening alone, also when a newer one began meanwhile: the mark goes, and with
+      // it what the checks under this provider's answers found, so no row shows a value outside an opening.
+      if (!enabled || !acting()) return () => {};
+      const opening = {};
+      shown.opening = opening;
+      if (history.get().reading === null) load();
+      return () => {
+        if (shown.opening !== opening) return;
+        shown.opening = null; shown.ended = true;
+        const view = history.get();
+        const checks = new Map([...view.checks].filter(([owner]) => owner.tag !== tag));
+        if (checks.size !== view.checks.size) history.put({ ...view, checks });
+      };
     },
     async restore(row) {
       const { signal } = answer.end; const { raw } = history.get();

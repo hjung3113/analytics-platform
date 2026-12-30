@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { GlobalContext, Pair } from '@ap/contracts';
 import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
 import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
@@ -20,6 +20,11 @@ export function QueryHistoryControl() {
   if (identity.session !== session || identity.revision !== revision || identity.queryHistoryStore !== queryHistoryStore) setIdentity({ session, revision, queryHistoryStore, generation: identity.generation + 1 });
   return <HistorySession key={JSON.stringify([identity.generation, paneId, pathname, global.scopeId])} />;
 }
+/** Lives in the popover's content, so the opening ends when the content leaves the screen: closed, or hidden with its bar. */
+function OpeningEnd({ end }: { end: RefObject<() => void> }) {
+  useLayoutEffect(() => () => { end.current(); }, [end]);
+  return null;
+}
 function HistorySession() {
   const history = useQueryHistory();
   const { dirty } = useQueryDraft();
@@ -38,14 +43,15 @@ function HistorySession() {
   const tools = useContext(QueryBarTools);
   const external = tools?.folded ? tools : null;
   const [internalOpen, setInternalOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const open = external ? external.active === 'history' : internalOpen;
-  // Every opening reads the list again, in the commit that opens (Kernel §11.2): a value is shown only after the check that began after
-  // that read answered, so the rows of the earlier list are not drawn. A hidden screen shown again with the popover open runs the effect anew.
+  // Each opening begins with the commit that opens, before the browser paints, and ends when the content of the popover leaves the screen
+  // (Kernel §11.2). The latest end is held for `OpeningEnd`, which lives in that content.
   const openList = useLatestRef(history.open);
-  useLayoutEffect(() => { if (open) openList.current(); }, [open, openList]);
+  const endOpening = useRef<() => void>(() => {});
+  useLayoutEffect(() => { if (open) endOpening.current = openList.current(); }, [open, openList]);
   const [confirmation, setConfirmation] = useState<HistoryConfirmation | null>(null);
   const restorePromptId = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const focusTrigger = () => (external?.anchorRef ?? trigger).current?.focus();
   // The trigger gets the focus back when the popover closes while its content holds the focus, or nothing holds it; a control outside keeps it.
@@ -71,7 +77,10 @@ function HistorySession() {
   // The row may be read again, or leave, while the question stands.
   const asked = confirmation?.kind === 'restore' ? history.entries.find(row => row.key === confirmation.row.key) : undefined;
   const restore = async (row: QueryHistoryRow) => {
-    if (await history.restore(row)) { setOpen(false); returnFocus(); }
+    const popover = content.current;
+    const restored = await history.restore(row);
+    // Only the popover the restore was asked in is closed by it, and only then the focus returns: a tool that took its place stays open.
+    if (restored && popover !== null && content.current === popover) { setOpen(false); returnFocus(); }
   };
   const choose = (row: QueryHistoryRow) => {
     if (row.status !== 'ready') return;
@@ -112,6 +121,7 @@ function HistorySession() {
       onOpenAutoFocus={event => { event.preventDefault(); list.current?.focus(); }}
       onCloseAutoFocus={event => { if (!external) return; event.preventDefault(); returnFocus(); }}
       onEscapeKeyDown={() => { setOpen(false); focusTrigger(); }}>
+      <OpeningEnd end={endOpening} />
       <div className="space-y-2">
       <p className="text-xs text-text-secondary">{m('historyRestoresNote')}</p>
       {history.status === 'unavailable' && <p role="status" className="text-xs text-text-secondary">{m('historyUnavailable')}</p>}
