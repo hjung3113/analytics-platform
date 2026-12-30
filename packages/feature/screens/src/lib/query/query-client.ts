@@ -1,6 +1,6 @@
 import { QueryClient, type Query } from '@tanstack/react-query';
 
-import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenial';
+import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenialDefaults';
 import { registerNotificationAdminRecheck } from '../api/notifications';
 import { ApiError, isRateLimited } from '../api/types';
 import { retireRefusedAnswers } from './refused-read';
