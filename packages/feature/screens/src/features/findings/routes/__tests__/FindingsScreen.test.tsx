@@ -205,6 +205,17 @@ function expectAllFindingsCardTitle() {
   expect(screen.queryByRole('heading', { name: 'Finding' })).toBeNull();
 }
 
+/** Until the test ends, the browser frame that drops focus from a disabled button does not come. */
+async function holdFocusDrop() {
+  // jsdom asks its own window for that frame; in Vitest the global `window` is another object.
+  const { window: own } = (globalThis as unknown as { jsdom: { window: { _requestFocusFixup(): void } } }).jsdom;
+  const request = vi.spyOn(own, '_requestFocusFixup').mockImplementation(() => {});
+  onTestFinished(() => { request.mockRestore(); });
+  // One that is already due still comes: let it pass.
+  await nextFrame();
+}
+const nextFrame = () => new Promise(resolve => { requestAnimationFrame(resolve); });
+
 describe('FindingsScreen under a host seam', () => {
   it.each(['name', 'login', 'blank', 'uuid', 'lookingUp', 'failed'] as const)(
     'renders the Finding list owner in the %s state',
@@ -701,14 +712,8 @@ describe('FindingsScreen under a host seam', () => {
     { scenario: 'the last page after the browser drops focus', hasMore: false, dropped: true, focusMoved: false },
     { scenario: 'the last page after the user focuses search', hasMore: false, dropped: true, focusMoved: true },
   ])('records load-more focus for $scenario', async ({ hasMore, dropped, focusMoved }) => {
-    if (!dropped) {
-      // The answer comes before the frame in which the browser drops focus from the disabled button.
-      const frame = vi.spyOn(document.defaultView as unknown as { _requestFocusFixup(): void }, '_requestFocusFixup');
-      frame.mockImplementation(() => {});
-      onTestFinished(() => { frame.mockRestore(); });
-      // One that is already due would still run: let it pass first.
-      await new Promise(resolve => { requestAnimationFrame(resolve); });
-    }
+    // The answer comes before the browser drops focus.
+    if (!dropped) await holdFocusDrop();
     const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
     const page = deferredResponse();
     const original = fetch;
@@ -726,7 +731,8 @@ describe('FindingsScreen under a host seam', () => {
     expect(more).toHaveFocus();
     fireEvent.click(more);
     await waitFor(() => expect(more).toBeDisabled());
-    await waitFor(() => expect(dropped ? document.body : more).toHaveFocus());
+    if (dropped) await waitFor(() => expect(document.body).toHaveFocus());
+    else { await nextFrame(); await nextFrame(); expect(more).toHaveFocus(); }
     if (focusMoved) {
       search.focus();
       expect(search).toHaveFocus();
