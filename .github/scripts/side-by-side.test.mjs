@@ -118,7 +118,8 @@ test('a failing command fails the run while siblings finish, blocks print on com
     ].join('\n'));
 
     await waitFor(() => existsSync(ready));
-    await waitFor(() => stdout.includes('FAIL_OUT') && stdout.includes('FAIL_ERR') && stdout.includes('FAST_OK'));
+    // Both diagnostic waits match whole output lines because the headers repeat the command text.
+    await waitFor(() => stdout.includes('\nFAIL_OUT\nFAIL_ERR\n') && stdout.includes('\nFAST_OK\n'));
     writeFileSync(go, 'go');
     const code = await closed;
 
@@ -150,9 +151,13 @@ test('a failing command fails the run while siblings finish, blocks print on com
 });
 
 test('a failed command diagnostic is already in the log while a sibling is still running, and survives runner kill', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sbs-diag-'));
+  const ready = join(dir, 'sibling-ready');
+  const hold = `require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, [runner, '--max', '2'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: true,
+    env: { ...process.env, TMPDIR: dir }, // a killed runner leaves its output folder; it goes with this one
   });
   let stdout = '';
   child.stdout.on('data', (c) => { stdout += c; });
@@ -160,20 +165,17 @@ test('a failed command diagnostic is already in the log while a sibling is still
   try {
     child.stdin.end([
       'echo "DIAG_OUT_5083"; echo "DIAG_ERR_5083" >&2; exit 7',
-      'exec sleep 30',
+      `exec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(hold)} ${JSON.stringify(ready)}`,
     ].join('\n'));
 
-    let sawDiagnostic = false;
-    try {
-      await waitFor(() => stdout.includes('DIAG_OUT_5083') && stdout.includes('DIAG_ERR_5083') && stdout.includes('exit 7'), 15000);
-      sawDiagnostic = true;
-    } catch {
-      sawDiagnostic = false;
-    }
-    killGroup(child);
-    await closed;
-
+    await waitFor(() => existsSync(ready));
+    const sawDiagnostic = await waitFor(() => stdout.includes('\nDIAG_OUT_5083\nDIAG_ERR_5083\n'))
+      .then(() => true, () => false);
     assert.equal(sawDiagnostic, true, `expected failed command diagnostic in stdout before sibling finished, got:\n${stdout}`);
+    assert.equal(child.exitCode ?? child.signalCode, null, `expected runner to still be alive, got:\n${stdout}`);
+    killGroup(child);
+    const { signal } = await closed;
+    assert.equal(signal, 'SIGKILL');
     const blocks = parseBlocks(`${stdout}${RULE}\n`);
     assert.equal(blocks.length, 1, stdout);
     assert.equal(blocks[0].tag, 'FAIL');
@@ -183,6 +185,7 @@ test('a failed command diagnostic is already in the log while a sibling is still
   } finally {
     killGroup(child);
     await closed.catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

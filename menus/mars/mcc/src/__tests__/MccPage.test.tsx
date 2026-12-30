@@ -8,7 +8,8 @@ import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, ty
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { MCC_BASES } from '../basis';
-import { MCC_BARS_DICTIONARY, MCC_PERMISSION, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_BARS_DICTIONARY, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
 
@@ -384,7 +385,8 @@ it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion =>
     expect(details).toEqual(Array(3).fill(
       `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1 · 2026-09-25 09:05:00 – 09:05:04 · 4초`,
     ));
-    if (motion === 'Vent') expect(plot()?.textContent).toContain('Vent, Pumping');
+    if (motion === 'Vent') expect([...plot()?.querySelectorAll('[data-legend-sample="rect"]') ?? []]
+      .map(sample => sample.parentElement?.textContent)).toContain('Vent');
   },
 );
 
@@ -424,6 +426,10 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   expect(namedButton('확대')).toBeDefined();
   act(() => namedButton('확대')?.click());
   await wait(() => expect(overview()).not.toBe(initial));
+  await wait(() => expect(read.mock.calls.map(([req]) => req.endpoint).sort()).toEqual([
+    'mcc.bars', 'mcc.summary', 'mcc.waferLinks', 'mcc.waferVisits',
+  ]));
+  const callsBeforeBasis = read.mock.calls.length;
   const before = overview();
   const trigger = namedButton('행 기준: Module-Motion');
   expect(trigger).toBeDefined();
@@ -439,7 +445,7 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
     expect(new URLSearchParams(window.location.search).get('basis')).toBe('module');
     expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('LL1 → PM1');
     expect(overview()).toBe(before);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(callsBeforeBasis);
   });
 });
 

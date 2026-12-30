@@ -2,6 +2,22 @@ import { timeTickLabel, utcTick } from '../chartTimeLabels';
 import { laneTickLabel, niceTicks } from '../laneTimelineGeometry';
 import type { AxisTick } from './timelineHost';
 
+export type NamedTicks = (view: readonly [number, number], width: number) => readonly AxisTick[];
+
+/** Keep the place covering the left edge and the starts that fall in the view. */
+export function namedTicks(ticks: readonly AxisTick[], [from, to]: readonly [number, number]): AxisTick[] {
+  let earlier: AxisTick | undefined;
+  const inView: AxisTick[] = [];
+  for (const tick of ticks) {
+    if (!Number.isFinite(tick.time) || !tick.text || tick.time > to) continue;
+    if (tick.time >= from) inView.push(tick);
+    else if (!earlier || earlier.time < tick.time) earlier = tick;
+  }
+  inView.sort((a, b) => a.time - b.time);
+  if (earlier && inView[0]?.time !== from) inView.unshift(earlier);
+  return inView;
+}
+
 const SECOND_MS = 1_000;
 /** Steps under a minute. A log is read to the millisecond, so the axis goes on below the minutes of a lane timeline. */
 const FINE_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 30_000];

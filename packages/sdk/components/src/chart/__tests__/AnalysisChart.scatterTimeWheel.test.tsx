@@ -175,10 +175,10 @@ async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number
     setPref = value => { controller?.set('chartKeys', value); };
     return null;
   }
-  const pair = (overview: boolean | undefined) => (
+  const pair = (overview: boolean | undefined, domain = tl.data.domain) => (
     <Wrapper>
       {options.chartKeys !== undefined && <Probe />}
-      <Timeline ariaLabel="Motions" data={tl.data} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} overview={overview} />
+      <Timeline ariaLabel="Motions" data={domain === tl.data.domain ? tl.data : { ...tl.data, domain }} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} overview={overview} />
       <AnalysisChart chartId="tv-wheel" title="Runs" unit="ms" spec={makeSpec(view)} />
     </Wrapper>
   );
@@ -197,7 +197,10 @@ async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number
   const rect = gridRect(record.instance);
   // Wait for Timeline's first rAF so drawn frame is ready.
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
-  return { ...rendered, view, record, canvas, rect, tl, removeOverview: () => rendered.rerender(pair(false)) };
+  return { ...rendered, view, record, canvas, rect, tl,
+    removeOverview: () => rendered.rerender(pair(false)),
+    setDomain: (domain: TimelineData['domain']) => rendered.rerender(pair(options.overview, domain)),
+  };
 }
 
 beforeEach(() => {
@@ -276,7 +279,7 @@ it.each(['plot wheel', 'scatter wheel', 'second touch', 'scatter touch', 'scatte
     await frame();
     const draft = input === 'remove overview'
       ? [T0 + 1.5 * HOUR, T0 + 3.5 * HOUR] : [T0 + 2 * HOUR, T0 + 4 * HOUR];
-    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: draft }));
+    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: draft }), draft);
     expect(liveX(record.instance)).toEqual(draft);
     expect(view.steps.canGoBack()).toBe(false);
 
@@ -310,7 +313,7 @@ it.each(['plot wheel', 'scatter wheel', 'second touch', 'scatter touch', 'scatte
     }
     expect(captured.size).toBe(0);
     expect(view.get().time).toEqual(origin);
-    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: origin }));
+    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: origin }), origin);
     expect(liveX(record.instance)).toEqual(origin);
     expect(view.steps.canGoBack()).toBe(false);
     stop();
@@ -586,8 +589,10 @@ it('groups a wheel run within the scatter and across both charts into one undo s
   view.set(back2!);
   // Undoing a third time returns to the initial DOMAIN (not between the two scatter turns).
   const back3 = view.back();
-  expect(back3?.time).toEqual(DOMAIN);
+  expect(back3?.time).toBeNull();
   expect(view.steps.canGoBack()).toBe(false);
+  act(() => view.set(back3!));
+  await waitFor(() => { expect(liveX(record.instance)).toEqual(DOMAIN); });
 });
 
 it('respects domain and leastSpan limits on wheel zoom and pan', async () => {
@@ -625,7 +630,8 @@ it('leaves page scroll alone when wheel has no action, no timeline is mounted, o
   const clientY = rect.y + rect.height * 0.5;
   const plainWheel = fireWheel(record.dom, { deltaY: -100, clientX, clientY });
   expect(plainWheel.defaultPrevented).toBe(false);
-  expect(view.get().time).toEqual(DOMAIN);
+  expect(view.get().time).toBeNull();
+  expect(liveX(record.instance)).toEqual(DOMAIN);
   unmount();
 
   // 2. With timeView but NO mounted timeline (limits unknown): Ctrl+wheel does nothing and lets page scroll.
@@ -902,6 +908,45 @@ it('settles both channels and draws the latest period when a frame subscriber se
   expect(record.dom.style.opacity).toBe('');
 });
 
+it('reports and settles the painted whole range while the next domain is awaiting paint', async () => {
+  const { view, record, setDomain } = await mountPair();
+  const painted: unknown[] = [], settled: unknown[] = [];
+  view.subscribe((...notice) => { painted.push(notice); }, { when: 'frame' });
+  view.subscribe((...notice) => { settled.push(notice); }, { when: 'settled' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++id, callback); return id; });
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => { frames.delete(frame); });
+  const paint = () => act(() => {
+    for (const [frame, callback] of [...frames]) if (frames.delete(frame)) callback(performance.now());
+  });
+  const b: TimelineData['domain'] = [T0, T0 + 7 * HOUR];
+  const c: TimelineData['domain'] = [T0, T0 + 9 * HOUR];
+  const whole = { ...view.get(), time: null };
+  expect(liveX(record.instance)).toEqual(DOMAIN);
+  setDomain(b);
+  paint();
+  expect(painted).toEqual([[whole, b]]);
+  advanceTime(SETTLED_MS - 1);
+  setDomain(c);
+  expect(frames.size).toBeGreaterThan(0);
+  advanceTime(1);
+  expect(settled).toEqual([[whole, b]]);
+  expect(view.settledTime).toEqual(b);
+  expect(view.get().time).toBeNull();
+  expect(liveX(record.instance)).toEqual(b);
+
+  paint();
+  expect(painted).toEqual([[whole, b], [whole, c]]);
+  advanceTime(SETTLED_MS - 1);
+  expect(settled).toEqual([[whole, b]]);
+  expect(liveX(record.instance)).toEqual(b);
+  advanceTime(1);
+  expect(settled).toEqual([[whole, b], [whole, c]]);
+  expect(liveX(record.instance)).toEqual(c);
+});
+
 it('clears the fade when the paired timeline resets its view on data.revision change', async () => {
   const { view, record, rect, tl, rerender } = await mountPair();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -976,7 +1021,7 @@ it('settles on the kept last period without reverting when Timeline unmounts bet
 
   // Undo step from the wheel run still goes back to DOMAIN.
   expect(view.steps.canGoBack()).toBe(true);
-  expect(view.back()?.time).toEqual(DOMAIN);
+  expect(view.back()?.time).toBeNull();
 });
 
 it('keeps the settled period and fade during selection, dock move and resize before settle (C2)', async () => {
@@ -1079,7 +1124,7 @@ it('updates the scatter to the new revision domain when revision and scatter poi
   });
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
   await waitFor(() => { expect(liveX(record.instance)).toEqual(domainC); });
-  expect(view.get().time).toEqual(domainC);
+  expect(view.get().time).toBeNull();
   expect(record.dom.style.opacity).toBe('');
 });
 

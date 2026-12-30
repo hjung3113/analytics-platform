@@ -96,7 +96,7 @@ it.each(['frame', 'settled'] as const)('tells nobody of the period before once a
       const same = { ...old };
       current.report(same);
       vi.advanceTimersByTime(SETTLED_MS);
-      expect(second.mock.calls).toEqual([[same]]);
+      expect(second.mock.calls).toEqual([[same, same.time]]);
     }
   } finally {
     vi.useRealTimers();
