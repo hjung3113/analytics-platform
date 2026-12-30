@@ -144,7 +144,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
 }
 
 type BarSelection = { id: string; revision: string };
-type Jump = { id: string; start: number; end: number; trigger: HTMLElement };
+type Jump = { id: string; lotSeed: string; start: number; end: number; trigger: HTMLElement };
 type LotNotice = 'duplicate' | { kind: 'select' | 'add'; id: string; revision: string } | null;
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
@@ -369,6 +369,11 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   }, [view, m, setSelected, summary, retireJump, parts, placements, rows.length, denied, refused, waferOn, waferChunks, linkParts]);
   useLayoutEffect(() => {
     if (!jump) return;
+    // A refusal also empties the compared Lots, and that one ends with its notice.
+    if (!denied && !refused && !compare.lots.includes(jump.lotSeed)) {
+      retireJump();
+      return;
+    }
     let frame: number;
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -383,7 +388,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     }
     schedule();
     return () => { cancelAnimationFrame(frame); visibility.disconnect(); };
-  }, [jump, settleJump]);
+  }, [jump, settleJump, retireJump, compare.lots, denied, refused]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -508,12 +513,13 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                   });
                 }}
                 onJump={(bar, trigger) => {
+                  if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
                   retireLotNotice();
                   // The plot receives focus when revealed. A dock tab focus request could override it later.
                   panels.show('timeline', { restoreHidden: true, exitMaximize: true });
                   retireJump();
-                  const intent = { id: bar.id, start: bar.start, end: bar.end, trigger };
+                  const intent = { id: bar.id, lotSeed: compare.chosen.lotSeed, start: bar.start, end: bar.end, trigger };
                   const result = settleJump(intent, 'person');
                   if (result === 'settled') return;
                   if (result === 'waiting-for-reads') {
