@@ -244,11 +244,13 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     if (at !== place.current.at) place.current = { owner, tab, at, panes: at.closest(OPEN_WINDOW) ? [] : null };
   };
   const dockPlace = (at: Element) => dock && at.closest('[data-pane-dock]') ? dock.part.panesAt(dock.layout, dock.first, at) : null;
-  /** The card tells first and names itself, then the shell around it. */
+  /** The one judge of an arrival in the shell: of the place of the focus, and of the screen that is being worked in. The card tells first and names itself, then the shell around it. */
   const onFocus = ({ target, nativeEvent }: FocusEvent, pane?: string) => {
     // A control that handed the focus on as it got it: the event of the one that has it came first.
     if (target !== document.activeElement || place.current.event === nativeEvent) return;
-    place.current = { owner, tab, at: target, event: nativeEvent, panes: pane === undefined ? dockPlace(target) ?? [] : [recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane))] };
+    const card = pane === undefined ? null : recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
+    place.current = { owner, tab, at: target, event: nativeEvent, panes: card === null ? dockPlace(target) ?? [] : [card] };
+    if (card !== null) onWork?.(card);
   };
   /** The card for a focus that nobody nearer takes; null while the arrangement is not final. A review stands in the place of the first screen. */
   const chooseHeir = () => {
@@ -314,8 +316,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {
         cover.focus();
-        // As the cover goes, the screen that the person asked for takes the focus and is scrolled into view.
-        setPlace([working], true);
+        // As the cover goes, the screen that the person asked for takes the focus and is scrolled into view. Not where the cover handed the focus on at once.
+        if (document.activeElement === cover) setPlace([working], true);
         return;
       }
       const card = document.getElementById(paneElementId(heirOf(visiblePlaces, [workingPane, MAIN_PANE, ...ids])));

@@ -39,7 +39,7 @@ export function SideScreenCard({ id, screen, tab, hidden, working, corner, class
   return <section style={box ? {
     '--pane-left': `${box.left}px`, '--pane-top': `${box.top}px`, '--pane-width': `${box.width}px`, '--pane-height': `${box.height}px`,
   } as CSSProperties : undefined} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
-    onFocus={event => { onFocused(event, id); work(); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
+    onFocus={event => { onFocused(event, id); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <PaneCloseButton label={m('sideScreenClose')} onClose={() => { onClose(id); }} />
     <TransientOverlayScope active={!hidden}><div data-side-scroll={id} className="h-full overflow-y-auto">{seenIn === tab && (admitted
       ? <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={working !== undefined}><PlatformPageHeadCorner.Provider value={corner}><SideScreenBody side={id} label={label} /></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>

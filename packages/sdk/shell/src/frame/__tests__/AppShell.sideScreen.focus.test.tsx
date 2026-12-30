@@ -172,6 +172,12 @@ it.each([['side', 'main'], ['main', 'side']] as const)('a control of the %s scre
   const work = await screen.findByRole('button', { name: `work ${to}` });
   act(() => { screen.getByRole('button', { name: `enter ${from}` }).focus(); });
   expect(document.activeElement).toBe(work);
+  // That screen is the one being worked in, and the skip link goes there.
+  const there = to === 'main' ? main() : side();
+  expect([main(), side()].filter(card => card.dataset.working === 'true')).toEqual([there]);
+  act(() => { screen.getByRole('link', { name: '본문으로 건너뛰기' }).click(); });
+  expect(document.activeElement).toBe(there);
+  act(() => { work.focus(); });
   act(() => { drop[to]!(); });
   await acted();
   expect(document.activeElement).toBe(to === 'main' ? main() : side());

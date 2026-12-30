@@ -160,6 +160,7 @@ test('빈 곳을 눌러 포커스를 놓는 순간 컨트롤이 스스로 닫혀
   await putPad(page);
   await page.locator('[data-lost-pad]').click();
   await settled(page);
+  await expect(page.locator('[data-lost-probe="going"]')).toHaveCount(0);
   expect(await focusPlace(page)).toBe('nobody');
 });
 

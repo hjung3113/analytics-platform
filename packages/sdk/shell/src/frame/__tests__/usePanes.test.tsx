@@ -68,3 +68,21 @@ it('a focus lost while the first screen goes back beside another one follows tha
   await act(async () => {});
   expect(document.activeElement?.id).toBe('platform-side-x');
 });
+
+it('a control of the host that takes the focus over from the loading cover at once stays the control of the host', async () => {
+  document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main><div id="cover" tabindex="-1"></div><button>host tool</button>';
+  const mainTab = { tab: 't', sides: [{ id: 'x' }], focusRequest: null } as unknown as ReturnType<typeof useMainTab>;
+  const { result, rerender } = renderHook(({ confirmed }) => usePanes({ area, working: 'main',
+    mainTab, owner: 'owner', arranged: { tab: 't', sides: confirmed ? JSON.stringify(['x']) : '[]', share: 30, dock: null },
+    covered: false, gaveUp: false, page: true,
+  }), { initialProps: { confirmed: false } });
+  const cover = document.getElementById('cover')!;
+  const tool = document.querySelector('button')!;
+  cover.addEventListener('focus', () => { tool.focus(); });
+  act(() => { result.current.skipToContent(cover); });
+  expect(document.activeElement).toBe(tool);
+  await act(async () => { tool.remove(); await new Promise(done => { setTimeout(done, 5); }); });
+  rerender({ confirmed: true });
+  await act(async () => { await new Promise(done => { setTimeout(done, 5); }); });
+  expect(document.activeElement).toBe(document.body);
+});
