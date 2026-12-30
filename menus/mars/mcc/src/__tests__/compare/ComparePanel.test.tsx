@@ -1169,6 +1169,64 @@ it.each(['rows only', 'rows and time'] as const)('undoes a Lot step with %s in i
   });
 });
 
+it.each(['rows only', 'rows and time', 'excluded saved wafer'] as const)(
+  'restores the Lot top row after switching modes with %s', async parts => {
+    const frames = recordCompareFrames();
+    const lot = Array.from({ length: 36 }, (_, index) => index < 2 ? visits[index]! : {
+      ...visits[0]!, visitId: `extra-${index}`, waferName: `W${String(index + 10).padStart(2, '0')}`,
+    });
+    load(async req => req.endpoint === 'mcc.lotVisits'
+      ? accepted(packColumnarRows(lot, { dictionary: MCC_WAFER_VISITS_DICTIONARY }))
+      : reply(req));
+    await open(); await selected();
+    const scroll = () => compare()?.querySelector<HTMLElement>('.overflow-y-auto');
+    const moveTop = (offset: number) => act(() => {
+      const box = scroll();
+      if (!box) throw new Error('Missing Lot scroll box');
+      box.scrollTop = offset;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    const undo = () => compare()?.querySelector<HTMLButtonElement>('[aria-label="보기 되돌리기"]');
+    const enabled = (value: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!value)));
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(300));
+    const pitch = frames.pitch();
+    // The Lot heading and its spacer precede W1, then W2.
+    moveTop(20);
+    await wait(() => expect(scroll()?.scrollTop).toBe(20));
+    if (parts === 'rows only') {
+      act(() => {
+        for (const event of ['keydown', 'keyup']) {
+          compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+        }
+      });
+    } else {
+      key(compare(), 'ArrowRight');
+      key(compare(), 'Enter');
+      key(compare(), 'Enter');
+    }
+    await enabled(true);
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(parseFloat(pitch ?? '')));
+    const stride = parseFloat(frames.pitch() ?? '') / parseFloat(pitch ?? '') * 10;
+    moveTop(3 * stride);
+    await wait(() => expect(scroll()?.scrollTop).toBe(3 * stride));
+    click('wafer 비교');
+    await enabled(parts !== 'rows only');
+    if (parts === 'excluded saved wafer') {
+      click('W1 제거');
+      await wait(() => {
+        expect(named('W1 제거')).toBeUndefined();
+        expect(named('W2 제거')).toBeDefined();
+      });
+    }
+    if (parts !== 'rows only') act(() => undo()?.click());
+    click('Lot 비교');
+    await enabled(parts === 'rows only');
+    if (parts === 'rows only') act(() => undo()?.click());
+    // Excluding W1 moves W2 into the first wafer slot. Otherwise that slot is still W1.
+    await wait(() => expect(scroll()?.scrollTop).toBe(20));
+  },
+);
+
 it('keeps the shared zoom and its step when the summary is read again', async () => {
   const frames = recordCompareFrames();
   let version = 'v1';

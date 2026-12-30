@@ -38,9 +38,8 @@ export function stepFor<Owner>(
   kind: ViewRun,
   domain: Time = null,
   effectiveBefore = before,
-  trackTime = true,
 ): ViewStep<Owner> | undefined {
-  const time = trackTime && timeChanged(effectiveBefore.time, now.time, domain);
+  const time = timeChanged(effectiveBefore.time, now.time, domain);
   const trackTop = kind === 'move' || kind === 'reveal';
   if (!time && !rowsChanged(effectiveBefore, now, trackTop)) return;
   return {

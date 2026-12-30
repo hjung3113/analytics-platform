@@ -1905,9 +1905,86 @@ describe('undoing the view', () => {
     expect(view.movingTime).toEqual(time);
   });
 
+  it.each(['immediate undo', 'zoom then rest'] as const)('keeps a wheel started before either sharing timeline mounts: %s', follow => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const time = [50 * S, 250 * S] as const;
+      lot.set({ time }, { by: 'person', run: 'wheel' });
+      shown({ view: wafer });
+      if (follow === 'immediate undo') {
+        expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+      } else {
+        zoom();
+        act(() => { vi.advanceTimersByTime(150); });
+        back();
+        expect(wafer.get().time).toEqual(time);
+      }
+      back();
+      expect(wafer.get().time).toBeNull();
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps time and height turns in one wheel before mounting', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      view.onMove(moves);
+      view.set({ time: [50 * S, 250 * S] }, { by: 'person', run: 'wheel' });
+      view.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' });
+      shown({ view });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+      back();
+      expect(view.get()).toMatchObject({ time: null, rowHeight: 24 });
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('never ends a hidden rows wheel with the replacement query state', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const app = shown({ view: lot }), moves = vi.fn();
+      wafer.onMove(moves);
+      act(() => { wafer.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      app.rerender(tree({ view: lot, data: { ...data, revision: 'new query' } }));
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(wafer.get().rowHeight).toBe(24);
+      expect(moves.mock.calls.filter(([move]) => move.phase === 'end')).toEqual([]);
+      expect(moves).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['gone', 'present', 'already at the top'] as const)('resolves the saved top row after a hidden undo when %s', saved => {
+    const lot = new TimelineViewStore({ rowHeight: 24, topRowId: 'r1' });
+    const wafer = lot.share();
+    const app = shown({ view: lot, height: 24 });
+    const scroll = () => {
+      const box = canvas().parentElement?.parentElement;
+      if (!box) throw new Error('Missing scroll box');
+      return box;
+    };
+    expect(lot.get().topRowId).toBe('r1');
+    act(() => { lot.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
+    scroll().scrollTop = saved === 'already at the top' ? 40 : 72;
+    fireEvent.scroll(scroll()); flush();
+    expect(lot.get().topRowId).toBe(saved === 'already at the top' ? 'r1' : 'r2');
+    app.rerender(tree({ view: wafer, height: 24 })); flush();
+    back();
+    expect(lot.get().rowHeight).toBe(24);
+    const remaining = saved === 'gone'
+      ? { placements: new Map(), rows: [...rows.rows.filter(row => row.id !== 'r1'), { id: 'r3', label: 'Row 3' }] }
+      : rows;
+    app.rerender(tree({ view: lot, height: 24, rows: remaining })); flush();
+    expect(lot.get().topRowId).toBe(saved === 'gone' ? 'r2' : 'r1');
+    expect(scroll().scrollTop).toBeCloseTo(saved === 'present' ? 24 : 30);
+  });
+
   it.each(['wheel', 'drag'] as const)('finishes a %s once when switching sharing views', gesture => {
     const lot = new TimelineViewStore({ time: [100 * S, 200 * S] });
-    const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
+    const wafer = lot.share({ rowHeight: 40 });
     const first = shown({ view: lot }), moves = vi.fn();
     lot.onMove(moves);
     if (gesture === 'wheel') {
@@ -1925,9 +2002,22 @@ describe('undoing the view', () => {
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('cancels a draft with Escape on a sharing timeline with time marks', () => {
+    const time = [100 * S, 200 * S] as const;
+    const lot = new TimelineViewStore({ time }), wafer = lot.share();
+    shown({ view: wafer, timeMark: true });
+    const down = { ...point(212), shiftKey: true, buttons: 1 };
+    fireEvent.pointerDown(canvas(), down);
+    fireEvent.pointerMove(canvas(), { ...down, clientX: down.clientX - 42 });
+    expect(wafer.get().time).not.toEqual(time);
+    expect(fireEvent.keyDown(region(), { key: 'Escape', code: 'Escape' })).toBe(false);
+    expect(wafer.get().time).toEqual(time);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('routes time from the detached sharer and gives an earlier mounted timeline its own view', () => {
     const lot = new TimelineViewStore({ rowHeight: 10 });
-    const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
+    const wafer = lot.share({ rowHeight: 40 });
     const first = shown({ view: lot });
     const old = region();
     const firstTime = [50 * S, 250 * S] as const;
@@ -1953,9 +2043,9 @@ describe('undoing the view', () => {
     first.unmount();
   });
 
-  it('undoes the time and rows of a detached mixed set on their own timelines', () => {
+  it('undoes the time of a detached mixed set and remembers its rows', () => {
     const lot = new TimelineViewStore({ rowHeight: 10 });
-    const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
+    const wafer = lot.share({ rowHeight: 40 });
     const mounted = shown({ view: lot });
     act(() => { wafer.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
     expect(lot.get()).toMatchObject({ time: [50 * S, 250 * S], rowHeight: 10 });
@@ -1965,18 +2055,15 @@ describe('undoing the view', () => {
     expect(wafer.get().rowHeight).toBe(32);
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
     mounted.rerender(tree({ view: wafer })); flush();
-    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
-    back();
-    expect(wafer.get().time).toBeNull();
-    expect(wafer.get().rowHeight).toBe(40);
-    expect(wafer.steps.canGoBack()).toBe(false);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    expect(wafer.get()).toMatchObject({ time: null, rowHeight: 32 });
   });
 
   it('undoes the mounted zoom button before the detached wheel time', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const lot = new TimelineViewStore({ rowHeight: 10 });
-      const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
+      const wafer = lot.share({ rowHeight: 40 });
       shown({ view: lot });
       const wheelTime = [50 * S, 250 * S] as const;
       act(() => { wafer.set({ time: wheelTime, rowHeight: 32 }, { by: 'person', run: 'wheel' }); });

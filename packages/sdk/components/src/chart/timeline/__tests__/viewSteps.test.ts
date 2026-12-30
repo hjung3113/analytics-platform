@@ -75,7 +75,7 @@ it.each(['newest visible', 'hidden rows only'] as const)(
   'projects only what Undo can use with thirty steps: %s',
   (history) => {
     const lot = new TimelineViewStore(state(0));
-    const wafer = new TimelineViewStore({}, lot);
+    const wafer = lot.share();
     for (let index = 0; index < 30; index++) {
       if (history === 'hidden rows only') {
         wafer.set({ rowHeight: 25 + index }, { by: 'person' });
@@ -105,9 +105,22 @@ it.each(['newest visible', 'hidden rows only'] as const)(
         visible ? { time: state(2).time, rowHeight: 24 } : undefined,
       );
       expect(effective).toHaveBeenCalledTimes(visible ? 2 : 0);
-      if (!visible) expect(wafer.steps.canGoBack()).toBe(true);
     } finally {
       target.detach();
+    }
+    if (history === 'hidden rows only') {
+      const returned = lot.attach({
+        apply: () => {},
+        revealBar: () => false,
+        read: () => wafer.get(),
+        effective: (saved) => saved ?? wafer.get(),
+        limits: () => ({ domain: [-1000, 3000] }),
+      }, undefined, wafer);
+      try {
+        expect(lot.steps.canGoBack()).toBe(true);
+      } finally {
+        returned.detach();
+      }
     }
   },
 );
