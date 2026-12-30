@@ -6,6 +6,7 @@ import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
 import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed, useRowRemoval } from '@ap/ui';
 import { CONDITION_MESSAGES } from './text';
 import { QueryBarTools } from './queryBarTools';
+import { useLatestRef } from '../latestRef';
 
 type HistoryConfirmation = { kind: 'clear' } | { kind: 'restore'; row: QueryHistoryRow };
 
@@ -38,16 +39,21 @@ function HistorySession() {
   const external = tools?.folded ? tools : null;
   const [internalOpen, setInternalOpen] = useState(false);
   const open = external ? external.active === 'history' : internalOpen;
-  const openHistory = history.open;
+  // Every opening reads the list again, in the commit that opens (Kernel §11.2): a value is shown only after the check that began after
+  // that read answered, so the rows of the earlier list are not drawn. A hidden screen shown again with the popover open runs the effect anew.
+  const openList = useLatestRef(history.open);
+  useLayoutEffect(() => { if (open) openList.current(); }, [open, openList]);
   const [confirmation, setConfirmation] = useState<HistoryConfirmation | null>(null);
   const restorePromptId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const interactedOutside = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
   const focusTrigger = () => (external?.anchorRef ?? trigger).current?.focus();
+  // The trigger gets the focus back when the popover closes while its content holds the focus, or nothing holds it; a control outside keeps it.
+  const returnFocus = () => { if (isFocusUnclaimed() || content.current?.contains(document.activeElement)) focusTrigger(); };
   const setOpen = (value: boolean) => {
     setConfirmation(null);
     if (external) { if (!value) external.close(); }
-    else { setInternalOpen(value); if (value) openHistory(); }
+    else setInternalOpen(value);
   };
   const list = useRef<HTMLDivElement>(null);
   const removal = useRowRemoval(list);
@@ -65,7 +71,7 @@ function HistorySession() {
   // The row may be read again, or leave, while the question stands.
   const asked = confirmation?.kind === 'restore' ? history.entries.find(row => row.key === confirmation.row.key) : undefined;
   const restore = async (row: QueryHistoryRow) => {
-    if (await history.restore(row)) { setOpen(false); focusTrigger(); }
+    if (await history.restore(row)) { setOpen(false); returnFocus(); }
   };
   const choose = (row: QueryHistoryRow) => {
     if (row.status !== 'ready') return;
@@ -102,21 +108,9 @@ function HistorySession() {
   };
   return <Popover open={open && !queryPolicy.autoApplyingDefault} onOpenChange={setOpen}>
     {external ? <PopoverAnchor virtualRef={external.anchorRef} /> : <PopoverTrigger asChild><Button ref={trigger} type="button" variant="ghost" size="toolbar" disabled={queryPolicy.autoApplyingDefault}>{m('historyButton')}</Button></PopoverTrigger>}
-    <PopoverContent align="end" aria-label={m('historyDialogLabel')} className="w-96 max-w-[calc(100vw-2rem)]"
-      onOpenAutoFocus={event => {
-        interactedOutside.current = false;
-        if (external) openHistory();
-        event.preventDefault();
-        list.current?.focus();
-      }}
-      onInteractOutside={() => { interactedOutside.current = true; }}
-      onCloseAutoFocus={event => {
-        if (!external) return;
-        event.preventDefault();
-        const active = document.activeElement;
-        if (interactedOutside.current && active?.isConnected && !isFocusUnclaimed()) return;
-        focusTrigger();
-      }}
+    <PopoverContent ref={content} align="end" aria-label={m('historyDialogLabel')} className="w-96 max-w-[calc(100vw-2rem)]"
+      onOpenAutoFocus={event => { event.preventDefault(); list.current?.focus(); }}
+      onCloseAutoFocus={event => { if (!external) return; event.preventDefault(); returnFocus(); }}
       onEscapeKeyDown={() => { setOpen(false); focusTrigger(); }}>
       <div className="space-y-2">
       <p className="text-xs text-text-secondary">{m('historyRestoresNote')}</p>

@@ -544,6 +544,8 @@
 - **구현 안 함 — HW Time 저장된 뷰 E2E 첫 시험의 콜드 스타트 여유(#3764 3c PR C):** `contract-saved-view.spec.ts` «restores source-table column groups and shares the applied conditions»가 PR CI에서 첫 시험으로 돌아 31.7 s에 한도 30 s를 넘겼다(main CI의 워밍된 실행 21.5 s, 로컬 20~26 s, 실패한 잡만 다시 돌리면 통과). 여유가 1.5배도 안 되므로 한도를 늘리지 않고 원인(첫 시험의 번들·데이터 준비)을 고친다. 이유: v0.61 범위 분리(소유자 12-10). 다시 열 조건: 다시 빨강이 한 번 더 나면 즉시.
 - **구현 안 함 — 알림 시험의 `IM-<n>` 부분 문자열 단언이 데이터에 따라 실패(#3764 3d PR A 전체 통합 실행에서 발견):** `modules/notifications/__tests__/routes.integration.test.ts` «resolves an improvement item subject for a same-workspace reader and hides a missing or foreign item»가 받은 JSON에 `IM-8`이 없다고 단언하는데 그 문자열이 어딘가에 있으면 실패한다(이 변경과 무관, 그 파일만 다시 돌리면 16건 통과, 원인 문자열은 확인 못 함). 이유: v0.61 범위 분리(소유자 12-10). 다시 열 조건: 다시 한 번 실패하면 단언을 정확한 토큰 일치로 바꾼다.
 
+- **구현 안 함 — 한 칸의 두 Provider 중 Apply를 보내지 않은 쪽에 저장 거절이 알려진다 (#5092):** 같은 칸의 Provider 둘이 한 초안 저장소와 주소를 쓸 때, 한쪽이 보낸 Apply의 기록이 거절되면 실패 안내는 그 요청을 보낸 쪽이 아니라 바뀐 주소를 먼저 처리한 쪽의 목록에 뜨고, 보낸 쪽은 알지 못한다. 이유: `RecordEvent`에 Apply를 보낸 방문이 없어 거절은 그 시점의 렌더가 소비한 `historyState.refused()`에 전달된다(#5093 재검토 F18). 지금 셸은 Context 막대에만 Apply를 두므로 뒤쪽 Provider가 Apply를 보내는 경로가 없다. 다시 여는 조건: 뒤쪽 Provider에 Apply 조절을 두는 SDK 소비자가 생길 때.
+
 ## Dependabot holds (#2322)
 
 | 상태 | 대상 | 미구현 이유 | 다시 열 조건 |

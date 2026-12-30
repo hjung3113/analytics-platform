@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Activity, Profiler, useLayoutEffect, useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildQuery, emptyGlobal, type QueryHistoryStore, groupId, spaceId } from '@ap/contracts';
+import { buildQuery, emptyGlobal, type QueryHistoryEntry, type QueryHistoryStore, groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useQueryDraft } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { QueryBarExtensionContext } from '@ap/components';
@@ -249,12 +250,119 @@ it('leaves no rows when the read of an opened list fails, and the next opening b
   vi.mocked(store.list).mockRejectedValue(new Error('refused'));
   const user = userEvent.setup();
   await openHistory(user);
-  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toHaveAttribute('role', 'status');
+  const notice = await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.');
+  expect(notice).toHaveAttribute('role', 'status');
+  expect(notice).toBeVisible();
   expect(screen.queryByRole('listitem')).toBeNull();
   vi.mocked(store.list).mockResolvedValue(entries);
   await user.keyboard('{Escape}');
   await openHistory(user);
   expect(await screen.findByRole('button', { name: historyPeriodName })).not.toHaveAttribute('aria-disabled');
+});
+
+/** What the list draws at a moment: whether it is drawn, its rows, and how many of them show a value. */
+type Drawn = { list: boolean; rows: number; values: number };
+/** Records what the list draws each time it takes the focus. */
+function ListFocus({ into }: { into: Drawn[] }) {
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.matches('[role="list"][aria-label="최근 조회 조건"]')) into.push({ list: true, rows: document.querySelectorAll('[data-history-restore]').length, values: document.querySelectorAll('[data-history-restore]:not([aria-disabled])').length });
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => { document.removeEventListener('focusin', onFocusIn); };
+  }, [into]);
+  return null;
+}
+/** A bar that records what the list draws at each of its commits. */
+function mountObserved(url = '/' + buildQuery(global)) {
+  const store: QueryHistoryStore = { list: vi.fn(async () => entries), record: vi.fn(async () => {}), remove: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+  const session = testSession(['platform:view']);
+  const commits: Drawn[] = [];
+  const focused: Drawn[] = [];
+  window.history.replaceState(null, '', url);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /><Profiler id="context-bar" onRender={() => { commits.push({ list: screen.queryByRole('list', { name: '최근 조회 조건' }) !== null, rows: document.querySelectorAll('[data-history-restore]').length, values: document.querySelectorAll('[data-history-restore]:not([aria-disabled])').length }); }}><GlobalContextBar /><ListFocus into={focused} /></Profiler></PlatformProvider></I18nProvider>);
+  return { store, commits, focused };
+}
+it.each(['own button', 'folded'] as const)('reopening reads the list again, and no commit shows a value of the earlier list (%s) (#5092)', async form => {
+  const { store, commits, focused } = mountObserved(form === 'own button' ? '/' : undefined);
+  const user = userEvent.setup();
+  const open = () => form === 'own button' ? user.click(screen.getByRole('button', { name: '최근 조건' })) : openHistory(user);
+  await open();
+  await screen.findByRole('button', { name: historyPeriodName });
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  // new Promise form: @ap/tsconfig base lib is ES2022, so Promise.withResolvers is unavailable.
+  let answer!: (rows: QueryHistoryEntry[]) => void;
+  const read = new Promise<QueryHistoryEntry[]>(resolve => { answer = resolve; });
+  vi.mocked(store.list).mockImplementationOnce(() => read);
+  const before = vi.mocked(store.list).mock.calls.length;
+  commits.length = 0;
+  focused.length = 0;
+  await open();
+  await screen.findByRole('dialog', { name: '최근 조건' });
+  const drawn = commits.filter(commit => commit.list);
+  expect(drawn.length).toBeGreaterThan(0);
+  // While the read of this opening is under way, no commit that draws the list shows a row's value.
+  expect(drawn.every(commit => commit.values === 0)).toBe(true);
+  // The commit that opens asks for the read before the popover takes the focus: the list is already drawn, its rows unchecked.
+  expect(focused.at(-1)).toEqual({ list: true, rows: 2, values: 0 });
+  expect(vi.mocked(store.list).mock.calls.length).toBe(before + 1);
+  expect(screen.queryByRole('button', { name: historyPeriodName })).toBeNull();
+  await act(async () => { answer(entries); });
+  await screen.findByRole('button', { name: historyPeriodName });
+  expect(commits.at(-1)).toEqual({ list: true, rows: 2, values: 1 });
+});
+
+it('a Context bar that is hidden and shown again with the popover open reads the list again (#5092)', async () => {
+  const store: QueryHistoryStore = { list: vi.fn(async () => entries), record: vi.fn(async () => {}), remove: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+  const session = testSession(['platform:view']);
+  let setMode!: (mode: 'visible' | 'hidden') => void;
+  function Bar() {
+    const [mode, set] = useState<'visible' | 'hidden'>('visible');
+    setMode = set;
+    return <Activity mode={mode}><GlobalContextBar /></Activity>;
+  }
+  // The own button's popover is the bar's own state, so it is still open when the bar is shown again.
+  window.history.replaceState(null, '', '/');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /><Bar /></PlatformProvider></I18nProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '최근 조건' }));
+  await screen.findByRole('button', { name: historyPeriodName });
+  const before = vi.mocked(store.list).mock.calls.length;
+  await act(async () => { setMode('hidden'); });
+  await act(async () => { setMode('visible'); });
+  await waitFor(() => expect(vi.mocked(store.list).mock.calls.length).toBe(before + 1));
+  expect(screen.getByRole('dialog', { name: '최근 조건' })).toBeVisible();
+  await screen.findByRole('button', { name: historyPeriodName });
+});
+
+it.each((['folded', 'own button'] as const).flatMap(form => (['outside', 'inside'] as const).map(where => [form, where] as const)))('a restore that answers late (%s) leaves the focus where the person moved it (%s), or returns it to the trigger from the popover (#5092)', async (form, where) => {
+  const scoped = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }], menus: [{ ...menu, requiresScope: true }] });
+  const rows = [{ ...entries[0]!, query: buildQuery({ ...global, scopeId: 'MEM' }, [['filter', 'own-history']]) }];
+  const store: QueryHistoryStore = { list: vi.fn(async () => rows), record: vi.fn(async () => {}), remove: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+  const session = testSession(['platform:view']);
+  let answerCheck!: (value: { status: 'valid'; grantedRooms: string[] }) => void;
+  const check = new Promise<{ status: 'valid'; grantedRooms: string[] }>(resolve => { answerCheck = resolve; });
+  let held = false;
+  // An applied condition keeps the draft clean, so the restore needs no confirmation; the own button shows for a bar that is not folded.
+  const applied = form === 'own button' ? buildQuery({ ...emptyGlobal, scopeId: 'MEM' }, [['filter', 'applied']]) : buildQuery({ ...global, scopeId: 'MEM' });
+  window.history.replaceState(null, '', '/' + applied);
+  render(<I18nProvider><PlatformProvider registry={scoped} adapter={testAdapter({ session: () => session, validateScope: () => held ? check : Promise.resolve({ status: 'valid', grantedRooms: [] }) })} queryHistory={store}><Probe /><GlobalContextBar /><button type="button">outside</button></PlatformProvider></I18nProvider>);
+  const user = userEvent.setup();
+  const outside = screen.getByRole('button', { name: 'outside' });
+  let trigger: HTMLElement;
+  if (form === 'own button') { trigger = screen.getByRole('button', { name: '최근 조건' }); await user.click(trigger); }
+  else trigger = await openHistory(user);
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
+  held = true;
+  act(() => restore.focus());
+  fireEvent.click(restore);
+  if (where === 'outside') act(() => outside.focus());
+  await act(async () => { answerCheck({ status: 'valid', grantedRooms: [] }); });
+  await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const focused = document.activeElement === (where === 'outside' ? outside : trigger);
+  expect(focused).toBe(true);
 });
 
 it('does not replace the draft with a row whose removal succeeded when the read after it fails (#5092)', async () => {
