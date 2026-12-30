@@ -44,10 +44,8 @@ before(() => {
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// These children and their test stubs share a private process group. Keep direct
-// signals to the script in the assertions, and kill the whole group only on cleanup failure.
-const spawnScript = (args, options) =>
-  spawn('bash', args, { ...options, cwd: OPS, detached: true });
+// Not detached: a cancelled test run (Ctrl-C) must also end the script and its stubs.
+const spawnScript = (args, options) => spawn('bash', args, { ...options, cwd: OPS });
 
 // The limit only ends a hang. It must stay far above the run time on a busy runner.
 async function waitForChild(event, pending, stderr, timeout = 60000) {
@@ -75,17 +73,11 @@ async function waitForBarrier(t, block, child, stderr) {
       writeFileSync(release, '');
       await waitForChild('close after releasing the barrier', closed, stderr, 5000);
     } catch (error) {
-      try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
-      } catch (killError) {
-        if (killError.code !== 'ESRCH') {
-          throw new AggregateError([error, killError], 'maintenance script cleanup failed');
-        }
-      } finally {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        child.unref();
-      }
+      // The release marker already ends a waiting stub, so only the script itself can be left.
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
       throw error;
     }
   });

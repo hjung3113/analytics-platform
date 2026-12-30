@@ -831,15 +831,19 @@ const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
 function stageTestFiles(body, inherited = '', pkgDir = '') {
   const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `
 step() {
-  case "$1" in
-    pnpm|turbo) echo "second run of the backup suite through a package runner: $*" >&2; exit 1 ;;
-  esac
+  local word
+  for word in "$@"; do
+    case "$word" in
+      pnpm|turbo) echo "second run of the backup suite through a package runner: $*" >&2; exit 1 ;;
+    esac
+  done
   [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }
   printf '%s\\0' "$@"
   printf '\\0'
 }
 pnpm() { step pnpm "$@"; }
 turbo() { step turbo "$@"; }
+env() { step env "$@"; }
 ${body}`], {
     cwd: join(root, pkgDir), encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
   });
@@ -878,6 +882,7 @@ test('static-extra refuses package runners that could run the backup suite a sec
     'pnpm --filter @ap/platform-api-ops test',
     'turbo run test --filter=@ap/platform-api-ops',
     'pnpm exec turbo run test --filter=@ap/platform-api-ops',
+    'env CI=1 pnpm --filter @ap/platform-api-ops test',
   ]) {
     for (const prefix of ['step ', '']) {
       assert.throws(() => stageTestFiles(prefix + command), /second run of the backup suite/, prefix + command);
