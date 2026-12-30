@@ -7,7 +7,7 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, canTakeFocus, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
+import { Button, useFocusHome, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, canTakeFocus, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DRAWER_MESSAGES } from './messages';
@@ -153,6 +153,8 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
+  // What is lost inside stays in the panel, before the screen that stands beside it.
+  const { onFocus: enterHome, onBlur: leaveHome } = useFocusHome<HTMLDivElement>();
   // The element inside that has focus now, as React tells it, so also in a dialog the panel opened, which the panel's element does not contain.
   const insideTarget = useRef<Element | null>(null);
   // A press in a dialog the panel opened reaches the document first, as an outside one; React then tells the panel, which takes the record back.
@@ -344,9 +346,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
-    onFocus={e => { focusInside.current = true; insideTarget.current = e.target; movingTo.current = null; }}
+    onFocus={e => { enterHome(e); focusInside.current = true; insideTarget.current = e.target; movingTo.current = null; }}
     onPointerDownCapture={() => { focusInside.current = insideBeforePress.current; movingTo.current = null; }}
     onBlur={e => {
+      leaveHome(e);
       insideTarget.current = null;
       const to = e.relatedTarget as Node | null;
       if (to && !panel.current?.contains(to)) focusInside.current = false;

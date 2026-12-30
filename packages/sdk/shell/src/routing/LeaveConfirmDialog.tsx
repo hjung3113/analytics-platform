@@ -1,8 +1,8 @@
-import { useContext, useRef } from 'react';
+import { useRef } from 'react';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
+import { OPEN_WINDOW } from '../frame/settled';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES, isFocusUnclaimed } from '@ap/ui';
-import { LoseFocusContext } from '../frame/sideSplit';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
 const copy = {
@@ -37,7 +37,6 @@ export function LeaveConfirmDialog() {
 
 function PendingLeave({ request }: { request: LeaveRequest }) {
   const { tx } = useI18n();
-  const loseFocus = useContext(LoseFocusContext);
   const { setPaletteOpen, route } = useHostPlatformSelector(({ setPaletteOpen, route }) => ({ setPaletteOpen, route }), 'shallow');
   const { paletteSession, paletteOpen } = useOverlayState();
   const safe = useRef<HTMLButtonElement>(null);
@@ -67,17 +66,16 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       onOpenAutoFocus={event => {
         event.preventDefault();
         // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
-        // history move and a move nothing focused started have none.
-        opener.current = request.via !== 'history' ? starterOf(document.activeElement) : null;
+        // history move and a move nothing focused started have none, but a window that stays open below the question keeps the focus it had.
+        const active = document.activeElement;
+        opener.current = request.via !== 'history' || active?.closest(OPEN_WINDOW) ? starterOf(active) : null;
         safe.current?.focus();
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (confirmed.current) return;
-        // A starter that is gone, hidden or disabled cannot take focus back; a screen in front takes it then.
-        const starter = opener.current;
-        starter?.focus({ preventScroll: true });
-        if (!starter || document.activeElement !== starter) loseFocus();
+        // A starter that is gone, hidden or disabled cannot take focus back; the shell gives it to a screen then (`usePanes`).
+        opener.current?.focus({ preventScroll: true });
       }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{tx(question.title)}</AlertDialogTitle>

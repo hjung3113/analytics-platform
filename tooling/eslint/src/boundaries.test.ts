@@ -302,12 +302,12 @@ const rows: Row[] = [
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `const g = registry.groupById(route.menu.group);`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (tst.tone === 'danger') render();`, rule: '' },
   // Only `usePanes` gives the focus to a screen of the tab (#4523).
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-main')?.focus({ preventScroll: true });`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const card = document.getElementById(paneElementId(id)); card?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.querySelector<HTMLElement>('#platform-main')?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: 'document.getElementById(`platform-side-${id}`)?.focus();', rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
-  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const target = opener?.isConnected ? opener : document.getElementById('platform-main'); target?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-main')?.focus({ preventScroll: true });`, rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const card = document.getElementById(paneElementId(id)); card?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.querySelector<HTMLElement>('#platform-main')?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: 'document.getElementById(`platform-side-${id}`)?.focus();', rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const target = opener?.isConnected ? opener : document.getElementById('platform-main'); target?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'usePanes' },
   { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus();`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-nav')?.focus();`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/usePanes.ts', code: `document.getElementById(paneElementId(id))?.focus();`, rule: '' },
@@ -1263,7 +1263,7 @@ rows.push(
   { file: 'packages/sdk/components/src/x.ts', code: `export function bind(doc: Document) { doc.addEventListener('focusin', () => {}); }`, rule: RAW_FOCUSIN },
   { file: 'packages/sdk/components/src/x.ts', code: `export function bind(node: Element) { node.addEventListener('focusin', () => {}); }`, rule: '' },
   { file: 'packages/sdk/ui/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
-  { file: 'packages/sdk/shell/src/frame/useSideFocus.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/useSideFocus.ts', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN },
   { file: 'packages/sdk/components/src/drawer/DetailDrawer.tsx', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN },
 );
 

@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -93,6 +93,16 @@ const openDrawer = () => fireEvent.click(railButton());
 const makeDirty = async () => { await userEvent.setup().type(within(drawer()).getByLabelText('내용'), 'a'); };
 const urlKeys = () => new URLSearchParams(window.location.search);
 const CONFIRM = '작성 중인 내용을 버릴까요?';
+
+it('the open drawer keeps the focus of a control of its own that goes away', async () => {
+  mount();
+  openDrawer();
+  const panel = drawer();
+  const control = panel.appendChild(document.createElement('button'));
+  control.focus();
+  control.remove();
+  await waitFor(() => { expect(document.activeElement === panel).toBe(true); });
+});
 
 describe('rail button (S3)', () => {
   it('draws no button without the slot', () => {

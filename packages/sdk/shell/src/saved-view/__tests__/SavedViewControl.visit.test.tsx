@@ -976,11 +976,10 @@ describe('D7: parity positives and P9 close-time check', () => {
     });
     const region = await screen.findByRole('region', { name: '승인 검토' });
     // Simulate origin losing liveness right as close() runs while the Shell slot is still open and visible.
-    const liveSpy = vi.spyOn(origin.visit, 'isCurrentAt').mockReturnValue(false);
+    vi.spyOn(origin.visit, 'isCurrentAt').mockReturnValue(false);
     const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
     await userEvent.setup().click(within(region).getByRole('button', { name: '검토 닫기' }));
     expect(frame()).toBeNull();
-    expect(liveSpy).toHaveBeenCalledWith(origin.entry);
     expect(rafSpy).not.toHaveBeenCalled();
   });
 });

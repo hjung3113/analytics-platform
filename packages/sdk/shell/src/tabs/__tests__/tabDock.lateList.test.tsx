@@ -218,7 +218,8 @@ it('P3: a message closed where the first screen stands behind gives the focus to
   await backBeforeTheList(nowhere);
   await listComes();
   await closeMessage();
-  expect([focusIn(), first().hidden]).toEqual(['second', true]);
+  await waitFor(() => { expect(focusIn()).toBe('second'); });
+  expect(first().hidden).toBe(true);
 });
 
 it('P4: so does the menu search, opened from nowhere and closed with Escape', async () => {
@@ -268,5 +269,5 @@ it('P7: an approval review closed before the arrangement is final gives the focu
 it('a message closed under an approval review gives the focus to the first screen, which shows what is reviewed', async () => {
   await backBeforeTheList(openReview);
   await closeMessage();
-  expect(focusIn()).toBe('first');
+  await waitFor(() => { expect(focusIn()).toBe('first'); });
 });

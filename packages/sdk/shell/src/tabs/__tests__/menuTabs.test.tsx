@@ -19,11 +19,12 @@ describe('a menu picked by its name (#4523)', () => {
     expect([names(), title(), host.pageParam('part')]).toEqual([['*메뉴 a', '메뉴 b'], '메뉴 a', 'x']);
   });
 
-  it('goes to the tab that shows it, as it was left, and nobody arrives', async () => {
+  it('goes to the tab that shows it, as it was left, and the screen, not its title, has the focus that went with the other page', async () => {
     await start('/mars/a?v=1&part=x');
     await open('b');
     await click(row('a'));
-    expect([names(), title(), host.pageParam('part'), document.activeElement?.tagName]).toEqual([['*메뉴 a', '메뉴 b'], '메뉴 a', 'x', 'BODY']);
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('main')); });
+    expect([names(), title(), host.pageParam('part')]).toEqual([['*메뉴 a', '메뉴 b'], '메뉴 a', 'x']);
     expect(card('메뉴 a').parentElement!.dataset.flash).toBe('true');
     expect(stored()).toEqual([[['a', null]], [['b', null]]]);
   });
@@ -174,7 +175,8 @@ describe('the tab strip (#4523)', () => {
     const closer = cards()[0].parentElement!.querySelector<HTMLElement>('[data-tab-close]')!;
     closer.focus();
     await click(closer);
-    expect([strip(), screen.queryByRole('heading', { level: 1 }), document.activeElement === screen.getByRole('main')]).toEqual([null, null, true]);
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('main')); });
+    expect([strip(), screen.queryByRole('heading', { level: 1 })]).toEqual([null, null]);
   });
 
   it('closes two tabs before it is drawn again, and brings neither back', async () => {

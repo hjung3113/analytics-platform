@@ -3,7 +3,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useI
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
 import { LoadingBlock } from '@ap/components';
-import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
+import { Button, useFocusHome, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
 import { ScreenPartImportError, ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
@@ -192,8 +192,9 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
   const { context, slot } = voc;
   const expanded = useContext(DetailPanelFullscreenContext)?.expanded === true && voc.visible;
   const onKeyDown = useDetailPanelEscape(voc.requestClose);
-  return <aside id={voc.panelId} aria-label={text.title} hidden={!voc.visible} data-open={voc.visible} data-expanded={expanded} onKeyDown={onKeyDown} style={expanded ? { '--detail-left': expandedStyle?.['--detail-left'], '--detail-top': expandedStyle?.['--detail-top'], '--detail-width': expandedStyle?.['--detail-width'], '--detail-height': expandedStyle?.['--detail-height'] } as CSSProperties : undefined}
-    className={expanded ? expandedDetailClass : cn('flex h-full max-w-[520px] shrink-0 flex-col overflow-hidden border-border-subtle bg-surface-detail',
+  const home = useFocusHome<HTMLElement>();
+  return <aside {...home} id={voc.panelId} aria-label={text.title} hidden={!voc.visible} data-open={voc.visible} data-expanded={expanded} onKeyDown={onKeyDown} style={expanded ? { '--detail-left': expandedStyle?.['--detail-left'], '--detail-top': expandedStyle?.['--detail-top'], '--detail-width': expandedStyle?.['--detail-width'], '--detail-height': expandedStyle?.['--detail-height'] } as CSSProperties : undefined}
+    className={expanded ? expandedDetailClass : cn('flex h-full max-w-[520px] shrink-0 flex-col overflow-hidden focus-visible:-outline-offset-2 border-border-subtle bg-surface-detail',
       voc.visible ? 'relative z-30 w-[clamp(360px,var(--detail-panel-width,440px),520px)] min-w-[360px] border-l shadow-xl' : 'w-0 min-w-0 border-l-0')}>
     <header className="flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4">
       <h2 ref={voc.heading} tabIndex={-1} className="t-card-title rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{text.title}</h2>

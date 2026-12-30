@@ -1,4 +1,4 @@
-import { StrictMode, useState } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type Text } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformLink, PlatformProvider, useI18n, useUnsavedGuard, type UnsavedGuardOptions } from '@ap/kernel';
-import { useFormSurface } from '@ap/ui';
+import { Dialog, DialogContent, DialogTitle, useFormSurface } from '@ap/ui';
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
@@ -50,10 +50,12 @@ function Content({ message }: { message?: string | Text }) {
     {route?.menu === draftMenu && <Editor message={message} />}
   </PlatformPage>;
 }
-function mount(message?: string | Text) {
+let move: (url: string) => void = () => {};
+function Navigator() { move = useHostPlatform().navigate; return null; }
+function mount(message?: string | Text, above?: ReactNode) {
   const session = testSession(['platform:view']);
   render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}>
-    <AppShell><Content message={message} /></AppShell>
+    <Navigator /><AppShell><Content message={message} /></AppShell>{above}
   </PlatformProvider></I18nProvider>);
 }
 const sidebarTarget = () => within(screen.getByRole('navigation', { name: '주 메뉴' })).getByRole('link', { name: '대상' });
@@ -184,6 +186,26 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await user.click(stay());
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
+  it.each(['stays', 'goes meanwhile'])('Back over an open window gives the focus back to its control, or to the window: the control %s', async fate => {
+    let drop = () => {};
+    function Window() {
+      const [gone, setGone] = useState(false);
+      drop = () => { setGone(true); };
+      return <Dialog open><DialogContent aria-describedby={undefined}><DialogTitle>window</DialogTitle><button type="button">other</button>{!gone && <input aria-label="in window" />}</DialogContent></Dialog>;
+    }
+    mount(undefined, <Window />);
+    await act(async () => { move('/mars/target?v=1'); });
+    await act(async () => { move('/mars/draft?v=1'); });
+    fireEvent.change(screen.getByRole('textbox', { name: 'draft', hidden: true }), { target: { value: 'keep me' } });
+    const field = screen.getByRole('textbox', { name: 'in window' });
+    act(() => { field.focus(); });
+    await act(async () => { history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+    await waitFor(() => expect(stay()).toHaveFocus());
+    if (fate !== 'stays') act(() => { drop(); });
+    fireEvent.click(stay());
+    await waitFor(() => expect(fate === 'stays' ? field : screen.getByRole('dialog', { name: 'window' })).toHaveFocus());
+  });
+
   it('localizes the title, detail, consequence, destination and buttons in English', async () => {
     localStorage.setItem('platform:lang', 'en');
     await dirty({ ko: '편집한 행', en: 'Edited rows' });

@@ -7,12 +7,6 @@ export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
 /**
- * Says that the focus is lost among the screens of the shown tab, and which panes would be right for it, best first. It names no other: `usePanes` alone gives the
- * focus, once the arrangement is final. Nothing outside the shell's own frame takes it.
- */
-export type LoseFocus = (...prefer: Place[]) => void;
-export const LoseFocusContext = createContext<LoseFocus>(() => {});
-
 /** Reveal the card in its shared scrollport without changing any inner or ancestor offset. */
 export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane, axis: 'horizontal' | 'vertical' = 'horizontal') {
   const vertical = axis === 'vertical';

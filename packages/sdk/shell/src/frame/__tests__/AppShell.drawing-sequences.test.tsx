@@ -1,11 +1,11 @@
-import { address, drawingLog, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
+import { address, dock, drawingLog, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useContext } from 'react';
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { expect, it, vi } from 'vitest';
 import * as shell from '../../tabs/__tests__/test-support';
 import { reloadApp } from '../reload';
-import { LoseFocusContext, type LoseFocus } from '../sideSplit';
 import { tabDockModule } from '../usePanes';
 
 vi.mock('../reload', () => ({ reloadApp: vi.fn() }));
@@ -264,7 +264,7 @@ it('keeps the early main inert until the dock is drawn', async () => {
 it.each([
   { name: 'the first screen', firstInFront: true, pressElsewhere: false },
   { name: 'a side screen in front of main', firstInFront: false, pressElsewhere: false },
-  { name: 'the place the person pressed meanwhile', firstInFront: true, pressElsewhere: true },
+  { name: 'the first screen also after a press that moved no focus', firstInFront: true, pressElsewhere: true },
 ])('the loading skip link hands focus to $name', async ({ firstInFront, pressElsewhere }) => {
   const release = holdDock();
   const active = firstInFront ? 'p0' : 's1';
@@ -277,12 +277,11 @@ it.each([
   expect(cover()).toHaveFocus();
   if (pressElsewhere) {
     fireEvent.pointerDown(skipLink());
-    // A pointer press can cancel the handoff even when it takes no focus.
     expect(cover()).toHaveFocus();
   }
   release();
   await waitFor(() => expect(cover()).not.toBeInTheDocument());
-  expect(pressElsewhere ? document.body : firstInFront ? first() : side('s1')).toHaveFocus();
+  await waitFor(() => expect(firstInFront ? first() : side('s1')).toHaveFocus());
 });
 
 it.each(['pointer while loading', 'pointer on a drawn dock'])('the skip link shows a card outside the area: %s', async when => {
@@ -321,7 +320,9 @@ async function onSecondTab() {
   return area;
 }
 
-it('a skip pressed while one tab loads leaves the focus and the scroll of the tab that Back shows', async () => {
+it.each([
+  ['the skip link', false, true], ['the skip link, and then the person presses a key', true, false],
+])('a cover that takes the focus along as Back shows another tab gives it to the first card there, unscrolled: %s', async (_, acts, gets) => {
   const release = holdDock();
   const area = await onSecondTab();
   await waitFor(() => expect(cover()).toBeInTheDocument());
@@ -330,25 +331,57 @@ it('a skip pressed while one tab loads leaves the focus and the scroll of the ta
   expect(cover()).toHaveFocus();
   await shell.go(() => { history.back(); });
   expect(shell.main.tab).toBe('tab');
+  if (acts) {
+    // The person goes on to another control before the screens are there.
+    act(() => { skipLink().focus(); });
+    fireEvent.keyDown(skipLink(), { key: 'Shift' });
+  }
   release();
   await waitFor(() => expect(cover()).not.toBeInTheDocument());
+  if (gets) await waitFor(() => expect(first()).toHaveFocus());
+  await shell.settle();
   expect(first()).toBeVisible();
-  expect(area.contains(document.activeElement)).toBe(false);
+  expect(document.activeElement).toBe(gets ? first() : skipLink());
   expect(area.scrollLeft).toBe(0);
 });
 
-it('a tab change that loses the focus itself gives it to the first card of the new tab', async () => {
-  let loseFocus: LoseFocus = () => {};
-  function Loser() { loseFocus = useContext(LoseFocusContext); return null; }
-  shell.inPage.draw = name => name === 'a' && <Loser />;
-  const release = holdDock();
-  const area = await onSecondTab();
-  await waitFor(() => expect(cover()).toBeInTheDocument());
-  await shell.go(() => { loseFocus(); history.back(); });
-  expect(shell.main.tab).toBe('tab');
-  release();
-  await waitFor(() => expect(first()).toHaveFocus());
-  expect(area.scrollLeft).toBe(0);
+it('a divider that is covered before anything is drawn again gives the focus to a screen beside it', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(dock()?.querySelectorAll('[data-dock-separator]')).toHaveLength(2); });
+  const divider = [...dock()!.querySelectorAll<HTMLElement>('[data-dock-separator]')].find(handle => !handle.getAttribute('aria-controls')!.includes('platform-main'))!;
+  act(() => { divider.focus(); });
+  expect(divider).toHaveFocus();
+  // A browser takes the focus from a hidden control; jsdom does not.
+  divider.hidden = true;
+  act(() => { divider.blur(); });
+  await waitFor(() => { expect(side('s1')).toHaveFocus(); });
+});
+
+it.each([['s1', 's2', 's1'], ['s2', 's1', 's2']])('a divider that goes with the dock as the pane beside it closes gives the focus to the other pane beside it (%s stays)', async (_, closes, stays) => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), addresses.three);
+  await waitFor(() => expect(side('s2')).toBeVisible());
+  const divider = [...dock()!.querySelectorAll<HTMLElement>('[data-dock-separator]')].find(({ attributes }) => attributes.getNamedItem('aria-controls')!.value === 'platform-side-s1 platform-side-s2')!;
+  act(() => { divider.focus(); });
+  expect(divider).toHaveFocus();
+  await act(async () => { shell.main.closeSide(closes); });
+  await waitFor(() => expect(dock()).toBeNull());
+  await waitFor(() => expect(side(stays)).toHaveFocus());
+});
+
+it('a popup of a side screen that goes with its button gives the focus to that screen', async () => {
+  let drop = () => {};
+  function Popup() {
+    const [shown, setShown] = useState(true);
+    drop = () => { setShown(false); };
+    return shown && createPortal(<button type="button">in the popup</button>, document.body);
+  }
+  shell.inPage.draw = name => name === 'b' && <Popup />;
+  seed(split(group(['p0']), group(['s1'])), addresses.group);
+  const inside = await screen.findByRole('button', { name: 'in the popup' });
+  expect(side('s1').contains(inside)).toBe(false);
+  act(() => { inside.focus(); });
+  await act(async () => { drop(); });
+  await waitFor(() => expect(side('s1')).toHaveFocus());
 });
 
 it('skips to the working card of a drawn dock', async () => {

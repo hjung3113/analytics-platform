@@ -501,12 +501,26 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
-  const deferredActivation = useRef<number | undefined>(undefined);
-  const cancelActivation = useCallback(() => {
-    if (deferredActivation.current !== undefined) cancelAnimationFrame(deferredActivation.current);
-    deferredActivation.current = undefined;
-  }, []);
-  useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
+  /** The tab that the mouse pressed and its release there is to choose: drawing at the press would end the drag that Firefox starts there. */
+  const pressedTab = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const view = container.current?.ownerDocument.defaultView;
+    if (!view) return;
+    const listening = new AbortController();
+    const on = <K extends keyof WindowEventMap>(type: K, ends: (event: WindowEventMap[K]) => boolean) => {
+      view.addEventListener(type, event => { if (ends(event)) pressedTab.current = null; }, { capture: true, signal: listening.signal });
+    };
+    // What a device does ends the press only when the device is the mouse. A pen sends mouse events too, so only pointer events tell.
+    on('pointerdown', event => event.pointerType === 'mouse');
+    // A native drag that starts here cancels the pointer.
+    on('pointercancel', event => event.pointerType === 'mouse');
+    on('pointerup', event => event.pointerType === 'mouse' && !(event.target instanceof Node && pressedTab.current?.contains(event.target)));
+    // Another button of a mouse that is down comes as a move that names it.
+    on('pointermove', event => event.pointerType === 'mouse' && event.button > 0);
+    on('keydown', event => event.key === 'Escape');
+    on('blur', event => event.target === view);
+    return () => { listening.abort(); pressedTab.current = null; };
+  }, [failed, props.layoutScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -528,8 +542,13 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, root)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
-      cancelActivation();
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
+    }}
+    onPointerUpCapture={event => {
+      const id = event.pointerType === 'mouse' && pressedTab.current?.dataset.tabPanelId;
+      if (!id) return;
+      pressedTab.current = null;
+      activate(id);
     }}
     onPointerDownCapture={event => {
       const root = event.currentTarget;
@@ -547,13 +566,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         activated = true;
       });
       if (!activated) {
-        cancelActivation();
-        if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
-          deferredActivation.current = requestAnimationFrame(() => {
-            deferredActivation.current = undefined;
-            if (tabOf(tab, root) && canStartPointerPress(event.nativeEvent, root)) activate(id);
-          });
-        } else activate(id);
+        const view = tab?.ownerDocument.defaultView;
+        if (mouse && tab?.draggable && !event.shiftKey && view?.navigator.userAgent.includes('Firefox/')) pressedTab.current = tab;
+        else activate(id);
       }
       if (claimed) {
         if (mouse) {

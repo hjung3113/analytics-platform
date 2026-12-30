@@ -1,5 +1,5 @@
 // #4523: one effect of the shell gives a lost focus to a screen of the tab, once the arrangement is final (`usePanes`). Code that names a screen itself, most
-// often the first one, can give the focus to one that stands behind another. It calls `loseFocus` instead.
+// often the first one, can give the focus to one that stands behind another. It leaves the focus lost instead: `usePanes` is the last holder and sees that itself.
 // Reported: `.focus()` on what `getElementById` or `querySelector` gives for the element of a pane, directly or through a `const`/`let`.
 const PANE_ID = /^#?platform-(main$|side-)/;
 
@@ -20,7 +20,7 @@ export default {
   meta: {
     type: 'problem',
     docs: { description: 'leave a lost focus to the one place that knows which screen is in front' },
-    messages: { direct: 'Call loseFocus (LoseFocusContext) instead of focusing a screen of the tab: it can stand behind another one, or have no place yet.' },
+    messages: { direct: 'Do not focus a screen of the tab: it can stand behind another one, or have no place yet. Leave the focus lost; usePanes gives it to the screen in front.' },
     schema: [],
   },
   create(context) {

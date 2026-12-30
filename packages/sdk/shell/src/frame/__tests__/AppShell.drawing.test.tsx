@@ -3,7 +3,7 @@ import { Profiler, useContext, useLayoutEffect } from 'react';
 import { PlatformPageOneLineHead } from '@ap/components';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
 import * as shell from '../../tabs/__tests__/test-support';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
@@ -358,7 +358,7 @@ it('closing to a plain pair moves focus from the dock handle to a remaining card
   await act(async () => { shell.main.closeSide('s2'); });
   expect(dock()).toBeNull();
   expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBeTruthy();
-  expect(document.activeElement).toBe(first());
+  await waitFor(() => { expect(document.activeElement).toBe(first()); });
 });
 
 it.each([1208, 500])('Back and Forward keep the group in front at width %i', async widthInTest => {
@@ -1706,4 +1706,91 @@ it('keeps the promoted screen visible in the fallback if drawing the remaining d
   await within(first()).findByRole('textbox', { name: 'b note' });
   expect(side('s2').hidden).toBe(false);
   expect(side('s2').querySelector('input') === kept).toBe(true);
+});
+
+/** The one card that is worked in; the skip link goes there. */
+const workedIn = () => {
+  const card = [first(), ...document.querySelectorAll<HTMLElement>('[data-side-screen]')].filter(card => card.dataset.working === 'true');
+  act(() => { screen.getByRole('link', { name: '본문으로 건너뛰기' }).click(); });
+  return [card.map(({ id }) => id), document.activeElement?.id];
+};
+it('a request that keeps the focus where it is does not take the screen being worked in back from a later focus', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  const note = await within(first()).findByRole('textbox', { name: 'a note' });
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  act(() => { note.focus(); });
+  probe.holdList = true;
+  await act(async () => { shell.main.closeSide('s2'); });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
+  act(() => { side('s1').focus(); });
+  await act(async () => { probe.holdList = false; probe.releaseList!(); });
+  await waitFor(() => { expect(shell.main.focusRequest).toBeNull(); });
+  expect(document.activeElement).toBe(side('s1'));
+  expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
+});
+
+describe('a tab that Firefox chooses at the release', () => {
+  const tabOf = (id: string) => dock()!.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`)!;
+  /** Two cells: s2 is behind the first screen and s3 behind s1. The focus is on s1. */
+  const twoCells = async () => {
+    seed(split(group(['p0', 's2'], 'p0'), group(['s1', 's3'], 's1')), ['s1', 's2', 's3']);
+    await waitFor(() => { expect(dock()?.querySelectorAll('[data-tab-panel-id]')).toHaveLength(4); });
+    await waitFor(() => { expect(side('s1')).toBeVisible(); });
+    act(() => { side('s1').focus(); });
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  };
+
+  it('keeps the choice in another cell, whatever makes the next one', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    await userEvent.click(tabOf('s3'));
+    expect([side('s2').hidden, side('s3').hidden]).toEqual([false, false]);
+    expect(workedIn()).toEqual([['platform-side-s3'], 'platform-side-s3']);
+    await userEvent.click(tabOf('p0'));
+    fireEvent.contextMenu(tabOf('s1'));
+    expect([first().hidden, side('s1').hidden]).toEqual([false, false]);
+  });
+
+  it('leaves a later press on a card, which moves no focus, the screen that is worked in', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    fireEvent.pointerDown(side('s1'));
+    await shell.settle();
+    expect(tabOf('s2')).toHaveFocus();
+    expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
+  });
+
+  it('leaves a later focus the screen that is worked in', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    act(() => { side('s1').focus(); });
+    await shell.settle();
+    expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
+  });
+});
+
+it('the menu of a tab with no press before it works in the screen of that tab', async () => {
+  seed(split(group(['p0', 's2'], 'p0'), group(['s1'])), ['s1', 's2']);
+  const tab = await waitFor(() => { const at = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s2"]'); expect(at).toBeTruthy(); return at!; });
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  act(() => { side('s1').focus(); });
+  fireEvent.contextMenu(tab);
+  await waitFor(() => { expect(side('s2')).toBeVisible(); });
+  expect(side('s2')).toHaveAttribute('data-working', 'true');
+});
+
+it('a request that keeps the focus on the tab of a screen leaves that screen in front as the area gets narrow', async () => {
+  seed(split(group(['s1']), group(['p0']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  act(() => { side('s1').focus(); });
+  const tab = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+  act(() => { tab.focus(); });
+  probe.holdList = true;
+  await act(async () => { shell.main.closeSide('s2'); });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
+  resize(500);
+  await act(async () => { probe.holdList = false; probe.releaseList!(); });
+  await waitFor(() => { expect(shell.main.focusRequest).toBeNull(); });
+  await shell.settle();
+  expect([first().hidden, side('s1').hidden]).toEqual([false, true]);
 });
