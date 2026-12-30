@@ -423,8 +423,8 @@ export default function ComparePanel({
                     {leadResult && waferResult && ' · '}{waferResult}
                   </span>}
                   {trailingResult && <span className="@container min-w-0 flex-1">
-                    <span className="hidden truncate text-start text-xs @min-[2rem]:block">
-                      {primaryResult && '\u00a0· '}{trailingResult}
+                    <span className="hidden overflow-hidden text-ellipsis whitespace-pre text-start text-xs @min-[2rem]:block">
+                      {primaryResult && ' · '}{trailingResult}
                     </span>
                   </span>}
                 </span>
