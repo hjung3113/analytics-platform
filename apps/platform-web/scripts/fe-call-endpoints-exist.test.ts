@@ -1,7 +1,8 @@
+// @vitest-environment node
 /**
  * FE→BE reverse drift check (post-#21 hotfix).
  *
- * Inverse of `packages/feature/screens/src/__tests__/vite-proxy-completeness.test.ts`:
+ * Inverse of `./feature-proxy-completeness.test.ts`:
  * that test catches "BE shipped a route, FE proxy missing"; this one catches
  * "FE called an endpoint, BE never registered it". The bug it would have
  * caught: Slice 3 #21 shipped `useWorkspaceActors` calling `GET /actors` —
@@ -18,10 +19,11 @@
  *     form — `app.route({ url: '/foo' })` or `app.get('/foo', ...)` — or
  *     listed in KNOWN_FE_ONLY.
  *
- * Pure file-read assertion. No DB, no server boot. Always runs.
+ * Pure file-read assertion. No DB or server boot. Runs in Platform test.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 // FE-only routes (SPA-served, no BE counterpart). `/login` would be a typical
@@ -36,8 +38,7 @@ const KNOWN_FE_ONLY = new Set<string>([
 ]);
 
 // Roots of the monorepo + the two relevant trees.
-// __dirname = apps/platform-api/src/__tests__  →  repoRoot = ../../../..
-const REPO_ROOT = path.resolve(__dirname, '../../../..');
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const FE_SRC = path.join(REPO_ROOT, 'packages/feature/screens/src');
 const BE_SRC = path.join(REPO_ROOT, 'apps/platform-api/src');
 

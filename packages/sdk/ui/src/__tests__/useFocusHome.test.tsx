@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from '../components/shadcn/alert-dialog';
 import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/shadcn/dropdown-menu';
-import { isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, registerFocusHome, setLastFocusHolder } from '../focusHome';
+import { finishPopupFocusReturn, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, registerFocusHome, setLastFocusHolder } from '../focusHome';
 import { useFocusHome } from '../useFocusHome';
 
 afterEach(cleanup);
@@ -16,6 +16,105 @@ function Home({ name, children }: { name: string; children: ReactNode }) { retur
 function Claims() { const own = useRef<HTMLButtonElement>(null); useLayoutEffect(() => own.current?.focus(), []); return <button ref={own} type="button">claims</button>; }
 const button = (name: string) => screen.getByRole('button', { name });
 const hasFocus = (node: Element) => document.activeElement === node;
+
+it('adds no document listeners when a surface itself has focus and is the only home', () => {
+  const frame = document.body.appendChild(document.createElement('iframe'));
+  const doc = frame.contentDocument!;
+  const surface = doc.body.appendChild(doc.createElement('div'));
+  surface.tabIndex = -1;
+  const listen = vi.spyOn(doc, 'addEventListener');
+  try {
+    surface.addEventListener('focusin', event => registerFocusHome(surface, surface, event));
+    surface.focus();
+    expect(doc.activeElement === surface).toBe(true);
+    expect(listen.mock.calls.map(([type]) => type)).toEqual([]);
+  } finally {
+    listen.mockRestore();
+    frame.remove();
+  }
+});
+
+it.each(['during the next focus event', 'after removing the focused home without blur'])(
+  'watches the newly focused control when the last holder registers %s', async registration => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const doc = frame.contentDocument!;
+    const home = doc.body.appendChild(doc.createElement('div'));
+    const control = doc.body.appendChild(doc.createElement('button'));
+    const fallback = doc.body.appendChild(doc.createElement('button'));
+    const choose = vi.fn(() => fallback);
+    home.tabIndex = -1;
+    home.addEventListener('focusin', event => registerFocusHome(home, home, event));
+    let stop: (() => void) | undefined;
+    const register = () => { stop = setLastFocusHolder(choose, doc); };
+    try {
+      home.focus();
+      expect(doc.activeElement === home).toBe(true);
+      if (registration === 'during the next focus event') {
+        await Promise.resolve();
+        control.addEventListener('focusin', register, { once: true });
+        control.focus();
+      } else {
+        home.remove();
+        control.focus();
+        register();
+      }
+      await settle();
+      expect(doc.activeElement === control).toBe(true);
+      expect(choose).not.toHaveBeenCalled();
+      control.remove();
+      await settle();
+      expect(choose).toHaveBeenCalledOnce();
+      expect(doc.activeElement === fallback).toBe(true);
+    } finally {
+      stop?.();
+      frame.remove();
+    }
+  },
+);
+
+it.each(['only home', 'area leaves during the wait', 'last holder unregisters during the wait', 'last holder is replaced during the wait'])(
+  'reads no active element after the page closes with a popup return owed (%s)', async scenario => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const doc = frame.contentDocument!;
+    const area = doc.body.appendChild(doc.createElement('div'));
+    const popup = area.appendChild(doc.createElement('div'));
+    const item = popup.appendChild(doc.createElement('button'));
+    const choose = vi.fn(() => area);
+    area.tabIndex = -1;
+    if (scenario === 'area leaves during the wait') {
+      area.addEventListener('focusin', event => registerFocusHome(area, event.target as Element, event));
+    }
+    popup.addEventListener('focusin', event => registerFocusHome(popup, item, event, true));
+    const unregister = scenario.startsWith('last holder') ? setLastFocusHolder(choose, doc) : undefined;
+    let unregisterReplacement: (() => void) | undefined;
+    try {
+      item.focus();
+      expect(doc.activeElement === item).toBe(true);
+      popup.remove();
+      await Promise.resolve();
+      expect(doc.activeElement === doc.body).toBe(true);
+      expect(choose).not.toHaveBeenCalled();
+
+      if (scenario === 'last holder is replaced during the wait') unregisterReplacement = setLastFocusHolder(choose, doc);
+      else unregister?.();
+      area.remove();
+      await Promise.resolve();
+      const reads = vi.spyOn(doc, 'activeElement', 'get');
+      try {
+        finishPopupFocusReturn(popup);
+        await settle();
+        expect(reads).not.toHaveBeenCalled();
+        expect(choose).not.toHaveBeenCalled();
+      } finally {
+        reads.mockRestore();
+      }
+    } finally {
+      unregisterReplacement?.();
+      unregister?.();
+      frame.remove();
+    }
+  },
+);
 
 for (const strict of [false, true]) {
   const show = (node: ReactNode) => strict ? <StrictMode>{node}</StrictMode> : node;

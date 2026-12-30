@@ -1,5 +1,5 @@
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, nextFrames, query, signInAs } from './support';
 import type { Page } from '@playwright/test';
 
 type Gate = { arm(): void; waiting(name: 'comments' | 'delete'): boolean; release(name: 'comments' | 'delete'): void };
@@ -86,4 +86,86 @@ test('서랍에서 연 확인 대화상자는 버튼이 처리 중이고 뒤의 
   await answers.release('delete');
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+});
+
+for (const key of ['Escape', 'F2', 'F3']) {
+  test(`중첩 팝오버가 닫힐 때 바깥 대화상자에 포커스 링이 생기지 않는다 (${key})`, async ({ page }) => {
+    await page.goto('/src/dev/fixtures/held-surfaces/index.html?scene=drawer');
+    await page.getByRole('button', { name: 'SNTL-DRAWER-ACTION' }).click();
+    const dialog = page.getByRole('dialog', { name: '초안 편집' });
+    const trigger = dialog.getByRole('button', { name: '초안 도움말' });
+    await trigger.press('Enter');
+    const popup = page.getByText('SNTL-DRAFT-POPOVER', { exact: true });
+    await expect(popup).toBeFocused();
+    await trigger.evaluate(opener => {
+      const node = opener.closest('[role=dialog]')!;
+      const frames: boolean[] = [];
+      const arrivals: string[] = [];
+      const note = (event: FocusEvent) => {
+        arrivals.push(event.target === node ? 'dialog' : (event.target as HTMLElement).textContent ?? '');
+      };
+      document.addEventListener('keydown', () => {
+        document.addEventListener('focusin', note);
+        const sample = () => {
+          const style = getComputedStyle(node);
+          frames.push(document.activeElement === node && style.outlineStyle !== 'none' && style.outlineWidth !== '0px');
+          if (frames.length < 8 || document.activeElement !== opener) requestAnimationFrame(sample);
+          else {
+            document.removeEventListener('focusin', note);
+            node.setAttribute('data-focus-frames', JSON.stringify({ frames, arrivals }));
+          }
+        };
+        requestAnimationFrame(sample);
+      }, { capture: true, once: true });
+    });
+    await page.keyboard.press(key);
+    await expect(popup).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(dialog).toHaveAttribute('data-focus-frames', /./);
+    const { frames, arrivals } = JSON.parse((await dialog.getAttribute('data-focus-frames'))!) as {
+      frames: boolean[];
+      arrivals: string[];
+    };
+    expect(frames).not.toContain(true);
+    expect(arrivals).toEqual(['초안 도움말']);
+  });
+}
+
+test('HW Time 선택 칩의 메뉴는 뒤로 간 뒤에도 방향키로 이동할 수 있다', async ({ page }, testInfo) => {
+  await signInAs(page, 'engineer');
+  await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00'
+    + '&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=moduleMotions&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105');
+  await expect(page.getByRole('img', { name: '설비별 평균: 평균', exact: true })).toBeVisible();
+  const chip = page.locator('[data-analysis-chip-action="motionEquipment"]');
+  await page.getByRole('button', { name: '설비 PHOTO0103 외 1', exact: true }).press('Enter');
+  const editor = page.getByRole('dialog', { name: '설비 PHOTO0103 외 1', exact: true });
+  const equipment = editor.getByRole('checkbox', { name: 'PHOTO0103', exact: true });
+  await expect(equipment).toBeChecked();
+  await equipment.press('Space');
+  await expect(equipment).not.toBeChecked();
+  await editor.getByRole('button', { name: '적용', exact: true }).press('Enter');
+  await expect(editor).toBeHidden();
+  await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
+
+  await chip.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  const other = page.getByRole('menuitem', { name: '다른 분석', exact: true });
+  await other.focus();
+  await expect(other).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('menu')).toHaveCount(2);
+  await expect(page.getByRole('menuitem', { name: '설비 상세', exact: true })).toBeFocused();
+
+  await page.goBack();
+  await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0103', 'PHOTO0105']);
+  await nextFrames(page);
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await evidence(page, testInfo, 'selection-chip-menu-after-back');
+  await expect.soft(menu).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem').and(menu.locator(':not([aria-disabled="true"])')).first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(chip).toBeFocused();
 });

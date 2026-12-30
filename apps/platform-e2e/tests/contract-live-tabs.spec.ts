@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { loaded, PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
-import { evidence, mainHeading, query } from './support';
+import { evidence, mainHeading, nextFrames, query } from './support';
 
 // In-app tabs (#4523, ADR-0190): the browser owns what jsdom cannot see here — history, reloads, a pasted address and real widths.
 const CHARTS = '/mars/chart-catalog?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&kind=pareto';
@@ -208,6 +208,31 @@ test('입력하던 탭을 닫으면 먼저 묻고, 머무르면 입력이 그대
   await expect(mainHeading(page)).not.toHaveText('생산성 개요');
   await expect(strip(page)).toHaveCount(0);
 });
+
+for (const key of ['Enter', 'Escape']) {
+  test(`확인 창을 ${key}로 닫으면 탭에 이름표 없이 포커스가 돌아온다`, async ({ page }, testInfo) => {
+    await page.goto(CHARTS);
+    await menu(page, '생산성 개요').click();
+    await expectShown(page, '생산성 개요', 2);
+    await page.getByRole('button', { name: '응답 시나리오', exact: true }).click();
+    const simulation = page.getByTestId('edit-simulation');
+    await simulation.getByRole('checkbox', { name: '편집 중 시뮬레이션', exact: true }).click();
+    await simulation.getByRole('textbox', { name: '변경 내용', exact: true }).fill('규칙 A 수정');
+    await page.keyboard.press('Escape');
+
+    const activeTab = tab(page, '생산성 개요');
+    await activeTab.press('Delete');
+    const question = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
+    await expect(question.getByRole('button', { name: '머무르기', exact: true })).toBeFocused();
+    await page.keyboard.press(key);
+
+    await expect(question).toBeHidden();
+    await expect(activeTab).toBeFocused();
+    await nextFrames(page);
+    expect(await activeTab.getAttribute('data-state')).toBe('closed');
+    await evidence(page, testInfo, 'tab-after-close');
+  });
+}
 
 test('메뉴와 목록에서 고른 탭은 그것이 닫힌 뒤 한 번만 포커스를 받는다', async ({ page }) => {
   await page.goto(PRODUCTIVITY);

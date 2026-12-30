@@ -16,6 +16,11 @@ export function trackNameTagFocus(doc: Document) {
   }, true);
 }
 
+export function forgetNameTagNavigationKey(doc: Document) {
+  const state = focusByDocument.get(doc);
+  if (state) state.key = undefined;
+}
+
 export function shouldOpenNameTagOnFocus(element: HTMLElement) {
   return focusByDocument.get(element.ownerDocument)?.key !== undefined && element.matches(':focus-visible');
 }

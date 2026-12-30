@@ -2,15 +2,16 @@ import { blockRepeatsExceptTyping, isKeyPress } from './keyPress';
 
 const COVERING_ATTRIBUTES = ['hidden', 'inert', 'aria-hidden'];
 
+type Home = { element: HTMLElement; returns: boolean };
 type Watch = {
   target: Element;
-  homes: HTMLElement[];
+  homes: Home[];
   event?: Event;
   departure?: { destination: Element | null };
   fallback: LastHolder | null;
 };
 type Loss = {
-  homes: HTMLElement[];
+  homes: Home[];
   restore: HTMLElement | null;
   fallback: LastHolder | null;
   candidate?: HTMLElement | null;
@@ -50,10 +51,12 @@ function createFocusHome(doc: Document) {
   let resources: 'off' | 'arrivals' | 'watch' | 'loss' = 'off';
 
   const active = () => doc.activeElement === doc.body ? null : doc.activeElement;
+  const hasTaker = ({ target, homes, fallback }: Watch) =>
+    homes.some(({ element }) => element !== target && element.isConnected) || (fallback !== null && fallback === lastHolder);
   // A press, a key or a blur matters only to a loss or to a focus somebody would take over; claims alone need arrivals.
   const watchListeners = { blur: onBlur, pointerdown: onPress, mousedown: onPress, keydown: onKey } as const;
   function sync() {
-    const next = loss ? 'loss' : watch && (watch.homes.length || (lastHolder && watch.fallback === lastHolder)) ? 'watch'
+    const next = loss ? 'loss' : watch && hasTaker(watch) ? 'watch'
       : lastHolder || claims.size ? 'arrivals' : 'off';
     if (next === resources) return;
     if (resources === 'off') doc.addEventListener('focusin', onFocusIn, true);
@@ -84,6 +87,20 @@ function createFocusHome(doc: Document) {
     task = undefined;
     sync();
   }
+  function syncWatch() {
+    const current = watch;
+    if (current && !hasTaker(current)) {
+      if (loss) {
+        if (!current.target.isConnected) { end(); return; }
+      } else {
+        // The outer homes of the same focus event can still register.
+        queueMicrotask(() => {
+          if (watch === current && !loss && !hasTaker(current)) end();
+        });
+      }
+    }
+    sync();
+  }
   function claim(target: Element, held: boolean) {
     for (const listener of [...claims]) {
       if ((active() ?? doc.body) !== target) break;
@@ -100,12 +117,8 @@ function createFocusHome(doc: Document) {
     // Returning to the window can report the focus that the document retained.
     if (loss && watch?.target === target && !watch.departure) return;
     end();
-    const arrival: Watch = { target, event, homes: [], fallback: lastHolder };
-    watch = arrival;
-    sync();
-    queueMicrotask(() => {
-      if (watch === arrival && !arrival.homes.length && !arrival.fallback) end();
-    });
+    watch = { target, event, homes: [], fallback: lastHolder };
+    syncWatch();
     claim(target, false);
   }
   function onPress() {
@@ -114,8 +127,8 @@ function createFocusHome(doc: Document) {
     if (loss) {
       end();
       if (target && current?.target === target) {
-        if (current.homes.length || lastHolder) watch = { target, homes: current.homes, fallback: lastHolder };
-        sync();
+        watch = { target, homes: current.homes, fallback: lastHolder };
+        syncWatch();
       }
       claim(target ?? doc.body, !!target && current?.target === target);
     } else if (current && (current.departure || !current.target.isConnected) && target !== current.target) {
@@ -167,7 +180,15 @@ function createFocusHome(doc: Document) {
       } else {
         const origin = leaving.target;
         if (target || canTakeFocus(leaving.target)) { end(); return; }
-        if (!afterTask && leaving.departure?.destination?.isConnected) { nextTask(); return; }
+        // A passive cleanup can enqueue Radix's autofocus timer after our own timer would run.
+        if (leaving.homes.some(({ element, returns }) => returns && !element.isConnected)) {
+          if (!hasTaker(leaving)) end();
+          return;
+        }
+        if (!afterTask && leaving.departure?.destination?.isConnected) {
+          nextTask();
+          return;
+        }
         clearTimeout(task);
         task = undefined;
         const previous = loss;
@@ -202,16 +223,18 @@ function createFocusHome(doc: Document) {
     }
     if (watch) return;
 
-    const hold = (element: HTMLElement | null) => {
+    const hold = (element: HTMLElement | null, home?: Home) => {
       if (!canTakeFocus(element) || element.ownerDocument !== doc) return false;
-      watch = { target: element, homes: current.homes, fallback: lastHolder };
+      // Keep the holding home registered in case it leaves before focus moves again.
+      const homes = home ? [home, ...current.homes] : current.homes;
+      watch = { target: element, homes, fallback: lastHolder };
       moveFocus(element, watch);
       if (active() === element || loss !== current) return true;
       watch = null;
       return false;
     };
-    while (current.homes.length) {
-      if (hold(current.homes.shift() ?? null)) return;
+    for (let home = current.homes.shift(); home; home = current.homes.shift()) {
+      if (hold(home.element, home)) return;
     }
     if (!current.fallback || current.fallback !== lastHolder) { end(); return; }
     if (!afterTask && newLoss) { nextTask(); return; }
@@ -234,32 +257,47 @@ function createFocusHome(doc: Document) {
 
   return {
     get held() { return loss ? watch?.target ?? null : null; },
-    watch(home: HTMLElement, target: Element, event: Event) {
+    watch(home: Home, target: Element, event: Event) {
       if (loss && watch?.target === target) return;
       if (active() !== target && (watch?.event !== event || (target.isConnected && !watch.departure))) return;
       if (watch?.event !== event) {
         end();
         watch = { target, event, homes: [], fallback: lastHolder };
       }
-      if (!watch.homes.includes(home)) watch.homes.push(home);
-      sync();
+      if (!watch.homes.some(entry => entry.element === home.element)) watch.homes.push(home);
+      syncWatch();
       const arrival = watch;
       if (!target.isConnected) queueMicrotask(() => { if (watch === arrival) settle(); });
+    },
+    finishReturn(element: Element) {
+      const leaving = watch;
+      if (!leaving || element.isConnected) return;
+      queueMicrotask(() => {
+        if (watch !== leaving || element.isConnected) return;
+        const index = leaving.homes.findIndex(home => home.element === element);
+        if (index === -1) return;
+        leaving.homes.splice(index, 1);
+        settle(true);
+        syncWatch();
+      });
     },
     blur,
     setLastHolder(choose: () => HTMLElement | null) {
       const registration = { choose };
       const target = active();
-      if (loss && (!watch || watch.target === loss.candidate)) end();
+      if ((loss && (!watch || watch.target === loss.candidate))
+        || (target && watch && (watch.target !== target || watch.departure))) end();
       lastHolder = registration;
-      if (target && !watch) watch = { target, homes: [], fallback: registration };
-      else if (watch && watch.target === target && !watch.departure) watch.fallback = registration;
-      sync();
+      if (target) {
+        watch ??= { target, homes: [], fallback: registration };
+        watch.fallback = registration;
+      }
+      syncWatch();
       return () => {
         if (lastHolder !== registration) return;
         lastHolder = null;
-        if ((loss && (!watch || watch.target === loss.candidate)) || (watch && !watch.homes.length && !loss)) end();
-        sync();
+        if (loss && (!watch || watch.target === loss.candidate)) end();
+        else syncWatch();
       };
     },
     layoutSettled() { queueMicrotask(() => settle(false, true)); },
@@ -281,10 +319,17 @@ function getState(doc: Document) {
 }
 
 /** Registers a focus home during one React focus event, in inner-to-outer order. */
-export function registerFocusHome(home: HTMLElement, target: Element, nativeEvent: Event): void {
+export function registerFocusHome(home: HTMLElement, target: Element, nativeEvent: Event, returns = false): void {
   const doc = home.ownerDocument;
-  if (target === home || target.ownerDocument !== doc || !doc.body) return;
-  getState(doc).watch(home, target, nativeEvent);
+  if (target.ownerDocument !== doc || !doc.body) return;
+  getState(doc).watch({ element: home, returns }, target, nativeEvent);
+}
+
+/** Lets the remaining homes act once the detached popup's autofocus callback and default have run. */
+export function finishPopupFocusReturn(target: EventTarget | null): void {
+  if (!target || !('nodeType' in target) || target.nodeType !== 1) return;
+  const element = target as Element;
+  docs.get(element.ownerDocument)?.finishReturn(element);
 }
 
 /** Reports a React blur to the same document watch. */

@@ -2,11 +2,46 @@ type Finish<E> = (commit?: E) => void;
 export type HeldHand = { cancel: () => void };
 
 const hands = new WeakMap<Window, HeldHand>();
+const escapePresses = new WeakMap<Window, { on: HTMLElement; release: () => void }>();
 const spentPresses = new WeakSet<PointerEvent>();
 
 export function canHold(on: HTMLElement, press: PointerEvent | KeyboardEvent) {
   const window = on.ownerDocument.defaultView;
   return Boolean(window && !hands.has(window) && (!('pointerId' in press) || !spentPresses.has(press)));
+}
+
+/** The surface that took Escape owns the repeats after its hand has finished. */
+function keepEscape(on: HTMLElement, window: Window) {
+  const document = on.ownerDocument;
+  escapePresses.get(window)?.release();
+  function release() {
+    escapePresses.delete(window);
+    window.removeEventListener('keydown', down, true);
+    window.removeEventListener('keyup', up, true);
+    window.removeEventListener('blur', blur, true);
+    window.removeEventListener('visibilitychange', visibility, true);
+  }
+  function down(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (!event.repeat) { release(); return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function up(event: KeyboardEvent) { if (event.key === 'Escape') release(); }
+  function blur(event: FocusEvent) { if (event.target === window) release(); }
+  function visibility() { if (document.hidden) release(); }
+  escapePresses.set(window, { on, release });
+  window.addEventListener('keydown', down, true);
+  window.addEventListener('keyup', up, true);
+  window.addEventListener('blur', blur, true);
+  window.addEventListener('visibilitychange', visibility, true);
+}
+
+export function releaseHeldEscape(on: HTMLElement | null) {
+  const window = on?.ownerDocument.defaultView;
+  if (!window) return;
+  const press = escapePresses.get(window);
+  if (press?.on === on) press.release();
 }
 
 function takeHand(on: HTMLElement, press: PointerEvent | KeyboardEvent, finish: Finish<PointerEvent | KeyboardEvent>,
@@ -17,10 +52,11 @@ function takeHand(on: HTMLElement, press: PointerEvent | KeyboardEvent, finish: 
   if (!window || !canHold(on, press)) return;
 
   const hand = { cancel: () => end() };
-  function end(commit?: PointerEvent | KeyboardEvent) {
+  function end(commit?: PointerEvent | KeyboardEvent, byEscape = false) {
     if (!window || hands.get(window) !== hand) return;
     hands.delete(window);
     for (const [type, listener] of listeners) window.removeEventListener(type, listener as EventListener, true);
+    if (byEscape) keepEscape(on, window);
     if (pointer && on.hasPointerCapture?.(pointer.pointerId)) on.releasePointerCapture(pointer.pointerId);
     finish(commit);
   }
@@ -29,10 +65,11 @@ function takeHand(on: HTMLElement, press: PointerEvent | KeyboardEvent, finish: 
     end();
   }
   function keyDown(event: KeyboardEvent) {
-    if (takesEscape && event.key === 'Escape' && !event.defaultPrevented) {
+    // A press that began before the hand took hold belongs to whoever took it then.
+    if (takesEscape && event.key === 'Escape' && !event.repeat && !event.defaultPrevented) {
       event.preventDefault();
-      event.stopPropagation();
-      end();
+      event.stopImmediatePropagation();
+      end(undefined, true);
     } else if (key && event.code === key.code && event.target === on && !event.defaultPrevented) {
       repeat?.(event);
     }

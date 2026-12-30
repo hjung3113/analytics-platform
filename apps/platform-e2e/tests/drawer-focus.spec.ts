@@ -249,9 +249,17 @@ test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초�
       const button = document.createElement('button');
       node.append(button);
       button.focus();
+      node.setAttribute('data-test-focus-arrivals', '0');
+      node.addEventListener('focusin', event => {
+        if (event.target === node) {
+          const arrivals = Number(node.getAttribute('data-test-focus-arrivals'));
+          node.setAttribute('data-test-focus-arrivals', String(arrivals + 1));
+        }
+      });
     });
     await dialog.evaluate(node => { node.lastElementChild!.remove(); });
     await expect(dialog).toBeFocused();
+    await expect(dialog).toHaveAttribute('data-test-focus-arrivals', '1');
     await dialog.getByRole('button', { name: '취소', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(opener).toBeFocused();
@@ -288,14 +296,31 @@ test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초�
       await expect(page.getByRole('tab', { selected: true })).toBeFocused();
     });
 
-    // A known limit: the list is drawn outside the drawer's own DOM, so the drawer notices only its next content change.
-    test('열린 목록 안의 컨트롤이 사라지면 서랍 내용이 바뀔 때 선택된 탭이 받는다', async ({ page }) => {
-      await page.getByRole('button', { name: '서랍 안 목록' }).click();
+    test('열린 목록 안의 컨트롤이 사라지면 목록이 초점을 받는다', async ({ page }) => {
+      const opener = page.getByRole('button', { name: '서랍 안 목록' });
+      await opener.click();
+      const popover = page.getByRole('dialog').filter({ hasText: /^목록 내용/ });
       await page.getByRole('button', { name: '사라지는 동작' }).press('Enter');
       await expect(page.getByRole('button', { name: '사라지는 동작' })).toHaveCount(0);
-      await expect(page.locator('body')).toBeFocused();
+      await expect(popover).toBeFocused();
       await press(page, '본문 동작 전환');
       await expect(page.getByRole('tab', { selected: true })).toBeFocused();
+    });
+
+    test('목록이 비활성 버튼의 초점을 잠시 맡고 버튼이 켜지면 돌려준다', async ({ page }) => {
+      const opener = page.getByRole('button', { name: '서랍 안 목록' });
+      await opener.click();
+      const popover = page.getByRole('dialog').filter({ hasText: /^목록 내용/ });
+      const action = popover.getByRole('button', { name: '사라지는 동작' });
+      await action.focus();
+      // Exercise the browser's native blur when pending work disables the focused control.
+      await action.evaluate((node: HTMLButtonElement) => { node.disabled = true; });
+      await expect(popover).toBeFocused();
+      await action.evaluate((node: HTMLButtonElement) => { node.disabled = false; });
+      await expect(action).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(popover).toBeHidden();
+      await expect(opener).toBeFocused();
     });
   });
 });

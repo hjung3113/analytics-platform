@@ -4,6 +4,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../utils/cn.js';
 import { SELECT_CONTENT_MOTION } from '../../utils/motion.js';
+import { composePopupFocus } from '../../useFocusHome';
 
 const ScopedSelectRoot = withScopedOverlay(SelectPrimitive.Root);
 // Radix 2.3 replays onValueChange("") from the hidden native select's effect right after a consumer-driven value
@@ -126,7 +127,7 @@ export const SelectContent = React.forwardRef<
       )}
       position={position}
       {...props}
-      onCloseAutoFocus={onCloseAutoFocus}
+      {...composePopupFocus(props, { onCloseAutoFocus })}
     >
       <SelectScrollUpButton />
       <SelectPrimitive.Viewport
@@ -163,6 +164,7 @@ export const SelectItem = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
+    tabIndex={-1}
     className={cn(
       'relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm text-text-primary outline-hidden',
       'focus:bg-surface-row-hover focus:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
