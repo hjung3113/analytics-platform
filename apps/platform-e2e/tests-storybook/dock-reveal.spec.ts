@@ -28,7 +28,7 @@ const read = (page: Page) => page.evaluate(async () => {
     observer.observe(at);
   });
   return {
-    focus: at.getAttribute('aria-label') ?? at.textContent, tab: at.getAttribute('role') === 'tab',
+    focus: at.getAttribute('aria-label') ?? at.textContent, part: at.getAttribute('role') === 'tab' ? 'tab' : at.closest('.dv-tabs-and-actions-container') ? 'head' : 'content',
     // The dock's own frames clip and must stay: the layout, its groups and the boxes that hold the panels.
     frames: Array.from(document.querySelectorAll('[data-dock-layout], [data-dock-group], .dv-render-overlay')).filter(frame => frame.scrollLeft || frame.scrollTop).length,
     boxes, line: Math.round(split.scrollLeft), area: Math.round(area?.scrollLeft ?? 0),
@@ -84,10 +84,11 @@ for (const { name, ...size } of SIZES) {
     await setLine(page, 99_999);
     expect(await go('Shift+Tab')).toBe('끝');
     // Through every stop to the tab of the wide pane, and forward again to the tab of the next one.
-    for (let i = 0; i < 8 && !steps.at(-1)!.up.tab; i++) await go('Shift+Tab');
+    for (let i = 0; i < 8 && steps.at(-1)!.up.part !== 'tab'; i++) await go('Shift+Tab');
     expect(steps.map(({ up }) => up.focus)).toEqual(expect.arrayContaining(['중간', '처음', '넓은 칸']));
+    expect(steps.map(({ up }) => up.part)).toContain('head');
     await go('Tab');
-    for (let i = 0; i < 8 && !steps.at(-1)!.up.tab; i++) await go('Tab');
+    for (let i = 0; i < 8 && steps.at(-1)!.up.part !== 'tab'; i++) await go('Tab');
     expect(steps.at(-1)!.up.focus).toBe('옆 칸');
     // Back again, from places where the button is out of sight.
     await setLine(page, 0);
@@ -97,8 +98,9 @@ for (const { name, ...size } of SIZES) {
     await testInfo.attach('steps', { body: table, contentType: 'text/plain' });
     if (process.env.DOCK_REVEAL_LOG) console.log(`## ${name}\n${table}`);
     for (const [i, { step, down, up }] of steps.entries()) {
-      // The dock takes the steps to a tab and from one, and shows all of the control. Inside a pane the browser takes them, and leaves a control alone that shows a little.
-      const byDock = i === 0 || i === steps.length - 1 || down.tab || steps[i - 1]!.up.tab;
+      // The dock takes the steps between a tab, the head and the content of a pane, and shows all of the control. Inside one part the browser takes them,
+      // and leaves a control alone that shows a little. The first step and the last start on a tab.
+      const byDock = down.part === 'tab' || down.part !== (steps[i - 1]?.up.part ?? 'tab');
       expect.soft(byDock ? [down.hidden, down.low] : down.shows, step).toEqual(byDock ? [0, 0] : true);
       expect.soft(up, `${step}, as the key comes up`).toEqual(down);
       expect.soft(down.frames, `${step}, frames that moved`).toBe(0);
