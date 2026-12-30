@@ -102,6 +102,7 @@ export const MCC_COMPARE_MESSAGES = {
   replaceLot: { ko: 'Lot B 바꾸기', en: 'Replace Lot B' },
   findLot: { ko: 'wafer 이름으로 Lot 찾기', en: 'Find a Lot by wafer name' },
   fewerNames: { ko: 'wafer 이름을 더 입력하세요.', en: 'Enter more of the wafer name.' },
+  waferLotLoading: { ko: 'Lot {letter} 읽는 중', en: 'Reading Lot {letter}' },
   waferCount: { ko: 'wafer {count}장', en: '{count} wafers' },
   lotCount: { ko: '{lot} · {count}장', en: '{lot} · {count} wafers' },
   remove: { ko: '{name} 제거', en: 'Remove {name}' },

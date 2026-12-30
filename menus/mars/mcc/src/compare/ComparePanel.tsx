@@ -80,9 +80,6 @@ export default function ComparePanel({
   const views = { elapsed: { lot: elapsedLot, wafer: elapsedWafer }, aligned: { lot: alignedLot, wafer: alignedWafer } };
   const axisViews = views[align ? 'aligned' : 'elapsed'];
   const view = axisViews[mode];
-  useLayoutEffect(() => view.onMove(move => {
-    if (move.phase === 'start' && move.by === 'person') onCompareAction();
-  }), [view, onCompareAction]);
   const focusHome = useFocusHome<HTMLDivElement>();
   const chips = useRef<HTMLDivElement>(null);
   const addField = useRef<HTMLButtonElement>(null);
@@ -165,6 +162,8 @@ export default function ComparePanel({
   }, [order, mode, orderedStats, byId, visible, cards, m]);
 
   const palette = useMemo(() => motionPalette(summary, lang), [summary, lang]);
+  const pendingLetter = cards.find(({ lot }) => lot.loading)?.letter;
+  const waferCountLabel = m('waferCount', { count: visible.length });
   const groups = useMemo(() => mode === 'lot' ? cards.map(({ group: id, label }) => ({ id, label })) : [], [cards, mode]);
   const layers = useMemo(() => buildCompareLayers(rows, {
     revision: owner, align, groups, palette, kinds: summary.kinds, other: m('other'),
@@ -380,25 +379,30 @@ export default function ComparePanel({
       <SegmentedRadio label={m('timeBasis')} value={align ? 'align' : 'elapsed'} onChange={value => changeAxis(value === 'align')}
         options={(['elapsed', 'align'] as const).map(value => ({ value, label: m(value) }))} />
       <PanelOptions options={viewOptions} values={{ minMax }} onChange={(_, value) => field('minMax', value === true)} collapsed />
-      <div ref={chips} className={mode === 'lot'
-        ? 'ms-auto flex min-w-0 items-center gap-1 @max-[1100px]:ms-0 @max-[1100px]:max-w-full @max-[1100px]:flex-wrap'
-        : 'ms-auto flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none px-1.5 py-1 scroll-px-1.5 @max-[1100px]:ms-0 @max-[1100px]:basis-full'}
-        onFocus={event => {
-          const { currentTarget, target } = event;
-          if (mode === 'wafer' && currentTarget.contains(target) && target.matches(':focus-visible')) {
-            target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-          }
-        }}>
-        {mode === 'wafer' && <>
+      <div ref={chips} className="ms-auto flex min-w-0 items-center gap-1 @max-[1100px]:ms-0 @max-[1100px]:max-w-full @max-[1100px]:flex-wrap">
+        {mode === 'lot' ? cards.map(({ seed, label, rows: lotRows, lot }) => <Button key={seed} data-compare-chip={seed}
+          type="button" size="toolbar" variant="outline" className="min-w-0 shrink @max-[1100px]:max-w-full"
+          aria-label={m('remove', { name: label })} aria-description={lot.loading ? m('loading') : undefined}
+          title={label} onClick={() => onChip(seed, () => onRemoveLot(seed))}>
+          <span className="truncate @max-[1100px]:whitespace-normal @max-[1100px]:break-words">{lot.loading ? `${label} · ${m('loading')}` : lot.failed || lot.limited ? label :
+            m('lotCount', { lot: label, count: lotRows.filter(row => !out.has(row.id)).length })}</span> ×
+        </Button>) : <>
           {visible.slice(0, 2).map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
-            type="button" size="toolbar" variant="outline" className="max-w-full shrink-0"
+            type="button" size="toolbar" variant="outline" className="min-w-0 shrink @max-[1100px]:max-w-full"
             aria-label={m('remove', { name: label })} title={label} aria-description={missing ? m('readMissing') : undefined}
             onClick={() => onChip(compareTimelineRowId(id), () => setWaferIncluded(id, false))}>
             <span className="truncate">{label}{missing && <> · {m('readMissing')}</>}</span> ×
           </Button>)}
           <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline">
-              {m('waferCount', { count: visible.length })}<ChevronDown className="size-3.5" aria-hidden />
+            <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline"
+              aria-label={pendingLetter ? m('waferLotLoading', { letter: pendingLetter }) : waferCountLabel}>
+              <span className="grid grid-cols-[max-content]">
+                <span className={`col-start-1 row-start-1 ${pendingLetter ? 'invisible' : ''}`} aria-hidden={!!pendingLetter}>{waferCountLabel}</span>
+                {['A', 'B'].map(letter => <span key={letter}
+                  className={`col-start-1 row-start-1 ${pendingLetter === letter ? '' : 'invisible'}`}
+                  aria-hidden={pendingLetter !== letter}>{m('waferLotLoading', { letter })}</span>)}
+              </span>
+              <ChevronDown className="size-3.5" aria-hidden />
             </Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
               {all.map(({ id, label, missing }) => <DropdownMenuCheckboxItem key={id} checked={!out.has(id)}
@@ -409,16 +413,6 @@ export default function ComparePanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </>}
-        {cards.filter(({ lot }) => mode === 'lot' || lot.loading || lot.limited || lot.failed || lot.empty).map(({ seed, label, rows: lotRows, lot }) => <Button
-          key={seed} data-compare-chip={seed} type="button" size="toolbar" variant="outline"
-          className={mode === 'lot' ? 'min-w-0 shrink @max-[1100px]:max-w-full' : 'shrink-0'}
-          aria-label={m('remove', { name: label })} aria-description={lot.loading ? m('loading') : undefined}
-          title={label} onClick={() => onChip(seed, () => onRemoveLot(seed))}>
-          <span className={mode === 'lot' ? 'truncate @max-[1100px]:whitespace-normal @max-[1100px]:break-words' : 'whitespace-nowrap'}>
-            {lot.loading ? `${label} · ${m('loading')}` : lot.failed || lot.limited ? label :
-              m('lotCount', { lot: label, count: lotRows.filter(row => !out.has(row.id)).length })}
-          </span> ×
-        </Button>)}
         {canAddSelection && <Button ref={mode === 'lot' ? addField : undefined} type="button" variant="outline"
           size="toolbar" onClick={() => onAdd(source.visit.visitId, source.barId)}>{m(addLotKey)}</Button>}
         {knownVisits.length > 0 && <Popover open={findOpen} onOpenChange={setFindOpen}>

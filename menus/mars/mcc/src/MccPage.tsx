@@ -197,7 +197,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
   const [lotNotice, setLotNotice] = useState<LotNotice>(null);
-  const retireLotNotice = useCallback(() => setLotNotice(null), []);
+  const retireLotNotice = () => setLotNotice(null);
   const [jump, setJump] = useState<{ id: string; lotSeed: string; start: number; trigger: HTMLElement } | null>(null);
   const currentJump = useRef<typeof jump>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
