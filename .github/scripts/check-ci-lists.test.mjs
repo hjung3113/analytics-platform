@@ -94,3 +94,20 @@ test('a root package#task override restates the generic task\'s outputs and depe
   }
   assert.deepEqual(missing, [], 'add the generic entries to the override, or state why it differs');
 });
+
+// Count the workflow invocations before the inventory sets discard duplicates.
+test('SDK release and browser commands have one definition each in CI', () => {
+  const ci = uncommented(read('.github/workflows/ci.yml'));
+  for (const [command, expected] of [
+    ['pnpm sdk:pack --out', 2], // Outside consumer and upgrade/kit. The self-test handles its own packs.
+    ['pnpm sdk:consumer-check', 2], // The host outside consumer and the browser fixture.
+    ['node tooling/sdk/sdk-consumer-negatives.mjs', 1],
+    ['node tooling/sdk/sdk-kit.mjs', 1],
+    ['node tooling/sdk/sdk-kit-check.mjs', 1],
+    ['node tooling/sdk/sdk-kit-offline.mjs', 1],
+    ['node tooling/sdk/sdk-upgrade-gate.mjs', 2], // Upgrade and self-test.
+    ['playwright test --config playwright.kit.config.ts', 1],
+  ]) {
+    assert.equal(ci.split(command).length - 1, expected, command);
+  }
+});

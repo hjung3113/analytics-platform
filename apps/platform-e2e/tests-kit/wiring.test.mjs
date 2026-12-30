@@ -7,15 +7,19 @@ import { select } from '../../../.github/scripts/select-e2e.mjs';
 
 const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 
-test('Start kit browser check runs once inside the Playwright shard job', () => {
-  const job = workflow.split('  platform-contracts-e2e-shard:\n')[1].split('\n  platform-contracts-e2e:')[0];
+test('Start kit browser check runs once, in the SDK upgrade gate job from its one pack', () => {
+  const job = workflow.split('  sdk-upgrade-gate:\n')[1].split('\n  sdk-upgrade-gate-selftest:')[0];
   assert.match(job, /image: mcr.microsoft.com\/playwright:/);
   const step = job.split('- name: Start kit browser check\n')[1]?.split('\n      - ')[0];
-  assert.ok(step, 'named browser step exists in the E2E job');
-  assert.match(step, /matrix.shard == 1/);
+  assert.ok(step, 'named browser step exists in the SDK upgrade gate job');
+  assert.equal(workflow.split('playwright test --config playwright.kit.config.ts').length - 1, 1);
+  assert.match(step, /github\.event_name != 'pull_request'/);
   // A failed classification discards its outputs, so the kit gate runs (#3082).
   assert.match(step, /\(needs\.changes\.result == 'success' && needs\.changes\.outputs\.e2e_kit \|\| ''\) != 'false'/);
-  assert.match(step, /pnpm sdk:pack --out/);
+  const pack = job.split('- name: Pack current SDK for upgrade and kit\n')[1]?.split('\n      - ')[0];
+  assert.match(pack, /pnpm sdk:pack --out "\$RUNNER_TEMP\/sdk-release"/);
+  assert.match(step, /out="\$RUNNER_TEMP\/sdk-release"/);
+  assert.doesNotMatch(step, /sdk:pack/);
   assert.match(step, /AP_SDK_KIT_DIR_FILE=.*pnpm sdk:consumer-check/);
   assert.match(step, /export AP_SDK_KIT_DIR=/);
   assert.match(step, /playwright test --config playwright.kit.config.ts/);

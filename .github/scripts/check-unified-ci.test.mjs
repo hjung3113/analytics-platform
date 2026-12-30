@@ -112,7 +112,118 @@ test('the SDK upgrade gate runs on a PR unless sdk=false, and never waits for Pl
   assert.equal(prJobActive(jobs.get('sdk-upgrade-gate-selftest').condition, {}), false, 'the self-test stays off PRs');
   const step = parse(workflow).jobs['platform-static'].steps.find(({ name }) => name === 'SDK release tarballs and outside consumer');
   const sdkTerm = "(github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false')";
-  for (const condition of [step.if, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+  const staticScope = parse(workflow).jobs['platform-static'].env.SDK_RELEASE_CHECKS;
+  assert.ok(step.if.includes("env.SDK_RELEASE_CHECKS == 'true'"), step.if);
+  for (const condition of [staticScope, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+});
+
+const sdkReleaseStep = 'SDK release tarballs and outside consumer';
+const kitStepNames = ['Start kit browser check', 'Upload start kit browser evidence'];
+
+function checkBalancedSdkChecks(yaml) {
+  const jobs = parse(yaml).jobs;
+  const instances = (name) => Object.entries(jobs).flatMap(([id, job]) =>
+    job.steps.filter(step => step.name === name).map(step => ({ id, step })));
+  assert.deepEqual(instances(sdkReleaseStep).map(({ id }) => id), ['platform-static', 'platform-test'],
+    'outside-consumer check has exactly the PR/dispatch and push placements');
+  for (const name of kitStepNames) {
+    assert.deepEqual(instances(name).map(({ id }) => id), ['sdk-upgrade-gate'], `${name} must run once in the upgrade job`);
+  }
+  const { steps, if: upgradeCondition } = jobs['sdk-upgrade-gate'];
+  assert.equal(steps.filter(({ run }) => run?.includes('pnpm sdk:pack --out')).length, 1, 'upgrade and kit share one pack');
+  const pack = steps.find(step => step.id === 'sdk-pack');
+  const upgrade = steps.find(step => step.name === 'SDK upgrade gate');
+  const kit = instances(kitStepNames[0])[0].step;
+  assert.ok(steps.indexOf(pack) < steps.indexOf(kit) && steps.indexOf(kit) < steps.indexOf(upgrade),
+    'pack precedes both readers and standalone browser evidence precedes the upgrade browsers');
+  assert.match(pack.run, /pnpm sdk:pack --out "\$RUNNER_TEMP\/sdk-release"/);
+  assert.equal(upgrade.run, 'node tooling/sdk/sdk-upgrade-gate.mjs "$RUNNER_TEMP/sdk-release"');
+  assert.match(kit.run, /out="\$RUNNER_TEMP\/sdk-release"/);
+  assert.match(kit.run, /AP_SDK_KIT_DIR_FILE="\$kit_dir_file" pnpm sdk:consumer-check "\$out"\n\s*export AP_SDK_KIT_DIR="\$\(cat "\$kit_dir_file"\)"\n\s*pnpm --filter @ap\/platform-e2e exec playwright test --config playwright.kit.config.ts/);
+  const upload = instances(kitStepNames[1])[0].step;
+  assert.ok(steps.indexOf(kit) < steps.indexOf(upload) && steps.indexOf(upload) < steps.indexOf(upgrade), 'upload the standalone report before the upgrade suite writes there');
+  assert.equal(upload.with.name, 'platform-start-kit-browser-report');
+  assert.equal(upload.with.path, [
+    'apps/platform-e2e/playwright-report/kit/',
+    'apps/platform-e2e/contract-report/kit/results.json',
+    'apps/platform-e2e/test-results/kit/',
+    '',
+  ].join('\n'));
+  assert.equal(upload.with['retention-days'], 14);
+  assert.deepEqual(jobs['sdk-upgrade-gate'].needs, ['changes', 'platform-typecheck'], 'reuse the typecheck runner slot on PRs');
+  assert.equal(jobs['sdk-upgrade-gate-selftest'].needs, 'changes', 'the self-test has no input from Platform static');
+  assert.ok(jobs['platform-workspace'].needs.includes('platform-test'), 'required workspace consumes the push SDK result');
+  assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
+  assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
+
+  for (const [eventName, changesOutputs, changesResult, release, runsUpgrade, runsKit] of [
+    ['pull_request', { code: 'false', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
+    ['pull_request', { code: 'true', sdk: 'true', e2e: 'all' }, 'success', ['platform-static'], true, false],
+    ['pull_request', { code: 'true', sdk: 'false', e2e: 'all' }, 'success', [], false, false],
+    ['pull_request', { code: 'true', sdk: 'true', e2e: 'none' }, 'success', ['platform-static'], true, false],
+    ['pull_request', { code: 'true', sdk: 'false', e2e: 'none' }, 'success', [], false, false],
+    ['push', { code: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-test:2'], true, true],
+    ['workflow_dispatch', { code: 'true', full: 'true', e2e: 'all', e2e_kit: 'true' }, 'success', ['platform-static'], true, true],
+    ...['pull_request', 'push', 'workflow_dispatch'].map(event => [
+      event, { code: 'false', sdk: 'false', e2e: 'none', e2e_kit: 'false' }, 'failure',
+      [event === 'push' ? 'platform-test:2' : 'platform-static'], true, event !== 'pull_request',
+    ]),
+  ]) {
+    const options = { eventName, changesOutputs, changesResult };
+    const label = JSON.stringify(options);
+    const active = instances(sdkReleaseStep).flatMap(({ id, step }) => {
+      const job = jobs[id];
+      const shards = job.strategy?.matrix.include.map(({ shard }) => shard) ?? [''];
+      return shards.flatMap(shard => {
+        const ctx = makeStepCtx(job, options);
+        ctx.matrix = { shard };
+        ctx.env.SDK_RELEASE_CHECKS = String(Boolean(evalGhExpr(job.env.SDK_RELEASE_CHECKS, ctx)));
+        return evalStepIf(step.if, ctx) ? [shard === '' ? id : `${id}:${shard}`] : [];
+      });
+    });
+    assert.deepEqual(active, release, `outside consumer scope: ${label}`);
+    const ctx = makeStepCtx(jobs['sdk-upgrade-gate'], options);
+    ctx.steps['sdk-pack'] = { outcome: 'success' };
+    const gateActive = evalStepIf(upgradeCondition, ctx);
+    assert.equal(gateActive, runsUpgrade, `upgrade scope: ${label}`);
+    assert.equal(gateActive && evalStepIf(kit.if, ctx), runsKit, `kit scope: ${label}`);
+    assert.equal(gateActive && evalStepIf(upload.if, ctx), runsKit, `kit evidence scope: ${label}`);
+    assert.equal(gateActive && evalStepIf(upgrade.if, { ...ctx, failure: true }), runsUpgrade,
+      `the kit cannot suppress upgrade after a successful pack: ${label}`);
+    ctx.steps['sdk-pack'].outcome = 'failure';
+    assert.equal(evalStepIf(kit.if, ctx) || evalStepIf(upgrade.if, ctx), false, `both readers require a successful pack: ${label}`);
+
+    const verdict = jobs['platform-contracts-e2e'].steps.find(step => step.name === 'SDK upgrade verdict');
+    assert.match(verdict.env.UPGRADE, /needs\.sdk-upgrade-gate\.result/);
+    assert.match(verdict.env.SELFTEST, /needs\.sdk-upgrade-gate-selftest\.result/);
+    const code = evalGhExpr(verdict.env.CODE, ctx);
+    const sdk = evalGhExpr(verdict.env.SDK, ctx);
+    for (const [UPGRADE, succeeds] of [['success', true], ['skipped', !runsUpgrade], ['failure', code === 'false']]) {
+      const result = spawnSync('bash', ['-e', '-c', verdict.run], {
+        cwd: root, encoding: 'utf8',
+        env: { ...process.env, CODE: code, SDK: sdk, GITHUB_EVENT_NAME: eventName, UPGRADE, SELFTEST: 'success' },
+      });
+      assert.equal(result.status === 0, succeeds, `SDK verdict for ${UPGRADE}: ${label}`);
+    }
+  }
+}
+
+test('balanced SDK placements keep every check once and connect its result to a required check', () => {
+  checkBalancedSdkChecks(workflow);
+});
+
+test('all E2E shards give the partitioner the same event-wide addon flags', () => {
+  const { steps } = parse(workflow).jobs['platform-contracts-e2e-shard'];
+  const contracts = steps.find(step => step.name === 'Run contracts');
+  for (const [flag, step] of [
+    ['BASE_PATH', steps.find(step => step.run === 'pnpm e2e:base-path')],
+    ['STORYBOOK', steps.find(step => step.name === 'Run Storybook table states')],
+  ]) {
+    const expression = contracts.env[`E2E_LOAD_${flag}`];
+    assert.ok(expression, `partition needs the ${flag} addon flag`);
+    assert.ok(!expression.includes('matrix.'), `every shard sees the same ${flag} flag`);
+    assert.ok(step.if.includes(expression.slice(4, -3).trim()), `the ${flag} flag matches its step condition`);
+  }
 });
 
 test('pull requests run CI on open, synchronize and reopen', () => {
@@ -1082,7 +1193,7 @@ function checkPlatformStaticWorkflow(yaml) {
   assert.equal(lintStep.if, "${{ env.DOCS_ONLY != 'true' }}", 'lint/boundary step condition');
   assert.equal(
     sdkStep.if,
-    "${{ env.DOCS_ONLY != 'true' && (github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false') }}",
+    "${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}",
     'SDK tarball step condition',
   );
 
@@ -1251,8 +1362,8 @@ test('Platform static keeps every guard, lint, boundary, test-count and SDK tarb
   assert.throws(() => checkPlatformStaticWorkflow(disabledLint), /lint\/boundary step condition/);
 
   const disabledSdk = workflow.replace(
-    "      - name: SDK release tarballs and outside consumer\n        if: ${{ env.DOCS_ONLY != 'true' && (github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false') }}\n",
-    "      - name: SDK release tarballs and outside consumer\n        if: ${{ false }}\n",
+    "        name: SDK release tarballs and outside consumer\n        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}\n",
+    "        name: SDK release tarballs and outside consumer\n        if: ${{ false }}\n",
   );
   assert.notEqual(disabledSdk, workflow);
   assert.throws(() => checkPlatformStaticWorkflow(disabledSdk), /SDK tarball step condition/);
@@ -1330,6 +1441,12 @@ function evalGhExpr(raw, ctx) {
       i = j;
       continue;
     }
+    const number = /^\d+/.exec(body.slice(i));
+    if (number) {
+      tokens.push({ t: 'number', v: Number(number[0]) });
+      i += number[0].length;
+      continue;
+    }
     const m = /^[A-Za-z_][A-Za-z0-9_.-]*(?:\(\))?/.exec(body.slice(i));
     assert.ok(m, `unsupported token in expression: ${body.slice(i)}`);
     tokens.push({ t: 'id', v: m[0] });
@@ -1393,7 +1510,7 @@ function evalGhExpr(raw, ctx) {
     }
     const tok = consume();
     assert.ok(tok, `unexpected end of expression: ${body}`);
-    if (tok.t === 'str') return tok.v;
+    if (tok.t === 'str' || tok.t === 'number') return tok.v;
     if (tok.t === 'id') return lookup(tok.v);
     assert.fail(`unexpected token ${tok.t} in: ${body}`);
   }
