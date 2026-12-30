@@ -78,6 +78,7 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
   const domain = useMemo<[number, number]>(() => [period.fromMs, period.toMs], [period]);
   const initialTime = useMemo(() => [Math.max(domain[0], domain[1] - LAST_TWENTY_MINUTES), domain[1]] as const, [domain]);
   const [first, setFirst] = useState<readonly [string, string]>(() => [timeText(initialTime[0]), timeText(initialTime[1])]);
+  const asked = useRef(first);
   const response = query.response;
   const rows = response && isAnswered(response.outcome) ? response.data : null;
   const [parsed, setParsed] = useState<{ rows: readonly MccSummaryRow[]; current: boolean; accepted: RecoveredSummary | null } | null>(null);
@@ -102,7 +103,10 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
   const setVisibleTime = useCallback((time: TimelineViewState['time']) => {
     const [from, to] = time ?? domain;
     const next = [timeText(from), timeText(to)] as const;
-    setFirst(previous => previous[0] === next[0] && previous[1] === next[1] ? previous : next);
+    // React keeps an update that changes nothing until the next render, so a repeated notice must not ask for one.
+    if (asked.current[0] === next[0] && asked.current[1] === next[1]) return;
+    asked.current = next;
+    setFirst(next);
   }, [domain]);
   if (chunks.status === 'denied') return <OutcomeView response={chunks.response} onRetry={chunks.retry}>{() => null}</OutcomeView>;
   // Every answered summary goes through the same content slot, including a body the parser cannot use.
