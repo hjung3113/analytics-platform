@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { CircleAlert, Search, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Combobox, FormField } from '@ap/ui';
-import { useStateMessageBox } from '../StateView';
+import { useStateMessageBox } from '../state/StateMessage';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { PEOPLE_MESSAGES } from './messages';
 import { useAsyncSearch } from './useAsyncSearch';

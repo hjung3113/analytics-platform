@@ -8,7 +8,7 @@ const meta = {
   component: LoadingBlock,
   decorators: [Story => <div className="w-[480px]"><Story /></div>],
   parameters: { docs: {
-    subtitle: '@ap/components · packages/sdk/components/src/StateView.tsx',
+    subtitle: '@ap/components · packages/sdk/components/src/state/StateMessage.tsx',
     page: guidedPage([['rule', 'loading-geometry']], [['rule', 'skeleton-fill']]),
   } },
 } satisfies Meta<typeof LoadingBlock>;

@@ -24,7 +24,7 @@ import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, S
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { CHART_MESSAGES } from './messages';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, FILL_CARD_CLASS, FILL_CHART_MIN_HEIGHT, FILL_PLOT_BASE_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { EChartInternal } from './EChart';
