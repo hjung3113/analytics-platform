@@ -34,7 +34,7 @@ const SHA_B = 'b'.repeat(40);
 const MERGE_SHA = 'c'.repeat(40);
 const TURBO_BIN = resolve(process.cwd(), 'node_modules/.bin/turbo');
 
-function makeGitWorkspace({ aScript = 'node -e "process.exit(0)"', bScript = 'node -e "process.exit(0)"', withBuild = false } = {}) {
+function makeGitWorkspace({ aScript = 'node -e "process.exit(0)"', bScript = 'node -e "process.exit(0)"', withBuild = false, bAfterA = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'passed-tasks-ws-'));
   writeFileSync(join(dir, '.gitignore'), 'dist/\n.turbo/\nran.log\n');
   writeFileSync(join(dir, '.npmrc'), 'verify-deps-before-run=false\n');
@@ -51,6 +51,7 @@ function makeGitWorkspace({ aScript = 'node -e "process.exit(0)"', bScript = 'no
     tasks: {
       build: { outputs: ['dist/**'] },
       test: withBuild ? { dependsOn: ['^build'] } : {},
+      ...(bAfterA ? { '@t/b#test': { dependsOn: ['@t/a#test'] } } : {}),
       typecheck: { env: ['AP_TSC'] },
     },
   }));
@@ -216,8 +217,8 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
 
 test('real Turbo: failed task is never on the list while its passed sibling is, and failing exit code comes through', () => {
   const dir = makeGitWorkspace({
-    aScript: 'node -e "process.exit(0)"',
-    bScript: 'node -e "setTimeout(() => process.exit(2), 300)"',
+    bScript: 'node -e "process.exit(2)"',
+    bAfterA: true, // Turbo stops a sibling that still runs when a task fails, so the order must not depend on time.
   });
   const outDir = mkdtempSync(join(tmpdir(), 'passed-fail-'));
   try {
