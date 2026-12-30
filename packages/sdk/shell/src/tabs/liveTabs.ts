@@ -96,7 +96,7 @@ export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length ===
 /** Two single panes side by side in a row, whichever of them is `panes[0]`. */
 const isRowPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
   && tree.children.every(child => child.type === 'group' && child.panes.length === 1);
-const treeKeyOf = (tree: LayoutNode): string => setKeyOf(groupsOf(tree).flatMap(group => group.panes));
+export const treeKeyOf = (tree: LayoutNode): string => setKeyOf(groupsOf(tree).flatMap(group => group.panes));
 /** Keeps the tab's last plain-pair width (including an explicit 50%) in `gridMemory['1x2']`. */
 const rememberPairShare = (sheet: Sheet, share: number): Sheet => ({
   ...sheet,
@@ -359,15 +359,16 @@ export function returnTab(tabs: LiveTabs, id: string): LiveTabs {
 /**
  * Writes `tree` to the arrangement of its own pane set inside tab `id`: the shown tree when that set is shown, otherwise the remembered
  * entry in place, or appended as the latest within `MAX_ARRANGEMENTS`. A plain-pair report for a set that is no longer shown also updates
- * the tab's remembered pair ratio (`gridMemory['1x2']`). Invalid trees, sets without the tab's first pane, and unknown tabs change nothing.
+ * the tab's remembered pair ratio (`gridMemory['1x2']`). Gesture reports set `knownSet` so an evicted set cannot come back. They can
+ * reach a remembered set even after the first screen changes.
  */
-function applyTree(board: Board, id: string, tree: LayoutNode): Board {
+function applyTree(board: Board, id: string, tree: LayoutNode, knownSet = false): Board {
   const sheet = board.sheets.find(one => one.id === id);
   if (!sheet) return board;
   const firstId = sheet.panes[0].id;
   const ids = new Set<string>();
   const clean = cleanTree(tree, null, ids, MAX_GROUPS);
-  if (!clean || ids.size < 2 || ids.size > MAX_SCREENS || !ids.has(firstId)
+  if (!clean || ids.size < 2 || ids.size > MAX_SCREENS || (!knownSet && !ids.has(firstId))
     || groupsOf(clean).length > MAX_GROUPS || !isValidDockTree(toDockTree(clean), [...ids])) return board;
   const key = setKeyOf([...ids]);
   const shownKey = setKeyOf(sheet.panes.map(pane => pane.id));
@@ -375,6 +376,7 @@ function applyTree(board: Board, id: string, tree: LayoutNode): Board {
 
   const existing = sheet.arrangements ?? [];
   const at = existing.findIndex(one => treeKeyOf(one) === key);
+  if (knownSet && at === -1) return board;
   const sameEntry = at !== -1 && JSON.stringify(existing[at]) === JSON.stringify(clean);
   const limit = sheet.panes.length > 1 ? MAX_ARRANGEMENTS - 1 : MAX_ARRANGEMENTS;
   const arrangements = sameEntry ? existing
@@ -390,24 +392,24 @@ function applyTree(board: Board, id: string, tree: LayoutNode): Board {
 
 const pairShare = (sheet: Sheet): number => (isPlainPair(sheet) && sheet.tree.type === 'branch' ? sheet.tree.sizes[0] : 50);
 /**
- * The width of a tab's first screen in percent of a plain pair, else 50; `withShare` writes it to the addressed `(id, side)` pair
- * (or the shown plain pair when `side` is omitted), without touching the shown tree when another set is on screen.
+ * The width of a tab's first screen in percent of a plain pair, else 50. A drag passes both pane ids; its width follows that pair.
+ * A string addresses a side of the tab's current first pane. Omitting it changes the shown tree if it is a plain pair.
  */
 export const shareOf = (sheet: Sheet): number => pairShare(sheet);
-export const withShare = (tabs: LiveTabs, id: string, share: number, side?: string): LiveTabs => onTabs(tabs, board => {
+export const withShare = (tabs: LiveTabs, id: string, share: number, pair?: string | readonly [string, string]): LiveTabs => onTabs(tabs, board => {
   const sheet = board.sheets.find(one => one.id === id);
   if (!sheet) return board;
-  if (side === undefined) {
+  if (pair === undefined) {
     return isPlainPair(sheet) && sheet.tree.type === 'branch'
       ? setTree(board, id, { ...sheet.tree, sizes: [share, 100 - share] })
       : board;
   }
-  const firstId = sheet.panes[0].id;
+  const [firstId, side] = typeof pair === 'string' ? [sheet.panes[0].id, pair] : pair;
   if (side === '' || side === firstId) return board;
   return applyTree(board, id, {
     type: 'branch', dir: 'row', sizes: [share, 100 - share],
     children: [{ type: 'group', panes: [firstId], active: firstId }, { type: 'group', panes: [side], active: side }],
-  });
+  }, typeof pair !== 'string');
 });
 
 /** The sheet as the dock draws it, its panes with a screen only; null for one screen or a plain pair, which need no dock. */
@@ -426,7 +428,7 @@ export function placesOf(sheet: Sheet): PanePlaces {
 }
 
 /** Writes `tree` to the arrangement of its own pane set in tab `id`, leaving the shown tree untouched when that set is not shown. */
-export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode): LiveTabs => onTabs(tabs, board => applyTree(board, id, tree));
+export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode, knownSet = false): LiveTabs => onTabs(tabs, board => applyTree(board, id, tree, knownSet));
 
 /** The list a person with one tab starts from when a second one opens, they set the width of two screens, or they save a layout. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */
 export function startTabs(held: LiveTabs | null, shown: ShownTab): LiveTabs {

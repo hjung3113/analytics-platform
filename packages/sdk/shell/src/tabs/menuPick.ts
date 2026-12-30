@@ -18,11 +18,11 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
  */
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
-/** What the tab list does for the shell around it. Arrangement reports name the tab (and side, for a plain pair) they were made in. */
+/** What the tab list does for the shell around it. Arrangement reports name the tab and set of pane ids they were made in. */
 export type LiveTabsHandle = {
   pick: (pick: MenuPick) => PickOutcome;
-  resize: (tab: string, side: string, share: number) => void;
-  arrange: (tab: string, tree: LayoutNode) => void;
+  resize: (owner: string, tab: string, pair: readonly [string, string], share: number) => void;
+  arrange: (owner: string, tab: string, tree: LayoutNode, interrupted?: boolean) => void;
   openLayouts: () => void;
   focusLayouts: () => void;
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
@@ -37,7 +37,7 @@ export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...i
  * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
  * needed. `sides` is `setKeyOf` of the side ids this report was made for, null before the list has reported. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
  */
-export type Arranged = { tab: string | null; first?: string; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
+export type Arranged = { tab: string | null; first?: string; firstPane?: string; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;

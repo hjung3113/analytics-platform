@@ -40,7 +40,7 @@ const TEXT = {
 /**
  * A card over the place that the dock gives its pane (`TabDock` sets the variables). While a tab is dragged the pointer goes through to the dock. The
  * close button stands on the line of the maximize button, which a head of one line has higher than a title line. */
-const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none has-[[data-workspace-query-row]+[data-page-head-corner]]:[&_[data-pane-close]]:top-1';
+const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none';
 /** Alone in its group the card covers the tab too, but for its handle at the top left corner, and the head makes room for that. */
 const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc(100%+6px)_calc(100%+6px),-6px_calc(100%+6px),-6px_-6px,9px_9px,27px_9px,27px_33px,9px_33px,9px_9px,-6px_-6px)] [&_[data-workspace-query-row]_[data-platform-page-title]]:ml-4 [&_header:has([data-platform-page-title])]:pl-8';
 /** Under the tabs of a group, whose frame has the border and the working mark. */
@@ -122,7 +122,7 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   working: Place; hidden: boolean;
   restoreFocus: RefObject<Place | null>;
   onMaximized: (cells: readonly string[] | null) => void;
-  onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
+  onArrange: ((tab: string | null, tree: LayoutNode, interrupted?: boolean) => void) | undefined;
   onWork: (place: Place) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
@@ -139,7 +139,8 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   const ids = sheet ? sheet.panes.map(({ id }) => id) : drawing.ids.map(idOf);
   const requestedPane = requested === null ? undefined : drawnPane(requested, firstId, id => ids.includes(id));
   const placeOf = (id: string) => recordPlace(firstId, id === first ? 'main' : sidePlace(id));
-  const arrange = (next: LayoutNode) => onArrange?.(sheet?.id ?? tab, next);
+  const dockTab = sheet?.id ?? tab;
+  const arrange = (next: LayoutNode) => onArrange?.(dockTab, next);
   // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
   const [copies] = useState(() => new Map<string, number>());
   const names = useMemo(() => tabNames(registry, sheet?.panes.flatMap(pane => (pane.screen ? [{ ...sheet, id: pane.id, name: '', panes: [pane] }] : [])) ?? [], copies, { lang, tx, unknown: tabsText(lang).unknown, canOpen }),
@@ -229,9 +230,10 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
     '[&_.dv-single-tab_.dv-tab:focus-visible]:outline-none! [&_.dv-single-tab_.dv-tab:focus-visible_[data-dock-title]]:outline-2 [&_.dv-single-tab_.dv-tab:focus-visible_[data-dock-title]]:-outline-offset-2 [&_.dv-single-tab_.dv-tab:focus-visible_[data-dock-title]]:outline-focus-ring',
     // Over the cards while a tab is dragged, with nothing of it but the places to drop on.
     'has-data-dock-dragging:z-5 has-data-dock-dragging:[&_.dv-groupview]:border-transparent! has-data-dock-dragging:[&_.dv-groupview]:bg-transparent! has-data-dock-dragging:[&_.dv-single-tab]:border-transparent! has-data-dock-dragging:[&_.dv-single-tab]:bg-transparent! has-data-dock-dragging:[&_.dv-single-tab_[data-dock-title]]:bg-transparent!')}>
-    <DockLayout
+    <DockLayout key={dockTab}
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
+      onInterruptedResize={sheet && onArrange ? next => { onArrange(dockTab, fromDockTree(next), true); } : undefined}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(placeOf(id)); }}
       onPanelDelete={id => {
         const pane = id === first ? MAIN_PANE : id;

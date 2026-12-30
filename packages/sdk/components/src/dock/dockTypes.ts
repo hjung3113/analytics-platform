@@ -82,6 +82,8 @@ export type DockLayoutProps = {
   layout: DockNode;
   /** Drag, sash drag, separator keys, tab drop and user tab activation. */
   onLayoutChange: (next: DockNode) => void;
+  /** An interrupted boundary drag's proposed layout, computed against the layout at press. A host that keeps layouts by set of panes may save it there. */
+  onInterruptedResize?: (next: DockNode) => void;
   /** User activation only: pointer on a tab, Enter/Space/arrows on a tab, focus moving into a panel. Never for engine-originated changes. */
   onActivate?: (panelId: string) => void;
   maximizedPanelId?: string | null;

@@ -2,12 +2,12 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
-import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
+import { paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { LoseFocusContext, MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
-import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
+import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, treeKeyOf, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
 import { PaneSplitter } from '../board/PaneSplitter';
@@ -42,6 +42,7 @@ type Props = {
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
 export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
   const main = useMainTab();
+  const leave = useLeaveRequest();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
@@ -106,10 +107,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
   // Of the list as the entry shows it, also in the commit before the list holds that itself: the screens are never drawn in the places of others.
   const active = useMemo(() => showTab(named, shown).board.sheets.find(({ id }) => id === shown.tab), [named, shown]);
+  const starting = tabs === null ? named : null;
   useLayoutEffect(() => {
     if (!active) return;
     const sheet = dockSheetOf(active);
-    onArranged({ tab: active.id, first: active.first, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+    onArranged({ tab: active.id, first: active.first, firstPane: active.panes[0].id, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
@@ -129,18 +131,21 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     startMenuId: startMenu?.id,
     rowOf: id => { const menu = registry.has(id) ? registry.menuById(id) : null; return menu?.navHidden ? menu.parent : undefined; },
     addressOf: screen => (hasAddress(registry, screen) ? placeOf(paneHref(registry, screen)) : null),
+    canOpen,
   };
+  const moveFor = (action: TabAction) => planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
-    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
+    const { write, ...move } = moveFor(action);
+    if (move.putBlocked) return 'refused';
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
     if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;
     let outcome: PickOutcome = 'refused';
-    const land = (tab: string) => {
+    const land = (tab: string, putIds?: readonly string[]) => {
       update(held => {
-        const landed = landMove({ write, ...move }, held, tab, gone);
+        const landed = landMove({ write, ...move }, held, tab, gone, putIds);
         landOn(landed.focus);
         outcome = landed.focus || write.do === 'open' ? 'arrives' : 'stays';
         return landed.tabs;
@@ -169,6 +174,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
         main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
+      case 'put': {
+        main.putBeside(write.source, write.places, { run: () => leave === null, onWritten: ids => {
+          land(shown.tab, ids);
+          main.forget(write.source);
+        } });
+        break;
+      }
       case 'none': land(shown.tab);
     }
     // The question takes focus from who asked, so what is written after it cannot leave it there.
@@ -191,6 +203,8 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const openLayouts = () => { setLayoutsAt(place); };
   const actions = useRef({ pick, act, openLayouts });
   useLayoutEffect(() => { actions.current = { pick, act, openLayouts }; });
+  const shownForReports = useRef(shown);
+  useLayoutEffect(() => { shownForReports.current = shown; }, [shown]);
   const show = (id: string) => { act({ do: 'show', id }); };
   const close = (id: string) => {
     if (count < 2 || !tabs?.board.sheets.some(sheet => sheet.id === id)) return;
@@ -206,12 +220,30 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
-      // Reports carry the tab (and side, for a plain pair) they were made in, so late or queued reports land on their own set.
-      resize: (tab, side, next) => { update(held => (held === null && tab !== shown.tab ? null : withShare(held ?? startTabs(null, shown), tab, next, side))); },
-      arrange: (tab, tree) => { update(held => (held === null && tab !== shown.tab ? null : withTree(held ?? startTabs(null, shown), tab, tree))); },
+      // Reports carry the tab and full set they were made in.
+      resize: (ownerAtPress, tab, pair, next) => {
+        if (ownerAtPress !== owner) return;
+        update(held => {
+          const list = held ?? starting;
+          return list && withShare(list, tab, next, pair);
+        });
+      },
+      arrange: (ownerAtPress, tab, tree, interrupted) => {
+        if (ownerAtPress !== owner) return;
+        update(held => {
+          const list = held ?? starting;
+          if (!list) return list;
+          // A gesture canceled by the dock may save only to a set that the shell left.
+          const entry = shownForReports.current;
+          const current = interrupted ? showTab(list, entry) : list;
+          const active = interrupted && entry.tab === tab && entry.screens.length > 0 && current.board.sheets.find(sheet => sheet.id === tab);
+          if (active && treeKeyOf(tree) === treeKeyOf(active.tree)) return list;
+          return withTree(current, tab, tree, true);
+        });
+      },
     });
     return () => { attach(null); };
-  }, [attach, update, shown]);
+  }, [attach, update, starting, owner]);
 
   const sheets = tabs?.board.sheets ?? [];
   const list = tabs && <TabList tabs={tabs} shownId={shown.tab} names={names} open={listOpen} onOpenChange={setListOpen} text={text}
@@ -222,5 +254,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     name={names.get(shown.tab)} mark={layouts.marks.get(shown.tab)} screens={shown.screens.length} onOpen={openLayout} />;
   if (!tabs || alone) return railHost && createPortal(<>{tabs && tabs.closed.length > 0 && list}{layoutsButton}</>, railHost);
   return <TabStrip ref={strip} sheets={sheets} entryId={shown.tab} onScreen={onScreen} names={names} marks={layouts.marks} flash={flash} text={text} list={list} hasClosed={tabs.closed.length > 0} layouts={layoutsButton}
+    putReason={id => { const reason = planMove({ tabs, shown, last: null }, { do: 'put', id }, facts).putBlocked; return reason && text.putBlocked[reason]; }}
+    onPut={id => { actions.current.act({ do: 'put', id }); }}
     onShow={show} onClose={close} onDuplicate={id => { act({ do: 'duplicate', id, newId: newSheet('', new Set()).id }); }} onMove={(id, to) => { update(held => held && onTabs(held, board => moveSheet(board, id, to))); }} />;
 }

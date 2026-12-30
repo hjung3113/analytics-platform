@@ -425,6 +425,16 @@ describe('one arrangement per set of screens (#4523)', () => {
       expect(shareOf(tabOf(nextPair))).toBe(42);
     });
 
+    it('writes a pair resize to the remembered pair after first-screen promotion', () => {
+      const initial = start([['b', 'mb']]);
+      const first = tabOf(initial).panes[0].id;
+      const promoted = showTab(initial, { tab: 't', first: 'b', screens: [screen('mb')] });
+      const resized = withShare(promoted, 't', 61, [first, 'b']);
+      expect(tabOf(resized).tree).toEqual(tabOf(promoted).tree);
+      expect(shareOf(tabOf(show(resized, [['b', 'mb']])))).toBe(61);
+      expect(withShare(resized, 't', 62, [first, 'evicted'])).toBe(resized);
+    });
+
     it('ignores reports for an unknown tab, a set without the first pane, or an invalid tree', () => {
       const doc = start([['b', 'mb'], ['c', 'mc']]);
       const p0 = tabOf(doc).panes[0].id;

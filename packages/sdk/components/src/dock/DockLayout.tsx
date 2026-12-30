@@ -179,7 +179,11 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean, own: (ele
  */
 export function DockLayout(props: DockLayoutProps) {
   const board = useMemo(() => preparePercentDockLayout(props.layout), [props.layout]);
-  return <DockLayoutBase {...props} onTabActivate={props.onActivate ?? ignoreActivation} layout={board.layout} onEdit={edit => {
+  const interrupted = props.onInterruptedResize;
+  return <DockLayoutBase {...props} onTabActivate={props.onActivate ?? ignoreActivation} layout={board.layout} onInterruptedResizeEdit={interrupted && (edit => {
+    const next = board.apply(edit);
+    if (next !== props.layout) interrupted(next);
+  })} onEdit={edit => {
     if (edit.kind === 'activate' && edit.user) {
       return;
     }
@@ -188,8 +192,9 @@ export function DockLayout(props: DockLayoutProps) {
   }} />;
 }
 
-type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onActivate'> & {
+type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onActivate' | 'onInterruptedResize'> & {
   onEdit: (edit: DockEdit) => void;
+  onInterruptedResizeEdit?: (edit: Extract<DockEdit, { kind: 'resize' }>) => void;
   onTabActivate?: (id: string) => void;
   layoutScope?: string;
   scrollScope?: object;
@@ -570,7 +575,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside}
+          onEdit={editDock} onInterruptedResizeEdit={props.onInterruptedResizeEdit} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside}
           containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>

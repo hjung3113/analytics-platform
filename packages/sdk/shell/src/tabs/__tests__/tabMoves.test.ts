@@ -81,6 +81,21 @@ describe('where each action leads from each state (#4523)', () => {
   });
 });
 
+it.each(['full', 'noMenu', 'removed', 'denied', 'shown'] as const)('plans a refused put for %s', condition => {
+  const base = given(STATES['two tabs']);
+  const shown = condition === 'full' ? { ...base.shown, screens: Array.from({ length: 8 }, () => screen('b')) }
+    : condition === 'noMenu' ? { ...base.shown, screens: [] } : base.shown;
+  const sourceMenu = screen('a').menuId;
+  const move = planMove({ ...base, shown }, { do: 'put', id: condition === 'shown' ? shown.tab : 't1' }, {
+    ...facts,
+    addressOf: pane => condition === 'removed' && pane.menuId === sourceMenu ? null : addressOf(pane),
+    canOpen: id => condition !== 'denied' || id !== sourceMenu,
+  });
+  expect(move.write.do).toBe('none');
+  expect(move.putBlocked).toBe(condition === 'removed' || condition === 'denied' ? 'unavailable' : condition === 'shown' ? undefined : condition);
+  expect(landMove(move, base.tabs, shown.tab, false)).toEqual({ tabs: base.tabs, focus: null });
+});
+
 describe('the record of a tab, the limit and a list that changed', () => {
   const tabs = (...ids: string[]): LiveTabs => ids.slice(1).reduce((doc, tab) => showTab(doc, { tab, screens: [screen(tab)] }), startTabs(null, { tab: ids[0], screens: [screen(ids[0])] }));
   const split = showTab(showTab(tabs('start', 'b', 'c'), { tab: 'b', screens: [screen('b'), screen('x')] }), { tab: 'c', screens: [screen('c'), screen('y')] });

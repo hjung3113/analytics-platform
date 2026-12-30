@@ -65,6 +65,7 @@ export type GestureRecord = {
   ownerRev: number;
   revision: number;
   report: (edit: DockEdit) => void;
+  reportInterrupted?: (edit: Extract<DockEdit, { kind: 'resize' }>) => void;
   adapter: BoundGestureAdapter | null;
   proposal: unknown;
   terminalEvent: Event | undefined;
@@ -212,6 +213,7 @@ export function createGestureRecord(init: {
   ownerRev: number;
   revision: number;
   report: GestureRecord['report'];
+  reportInterrupted?: GestureRecord['reportInterrupted'];
 }): GestureRecord {
   const record: GestureRecord = {
     ...init,

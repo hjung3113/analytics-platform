@@ -48,6 +48,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   visible: ReadonlySet<string>;
   minPanelSize: { width: number; height: number };
   onEdit: (edit: DockEdit) => void;
+  onInterruptedResizeEdit?: (edit: Extract<DockEdit, { kind: 'resize' }>) => void;
   onTabSelect: (id: string) => void;
   containerRef: RefObject<HTMLElement | null>;
   instanceId: string;
@@ -200,7 +201,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { pressSash, pressRow } = useDockSash({
     root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
-    enabled: movable, visible, onEdit: gestureEdit,
+    enabled: movable, visible, onEdit: gestureEdit, onInterruptedResize: props.onInterruptedResizeEdit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope, gestureScope: props.gestureScope }),
