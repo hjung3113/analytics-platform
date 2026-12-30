@@ -390,6 +390,8 @@ describe('DetailDrawer docked slot', () => {
     fireEvent.pointerDown(document.body);
     recover.blur();
     expect(document.activeElement).toBe(document.body);
+    // The browser reports that the press let go of the focus before the click can take the control away.
+    await Promise.resolve();
     fireEvent.click(recover); // same instance: tab value and tab list change together
     expect(screen.queryByRole('alert')).toBeNull();
     // Restoration is a MutationObserver microtask: yield so a restore that ignored the non-steal
