@@ -189,7 +189,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
     area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
     main: children, menuId: route?.menu.id, revision, reportDownload: reportShellError });
-  useSideFocus({ mainTab, drawn, working, onFocusClaim: panes.onFocusClaim });
+  useSideFocus({ mainTab, drawn, working });
   const { shown } = panes;
   const reviewHome = useFocusHome<HTMLElement>();
   const pair = shown?.kind === 'pair' ? shown : null;
@@ -227,7 +227,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden" onFocus={panes.onFocus}>
     <a href="#platform-main" onClick={event => { event.preventDefault(); panes.skipToContent(loadingCover.current); }}
       className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
@@ -254,7 +254,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {panes.main(body => <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} style={mainBox ? {
           '--pane-left': `${mainBox.left}px`, '--pane-top': `${mainBox.top}px`, '--pane-width': `${mainBox.width}px`, '--pane-height': `${mainBox.height}px`,
         } as CSSProperties : undefined} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
-          onFocus={() => { panes.onCardFocus(MAIN_PANE); if (several) setWorking(MAIN_PANE); }} onPointerDownCapture={several ? () => { setWorking(MAIN_PANE); } : undefined}
+          onFocus={event => { panes.onFocus(event, MAIN_PANE); if (several) setWorking(MAIN_PANE); }} onPointerDownCapture={several ? () => { setWorking(MAIN_PANE); } : undefined}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
@@ -272,7 +272,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
           hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? working === id : undefined} corner={cornerOf(id)}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
-          onWork={setWorking} onFocused={panes.onCardFocus} onClose={closePane} />)}
+          onWork={setWorking} onFocused={panes.onFocus} onClose={closePane} />)}
         {/* Above the sticky page header (z-20) of the screen built below it. */}
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
           className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}

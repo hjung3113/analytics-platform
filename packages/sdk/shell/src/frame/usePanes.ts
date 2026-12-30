@@ -1,7 +1,7 @@
-import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { cloneElement, createElement, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
-import { notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
+import { listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { useLatestRef } from '../latestRef';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
@@ -189,35 +189,50 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     dock.part.revealPane(area.current, pane, focused);
   };
 
-  /** Where the control stands that has the focus, or had it last: the panes that are right for a focus lost there, best first, and only in this tab. */
-  const place = useRef<Scope & { panes: readonly string[]; shows?: boolean }>({ owner, tab, panes: [] });
-  const setPlace = (panes: readonly string[], shows = false) => { place.current = { owner, tab, panes, shows }; };
-  // A card names itself right after this (`onCardFocus`), by an event that also reaches it from the popups and the drawer of its screen.
-  const onFocusClaim = (at: Element) => {
-    setPlace(!at.closest('[data-pane-dock]') ? [] : (dock && dock.part.panesAt(dock, at)) ?? place.current.panes);
+  /**
+   * Where the control `at` stands that has the focus, or had it last: the panes that are right for a focus lost there, best first, and only in this tab.
+   * No panes for a control of the shell that is in no screen; null for one that is not the shell's, whose loss is not for the shell to make good.
+   */
+  const place = useRef<Scope & { at: Element | null; event?: Event; panes: readonly string[] | null; shows?: boolean }>({ owner, tab, at: null, panes: null });
+  const setPlace = (panes: readonly string[], shows = false) => { place.current = { ...place.current, owner, tab, panes, shows }; };
+  // Every arrival comes here first. The shell's own then names its place by React's event, which also comes from the popups and drawers that its parts draw elsewhere.
+  const onArrival = (at: Element) => {
+    if (at !== place.current.at) place.current = { owner, tab, at, panes: at.closest(OPEN_WINDOW) ? [] : null };
   };
-  const onCardFocus = (pane: string) => { setPlace([pane]); };
+  const dockPlace = (at: Element) => dock && at.closest('[data-pane-dock]') ? dock.part.panesAt(dock, at) : null;
+  /** The card tells first and names itself, then the shell around it. */
+  const onFocus = ({ target, nativeEvent }: FocusEvent, pane?: string) => {
+    // A control that handed the focus on as it got it: the event of the one that has it came first.
+    if (target !== document.activeElement || place.current.event === nativeEvent) return;
+    place.current = { owner, tab, at: target, event: nativeEvent, panes: pane === undefined ? dockPlace(target) ?? [] : [pane] };
+  };
   /** The card for a focus that nobody nearer takes; null while the arrangement is not final. A review stands in the place of the first screen. */
   const chooseHeir = () => {
+    const { panes, shows, ...scope } = place.current;
+    if (!panes) return null;
     // A window open over the screens stands in front of all of them.
     const over = [...document.querySelectorAll<HTMLElement>(OPEN_WINDOW)].at(-1);
     if (over) return over;
     const places = covered ? ALONE : settled;
     if (!places) return null;
-    const { panes, shows, ...scope } = place.current;
     const here = scope.owner === owner && scope.tab === tab;
     const card = document.getElementById(paneElementId(heirOf(places, here ? panes : [])));
     if (card && here && shows) reveal(card);
     return card;
   };
-  const heir = useLatestRef({ chooseHeir, onFocusClaim });
-  const claimFocus = useCallback((at: Element) => { heir.current.onFocusClaim(at); }, [heir]);
+  const heir = useLatestRef({ chooseHeir, onArrival });
   // The last holder of a lost focus. A host that hides the shell takes it away, so that is no loss to make good as the shell comes back.
-  useLayoutEffect(() => setLastFocusHolder(() => heir.current.chooseHeir()), [heir]);
+  useLayoutEffect(() => {
+    const letGo = setLastFocusHolder(() => heir.current.chooseHeir());
+    const stopListening = listenForFocusClaim(document, at => { heir.current.onArrival(at); });
+    if (document.activeElement) heir.current.onArrival(document.activeElement);
+    return () => { stopListening(); letGo(); };
+  }, [heir]);
   useLayoutEffect(() => {
     const at = document.activeElement;
     // The dock can move the panes around a tab or a divider that keeps the focus.
-    if (at?.closest('[data-pane-dock]')) onFocusClaim(at);
+    const beside = at && dockPlace(at);
+    if (beside) setPlace(beside);
     const places = covered ? ALONE : settled;
     if (!places || (!covered && !dockCommitted())) return;
     // A card behind another one lets go of the focus in it. A browser does that itself, a frame later.
@@ -247,7 +262,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, onFocusClaim: claimFocus, onCardFocus, picture: exposed,
+    shown, onFocus, picture: exposed,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {

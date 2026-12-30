@@ -13,7 +13,7 @@ const FIXTURE = '/src/dev/fixtures/held-surfaces/index.html';
 /**
  * Pins where focus goes in the detail drawer when its focused control can no longer hold it (#4819, #5033, docs §26). The drawer holds it, the
  * screen (`#platform-main`) while the drawer is covered. A control that is enabled again gets it back; the next content change gives a held focus to the tab.
- * `BODY` stands only where a person pressed, or code let go of a control that could keep the focus.
+ * `BODY` stands where a person pressed, where code let go of a control that could keep the focus, and where the control was not the shell's.
  * These run in a browser because jsdom does not take focus from a control that becomes `inert`, undrawn or `disabled`.
  */
 const TABLE: Record<string, readonly (readonly [step: string, focus: string])[]> = {
@@ -35,7 +35,7 @@ const TABLE: Record<string, readonly (readonly [step: string, focus: string])[]>
   'aria-disabled': [['ariaDisable', 'control'], ['change', 'control']],
   'disabled and enabled in one task': [['disableAndEnable', 'control'], ['change', 'control']],
   'focus moved outside, then the control goes': [['moveOutside', 'outside'], ['remove', 'outside'], ['change', 'outside']],
-  'focus moved outside, then that element goes': [['moveOutside', 'outside'], ['change', 'outside'], ['removeOutside', 'screen'], ['change', 'screen']],
+  'focus moved outside, then that element goes': [['moveOutside', 'outside'], ['change', 'outside'], ['removeOutside', 'BODY'], ['change', 'BODY']],
   'press outside, then the control goes': [['pressOutside', 'BODY'], ['change', 'BODY'], ['remove', 'BODY'], ['change', 'BODY']],
   'press outside with its default prevented, then the control goes': [['pressOutsidePrevented', 'control'], ['remove', 'tab']],
   'blur() by code': [['blur', 'BODY'], ['change', 'tab']],

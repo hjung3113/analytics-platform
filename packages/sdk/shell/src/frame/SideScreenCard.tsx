@@ -1,5 +1,5 @@
 import { Ban, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
 import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
@@ -20,7 +20,7 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
  */
 export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onFocused, onClose }: {
   id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean | undefined; corner: Exclude<ReactNode, undefined>; className?: string; box?: { left: number; top: number; width: number; height: number };
-  onWork: (id: string) => void; onFocused: (id: string) => void; onClose: (id: string) => void;
+  onWork: (id: string) => void; onFocused: (event: FocusEvent, id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
   const { tx } = useI18n();
@@ -34,7 +34,7 @@ export function SideScreenCard({ id, screen, tab, hidden, working, corner, class
   return <section style={box ? {
     '--pane-left': `${box.left}px`, '--pane-top': `${box.top}px`, '--pane-width': `${box.width}px`, '--pane-height': `${box.height}px`,
   } as CSSProperties : undefined} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
-    onFocus={() => { onFocused(id); work(); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
+    onFocus={event => { onFocused(event, id); work(); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <Button type="button" variant="ghost" size="icon-sm" aria-label={m('sideScreenClose')} title={m('sideScreenClose')} onClick={() => { onClose(id); }}
       className="absolute right-2 top-2 z-30"><X className="size-3.5" aria-hidden /></Button>
     <TransientOverlayScope active={!hidden}><div data-side-scroll={id} className="h-full overflow-y-auto">{seenIn === tab && (admitted

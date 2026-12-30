@@ -269,7 +269,10 @@ it('an approval review closed while the dock is on its way leaves the focus on t
   // The place of the first screen, under the review, holds the focus that the menu search lost.
   await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
   fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
-  expect(document.activeElement === screen.getByRole('main')).toBe(true);
+  await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
+  // The dock is still on its way: the first screen, all that is seen, keeps the focus.
+  expect([document.activeElement?.id, document.querySelector('[data-pane-dock]')]).toEqual(['platform-main', null]);
+  expect(screen.getByRole('main')).toBeVisible();
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
 });

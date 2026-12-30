@@ -76,6 +76,13 @@ async function putProbe(page: Page, place: string) {
   await page.locator('[data-lost-probe="going"]').focus();
   await expect(page.locator('[data-lost-probe="going"]')).toBeFocused();
 }
+/** An empty place to press. */
+const putPad = (page: Page) => page.evaluate(() => {
+  const pad = document.createElement('div');
+  pad.dataset.lostPad = '';
+  pad.style.cssText = 'position:fixed;inset:0 auto auto 0;width:24px;height:24px;z-index:9999';
+  document.body.append(pad);
+});
 type Way = 'removed' | 'hidden' | 'inert' | 'disabled';
 const lose = (page: Page, way: Way) => page.locator('[data-lost-probe="going"]').evaluate((control, way) => {
   if (way === 'removed') control.remove();
@@ -119,6 +126,7 @@ test('컨트롤이 사라진 뒤 페이지가 늦게 정한 자리는 셸이 빼
   await putProbe(page, '#platform-side-p1');
   await lose(page, 'removed');
   await settled(page);
+  expect(await focusPlace(page)).toBe('platform-side-p1');
   await page.locator('[data-lost-probe="staying"]').focus();
   await settled(page);
   expect(await focusPlace(page)).toBe('staying');
@@ -127,18 +135,31 @@ test('컨트롤이 사라진 뒤 페이지가 늦게 정한 자리는 셸이 빼
 test('꺼진 컨트롤이 다시 켜지면 돌려주고, 그 전에 사람이 움직였으면 돌려주지 않는다', async ({ page }) => {
   await openPair(page, 'beside');
   const seen: string[] = [];
+  let chosen = '';
+  const active = () => page.evaluate(() => { const at = document.activeElement!; return `${at.tagName}#${at.id} ${at.getAttribute('aria-label') ?? at.textContent}`; });
   for (const moves of [false, true]) {
     await putProbe(page, '#platform-side-p1');
     await lose(page, 'disabled');
     await settled(page);
-    if (moves) await page.keyboard.press('Tab');
+    if (moves) { await page.keyboard.press('Tab'); chosen = await active(); }
     await page.locator('[data-lost-probe="going"]').evaluate(control => { control.removeAttribute('disabled'); });
     await settled(page);
     seen.push(await focusPlace(page));
     await page.evaluate(() => { document.querySelector('[data-lost-wrap]')?.remove(); });
   }
   expect(seen[0]).toBe('going');
-  expect(seen[1]).not.toBe('going');
+  expect(['BODY', 'nobody', 'going', 'platform-side-p1']).not.toContain(seen[1]);
+  expect(await active()).toBe(chosen);
+});
+
+test('빈 곳을 눌러 포커스를 놓는 순간 스스로 닫히는 컨트롤은 있던 화면에 포커스를 남긴다', async ({ page }) => {
+  await openPair(page, 'beside');
+  await putProbe(page, '#platform-side-p1');
+  await page.locator('[data-lost-probe="going"]').evaluate(control => { control.addEventListener('blur', () => { control.remove(); }, { once: true }); });
+  await putPad(page);
+  await page.locator('[data-lost-pad]').click();
+  await settled(page);
+  expect(await focusPlace(page)).toBe('platform-side-p1');
 });
 
 test('닫히는 창이 포커스를 돌려주는 동안 셸은 어느 화면에도 주지 않는다', async ({ page }) => {
@@ -163,12 +184,7 @@ for (const shape of ['beside', 'grouped'] as const) {
   test(`빈 곳을 누른 포커스는 유실이 아니다 (${shape})`, async ({ page }) => {
     await openPair(page, shape);
     await putProbe(page, '[data-toast-anchor]');
-    await page.evaluate(() => {
-      const pad = document.createElement('div');
-      pad.dataset.lostPad = '';
-      pad.style.cssText = 'position:fixed;inset:0 auto auto 0;width:24px;height:24px;z-index:9999';
-      document.body.append(pad);
-    });
+    await putPad(page);
     await page.locator('[data-lost-pad]').click();
     await page.evaluate(() => { document.querySelector('[data-lost-wrap]')?.remove(); });
     await settled(page);

@@ -28,9 +28,7 @@ function focusedPane(working: string | null): string | null {
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
-export function useSideFocus({ mainTab, drawn, working, onFocusClaim }: {
-  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With the control that takes the focus. */ onFocusClaim: (target: Element) => void;
-}) {
+export function useSideFocus({ mainTab, drawn, working }: { mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string }) {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
   const drawnRequest = useRef(mainTab?.focusRequest);
@@ -44,8 +42,7 @@ export function useSideFocus({ mainTab, drawn, working, onFocusClaim }: {
     };
     const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
     // An owner that holds a lost focus (`useFocusHome`, `usePanes`) claims nothing: nobody moved it.
-    const onClaim = (target: Element) => {
-      onFocusClaim(target);
+    const onClaim = () => {
       const now = sideFocus.get();
       if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
     };
@@ -58,5 +55,5 @@ export function useSideFocus({ mainTab, drawn, working, onFocusClaim }: {
       document.removeEventListener('keydown', onKey, true);
       detachClaims();
     };
-  }, [sideFocus, page, onFocusClaim]);
+  }, [sideFocus, page]);
 }

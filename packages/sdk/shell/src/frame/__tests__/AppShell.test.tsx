@@ -876,6 +876,17 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     act(() => { vi.advanceTimersByTime(60000); });
     expect(screen.queryAllByRole('button', { name: '되돌리기' })).toHaveLength(0);
   });
+  it('a focused toast that newer ones push out gives the focus to the first screen', async () => {
+    vi.useRealTimers();
+    mount(<ActionProbe onAction={vi.fn()} durationMs={8000} />);
+    const fire = screen.getByRole('button', { name: 'fire' });
+    fireEvent.click(fire);
+    const action = screen.getByRole('button', { name: '되돌리기' });
+    act(() => { action.focus(); });
+    for (let i = 0; i < 2; i += 1) fireEvent.click(fire);
+    expect(action).not.toBeInTheDocument();
+    await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
+  });
   it('evicting an unheld long-duration toast retires its timer', () => {
     mount(<ActionProbe onAction={vi.fn()} durationMs={600000} />);
     const fire = screen.getByRole('button', { name: 'fire' });
