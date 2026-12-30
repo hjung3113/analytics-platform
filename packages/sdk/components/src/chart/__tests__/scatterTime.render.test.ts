@@ -5,7 +5,12 @@ import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, To
 import { SVGRenderer } from 'echarts/renderers';
 import { expect, it, vi } from 'vitest';
 import type { TimeScatterSpec } from '../AnalysisChart';
+import '../chartTextLayout';
+import { createEngine } from '../engineClose';
 import { scatterData } from '../scatterOption';
+import { createTimelineHost, timelineX, type TimelineFrame } from '../timeline/timelineHost';
+import { timelineTicks } from '../timeline/timelineTicks';
+import { TimelineViewStore } from '../timeline/timelineView';
 
 echarts.use([CustomChart, ScatterChart, BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -116,4 +121,82 @@ it.each(
     expect(actual.projection.csvHeaders).toEqual(expected.projection.csvHeaders);
     expect(actual.projection.csvValues).toEqual(expected.projection.csvValues);
   } finally { error.mockRestore(); }
+});
+
+function drawTimelineAxis(time: readonly [number, number], dpr: number, boxWidth: number, scrollbar: number) {
+  const labels: string[] = [];
+  const context = {
+    setTransform() {}, clearRect() {}, save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
+    measureText: (label: string) => ({ width: label.length * 7 }),
+    fillText: (label: string) => { labels.push(label); },
+  };
+  const element = () => Object.assign(new EventTarget(), { style: {} });
+  const canvas = () => Object.assign(element(), { getContext: () => context }) as unknown as HTMLCanvasElement;
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: dpr }));
+  vi.stubGlobal('document', new EventTarget());
+  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} });
+  let frame: TimelineFrame | undefined;
+  const host = createTimelineHost({
+    root: element() as unknown as HTMLElement,
+    scroll: Object.assign(element(), { clientWidth: boxWidth - scrollbar }) as unknown as HTMLDivElement,
+    axis: canvas(), canvas: canvas(), overlay: canvas(),
+    spacer: element() as unknown as HTMLDivElement, tooltip: element() as unknown as HTMLDivElement,
+  }, {
+    gutter: 176, pixelPlot: true, domain: () => time, contentHeight: () => scrollbar ? 600 : 200, boxHeight: () => 320,
+    ticks: (view, width) => timelineTicks(view, width, undefined),
+    restyle() {}, drawHeader() {}, drawRows: () => true, drawnNothing() {}, drawMarks() {}, drawSelection() {},
+    hoverAt: () => ({ text: null, ofFrame: false }), press() {}, onHover() {},
+    painted: drawn => { frame = drawn; },
+  }, null);
+  try {
+    host.drawNow();
+    if (!frame) throw new Error('Timeline frame did not draw');
+    return { frame, labels, gutter: host.plotGutter(), plotWidth: host.plotWidth() };
+  } finally {
+    host.destroy();
+    vi.unstubAllGlobals();
+  }
+}
+
+it.each([1, 1.1, 1.25, 1.5, 1.6, 2].flatMap(dpr =>
+  [319, 320, 321, 479, 480, 481].flatMap(width => [0, 15].map(scrollbar => ({ dpr, width, scrollbar }))),
+))('draws the timeline ticks at DPR $dpr, nominal plot width $width, scrollbar $scrollbar', ({ dpr, width, scrollbar }) => {
+  const time = [0, width < 400 ? 10_000 : 12_000] as const;
+  const boxLeft = 17.3, boxWidth = 176 + width + scrollbar;
+  const { frame, labels, gutter, plotWidth } = drawTimelineAxis(time, dpr, boxWidth, scrollbar);
+  const plotLeft = boxLeft + gutter;
+  const view = new TimelineViewStore({ time });
+  const owner = view.attach({
+    apply: () => {}, revealBar: () => false, read: () => view.get(), effective: () => view.get(), limits: () => ({ domain: time }),
+  });
+  owner.reportPlot({ boxLeft, boxWidth, plotLeft, plotWidth });
+  // A fractional CSS box can still have an integer engine viewport.
+  const measuredWidth = dpr === 1 && width === 320 ? boxWidth + 0.25 : boxWidth;
+  const dom = { isConnected: true, getBoundingClientRect: () => ({ left: boxLeft, width: measuredWidth }) } as HTMLElement;
+  const chart = createEngine(dom, null, { renderer: 'svg', ssr: true, width: boxWidth, height: 320 });
+  try {
+    const projection = scatterData(spec(time, { timeView: view }), 'en', 's');
+    chart.setOption({ ...projection.option([]), animation: false, useUTC: true });
+
+    const ticks = timelineTicks(time, plotWidth, undefined);
+    const { xAxis } = chart.getOption() as { xAxis: { axisTick: { customValues: number[] } }[] };
+    expect(xAxis[0]?.axisTick.customValues).toEqual(ticks.map(tick => tick.time));
+    expect(chart.convertToPixel({ xAxisIndex: 0 }, time[0])).toBeCloseTo(gutter, 9);
+    expect(chart.convertToPixel({ xAxisIndex: 0 }, time[1])).toBeCloseTo(gutter + plotWidth, 9);
+    expect(labels).toEqual(ticks.map(tick => tick.text));
+    const svg = chart.renderToSVGString();
+    const x = timelineX(frame);
+    for (const tick of ticks) {
+      expect(svg).toContain(`>${tick.text}</text>`);
+      const pageX = boxLeft + chart.convertToPixel({ xAxisIndex: 0 }, tick.time);
+      expect(Math.abs(pageX - (boxLeft + x(tick.time)))).toBeLessThanOrEqual(0.5 / dpr + 1e-9);
+    }
+  } finally {
+    chart.dispose();
+    owner.detach();
+  }
 });

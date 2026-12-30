@@ -6,7 +6,7 @@ import { chartTextLineHeight, getChartFontGeneration, measureChartText, type Cha
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, donutRing, firstGap, fitAxisNames, fitTitle, labelFitsSegment, LOW_PANEL, nameGutter, nameStrip, placeValues, plotFoot, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type PlotFoot, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 import { referenceLabelMatchesTick, thinValueTickIndices } from './valueAxisTicks';
-import { alignedGrid, drawnTimes, scatterTimeAxis, type FitTime } from './scatterTimeAxis';
+import { alignedGrid, drawnTimes, PLOT_EPSILON, scatterTimeAxis, type FitTime } from './scatterTimeAxis';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -246,8 +246,8 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
   const time = fit.time(), dom = api.getDom?.() as unknown as HTMLElement | undefined;
   const aligned = dom ? alignedGrid(dom, fit.place()) : null;
   if (dom) drawnTimes.set(dom, { time, aligned });
-  Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, outerBoundsMode: 'auto' });
-  const font = aligned?.right === 0 ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
+  Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, width: undefined, outerBoundsMode: 'auto' });
+  const font = aligned && aligned.right <= PLOT_EPSILON ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
   const tried = new Set<string>();
   let key = '';
   let placed = 0;
@@ -274,10 +274,11 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
   // Two tick counts can each yield the width that asks for the other, so never iterate to a fixed point: lay out once, again if that width takes other ticks, then once more if the second width takes fewer ticks or an untried count (falling back to fewer once if that untried count does not fit).
   system.resize = (...args) => {
     Reflect.deleteProperty(system, 'resize');
-    const { left, right } = grid.option as { left: number; right: number };
-    place(api.getWidth() - left - right);
+    const { left, right } = fit.grid;
+    // The timeline owns the aligned width, including which side of a tick threshold it falls on.
+    place(aligned ? aligned.width : api.getWidth() - left - right);
     resize.apply(system, args);
-    if (place(system.getRect().width)) {
+    if (!aligned && place(system.getRect().width)) {
       resize.apply(system, args);
       if (place(system.getRect().width, 'untried')) {
         resize.apply(system, args);

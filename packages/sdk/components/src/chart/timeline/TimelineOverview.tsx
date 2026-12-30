@@ -122,11 +122,10 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     const grip = edge === 'start' || edge === 'end' ? edge : 'window';
     const onFrame = edge || element?.closest('[data-timeline-window]');
     const timeAt = (clientX: number) => {
-      const box = on.getBoundingClientRect(), trackWidth = box.width || width;
-      const offset = clientX - box.left;
+      const offset = clientX - on.getBoundingClientRect().left;
       if (offset <= 0) return from;
-      if (offset >= trackWidth) return to;
-      return from + offset * (span / trackWidth);
+      if (offset >= width) return to;
+      return from + offset * (span / width);
     };
     const before = owner.time(), start = timeAt(x);
     const base = onFrame ? before : moveOverviewRange(before, start - (before[0] + before[1]) / 2, 'window', domain);
@@ -206,7 +205,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
           '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties : undefined}
         onPointerDown={press}>
         {drawn && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
-        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
+        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={width} height={OVERVIEW_HEIGHT} environment={environment}
           statusId={pictureStatus} times={times} unavailable={unavailable} onUnavailable={onUnavailable} />
         {enabled && <>
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"

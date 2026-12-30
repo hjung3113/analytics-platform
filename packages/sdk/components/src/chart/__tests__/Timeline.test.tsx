@@ -1754,7 +1754,7 @@ it('shows the visible duration in the overview and keeps only nonzero endpoint s
   expect(overview.textContent).toContain('화면 1분 36초');
 });
 
-it.each([1, 1.1, 1.25])('lines up the overview, axis and linked plot when scrollbars change at DPR %s', dpr => {
+it.each([1, 1.1, 1.25, 1.6])('lines up the overview, axis and linked plot when scrollbars change at DPR %s', dpr => {
   vi.stubGlobal('devicePixelRatio', dpr);
   const view = new TimelineViewStore();
   const { rerender } = shown({ overview: true, view, selectedBarId: 'a' });
@@ -1785,6 +1785,7 @@ it.each([1, 1.1, 1.25])('lines up the overview, axis and linked plot when scroll
     expect(view.plot).toEqual({ boxLeft: 20, boxWidth: 600, plotLeft: 20 + gutter, plotWidth });
     expect(slider.style.getPropertyValue('--timeline-gutter')).toBe(`${gutter}px`);
     expect(band?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe(`${plotWidth}px`);
+    expect(slider.querySelector('canvas')?.width).toBe(columns - origin);
   }
 });
 
