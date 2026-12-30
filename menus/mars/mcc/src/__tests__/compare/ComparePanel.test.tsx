@@ -1226,3 +1226,81 @@ it('names the Timeline table’s wafer column and identifies both Lots only when
       .toEqual(['Lot A · L1 · W1', 'Lot A · L1 · W2', 'Lot B · L2 · W3']);
   });
 });
+
+it.each(['read', 'failed', 'removed'] as const)('restores the wafer count after the pending Lot is %s', async outcome => {
+  let finishNames: (() => void) | undefined;
+  let finishMotions: (() => void) | undefined;
+  load(req => {
+    if (req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third') {
+      return new Promise(resolve => { finishNames = () => { void reply(req).then(resolve); }; });
+    }
+    if (req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('third')) {
+      return new Promise(resolve => {
+        finishMotions = () => {
+          if (outcome === 'failed') resolve({ ...accepted(null), outcome: 'error' });
+          else void reply(req).then(resolve);
+        };
+      });
+    }
+    return reply(req);
+  });
+  await open(); await selected(); click('wafer 비교');
+  const trigger = named('wafer 2장');
+  expect(!!trigger).toBe(true);
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  await wait(() => expect(!!finishNames).toBe(true));
+  act(() => trigger?.focus());
+  const shown = (label: string) => {
+    expect(named(label) === trigger, label).toBe(true);
+    expect([...trigger?.querySelectorAll('span[aria-hidden="false"]') ?? []].map(node => node.textContent))
+      .toEqual([label]);
+    expect(document.activeElement === trigger).toBe(true);
+  };
+  shown('Lot B 읽는 중');
+  expect(!!finishMotions).toBe(false);
+  await act(async () => finishNames?.());
+  await wait(() => expect(!!finishMotions).toBe(true));
+  shown('Lot B 읽는 중');
+  key(trigger, 'Enter');
+  await wait(() => expect(trigger?.getAttribute('aria-expanded')).toBe('true'));
+  key(document.activeElement as HTMLElement, 'Escape');
+  await wait(() => shown('Lot B 읽는 중'));
+
+  if (outcome === 'removed') {
+    click('Lot 비교');
+    click('Lot B · L2 제거');
+    click('wafer 비교');
+    expect(!!named('wafer 2장')).toBe(true);
+    await act(async () => finishMotions?.());
+    expect(!!named('wafer 2장')).toBe(true);
+  } else {
+    await act(async () => finishMotions?.());
+    await wait(() => shown('wafer 3장'));
+  }
+});
+
+it('keeps a limited Lot named while the other Lot stays usable in wafer mode', async () => {
+  load(req => req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third'
+    ? Promise.resolve({ ...accepted(null), outcome: 'too_large' as const }) : reply(req));
+  await open(); await selected(); click('wafer 비교');
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const limited = 'Lot B · L2에 비교할 기록이 너무 많습니다.';
+  await wait(() => {
+    expect([...host.querySelectorAll('[role="status"]')].some(status => status.textContent === limited)).toBe(true);
+    seen('W1 · 2초');
+  });
+  click('다음 Motion');
+  await wait(() => seen('PM 1번째 방문 · Purge 2번째'));
+});
+
+it('names the empty Lot in its status', async () => {
+  load(req => req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third'
+    ? Promise.resolve({ ...accepted(null), outcome: 'empty' as const }) : reply(req));
+  await open(); await selected(); click('wafer 비교');
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const status = 'Lot B · L2에서 읽을 wafer가 없습니다.';
+  await wait(() => {
+    expect([...host.querySelectorAll('[role="status"]')].some(node => node.textContent === status)).toBe(true);
+    seen('W1 · 2초');
+  });
+});
