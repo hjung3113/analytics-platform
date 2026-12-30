@@ -8,7 +8,8 @@ import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, ty
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { MCC_BASES } from '../basis';
-import { MCC_BARS_DICTIONARY, MCC_PERMISSION, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_BARS_DICTIONARY, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
 

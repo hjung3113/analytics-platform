@@ -586,8 +586,10 @@ it('groups a wheel run within the scatter and across both charts into one undo s
   view.set(back2!);
   // Undoing a third time returns to the initial DOMAIN (not between the two scatter turns).
   const back3 = view.back();
-  expect(back3?.time).toEqual(DOMAIN);
+  expect(back3?.time).toBeNull();
   expect(view.steps.canGoBack()).toBe(false);
+  act(() => view.set(back3!));
+  await waitFor(() => { expect(liveX(record.instance)).toEqual(DOMAIN); });
 });
 
 it('respects domain and leastSpan limits on wheel zoom and pan', async () => {
@@ -625,7 +627,8 @@ it('leaves page scroll alone when wheel has no action, no timeline is mounted, o
   const clientY = rect.y + rect.height * 0.5;
   const plainWheel = fireWheel(record.dom, { deltaY: -100, clientX, clientY });
   expect(plainWheel.defaultPrevented).toBe(false);
-  expect(view.get().time).toEqual(DOMAIN);
+  expect(view.get().time).toBeNull();
+  expect(liveX(record.instance)).toEqual(DOMAIN);
   unmount();
 
   // 2. With timeView but NO mounted timeline (limits unknown): Ctrl+wheel does nothing and lets page scroll.
@@ -976,7 +979,7 @@ it('settles on the kept last period without reverting when Timeline unmounts bet
 
   // Undo step from the wheel run still goes back to DOMAIN.
   expect(view.steps.canGoBack()).toBe(true);
-  expect(view.back()?.time).toEqual(DOMAIN);
+  expect(view.back()?.time).toBeNull();
 });
 
 it('keeps the settled period and fade during selection, dock move and resize before settle (C2)', async () => {
@@ -1079,7 +1082,7 @@ it('updates the scatter to the new revision domain when revision and scatter poi
   });
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
   await waitFor(() => { expect(liveX(record.instance)).toEqual(domainC); });
-  expect(view.get().time).toEqual(domainC);
+  expect(view.get().time).toBeNull();
   expect(record.dom.style.opacity).toBe('');
 });
 

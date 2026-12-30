@@ -1,14 +1,6 @@
 /** Client-safe endpoint contracts for MCC chunked timeline reads (#4934). */
-import { defineEndpoint, formatDateTime, menuPermission, type ColumnarRows } from '@ap/contracts';
-
-export const MCC_PERMISSION = menuPermission('analytics:view');
-
-export const MCC_CONTEXT = {
-  time: 'apply',
-  selection: 'apply',
-} as const;
-
-export const MCC_REQUIRED_CONTEXT = ['time', 'selection'] as const;
+import { defineEndpoint, formatDateTime, type ColumnarRows } from '@ap/contracts';
+import { MCC_CONTEXT, MCC_PERMISSION, MCC_REQUIRED_CONTEXT } from './permission';
 
 /** Shared dictionary field order for `mcc.bars`, summary indexing, and chunk decoding. */
 export const MCC_KIND_FIELDS = ['moduleId', 'motion', 'fromId', 'toId'] as const;

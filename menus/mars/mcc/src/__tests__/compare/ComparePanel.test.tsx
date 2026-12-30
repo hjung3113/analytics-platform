@@ -10,9 +10,9 @@ import { testAdapter, testSession } from '@ap/kernel/testing';
 import MccPage from '../../MccPage';
 import { manifests } from '../../index';
 import {
-  MCC_PERMISSION, MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY,
-  MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY, mcc, splitMccChunks, type MccVisitMotionRow,
+  MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY, mcc, splitMccChunks, type MccVisitMotionRow,
 } from '../../endpoints';
+import { MCC_PERMISSION } from '../../permission';
 
 const from = '2026-09-25T09:00:00';
 const to = '2026-09-25T09:10:00';
@@ -80,7 +80,8 @@ function Reload() {
   return <button type="button" onClick={refetch}>Reload synthetic summary</button>;
 }
 
-beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
+// `wait` counts frames of the fake clock, which a slow first import of the lazy panel can outrun.
+beforeAll(async () => { await Promise.all([...preloadWorkspaceEngines(), import('../../compare/ComparePanel')]); });
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { MCC_CONTEXT, MCC_REQUIRED_CONTEXT } from '../endpoints';
+import { MCC_CONTEXT, MCC_REQUIRED_CONTEXT } from '../permission';
 import { manifests } from '../index';
 
 it('opens MCC as a scoped, applied analysis screen with a row-basis address', () => {
