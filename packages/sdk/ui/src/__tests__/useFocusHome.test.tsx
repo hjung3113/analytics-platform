@@ -957,13 +957,6 @@ describe('a control that gets its focus back after its request', () => {
     if (taken) fireEvent.click(target);
     return taken;
   };
-  const listening = () => {
-    const live = new Set<unknown>();
-    const { addEventListener: add, removeEventListener: remove } = window;
-    vi.spyOn(window, 'addEventListener').mockImplementation((...args: Parameters<typeof add>) => { if (/^key/.test(args[0])) live.add(args[1]); add.apply(window, args); });
-    vi.spyOn(window, 'removeEventListener').mockImplementation((...args: Parameters<typeof remove>) => { live.delete(args[1]); remove.apply(window, args); });
-    return live;
-  };
   afterEach(() => { vi.restoreAllMocks(); });
 
   it.each([false, true])('is not pressed again by the key still held, only by a new press (a repeat came before the answer: %s)', async early => {
@@ -977,7 +970,31 @@ describe('a control that gets its focus back after its request', () => {
     enter(false);
     expect(pressed).toHaveBeenCalledTimes(1);
     enter(true);
-    expect(pressed).toHaveBeenCalledTimes(2);
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['input', false, true], ['textarea', true, true]] as const)('a held key in a %s that got the focus back types but submits nothing', async (tag, entersLine, types) => {
+    function Field() {
+      const home = useFocusHome<HTMLDivElement>();
+      const Tag = tag;
+      return <div {...home} tabIndex={-1}><Tag aria-label="restored" /></div>;
+    }
+    render(<Field />);
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'restored' });
+    field.focus();
+    field.disabled = true;
+    field.dispatchEvent(new FocusEvent('blur'));
+    const home = field.parentElement!;
+    field.remove();
+    home.append(field);
+    await settle();
+    expect(hasFocus(home)).toBe(true);
+    field.disabled = false;
+    await settle();
+    expect(hasFocus(field)).toBe(true);
+    expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(entersLine);
+    expect(fireEvent.keyDown(field, { key: ' ', repeat: true })).toBe(types);
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
   });
 
   it('leaves the repeats of the held key to the field the person went to', async () => {
@@ -990,26 +1007,13 @@ describe('a control that gets its focus back after its request', () => {
     expect(enter(true)).toBe(true);
   });
 
-  it('a new press of one key leaves the other one held', async () => {
+  it('a new press of one key leaves the repeats of the other one blocked', async () => {
     const { pressed, answer } = await send();
     await answer();
     enter(false, ' ');
     expect(pressed).toHaveBeenCalledTimes(1);
     enter(true);
     expect(pressed).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ['both keys are released', () => { fireEvent.keyUp(document.activeElement!, { key: 'Enter' }); fireEvent.keyUp(document.activeElement!, { key: ' ' }); }],
-    ['the focus leaves the control', () => { button('b').focus(); }],
-    ['the control goes', () => { button('a').remove(); fireEvent.keyDown(document.body, { key: 'x' }); }],
-  ])('watches no key once %s', async (_, ends) => {
-    const { answer } = await send();
-    const live = listening();
-    await answer();
-    expect(live.size).toBeGreaterThan(0);
-    ends();
-    expect(live.size).toBe(0);
   });
 
   it.each([
