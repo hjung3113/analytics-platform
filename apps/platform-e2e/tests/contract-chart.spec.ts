@@ -595,12 +595,6 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await evidence(page, testInfo, 'chart-catalog-support-reasons');
   });
   test('도넛 범례의 값은 크기를 다시 재기 전에도 숫자 중간에서 잘리지 않음 (#4557)', async ({ page }) => {
-    // React's development build hands `overrideProps` to this hook.
-    await page.addInitScript(() => {
-      const none = () => undefined;
-      Object.assign(window, { __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, onCommitFiberRoot: none, onCommitFiberUnmount: none, onPostCommitFiberRoot: none,
-        inject: (renderer: unknown) => { Object.assign(window, { __testRenderer: renderer }); return 1; } } });
-    });
     await signInAs(page, 'engineer');
     await page.goto('/hw-time/steps?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM');
     await page.getByRole('button', { name: '패널 추가', exact: true }).click();
@@ -639,24 +633,46 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     const amount = await sweep(page.getByTestId('donut-centre').locator('.t-card-title'), { figuresFrom: 0 });
     expect(amount.cut).toEqual([]);
     expect(amount.states).toEqual(['whole', 'left out']);
-    // A part of a date reads as another date, so a date is one piece too. No screen names a slice by date: the same donut gets such names.
-    const dates = ['2026-09-19', '2026-09-20', '2026-09-21', '2026-09-22', '2026-09-23'];
-    await entry.evaluate((element, dates) => {
-      type Fiber = { return: Fiber | null; memoizedProps: { spec?: { kind?: string; slices: object[] } } | null };
-      const own = element as unknown as Record<string, Fiber>;
-      let fiber: Fiber | null = own[Object.keys(own).find(key => key.startsWith('__reactFiber$')) ?? ''] ?? null;
-      while (fiber && fiber.memoizedProps?.spec?.kind !== 'donut') fiber = fiber.return;
-      const spec = fiber?.memoizedProps?.spec;
-      if (!spec) throw new Error('no donut above the legend');
-      (window as unknown as { __testRenderer: { overrideProps(fiber: Fiber | null, path: string[], value: unknown): void } }).__testRenderer
-        .overrideProps(fiber, ['spec'], { ...spec, centerLabel: dates[0], slices: spec.slices.map((slice, i) => ({ ...slice, label: dates[i] })) });
-    }, dates);
-    await expect(entry).toHaveAttribute('title', new RegExp(`^${dates[0]} · `));
+    // A part of a date reads as another date. Reload the open donut with dates in its message dictionaries.
+    const firstDate = '2026-09-19';
+    const statuses = [
+      ['normal', '정상', firstDate], ['over', '상한 초과', '2026-09-20'],
+      ['under', '하한 미달', '2026-09-21'], ['unjudgeable', '판정 불가', '2026-09-22'],
+    ] as const;
+    const label = (key: string, text: string) => `\\b${key}:\\s*\\{\\s*ko:\\s*(["'\x60])${text}\\1`;
+    const replaced = new Set<string>();
+    await page.route(url => /(?:\/assets\/[^/]+\.js|\/hw-time\/src\/(?:manifestLabels|messages)\.ts)$/.test(url.pathname), async route => {
+      const response = await route.fetch();
+      const script = await response.text();
+      let body = script;
+      const replace = (key: string, word: string, date: string, pattern: RegExp) => {
+        body = body.replace(pattern, match => {
+          replaced.add(key);
+          return match.replace(word, date);
+        });
+      };
+      if (script.includes('Over upper limit') && script.includes('Under lower limit')) {
+        for (const [key, word, date] of statuses) replace(key, word, date, new RegExp(label(key, word)));
+      }
+      if (script.includes('equipmentDaysUnavailable')) {
+        replace('all', '전체', firstDate, new RegExp(`${label('all', '전체')},\\s*en:\\s*["'\x60]All["'\x60]\\s*\\},\\s*\\.\\.\\.\\w+,\\s*equipmentDaysUnavailable:`));
+      }
+      if (body === script) return route.fulfill({ response });
+      const headers = response.headers();
+      delete headers['content-encoding'];
+      delete headers['content-length'];
+      await route.fulfill({ response, headers, body });
+    });
+    await page.reload();
+    await page.getByRole('tab', { name: '판정 비율 도넛', exact: true }).click();
+    await expect(entry).toBeVisible();
+    expect([...replaced].sort(), 'the served donut labels replaced with dates').toEqual(['all', 'normal', 'over', 'under', 'unjudgeable']);
+    await expect(entry).toHaveAttribute('title', new RegExp(`^${firstDate} · `));
     const dated = await sweep(entry, { figuresFrom: 0 });
     expect(dated.cut).toEqual([]);
     expect(dated.states).toEqual(['whole, whole, whole', 'whole, whole, left out', 'whole, left out, left out', 'left out, left out, left out']);
     const centreName = page.getByTestId('donut-centre').locator('> *').first();
-    await expect(centreName).toContainText(dates[0]);
+    await expect(centreName).toContainText(firstDate);
     const centred = await sweep(centreName, { figuresFrom: 0 });
     expect(centred.cut).toEqual([]);
     expect(centred.states).toEqual(['whole', 'left out']);

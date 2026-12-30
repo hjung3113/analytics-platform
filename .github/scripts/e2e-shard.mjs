@@ -4,7 +4,7 @@
 // (seconds a test, measured from a merged CI report), and the tests go heaviest first to the lightest shard. Every shard lists the same
 // tests and computes the same partition, so the shards together cover every test exactly once. Node builtins only.
 //
-//   node .github/scripts/e2e-shard.mjs <shard> <total> [tests/<spec> ...]    one filter per line; exit 1 falls back to Playwright --shard
+//   node .github/scripts/e2e-shard.mjs <shard> <total> [tests/<spec> ...]    one filter per line; successful empty output selects Playwright --shard
 //   node .github/scripts/e2e-shard.mjs --self-test
 
 import { execFileSync } from 'node:child_process';
