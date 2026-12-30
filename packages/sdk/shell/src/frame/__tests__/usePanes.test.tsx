@@ -48,3 +48,23 @@ it('waits for the requested pair before giving up a lost focus', async () => {
   await act(async () => {});
   expect(document.activeElement?.id).toBe('platform-main');
 });
+
+it('a focus lost while the first screen goes back beside another one follows that screen to its new card', async () => {
+  document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main><section id="platform-side-x" tabindex="-1"></section>';
+  const address = (first: string | undefined, sides: { id: string }[]) => ({ tab: 't', first, sides, focusRequest: null }) as unknown as ReturnType<typeof useMainTab>;
+  const { result, rerender } = renderHook(({ mainTab, confirmed }) => usePanes({ area, working: 'main',
+    mainTab, owner: 'owner', arranged: { tab: 't', sides: confirmed ? JSON.stringify(['x']) : '[]', share: 30, dock: null },
+    covered: false, gaveUp: false, page: true,
+  }), { initialProps: { mainTab: address('x', []), confirmed: false } });
+  const { onFocus } = result.current;
+  const control = document.createElement('button');
+  document.getElementById('platform-main')!.append(control);
+  control.addEventListener('focus', event => { onFocus({ target: control, nativeEvent: event } as unknown as FocusEvent, ''); });
+  await act(async () => { control.focus(); });
+  rerender({ mainTab: address(undefined, [{ id: 'x' }]), confirmed: false });
+  await act(async () => { control.remove(); await new Promise(done => { setTimeout(done, 5); }); });
+  expect(document.activeElement).toBe(document.body);
+  rerender({ mainTab: address(undefined, [{ id: 'x' }]), confirmed: true });
+  await act(async () => {});
+  expect(document.activeElement?.id).toBe('platform-side-x');
+});

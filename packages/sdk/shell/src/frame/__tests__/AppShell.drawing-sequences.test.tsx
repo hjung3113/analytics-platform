@@ -345,6 +345,18 @@ it.each([
   expect(area.scrollLeft).toBe(0);
 });
 
+it('a divider that is covered before anything is drawn again gives the focus to a screen beside it', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(dock()?.querySelectorAll('[data-dock-separator]')).toHaveLength(2); });
+  const divider = [...dock()!.querySelectorAll<HTMLElement>('[data-dock-separator]')].find(handle => !handle.getAttribute('aria-controls')!.includes('platform-main'))!;
+  act(() => { divider.focus(); });
+  expect(divider).toHaveFocus();
+  // A browser takes the focus from a hidden control; jsdom does not.
+  divider.hidden = true;
+  act(() => { divider.blur(); });
+  await waitFor(() => { expect(side('s1')).toHaveFocus(); });
+});
+
 it.each([['s1', 's2', 's1'], ['s2', 's1', 's2']])('a divider that goes with the dock as the pane beside it closes gives the focus to the other pane beside it (%s stays)', async (_, closes, stays) => {
   seed(split(group(['p0']), group(['s1']), group(['s2'])), addresses.three);
   await waitFor(() => expect(side('s2')).toBeVisible());

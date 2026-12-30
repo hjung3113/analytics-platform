@@ -178,3 +178,20 @@ it.each(['never', 'before'])('a control of the host beside the shell that goes a
   await acted();
   expect(document.activeElement).toBe(document.body);
 });
+
+it('a control that goes away in a window that the host draws over the screens leaves the focus in that window', async () => {
+  await show('home', 'side');
+  const over = document.createElement('div');
+  over.setAttribute('role', 'dialog');
+  over.dataset.state = 'open';
+  over.tabIndex = -1;
+  const control = document.createElement('button');
+  over.append(control);
+  document.body.append(over);
+  act(() => { control.focus(); });
+  act(() => { control.remove(); });
+  await acted();
+  const heir = document.activeElement;
+  over.remove();
+  expect(heir).toBe(over);
+});
