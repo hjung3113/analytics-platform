@@ -25,11 +25,11 @@ export function useAddClusterMember(): UseMutationResult<
     mutationFn: async ({ cluster: { value: clusterId }, vocId: { value: vocId } }) => {
       await apiClient('POST', apiPath`/voc-clusters/${clusterId}/vocs`, { body: { voc_id: vocId } });
     },
-    onSuccess: async (_data, { cluster: { value: clusterId } }) => {
+    onSuccess: (_data, { cluster: { value: clusterId } }) => {
       invalidateRecovery(qc);
       invalidateNavCounts(qc);
       void qc.invalidateQueries({ queryKey: ['voc-clusters'] });
-      await qc.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
+      void qc.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
       void qc.invalidateQueries({ queryKey: ['voc-cluster-candidate-peers', clusterId] });
     },
   });

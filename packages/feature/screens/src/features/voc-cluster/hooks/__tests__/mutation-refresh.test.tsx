@@ -1,11 +1,12 @@
 import { confirmedFixture } from '../../../../test/confirmed-fixture';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { useFindingStatusMutation } from '../../../findings/hooks/useFindingStatusMutation';
 import { useRequestTaskFromFinding } from '../../../findings/hooks/useRequestTaskFromFinding';
 import { useCreateFindingFromCluster } from '../useCreateFindingFromCluster';
+import { useCreateVocCluster } from '../useCreateVocCluster';
 import { useAddClusterMember } from '../useAddClusterMember';
 import { useRemoveClusterMember } from '../useRemoveClusterMember';
 
@@ -49,4 +50,64 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
   const { result } = renderHook(() => useMutation(), { wrapper });
   await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }); });
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+it('settles Cluster creation while the list rereads', async () => {
+  const { client, wrapper } = setup();
+  const queryKey = ['voc-clusters'];
+  const lastRead = { items: [] };
+  client.setQueryData(queryKey, lastRead);
+  const title = 'Synthetic Cluster';
+  const timestamp = '2026-11-15T00:00:00.000Z';
+  const fetchWrite = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+    id: other, title, workspace_id: id, display_id: 'CLU-1', summary: null, status: 'draft',
+    primary_managed_system_id: id, created_by: id, created_at: timestamp, updated_at: timestamp,
+    member_count: 0,
+  }, { status: 201 }));
+  let finishRead!: (answer: typeof lastRead) => void;
+  const { result } = renderHook(() => {
+    const write = useCreateVocCluster();
+    const { data, isFetching } = useQuery({
+      queryKey,
+      staleTime: Infinity,
+      queryFn: () => new Promise<typeof lastRead>(resolve => { finishRead = resolve; }),
+    });
+    return { write, data, isFetching };
+  }, { wrapper });
+
+  try {
+    act(() => result.current.write.mutate({ title, primary_managed_system_id: id }));
+    await waitFor(() => expect(result.current.isFetching).toBe(true));
+    await waitFor(() => expect(client.isMutating()).toBe(0), { timeout: 1000 });
+    expect(result.current.data).toBe(lastRead);
+  } finally {
+    await act(async () => finishRead?.(lastRead));
+    fetchWrite.mockRestore();
+  }
+});
+
+it('settles adding a member while Cluster detail rereads', async () => {
+  const { client, wrapper } = setup();
+  const queryKey = ['voc-cluster', id];
+  const lastRead = { id, members: [] };
+  client.setQueryData(queryKey, lastRead);
+  let finishRead!: (answer: typeof lastRead) => void;
+  const { result } = renderHook(() => {
+    const write = useAddClusterMember();
+    const { data, isFetching } = useQuery({
+      queryKey,
+      staleTime: Infinity,
+      queryFn: () => new Promise<typeof lastRead>(resolve => { finishRead = resolve; }),
+    });
+    return { write, data, isFetching };
+  }, { wrapper });
+
+  try {
+    act(() => result.current.write.mutate({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }));
+    await waitFor(() => expect(result.current.isFetching).toBe(true));
+    await waitFor(() => expect(client.isMutating()).toBe(0), { timeout: 1000 });
+    expect(result.current.data).toBe(lastRead);
+  } finally {
+    await act(async () => finishRead?.(lastRead));
+  }
 });

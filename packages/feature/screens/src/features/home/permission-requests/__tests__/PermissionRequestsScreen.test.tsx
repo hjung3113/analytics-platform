@@ -5,7 +5,7 @@ import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
 import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
@@ -655,6 +655,30 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     await user.click(screen.getByRole('button', { name: '철회' }));
     const panel = await screen.findByRole('tabpanel', { name: '내 권한 요청' });
     await waitFor(() => expect(focused()).toBe(panel));
+  });
+
+  it('holds the withdrawal confirmation until the reread can place focus', async () => {
+    listRows = [row(ID_PENDING, 'pending')];
+    let finishRead!: (response: Response) => void;
+    const fetchRequests = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('/permission-requests/mine') && calls.some(call => call.url.endsWith('/cancel'))) {
+        return new Promise(resolve => { finishRead = resolve; });
+      }
+      return fetchRequests(input, init);
+    };
+    const { user } = await mountHistory();
+    await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
+    await user.click(screen.getByRole('button', { name: '철회' }));
+    await waitFor(() => expect(finishRead).toBeDefined());
+    try {
+      expect(screen.getByRole('button', { name: '철회' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /^요청 철회/ })).not.toBeInTheDocument();
+    } finally {
+      await act(async () => finishRead(json({ requests: [] })));
+    }
+    const panel = screen.getByRole('tabpanel', { name: '내 권한 요청' });
+    await waitFor(() => expect(panel).toHaveFocus());
   });
 
   it('X2 a 409 focuses 요청 철회 again', async () => {

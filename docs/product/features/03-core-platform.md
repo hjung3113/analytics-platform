@@ -71,6 +71,8 @@ It does not force sync with:
 
 `external_key` is optional reference metadata on the Managed System row, not a sync key (FO ADR-0017). Analytics Area stores no external reference or URL pattern.
 
+Managed System and Analytics Area registration, edit, and archive saves end when the write succeeds. Their dialogs close and the affected reads refresh in the background. Registry rows show the last permitted read until a fresh read arrives.
+
 Analytics Area rules:
 
 ```text

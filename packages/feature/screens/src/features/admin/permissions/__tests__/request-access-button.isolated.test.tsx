@@ -2,7 +2,7 @@ import { useAccessRequestState } from '../../../../test-support/access-request-h
 import type { ReactNode } from 'react';
 
 import { PermissionBlockedPanel } from '@ap/ui';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ import {
   permissionCheckQueryKey,
   permissionRequestsMineKey,
 } from '../../../../lib/cross-system/usePermissionCheck';
-import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
+import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
 import { registerAnchorLinkHost } from '../../../../test/anchor-link-host';
 import { RequestAccessButton } from '../../../../components/request-access-button';
@@ -495,6 +495,41 @@ describe('<RequestAccessButton>', () => {
     expect(screen.queryByText('pending')).not.toBeInTheDocument();
     expect(screen.getByText(`summary:${CREATED_AT}`)).toHaveAttribute('datetime', CREATED_AT);
     expect(screen.queryByText(CREATED_AT)).not.toBeInTheDocument();
+  });
+
+  test('shows the complete standalone receipt while the request history GET is held', async () => {
+    let finishRead!: (response: Response) => void;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(permissionRequestsMineKey, { requests: [] });
+    const history = new QueryObserver(client, {
+      queryKey: permissionRequestsMineKey,
+      staleTime: Infinity,
+      queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }),
+    });
+    const stopHistory = history.subscribe(() => {});
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (init?.method === 'POST') return success();
+      if (String(input) === '/permission-requests/mine') return new Promise<Response>(resolve => { finishRead = resolve; });
+      return Response.json({ items: [] });
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RequestAccessButton capability={CAPABILITY} managedSystemId={MANAGED_SYSTEM_ID} returnRouteIntent={RETURN_ROUTE} />
+      </QueryClientProvider>,
+    );
+
+    openForm();
+    fillReasonAndSubmit();
+    try {
+      await waitFor(() => expect(finishRead).toBeDefined());
+      expect(await screen.findByText('권한 요청 완료')).toBeInTheDocument();
+      expect(screen.getByTestId('permission-request-id')).toHaveTextContent('PR-D8-001');
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '확인' })).toBeEnabled();
+    } finally {
+      await act(async () => finishRead?.(Response.json({ requests: [] })));
+      stopHistory();
+    }
   });
 
   test('AC-D8g capability-already-granted shows no error and invalidates queries', async () => {

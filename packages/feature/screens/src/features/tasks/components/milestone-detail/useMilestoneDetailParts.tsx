@@ -72,7 +72,7 @@ export function useMilestoneDetailParts({
       : null,
   );
   const read = useQueryReadResult(milestoneQuery, { queryKey });
-  const target = denied ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
+  const target = denied || milestoneQuery.fetchStatus !== 'idle' ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
     detail.id === milestoneId ? detail : undefined);
   const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, target);
   const statusEdit = useMilestoneStatusEdit({ target, titleEdit });

@@ -4,8 +4,8 @@ import { ApiError } from '../../../../lib/api/types';
 import { registerDefaultHost } from '../../../../lib/host/host-seam';
 import { MilestoneDetailPanel } from '../../../../test/host-adapters/features/tasks/components/MilestoneDetailPanel';
 import type { MilestoneDetailDto, MilestoneDto, TaskDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -806,6 +806,63 @@ describe('MilestoneDetailPanel open finding guard (R4)', () => {
 // serialization is the only status guard.
 describe('MilestoneDetailPanel title reopen window (R4 followup)', () => {
   const NEW_UPDATED_AT = '2026-07-22T09:00:00.000Z';
+
+  it('settles the title save while the point and list reads are pending', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saved = { ...linkedDetail, title: 'Saved title', updated_at: NEW_UPDATED_AT };
+    const read = { ...saved, title: 'Read title' };
+    let finishDetail!: (answer: MilestoneDetailDto) => void;
+    let finishList!: (answer: { items: MilestoneDto[] }) => void;
+    vi.mocked(getMilestone)
+      .mockResolvedValueOnce(linkedDetail)
+      .mockImplementationOnce(() => new Promise(resolve => { finishDetail = resolve; }));
+    vi.mocked(updateMilestone).mockResolvedValueOnce(saved);
+    client.setQueryData(['milestones'], { items: [linkedDetail] });
+    function OpenList() {
+      useQuery({
+        queryKey: ['milestones'],
+        staleTime: Infinity,
+        queryFn: () => new Promise<{ items: MilestoneDto[] }>(resolve => { finishList = resolve; }),
+      });
+      return null;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <OpenList />
+        <MilestoneDetailPanel
+          milestoneId={MILESTONE_ID}
+          onClose={() => {}}
+          actorNamesById={ACTOR_NAMES}
+          managedSystemNamesById={MANAGED_SYSTEM_NAMES}
+          analyticsAreaNamesById={AREA_NAMES}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole('heading', { name: 'SSO Stabilization' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '제목 편집' }));
+    await user.clear(screen.getByRole('textbox', { name: '제목' }));
+    await user.type(screen.getByRole('textbox', { name: '제목' }), saved.title);
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(finishDetail).toBeDefined());
+    try {
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      expect(finishList).toBeDefined();
+      expect(screen.getByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: '제목' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '제목 편집' })).toBeDisabled();
+      await act(async () => finishDetail(read));
+      expect(await screen.findByRole('heading', { name: read.title })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '제목 편집' })).toBeEnabled();
+    } finally {
+      await act(async () => {
+        finishDetail(read);
+      });
+      await waitFor(() => expect(finishList).toBeDefined());
+      await act(async () => finishList({ items: [read] }));
+    }
+  });
 
   it.each([
     {
