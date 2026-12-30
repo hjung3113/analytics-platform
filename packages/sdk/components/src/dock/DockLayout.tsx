@@ -501,9 +501,23 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
-  /** The tab whose click is to choose it: drawing at the press would end the drag that Firefox starts there. A press that ends as a drag or is taken away has no click. */
-  const chosenByClick = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => () => { chosenByClick.current = null; }, [props.layoutScope, props.gestureScope]);
+  /** A press on a tab that its click is to choose: drawing at the press would end the drag that Firefox starts there. */
+  const clickPress = useRef<{ tab: HTMLElement; end: () => void } | null>(null);
+  useLayoutEffect(() => () => { clickPress.current?.end(); }, [props.layoutScope, props.gestureScope]);
+  const awaitClick = (tab: HTMLElement, view: Window) => {
+    const listening = new AbortController();
+    const end = () => { listening.abort(); clickPress.current = null; };
+    const on = <K extends keyof WindowEventMap>(type: K, ends: (event: WindowEventMap[K]) => boolean) => {
+      view.addEventListener(type, event => { if (ends(event)) end(); }, { capture: true, signal: listening.signal });
+    };
+    on('pointerdown', () => true);
+    on('pointercancel', () => true);
+    on('dragstart', () => true);
+    on('mousedown', event => event.button !== 0);
+    on('keydown', event => event.key === 'Escape');
+    on('blur', event => event.target === view);
+    clickPress.current = { tab, end };
+  };
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -520,10 +534,13 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const root = event.currentTarget;
       const tab = dockTabChoice(event.target, root);
       if (tab) revealDockGroup(tab);
-      const pressed = chosenByClick.current;
-      chosenByClick.current = null;
-      // The press was the primary one; a click does not say so.
-      if (tab?.dataset.tabPanelId && tab === pressed && event.detail > 0 && canStartPointerPress({ button: event.button, isPrimary: true }, root)) activate(tab.dataset.tabPanelId);
+      const press = clickPress.current;
+      // Code and assistive technology click with no press, and leave this one alone.
+      if (press && event.detail > 0) {
+        press.end();
+        // The press was the primary one; a click does not say so.
+        if (tab?.dataset.tabPanelId && tab === press.tab && canStartPointerPress({ button: event.button, isPrimary: true }, root)) activate(tab.dataset.tabPanelId);
+      }
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, root)?.focus({ preventScroll: true });
@@ -532,7 +549,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
-      chosenByClick.current = null;
       const root = event.currentTarget;
       const tab = dockTabChoice(event.target, root);
       const id = tab?.dataset.tabPanelId;
@@ -548,9 +564,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         activated = true;
       });
       if (!activated) {
-        if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
-          chosenByClick.current = tab;
-        } else activate(id);
+        const view = tab?.ownerDocument.defaultView;
+        if (mouse && tab?.draggable && !event.shiftKey && view?.navigator.userAgent.includes('Firefox/')) awaitClick(tab, view);
+        else activate(id);
       }
       if (claimed) {
         if (mouse) {

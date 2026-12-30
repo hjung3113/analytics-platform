@@ -1,5 +1,5 @@
 import { I18nProvider } from '@ap/kernel';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
@@ -52,22 +52,28 @@ it('keeps a nested mouse press on the inner dock edit channel', async () => {
   expect(onOuterEdit).not.toHaveBeenCalled();
 });
 
-it.each(['click', 'pointercancel', 'window blur', 'Escape', 'dragstart'] as const)('in Firefox the click chooses the tab, once, and a press that ends another way does not: %s', async end => {
+it.each(['nothing', 'a click by code', 'pointercancel', 'window blur', 'Escape', 'dragstart', 'another button'] as const)('in Firefox the release chooses the pressed tab, once, unless the press was ended before it: %s', async between => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
   const onEdit = vi.fn<(edit: DockEdit) => void>();
   render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /></I18nProvider>);
   const tab = await screen.findByRole('tab', { name: 'b' });
+  // The press takes the focus from another control, whose blur is no blur of the window.
+  act(() => { screen.getByRole('tab', { name: 'a' }).focus(); });
   const user = userEvent.setup();
   await user.pointer({ keys: '[MouseLeft>]', target: tab });
-  if (end === 'pointercancel') fireEvent.pointerCancel(tab);
-  if (end === 'window blur') fireEvent.blur(window);
-  if (end === 'Escape') fireEvent.keyDown(tab, { key: 'Escape' });
-  if (end === 'dragstart') fireEvent.dragStart(tab);
+  if (between === 'a click by code') act(() => { tab.click(); });
+  if (between === 'pointercancel') fireEvent.pointerCancel(tab);
+  if (between === 'window blur') fireEvent.blur(window);
+  if (between === 'Escape') fireEvent.keyDown(tab, { key: 'Escape' });
+  if (between === 'dragstart') fireEvent.dragStart(tab);
+  if (between === 'another button') fireEvent.mouseDown(tab, { button: 2, buttons: 3 });
   await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); });
   expect(onEdit).not.toHaveBeenCalled();
-  if (end === 'click') await user.pointer({ keys: '[/MouseLeft]', target: tab });
-  // No click of that press comes any more; one of an assistive technology chooses nothing, as before.
-  else fireEvent.click(tab);
-  expect(onEdit.mock.calls).toEqual(end === 'click' ? [[{ kind: 'activate', panelId: 'b', user: true }]] : []);
+  await user.pointer({ keys: '[/MouseLeft]', target: tab });
+  const chosen = between === 'nothing' || between === 'a click by code';
+  expect(onEdit.mock.calls).toEqual(chosen ? [[{ kind: 'activate', panelId: 'b', user: true }]] : []);
+  // The press is used up.
+  fireEvent.click(tab, { detail: 1 });
+  expect(onEdit).toHaveBeenCalledTimes(chosen ? 1 : 0);
   vi.restoreAllMocks();
 });
