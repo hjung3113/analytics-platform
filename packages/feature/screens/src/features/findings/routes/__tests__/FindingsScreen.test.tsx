@@ -325,9 +325,26 @@ describe('FindingsScreen under a host seam', () => {
     expect(lastDetailCall()[1]).toMatchObject({ listDenied: false });
   });
 
+  it('distinguishes the open buttons of Findings with the same title by number', async () => {
+    const original = fetch;
+    const second = { ...F1, id: '22222222-2222-4222-8222-222222222222', display_id: 'FND-102' };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://localhost').pathname === '/findings'
+        ? json({ items: [F1, second], page: { total: 2, has_more: false } })
+        : original(input, init),
+    ) as typeof fetch;
+    mount({ managedSystem: MS });
+    const table = screen.getByRole('table', { name: 'Finding 목록' });
+    for (const finding of [F1, second]) {
+      const name = new RegExp(`^제목 ${finding.title} .*\\b${finding.display_id}\\b`);
+      const opener = await within(table).findByRole('button', { name });
+      expect(within(table).getByRole('row', { name })).toContainElement(opener);
+    }
+  });
+
   it('pushes selection from the title button and renderDetail follows it', async () => {
     mount({ managedSystem: MS, returnTo: RETURN_TO });
-    fireEvent.click(await screen.findByRole('button', { name: F1.title }));
+    fireEvent.click(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) }));
     expect(calls).toHaveLength(1);
     expect(calls[0]?.options).toBeUndefined();
     expect(record(calls[0]?.href ?? '')).toEqual({

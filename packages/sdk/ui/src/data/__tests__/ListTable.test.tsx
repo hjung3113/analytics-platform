@@ -151,7 +151,7 @@ describe('ListTable', () => {
 
     await user.tab();
     const pressable = screen.getByTestId('pressable');
-    const opener = within(pressable).getByRole('button', { name: 'B' });
+    const opener = within(pressable).getByRole('button', { name: /^Key B\b/ });
     expect(opener).toHaveFocus();
     expect(opener.tagName).toBe('BUTTON');
     expect(opener).toHaveAttribute('type', 'button');
@@ -232,6 +232,28 @@ describe('ListTable', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { title: 'Maple', numbers: ['A12', 'A13'] },
+    { title: '   ', numbers: ['A14'] },
+  ])('names openers after their rows for $numbers', ({ title, numbers }) => {
+    render(
+      <ListTable label="Items" columns={columns} openColumn="name" gridClassName={grid}>
+        {numbers.map((number) => (
+          <ListTableRow key={number} name={[{ column: 'name', includeLabel: false }, { column: 'notes', includeLabel: false }]} onSelect={() => {}}>
+            <ListTableCell column="name">{title}</ListTableCell>
+            <ListTableCell column="notes" layout="facts"><Fact>{number}</Fact></ListTableCell>
+          </ListTableRow>
+        ))}
+      </ListTable>,
+    );
+    for (const number of numbers) {
+      const name = [title.trim(), number].filter(Boolean).join(' ');
+      const row = screen.getByRole('row', { name });
+      const cell = within(row).getByRole('cell', { name: title.trim() });
+      expect(cell).toContainElement(screen.getByRole('button', { name }));
+    }
+  });
+
   it('keeps the ref attached to the mounted opener when row props change', () => {
     const snapshots: (HTMLElement | null)[] = [];
     const ref = (element: HTMLElement | null) => { snapshots.push(element); };
@@ -243,7 +265,7 @@ describe('ListTable', () => {
       </ListTable>
     );
     const { rerender } = render(table(false));
-    const opener = screen.getByRole('button', { name: 'Maple' });
+    const opener = screen.getByRole('button', { name: /^Name Maple\b/ });
     expect(snapshots.length).toBe(1);
     expect(snapshots[0] === opener).toBe(true);
     rerender(table(true));
@@ -269,10 +291,10 @@ describe('ListTable', () => {
         </ListTable>
       </React.StrictMode>,
     );
-    const original = screen.getByRole('button', { name: 'Maple' });
+    const original = screen.getByRole('button', { name: /^Name Maple\b/ });
     expect(ref.current === original).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Replace title' }));
-    const replacement = screen.getByRole('button', { name: 'Maple' });
+    const replacement = screen.getByRole('button', { name: /^Name Maple\b/ });
     expect(replacement === original).toBe(false);
     expect(ref.current === replacement).toBe(true);
     unmount();
@@ -298,7 +320,7 @@ describe('ListTable', () => {
     expect(screen.getByText('Loading title')).toBeInTheDocument();
     expect(ref.current === null).toBe(true);
     await act(async () => { resolve('Maple'); });
-    expect(ref.current === screen.getByRole('button', { name: 'Maple' })).toBe(true);
+    expect(ref.current === screen.getByRole('button', { name: /^Name Maple\b/ })).toBe(true);
   });
 
   it('opens once per Enter press on its opener', async () => {
@@ -310,7 +332,7 @@ describe('ListTable', () => {
       </ListTable>,
     );
     await user.tab();
-    expect(screen.getByRole('button', { name: 'Maple' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Name Maple\b/ })).toHaveFocus();
     await user.keyboard('{Enter>3/}');
     expect(onSelect).toHaveBeenCalledTimes(1);
     await user.keyboard('{Enter}');

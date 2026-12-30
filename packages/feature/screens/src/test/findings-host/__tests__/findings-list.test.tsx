@@ -263,7 +263,7 @@ describe('FindingsListPage', () => {
 
   it('renders the selected finding in the detail panel', async () => {
     await renderFindingsPage();
-    fireEvent.click(screen.getByRole('button', { name: '결제 실패 반복' }));
+    fireEvent.click(screen.getByRole('button', { name: /^제목 결제 실패 반복 / }));
 
     // Selection is a router navigation now (?selected=…), which lands async.
     await waitFor(() =>

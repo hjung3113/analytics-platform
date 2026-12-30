@@ -320,7 +320,7 @@ describe('SurveyList table', () => {
     const props = { surveys: [survey], isLoading: false, error: null, onSelect };
     const { rerender } = render(<SurveyList {...props} />);
     const row = screen.getByRole('row', { name: /Q3 사용성 진단/, selected: false });
-    const opener = within(row).getByRole('button', { name: survey.title });
+    const opener = within(row).getByRole('button', { name: (name) => name.startsWith(`제목 ${survey.title} `) });
     opener.focus();
 
     if (press === 'click') await user.click(within(row).getByText(survey.title));

@@ -68,7 +68,7 @@ afterEach(() => {
 
 async function openFinding() {
   mountAt(PATH);
-  fireEvent.click(await screen.findByRole('button', { name: FINDING.title }, LAZY_MOUNT_WAIT));
+  fireEvent.click(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${FINDING.title} `) }, LAZY_MOUNT_WAIT));
   return screen.findByRole('button', { name: '상세 닫기' });
 }
 
@@ -76,7 +76,7 @@ it.each(['click', 'Enter', 'Space'])('opens the Finding with %s and returns focu
   const user = userEvent.setup();
   mountAt(PATH);
   const row = await screen.findByRole('row', { name: /제목 Pump fault/ }, LAZY_MOUNT_WAIT);
-  const opener = within(row).getByRole('button', { name: FINDING.title });
+  const opener = within(row).getByRole('button', { name: (name) => name.startsWith(`제목 ${FINDING.title} `) });
   expect(row.getAttribute('aria-selected')).toBe('false');
   if (action === 'click') {
     await user.click(within(row).getByText(FINDING.title));
