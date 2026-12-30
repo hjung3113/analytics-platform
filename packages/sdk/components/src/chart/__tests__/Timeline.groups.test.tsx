@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { CHART_MARKS } from '../chartMarks';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { layoutTimeline } from '../timeline/timelineLayout';
 import * as moving from '../timeline/timelineMoving';
@@ -3339,6 +3340,10 @@ it('keeps the resting scale over a hidden panel and releases it on unmount', () 
   expect(warm).not.toHaveBeenCalled();
 });
 
+function displayedCanvas(on: HTMLCanvasElement) {
+  return new DOMRect(0.125, 0.375, Number.parseFloat(on.style.width), Number.parseFloat(on.style.height));
+}
+
 it.each([1, 1.1, 1.25, 1.5, 1.75, 2, 2.2])('matches every backing column over 40 widths at DPR %s', dpr => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   vi.stubGlobal('devicePixelRatio', dpr);
@@ -3352,22 +3357,33 @@ it.each([1, 1.1, 1.25, 1.5, 1.75, 2, 2.2])('matches every backing column over 40
   const edge = { ...edgeChunk, from: 0, to: 471, start: Float64Array.of(0, 235), end: Float64Array.of(235, 471) };
   const colors = { ...sampledPaint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
   samplePlot = true;
-  shown({ data: { ...edgeData, domain: [0, 471], chunks: [edge] }, rows: oneRow(2), paint: colors, view: new TimelineViewStore({ rowHeight: 4 }), height: 52 });
+  const props: Partial<TimelineProps> = { data: { ...edgeData, domain: [0, 471], chunks: [edge] }, rows: oneRow(2), paint: colors, view: new TimelineViewStore({ rowHeight: 48 }), height: 64 };
+  const app = shown(props);
   const on = canvas() as HTMLCanvasElement, renderer = render.mock.results.at(-1)!.value;
-  const origin = Math.round(GUTTER * dpr), y = 2;
+  const origin = Math.round(GUTTER * dpr);
+  vi.spyOn(on, 'getBoundingClientRect').mockImplementation(() => displayedCanvas(on));
   function compare(stage: 'windows' | 'exact') {
     const label = `${stage} at width ${width}`;
     expect(plans.mock.results.at(-1)?.value.kind, label).toBe(stage);
-    expect.soft(on.width, label).toBe(Math.round(width * dpr));
+    const box = on.getBoundingClientRect();
     const pixels = drawnPixels(on);
-    let mismatch: number | undefined;
+    let mismatch: string | undefined;
     const owners = new Map<number, BarPlace>();
-    for (let col = origin; col < on.width; col++) {
-      const color = sampledRed.indexOf(itemAt(pixels, Math.floor(y * dpr) * on.width + col));
-      const hit = renderer.barAtPoint((col + 0.5) / dpr, y);
-      if ((hit ? hit.bar + 1 : 0) !== color) { mismatch = col; break; }
+    function comparePixel(col: number, line: number, within = 0.5) {
+      const color = sampledRed.indexOf(itemAt(pixels, line * on.width + col));
+      const hit = renderer.barAtPoint(box.left + (col + within) * box.width / on.width,
+        box.top + (line + within) * box.height / on.height);
+      if ((hit ? hit.bar + 1 : 0) !== color) mismatch ??= `${col},${line}`;
       if (hit) owners.set(hit.bar, hit);
     }
+    const middle = Math.floor(on.height / 2);
+    for (let col = origin; col < on.width; col++) comparePixel(col, middle);
+    for (let line = 0; line < on.height; line++) {
+      comparePixel(origin, line, 0.99);
+      comparePixel(on.width - 1, line, 0.99);
+    }
+    expect.soft(on.width, label).toBe(Math.floor(width * dpr));
+    expect.soft(on.height, label).toBe(Math.floor((height - HEADER_HEIGHT) * dpr));
     expect.soft(mismatch, label).toBeUndefined();
     expect.soft(owners.size, label).toBe(2);
     for (const [bar, owner] of owners) {
@@ -3375,13 +3391,17 @@ it.each([1, 1.1, 1.25, 1.5, 1.75, 2, 2.2])('matches every backing column over 40
       const hit = anchor && renderer.barAtPoint(anchor.x, anchor.y);
       expect.soft(hit?.bar, `${label} anchor for bar ${bar}`).toBe(bar);
     }
-    for (const outside of [origin - 0.01, on.width, on.width + 0.01, on.width + 1.5]) {
-      expect.soft(renderer.barAtPoint(outside / dpr, y)?.bar, `${label} outside ${outside}`).toBeUndefined();
+    const x = box.left + box.width * 0.75, y = box.top + box.height / 2;
+    for (const [outsideX, outsideY] of [[box.left - 0.01, y], [box.right + 0.01, y], [x, box.top - 0.01], [x, box.bottom + 0.01]] as const) {
+      expect.soft(renderer.barAtPoint(outsideX, outsideY), label).toBeNull();
     }
   }
+  let height = 64;
   for (let i = 0; i < 40; i++) {
     width = Math.round(352 + (1500 - 352) * i / 39);
+    height = 64 + i % 10;
     blits.delete(on);
+    app.rerender(tree({ ...props, height }));
     fireEvent(window, new Event('resize')); flush();
     compare('windows');
     blits.delete(on);
@@ -3403,15 +3423,18 @@ it.each(['exact', 'windows'])('C1: the last painted column at 604 CSS px and DPR
   samplePlot = true;
   shown({ data: { ...edgeData, domain: [0, 471], chunks: [edge] }, rows: oneRow(2), paint: colors,
     view: new TimelineViewStore({ rowHeight: 4 }), onSelectBar, onBarMenu, describeBar: id => id, describeBarAsName: true });
-  const on = canvas() as HTMLCanvasElement, y = 2;
+  const on = canvas() as HTMLCanvasElement;
+  vi.spyOn(on, 'getBoundingClientRect').mockImplementation(() => displayedCanvas(on));
   if (stage === 'windows') {
     blits.delete(on); width.mockReturnValue(604);
     fireEvent(window, new Event('resize')); flush();
   }
   expect(plans.mock.results.at(-1)?.value.kind).toBe(stage);
   const pixels = drawnPixels(on);
-  const colorAt = (x: number, y: number) => pixels[Math.floor(y * dpr) * on.width + Math.floor(x * dpr)];
-  const x = (on.width - 0.5) / dpr, last = colorAt(x, y);
+  const box = on.getBoundingClientRect();
+  const colorAt = (x: number, y: number) => pixels[Math.floor((y - box.top) * on.height / box.height) * on.width
+    + Math.floor((x - box.left) * on.width / box.width)];
+  const x = box.right - 0.01, y = box.top + 2, last = colorAt(x, y);
   expect([sampledRed[1], sampledRed[2]]).toContain(last);
   const id = last === sampledRed[2] ? 'a' : 'b';
   const at = { clientX: x, clientY: y, pointerId: 1, button: 0 };
@@ -3424,9 +3447,9 @@ it.each(['exact', 'windows'])('C1: the last painted column at 604 CSS px and DPR
   fireEvent.contextMenu(region());
   expect(onBarMenu).toHaveBeenCalledTimes(2);
   const anchor = onBarMenu.mock.lastCall![1];
-  expect(Math.floor(anchor.x * dpr)).toBeLessThan(on.width);
+  expect(anchor.x).toBeLessThan(box.right);
   expect(colorAt(anchor.x, anchor.y)).toBe(colorAt(x, y));
-  const outside = { ...at, clientX: 603.9 };
+  const outside = { ...at, clientX: box.right + 0.01 };
   fireEvent.pointerMove(on, outside);
   expect.soft(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.pointerDown(on, outside); fireEvent.pointerUp(on, outside);
@@ -3468,4 +3491,39 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   if (count > 40_000) expect(describeBar).toHaveBeenCalledTimes(1);
   fireEvent.pointerMove(canvas(), at);
   expect(screen.getByRole('tooltip').textContent).toBe(restored);
+});
+
+
+it.each([false, true])('C6: resize during an active press retires hover (dragged: %s)', dragged => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  const count = 40_501, time: [number, number] = [0, count * 10];
+  const dense = { ...edgeChunk, from: 0, to: time[1], start: Float64Array.from({ length: count }, (_, i) => i * 10),
+    end: Float64Array.from({ length: count }, (_, i) => (i + 1) * 10), barId: String };
+  const planner = moving.createTimelineMoving(1), plans = vi.spyOn(planner, 'plan');
+  vi.spyOn(moving, 'createTimelineMoving').mockReturnValue(planner);
+  const view = new TimelineViewStore({ time: [1000, time[1] - 1000], rowHeight: 4 });
+  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count),
+    view, gestureOf: dragged ? (_, part) => part === 'plot' ? 'time.pan' : undefined : undefined,
+    describeBar: id => id, describeBarAsName: true });
+  act(() => { vi.advanceTimersByTime(10); }); flush();
+  const on = canvas(), at = { clientX: 400, clientY: 2, pointerId: 1, button: 0 };
+  fireEvent.pointerMove(on, at);
+  expect(screen.getByRole('tooltip')).toBeVisible();
+  fireEvent.pointerDown(on, { ...at, buttons: 1 });
+  if (dragged) {
+    const before = view.get().time;
+    fireEvent.pointerMove(on, { ...at, clientX: 410, buttons: 1 });
+    expect(view.get().time).not.toEqual(before);
+  }
+  width.mockReturnValue(601);
+  fireEvent(window, new Event('resize')); flush();
+  expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  fireEvent.pointerUp(on, at);
+  act(() => { vi.advanceTimersByTime(120); }); flush();
+  expect(plans.mock.results.at(-1)?.value.kind).toBe('exact');
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  fireEvent.pointerMove(on, at);
+  expect(screen.getByRole('tooltip')).toBeVisible();
 });

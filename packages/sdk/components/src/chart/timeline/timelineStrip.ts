@@ -15,7 +15,7 @@ export type RowBars = {
   /** A bar that meets others takes line `line` of `lines`; one that stands alone has 1 line. */
   line: Uint8Array; lines: Uint8Array;
 };
-export type StripFrame = { view: readonly [number, number]; /** Device columns in the plot. */ columns: number; /** Height, scroll and row height in CSS px. */ height: number; scroll: number; rowHeight: number; dpr: number; /** For a window, view is relative to this time. */ viewOrigin?: number; /** Scale and first column of a window aligned to the resting raster. */ viewPixels?: { columns: number; span: number; offset: number } };
+export type StripFrame = { view: readonly [number, number]; /** Device columns in the plot. */ columns: number; /** Height, scroll and row height in CSS px. */ height: number; scroll: number; rowHeight: number; dpr: number; /** For a window, view is relative to this time. */ viewOrigin?: number };
 /** One line of pixels and the place it is stretched to, in device px. */
 export type StripLine = { row: number; /** The part of the row it is, of `count`. */ line: number; count: number; top: number; height: number };
 export type Strip = {
@@ -167,8 +167,8 @@ export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHei
  */
 export function barSpan({ view, columns: plot, dpr }: StripFrame, start: number, end: number) {
   if (start > view[1] || end < view[0]) return null;
-  const span = view[1] - view[0], least = Math.round(1.5 * dpr);
-  const at = Math.round((start - view[0]) * plot / span), length = Math.round((end - view[0]) * plot / span) - at;
+  const scale = plot / (view[1] - view[0]), least = Math.round(1.5 * dpr);
+  const at = Math.round((start - view[0]) * scale), length = Math.round((end - view[0]) * scale) - at;
   const left = Math.min(at, plot - least);
   const right = left + Math.max(least, length - pieceGapTrim(length / dpr) * dpr);
   // The drawing loop visits integer columns below the bound, including the column before a fractional end.
@@ -206,7 +206,7 @@ export function rowClass(bars: RowBars, height: number) {
 
 function sameRaster(past: Strip, layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
   return past.layout === layout && past.paint === paint && past.width === frame.columns && past.frame.dpr === frame.dpr
-    && past.frame.viewPixels === frame.viewPixels && past.frame.viewOrigin === frame.viewOrigin && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1];
+    && past.frame.viewOrigin === frame.viewOrigin && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1];
 }
 
 /** Counts the new bar loop turns after reusing compatible rows from the previous strip. */
@@ -229,13 +229,12 @@ function rasterOf(layout: TimelineLayout, paint: TimelinePaint, frame: StripFram
   const { view, dpr, columns: width } = frame;
   const threshold = Math.round(CHART_MARKS.pieceGapMinSize * dpr);
   const gapAt = pieceGapTrim((threshold - 1) / dpr) ? threshold - 1 : threshold + (pieceGapTrim(threshold / dpr) ? 0 : 1);
-  return { view, origin: frame.viewOrigin ?? 0, viewPixels: frame.viewPixels, width, gapAt, gap: CHART_MARKS.pieceGap * dpr, least: Math.max(1, Math.round(1.5 * dpr)), colors: colorsOf(layout, paint), emphasis: emphasisOf(paint) };
+  return { view, origin: frame.viewOrigin ?? 0, width, gapAt, gap: CHART_MARKS.pieceGap * dpr, least: Math.max(1, Math.round(1.5 * dpr)), colors: colorsOf(layout, paint), emphasis: emphasisOf(paint) };
 }
 
 function paintRow(bars: RowBars, row: number, rowHeight: number, raster: Raster, buffers: Buffers, add: (row: number, line: number, count: number) => number) {
-  const { view: [viewFrom, viewTo], origin, viewPixels, width, gapAt, gap, least, colors, emphasis } = raster;
-  const { columns, span, offset } = viewPixels ?? { columns: width, span: viewTo - viewFrom, offset: 0 };
-  const reference = viewPixels ? 0 : viewFrom, edge = width - least;
+  const { view: [viewFrom, viewTo], origin, width, gapAt, gap, least, colors, emphasis } = raster;
+  const scale = width / (viewTo - viewFrom), edge = width - least;
   const first = firstAt(bars, viewFrom, origin);
   const whole = add(row, 0, 1), splits = rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
   let { pixels, scores, owners } = buffers;
@@ -249,8 +248,7 @@ function paintRow(bars: RowBars, row: number, rowHeight: number, raster: Raster,
     const end = (ends[i] ?? 0) - origin; if (end < viewFrom) continue;
     const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
     const value = Math.min(MOST_COLORS - 1, color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
-    // Divide last so an exactly representable half-column survives an integral pan.
-    const sPx = (start - reference) * columns / span - offset, ePx = (end - reference) * columns / span - offset;
+    const sPx = (start - viewFrom) * scale, ePx = (end - viewFrom) * scale;
     const at = Math.round(sPx), length = Math.round(ePx) - at, from = at < edge ? at : edge;
     const to = Math.min(width, Math.max(least, Math.ceil(from + Math.max(least, length - (length >= gapAt ? gap : 0))))), left = Math.max(0, from);
     let line = whole;

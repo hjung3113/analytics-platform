@@ -65,8 +65,7 @@ export function createTimelineMoving(limit = LIMIT) {
   function windowFrame(place: WindowPlace, frame: StripFrame): StripFrame {
     const resting = place.level === RESTING_LEVEL;
     const dpr = resting ? frame.dpr : frame.dpr / Math.SQRT2, edge = edgeOf(grid, place.level);
-    return { ...frame, view: windowTime(grid, place).made, viewOrigin: originOf(grid, place.level), columns: WINDOW_STEPS + 2 * edge, dpr,
-      viewPixels: resting ? { columns: restingOf(grid).width, span: restingOf(grid).span, offset: place.index * WINDOW_STEPS - edge } : undefined };
+    return { ...frame, view: windowTime(grid, place).made, viewOrigin: originOf(grid, place.level), columns: WINDOW_STEPS + 2 * edge, dpr };
   }
   function work(place: WindowPlace, records = windows.get(place)): Work {
     const { made } = windowTime(grid, place), origin = originOf(grid, place.level), rows: Work['rows'] = [];

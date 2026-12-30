@@ -443,3 +443,25 @@ it.each(['pointer move', 'leave', 'press', 'drag', 'zoom', 'pan', 'scroll'])('en
   expect(hoverAt).not.toHaveBeenCalled();
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
+
+it.each([false, true])('C6: ends hover once when the plot resizes during a held press (moved: %s)', moved => {
+  let exact = true, height = 200;
+  const onHover = vi.fn();
+  const hoverAt = vi.fn(() => ({ text: 'Bar', ofFrame: 'recheck' as const }));
+  const { host, point } = timeline(null, {
+    pixelPlot: true, gestureOf: () => 'press', onHover, hoverAt, exactHits: () => exact, boxHeight: () => height,
+  });
+  mountedHosts.push(host.destroy);
+  flush();
+  point('pointermove', 300);
+  point('pointerdown', 300);
+  if (moved) point('pointermove', 350);
+  exact = false; height++;
+  host.resize(); flush();
+  expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
+  point('pointerup', 300);
+  exact = true;
+  host.schedule(); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(1);
+  expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
+});

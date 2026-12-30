@@ -3,7 +3,6 @@ import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
-import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { timeWheelAction } from '../input/chartActions';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
@@ -11,7 +10,7 @@ import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import type { GroupHeading } from './timelineFold';
 import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PITCH } from './timelineFit';
-import { columnCentre, createTimelineHost, inPlot, plotColumn, plotHeight, plotSpan, plotStart, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
+import { columnCentre, createTimelineHost, inPlot, plotColumn, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, winningPixel, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
@@ -86,7 +85,7 @@ export type TimelineState = {
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
-  onPlotWidth?: (width: number) => void;
+  onPlotWidth?: (width: number, gutter: number) => void;
   onOverviewDisplay?: (display: OverviewDisplay) => void;
   onViewChange?: (view: TimelineViewStore) => void;
   onUnavailable?: () => void;
@@ -109,7 +108,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** What the frame on screen was drawn from: hits, texts and heading boxes read it. */
   type DrawnHeading = { top: number; bottom: number; whole: string; short: string };
   let drawn: {
-    layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>; ratio: number;
+    layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
     describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[];
@@ -180,8 +179,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** A pattern over the whole canvas, drawn once: many small marks are what takes a frame without a graphics card longest. */
   const sheets = new Map<'lines' | 'dots', HTMLCanvasElement>();
   function patternSheet(pattern: 'lines' | 'dots', frame: TimelineFrame) {
-    const { width, height, ratio } = frame, { origin, columns } = plotRaster(frame);
-    const wide = origin + columns, high = Math.round(height * ratio), kept = sheets.get(pattern);
+    const { width, height, ratio, canvas } = frame;
+    if (!canvas) throw new Error('Timeline canvas size is missing');
+    const { columns: wide, lines: high } = canvas, kept = sheets.get(pattern);
     if (kept?.width === wide && kept.height === high) return kept;
     const sheet = document.createElement('canvas'); sheet.width = wide; sheet.height = high; sheets.set(pattern, sheet);
     const ctx = sheet.getContext('2d', { alpha: false }); if (!ctx) return sheet;
@@ -208,19 +208,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Missing data for an entity absent from this basis goes on the time axis. */
   function drawHeader(ctx: CanvasRenderingContext2D | null, frame: TimelineFrame) {
     if (!ctx) return;
-    const x = timelineX(frame), gutter = plotStart(frame), plotWidth = plotSpan(frame);
+    const x = timelineX(frame), gutter = frame.gutter, plotWidth = frame.plotWidth;
     for (const { kind, from, to, rowIds } of state.emptyTimes) {
       if (kind !== 'gap' || !rowIds || rowIds.some(id => rowNumber(id) !== undefined)) continue;
       const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to));
       if (right > left) {
         const width = Math.max(1, right - left);
-        fillWith('lines', ctx, { ...frame, height: HEADER_HEIGHT }, Math.min(left, gutter + plotWidth - width), HEADER_HEIGHT - 4, width, 4);
+        fillWith('lines', ctx, frame, Math.min(left, gutter + plotWidth - width), frame.height - 4, width, 4);
       }
     }
   }
   /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const x = timelineX(frame), gutter = plotStart(frame), plotWidth = plotSpan(frame), { height } = frame, covers: Cover[] = [], under: { left: number; right: number }[] = [];
+    const x = timelineX(frame), gutter = frame.gutter, plotWidth = frame.plotWidth, { height } = frame, covers: Cover[] = [], under: { left: number; right: number }[] = [];
     for (const { kind, from, to, rowIds } of state.emptyTimes) {
       const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)), width = right - left; if (width <= 0) continue;
       under.push({ left, right });
@@ -321,7 +321,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
     drawNames(frame);
     drawn = {
-      layout, paint, frame: at, raster, ratio: frame.ratio, exact, window: plan.kind === 'windows' ? plan : undefined,
+      layout, paint, frame: at, raster, exact, window: plan.kind === 'windows' ? plan : undefined,
       describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings,
     };
@@ -332,7 +332,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   /** A line over the first row of each group, while the rows are high enough to spare it. */
   function drawGroups(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const { scroll: top, height, ratio } = frame, gutter = plotStart(frame), plotWidth = plotSpan(frame);
+    const { scroll: top, height, ratio } = frame, gutter = frame.gutter, plotWidth = frame.plotWidth;
     const high = rowHeight(), { rows } = state.layout; if (high < LEAST_HAND_ROW) return;
     // Drawn after the bars too, so on low rows only one canvas px thick.
     const thick = Math.min(1, Math.max(1, Math.round(timelineRowInset(high) * ratio)) / ratio);
@@ -346,7 +346,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const headingLabels = new Map<string, HeadingLabel>(), headingLayer = document.createElement('div');
   function newHeading(groupId: string): HeadingLabel {
     const label = document.createElement('div'), button = document.createElement('button'), name = document.createElement('span'), count = document.createElement('span');
-    label.className = 'absolute left-0 flex items-center gap-1 px-2 font-medium text-text-primary'; label.style.width = `${NAME_GUTTER}px`;
+    label.className = 'absolute left-0 flex items-center gap-1 px-2 font-medium text-text-primary';
     button.type = 'button'; button.className = 'pointer-events-auto -ml-1 inline-flex size-6 max-h-full shrink-0 items-center justify-center rounded-xs hover:bg-surface-row-hover';
     button.addEventListener('click', () => { state.onFold(groupId); });
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), chevron = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -372,7 +372,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (const row of headings) { const top = Math.min(row * high, lowest); if (top >= free - SLACK) { places.push({ row, top }); free = top + size; } }
     headingPlaces = { headings, high, places }; return places;
   }
-  function drawHeadings(places: readonly { row: number; top: number }[], size: number) {
+  function drawHeadings(places: readonly { row: number; top: number }[], size: number, gutter: number) {
     if (!places.length && !headingLabels.size) { drawnHeadings = []; return; }
     const found = places.flatMap(({ row, top }) => {
       const heading = state.layout.rows[row]?.heading;
@@ -386,6 +386,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // From the last to the first, so that Tab goes down the rows and a label already in its place is not moved.
     for (const { top, heading, whole, short } of found.reverse()) {
       let own = headingLabels.get(heading.groupId); if (!own) headingLabels.set(heading.groupId, own = newHeading(heading.groupId));
+      own.label.style.width = `${gutter}px`;
       const { label, button, chevron, name, count } = own, texts = state.headingTexts(heading), mark = JSON.stringify([top, size, heading.folded, whole, short, texts]);
       if (own.written !== mark) {
         own.written = mark; writeName(name, whole, short); count.textContent = texts.count; button.setAttribute('aria-label', texts.toggle); button.setAttribute('aria-expanded', String(!heading.folded));
@@ -409,25 +410,25 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     while (low < high) { const mid = (low + high) >>> 1; if (itemAt(places, mid).top + inset < top + height) low = mid + 1; else high = mid; }
     return [start, low];
   }
-  function drawNames({ scroll: top, height }: TimelineFrame) {
+  function drawNames({ scroll: top, height, gutter }: TimelineFrame) {
     const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), size = Math.max(high, NAME_PITCH), from = Math.floor(top / high / every) * every;
     // A name on rows lower than itself starts at its row; the last ones have no room under them.
     const { length } = state.layout.rows, to = Math.min(length, Math.ceil((top + height) / high), size > high ? Math.floor(length - size / high) + 1 : length);
     const grouped = state.headings.length > 0;
     const allPlaces = grouped ? placeHeadings(high, size) : [];
     const [hStart, hEnd] = grouped ? visibleHeadingRange(allPlaces, size, top, height) : [0, 0];
-    const key = `${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`; if (key === named && namedBy === state.nameOf) return;
+    const key = `${gutter}|${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`; if (key === named && namedBy === state.nameOf) return;
     named = key; namedBy = state.nameOf;
-    drawHeadings(grouped ? allPlaces.slice(hStart, hEnd) : [], size);
+    drawHeadings(grouped ? allPlaces.slice(hStart, hEnd) : [], size, gutter);
     const nearHeadings = grouped ? allPlaces.slice(Math.max(0, hStart - 1), Math.min(allPlaces.length, hEnd + 1)) : [];
     const count = Math.max(0, Math.ceil((to - from) / every));
-    while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); written.push(''); }
+    while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; spacer.append(label); labels.push(label); written.push(''); }
     // A row keeps its label while it is in sight, so a scroll writes only the rows that came in.
     const used = new Set<number>();
     for (let row = from; row < to; row += every) {
       if (grouped && (state.layout.rows[row]?.heading || nearHeadings.some(place => row * high + size > place.top + SLACK && place.top + size > row * high + SLACK))) continue;
       const at = row / every % labels.length, label = itemAt(labels, at), short = state.nameOf(row), name = state.layout.rows[row]?.label ?? '', mark = `${row}|${high}|${short}|${name}`; used.add(at);
-      label.hidden = false; if (written[at] === mark) continue;
+      label.hidden = false; label.style.width = `${gutter}px`; if (written[at] === mark) continue;
       written[at] = mark; writeName(label, name, short); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${row * high}px`;
     }
     for (const [at, label] of labels.entries()) if (!used.has(at)) label.hidden = true;
@@ -436,7 +437,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const boxesOf = ({ chunk, bar, rows }: BarPlaces, frame: TimelineFrame): OverlayBox[] => rows.flatMap(row => {
     const box = barBox(state.layout, stripFrame(frame), { chunk, bar, row }); if (!box) return [];
     const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
-    return [{ x: plotStart(frame) + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high }];
+    return [{ x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high }];
   });
   let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces> } | null = null;
   function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
@@ -447,7 +448,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const shownOn = !state.headings.length ? overlays : overlays.map(overlay => overlay.kind === 'segments' || overlay.laneId === undefined ? overlay : { ...overlay, laneId: layout.rows[rowNumber(overlay.laneId) ?? -1]?.id ?? overlay.laneId });
       marks = { overlays, layout, resolved: resolveOverlays(shownOn, layout.rows, id => bars.get(id)) };
     }
-    drawOverlays(ctx, marks.resolved, { ...frame, gutter: plotStart(frame), plotWidth: plotSpan(frame), row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: host.font() });
+    drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: host.font() });
   }
   function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[]) {
     ctx.strokeStyle = host.color(token); ctx.lineWidth = width; ctx.setLineDash(dash);
@@ -465,7 +466,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   function placeAt(x: number, y: number): ChosenPlace | null {
     if (!drawn) return null;
-    const { frame, exact, window } = drawn, column = plotColumn(x, drawn);
+    const { frame, exact, window, raster } = drawn, column = plotColumn(x, raster, frame.dpr);
     if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return null;
     const py = Math.floor(y * frame.dpr);
     let row = Math.floor(((py + 0.5) / frame.dpr + frame.scroll) / frame.rowHeight);
@@ -480,7 +481,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn) return { text: null, ofFrame: false };
     const { frame: { view, columns, height, scroll, rowHeight }, layout } = drawn;
-    const column = plotColumn(x, drawn);
+    const column = plotColumn(x, drawn.raster, drawn.frame.dpr);
     if (column < 0 || column >= columns || y < 0 || y >= height) return { text: null, ofFrame: false };
     const time = view[0] + (column + 0.5) / columns * (view[1] - view[0]), row = layout.rows[Math.floor((y + scroll) / rowHeight)];
     const empty = emptyTimeAt(drawn.emptyTimes, time, row?.id);
@@ -658,7 +659,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const outer = scroll.getBoundingClientRect();
     const inner = canvas.getBoundingClientRect();
     if (outer.width <= 0) return null;
-    return { boxLeft: outer.left, boxWidth: outer.width, plotLeft: inner.left + NAME_GUTTER, plotWidth: host.plotWidth() };
+    return { boxLeft: outer.left, boxWidth: outer.width, plotLeft: inner.left + host.plotGutter(), plotWidth: host.plotWidth() };
   }
   function measurePlot() {
     owner?.reportPlot(readPlot());
@@ -705,10 +706,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown);
     },
-    onResize: width => {
+    onResize: (width, gutter) => {
       if (width !== lastPlotWidth) owner?.cancelHold('overview');
       lastPlotWidth = width;
-      state.onPlotWidth?.(width);
+      state.onPlotWidth?.(width, gutter);
       measurePlot();
     },
     onHover: text => { state.onHover(text); },
@@ -842,7 +843,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
       if (next.onOverviewDisplay) host.schedule();
     }
-    if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth());
+    if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth(), host.plotGutter());
     if (next.formatTick !== last.formatTick || next.emptyTimes !== last.emptyTimes || rowsChanged) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
     host.setBrush({ mode: false, range: next.range, onSelect: () => {} });
@@ -951,7 +952,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const at = copiesOn(layout, id); if (!at) return null;
       const { copies, home } = at;
       const rect = canvas.getBoundingClientRect();
-      const client = (column: number, y: number) => ({ x: rect.left + columnCentre(column, frame), y: rect.top + y });
+      const client = (column: number, y: number) => ({ x: rect.left + columnCentre(column, frame.raster, strip.dpr), y: rect.top + y });
       // Where no copy owns a pixel: on the first copy in sight.
       let fallback: ReturnType<typeof client> | null = null;
       function pixelOn(row: number) {
@@ -966,10 +967,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           const top = Math.max(0, bar.y), bottom = Math.min(strip.height, bar.y + bar.height);
           if (left < right && top < bottom) {
             const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (top + bottom) / 2;
-            const preferred = { x: rect.left + frame.raster.origin / frame.ratio + x, y: rect.top + y };
+            const preferred = { x: rect.left + frame.raster.origin / strip.dpr + x, y: rect.top + y };
             // The preferred anchor can land on an edge after translation into client coordinates.
             const shownY = preferred.y - rect.top;
-            const hit = picture && barAtColumn(picture, plotColumn(preferred.x - rect.left, frame), shownY);
+            const hit = picture && barAtColumn(picture, plotColumn(preferred.x - rect.left, frame.raster, strip.dpr), shownY);
             if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
             fallback ??= preferred;
             origin = { x: x * strip.dpr, y: shownY };
@@ -997,9 +998,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     nameAt(clientX: number, clientY: number) {
       if (!drawn) return null;
       const bounds = canvas.getBoundingClientRect();
-      if (plotColumn(clientX - bounds.left, drawn) >= 0) return null;
+      const x = clientX - bounds.left, localY = clientY - bounds.top;
+      if (x < 0 || x >= drawn.raster.origin / drawn.frame.dpr || localY < 0 || localY >= drawn.frame.height) return null;
       const offset = look(); if (offset === null) return null;
-      const y = clientY - bounds.top + offset;
+      const y = localY + offset;
       let low = 0, high = drawn.headings.length;
       while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
       const heading = drawn.headings[low];

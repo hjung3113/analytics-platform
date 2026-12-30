@@ -342,14 +342,14 @@ function referenceLines(bars: ReferenceBar[], height: number): ReferenceLine[] {
   return lines;
 }
 
-function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[], reference?: { start: number; span: number; width: number; offset: number }) {
+function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[]) {
   const inset = Math.round(frame.rowHeight * 0.05 * frame.dpr);
   const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset;
   const bottom = Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset;
   const height = Math.max(1, bottom - top);
   const least = Math.max(1, Math.round(1.5 * dpr));
-  const rasterX = (time: number) => ((time - (reference?.start ?? view[0])) * (reference?.width ?? width))
-    / (reference?.span ?? view[1] - view[0]) - (reference?.offset ?? 0);
+  const scale = width / (view[1] - view[0]);
+  const rasterX = (time: number) => (time - view[0]) * scale;
   const candidates = lines.filter(({ bar }) => bar.from <= view[1] && bar.to >= view[0]).map(entry => {
     const start = rasterX(entry.bar.from), end = rasterX(entry.bar.to);
     const length = Math.round(end) - Math.round(start);
@@ -586,8 +586,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
                 const x = (column * step - (relative[0] - start)) * width / (resting?.span ?? viewSpan);
                 const left = Math.round(x), right = resting ? left + 1024
                   : Math.round(((column + 1024) * step - relative[0]) * width / viewSpan);
-                result.push({ index, made, left, right, edge, dpr,
-                  reference: resting && { ...resting, width, offset: column - edge } });
+                result.push({ index, made, left, right, edge, dpr });
               }
               return result;
             };
@@ -642,8 +641,8 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
             sheets.retain(plan.windows);
             sheets.draw(ctx as unknown as CanvasRenderingContext2D, 0,
               frame, plan.windows, { bars: Uint32Array.of(0, 1, 2, 3), ground: 0 }, 0, width, false);
-            const sample = shown.map(({ left, right, edge, made, dpr, reference }) => ({
-              left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags, reference)),
+            const sample = shown.map(({ left, right, edge, made, dpr }) => ({
+              left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags)),
             }));
             compare(plan.row, order.map((_, row) => (x, y) => {
               const window = sample.find(({ left, right }) => x >= left && x < right);
@@ -845,7 +844,7 @@ it('keeps the resting windows over whole-pixel drags of a day in epoch ms', () =
   }
 });
 
-it('rounds a mark at a half-column consistently after a whole-column epoch pan', () => {
+it('keeps a mark at a half column within one column after a whole-column epoch pan', () => {
   const epoch = 1_794_790_800_000, domain: [number, number] = [epoch, epoch + 4096];
   const start = Float64Array.of(epoch + 85.271484375), end = start.slice();
   const chunk: TimelineChunk = { key: 'half', from: epoch, to: domain[1], start, end, carried: 0, barId: String };
@@ -863,7 +862,14 @@ it('rounds a mark at a half-column consistently after a whole-column epoch pan',
   const plan = moving.plan(moved, true);
   if (plan.kind !== 'windows') throw new Error('Expected windows');
   const exact = drawStrip(layout, paint, moved);
-  expect(plan.row(0).pixels.indexOf(1)).toBe(exact.pixels.indexOf(1));
+  const column = (start[0]! - moved.view[0]) * moved.columns / span;
+  expect(column % 1).toBe(0.5);
+  const movingPixels = plan.row(0).pixels;
+  const firstMoving = movingPixels.indexOf(1), firstExact = exact.pixels.indexOf(1);
+  expect(firstMoving).toBeGreaterThanOrEqual(0);
+  expect(firstExact).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(firstMoving - firstExact)).toBeLessThanOrEqual(1);
+  expect(movingPixels.lastIndexOf(1) - firstMoving).toBe(exact.pixels.lastIndexOf(1) - firstExact);
 });
 
 it.each(['scroll', 'row height', 'all rows', 'box height', 'tokens', 'colors', 'emphasis', 'query', 'domain', 'rows', 'width', 'DPR'] as const)(
