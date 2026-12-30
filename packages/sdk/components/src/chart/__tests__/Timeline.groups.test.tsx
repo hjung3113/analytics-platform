@@ -1804,6 +1804,7 @@ describe('kept Timeline row', () => {
       | 'drag' | 'release' | 'escape' | 'arrow' | 'revealA' | 'revealD' | 'scroll' | 'resize' | 'rows'
       | ['set' | 'linked', number, 'person' | 'code'];
     type Picture = { left: number; span: number; top: number };
+    type Step = { time?: Pick<Picture, 'left' | 'span'>; top?: number };
     const orderings: Event[][] = [
       ['hide', 'leave', ['linked', 45, 'code'], 'mount', 'open', 'rest'],
       [['set', 45, 'person'], 'hide', ['linked', 0, 'person'], 'open', 'rest', 'undo', 'undo'],
@@ -1837,7 +1838,7 @@ describe('kept Timeline row', () => {
       let revision = 0, leavingDrag = false;
       let picture: Picture = { left: 0, span: 45, top: 0 };
       let run: { kind: string; by: 'person' | 'code'; origin: Picture } | undefined;
-      const history: Picture[] = [], phases: string[] = [], heard: string[] = [];
+      const history: Step[] = [], phases: string[] = [], heard: string[] = [];
       const expectedViews: Picture[] = [], heardViews: TimelineViewState[] = [];
       view.onMove(({ phase, by, state }) => {
         heard.push(`${phase} ${by}`);
@@ -1856,11 +1857,19 @@ describe('kept Timeline row', () => {
         Math.abs(saved.left - now.left) > 0.0001 || Math.abs(saved.span - now.span) > 0.0001
         || (top && clampTop(saved.top) !== now.top)
       );
+      const changes = (step: Step, now: Picture) =>
+        (step.time !== undefined && differs({ ...step.time, top: now.top }, now, false))
+        || (step.top !== undefined && clampTop(step.top) !== now.top);
       const end = (record = true) => {
         if (!run) return;
         if (run.kind !== 'reveal') notice('end', run.by);
-        if (record && run.by === 'person' && differs(run.origin, projected(), run.kind === 'reveal' || run.kind === 'set')) {
-          history.push(run.origin);
+        const now = projected(), ownsTop = run.kind === 'reveal' || run.kind === 'set';
+        if (record && run.by === 'person' && differs(run.origin, now, ownsTop)) {
+          const { left, span, top } = run.origin;
+          history.push({
+            ...(differs(run.origin, now, false) && { time: { left, span } }),
+            ...((ownsTop || run.kind === 'drag') && clampTop(top) !== now.top && { top }),
+          });
           if (history.length > 30) history.shift();
         }
         run = undefined;
@@ -1929,11 +1938,11 @@ describe('kept Timeline row', () => {
             undo(); end();
             while (history.length) {
               const saved = history.pop();
-              if (!saved || !differs(saved, projected())) continue;
+              if (!saved || !changes(saved, projected())) continue;
               notice('start', 'person');
-              const top = clampTop(saved.top) !== projected().top ? saved.top : picture.top;
+              const top = saved.top ?? projected().top;
               wanted = false;
-              picture = { ...saved, top };
+              picture = { ...picture, ...saved.time, top };
               if (!hidden) picture = projected();
               notice('end', 'person');
               break;
@@ -1999,7 +2008,7 @@ describe('kept Timeline row', () => {
             expect(actual.topRowId).toBe(`r${expected.top}`);
             expect(actual.rowHeight).toBe(24);
           }
-          expect(view.steps.canGoBack()).toBe(history.some(saved => differs(saved, now))
+          expect(view.steps.canGoBack()).toBe(history.some(saved => changes(saved, now))
             || (run?.by === 'person' && run.kind !== 'drag' && differs(run.origin, now, run.kind === 'reveal')));
           const actual = view.get();
           expect(actual.time?.[0]).toBeCloseTo(picture.left * S, 2);
