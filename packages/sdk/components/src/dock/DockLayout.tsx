@@ -12,7 +12,7 @@ import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
 import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
-import { focusRevealing } from './focusTab';
+import { focusByKey, focusRevealing, revealChosenTab } from './focusTab';
 import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
@@ -160,7 +160,7 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean, own: (ele
     ? outside.filter(element => position(element) & Node.DOCUMENT_POSITION_PRECEDING).pop()
     : outside.find(element => position(element) & Node.DOCUMENT_POSITION_FOLLOWING);
   if (!target) return around?.leave(backward) ?? false;
-  focusRevealing(target, root, rowMode);
+  focusByKey(target, root, rowMode);
   return true;
 }
 
@@ -310,18 +310,11 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       // The reveal reads the line as the chosen tab draws it.
       if (choice !== group.active) flushSync(() => { setPreviewSelection(previous => new Map(previous).set(first, choice)); });
       const tab = focusTab(choice, 'interaction');
-      if (tab && (key === undefined || choice !== id)) revealDockGroup(tab);
+      if (tab && key === undefined) revealDockGroup(tab);
+      else if (tab && choice !== id) revealChosenTab(tab);
       return true;
     });
-    // The preview fieldset stops keyup before it reaches the dock's handler.
-    const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
-      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
-    };
-    root.ownerDocument.addEventListener('keyup', onTabUp, true);
-    return () => {
-      previewTabs.delete(root);
-      root.ownerDocument.removeEventListener('keyup', onTabUp, true);
-    };
+    return () => { previewTabs.delete(root); };
   }, [display, failed, focusTab, previewTabs]);
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
@@ -380,13 +373,13 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const enter = (stop: Stop, last: boolean) => {
       const content = contentItems(stop);
       const slotStops = slotItems(stop);
-      focusRevealing(last ? (content[content.length - 1] ?? (stop.panel ? landingOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
+      focusByKey(last ? (content[content.length - 1] ?? (stop.panel ? landingOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
     };
-    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? landingOf(stop.panel) : undefined); if (first) focusRevealing(first, root, rowMode); };
+    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? landingOf(stop.panel) : undefined); if (first) focusByKey(first, root, rowMode); };
     /** Past a group's last stop: the next group's tab; after the last group, the first focusable after the layout (whatever the engine's DOM order is). */
     const after = (at: number): boolean => {
       const next = stops[at + 1];
-      if (next) { focusRevealing(next.tab, root, rowMode); return true; }
+      if (next) { focusByKey(next.tab, root, rowMode); return true; }
       return leaveLayout(root, false);
     };
     const tab = tabOf(target, root);
@@ -396,7 +389,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!stop) return false;
       if (!backward) {
         const inSlot = slotItems(stop)[0];
-        if (inSlot) { focusRevealing(inSlot, root, rowMode); return true; }
+        if (inSlot) { focusByKey(inSlot, root, rowMode); return true; }
         if (!stop.panel) return after(at);
         focusContentStart(stop);
         return true;
@@ -415,7 +408,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const items = slotItems(stop);
       if (backward) {
         if (!startsAt(items, target)) return false;
-        focusRevealing(stop.tab, root, rowMode);
+        focusByKey(stop.tab, root, rowMode);
         return true;
       }
       if (target !== items[items.length - 1]) return false;
@@ -434,11 +427,11 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       // The first stop of the content: the panel itself, its focus target, or the first control (a roving wrapper in front of it does not count).
       if (!past && target !== panel && target !== fallback && !startsAt(items, target)) return false;
       const inSlot = slotItems(stop);
-      focusRevealing(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
+      focusByKey(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
       return true;
     }
     // Focus on the panel itself (content outside the layout that holds it, or a control in it went away) goes on to what the panel holds now.
-    if (!past && target === panel && items[0]) { focusRevealing(items[0], root, rowMode); return true; }
+    if (!past && target === panel && items[0]) { focusByKey(items[0], root, rowMode); return true; }
     if (!past && target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
     return after(at);
   };
@@ -504,7 +497,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         if (selected !== tab) focusTab(id, 'interaction');
       });
       const chosen = selected !== tab && container.current && dockTabById(container.current, id);
-      if (chosen) revealDockGroup(chosen);
+      if (chosen) revealChosenTab(chosen);
     }
   };
 

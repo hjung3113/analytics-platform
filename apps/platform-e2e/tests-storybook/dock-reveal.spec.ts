@@ -1,0 +1,115 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from '../tests/origin-guard';
+
+// #5100: real scrolling of a dock inside a scrolling area, for panes and lines that no mock menu has.
+type Size = { area: number; line: number; pane: number; boxes?: number; standalone?: boolean; tall?: boolean };
+
+const line = (page: Page) => page.locator('[data-dock-split][data-dock-scrolls]');
+const tab = (page: Page, id: string) => page.locator(`[role="tab"][data-tab-panel-id="${id}"]`);
+
+async function open(page: Page, { area, line: width, pane, boxes = 0, standalone = false, tall = false }: Size) {
+  await page.goto(`/iframe.html?id=${encodeURIComponent('페이지·작업-영역-dockreveal--in-area')}&args=area:${area};line:${width};pane:${pane};boxes:${boxes};standalone:!${standalone};tall:!${tall}&viewMode=story`);
+  // The first page of a run waits for Storybook to build it.
+  await expect(line(page)).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** The offsets of what scrolls, and how much of the focused control and of the dock cannot be seen for the boxes around it. */
+const read = (page: Page) => page.evaluate(async () => {
+  const at = document.activeElement!;
+  const split = document.querySelector<HTMLElement>('[data-dock-split][data-dock-scrolls]')!;
+  const area = document.querySelector<HTMLElement>('[data-sample-area]');
+  // Every box that is scrolled, the dock's own and the panel's, sideways and down.
+  const boxes: string[] = [];
+  for (let box = at.parentElement; box; box = box.parentElement) if (box !== split && box !== area && (box.scrollLeft || box.scrollTop)) boxes.push(`${Math.round(box.scrollLeft)},${Math.round(box.scrollTop)}`);
+  // The browser answers what shows, for every way a box can clip.
+  const seen = await new Promise<IntersectionObserverEntry>(done => {
+    const observer = new IntersectionObserver(([entry]) => { observer.disconnect(); done(entry!); });
+    observer.observe(at);
+  });
+  return {
+    focus: at.getAttribute('aria-label') ?? at.textContent, tab: at.getAttribute('role') === 'tab',
+    boxes, line: Math.round(split.scrollLeft), area: Math.round(area?.scrollLeft ?? 0),
+    // Offsets are whole pixels, widths are not.
+    hidden: Math.floor(seen.boundingClientRect.width - seen.intersectionRect.width), low: Math.floor(seen.boundingClientRect.height - seen.intersectionRect.height),
+  };
+});
+
+const setLine = (page: Page, left: number) => line(page).evaluate((element, to) => { element.scrollLeft = to; }, left);
+const setArea = (page: Page, left: number) => page.evaluate(to => { const area = document.querySelector('[data-sample-area]'); if (area) area.scrollLeft = to; }, left);
+
+/** Reads after the key went down and again after it came up. */
+async function press(page: Page, key: 'Tab' | 'Shift+Tab') {
+  if (key === 'Shift+Tab') await page.keyboard.down('Shift');
+  await page.keyboard.down('Tab');
+  await page.evaluate(() => new Promise(done => { requestAnimationFrame(() => { requestAnimationFrame(done); }); }));
+  const down = await read(page);
+  await page.keyboard.up('Tab');
+  if (key === 'Shift+Tab') await page.keyboard.up('Shift');
+  await page.evaluate(() => new Promise(done => { requestAnimationFrame(() => { requestAnimationFrame(done); }); }));
+  return { down, up: await read(page) };
+}
+
+const SIZES: (Size & { name: string })[] = [
+  { name: '줄보다 좁은 칸', area: 760, line: 340, pane: 260 },
+  { name: '줄과 같은 칸', area: 760, line: 340, pane: 340 },
+  { name: '줄보다 넓은 칸', area: 760, line: 340, pane: 500 },
+  { name: '줄보다 훨씬 넓은 칸', area: 760, line: 340, pane: 1320 },
+  { name: '영역보다 넓은 줄, 좁은 칸', area: 760, line: 900, pane: 800 },
+  { name: '영역보다 넓은 줄, 같은 칸', area: 760, line: 900, pane: 900 },
+  { name: '영역보다 넓은 줄, 넓은 칸', area: 760, line: 900, pane: 1320 },
+  { name: '줄보다 좁은 칸, 상자 한 겹', area: 760, line: 340, pane: 260, boxes: 1 },
+  { name: '줄보다 넓은 칸, 상자 한 겹', area: 760, line: 340, pane: 1320, boxes: 1 },
+  { name: '줄보다 넓은 칸, 상자 두 겹', area: 760, line: 340, pane: 1320, boxes: 2 },
+  { name: '영역보다 넓은 줄, 상자 두 겹', area: 760, line: 900, pane: 1320, boxes: 2 },
+  { name: '홀로 쓰는 도크, 상자 한 겹', area: 0, line: 300, pane: 500, boxes: 1, standalone: true },
+  { name: '세로로 긴 칸', area: 760, line: 340, pane: 500, tall: true },
+  { name: '홀로 쓰는 도크, 넓은 칸', area: 0, line: 300, pane: 500, standalone: true },
+];
+
+for (const { name, ...size } of SIZES) {
+  test(`${name}: Tab과 Shift+Tab으로 옮긴 포커스가 줄과 영역에서 모두 보인다`, async ({ page }, testInfo) => {
+    await open(page, size);
+    const steps: { step: string; down: Awaited<ReturnType<typeof read>>; up: Awaited<ReturnType<typeof read>> }[] = [];
+    const go = async (key: 'Tab' | 'Shift+Tab') => {
+      const { down, up } = await press(page, key);
+      steps.push({ step: `${steps.length + 1} ${key} → ${up.focus}`, down, up });
+      return up.focus;
+    };
+    // Back from the tab of the next pane, with the line at its end: the last button of the wide pane is already in view.
+    await tab(page, 'next').evaluate(element => { element.focus({ preventScroll: true }); });
+    await setLine(page, 99_999);
+    expect(await go('Shift+Tab')).toBe('끝');
+    // Through every stop to the tab of the wide pane, and forward again to the tab of the next one.
+    for (let i = 0; i < 8 && !steps.at(-1)!.up.tab; i++) await go('Shift+Tab');
+    expect(steps.map(({ up }) => up.focus)).toEqual(expect.arrayContaining(['중간', '처음', '넓은 칸']));
+    await go('Tab');
+    for (let i = 0; i < 8 && !steps.at(-1)!.up.tab; i++) await go('Tab');
+    expect(steps.at(-1)!.up.focus).toBe('옆 칸');
+    // Back again, from places where the button is out of sight.
+    await setLine(page, 0);
+    await setArea(page, 0);
+    expect(await go('Shift+Tab')).toBe('끝');
+    const table = steps.map(({ step, down, up }) => `${step} | 상자 ${down.boxes.join(' ')}→${up.boxes.join(' ')} | 줄 ${down.line}→${up.line} | 영역 ${down.area}→${up.area} | 가림 ${down.hidden}→${up.hidden} | 세로 ${down.low}→${up.low}`).join('\n');
+    await testInfo.attach('steps', { body: table, contentType: 'text/plain' });
+    if (process.env.DOCK_REVEAL_LOG) console.log(`## ${name}\n${table}`);
+    for (const { step, down, up } of steps) {
+      expect.soft([down.hidden, down.low], step).toEqual([0, 0]);
+      expect.soft(up, `${step}, as the key comes up`).toEqual(down);
+    }
+  });
+}
+
+test('줄의 끝에 2px만 걸친 단추로 브라우저가 옮긴 포커스가 모두 보인다', async ({ page }) => {
+  await open(page, { area: 760, line: 340, pane: 1320 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('처음').evaluate(element => { element.focus({ preventScroll: true }); });
+  // Chromium does not scroll for a control that shows a little, unless the line keeps room at its ends.
+  await button('중간').evaluate(element => {
+    const split = element.closest<HTMLElement>('[data-dock-scrolls]')!;
+    split.scrollLeft += element.getBoundingClientRect().left - split.getBoundingClientRect().right + 2;
+  });
+  const { down, up } = await press(page, 'Tab');
+  expect(down).toMatchObject({ focus: '중간', hidden: 0, low: 0 });
+  expect(up).toEqual(down);
+});
