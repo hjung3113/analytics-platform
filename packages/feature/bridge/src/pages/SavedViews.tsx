@@ -16,6 +16,13 @@ const QUERY_KEY = ['saved-views', 'voc'] as const;
 const SAVE_KEY = [...QUERY_KEY, 'create'] as const;
 const SAVE_ROUTES = { 'inbox': inboxRoute, 'triage': triageRoute } as const;
 
+async function readAfterWrite() {
+  const list = { queryKey: QUERY_KEY, exact: true };
+  // Invalidation alone can reuse a first read. Cancel it before refreshing whichever session has the list open.
+  await featureQueryClient.cancelQueries(list);
+  await featureQueryClient.invalidateQueries(list, { cancelRefetch: false });
+}
+
 /**
  * The feature saved VOC views for a ready session (the original `SavedViewsSection`, #595 4c): apply, delete, and save the current 수신함/Triage filter.
  * Applying lands on the menu the stored `view` maps to with exactly the stored keys; every other key, a carried `managedSystem` included, is cleared.
@@ -47,14 +54,14 @@ function SavedViewsBody() {
   const remove = ({ value: id }: Decided<string>) => {
     const isCurrent = captureApiSession();
     // A confirmed delete is true in every session, so the list open now reads again. An ended session has an emptied cache and nothing to read.
-    deleteViewOnce(id, deleteSavedView, () => { void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY }); },
+    deleteViewOnce(id, deleteSavedView, () => { void readAfterWrite(); },
       error => { if (isCurrent()) fail(error); });
   };
 
   const saving = useMutation({
     mutationKey: SAVE_KEY,
     mutationFn: createSavedView,
-    onSuccess: () => { setName(''); void refetch(); },
+    onSuccess: () => { setName(''); void readAfterWrite(); },
     onError: fail,
   }, featureQueryClient);
 

@@ -1,9 +1,10 @@
 /// <reference types="@testing-library/jest-dom" />
 import * as React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import { ObjectRow } from '../ObjectRow.js';
+import { ObjectRow } from '../../index';
 
 describe('ObjectRow', () => {
   it.each([false, true])('keeps metadata readable on hover and selection (selected=%s)', selected => {
@@ -161,4 +162,29 @@ it('does not activate the row when clicking a nested link in title', async () =>
   await user.click(screen.getByRole('link', { name: 'Detail link' }));
   expect(linkClick).toHaveBeenCalledOnce();
   expect(rowClick).not.toHaveBeenCalled();
+});
+
+it('ignores clicks from portals and already-handled events while preserving modified clicks', () => {
+  const rowClick = vi.fn();
+  const portalClick = vi.fn();
+  render(
+    <ObjectRow
+      title={
+        <>
+          <span>Row title</span>
+          <span onClick={(event) => event.preventDefault()}>Handled child</span>
+          {createPortal(<button type="button" onClick={portalClick}>Portal item</button>, document.body)}
+        </>
+      }
+      onClick={rowClick}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Portal item' }));
+  expect(portalClick).toHaveBeenCalledOnce();
+  const handled = screen.getByText('Handled child');
+  fireEvent(handled, createEvent.click(handled));
+  expect(rowClick).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText('Row title'), { ctrlKey: true });
+  expect(rowClick).toHaveBeenCalledOnce();
 });

@@ -1,0 +1,9 @@
+### ListTable
+
+Decided ([#4765](https://github.com/hjung3113/analytics-platform/issues/4765#issuecomment-8153918909)). `ListTable`(`@ap/ui`)은 열 이름과 칸을 맞추고, 목록 너비에 따라 일부 칸을 아랫줄의 사실로 옮긴다. `ObjectRow`는 열 이름이 없는 개별 행이고, 정적 `Table`은 칸을 아랫줄로 옮기는 배치와 행 열기를 제공하지 않는다. 선택 줄은 `ObjectRow`와 같은 `RowSelectionBar`를 쓴다.
+
+화면은 열 ID·이름·읽는 순서, `placement`(칸 자리), `columnAt`(열이 나타나는 너비), `gridClassName`(열 너비)을 선언한다. 너비는 가장 가까운 `@container/list-table` 상자를 기준으로 잰다. `columnAt`은 생략하면 항상 보이고, `2xl`은 42rem, `4xl`은 56rem부터 보인다. `never`는 사실 묶음의 열 이름을 눈에서만 숨긴다. 좁은 너비에서 눈에서만 숨는 열 전용 칸(`columnAt` 미만)과 아랫줄(`ListTableLowerLine`)의 칸, 그리고 어디에 있든 사실 묶음 칸(`layout="facts"`)은 읽기 전용 내용에만 쓴다. 이 칸들은 넘친 부분을 잘라 초점 윤곽선이 온전히 보이지 않으므로, 버튼·링크 같은 조작 요소는 아랫줄 밖에서 모든 너비에 보이는 `layout="column"` 칸에 둔다. 화면은 열 ID를 표 안에서 고유하게 짓고(DOM ID 참조는 선언 순서로 만들므로 공백을 포함한 임의 문자열을 쓸 수 있다), 행마다 선언 순서대로 빈 칸까지 둔다. 중복 열 ID, 선언되지 않은 열의 칸·행 이름, 표 밖의 칸은 예외를 던진다. 아랫줄로 옮기거나 눈에서 숨긴 칸도 읽는 순서에는 남는다.
+
+`ListTableRow`는 `onSelect`가 있을 때 행 DOM 안의 처리되지 않은 일반 클릭과 Enter·Space로 열리며 포커스와 선택을 표시한다. 포털·내부 조작 요소와 그 라벨 클릭, 이미 처리된(`defaultPrevented`) 이벤트, 보조 키(Ctrl·Shift·Meta·Alt) 클릭, 행을 걸치는 글 선택을 끝내는 클릭에는 반응하지 않는다. `onSelect`가 없는 일반 행은 `tabIndex={-1}`로 Tab 순서에서 빠지되 ref를 통한 코드 포커스를 받고 누를 수 있는 행과 같은 포커스 윤곽선을 표시하며, 클릭·Enter·Space를 무시한다. 행 이름은 기본으로 열 이름과 칸 값을 순서대로 읽는다. `name`으로 읽을 칸의 순서를 정하고 이미 뜻이 드러나는 값은 `includeLabel: false`로 읽는다. 표와 행은 `data-testid`를 받고, 행은 화면이 넘긴 ref를 연결한다. 기본 두 줄 행의 최소 높이는 60px이고 `rowSize="one-line"`은 44px이다. `ListTableLoadingRow`도 같은 격자와 최소 높이를 쓰고, 화면이 넘긴 `busyLabel`을 본문 행 그룹에 붙인다.
+
+`ListTableLowerLine`은 `until` 너비에서 칸을 격자로 돌려보낸다. 그 안의 `ListTableCell layout="fact"`는 열이 되기 전까지 점으로 나뉜 사실 한 개를 그린다. `layout="facts"`는 `Fact` 여러 개를 한 칸에 담는다. 표 밖의 같은 사실 줄은 `FactLine`과 `Fact`로 그린다. 점은 장식이며 읽거나 복사하는 글에 들어가지 않는다. 칸 내용과 배지, 조회·빈 상태·오류·더 보기·사라진 행의 포커스는 화면이 정한다.

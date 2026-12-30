@@ -4,9 +4,9 @@ import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_ERROR_COPY } from '../../../../lib/copy/surveys';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
-import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed } from '@ap/ui';
+import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed, useRowRemoval } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
-import { type ComponentProps, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, type RefObject, useEffect, useRef, useState } from 'react';
 import type { QuestionKind } from '../../types';
 import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
@@ -20,9 +20,11 @@ import { SurveySettings } from './SurveySettings';
 import { type BuilderSharedRead, useSurveyBuilderController } from './hooks/useSurveyBuilderController';
 
 function FirstQuestionOnboarding({
+  addButtonRef,
   disabled,
   onAdd,
 }: {
+  addButtonRef: RefObject<HTMLButtonElement | null>;
   disabled?: boolean;
   onAdd: (kind: QuestionKind) => void;
 }) {
@@ -35,10 +37,11 @@ function FirstQuestionOnboarding({
           있습니다.
         </p>
         <div className="mt-6 grid grid-cols-2 gap-3 text-left">
-          {surveyQuestionKindSchema.options.map((kind) => {
+          {surveyQuestionKindSchema.options.map((kind, index) => {
             return (
               <button
                 key={kind}
+                ref={index === 0 ? addButtonRef : undefined}
                 type="button"
                 disabled={disabled}
                 onClick={() => onAdd(kind)}
@@ -161,6 +164,8 @@ export function SurveyBuilder({
     ? confirmationFailure
     : backgroundFailure;
   const editorRef = useRef<HTMLElement>(null);
+  const addQuestionRef = useRef<HTMLButtonElement>(null);
+  const questionRemoval = useRowRemoval(addQuestionRef, storedSurvey.id);
   useEffect(() => {
     if (!focusOnMount) return;
     if (isFocusUnclaimed()) {
@@ -441,6 +446,8 @@ export function SurveyBuilder({
           !editable && <div aria-hidden="true" className="border-r border-border-subtle" />
         ) : (
           <QuestionList
+            addButtonRef={addQuestionRef}
+            removalControl={questionRemoval.control}
             questions={questions}
             editable={editable}
             locked={inputLocked}
@@ -465,7 +472,7 @@ export function SurveyBuilder({
               onChange={patch}
             />
           ) : questions.length === 0 && editable ? (
-            <FirstQuestionOnboarding disabled={inputLocked} onAdd={add} />
+            <FirstQuestionOnboarding addButtonRef={addQuestionRef} disabled={inputLocked} onAdd={add} />
           ) : questions.length === 0 ? (
             <p className="text-sm text-text-muted">질문이 없습니다.</p>
           ) : (
@@ -521,6 +528,7 @@ export function SurveyBuilder({
       />
       {pendingRemoval && (
         <DirtyConfirmation
+          ref={questionRemoval.confirmation(pendingRemoval.id)}
           open={true}
           title={SURVEY_BUILDER_COPY.deleteParentTitle}
           message={SURVEY_BUILDER_COPY.deleteParentWithBranches(pendingRemoval.childCount)}
