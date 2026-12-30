@@ -20,9 +20,21 @@ export function QueryHistoryControl() {
   if (identity.session !== session || identity.revision !== revision || identity.queryHistoryStore !== queryHistoryStore) setIdentity({ session, revision, queryHistoryStore, generation: identity.generation + 1 });
   return <HistorySession key={JSON.stringify([identity.generation, paneId, pathname, global.scopeId])} />;
 }
-/** Lives in the popover's content, so the opening ends when the content leaves the screen: closed, or hidden with its bar. */
-function OpeningEnd({ end }: { end: RefObject<() => void> }) {
-  useLayoutEffect(() => () => { end.current(); }, [end]);
+/** Begins an opening, ending one that stands: the second begin joins the read under way. */
+function beginOpening(end: RefObject<(() => void) | null>, open: () => () => void) {
+  end.current?.();
+  end.current = open();
+}
+/**
+ * Lives in the popover's content, so the opening ends when the content leaves the screen: closed, or hidden with its bar. Its body begins an
+ * opening when none stands, which is right after its own cleanup: Strict Mode replays this effect for the content that just mounted, and a
+ * bar shown again runs it anew. Otherwise the opening began with the commit that opened.
+ */
+function Opening({ end, open }: { end: RefObject<(() => void) | null>; open: RefObject<() => () => void> }) {
+  useLayoutEffect(() => {
+    if (end.current === null) beginOpening(end, open.current);
+    return () => { end.current?.(); end.current = null; };
+  }, [end, open]);
   return null;
 }
 function HistorySession() {
@@ -46,10 +58,11 @@ function HistorySession() {
   const trigger = useRef<HTMLButtonElement>(null);
   const open = external ? external.active === 'history' : internalOpen;
   // Each opening begins with the commit that opens, before the browser paints, and ends when the content of the popover leaves the screen
-  // (Kernel §11.2). The latest end is held for `OpeningEnd`, which lives in that content.
+  // (Kernel §11.2). `end` holds the end of the opening that stands, or null when none stands; `Opening`, which lives in that content, is
+  // the other half of the pair. Opened again while the closing content is still there, the opening that stands is replaced.
   const openList = useLatestRef(history.open);
-  const endOpening = useRef<() => void>(() => {});
-  useLayoutEffect(() => { if (open) endOpening.current = openList.current(); }, [open, openList]);
+  const end = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => { if (open) beginOpening(end, openList.current); }, [open, openList]);
   const [confirmation, setConfirmation] = useState<HistoryConfirmation | null>(null);
   const restorePromptId = useId();
   const content = useRef<HTMLDivElement>(null);
@@ -121,7 +134,7 @@ function HistorySession() {
       onOpenAutoFocus={event => { event.preventDefault(); list.current?.focus(); }}
       onCloseAutoFocus={event => { if (!external) return; event.preventDefault(); returnFocus(); }}
       onEscapeKeyDown={() => { setOpen(false); focusTrigger(); }}>
-      <OpeningEnd end={endOpening} />
+      <Opening end={end} open={openList} />
       <div className="space-y-2">
       <p className="text-xs text-text-secondary">{m('historyRestoresNote')}</p>
       {history.status === 'unavailable' && <p role="status" className="text-xs text-text-secondary">{m('historyUnavailable')}</p>}

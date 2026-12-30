@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Activity, Profiler, useLayoutEffect, useState } from 'react';
+import { Activity, Profiler, StrictMode, useLayoutEffect, useState } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildQuery, emptyGlobal, type QueryHistoryEntry, type QueryHistoryStore, groupId, spaceId } from '@ap/contracts';
@@ -662,4 +662,35 @@ it('retires a pending removal when a restore closes its popover', async () => {
     add.mockRestore();
     remove.mockRestore();
   }
+});
+/** A bar of the menu without a Scope under Strict Mode, which replays the layout effects of what just mounted. */
+function mountStrict(url = '/' + buildQuery(global)) {
+  const store: QueryHistoryStore = { list: vi.fn(async () => entries), record: vi.fn(async () => {}), remove: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+  const session = testSession(['platform:view']);
+  window.history.replaceState(null, '', url);
+  render(<StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider></StrictMode>);
+  return store;
+}
+it.each(['own button', 'folded'] as const)('under Strict Mode an opening stands: the rows become values, one restores, and the next opening reads the list again (%s)', async form => {
+  // An applied page condition keeps the own button's bar unfolded and the revisit from restoring the newest row by itself.
+  const store = mountStrict(form === 'own button' ? '/' + buildQuery(emptyGlobal, [['filter', 'applied']]) : undefined);
+  const user = userEvent.setup();
+  const open = () => form === 'own button' ? user.click(screen.getByRole('button', { name: '최근 조건' })) : openHistory(user);
+  const reads = () => vi.mocked(store.list).mock.calls.length;
+  // The list is read at the mount; from there every opening reads it once more.
+  await waitFor(() => expect(store.list).toHaveBeenCalled());
+  await act(async () => {});
+  const mounted = reads();
+  await open();
+  // The content that just mounted has its effect replayed: its cleanup ends the opening and its body begins one, which joins the read under way,
+  // so the rows become values.
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
+  expect(reads()).toBe(mounted + 1);
+  await user.click(restore);
+  await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const closed = reads();
+  await open();
+  await waitFor(() => expect(reads()).toBe(closed + 1));
+  expect(await screen.findByRole('button', { name: historyPeriodName })).not.toHaveAttribute('aria-disabled');
 });
