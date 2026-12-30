@@ -155,6 +155,22 @@ describe('compared rows', () => {
     ]);
   });
 
+  it('draws the time axis with the default canvas font when computed font values are missing', () => {
+    const compute = globalThis.getComputedStyle;
+    vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = compute(element, pseudo);
+      if (element.getAttribute('aria-label') === 'Bars') {
+        Object.defineProperties(style, { fontSize: { value: '' }, fontFamily: { value: '' } });
+      }
+      return style;
+    });
+
+    shown();
+
+    const fonts = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === '=font'));
+    expect(fonts).toContainEqual(['=font', '12px sans-serif']);
+  });
+
   it('keeps same-color neighbors separate when their bars are too short for a whole label', () => {
     barText = { widths: new Map([['Motion', 5]]), drawn: new Map() };
     const bars = { ...chunk, start: Float64Array.of(10 * S, 15 * S), end: Float64Array.of(15 * S, 20 * S) };

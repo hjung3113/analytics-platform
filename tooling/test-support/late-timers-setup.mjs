@@ -24,12 +24,15 @@ if (typeof window !== 'undefined') {
   // #5083: With no app CSS in jsdom, dom-accessibility-api used to separate spans and breaks whose display was empty.
   // jsdom 31 supplies "inline", which joins their text. Prepend one UA rule before jsdom builds its rule index, so
   // authored display and native hidden rules still win and neither the DOM nor getComputedStyle needs a shim.
-  // Use the same Node module cache as Vitest's environment, even when the test itself runs in a VM.
-  const requireFromPackage = process.getBuiltinModule('node:module').createRequire(resolve('package.json'));
-  const userAgent = requireFromPackage('jsdom/lib/generated/default-stylesheet.js');
+  // Resolve through Vitest's jsdom peer and use the host module cache, including from VM contexts.
+  // The rule stays installed for the lifetime of the worker process.
+  const { createRequire } = process.getBuiltinModule('node:module');
+  const requireFromPackage = createRequire(resolve('package.json'));
+  const requireFromVitest = createRequire(requireFromPackage.resolve('vitest/package.json'));
+  const userAgent = requireFromVitest('jsdom/lib/generated/default-stylesheet.js');
   const installed = Symbol.for('ap.test.jsdom.nameSpacing');
   if (!userAgent[installed]) {
-    const { parseStyleSheetSyntax, resolveDeclaration } = requireFromPackage('jsdom/lib/jsdom/living/css/parse/parser.js');
+    const { parseStyleSheetSyntax, resolveDeclaration } = requireFromVitest('jsdom/lib/jsdom/living/css/parse/parser.js');
     const [{ prelude: selectors, block }] = parseStyleSheetSyntax('span, br { display: inline-block; }');
     const display = resolveDeclaration(block[0][0]);
     userAgent.rules.unshift({ selectors, declarations: new Map([['display', display]]), conditions: [] });

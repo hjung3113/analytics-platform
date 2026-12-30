@@ -5,7 +5,8 @@
 //    `vite.config.ts`) says `environment: 'jsdom'`, or that have a `.test.ts(x)` or `.spec.ts(x)` with
 //    `@vitest-environment jsdom`, list the setup file first or use `splitNodeAndJsdomProjects`, which adds it. All of it is
 //    read as text.
-// 3. The setup restores name spacing for unstyled spans and breaks, while authored display and the rendered DOM stay intact.
+// 3. The setup restores name spacing for unstyled spans and breaks, while authored display and the rendered DOM stay intact,
+//    with either a direct jsdom dependency or only the jsdom peer of Vitest.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -23,11 +24,11 @@ const vitestEntry = path.join(path.dirname(requireFromKernel.resolve('vitest/pac
 const testingLibrary = requireFromKernel.resolve('@testing-library/dom');
 
 /** What the last hook of all sees: `ran` or `waiting`. */
-function timerAtTheEnd(setupFiles, lastHook, { testBody = '', pool = 'forks' } = {}) {
+function timerAtTheEnd(setupFiles, lastHook, { testBody = '', pool = 'forks', directJsdom = true } = {}) {
   const dir = mkdtempSync(path.join(testDir, '.late-timers-'));
   try {
     mkdirSync(path.join(dir, 'node_modules'));
-    for (const name of ['vitest', 'jsdom']) symlinkSync(path.join(kernel, 'node_modules', name), path.join(dir, 'node_modules', name), 'dir');
+    for (const name of directJsdom ? ['vitest', 'jsdom'] : ['vitest']) symlinkSync(path.join(kernel, 'node_modules', name), path.join(dir, 'node_modules', name), 'dir');
     writeFileSync(path.join(dir, 'vitest.config.mjs'), `export default { test: { environment: 'jsdom', pool: ${JSON.stringify(pool)}, setupFiles: ${JSON.stringify(['./end.mjs', ...setupFiles])} } };\n`);
     // Registered first, so it runs last.
     writeFileSync(path.join(dir, 'end.mjs'), `import { writeFileSync } from 'node:fs';\nimport { afterAll } from 'vitest';\nafterAll(() => writeFileSync(${JSON.stringify(path.join(dir, 'end.txt'))}, globalThis.timerRan ? 'ran' : 'waiting'));\n`);
@@ -52,7 +53,7 @@ test('a jsdom file ends after the 0 ms timers its afterAll set', () => {
 
 for (const pool of ['forks', 'vmForks']) {
   test(`the ${pool} display fallback yields to authored CSS without changing the DOM`, () => {
-    timerAtTheEnd([SETUP], '', { pool, testBody: `
+    const testBody = `
     expect(document.documentElement.outerHTML).toBe('<html><head></head><body></body></html>');
     expect(document.styleSheets.length).toBe(0);
     expect(document.adoptedStyleSheets.length).toBe(0);
@@ -73,7 +74,9 @@ for (const pool of ['forks', 'vmForks']) {
     expect(getComputedStyle(label).display).toBe('inline');
     authored.remove();
     expect(getByRole(document.body, 'button', { name: 'Copy value now' })).toBe(button);
-    ` });
+    `;
+    timerAtTheEnd([SETUP], '', { pool, testBody });
+    timerAtTheEnd([SETUP], '', { pool, testBody, directJsdom: false });
   });
 }
 

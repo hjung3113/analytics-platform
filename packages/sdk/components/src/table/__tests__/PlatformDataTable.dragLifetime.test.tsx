@@ -126,6 +126,33 @@ describe('table drag lifetime (#3650)', () => {
     }
   });
 
+  it.each(['window blur', 'handle removal'] as const)('mouse column resize ends on %s and stores the last width', async boundary => {
+    const f = fixture();
+    const view = render(f.tree());
+    await ready(f);
+    const handle = columnHandle();
+    const width = colWidth() + 20;
+    fireEvent.mouseDown(handle, { button: 0, clientX: 250 });
+    fireEvent.mouseMove(document, { clientX: 270, buttons: 1 });
+    expect(colWidth()).toBe(width);
+    if (boundary === 'window blur') fireEvent.blur(window);
+    else {
+      view.rerender(f.tree({ columnVisibility: { a: false } }));
+      expect(handle.isConnected).toBe(false);
+    }
+    flush();
+    expect(read().sizing).toEqual({ a: width });
+    const write = vi.spyOn(localStorage, 'setItem');
+    fireEvent.mouseMove(document, { clientX: 350, buttons: 0 });
+    fireEvent.mouseUp(document, { button: 0, clientX: 350 });
+    flush();
+    expect(write).not.toHaveBeenCalled();
+    if (boundary === 'window blur') {
+      expect(colWidth()).toBe(width);
+      expect(handle.firstElementChild).not.toHaveClass('bg-accent-primary');
+    }
+  });
+
   it.each(['window blur', 'handle removal', 'lost pointer capture'] as const)('group resize ends on %s and stores the last width', async boundary => {
     const f = fixture();
     const view = render(f.tree());
