@@ -162,6 +162,8 @@ export default function ComparePanel({
   }, [order, mode, orderedStats, byId, visible, cards, m]);
 
   const palette = useMemo(() => motionPalette(summary, lang), [summary, lang]);
+  const pendingLetter = cards.find(({ lot }) => lot.loading)?.letter;
+  const waferCountLabel = m('waferCount', { count: visible.length });
   const groups = useMemo(() => mode === 'lot' ? cards.map(({ group: id, label }) => ({ id, label })) : [], [cards, mode]);
   const layers = useMemo(() => buildCompareLayers(rows, {
     revision: owner, align, groups, palette, kinds: summary.kinds, other: m('other'),
@@ -392,8 +394,15 @@ export default function ComparePanel({
             <span className="truncate">{label}{missing && <> · {m('readMissing')}</>}</span> ×
           </Button>)}
           <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline">
-              {m('waferCount', { count: visible.length })}<ChevronDown className="size-3.5" aria-hidden />
+            <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline"
+              aria-label={pendingLetter ? m('waferLotLoading', { letter: pendingLetter }) : waferCountLabel}>
+              <span className="grid grid-cols-[max-content]">
+                <span className={`col-start-1 row-start-1 ${pendingLetter ? 'invisible' : ''}`} aria-hidden={!!pendingLetter}>{waferCountLabel}</span>
+                {['A', 'B'].map(letter => <span key={letter}
+                  className={`col-start-1 row-start-1 ${pendingLetter === letter ? '' : 'invisible'}`}
+                  aria-hidden={pendingLetter !== letter}>{m('waferLotLoading', { letter })}</span>)}
+              </span>
+              <ChevronDown className="size-3.5" aria-hidden />
             </Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
               {all.map(({ id, label, missing }) => <DropdownMenuCheckboxItem key={id} checked={!out.has(id)}
@@ -479,8 +488,8 @@ export default function ComparePanel({
       </span>}
       {sameLot && <span>{m('sameLot')}</span>}
       {cards.map(({ seed, label, lot }) => (lot.failed || lot.limited || lot.empty || lot.all.length > lot.visits.length) && <div key={seed}>
-        {lot.empty && <span role="status">{m('lotEmpty')}</span>}
-        {lot.limited && <span role="status">{m('lotLimited')}</span>}
+        {lot.empty && <span role="status">{m('lotEmpty', { lot: label })}</span>}
+        {lot.limited && <span role="status">{m('lotLimited', { lot: label })}</span>}
         {lot.failed && <span role="alert">{m('lotFailed', { lot: label })} <Button type="button" size="toolbar"
           variant="link" onClick={lot.needsSummary ? onReloadSummary : lot.failed}>
           {lot.needsSummary ? mainText('refreshSummary') : m('retry')}
