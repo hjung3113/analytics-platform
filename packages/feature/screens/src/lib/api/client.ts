@@ -1,7 +1,7 @@
 import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
 import { LazyApiParser } from './lazy-parser';
-import { assertRequestedId, isApiPathId } from './path';
+import { assertRequestedId, isApiPathId } from './path-id';
 import {
   ApiError,
   type ApiErrorEnvelope,

@@ -7,7 +7,9 @@
 //   it goes through `encodeURIComponent` and an empty, `.` or `..` value throws.
 // The thrown error never carries the rejected value.
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { assertRequestedId, isApiPathId } from './path-id';
+
+export { assertRequestedId, isApiPathId } from './path-id';
 
 /** Thrown before a request when a path value fails validation. `kind` says which rule failed. */
 export class ApiPathError extends Error {
@@ -28,11 +30,6 @@ export interface ApiPathSegment {
 export function segment(value: string): ApiPathSegment {
   if (typeof value !== 'string' || value === '' || value === '.' || value === '..') throw new ApiPathError('segment');
   return { [encoded]: encodeURIComponent(value) };
-}
-
-/** Whether `value` is a UUID (any version, case-insensitive) — the shape every path id must have. */
-export function isApiPathId(value: unknown): value is string {
-  return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
 /**
@@ -73,12 +70,4 @@ export function withRequestedId<T extends { id: string }>(
     assertRequestedId(parsed.id.toLowerCase(), id.toLowerCase());
     return parsed;
   };
-}
-
-export function assertRequestedId(received: string, requested: string, field = 'id'): void {
-  if (received !== requested) {
-    throw Object.assign(new Error('response id differs from the requested id'), {
-      issues: [{ path: [field], code: 'custom' }],
-    });
-  }
 }

@@ -14,7 +14,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { hasFetchedAnswer, ownsReadRetention } from './refused-read';
+import { hasFetchedAnswer, ownsReadRetention } from './read-retention';
 
 export type ReadResult<T, E = DefaultError> =
   Pick<UseQueryResult<T, E>, 'error' | 'isFetching' | 'isPending' | 'fetchStatus' | 'errorUpdateCount'> & {

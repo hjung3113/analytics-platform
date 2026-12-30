@@ -3,7 +3,7 @@ import { QueryClient, type Query } from '@tanstack/react-query';
 import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenialDefaults';
 import { registerNotificationAdminRecheck } from '../api/notifications';
 import { ApiError, isRateLimited } from '../api/types';
-import { retireRefusedAnswers } from './refused-read';
+import { retireRefusedAnswers } from './read-retention';
 import { queryRetryDelay, shouldRetryRateLimit } from './retry-policy';
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
