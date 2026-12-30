@@ -322,8 +322,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     setCompare(current => current.lots[1] === secondSeed ? withCompareLots(current, current.lots.slice(0, 1)) : current);
   }, [duplicate, secondSeed, setCompare, denied]);
 
-  useLayoutEffect(() => { if (waferOn) retireJump(); }, [waferOn, retireJump]);
-
   const chartHome = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     retireJump();
@@ -332,6 +330,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   useLayoutEffect(() => view.onMove(move => {
     if (move.phase === 'start' && move.by === 'person') retireJump();
   }), [view, retireJump]);
+  const jumpWaferChunks = waferOn ? waferChunks : undefined;
   useLayoutEffect(() => {
     if (!jump) return;
     if (!compare.lots.includes(jump.lotSeed)) {
@@ -356,14 +355,16 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         return from !== null && to !== null && from <= jump.start && jump.start < to;
       });
       const answer = part && parts?.get(part.key);
-      if (answer?.status === 'failed' || (answer?.status === 'ready' &&
+      const links = part && jumpWaferChunks?.get(part.key);
+      if (links?.status === 'links-failed' || links?.status === 'visits-failed' || links?.status === 'missing-visit' ||
+          answer?.status === 'failed' || (answer?.status === 'ready' &&
           !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
         retireJump();
         setJumpFailed(true);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view]);
+  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view, jumpWaferChunks]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -487,7 +488,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                     };
                   });
                 }}
-                jumpAvailable={!waferOn}
                 onJump={(bar, trigger) => {
                   if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
