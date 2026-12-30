@@ -532,12 +532,16 @@ it.each([
   await mount(vertical);
   cleanup();
   const listeners = watchListeners();
+  // The focus that left with an open popover is settled once the document reports the removal, in a microtask.
+  const removed = () => Promise.resolve();
   try {
     // What the page that stays keeps for itself, without a drag. A page that closes keeps nothing.
     close(await mount(vertical));
+    await removed();
     const own = listeners.left().sort();
     if (!screen.queryByLabelText('elsewhere')) expect(own).toEqual([]);
     cleanup();
+    await removed();
     expect(listeners.left()).toEqual([]);
 
     const chart = await mount(vertical);
@@ -550,6 +554,7 @@ it.each([
     close(chart);
     expect(chart.chart.isDisposed()).toBe(true);
     expect(applied, 'a closing engine takes no option').not.toHaveBeenCalled();
+    await removed();
     expect(listeners.left().sort()).toEqual(own);
   } finally {
     listeners.stop();

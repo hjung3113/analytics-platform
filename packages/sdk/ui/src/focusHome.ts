@@ -51,10 +51,12 @@ function createFocusHome(doc: Document) {
   let resources: 'off' | 'arrivals' | 'watch' | 'loss' = 'off';
 
   const active = () => doc.activeElement === doc.body ? null : doc.activeElement;
+  const hasTaker = ({ target, homes, fallback }: Watch) =>
+    homes.some(({ element }) => element !== target && element.isConnected) || (fallback !== null && fallback === lastHolder);
   // A press, a key or a blur matters only to a loss or to a focus somebody would take over; claims alone need arrivals.
   const watchListeners = { blur: onBlur, pointerdown: onPress, mousedown: onPress, keydown: onKey } as const;
   function sync() {
-    const next = loss ? 'loss' : watch && (watch.homes.length || (lastHolder && watch.fallback === lastHolder)) ? 'watch'
+    const next = loss ? 'loss' : watch && hasTaker(watch) ? 'watch'
       : lastHolder || claims.size ? 'arrivals' : 'off';
     if (next === resources) return;
     if (resources === 'off') doc.addEventListener('focusin', onFocusIn, true);
@@ -84,6 +86,10 @@ function createFocusHome(doc: Document) {
     clearTimeout(task);
     task = undefined;
     sync();
+  }
+  function syncLastHolder() {
+    if (watch && (!loss || !watch.target.isConnected) && !hasTaker(watch)) end();
+    else sync();
   }
   function claim(target: Element, held: boolean) {
     for (const listener of [...claims]) {
@@ -169,7 +175,10 @@ function createFocusHome(doc: Document) {
         const origin = leaving.target;
         if (target || canTakeFocus(leaving.target)) { end(); return; }
         // A passive cleanup can enqueue Radix's autofocus timer after our own timer would run.
-        if (leaving.homes.some(({ element, returns }) => returns && !element.isConnected)) return;
+        if (leaving.homes.some(({ element, returns }) => returns && !element.isConnected)) {
+          if (!hasTaker(leaving)) end();
+          return;
+        }
         if (!afterTask && leaving.departure?.destination?.isConnected) {
           nextTask();
           return;
@@ -274,12 +283,12 @@ function createFocusHome(doc: Document) {
       lastHolder = registration;
       if (target && !watch) watch = { target, homes: [], fallback: registration };
       else if (watch && watch.target === target && !watch.departure) watch.fallback = registration;
-      sync();
+      syncLastHolder();
       return () => {
         if (lastHolder !== registration) return;
         lastHolder = null;
-        if ((loss && (!watch || watch.target === loss.candidate)) || (watch && !watch.homes.length && !loss)) end();
-        sync();
+        if (loss && (!watch || watch.target === loss.candidate)) end();
+        else syncLastHolder();
       };
     },
     layoutSettled() { queueMicrotask(() => settle(false, true)); },
