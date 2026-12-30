@@ -826,15 +826,17 @@ for (const count of [2, 3]) {
       });
     }
 
-    await first.getByRole('button', { name: '패널 추가', exact: true }).press('Enter');
-    const picker = page.getByRole('dialog', { name: '패널 추가' });
-    const pin = picker.getByRole('checkbox', { name: '추가하면 고정', exact: true });
-    if (await pin.isChecked()) await pin.press('Space');
-    const search = picker.getByPlaceholder('패널 검색', { exact: true });
-    await search.fill('판정 비율 도넛');
-    await expect(picker.getByRole('option', { name: /판정 비율 도넛/ })).toBeVisible();
-    await search.press('Enter');
-    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toBeVisible();
+    // The narrow head keeps its actions under «더보기».
+    await more.press('Enter');
+    await page.getByRole('button', { name: '패널 추가', exact: true }).press('Enter');
+    const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
+    // A chart the person made is hard to make again, so leaving it asks (12-08). A panel added from the list does not.
+    await picker.getByRole('button', { name: '종류로 만들기', exact: true }).press('Enter');
+    for (const name of ['막대', 'Module 평균 동작시간', '설비']) await picker.getByRole('radio', { name, exact: true }).press('Space');
+    await picker.getByRole('button', { name: '더하기', exact: true }).press('Enter');
+    const made = first.getByRole('tab', { name: 'Module 평균 동작시간 · 설비', exact: true });
+    await expect(made).toBeVisible();
+    await page.keyboard.press('Escape');
 
     const question = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
     const submit = () => count === 2 ? close.press('Enter') : paneTab(page, 'p0').press('Delete');
@@ -842,7 +844,7 @@ for (const count of [2, 3]) {
     await expect(question).toBeVisible();
     await question.getByRole('button', { name: '머무르기', exact: true }).press('Enter');
     await expect(page).toHaveURL(before);
-    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toBeVisible();
+    await expect(made).toBeVisible();
     await submit();
     await question.getByRole('button', { name: '변경 버리고 이동', exact: true }).press('Enter');
     await expect(mainHeading(page)).toHaveText('사이클타임 상세');
@@ -853,7 +855,7 @@ for (const count of [2, 3]) {
     await page.goBack();
     await expect(page).toHaveURL(before);
     await expect(card(page, 'p1')).toBeVisible();
-    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toHaveCount(0);
+    await expect(made).toHaveCount(0);
     await page.goForward();
     await expect(mainHeading(page)).toHaveText('사이클타임 상세');
     await expect(card(page, 'p1')).toHaveCount(0);
