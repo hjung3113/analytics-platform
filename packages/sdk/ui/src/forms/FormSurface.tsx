@@ -184,6 +184,10 @@ export function useFormSurface<T>({
       return;
     }
     ime.onKeyDown(event);
+    // A held Enter would send a refused write again as soon as it settles.
+    const { target } = event;
+    if (event.key === 'Enter' && event.repeat && (target instanceof HTMLInputElement || target instanceof HTMLButtonElement)
+      && target.type !== 'button' && target.type !== 'reset') event.preventDefault();
   }
 
   function onKeyDownCapture(event: KeyboardEvent<HTMLFormElement>) {
@@ -191,7 +195,7 @@ export function useFormSurface<T>({
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
     const composing = ime.isComposingEnter(event);
     event.preventDefault();
-    if (composing) return;
+    if (event.repeat || composing) return;
     const formElement = event.currentTarget;
     const submitter = Array.from(formElement.elements).find((element): element is HTMLButtonElement =>
       element instanceof HTMLButtonElement && element.type === 'submit' && !element.matches(':disabled'),

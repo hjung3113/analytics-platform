@@ -6,7 +6,7 @@ import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } 
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip, useRowFocus } from '@ap/ui';
+import { Button, cn, InfoTip, useRowRemoval } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -45,7 +45,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
   };
 
   // 06 §26 (#398): only a remove button that had the focus hands it over; the header star removes rows without disappearing itself.
-  const removeControl = useRowFocus(noFavoritesRef);
+  const removal = useRowRemoval(noFavoritesRef);
 
   const launcherSections = groupHomeSpaces(launcherGroups, accessibleSpaces);
   const todoRef = useRef<HTMLDivElement>(null);
@@ -135,7 +135,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
               </PlatformLink>
               <span className="shrink-99 truncate text-xs row-meta">{affiliation(menu)}</span>
               <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={t('removeFavorite')} title={t('removeFavorite')}
-                ref={removeControl} onClick={() => toggleFavorite(menu.id)}><X className="size-3.5" aria-hidden /></Button>
+                ref={removal.control(menu.id)} onClick={() => toggleFavorite(menu.id)}><X className="size-3.5" aria-hidden /></Button>
             </li>)}</ul>}
         </Panel>
       </div>

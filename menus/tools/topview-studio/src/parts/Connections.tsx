@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { MATERIAL_KINDS, PHYSICAL_INTERFACE_KINDS, type Component, type LayoutDocument, type MaterialKind, type PhysicalInterfaceEdge } from '@eqv/core';
 import { isPortFree, type AddPhysicalInterfaceSpec, type AddTransferCapabilitySpec } from '@eqv/editor';
-import { Button, Checkbox, FieldLabel, Label, PanelSectionTitle, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, useRowFocus } from '@ap/ui';
+import { Button, Checkbox, FieldLabel, Label, PanelSectionTitle, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, useRowRemoval } from '@ap/ui';
 
 const NEW_PORT = '__new__';
 
@@ -40,20 +40,20 @@ function Section({ title, count, children, empty, emptyRef }: { title: string; c
  */
 export function Connections({ layout, selected, actions }: { layout: LayoutDocument; selected: Component | undefined; actions: ConnectionActions | null }) {
   const piEmpty = useRef<HTMLParagraphElement>(null);
-  const piFocus = useRowFocus(piEmpty);
+  const piRows = useRowRemoval(piEmpty);
   const hsEmpty = useRef<HTMLParagraphElement>(null);
-  const hsFocus = useRowFocus(hsEmpty);
+  const hsRows = useRowRemoval(hsEmpty);
   const tcEmpty = useRef<HTMLParagraphElement>(null);
-  const tcFocus = useRowFocus(tcEmpty);
+  const tcRows = useRowRemoval(tcEmpty);
   return <div className="space-y-4">
     <Section title="Physical Interface" count={layout.physicalInterfaces.length} emptyRef={piEmpty}>
-      {layout.physicalInterfaces.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.kind}`} onDelete={actions ? () => actions.removePhysicalInterface(edge.id) : undefined} removeRef={piFocus} />)}
+      {layout.physicalInterfaces.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.kind}`} onDelete={actions ? () => actions.removePhysicalInterface(edge.id) : undefined} removeRef={piRows.control(edge.id)} />)}
     </Section>
     <Section title="Holding Site" count={layout.components.reduce((n, c) => n + c.holdingSites.length, 0)} emptyRef={hsEmpty}>
-      {layout.components.flatMap(c => c.holdingSites.map(site => <Row key={`${c.id}/${site.id}`} id={`${c.id}/${site.id}`} label={site.materialKinds.join(', ')} onDelete={actions ? () => actions.removeHoldingSite(c.id, site.id) : undefined} removeRef={hsFocus} />))}
+      {layout.components.flatMap(c => c.holdingSites.map(site => <Row key={`${c.id}/${site.id}`} id={`${c.id}/${site.id}`} label={site.materialKinds.join(', ')} onDelete={actions ? () => actions.removeHoldingSite(c.id, site.id) : undefined} removeRef={hsRows.control(`${c.id}/${site.id}`)} />))}
     </Section>
     <Section title="Transfer Capability" count={layout.transferCapabilities.length} emptyRef={tcEmpty}>
-      {layout.transferCapabilities.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.handlerComponentId}`} onDelete={actions ? () => actions.removeTransferCapability(edge.id) : undefined} removeRef={tcFocus} />)}
+      {layout.transferCapabilities.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.handlerComponentId}`} onDelete={actions ? () => actions.removeTransferCapability(edge.id) : undefined} removeRef={tcRows.control(edge.id)} />)}
     </Section>
     {actions && (selected
       ? <AddForms key={selected.id} layout={layout} component={selected} actions={actions} />
@@ -64,7 +64,7 @@ export function Connections({ layout, selected, actions }: { layout: LayoutDocum
 function AddForms({ layout, component, actions }: { layout: LayoutDocument; component: Component; actions: ConnectionActions }) {
   const checkboxId = useId();
   const portEmpty = useRef<HTMLParagraphElement>(null);
-  const portFocus = useRowFocus(portEmpty);
+  const portRows = useRowRemoval(portEmpty);
   const [partnerId, setPartnerId] = useState('');
   const [kind, setKind] = useState('');
   const [portId, setPortId] = useState(NEW_PORT);
@@ -102,7 +102,7 @@ function AddForms({ layout, component, actions }: { layout: LayoutDocument; comp
     </section>
     <section aria-label="포트" className="space-y-2">
       <PanelSectionTitle>포트 · {component.ports.length}</PanelSectionTitle>
-      {component.ports.length === 0 ? <p ref={portEmpty} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} removeRef={portFocus} />)}</ul>}
+      {component.ports.length === 0 ? <p ref={portEmpty} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} removeRef={portRows.control(p.id)} />)}</ul>}
     </section>
     <section aria-label="Holding Site 추가" className="space-y-2">
       <PanelSectionTitle>Holding Site 추가</PanelSectionTitle>

@@ -9,7 +9,7 @@ import {
 } from '../components/shadcn/tooltip.js';
 import { cn } from '../utils/cn.js';
 import { isFocusUnclaimed } from '../focusHome';
-import { useRowFocus } from '../useRowFocus';
+import { useRowRemoval } from '../useRowRemoval';
 
 export interface ActiveFilterBarProps {
   messages?: Partial<{ label: string; remove: (label: string) => string; reset: string }>;
@@ -24,7 +24,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
   const bar = useRef<HTMLFieldSetElement>(null);
   // Where the focus goes when an answer that comes later empties the bar, found while the bar still stands.
   const emptied = useRef<HTMLElement | null>(null);
-  const removeFocus = useRowFocus(emptied);
+  const removal = useRowRemoval(emptied);
   const findFallback = () => {
     if (!bar.current) return null;
     const candidates = [...document.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')];
@@ -63,7 +63,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
                   size="icon-xs"
                   className="text-current hover:bg-accent-primary/10"
                   aria-label={messages?.remove?.(label) ?? `${label} 필터 제거`}
-                  ref={removeFocus}
+                  ref={removal.control(key)}
                   onClick={event => {
                     if (items.length === 1) { handoffFocus(event.currentTarget, onRemove); return; }
                     emptied.current = returnFocusRef?.current ?? findFallback();
