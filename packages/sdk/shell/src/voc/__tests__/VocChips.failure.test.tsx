@@ -5,11 +5,18 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { AppShell } from '../../frame/AppShell';
+import { reloadApp } from '../../frame/reload';
 
-vi.mock('../VocChips', () => { throw new Error('chunk is gone'); });
+const chunk = vi.hoisted(() => {
+  let fail = () => {};
+  const gone = new Promise<never>((_, reject) => { fail = () => { reject(new Error('chunk is gone')); }; });
+  return { gone, fail };
+});
+vi.mock('../VocChips', () => chunk.gone);
+vi.mock('../../frame/reload', () => ({ reloadApp: vi.fn() }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('keeps the form usable and says so when the screen details can not be loaded', async () => {
+it('offers no form to send while the screen details it would attach are not on show, and reloads when they can not be loaded', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -29,7 +36,11 @@ it('keeps the form usable and says so when the screen details can not be loaded'
   </PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
   const drawer = within(screen.getByRole('complementary', { name: 'VOC 등록' }));
-  expect(await drawer.findByRole('button', { name: /다시|새로고침/ })).toBeVisible();
-  expect(drawer.getByLabelText('내용')).toBeVisible();
-  expect(drawer.getByRole('button', { name: '닫기' })).toBeVisible();
+  expect(drawer.queryByLabelText('내용')).toBeNull();
+  chunk.fail();
+  fireEvent.click(await drawer.findByRole('button', { name: /다시/ }));
+  expect(reloadApp).toHaveBeenCalledOnce();
+  expect(drawer.queryByLabelText('내용')).toBeNull();
+  fireEvent.click(drawer.getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('complementary', { name: 'VOC 등록' })).toBeNull();
 });

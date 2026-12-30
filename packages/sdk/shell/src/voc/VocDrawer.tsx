@@ -2,13 +2,14 @@ import { useLatestRef } from '../latestRef';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
+import { LoadingBlock } from '@ap/components';
 import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
-import { ShellBoundary } from '../frame/ShellBoundary';
+import { ScreenPartImportError, ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
 
 // Read on the first open: it brings the focus rules of a list whose rows go, which the start does not need.
-const VocChips = lazy(() => import('./VocChips'));
+const VocChips = lazy(() => import('./VocChips').catch((error: unknown) => { throw new ScreenPartImportError(error); }));
 
 const TEXT = {
   ko: { title: 'VOC 등록', close: '닫기', chips: '첨부할 화면 정보', remove: '제거', question: '작성 중인 내용을 버릴까요?', discard: '버리기', keep: '계속 작성', draft: '작성 중' },
@@ -202,21 +203,24 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
       </div>
     </header>
     {context !== null && <div className={cn('flex min-h-0 flex-1 flex-col', !expanded && 'overflow-y-auto')}>
-      <ShellBoundary><Suspense fallback={null}><VocChips voc={voc} items={context.items} label={text.chips} remove={text.remove} /></Suspense></ShellBoundary>
-      {voc.confirming && <div role="alert" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-4 py-3">
-        <p className="mb-2 text-sm">{text.question}</p>
-        <div className="flex gap-2">
-          <Button type="button" variant="destructive" size="sm" onClick={voc.drop}>{text.discard}</Button>
-          <Button ref={voc.keepButton} type="button" variant="outline" size="sm" onClick={voc.keepWriting}>{text.keep}</Button>
-        </div>
-      </div>}
-      <div className="min-h-0 flex-1"><DetailPanelReadingColumn>
-        <TransientOverlayScope active={voc.visible}>
-          <ShellBoundary key={voc.generation}>
-            <slot.Compose key={voc.generation} context={context} onSubmitted={voc.onSubmitted} onCancel={voc.onCancel} onDirtyChange={voc.onDirtyChange} />
-          </ShellBoundary>
-        </TransientOverlayScope>
-      </DetailPanelReadingColumn></div>
+      {/* The form waits for the chips: what goes with the VOC must be there to see and remove before it can be sent. */}
+      <ShellBoundary><Suspense fallback={<div className="p-4"><LoadingBlock rows={4} height={240} /></div>}>
+        <VocChips voc={voc} items={context.items} label={text.chips} remove={text.remove} />
+        {voc.confirming && <div role="alert" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-4 py-3">
+          <p className="mb-2 text-sm">{text.question}</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="destructive" size="sm" onClick={voc.drop}>{text.discard}</Button>
+            <Button ref={voc.keepButton} type="button" variant="outline" size="sm" onClick={voc.keepWriting}>{text.keep}</Button>
+          </div>
+        </div>}
+        <div className="min-h-0 flex-1"><DetailPanelReadingColumn>
+          <TransientOverlayScope active={voc.visible}>
+            <ShellBoundary key={voc.generation}>
+              <slot.Compose key={voc.generation} context={context} onSubmitted={voc.onSubmitted} onCancel={voc.onCancel} onDirtyChange={voc.onDirtyChange} />
+            </ShellBoundary>
+          </TransientOverlayScope>
+        </DetailPanelReadingColumn></div>
+      </Suspense></ShellBoundary>
     </div>}
   </aside>;
 }

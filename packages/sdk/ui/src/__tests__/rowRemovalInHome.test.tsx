@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { useFocusHome, useRowRemoval } from '../index';
@@ -78,4 +78,29 @@ it('gives nothing back to a waiting row once the focus went on from another one'
   await change(busy(a), c);
   await change(a, c);
   expect(at('c')).toHaveFocus();
+});
+
+it('keeps the held key blocked on the control of a list that gets the last focus, after it also got its own focus back', async () => {
+  function WithAdd({ rows, adding }: { rows: readonly Row[]; adding?: boolean }) {
+    const home = useFocusHome<HTMLDivElement>();
+    const add = useRef<HTMLButtonElement>(null);
+    const removal = useRowRemoval(add);
+    return <div {...home} data-testid="home">
+      <button type="button" ref={add} disabled={adding}>add</button>
+      {rows.map(row => <button type="button" key={row.id} ref={removal.control(row.id)}>{row.id}</button>)}
+    </div>;
+  }
+  const { rerender } = render(<WithAdd rows={[a]} />);
+  at('add').focus();
+  rerender(<WithAdd rows={[a]} adding />);
+  await loseFocus(at('add'));
+  rerender(<WithAdd rows={[a]} />);
+  await settle();
+  expect(at('add')).toHaveFocus();
+  at('a').focus();
+  fireEvent.click(at('a'));
+  rerender(<WithAdd rows={[]} />);
+  await settle();
+  expect(at('add')).toHaveFocus();
+  expect(fireEvent.keyDown(at('add'), { key: 'Enter', repeat: true })).toBe(false);
 });

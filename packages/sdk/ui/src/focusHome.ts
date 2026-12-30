@@ -193,8 +193,10 @@ function createFocusHome(doc: Document) {
       // The key that pressed it can still be held, and would press it again.
       moveFocus(original);
       if (active() === original) {
-        original.addEventListener('keydown', blockRepeatsExceptTyping, true);
-        original.addEventListener('blur', () => { original.removeEventListener('keydown', blockRepeatsExceptTyping, true); }, { once: true });
+        // A listener of its own: a row list can have the same rule on this element, and the DOM keeps one of two equal listeners.
+        const block = (event: KeyboardEvent) => { blockRepeatsExceptTyping(event); };
+        original.addEventListener('keydown', block, true);
+        original.addEventListener('blur', () => { original.removeEventListener('keydown', block, true); }, { once: true });
       }
       if (loss !== current || active()) return;
     }

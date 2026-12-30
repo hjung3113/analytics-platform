@@ -55,7 +55,7 @@ it('VOC uses the same expansion, preserves its input node, and never attaches th
   mount('/mars/home?v=1&expand=1');
   fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
   const drawer = screen.getByRole('complementary', { name: 'VOC 등록' }); const ui = within(drawer);
-  const input = ui.getByLabelText('VOC 입력'); fireEvent.change(input, { target: { value: 'draft' } });
+  const input = await ui.findByLabelText('VOC 입력'); fireEvent.change(input, { target: { value: 'draft' } });
   const toggle = ui.getByRole('button', { name: '원래 크기로' }); act(() => toggle.focus()); fireEvent.click(toggle);
   expect(key()).toBeNull(); fireEvent.click(ui.getByRole('button', { name: '크게 보기' })); expect(key()).toBe('1'); expect(toggle).toHaveFocus();
   expect(ui.getByLabelText('VOC 입력')).toBe(input); expect(input).toHaveValue('draft');
@@ -98,12 +98,12 @@ function BodyOpener() {
   const [open, setOpen] = useState(false);
   return <PlatformPage><button onClick={() => setOpen(true)}>본문 열기</button>{open && <DetailDrawer title="본문 상세" onClose={() => setOpen(false)} tabs={[{ id: 'one', label: '상세', content: <p>내용</p> }]} />}</PlatformPage>;
 }
-it('on the board the VOC drawer alone expands and collapses in memory, and closing it leaves no latent expansion for the next surface', () => {
+it('on the board the VOC drawer alone expands and collapses in memory, and closing it leaves no latent expansion for the next surface', async () => {
   history.replaceState(null, '', '/board?sheet=s'); const before = location.href;
   render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} slots={slots}><AppShell><p>board</p></AppShell></PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
   const ui = within(screen.getByRole('complementary', { name: 'VOC 등록' }));
-  const input = ui.getByLabelText('VOC 입력');
+  const input = await ui.findByLabelText('VOC 입력');
   fireEvent.click(ui.getByRole('button', { name: '크게 보기' }));
   expect(ui.getByRole('button', { name: '원래 크기로' })).toBeTruthy(); expect(ui.getByLabelText('VOC 입력')).toBe(input);
   fireEvent.click(ui.getByRole('button', { name: '원래 크기로' })); expect(ui.getByRole('button', { name: '크게 보기' })).toBeTruthy();
