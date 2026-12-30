@@ -81,20 +81,7 @@ stage_static_extra() {
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
   step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
-  # One process a file, as many at a time as this process has CPUs: in one file these tests run one after another (#4905).
-  step node --test --test-concurrency="$(node -p 'os.availableParallelism()')" \
-    "$FEATURE_OPS/scripts/backup/backup.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/maintenance-lock.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/restore.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-data-settings-stops.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-data-settings.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-data-volume-moves.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-data-volumes.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-installed-images.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-ordering.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-pins-edge.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-pins.test.mjs" \
-    "$FEATURE_OPS/scripts/backup/upgrade-stopped-backend.test.mjs"
+  # Backup/restore/upgrade script tests (`scripts/backup/*.test.mjs`) run as `@ap/platform-api-ops#test` in `Platform test` (shard 4) so Turbo and passed-tasks skip them when their inputs are unchanged (#5083).
   step node --test "$FEATURE_OPS/conductor/scripts/preview-fixtures.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/app-preview.test.mjs"
   step node apps/platform-e2e/tests-real/database-safety.test.ts

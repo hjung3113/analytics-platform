@@ -43,6 +43,7 @@ export const CODE_READS_MD = [
   /^docs\/design\/(?:design-system-history\.md|features\/log-lifecycle\/README\.md)$/, // storybook design-sources test: design index destinations
   /^docs\/adr\/(0058-analysis-chart-spec-union|0064-topn-bar-and-lane-timeline|0121-ordered-interval-track-sdk-piece|0175-chart-selection-feeds-next-analysis)\.md$/, // storybook design-sources test: quoted ADRs
   /^docs\/contract\//, // storybook design-sources and guidance tests: quoted contract rules
+  /^ops\/platform-api\/docs\/release\/(backup-restore-upgrade|run-guide)\.md$/, // backup/upgrade tests: runbook heading & first-install block (#5083)
   /^\.agents\/conductor\/conductor\.json$/, // pr-guard self-test and review row: lanes.tier_full_regex (#3746); .agents/ is docs-only
 ];
 const docsOnly = (file) => DOCS_ONLY.test(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));
@@ -380,6 +381,9 @@ function selfTest() {
   check('pr: log-knowledge API doc → code=true', pr(['docs/architecture/platform-api/api/log-knowledge.md']).code, T);
   check('pr: log-knowledge design v0.6 → code=true', pr(['docs/design/features/log-knowledge-hub/design-v0.6-candidate.md']).code, T);
   check('pr: kit README → code=true', pr(['tooling/sdk/fixtures/out-of-repo-assembly/kit/README.md']).code, T);
+  check('pr: backup-restore-upgrade runbook → code=true', pr(['ops/platform-api/docs/release/backup-restore-upgrade.md']).code, T);
+  check('pr: release run-guide → code=true', pr(['ops/platform-api/docs/release/run-guide.md']).code, T);
+  check('pr: other ops release doc (not read by backup tests) → code=false', pr(['ops/platform-api/docs/release/failed-jobs-replay.md']).code, F);
   check('pr: CHANGELOG + other docs → code=true', pr(['docs/a.md', 'menus/mars/hw-time/CHANGELOG.md']).code, T);
   check('pr: menu README (not read by code) → code=false', pr(['menus/mars/hw-time/README.md']).code, F);
   check('pr: nested menu CHANGELOG (not a package root) → code=false', pr(['menus/mars/hw-time/docs/CHANGELOG.md']).code, F);

@@ -35,6 +35,9 @@ const TEST_FILE = /\.(test|spec)\.|(^|\/)(__tests__|tests?)\/|test-support|test-
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.turbo', 'coverage', 'test-results', 'playwright-report']);
 const LIT = /(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
 
+const OPS_TEST = '@ap/platform-api-ops#test';
+const OPS_TEST_ROOT = 'scripts/backup';
+
 const MARKER = /turbo-cross-reads: names-only — \S/;
 
 /** The text with comments blanked out (string and template contents kept). */
@@ -235,15 +238,26 @@ function planErrors(plan, taskName) {
     const pkgDir = norm(task.directory);
     const refs = taskName === 'typecheck'
       ? typecheckProjects(task).flatMap(({ fileNames, options }) => sourceRefs({ pkgDir, roots: fileNames, options }))
-      : testRefs(pkgDir);
-    errors.push(...coverageErrors({ pkgDir, refs, hashed: inputClosure(task, byId), isDir, task: taskName }));
+      : testRefs(pkgDir, task.taskId === OPS_TEST ? OPS_TEST_ROOT : '');
+    const hashed = inputClosure(task, byId);
+    if (task.taskId === OPS_TEST) {
+      // The suite snapshots the whole package and reads shell inputs the JS scanner cannot infer.
+      const tracked = execFileSync('git', ['ls-files', '-z', '--', pkgDir], { cwd: repoRoot, encoding: 'utf8' })
+        .split('\0').filter(Boolean);
+      const required = ['.nvmrc', ...tracked]; // setup-node uses the root pin to run the suite.
+      for (const file of Object.keys(plan.globalCacheInputs?.files ?? {})) hashed.add(file);
+      for (const file of required) {
+        if (!hashed.has(file)) errors.push(`${OPS_TEST} does not hash ${file}`);
+      }
+    }
+    errors.push(...coverageErrors({ pkgDir, refs, hashed, isDir, task: taskName }));
     checked++;
   }
   return { errors, checked };
 }
 
-function testRefs(pkgDir) {
-  const roots = sources(path.join(repoRoot, pkgDir)).filter((full) => TEST_FILE.test(repoFile(full).slice(pkgDir.length + 1)));
+function testRefs(pkgDir, testDir = '') {
+  const roots = sources(path.join(repoRoot, pkgDir, testDir)).filter((full) => TEST_FILE.test(repoFile(full).slice(pkgDir.length + 1)));
   const options = { moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true };
   return sourceRefs({ pkgDir, roots, options, runtime: true });
 }

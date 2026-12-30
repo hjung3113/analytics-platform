@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import {
   BACKUP,
   COMPOSE,
@@ -33,15 +33,36 @@ import {
   writeStub,
 } from './backup.test-support.mjs';
 
-describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  async function waitFor(path, ms = 20000) {
-    const end = Date.now() + ms;
-    while (!existsSync(path)) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${path}`);
-      await sleep(25);
+before(() => {
+  // The nested backup must be able to verify the lock owner's ancestry before it can reach a stub barrier.
+  const { code, out, err } = run('bash', ['-c', 'ps -o ppid= -p "$$"']);
+  assert.ok(
+    code === 0 && /^\s*[1-9]\d*\s*$/.test(out ?? ''),
+    `maintenance lock tests require a working ps for parent PID lookup: ${err || `exit ${code}, output ${out}`}`,
+  );
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitForBarrier(t, block, child, stderr) {
+  const reached = join(block, 'reached');
+  const release = join(block, 'release');
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  // A failed assertion can leave the stub waiting even after the script under test has exited.
+  t.after(async () => {
+    writeFileSync(release, '');
+    await closed;
+  });
+  const end = Date.now() + 20000;
+  while (!existsSync(reached)) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`script exited before reaching ${reached}: ${stderr()}`);
     }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${reached}: ${stderr()}`);
+    await sleep(25);
   }
+}
+
+describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
   function stubbed() {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -54,7 +75,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
     return { bin, log, envFile };
   }
 
-  test('a second backup during an upgrade is refused at once, touching nothing; the nested backup proceeds', async () => {
+  test('a second backup during an upgrade is refused at once, touching nothing; the nested backup proceeds', async (t) => {
     const maint = tmp();
     const block = tmp();
     const up = stubbed();
@@ -79,7 +100,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
     const exited = new Promise((resolve) => child.on('close', resolve));
     try {
       // Barrier: the upgrade is stopped inside its stop window (the stub blocks `stop backend`).
-      await waitFor(join(block, 'reached'));
+      await waitForBarrier(t, block, child, () => stderr);
       const second = stubbed();
       const other = run('bash', [BACKUP, '--env-file', second.envFile, '--compose-file', COMPOSE], {
         PATH: `${second.bin}:${process.env.PATH}`,
@@ -308,14 +329,6 @@ describe('b10b F1 the lock token is bound to the owning upgrade (stub docker)', 
 });
 
 describe('b10b F2 interruption does not release a lock while work may still run (stub docker)', () => {
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  async function waitFor(path, ms = 20000) {
-    const end = Date.now() + ms;
-    while (!existsSync(path)) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${path}`);
-      await sleep(25);
-    }
-  }
   function start(script, args, extraEnv = {}, composeFile = COMPOSE) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -364,10 +377,10 @@ describe('b10b F2 interruption does not release a lock while work may still run 
   }
   const calls = (r) => readCalls(r.log);
 
-  test('upgrade: SIGTERM during the nested backup waits for it, then releases', async () => {
+  test('upgrade: SIGTERM during the nested backup waits for it, then releases', async (t) => {
     const dump = tmp();
     const r = start(UPGRADE, ['local'], { STUB_BLOCK_DUMP_DIR: dump });
-    await waitFor(join(dump, 'reached'));
+    await waitForBarrier(t, dump, r.child, () => r.state.stderr);
     r.child.kill('SIGTERM');
     // The nested backup is told to stop but is inside a docker call (the stub): the lock must still be there.
     await sleep(800);
@@ -386,10 +399,10 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     );
   });
 
-  test('upgrade: a nested backup that does not stop keeps the lock and says how to check and clear it', async () => {
+  test('upgrade: a nested backup that does not stop keeps the lock and says how to check and clear it', async (t) => {
     const dump = tmp();
     const r = start(UPGRADE, ['local'], { STUB_BLOCK_DUMP_DIR: dump });
-    await waitFor(join(dump, 'reached'));
+    await waitForBarrier(t, dump, r.child, () => r.state.stderr);
     r.child.kill('SIGINT');
     const code = await r.exited; // settle window is 3 s; the child stays busy for longer
     try {
@@ -413,7 +426,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     }
   });
 
-  test('upgrade: SIGHUP during the migrate job stops the job container before the lock is released', async () => {
+  test('upgrade: SIGHUP during the migrate job stops the job container before the lock is released', async (t) => {
     const block = tmp();
     const running = join(tmp(), 'migrate-running');
     const r = start(UPGRADE, ['local'], {
@@ -421,7 +434,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       STUB_MIGRATE_RUNNING: running,
       STUB_QUEUE_AFTER: '49',
     });
-    await waitFor(join(block, 'reached'));
+    await waitForBarrier(t, block, r.child, () => r.state.stderr);
     assert.ok(existsSync(running));
     r.child.kill('SIGHUP');
     const code = await r.exited;
@@ -455,7 +468,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     ['pin file, 1 pending', true, 1],
     ['pin file, 0 pending', true, 0],
   ]) {
-    test(`upgrade: a migrate container that cannot be stopped keeps the lock, and no start command is printed (${name})`, async () => {
+    test(`upgrade: a migrate container that cannot be stopped keeps the lock, and no start command is printed (${name})`, async (t) => {
       const dir = tmp();
       const composeFile = join(dir, 'docker-compose.production.yml');
       writeFileSync(composeFile, 'services: {}\n');
@@ -474,7 +487,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
         },
         composeFile,
       );
-      await waitFor(join(block, 'reached'));
+      await waitForBarrier(t, block, r.child, () => r.state.stderr);
       r.child.kill('SIGTERM');
       const code = await r.exited;
       assert.notEqual(code, 0);
@@ -501,7 +514,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     ['backup', false],
     ['migrate container', true],
   ]) {
-    test(`upgrade that found the backend stopped: a ${phase} that cannot be stopped keeps the lock and prints only the block (#4731)`, async () => {
+    test(`upgrade that found the backend stopped: a ${phase} that cannot be stopped keeps the lock and prints only the block (#4731)`, async (t) => {
       const block = tmp();
       const r = start(UPGRADE, ['local'], {
         ...STOPPED,
@@ -513,7 +526,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
             }
           : { STUB_BLOCK_DUMP_DIR: block, BK_SETTLE_SECONDS: '1' }),
       });
-      await waitFor(join(block, 'reached'));
+      await waitForBarrier(t, block, r.child, () => r.state.stderr);
       r.child.kill('SIGTERM');
       const code = await r.exited;
       try {
@@ -527,7 +540,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     });
   }
 
-  test('backup.sh: SIGTERM during the capture waits for it, restarts the backend, then releases (standalone)', async () => {
+  test('backup.sh: SIGTERM during the capture waits for it, restarts the backend, then releases (standalone)', async (t) => {
     const dump = tmp();
     const maint = tmp();
     const probe = join(tmp(), 'lock-at-start.log');
@@ -537,7 +550,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       STUB_LOCK_LOG: probe,
       BACKUP_MAINTENANCE_DIR: maint,
     });
-    await waitFor(join(dump, 'reached'));
+    await waitForBarrier(t, dump, r.child, () => r.state.stderr);
     r.child.kill('SIGTERM');
     await sleep(500);
     assert.ok(
@@ -557,8 +570,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
 });
 
 describe('b10b F2 signal inside the backend stop (stub docker)', () => {
-  test('backup.sh: SIGTERM delivered while docker stops the backend restarts it, then releases', async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  test('backup.sh: SIGTERM delivered while docker stops the backend restarts it, then releases', async (t) => {
     const block = tmp();
     const maint = tmp();
     const probe = join(tmp(), 'lock-at-start.log');
@@ -587,11 +599,7 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
       stderr += d;
     });
     const exited = new Promise((resolve) => child.on('exit', resolve));
-    const end = Date.now() + 20000;
-    while (!existsSync(join(block, 'reached'))) {
-      if (Date.now() > end) throw new Error('the stop call was never reached');
-      await sleep(25);
-    }
+    await waitForBarrier(t, block, child, () => stderr);
     child.kill('SIGTERM');
     await sleep(300);
     writeFileSync(join(block, 'release'), '');

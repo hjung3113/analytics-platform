@@ -2,7 +2,7 @@
 // Each *.test.mjs here is one process that runs at the same time as the others, so everything a test writes is under tmp().
 // No Docker, no database: the stub `docker` records every call. The live path (real dump, restore, MinIO mirror) is the
 // conductor's rehearsal on a disposable compose project.
-// Run: node --test scripts/backup/*.test.mjs
+// Run from the workspace root: pnpm --filter @ap/platform-api-ops test
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
