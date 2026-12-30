@@ -1729,7 +1729,7 @@ it('a request that keeps the focus where it is does not take the screen being wo
   expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
 });
 
-describe('a tab that Firefox chooses at the click', () => {
+describe('a tab that Firefox chooses at the release', () => {
   const tabOf = (id: string) => dock()!.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`)!;
   /** Two cells: s2 is behind the first screen and s3 behind s1. The focus is on s1. */
   const twoCells = async () => {
