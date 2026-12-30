@@ -14,7 +14,7 @@ import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, placesOf, type BarPlaces, type TimelineBar, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -23,8 +23,8 @@ import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPix
 import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
-import type { TimelineChunk, TimelineData, TimelinePaint } from '../timelineTypes';
-import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type MovedBy, type TimelineView, type TimelineViewState, type TimelineViewStore } from './timelineView';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlotNote } from '../timelineTypes';
+import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type MovedBy, type TimelineView, type TimelineViewState, type TimelineViewStore, type ViewTarget } from './timelineView';
 
 export type OverviewEnvironment = {
   ratio: number;
@@ -68,6 +68,12 @@ const CHEVRON = { folded: 'm9 18 6-6-6-6', open: 'm6 9 6 6 6-6' };
 // eslint-disable-next-line shadcn/no-raw-colors -- Canvas resolves scoped theme tokens by name.
 const ROW_INK = { guide: 'border-subtle', note: 'text-secondary' } satisfies Record<string, ThemeColorToken>;
 
+export type ShownPlotNote = {
+  note: NonNullable<ReturnType<TimelinePlotNote>>;
+  go?: () => void;
+  left: number; width: number; height: number;
+};
+
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
@@ -101,6 +107,7 @@ export type TimelineState = {
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+  plotNote?: { read: TimelinePlotNote; publish: (note: ShownPlotNote | null) => void };
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
   markPanelShown?: boolean;
   onMarkFrame?: (frame: TimelineFrame | null) => void;
@@ -836,6 +843,55 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function measurePlot() {
     owner?.reportPlot(readPlot());
   }
+  function observePlotNote({ publish }: NonNullable<TimelineState['plotNote']>) {
+    let inspected: { picture: NonNullable<typeof drawn>; source: TimelinePlotNote; domainEnd: number } | undefined;
+    let visible: ShownPlotNote | null = null;
+    function clear() {
+      inspected = undefined;
+      if (visible) publish(null);
+      visible = null;
+    }
+    function inspect(frame: TimelineFrame | null) {
+      const source = state.plotNote?.read;
+      if (!source || !frame?.canvas || !drawn || frame.plotWidth <= 0 || frame.canvas.lines <= 0 || host.dragging() || view.inputActive || host.moving()) {
+        clear();
+        return;
+      }
+      const domainEnd = state.data.domain[1];
+      if (inspected?.picture === drawn && inspected.source === source && inspected.domainEnd === domainEnd) return;
+      inspected = { picture: drawn, source, domainEnd };
+      const { exact, window, frame: strip, emptyTimes, layout: { rows } } = drawn;
+      const [from, to] = strip.view, bottom = frame.canvas.lines;
+      const bars = exact ? exact.lines.some(({ top, height }, line) => {
+        if (height <= 0 || top >= bottom || top + height <= 0) return false;
+        const end = (line + 1) * exact.width;
+        for (let pixel = line * exact.width; pixel < end; pixel++) if (exact.pixels[pixel]) return true;
+        return false;
+      }) : window && windowSheets.hasBar(window.windows, strip.columns, bottom);
+      const read = !bars && !emptyTimes.some(time => time.to > from && (time.from < to || (time.from === to && to < domainEnd)));
+      let picture: ShownPlotNote | null = null;
+      if (read) {
+        const { first, last } = visibleRows(strip, rows.length);
+        const rowIds: string[] = [];
+        for (let row = first; row < last; row++) {
+          const { top, height } = rowBox(strip, row);
+          if (top < bottom && top + height > 0) rowIds.push(itemAt(rows, row).id);
+        }
+        const note = source({ time: strip.view, rowIds });
+        if (note) {
+          const topRowId = note.action?.rowId;
+          picture = { note, left: frame.gutter, width: frame.plotWidth, height: frame.height,
+            ...(topRowId !== undefined && { go: () => {
+              if (visible === picture) move('person', () => apply({ topRowId }));
+            } }),
+          };
+        }
+      }
+      if (picture || visible) publish(picture);
+      visible = picture;
+    }
+    return { inspect, clear };
+  }
   const host = createTimelineHost(elements, {
     gutter: NAME_GUTTER, pixelPlot: true, ground: GROUND, gestureOf: (event, part) => state.gestureOf(event, part), leastSpan: () => state.leastSpan,
     right: {
@@ -910,8 +966,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
+  let plotNote = state.plotNote && observePlotNote(state.plotNote);
+  if (plotNote) host.inspectWith(plotNote.inspect);
+  let viewTarget: ViewTarget;
   function attach() {
-    return view.attach({
+    viewTarget = {
       apply: (next, by, run) => {
         if (!run) { move(by, () => { apply(next); }); return; }
         view.during(() => {
@@ -921,6 +980,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         });
       },
       revealBar, read, effective,
+      ...(plotNote && { activityChanged: host.inspectSoon }),
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {
         const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
@@ -936,7 +996,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           state.onOverviewDisplay?.(overviewDisplay);
         }
       },
-    }, state.data.revision, handle);
+    };
+    return view.attach(viewTarget, state.data.revision, handle);
   }
   view.during(() => {
     const attachment = attach();
@@ -1104,6 +1165,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
       if (next.onOverviewDisplay) host.schedule();
     }
+    if (next.plotNote?.publish !== last.plotNote?.publish) {
+      plotNote?.clear();
+      plotNote = next.plotNote && observePlotNote(next.plotNote);
+      viewTarget.activityChanged = plotNote ? host.inspectSoon : undefined;
+      host.inspectWith(plotNote?.inspect);
+    } else if (plotNote && (next.plotNote?.read !== last.plotNote?.read || next.data !== last.data)) host.inspectSoon();
     if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth(), host.plotGutter(), host.raster()?.columns);
     if (next.ticks !== last.ticks || next.formatTick !== last.formatTick || next.emptyTimes !== last.emptyTimes || rowsChanged) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
@@ -1309,6 +1376,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     clearHover: host.clearHover, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
+      plotNote?.clear();
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.
       owner?.detach();
