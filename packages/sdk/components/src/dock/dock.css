@@ -88,7 +88,7 @@
   --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
   border: 1px solid rgb(var(--border-card));
   border-radius: var(--radius-xl); /* dock panel area only (#4044); other cards keep --radius-card */
-  overflow: hidden;
+  overflow: clip; /* Not `hidden`: focus scrolls a hidden box, and nothing would bring the frame back. */
   box-shadow: var(--shadow-sm);
 }
 .ap-dock .dv-groupview.dv-active-group {
