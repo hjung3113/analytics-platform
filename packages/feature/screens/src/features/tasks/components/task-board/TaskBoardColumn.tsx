@@ -48,8 +48,6 @@ export function TaskBoardColumn({
   const droppable = useDroppable({ id, disabled: groupBy !== 'status' });
   const { onFocus: watchRetryFocus, ...focusHome } = useFocusHome<HTMLElement>();
   const retryRef = useRef<HTMLButtonElement>(null);
-  const dragDisabledReason = groupBy !== 'status' ? TASK_BOARD_COPY.dragStatusGrouping
-    : enabled ? undefined : TASK_BOARD_COPY.dragUnavailable;
   return (
     <section
       data-task-board-column
@@ -82,7 +80,7 @@ export function TaskBoardColumn({
                 task={task}
                 selected={task.id === selectedId}
                 onSelect={() => selectTask(task.id)}
-                dragDisabledReason={dragDisabledReason}
+                enabled={enabled}
                 unknownActorLabel={unknownActorLabel}
                 managedSystemName={
                   names.systems.get(task.primary_managed_system_id) ?? '시스템'

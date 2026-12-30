@@ -1,5 +1,4 @@
 import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
-import { hasFetchedAnswer } from '../../../lib/query/read-retention';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
@@ -25,7 +24,7 @@ import { HostLink, useHostNavigate, useHostSeam, useHostSearch } from '../../../
 import { searchHref } from '../../../lib/host/search';
 import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type ListTasksResponse, type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
+import { type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -49,7 +48,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { type InfiniteData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -333,22 +332,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       board.find((task) => task.id === id)) ??
       fromConfirmed({ detailRead }, ({ detailRead }) => detailRead.id === id ? detailRead : undefined);
   }
-  function dragTarget(task: TaskDto) {
-    if (!statusGrouping) return undefined;
-    const { queryHash } = queryClient.defaultQueryOptions({
-      queryKey: taskBoardColumnKey(scope, serverFilters, task.status),
-    });
-    const source = queryClient.getQueryCache().get<InfiniteData<ListTasksResponse>>(queryHash);
-    // A read can settle before React commits the new column state.
-    const confirmed = source?.state.status === 'success' && hasFetchedAnswer(queryClient, queryHash)
-      ? source.state.data : undefined;
-    return fromConfirmed({ source: { confirmed } }, ({ source }) =>
-      source.pages.flatMap((page) => page.items).find(({ id }) => id === task.id));
-  }
-  // Retire the gesture's card when its source loses confirmation, even if a retry succeeds before release.
-  if (statusGrouping && activeTask && !data.columns.find(({ status }) => status === activeTask.status)?.confirmed) {
-    setActiveTask(null);
-  }
   React.useEffect(() => {
     const detail = detailQuery.data;
     const outOfScope =
@@ -483,18 +466,18 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     geometry.onDragEnd();
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
-    const decided = task && dragTarget(task);
-    const willMove = decided && typeof target === 'string' && decided.value.status !== target;
+    const willMove =
+      groupBy === 'status' && task && typeof target === 'string' && task.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
     if (willMove) {
       const recoverRejection =
         event.activatorEvent instanceof KeyboardEvent
-          ? keyboardFocus.requestMove(decided.value.id, target as TaskStatus)
+          ? keyboardFocus.requestMove(task.id, target as TaskStatus)
           : null;
       // Per-invocation promises also settle when a newer mutation supersedes this one.
-      void mutation.mutateAsync({ task: decided, status: target as TaskStatus }).catch(() => {
+      void mutation.mutateAsync({ task, status: target as TaskStatus }).catch(() => {
         recoverRejection?.();
       });
     }
@@ -786,7 +769,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 autoScroll={geometry.autoScroll}
                 measuring={geometry.measuring}
                 collisionDetection={geometry.collisionDetection}
-                cancelDrop={() => activeTask === null || !dragTarget(activeTask)}
                 onDragStart={onDragStart}
                 onDragEnd={onDragEnd}
                 onDragCancel={() => {
@@ -832,7 +814,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         selectTask={selectRow}
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
                         unknownActorLabel={unknownActorLabel}
-                        enabled={source?.confirmed !== undefined}
+                        enabled={statusGrouping}
                       />
                     );
                   })}

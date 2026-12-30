@@ -1,12 +1,13 @@
 import { getTask, listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
 import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { ApiError } from '../../../../lib/api/types';
-import { hasFetchedAnswer, retireRefusedAnswers } from '../../../../lib/query/read-retention';
+import { retireRefusedAnswers } from '../../../../lib/query/read-retention';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
 import type { TaskStatus } from '@ap/feature-shared';
-import { hashKey, MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TASK_BOARD_STATUS_COLUMNS, taskBoardColumnKey } from '../../hooks/useTaskBoardData';
 import { boardList, listBoardTasks } from '../taskBoardTestServer';
@@ -268,39 +269,16 @@ describe('TaskBoardRoute keyboard dragging', () => {
     },
   );
 
-  it.each(['pointer', 'keyboard'] as const)('refuses a %s grab after the source column read fails', async (input) => {
+  it('opens a retained card after the source column read fails', async () => {
     const client = renderWithReadRetention();
     const card = await screen.findByRole('button', { name: /TASK-1000:/ });
-    function grab() {
-      if (input === 'keyboard') {
-        card.focus();
-        fireEvent.keyDown(card, { key: ' ', code: 'Space' });
-      } else {
-        const down = new MouseEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20 });
-        Object.defineProperty(down, 'isPrimary', { value: true });
-        fireEvent(card, down);
-        fireEvent(document, new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 20 }));
-      }
-    }
-    grab();
-    await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'));
-    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
-    await waitFor(() => expect(card).not.toHaveAttribute('aria-pressed', 'true'));
-
     await failColumn(client, 'backlog');
-    await waitFor(() => expect(card).not.toHaveAttribute('aria-roledescription'));
-    grab();
-    expect(card).not.toHaveAttribute('aria-pressed', 'true');
-    expect(card).not.toHaveAttribute('aria-roledescription');
-    expect(screen.getByRole('status')).toHaveTextContent('TASK-1000 Task 이동을 취소했습니다.');
+    vi.mocked(getTask).mockResolvedValue({ ...task, source: null });
+    fireEvent.click(card);
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/tasks', search: { view: 'board', param: task.id },
+    });
     expect(updateTaskStatus).not.toHaveBeenCalled();
-    if (input === 'keyboard') {
-      vi.mocked(getTask).mockResolvedValue({ ...task, source: null });
-      fireEvent.click(card);
-      expect(navigate).toHaveBeenCalledWith({
-        to: '/tasks', search: { view: 'board', param: task.id },
-      });
-    }
   });
 
   it('sends a move after retrying the failed column read', async () => {
@@ -324,29 +302,44 @@ describe('TaskBoardRoute keyboard dragging', () => {
     ));
   });
 
-  it.each(['still failed at release', 'already recovered at release'] as const)(
-    'announces cancellation when the source column fails during a gesture and is %s',
-    async (read) => {
-      const client = renderWithReadRetention();
-      const card = await screen.findByRole('button', { name: /TASK-1000:/ });
-      await startKeyboardDrag(card);
-      await aimRight(task.display_id, '할 일');
-      await failColumn(client, 'backlog');
-      await waitFor(() => expect(card).not.toHaveAttribute('aria-roledescription'));
-      if (read === 'already recovered at release') {
-        vi.mocked(listTasks).mockImplementation(boardList([task]));
-        await act(async () => { await client.refetchQueries({ queryKey: columnKey('backlog'), exact: true }); });
-        await waitFor(() => expect(card).toHaveAttribute('aria-roledescription', '끌 수 있는 Task'));
-      }
-      dropCard();
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('TASK-1000 Task 이동을 취소했습니다.'));
-      expect(updateTaskStatus).not.toHaveBeenCalled();
-      expect(card).toHaveFocus();
-    },
-  );
+  it('sends the retained card version after a failed reread and rolls back a rejected move', async () => {
+    const notify = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    let rejectMove!: (error: Error) => void;
+    vi.mocked(updateTaskStatus).mockReturnValueOnce(new Promise((_resolve, reject) => {
+      rejectMove = reject;
+    }));
+    const client = renderWithReadRetention();
+    const origin = within(await screen.findByLabelText('대기 열'));
+    const card = await origin.findByRole('button', { name: /TASK-1000:/ });
+    await failColumn(client, 'backlog');
+    expect(await origin.findByRole('alert')).toHaveTextContent('이 열을 불러오지 못했습니다.');
+    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
 
-  it.each(['confirmed', 'failed before the move', 'failed before rollback'] as const)(
-    'preserves a %s destination column through optimistic placement and rejection',
+    await startKeyboardDrag(card);
+    await aimRight(task.display_id, '할 일');
+    dropCard();
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledWith(
+      task.id, 'todo', expect.objectContaining({ ifMatch: task.updated_at }),
+    ));
+    const destination = within(screen.getByLabelText('할 일 열'));
+    expect(await destination.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
+    expect(origin.getByRole('alert')).toBeVisible();
+    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
+
+    const refetch = holdLists();
+    await act(async () => {
+      rejectMove(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale move' }));
+    });
+    expect(await origin.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
+    expect(destination.queryByRole('button', { name: /TASK-1000:/ })).not.toBeInTheDocument();
+    expect(notify).toHaveBeenCalledWith('다른 사용자가 먼저 변경했습니다. 최신 내용을 불러올까요?');
+    expect(origin.getByRole('alert')).toBeVisible();
+    expect(origin.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    await act(async () => { refetch.release([task]); });
+  });
+
+  it.each(['failed before the move', 'failed before rollback'] as const)(
+    'preserves the read failure and retry when the destination column %s',
     async (destination) => {
       let rejectMove!: (error: Error) => void;
       vi.mocked(updateTaskStatus).mockReturnValueOnce(new Promise((_resolve, reject) => {
@@ -355,29 +348,26 @@ describe('TaskBoardRoute keyboard dragging', () => {
       const client = renderWithReadRetention();
       const key = columnKey('todo');
       const card = await screen.findByRole('button', { name: /TASK-1000:/ });
-      await waitFor(() => expect(hasFetchedAnswer(client, hashKey(key))).toBe(true));
+      await waitFor(() => expect(client.getQueryState(key)?.status).toBe('success'));
       if (destination === 'failed before the move') await failColumn(client, 'todo');
 
       await startKeyboardDrag(card);
       await aimRight(task.display_id, '할 일');
       dropCard();
       const column = within(screen.getByLabelText('할 일 열'));
-      const moved = await column.findByRole('button', { name: /TASK-1000:/ });
+      expect(await column.findByRole('button', { name: /TASK-1000:/ })).toBeVisible();
       await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledTimes(1));
-      if (destination === 'failed before the move') {
-        expect(moved).not.toHaveAttribute('aria-roledescription');
-      } else {
-        expect(hasFetchedAnswer(client, hashKey(key))).toBe(true);
-        if (destination === 'failed before rollback') await failColumn(client, 'todo');
-      }
+      if (destination === 'failed before rollback') await failColumn(client, 'todo');
+      expect(await column.findByRole('alert')).toHaveTextContent('이 열을 불러오지 못했습니다.');
+      expect(column.getByRole('button', { name: '다시 시도' })).toBeVisible();
 
       const refetch = holdLists();
       await act(async () => { rejectMove(new Error('Move rejected')); });
       const restored = await within(screen.getByLabelText('대기 열')).findByRole('button', { name: /TASK-1000:/ });
       expect(restored).toHaveAttribute('aria-roledescription', '끌 수 있는 Task');
-      expect(hasFetchedAnswer(client, hashKey(columnKey('backlog')))).toBe(true);
-      expect(hasFetchedAnswer(client, hashKey(key))).toBe(destination === 'confirmed');
-      expect(client.getQueryState(key)?.status).toBe(destination === 'confirmed' ? 'success' : 'error');
+      expect(client.getQueryState(key)?.status).toBe('error');
+      expect(column.getByRole('alert')).toBeVisible();
+      expect(column.getByRole('button', { name: '다시 시도' })).toBeVisible();
       await act(async () => { refetch.release([task]); });
     },
   );

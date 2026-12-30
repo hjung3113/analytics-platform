@@ -5,7 +5,6 @@ import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { updateTaskStatus } from '../../../lib/api/tasks';
 import { ApiError } from '../../../lib/api/types';
 import { useHostSeam } from '../../../lib/host/host-seam';
-import { setTaskBoardProjection } from '../../../lib/query/read-retention';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
 import {
@@ -234,7 +233,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
           if (!delta.isSessionCurrent()) continue;
           if (mutationTokens.current.get(delta.taskId) !== delta.token) continue;
           if (delta.sourceKey && hashKey(delta.sourceKey) === key) {
-            setTaskBoardProjection<ColumnPages>(client, delta.sourceKey, (old) => {
+            client.setQueryData<ColumnPages>(delta.sourceKey, (old) => {
               if (!old) return old;
               const position = findPosition(old, delta.taskId);
               const item = position ? old.pages[position.page]?.items[position.index] : undefined;
@@ -245,7 +244,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
             });
           }
           if (delta.targetKey && hashKey(delta.targetKey) === key) {
-            setTaskBoardProjection<ColumnPages>(client, delta.targetKey, (old) => {
+            client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
               if (!old) return old;
               const alreadyHere = findPosition(old, delta.taskId) !== null;
               delta.targetInserted = !alreadyHere;
@@ -309,7 +308,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   function rollback(delta: Delta) {
     if (!delta.isSessionCurrent()) return;
     if (delta.targetKey && delta.targetInserted) {
-      setTaskBoardProjection<ColumnPages>(client, delta.targetKey, (old) => {
+      client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
         if (!old) return old;
         const pos = findPosition(old, delta.taskId);
         const here = pos ? old.pages[pos.page]?.items[pos.index] : undefined;
@@ -318,10 +317,10 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return delta.targetTotalAdjusted ? withTotal(next, -1) : next;
       });
     } else if (delta.targetKey && delta.targetTotalAdjusted) {
-      setTaskBoardProjection<ColumnPages>(client, delta.targetKey, (old) => old && withTotal(old, -1));
+      client.setQueryData<ColumnPages>(delta.targetKey, (old) => old && withTotal(old, -1));
     }
     if (delta.sourceKey) {
-      setTaskBoardProjection<ColumnPages>(client, delta.sourceKey, (old) => {
+      client.setQueryData<ColumnPages>(delta.sourceKey, (old) => {
         if (!old) return old;
         const restored = delta.sourceRemovedAt
           ? withTaskAt(old, delta.previous, delta.sourceRemovedAt)
@@ -347,11 +346,13 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: ({ task: { value: task }, status }: { task: Decided<TaskDto>; status: TaskStatus }) => {
+    mutationFn: ({ task: input, status }: { task: TaskDto | Decided<TaskDto>; status: TaskStatus }) => {
       if (!isSessionCurrent()) throw new Error('Task status transition session ended');
+      const task = 'value' in input ? input.value : input;
       return updateTaskStatus(task.id, status, { ifMatch: task.updated_at, idempotencyKey: mintIdempotencyKey() });
     },
-    onMutate: async ({ task: { value: task }, status }): Promise<Delta> => {
+    onMutate: async ({ task: input, status }): Promise<Delta> => {
+      const task = 'value' in input ? input.value : input;
       const token = (mutationTokens.current.get(task.id) ?? 0) + 1;
       mutationTokens.current.set(task.id, token);
       const delta: Delta = {
@@ -440,15 +441,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         delta.sourceKey = sourceKey;
         delta.sourceRemovedAt = position;
         delta.sourceTotalAdjusted = hasTotal(source);
-        setTaskBoardProjection<ColumnPages>(client, sourceKey, withTotal(withoutTask(source, task.id), -1));
+        client.setQueryData<ColumnPages>(sourceKey, withTotal(withoutTask(source, task.id), -1));
       }
       const target = client.getQueryData<ColumnPages>(targetKey);
       if (target) {
         delta.targetKey = targetKey;
         delta.targetInserted = true;
         delta.targetTotalAdjusted = hasTotal(target);
-        setTaskBoardProjection<ColumnPages>(
-          client,
+        client.setQueryData<ColumnPages>(
           targetKey,
           withTotal(withTaskAt(target, { ...delta.previous, status }, null), 1),
         );

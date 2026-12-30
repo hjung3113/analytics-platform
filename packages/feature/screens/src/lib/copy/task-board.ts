@@ -2,8 +2,6 @@ export const TASK_BOARD_COPY = {
   openOnlyNote: '완료·배포된 Task는 제외됩니다. 상태별 보기에서 확인하세요.',
   columnLoading: '불러오는 중...',
   columnError: '이 열을 불러오지 못했습니다.',
-  dragUnavailable: '지금은 Task를 끌 수 없습니다.',
-  dragStatusGrouping: '상태 그룹화일 때만 드래그로 상태가 변경됩니다.',
   roleDescription: '끌 수 있는 Task',
   screenReaderInstructions: {
     draggable:
