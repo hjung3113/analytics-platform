@@ -34,9 +34,9 @@ run_check boundaries "$log/boundaries.log" node tooling/architecture/check-bound
 run_check screens-lint "$log/screens-lint.log" pnpm -s --filter @ap/feature-screens run lint
 run_check boundaries-test "$log/boundaries-test.log" node tooling/architecture/check-boundaries.test.mjs
 run_check be-tsc "$log/be-tsc.log" pnpm --filter @ap/platform-api exec tsc --noEmit
-# FE→BE drift (DB-free): an FE call to a path no BE route registers fails CI's backend job (s78, PR #1157).
-run_check fe-be-drift "$log/fe-be-drift.log" env -u DATABASE_URL -u DATABASE_URL_MIGRATE \
-  pnpm --filter @ap/platform-api exec vitest run src/__tests__/fe-call-endpoints-exist.test.ts
+# FE→BE drift (DB-free): an FE call to a path no BE route registers fails CI's Platform test job.
+run_check fe-be-drift "$log/fe-be-drift.log" \
+  pnpm --filter @ap/platform-web exec vitest run scripts/fe-call-endpoints-exist.test.ts
 run_check worker-hygiene "$log/worker-hygiene.log" python3 "$HOME/.agents/skills/issue-wave-conductor/scripts/worker-hygiene.py" "$wt"
 print_summary > "$log/summary.txt"
 grep -E "Test Files|Tests " "$log/vitest.log" | tail -2 >> "$log/summary.txt"

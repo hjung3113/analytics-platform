@@ -12,7 +12,7 @@
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
 //   e2e_parallel / integration_parallel  PR runner-budget limits (.github/ci-budget.json); full matrix sizes outside PRs (#3100, #3471, #4032)
 //
-// PR rules (#3355, #4032: PR CI runs the E2E specs it changed, plus the watched ones below; full mock E2E runs on main push and manual runs; DB integration runs on server/contract PRs and main push):
+// PR rules (#3355, #4032): PR CI runs the E2E specs it changed, plus the watched ones below.
 //   apps/platform-e2e/tests/<x>.spec.ts that still exists → that spec (base-path.spec.ts → base-path run)
 //   a deleted or renamed spec                            → needs nothing
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
@@ -463,7 +463,7 @@ function selfTest() {
   check('all: dispatch', select({ event: 'workflow_dispatch', files: [], exists, fullInput: 'false' }), ALLV);
   check('all: unknown event', select({ event: 'schedule', files: ['README.md'], exists }), ALLV);
   check('all: undefined event', select({ files: ['README.md'], exists }), ALLV);
-  // Main push always runs everything, regardless of what changed.
+  // Main pushes run the full browser suite.
   for (const f of ['docs/a.md', `${T}hw-time.spec.ts`, 'packages/sdk/kernel/src/a.ts', 'apps/platform-api/src/a.ts', 'tooling/storybook/stories/Button.stories.tsx']) {
     check(`push: ${f} → all`, push([f]), ALLV);
   }
