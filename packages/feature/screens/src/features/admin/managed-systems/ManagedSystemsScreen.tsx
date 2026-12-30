@@ -127,13 +127,14 @@ function ManagedSystemsBody({
     renderedAreaCount,
     resolved,
     actorsPending,
+    listKey,
     listQuery,
     diagnosticsQuery,
     invalidate,
     refreshRegistration,
   } = useManagedSystemsRegistry(includeArchived);
   const registration = useSaveFrame<undefined>();
-  const registering = registration.on(listQuery.data);
+  const registering = registration.on({ queryKey: listKey, data: listQuery.data });
   const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
   const confirmedEditTarget = listQuery.isSuccess ? shownEditTarget : undefined;
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);

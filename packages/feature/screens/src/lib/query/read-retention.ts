@@ -44,7 +44,7 @@ type ReadRequest = {
 
 type ReadRetention = {
   confirmedUpdates: WeakMap<Query, number>;
-  starts: WeakMap<object, number>;
+  starts: WeakMap<Query, { fullStart: number; answers: WeakMap<object, number> }>;
   revision: number;
   subscribers: Set<() => void>;
 };
@@ -79,7 +79,6 @@ export function retireRefusedAnswers(client: QueryClient): void {
   const cache = client.getQueryCache();
   const requests = new WeakMap<Query, ReadRequest>();
   const confirmedUpdates = new WeakMap<Query, number>();
-  const fullStarts = new WeakMap<Query, number>();
   const errors = new WeakMap<Query, Error>();
   const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), revision: 0, subscribers: new Set() };
   retentionByClient.set(client, retention);
@@ -99,16 +98,20 @@ export function retireRefusedAnswers(client: QueryClient): void {
     }
     if (action.type === 'success') {
       const { data } = query.state;
+      let reader = retention.starts.get(query);
       if (!action.manual) {
         requests.delete(query);
-        if (request && !request.page) fullStarts.set(query, request.started);
+        if (request && !request.page) {
+          reader = { fullStart: request.started, answers: reader?.answers ?? new WeakMap() };
+          retention.starts.set(query, reader);
+        }
       }
-      const start = fullStarts.get(query);
-      if (start !== undefined && typeof data === 'object' && data !== null) {
-        const previous = retention.starts.get(data);
-        retention.starts.set(data, start);
+      if (reader && typeof data === 'object' && data !== null) {
+        const { fullStart, answers } = reader;
+        const previous = answers.get(data);
+        answers.set(data, fullStart);
         // Structural sharing can keep the previous object after a successful full read.
-        if (!action.manual && previous !== start) {
+        if (!action.manual && previous !== fullStart) {
           retention.revision += 1;
           for (const notify of retention.subscribers) notify();
         }
@@ -129,7 +132,7 @@ export function retireRefusedAnswers(client: QueryClient): void {
     }
 
     if (action.type === 'error') requests.delete(query);
-    if (action.type === 'setState' && 'data' in action.state && action.state.data === undefined) fullStarts.delete(query);
+    if (action.type === 'setState' && 'data' in action.state && action.state.data === undefined) retention.starts.delete(query);
     const error = action.type === 'error' || action.type === 'failed' ? action.error
       : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
     if (isCancelledError(error)) {

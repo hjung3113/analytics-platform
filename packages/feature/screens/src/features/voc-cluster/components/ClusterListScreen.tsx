@@ -3,7 +3,8 @@
 // written through the host seam; where a created cluster opens is the host's call (`onCreated`).
 
 import { CLUSTER_LIST_CAPABILITY, VocClusterListShell, clusterListScopeKey } from './detail/VocClusterListShell';
-import { CreateClusterModal } from './modals/CreateClusterModal';
+import { CreateClusterDialog } from './modals/CreateClusterModal';
+import { useCreateVocCluster } from '../hooks/useCreateVocCluster';
 import { useVocClusterList, vocClusterListKey } from '../hooks/useVocClusterList';
 import { clusterSuggestionActorContext } from '../hooks/useClusterSuggestions';
 import { movesVocClusterScope, vocClustersSearchSchema } from '../lib/cluster-search';
@@ -37,6 +38,8 @@ export function ClusterListScreen({
 }): React.ReactElement {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
+  const create = useCreateVocCluster();
+  const createPending = create.isPending;
   const [resetTabFor, setResetTabFor] = useState<string>();
   const [suggestionMode, setSuggestionMode] = useState(false);
   const [preserveSuggestionSelection, setPreserveSuggestionSelection] = useState(false);
@@ -84,12 +87,14 @@ export function ClusterListScreen({
 
   // First-row defaulting (original UI behavior): only on the FIRST successful
   // load, only when the URL carries no explicit `selected`, via replace so a
-  // deep link / Back is never overridden and closing does not re-open.
+  // deep link / Back is never overridden and closing does not re-open. A
+  // submitted create gets the chance to select its result before defaulting.
   const appliedDefaultRef = React.useRef(false);
   React.useEffect(() => {
     if (
       suggestionMode ||
       preserveSuggestionSelection ||
+      createPending ||
       !listQuery.isSuccess ||
       appliedDefaultRef.current
     )
@@ -105,6 +110,7 @@ export function ClusterListScreen({
   }, [
     suggestionMode,
     preserveSuggestionSelection,
+    createPending,
     listQuery.data,
     listQuery.isSuccess,
     selectedId,
@@ -114,7 +120,10 @@ export function ClusterListScreen({
     <>
       <VocClusterListShell
         selectedId={selectedId}
-        keepsCreatedSelection={(list, scope) => creates.on(list, scope).some(({ id, target }) =>
+        keepsCreatedSelection={(list, scope) => creates.on(
+          { queryKey: vocClusterListKey(managedSystemId), data: list },
+          { queryKey: clusterListScopeKey(actor), data: scope },
+        ).some(({ id, target }) =>
           id === selectedId && target.system === managedSystemId && target.actor === actor)}
         onSelect={selectCluster}
         onCloseDetail={closeDetail}
@@ -149,7 +158,8 @@ export function ClusterListScreen({
       />
 
       {canCreate && (
-        <CreateClusterModal
+        <CreateClusterDialog
+          mutation={create}
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onAcknowledged={(id, createdSystemId, acknowledged) => {

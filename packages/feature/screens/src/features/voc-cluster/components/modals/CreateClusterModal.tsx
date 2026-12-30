@@ -32,17 +32,25 @@ import { useState } from 'react';
 
 const NO_MANAGED_SYSTEM = '__none__';
 
-export function CreateClusterModal({
-  open,
-  onClose,
-  onCreated,
-  onAcknowledged,
-}: {
+type CreateClusterModalProps = {
   open: boolean;
   onClose: () => void;
   onCreated: (id: string, managedSystemId: string) => void;
   onAcknowledged?: (id: string, managedSystemId: string, acknowledged: number | undefined) => void;
-}): React.ReactElement {
+};
+
+export function CreateClusterModal(props: CreateClusterModalProps): React.ReactElement {
+  const mutation = useCreateVocCluster();
+  return <CreateClusterDialog {...props} mutation={mutation} />;
+}
+
+export function CreateClusterDialog({
+  open,
+  onClose,
+  onCreated,
+  onAcknowledged,
+  mutation,
+}: CreateClusterModalProps & { mutation: ReturnType<typeof useCreateVocCluster> }): React.ReactElement {
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [managedSystemId, setManagedSystemId] = useState('');
@@ -75,7 +83,6 @@ export function CreateClusterModal({
     : '';
 
   const { notifyError } = useHostSeam();
-  const mutation = useCreateVocCluster();
 
   function closeAndReset() {
     setTitle('');

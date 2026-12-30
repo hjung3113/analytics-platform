@@ -30,6 +30,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   renderedAreaCount: number;
   resolved: ResolveActorsResponse | undefined;
   actorsPending: boolean;
+  listKey: readonly [...typeof managedSystemsQueryKey, { includeArchived: boolean }];
   listQuery: {
     data: { items: ManagedSystemDto[]; total: number } | undefined;
     isPending: boolean;
@@ -45,8 +46,9 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
 } {
   const queryClient = useQueryClient();
 
+  const listKey = [...managedSystemsQueryKey, { includeArchived }] as const;
   const listQuery = useQuery({
-    queryKey: [...managedSystemsQueryKey, { includeArchived }] as const,
+    queryKey: listKey,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
     retry: false,
   });
@@ -104,6 +106,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     renderedAreaCount,
     resolved: resolveQuery.data,
     actorsPending: resolveQuery.isPending,
+    listKey,
     listQuery: {
       data: listQuery.data,
       isPending: listQuery.isPending,

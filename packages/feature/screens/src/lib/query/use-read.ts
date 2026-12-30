@@ -82,8 +82,10 @@ function useFetchedAnswers(hashes: readonly string[]): string {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-/** A raw drawn answer keeps its full-read start across cache writes and page extensions. */
-export function useReadStarts(active: boolean): (answer: object) => number {
+export type GoverningRead = { queryKey: QueryKey; data: object | undefined };
+
+/** A drawn answer keeps its own query's full-read start across cache writes and page extensions. */
+export function useReadStarts(active: boolean): (read: GoverningRead) => number {
   const client = useQueryClient();
   const provenance = readProvenance(client);
   const subscribe = useCallback((changed: () => void) => {
@@ -93,11 +95,14 @@ export function useReadStarts(active: boolean): (answer: object) => number {
     return () => { provenance.subscribers.delete(notify); };
   }, [active, provenance]);
   const revision = useSyncExternalStore(subscribe, () => active ? provenance?.revision ?? 0 : 0, () => 0);
-  return useCallback((answer) => {
+  return useCallback(({ queryKey, data }) => {
     // Keep downstream reconciliation current even when structural sharing keeps the answer object.
     void revision;
-    return provenance?.starts.get(answer) ?? 0;
-  }, [provenance, revision]);
+    if (data === undefined || !provenance) return 0;
+    const { queryHash } = client.defaultQueryOptions({ queryKey });
+    const query = client.getQueryCache().get(queryHash);
+    return query ? provenance.starts.get(query)?.answers.get(data) ?? 0 : 0;
+  }, [client, provenance, revision]);
 }
 
 type ReadOptions<Key extends QueryKey> = {

@@ -79,14 +79,15 @@ Route naming rules:
 - Analytics Areas, Permission Requests, and active grants/denies are Admin routes,
   not top-level work routes.
 - Managed Systems are MVP scope, filters, defaults, and dashboard grouping; they do not create per-Managed-System route trees.
-- Managed System registration and re-registration close the submitting dialog as soon as the write succeeds. While the registry still
-  displays a read started before that acknowledgement, registration of the submitted slug is disabled. Other slugs can be submitted.
+- Managed System registration and re-registration close the submitting dialog as soon as the write succeeds. Registration of the submitted
+  slug stays disabled while the registry has no answer or still displays an answer from a read started before the acknowledgement.
+  Other slugs can be submitted.
   Registry reads supply the rows, labels, and counts.
 
-For these registrations and manual same-System VOC Cluster creation, the screen supplies the raw answers it uses to draw an action or
-reconcile selection. The save takes effect over each answer until a successful full read started after the write acknowledgement
+For these registrations and manual same-System VOC Cluster creation, the screen supplies each governing query and the answer it uses to
+draw an action or reconcile selection. The save takes effect over each answer until a successful full read started after the write acknowledgement
 replaces it. The rule applies when the new answer is equal, omits the saved record, or gives it a different value. A failed or cancelled
-read, a late answer from an earlier read, a cache write, and a page extension keep the answer's prior age. The screen retires its
+read, a late answer from an earlier read, a cache write, and a page extension keep that query's prior full-read age. The screen retires its
 save intents on exit or session end. A read refusal withdraws the refused content.
 - Analytics Area is secondary classification under Managed System; it may appear as filter, column, detail metadata, Admin catalog item, or nested dashboard breakdown, but not as top-level navigation.
 - `managedSystem=all` means the actor's effective Managed System scope union. It is workspace-wide only for Admin.
@@ -731,7 +732,8 @@ A VOC Cluster scope change after creation opens the «전체» tab so the new dr
 For manual same-System VOC Cluster creation, the dialog closes and the host selects the returned ID on acknowledgement, using the
 submitted System. The older answers behind a scoped empty-list denial cannot clear that selection. The detail read authorizes and
 supplies the drawer content. A current list refusal or an empty-list denial confirmed by fresh reads can still clear the selection.
-Closing the drawer or choosing another record takes effect immediately and a later refresh does not reopen the created record.
+An in-flight create takes priority over the first list's automatic selection. A later explicit record selection or System change
+takes priority over the create. Closing the drawer or choosing another record takes effect immediately and a later refresh does not reopen the created record.
 The effective scope union stays selected when the URL omits the System
 or uses `all`.
 Rows use the default compact Integration density: snippet title plus one truncated

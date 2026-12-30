@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import { captureApiSession } from '../api/client';
 import { nextReadOrder } from './read-retention';
-import { useReadStarts } from './use-read';
+import { type GoverningRead, useReadStarts } from './use-read';
 
 export type SaveAttempt = { saved: (acknowledged?: number) => boolean; failed: () => void };
 
@@ -14,8 +14,6 @@ type Intent<T> = {
   ownsSession: () => boolean;
   acknowledged: number | undefined;
 };
-
-type Answer = object | undefined;
 
 export function useSaveFrame<T>() {
   const [intents, setIntents] = useState<readonly Intent<T>[]>([]);
@@ -41,8 +39,8 @@ export function useSaveFrame<T>() {
   }
 
   /** Later submissions win where both intents apply. Each answer is judged by its own full read. */
-  function on(...answers: [Answer, ...Answer[]]): { id: string; target: T }[] {
-    const drawn = answers.flatMap((answer) => answer === undefined ? [] : [readStarted(answer)]);
+  function on(...reads: GoverningRead[]): { id: string; target: T }[] {
+    const drawn = reads.map(readStarted);
     const applicable = new Map<string, { id: string; target: T }>();
     for (const { id, target, ownsSession, acknowledged } of intents) {
       if (ownsSession() && drawn.some((start) => acknowledged === undefined || start < acknowledged)) {

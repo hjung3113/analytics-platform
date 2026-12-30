@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
+import { usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { mountAt } from '../../test-support';
 
@@ -22,6 +23,12 @@ const systemRow = {
 };
 const denied = { code: 'permission.denied', message: 'Permission denied' };
 const focus = () => new URLSearchParams(window.location.search).get('focus');
+const otherSystem = '55555555-5555-4555-8555-555555555555';
+
+function ChangeSystem() {
+  const { setPage } = usePlatform();
+  return <button data-testid="change-system" onClick={() => setPage({ managedSystem: otherSystem })}>다른 시스템</button>;
+}
 
 function holdRead() {
   let release!: () => void;
@@ -36,6 +43,87 @@ afterEach(() => {
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
+
+it.each(['automatic default', 'explicit selection', 'System change'] as const)(
+  'hands off a pending create when the first list enables %s',
+  async (scenario) => {
+    const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    onTestFinished(() => {
+      if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    const previous = {
+      ...cluster, id: '44444444-4444-4444-8444-444444444444', display_id: 'VCL-002', title: 'Existing cluster',
+    };
+    const firstList = holdRead();
+    const post = holdRead();
+    let posting = false;
+    let created = false;
+    vi.stubGlobal('localStorage', memoryStorage());
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      const path = url.pathname.replace('/api/features', '');
+      if (path === '/me') return Response.json({
+        actor: { id: actor, external_id: 'developer', email: 'developer@example.test', display_name: 'Developer', role_level: 'developer' },
+        workspace_id: system,
+      });
+      if (path === '/me/permissions/scope') {
+        return Response.json({ scope: { kind: 'scoped', managed_system_ids: [system, otherSystem] } });
+      }
+      if (path === '/managed-systems') return Response.json({ items: [systemRow], total: 1 });
+      if (path === '/voc-clusters' && init?.method === 'POST') {
+        posting = true;
+        await post.promise;
+        created = true;
+        return Response.json(cluster);
+      }
+      if (path === '/voc-clusters') {
+        await firstList.promise;
+        if (url.searchParams.get('managed_system_id') === otherSystem) return Response.json({ items: [] });
+        return Response.json({ items: created ? [previous, cluster] : [previous] });
+      }
+      if (path === `/voc-clusters/${previous.id}`) return Response.json(previous);
+      if (path === `/voc-clusters/${id}`) return Response.json(cluster);
+      return Response.json({ items: [], total: 0 });
+    }));
+
+    mountAt(`/flow/clusters?managedSystem=${system}`, { extra: <ChangeSystem /> });
+    try {
+      fireEvent.click(await screen.findByTestId('cluster-create-button', undefined, LAZY_MOUNT_WAIT));
+      fireEvent.change(await screen.findByTestId('cluster-title-input'), { target: { value: 'Submitted title' } });
+      const systems = screen.getByRole('combobox', { name: '시스템' });
+      await waitFor(() => expect(systems.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(systems);
+      fireEvent.click(await screen.findByRole('option', { name: 'Test System' }));
+      fireEvent.click(screen.getByTestId('create-cluster-submit'));
+      await waitFor(() => expect(posting).toBe(true));
+
+      await act(async () => firstList.release());
+      const rows = await screen.findByTestId('cluster-list');
+      const existing = await within(rows).findByText(previous.title);
+      if (scenario === 'explicit selection') {
+        fireEvent.click(existing);
+        await waitFor(() => expect(focus()).toBe(previous.id));
+      }
+      if (scenario === 'System change') {
+        fireEvent.click(screen.getByTestId('change-system'));
+        await waitFor(() => expect(new URLSearchParams(window.location.search).get('managedSystem')).toBe(otherSystem));
+      }
+
+      await act(async () => post.release());
+      await waitFor(() => expect(screen.queryByTestId('create-cluster-submit')).toBeNull());
+      const expectedFocus = scenario === 'automatic default' ? id : scenario === 'explicit selection' ? previous.id : null;
+      await waitFor(() => expect(focus()).toBe(expectedFocus));
+      if (scenario === 'System change') {
+        expect(new URLSearchParams(window.location.search).get('managedSystem')).toBe(otherSystem);
+      }
+    } finally {
+      await act(async () => { firstList.release(); post.release(); });
+    }
+  },
+);
 
 it.each(['user closes', 'detail refused', 'fresh scoped denial'] as const)(
   'reconciles the acknowledged selection when %s',

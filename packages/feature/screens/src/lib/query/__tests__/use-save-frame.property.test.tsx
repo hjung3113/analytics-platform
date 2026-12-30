@@ -1,7 +1,7 @@
-import { InfiniteQueryObserver, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { InfiniteQueryObserver, QueryClientProvider, useInfiniteQuery } from '@tanstack/react-query';
+import { act, render } from '@testing-library/react';
 import fc from 'fast-check';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { expect, it } from 'vitest';
 import { configureApiClient } from '../../api/client';
 import { createFeatureQueryClient } from '../query-client';
@@ -9,7 +9,7 @@ import { useSaveFrame } from '../use-save-frame';
 
 const events = [
   'read start', 'read success', 'read changed', 'read omitted', 'read failure', 'read cancel',
-  'page extension', 'manual write', 'save start', 'save answer', 'save failure',
+  'page extension', 'manual write', 'manual copy', 'save start', 'save answer', 'save failure',
   'key change', 'draw both', 'draw neither', 'screen close', 'screen reopen', 'session end',
 ] as const;
 
@@ -30,23 +30,22 @@ async function checkTimeline(events: Event[]) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  const mount = () => renderHook(() => useSaveFrame<number>(), { wrapper });
   const key = (id: Key) => ['frame', id];
   const reader = (id: Key) => {
     const pages = new Map<number, ReturnType<typeof deferredPage>>();
-    const observer = new InfiniteQueryObserver(client, {
+    const options = {
       queryKey: key(id),
-      queryFn: ({ pageParam }) => {
+      queryFn: ({ pageParam }: { pageParam: number }) => {
         const page = pages.get(pageParam);
         pages.delete(pageParam);
         return page?.promise ?? Promise.resolve(['server']);
       },
       enabled: false,
       initialPageParam: 0,
-      getNextPageParam: (_last, _pages, pageParam) => pageParam + 1,
+      getNextPageParam: (_last: string[], _pages: string[][], pageParam: number) => pageParam + 1,
       retry: false,
-    });
-    return { observer, pages };
+    };
+    return { observer: new InfiniteQueryObserver(client, options), options, pages };
   };
   const readers = { a: reader('a'), b: reader('b') };
   const reads = new Map<Key, {
@@ -56,10 +55,21 @@ async function checkTimeline(events: Event[]) {
   }>();
   const confirmed = new Map<Key, Set<number>>();
   const answers = new Set<Key>();
-  let frame = mount();
   let open = true;
   let selected: Key = 'a';
   const display: { draw: 'one' | 'both' | 'none' } = { draw: 'one' };
+  let begin: ReturnType<typeof useSaveFrame<number>>['begin'];
+  function Consumer({ drawn }: { drawn: Key[] }) {
+    const a = useInfiniteQuery(readers.a.options).data;
+    const b = useInfiniteQuery(readers.b.options).data;
+    const frame = useSaveFrame<number>();
+    useLayoutEffect(() => { begin = frame.begin; });
+    const answers = drawn.map((id) => ({ queryKey: key(id), data: id === 'a' ? a : b }));
+    return <output>{JSON.stringify(frame.on(...answers).map(({ id, target }) => [id, target]))}</output>;
+  }
+  const drawnKeys = (): Key[] => display.draw === 'both' ? ['a', 'b'] : display.draw === 'one' ? [selected] : [];
+  const mount = () => render(<Consumer drawn={drawnKeys()} />, { wrapper });
+  let frame = mount();
   let lastSave = 0;
   const saves = new Map<number, {
     key: Key;
@@ -112,10 +122,19 @@ async function checkTimeline(events: Event[]) {
           case 'manual write':
             if (answers.has(selected)) client.setQueryData(key(selected), (old: object) => ({ ...old, manual: true }));
             break;
+          case 'manual copy': {
+            const other = selected === 'a' ? 'b' : 'a';
+            const answer = client.getQueryData(key(other));
+            if (answer === undefined) break;
+            const copied = client.setQueryData(key(selected), answer);
+            if (!answers.has(selected)) expect(copied === answer).toBe(true);
+            answers.add(selected);
+            break;
+          }
           case 'save start': {
             if (!open || !currentSession) break;
             const id = ++lastSave;
-            saves.set(id, { key: selected, visible: true, answered: false, command: frame.result.current.begin(selected, id) });
+            saves.set(id, { key: selected, visible: true, answered: false, command: begin(selected, id) });
             break;
           }
           case 'save answer':
@@ -131,12 +150,15 @@ async function checkTimeline(events: Event[]) {
           case 'key change':
             selected = selected === 'a' ? 'b' : 'a';
             display.draw = 'one';
+            if (open) frame.rerender(<Consumer drawn={drawnKeys()} />);
             break;
           case 'draw both':
             display.draw = 'both';
+            if (open) frame.rerender(<Consumer drawn={drawnKeys()} />);
             break;
           case 'draw neither':
             display.draw = 'none';
+            if (open) frame.rerender(<Consumer drawn={drawnKeys()} />);
             break;
           case 'screen close':
             if (!open) break;
@@ -152,21 +174,20 @@ async function checkTimeline(events: Event[]) {
           case 'session end':
             currentSession = false;
             for (const save of saves.values()) save.visible = false;
+            if (open) frame.rerender(<Consumer drawn={drawnKeys()} />);
             break;
         }
       });
       if (!open) continue;
-      const { draw } = display;
-      const drawn: [Key, ...Key[]] = draw === 'both' ? ['a', 'b'] : [selected];
       const expected = new Map<Key, number>();
       for (const [id, save] of saves) {
-        if (draw !== 'none' && save.visible && drawn.some((key) =>
-          answers.has(key) && !confirmed.get(key)?.has(id))) expected.set(save.key, id);
+        if (save.visible && drawnKeys().some((key) => !confirmed.get(key)?.has(id))) {
+          expected.set(save.key, id);
+        }
       }
-      const [first, ...rest] = drawn.map((id) => draw === 'none' ? undefined : client.getQueryData<object>(key(id)));
-      const observed = frame.result.current.on(first, ...rest)
-        .map(({ id, target }) => [id, target]);
-      expect(observed).toEqual(Array.from(expected));
+      // TanStack batches observer notifications on a timer. The read itself must update the consumer.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(frame.getByRole('status').textContent).toBe(JSON.stringify(Array.from(expected)));
     }
   } finally {
     if (open) frame.unmount();
@@ -175,6 +196,13 @@ async function checkTimeline(events: Event[]) {
     configureApiClient({ basePath: '' });
   }
 }
+
+it('keeps a save protected when the governing read has no answer', () =>
+  checkTimeline(['read start', 'save start', 'save answer', 'read success', 'read start', 'read success']));
+
+it('cannot confirm an empty reader by writing another reader’s answer to its cache key', () =>
+  checkTimeline(['save start', 'save answer', 'key change', 'read start', 'read success', 'key change',
+    'manual copy', 'draw both', 'key change']));
 
 it('draws each save until a successful full read started after its acknowledgement', async () => {
   await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom(...events), { maxLength: 35 }), checkTimeline), {
