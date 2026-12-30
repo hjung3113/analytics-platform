@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { PRODUCTIVITY } from './contract-helpers';
+import { loaded, PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading, query } from './support';
 
@@ -62,7 +62,6 @@ const openBeside = async (page: Page) => {
 };
 
 /** Nothing in `area` is on its way any more, so a place reached now is one that lasts. */
-const loaded = (area: Locator) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0);
 
 test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완료되면 보이는 화면으로 간다', async ({ page }, testInfo) => {
   const panes = ['productivity-overview', 'cycle-time', 'cycle-time'].map((menuId, index) => ({

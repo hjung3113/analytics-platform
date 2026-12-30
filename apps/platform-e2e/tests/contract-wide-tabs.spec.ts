@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { PRODUCTIVITY } from './contract-helpers';
+import { loaded, PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading } from './support';
 
@@ -13,13 +13,14 @@ const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 const MENUS = ['productivity-overview', 'cycle-time'];
 const group = (...panes: string[]): Node => ({ type: 'group', panes, active: panes[0]! });
 const split = (dir: 'row' | 'column', ...children: Node[]): Node => ({ type: 'branch', dir, sizes: children.map(() => 100 / children.length), children });
+/** The screens that show: the front one of each group. */
+const front = (node: Node): string[] => (node.type === 'group' ? [node.active] : node.children.flatMap(front));
 const THREE = split('row', group('p0'), split('column', group('p1'), group('p2')));
 
 /** The first screen of a layout is `''`; each other one keeps the id it was saved with. */
 const card = (page: Page, id: string) => page.locator(id === '' ? '#platform-main' : `#platform-side-${id}`);
 const dock = (page: Page) => page.locator('[data-pane-dock]');
 const paneTab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
-const loaded = (area: Locator, timeout?: number) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0, { timeout });
 const box = async (area: Locator) => (await area.boundingBox())!;
 const heading = (page: Page, id: string) => card(page, id).getByRole('heading', { level: 2 }).first();
 
@@ -37,14 +38,8 @@ async function open(page: Page, count: number, tree: Node, menus = MENUS, querie
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
   await expect(paneTab(page, 'p1')).toBeAttached();
-  // A CI runner at two thirds of its usual speed needs more than five seconds when the cards load together.
-  const wait = count >= 4 ? 15_000 : undefined;
-  if (count === 4) {
-    await Promise.all(['', 'p1', 'p2', 'p3'].map(id => loaded(card(page, id), wait)));
-    return;
-  }
-  await loaded(page.locator('#platform-main'), wait);
-  await loaded(page.locator('[data-side-screen]:not([hidden])').first(), wait);
+  // Every screen in front, for a caller to use as it is. A CI runner at two thirds of its usual speed needs more than five seconds when they load together.
+  await Promise.all(front(tree).map(id => loaded(card(page, id === 'p0' ? '' : id), 15_000)));
 }
 
 /** Marks the elements of the panes, so that a later look tells whether they are the same ones. */
@@ -116,8 +111,6 @@ async function walk(page: Page, key: 'Tab' | 'Shift+Tab') {
 
 test('Tab은 칸의 탭, 그 화면, 다음 칸 순서로 지나 영역을 떠나고, Shift+Tab은 거꾸로 지난다', async ({ page }) => {
   await open(page, 4, split('row', group('p0'), split('column', group('p1', 'p3'), group('p2'))));
-  await loaded(card(page, 'p1'));
-  await loaded(card(page, 'p2'));
   const order = (parts: string[]) => parts.filter(part => part.startsWith('탭') || part.startsWith('화면'));
   await paneTab(page, 'p0').focus();
   expect(order(await walk(page, 'Tab'))).toEqual(['탭 p0', '화면 p0', '탭 p1', '화면 p1', '탭 p2', '화면 p2']);
@@ -146,7 +139,6 @@ test('칸을 최대화하면 영역을 혼자 쓰고, Esc와 단추가 되돌리
 
 test('바닥 가까이 스크롤한 칸을 최대화했다 되돌려도 스크롤 자리가 돌아오고, 최대화 중 스크롤하면 그 자리가 남는다', async ({ page }) => {
   await open(page, 3, THREE);
-  await loaded(card(page, 'p2'));
   const overflow = () => scroller(page, 'p2').evaluate(el => el.scrollHeight - el.clientHeight);
   // Its content comes in parts after the first ones are drawn.
   await expect.poll(overflow).toBeGreaterThan(80);
@@ -170,7 +162,6 @@ test('바닥 가까이 스크롤한 칸을 최대화했다 되돌려도 스크�
 
 test('도크 탭에서 Delete로 닫아 두 화면이 되면 포커스가 body로 떨어지지 않고 남은 이웃 칸으로 간다', async ({ page }) => {
   await open(page, 3, THREE);
-  await loaded(card(page, 'p2'));
   await paneTab(page, 'p2').focus();
   await page.keyboard.press('Delete');
   await expect(dock(page)).toHaveCount(0);
@@ -217,7 +208,6 @@ const paneArea = (page: Page) => page.locator('[data-board-window-area]');
 
 async function openNarrowRow(page: Page, testInfo: Parameters<typeof evidence>[1]) {
   await open(page, 4, FOUR_ACROSS);
-  await loaded(card(page, 'p3'));
   await evidence(page, testInfo, 'four-sidebar-closed');
   await page.keyboard.press('[');
   await expect.poll(async () => (await box(paneArea(page))).width).toBeLessThan(1200);
@@ -728,7 +718,6 @@ test('쌓인 세 화면이 둘이 되어도 첫 화면의 열린 메뉴가 남�
 
 test('탭을 다른 칸으로 끌어 옮겨도 화면은 같은 요소이고, 놓을 자리가 카드 위에 보인다', async ({ page }, testInfo) => {
   await open(page, 3, THREE);
-  await loaded(card(page, 'p2'));
   await remember(page, ['', 'p1', 'p2']);
   const [from, to] = [await box(paneTab(page, 'p2').locator('[data-dock-grip-icon]')), await box(card(page, 'p1'))];
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -774,7 +763,6 @@ test('창이 좁으면 화면이 한 칸에 탭으로 모이고, 넓히면 저�
 
 test('칸의 손잡이는 머리의 글자와 컨트롤을 가리지 않고, 최대화와 닫기 단추는 한 줄에 있다', async ({ page }, testInfo) => {
   await open(page, 3, THREE, ['productivity-overview', 'cycle-time', 'equipment-master']);
-  await loaded(card(page, 'p2'));
   await paneTab(page, 'p2').press('Tab');
   await page.keyboard.press('Shift+Tab');
   await expect(paneTab(page, 'p2')).toBeFocused();
