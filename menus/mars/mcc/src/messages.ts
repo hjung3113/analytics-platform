@@ -82,6 +82,7 @@ export const MCC_COMPARE_MESSAGES = {
   routeGroup: { ko: '{route} · {count}장', en: '{route} · {count} wafers' },
   routeOnce: { ko: '{type} 한 번', en: '{type} once' },
   routeTwice: { ko: '{type} 두 번', en: '{type} twice' },
+  routeThrice: { ko: '{type} 세 번', en: '{type} three times' },
   routeMany: { ko: '{type} {count}번', en: '{type} {count} times' },
   lotElapsed: { ko: '{count}장 · 전체 시간 중앙 {time} ({min}~{max})', en: '{count} wafers · Median total time {time} ({min}–{max})' },
   lotElapsedPartial: { ko: '{count}/{total}장 · 전체 시간 중앙 {time} ({min}~{max})', en: '{count}/{total} wafers · Median total time {time} ({min}–{max})' },

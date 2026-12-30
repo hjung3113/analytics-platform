@@ -133,7 +133,7 @@ export default function ComparePanel({
         const pm = countOf(types, 'PM');
         const other = [...new Set(routes.flat())].filter(type => type !== 'PM' && routes.some(route => countOf(route, type) !== countOf(types, type)));
         const ambiguous = routes.some(route => route !== types && ['PM', ...other].every(type => countOf(route, type) === countOf(types, type)));
-        const pmName = pm ? m(pm === 1 ? 'routeOnce' : pm === 2 ? 'routeTwice' : 'routeMany', { type: 'PM', count: pm }) : '';
+        const pmName = pm ? m(pm === 1 ? 'routeOnce' : pm === 2 ? 'routeTwice' : pm === 3 ? 'routeThrice' : 'routeMany', { type: 'PM', count: pm }) : '';
         const additions = other.flatMap(type => {
           const n = countOf(types, type);
           return n > 1 ? [m('routeMany', { type, count: n })] : n === 1 ? [type] : [];
@@ -335,7 +335,7 @@ export default function ComparePanel({
     .filter(Boolean).join(' · ');
   const extremeText = extremes.map(extreme => extreme.text).join(' · ');
   const leadResult = difference || median;
-  const extraResult = [waferDetail, chosenExtreme, extremeText].filter(Boolean).join(' · ');
+  const extraResult = [extremeText, waferDetail, chosenExtreme].filter(Boolean).join(' · ');
   const fullResult = [leadResult, extraResult].filter(Boolean).join(' · ');
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
     <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2">
