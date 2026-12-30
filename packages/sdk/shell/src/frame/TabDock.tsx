@@ -12,27 +12,10 @@ import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import type { PanePlaces } from '../tabs/menuPick';
-import { MAIN_PANE, paneElementId } from './sideSplit';
+import { MAIN_PANE, paneElementId, revealPane } from './sideSplit';
 
 export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
-
-/** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
-export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
-  if (area.scrollWidth <= area.clientWidth || pane.hidden) return;
-  const room = area.clientWidth;
-  const card = pane.getBoundingClientRect();
-  if (card.width === 0) return;
-  const { left, right, width } = card.width > room && focused !== pane ? focused.getBoundingClientRect() : card;
-  if (width === 0) return;
-  const start = area.getBoundingClientRect().left + area.clientLeft;
-  const end = start + room;
-  if (width > room) {
-    // Keep any visible part of an oversized target. Otherwise show its nearest edge.
-    if (right <= start) area.scrollLeft += Math.floor(right - end);
-    else if (left >= end) area.scrollLeft += Math.ceil(left - start);
-  } else if (left <= start - 1) area.scrollLeft += Math.floor(left - start);
-  else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
-}
+export { revealPane } from './sideSplit';
 
 export function needsConfirmation(sheet: Sheet, pane: string) {
   const base = effectiveTree(sheet);
@@ -42,8 +25,8 @@ export function needsConfirmation(sheet: Sheet, pane: string) {
 type Drawing = {
   sheet: Sheet | null;
   ids: readonly string[];
-  requested: string | null;
-  working: string;
+  requested: Place | null;
+  working: Place;
   layout: ReturnType<typeof draw>;
 };
 
@@ -91,7 +74,7 @@ function dockHeir(ids: readonly string[], first: string, firstId: string | undef
 }
 
 /** Maximizes `pane`, or puts it back. Its page draws it, and draws another one where its head changes its form, before or as this one goes: the focus moves to that. */
-export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: boolean; onMaximized: (pane: string | null) => void }) {
+export function PaneSizeButton({ place, on, onMaximized }: { place: Place; on: boolean; onMaximized: () => void }) {
   const { lang } = useI18n();
   const name = SHELL_MESSAGES[on ? 'paneRestore' : 'paneMaximize'][lang];
   const button = useRef<HTMLButtonElement>(null);
@@ -99,26 +82,30 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     const element = button.current;
     return () => {
       if (element !== document.activeElement) return;
+      const card = element?.closest<HTMLElement>('#platform-main, [data-side-screen]');
       queueMicrotask(() => {
-        if (isFocusUnclaimed()) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+        if (!card?.isConnected || !isFocusUnclaimed()) return;
+        const replacement = [...card.querySelectorAll<HTMLElement>('[data-pane-maximize]')].find(button => button.dataset.paneMaximize === place);
+        replacement?.focus({ preventScroll: true });
       });
     };
-  }, [pane]);
-  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={event => {
+  }, [place]);
+  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize={place} aria-label={name} title={name} onClick={event => {
     event.currentTarget.focus({ preventScroll: true });
-    onMaximized(on ? null : pane);
+    onMaximized();
   }}>
     {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
 }
 
-export function sizeButton({ layout }: Drawing, change: (cells: readonly string[] | null) => void) {
+export function sizeButton({ layout, first }: Drawing & { first?: string }, change: (cells: readonly string[] | null) => void) {
   if (layout.narrow || groupsOf(layout.tree).length < 2) return null;
-  return (pane: string) => <PaneSizeButton pane={pane}
-    on={layout.enlarged?.includes(cellOf(pane === MAIN_PANE ? layout.firstPaneId : pane)) ?? false}
-    onMaximized={next => {
-      const group = groupsOf(layout.tree).find(({ panes }) => panes.includes(next === MAIN_PANE ? layout.firstPaneId : next ?? ''));
-      change(group ? group.panes.map(cellOf) : null);
-    }} />;
+  return (pane: string) => {
+    const id = pane === MAIN_PANE ? layout.firstPaneId : pane;
+    const on = layout.enlarged?.includes(cellOf(id)) ?? false;
+    const group = groupsOf(layout.tree).find(({ panes }) => panes.includes(id));
+    return <PaneSizeButton place={recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane))} on={on}
+      onMaximized={() => change(!on && group ? group.panes.map(cellOf) : null)} />;
+  };
 }
 
 /**
@@ -132,11 +119,11 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   firstId?: string;
   firstCloseReason?: string;
   menus: readonly { pane: string; menuId: string }[];
-  working: string; hidden: boolean;
-  restoreFocus: RefObject<string | null>;
+  working: Place; hidden: boolean;
+  restoreFocus: RefObject<Place | null>;
   onMaximized: (cells: readonly string[] | null) => void;
   onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
-  onWork: (pane: string) => void;
+  onWork: (place: Place) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
   onShown?: () => void;
@@ -150,6 +137,8 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   const { sheet, layout: { tree, narrow, enlarged, places, firstPaneId: first }, requested } = drawing;
   const idOf = (pane: string) => pane === MAIN_PANE ? first : pane;
   const ids = sheet ? sheet.panes.map(({ id }) => id) : drawing.ids.map(idOf);
+  const requestedPane = requested === null ? undefined : drawnPane(requested, firstId, id => ids.includes(id));
+  const placeOf = (id: string) => recordPlace(firstId, id === first ? 'main' : sidePlace(id));
   const arrange = (next: LayoutNode) => onArrange?.(sheet?.id ?? tab, next);
   // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
   const [copies] = useState(() => new Map<string, number>());
@@ -163,15 +152,16 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   const maximized = enlargedPanel(tree, enlarged);
   // Runs after the dock's own effect, which gives a lost focus, and one in the dock, to the pane's tab.
   useEffect(() => {
-    const pane = restoreFocus.current;
+    const place = restoreFocus.current;
     restoreFocus.current = null;
-    if (pane === null || maximized !== null || !canMaximize) return;
-    const card = document.getElementById(paneElementId(pane === first ? MAIN_PANE : pane));
+    if (place === null || maximized !== null || !canMaximize) return;
+    const pane = drawnPane(place, firstId, id => id in places);
+    const card = pane === undefined ? null : document.getElementById(paneElementId(pane));
     const button = card?.querySelector<HTMLElement>('[data-pane-maximize]');
     const area = root.current?.parentElement;
     button?.focus({ preventScroll: true });
     if (area && card && button && document.activeElement === button) revealPane(area, card, button);
-  }, [maximized, canMaximize, first, restoreFocus]);
+  }, [maximized, canMaximize, firstId, places, restoreFocus]);
   const canArrange = onArrange !== undefined;
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => id === first ? MAIN_PANE : id;
@@ -205,7 +195,7 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
     const heir = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []]
       .find(tab => tab.dataset.tabPanelId === idOf(pane));
     heir?.focus({ preventScroll: true });
-    if (document.activeElement === heir) onWork(pane);
+    if (document.activeElement === heir) onWork(placeOf(idOf(pane)));
   });
   useLayoutEffect(() => { drawn.current = { tree, first, firstId }; });
   // The dock can go while the tab stays, as when Delete leaves a plain pair: the focus on the tab of a pane then moves to the nearest pane that is left.
@@ -242,7 +232,7 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
     <DockLayout
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
-      onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
+      onActivate={id => { arrange(activateInTree(tree, id)); onWork(placeOf(id)); }}
       onPanelDelete={id => {
         const pane = id === first ? MAIN_PANE : id;
         onClose(pane, () => {
@@ -258,13 +248,13 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
       }}
       renderTab={id => {
         const name = names.get(id);
-        return <span data-pane-tab data-pane-working={id === idOf(working) ? '' : undefined} title={fullOf(id)} className="flex min-w-0 items-center gap-1.5">
+        return <span data-pane-tab data-pane-working={placeOf(id) === working ? '' : undefined} title={fullOf(id)} className="flex min-w-0 items-center gap-1.5">
           {name ? name.parts.map((part, at) => <PartName key={at} part={part} width="max-w-40" />) : <span className="max-w-40 truncate">{menuNames.get(id)}</span>}
           {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
         </span>;
       }}
       separatorLabel={({ before, after }) => text.between(nameOf(before), nameOf(after))}
-      currentPanelId={idOf(requested !== null && ids.includes(idOf(requested)) ? requested : drawing.working)}
+      currentPanelId={idOf(requestedPane ?? drawnPane(drawing.working, firstId, id => ids.includes(id)) ?? MAIN_PANE)}
       tabA11y={id => id === first && firstCloseReason ? { description: firstCloseReason } : { keyShortcuts: 'Delete' }}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
       minPanelSize={MIN_PANEL_SIZE} narrow={narrow} />

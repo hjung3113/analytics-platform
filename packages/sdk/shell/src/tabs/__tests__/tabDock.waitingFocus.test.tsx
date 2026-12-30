@@ -277,9 +277,9 @@ it('L28: «다시 시도» ends the request, and the page that comes back with t
   await shell.start('/mars/a?v=1');
   await show(beside('p1', 'b'), beside('p2', 'c'));
   await shell.search('c');
-  await waitFor(() => { expect(shell.main.focusRequest?.pane).toBe('p2'); });
+  await waitFor(() => { expect(shell.main.focusRequest?.place).toBe('side:p2'); });
   await fail();
-  expect(shell.main.focusRequest?.pane).toBe('p2');
+  expect(shell.main.focusRequest?.place).toBe('side:p2');
   await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect([shell.main.focusRequest, reloadApp.mock.calls.length]).toEqual([null, 1]);
   cleanup();
@@ -308,7 +308,7 @@ it.each([false, true])('L27: the first screen of another tab, picked where it st
   expect(shell.main.tab).not.toBe(threeTab);
   await shell.search('a');
   await shell.settle();
-  expect([shell.main.tab === threeTab, shell.main.focusRequest?.pane]).toEqual([true, '']);
+  expect([shell.main.tab === threeTab, shell.main.focusRequest?.place]).toEqual([true, 'main']);
   if (fails) await fail(); else await load(3);
   await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
 });

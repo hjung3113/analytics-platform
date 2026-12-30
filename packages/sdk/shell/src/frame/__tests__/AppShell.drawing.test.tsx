@@ -313,7 +313,7 @@ it('a request draws the requested tab while the list report is held', async () =
   probe.holdList = true;
   await act(async () => { shell.main.sideFocus.ask('s1'); });
   expect(side('s1').hidden).toBe(false);
-  expect(shell.main.focusRequest?.pane).toBe('s1');
+  expect(shell.main.focusRequest?.place).toBe('side:s1');
   const front = ['hidden', 'inert'].map(attr => watch(side('s1'), attr));
   expect(probe.releaseList).toBeTypeOf('function');
   probe.holdList = false;
@@ -1001,11 +1001,11 @@ it('answers a late keep request without scrolling under a held press', async () 
   area.scrollLeft = 180;
   probe.holdList = true;
   await act(async () => { pushSides(shell.main.sides.slice(0, 2)); });
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   const button = screen.getByRole('button', { name: 'Keep pressing' });
   fireEvent.pointerDown(button);
   act(() => { button.focus(); });
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   expect(area.scrollLeft).toBe(180);
   expect(probe.releaseList).toBeTypeOf('function');
 
@@ -1436,7 +1436,7 @@ it('keeps the pair, its draft, focus and pending request after a failed dock and
     expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toHaveAttribute('aria-valuenow', '30');
     expect(note).toHaveValue('draft');
     expect(note).toHaveFocus();
-    expect(shell.main.focusRequest?.pane).toBe('s2');
+    expect(shell.main.focusRequest?.place).toBe('side:s2');
     expect(drawingLog.commits!.every(commit => commit.focus !== 'platform-side-s2')).toBe(true);
   };
   const retry = await screen.findByRole('button', { name: '다시 시도' });

@@ -175,7 +175,7 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
   const arrivals = useRef(new Map<RecordPlace, Arrival>());
   const stackedArrival = useRef<Arrival>('stay');
   /** The panes of the drawn screens that were brought to their place, with what ends it. */
-  const followed = useRef(new Map<string, () => void>());
+  const followed = useRef(new Map<RecordPlace, () => void>());
 
   // Clean-ups run before any effect of the commit, so nothing of the new key is read or written while a follow of the old one goes on.
   useLayoutEffect(() => {
@@ -231,9 +231,9 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
     }
     for (const pane of JSON.parse(panes) as string[]) {
       const element = elementOf(null, pane);
-      if (followed.current.has(pane) || !element) continue;
       const record = recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
-      followed.current.set(pane, keepPlace(element, record, place, arrivals.current.get(record) ?? arrival.current));
+      if (followed.current.has(record) || !element) continue;
+      followed.current.set(record, keepPlace(element, record, place, arrivals.current.get(record) ?? arrival.current));
       arrivals.current.delete(record);
     }
   }, [tab, key, first, panes]);

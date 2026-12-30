@@ -32,7 +32,7 @@ it('follows the focused record across close, Back and Forward for seeded pane ID
   for (let seed = 1; seed <= 9; seed++) {
     const below = random(seed);
     const id = `pane-${below(1000)}`;
-    const base = { owner: 'owner', tab: 'tab', first: true };
+    const base = { owner: 'owner', tab: 'tab', first: true, firstRoute: '/analysis' };
     const pair = { ...base, sides: [{ id, screen: { menuId: 'analysis', query: '', params: {} } }] };
     const promoted = { ...base, firstId: id, sides: [] };
     let focused = id;
@@ -41,7 +41,7 @@ it('follows the focused record across close, Back and Forward for seeded pane ID
     focus.bind(pair);
     for (const [entry, history, role] of [[promoted, false, ''], [pair, true, id], [promoted, true, '']] as const) {
       focus.accept(entry, { history });
-      expect(focus.get()).toEqual({ tab: 'tab', pane: role, focus: 'give', follows: true });
+      expect(focus.get()).toEqual({ tab: 'tab', place: `side:${id}`, focus: 'give', follows: true });
       focus.end();
       focused = role;
     }

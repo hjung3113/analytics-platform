@@ -8,13 +8,20 @@
  * Dock ready / waiting / failed | delivery of list or code, dock failure, Retry
  */
 
-import { act, fireEvent, waitFor, within } from '@testing-library/react';
+import { PlatformLink, useTabWork } from '@ap/kernel';
+import { drawnPane, useTabDisplay } from '@ap/kernel/host';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import * as fc from 'fast-check';
+import { useLayoutEffect, useState } from 'react';
 import { expect, it, vi } from 'vitest';
+import { BoardSurface } from '../../board/BoardSurface';
+import { legacyBoard, legacySheet, seedLegacy } from '../../board/__fixtures__/legacyBoard';
+import { dropIdleBoardSessionsForTests } from '../../board/boardSession';
+import { BOARD_LAYOUT_ENGINE_KEY } from '../../board/layoutEngine';
 import * as shell from '../../tabs/__tests__/test-support';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
 import { tabDockModule } from '../usePanes';
-import { dock, first, geometry, group, MAIN_CARD_ID, probe, readDrawing, resize, seed, side, split } from './test-support';
+import { address, dock, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, seed, side, split } from './test-support';
 
 vi.mock('@ap/components/dock', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/components/dock')>();
@@ -221,6 +228,24 @@ const seeds = (process.env.PANE_FOCUS_SEEDS ?? '5067').split(',').map(Number);
 const runs = Number(process.env.PANE_FOCUS_RUNS ?? 36);
 const replay = process.env.PANE_FOCUS_PATH;
 
+function RecordWork() {
+  const work = useTabWork<string>();
+  const [value, setValue] = useState(work?.left ?? '');
+  const keep = work?.keep;
+  useLayoutEffect(() => { keep?.(value, false); }, [keep, value]);
+  return <input aria-label="Record work" value={value} onChange={event => { setValue(event.target.value); }} />;
+}
+
+function RecordDisplay() {
+  const display = useTabDisplay<string>('record-sequence');
+  const [value, setValue] = useState(display?.left ?? '');
+  const keep = display?.keep;
+  useLayoutEffect(() => { keep?.(value); }, [keep, value]);
+  return <input aria-label="Record display" value={value} onChange={event => { setValue(event.target.value); }} />;
+}
+
+function BoardRecordOutlet() { return null; }
+
 function mountTab(withHistory: boolean) {
   const arrange = () => seed(split(group(['p0']), ...ids.map(id => group([id]))), ids,
     [split(group(['p0']), group(['s1']), group(['s3']))]);
@@ -291,7 +316,8 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         // A press, a key or a step in the history that ends the request gives nothing.
         const ended = ['pointerdown', 'keydown', 'popstate'].includes(window.event?.type ?? '');
         if (!next && !ended && focusRequest?.focus === 'give') {
-          const card = focusRequest.pane === '' ? first() : side(focusRequest.pane);
+          const role = drawnPane(focusRequest.place, shell.main.first, id => shell.main.sides.some(pane => pane.id === id));
+          const card = role === undefined ? null : role === '' ? first() : side(role);
           if (card?.contains(document.activeElement)) givenCard = card;
         }
         focusRequest = next;
@@ -652,6 +678,71 @@ function sizesForDrawing() {
   return [...getArea().querySelectorAll<HTMLElement>(sizeSelector)].filter(visible);
 }
 
+it('keeps the working mark and skip target on the last worked record after leaving the cards', async () => {
+  seed(split(group(['p0']), group(['s1'])), ['s1'], undefined, 'p0', true);
+  await act(async () => { pushSides([{ id: 's1', screen: address('a') }]); });
+  await within(side('s1')).findByRole('textbox', { name: 'a note' });
+  fireEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  const field = await within(first()).findByRole('textbox', { name: 'a note' });
+  act(() => { field.focus(); });
+  const rail = screen.getByRole('button', { name: /검색/ });
+  const skip = screen.getByRole('link', { name: '본문으로 건너뛰기' });
+  const steps = fc.sample(fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }), { seed: 4523, numRuns: 2 }).flat();
+  for (const activateSkip of [true, ...steps]) {
+    act(() => { rail.focus(); });
+    await shell.go(() => history.back());
+    expect(document.activeElement === rail, document.activeElement?.outerHTML.slice(0, 250)).toBe(true);
+    expect(side('s1')).toHaveAttribute('data-working', 'true');
+    if (activateSkip) {
+      fireEvent.click(skip);
+      expect(document.activeElement === side('s1')).toBe(true);
+      act(() => { rail.focus(); });
+    }
+    await shell.go(() => history.forward());
+    expect(document.activeElement === rail).toBe(true);
+  }
+});
+
+it.each([
+  ['/mars/a', '/mars/b', 'b note'],
+  ['/mars/item/one', '/mars/item/two', 'item note'],
+])('focuses the first page title after jumping back to %s across a path and side-set change', async (from, to, note) => {
+  await shell.start(from);
+  await shell.beside('c');
+  await act(async () => { shell.host.navigate(to, { focus: 'page' }); });
+  const field = await within(first()).findByRole('textbox', { name: note });
+  act(() => { field.focus(); });
+  await shell.go(() => history.go(-2));
+  expect(shell.main.sides).toHaveLength(0);
+  expect(document.activeElement === within(first()).getByRole('heading', { level: 1 })).toBe(true);
+});
+
+it('reveals a card given focus in a short stacked pair without scrolling inside it', async () => {
+  geometry.width = 500;
+  seed(split(group(['p0']), group(['s1'])), ['s1'], undefined, 'p0', true);
+  await within(side('s1')).findByRole('textbox');
+  const area = getArea();
+  Object.defineProperties(area, { clientHeight: { value: 390 }, scrollHeight: { value: 808 } });
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this === area) return new DOMRect(0, 0, 500, 390);
+    if (this === side('s1')) return new DOMRect(0, 408 - area.scrollTop, 500, 400);
+    return new DOMRect(0, 0, geometry.width, 700);
+  });
+  fireEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  const field = await within(first()).findByRole('textbox', { name: 'b note' });
+  fireEvent.wheel(first());
+  first().scrollTop = 149;
+  fireEvent.scroll(first());
+  act(() => { field.focus(); });
+  await shell.go(() => history.back());
+  expect(document.activeElement === side('s1')).toBe(true);
+  expect(area.scrollTop).toBe(408);
+  expect(side('s1').querySelector<HTMLElement>('[data-side-scroll]')?.scrollTop).toBe(149);
+  area.scrollTop = 0;
+  fireEvent.click(screen.getByRole('link', { name: '본문으로 건너뛰기' }));
+  expect(area.scrollTop).toBe(408);
+});
+
 it.each([
   ['pair', 1208, split(group(['p0']), group(['s1'])), ['s1']],
   ['stacked pair', 500, split(group(['p0']), group(['s1'])), ['s1']],
@@ -729,3 +820,378 @@ it('leaves focus and scroll in a card with the same role during promotion and tr
   await shell.go(() => history.forward());
   check();
 });
+
+const recordLayouts = [
+  { name: 'dock of four', width: 1208, sides: ['s1', 's2', 's3'], groups: [['p0', 's1'], ['s2', 's3']] },
+  { name: 'dock of three', width: 1208, sides: ['s1', 's2'], groups: [['p0'], ['s1'], ['s2']] },
+  { name: 'pair', width: 1208, sides: ['s1'], groups: [['p0'], ['s1']] },
+  { name: 'stacked pair', width: 500, sides: ['s1'], groups: [['p0'], ['s1']] },
+];
+
+type RecordGroup = { records: string[]; front: string };
+type RecordFocus = { record: string; on: 'card' | 'title' | 'tab' | 'size' | 'link' } | 'outside' | 'body';
+
+it('follows the lasting values through a first-screen promotion (generated record sequences)', async () => {
+  const randomSeed = Number(process.env.RECORD_SEQUENCE_SEED ?? 452307);
+  const scenario = fc.record({
+    offset: fc.integer({ min: 30, max: 190 }),
+    work: fc.stringMatching(/^[a-z]{1,5}$/),
+    extras: fc.array(fc.constantFrom('rail', 'skip', 'scroll'), { maxLength: 3 }),
+  });
+  const examples = fc.sample(scenario, { seed: randomSeed, numRuns: recordLayouts.length });
+
+  for (const [index, { name, width, sides, groups }] of recordLayouts.entries()) {
+    const { offset, work, extras } = examples[index]!;
+    geometry.width = width;
+    resetLiveTabsForTests();
+    installGeometry();
+    const regularBox = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+    if (width === 500) {
+      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+        if (this === getArea()) return new DOMRect(0, 0, 500, 390);
+        if (this.matches('[data-side-screen]')) return new DOMRect(0, 408 - getArea().scrollTop, 500, 400);
+        return regularBox.call(this);
+      });
+    }
+    const installStack = () => {
+      if (width !== 500) return;
+      const area = getArea();
+      const limit = () => area.classList.contains('flex-col') ? 418 : 0;
+      let top = 0;
+      Object.defineProperties(area, {
+        clientHeight: { value: 390 },
+        scrollHeight: { get: () => 390 + limit() },
+        scrollTop: {
+          get: () => { top = Math.min(top, limit()); return top; },
+          set: (value: number) => { top = Math.min(Math.max(value, 0), limit()); },
+        },
+      });
+    };
+    vi.mocked(HTMLElement.prototype.scrollTo).mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number, y?: number) {
+      this.scrollTop = typeof options === 'number' ? y ?? this.scrollTop : options?.top ?? this.scrollTop;
+    });
+    shell.inPage.draw = menu => <><PlatformLink href={menu === 'item' ? '/mars/b?v=1' : '/mars/item/one?v=1'}>Follow record link</PlatformLink><RecordWork /><RecordDisplay /></>;
+    const withBoard = sides.length === 3;
+    if (withBoard) {
+      localStorage.setItem(BOARD_LAYOUT_ENGINE_KEY, 'grid');
+      seedLegacy(legacyBoard([legacySheet('board', { layout: '1x2', panes: [address('a'), address('c')] })]));
+    }
+    let view = seed(split(...groups.map(records => group(records))), sides, undefined, 'p0', true);
+    let boardMaximized = false;
+    const board = () => screen.getByRole('region', { name: 'Independent board' });
+    const showBoard = () => {
+      view.rerender(shell.app(shell.session, { before: <section aria-label="Independent board">
+        <BoardSurface sheetId="board" onSheetChange={() => {}} arrivalKey="board" windowed Outlet={BoardRecordOutlet} />
+      </section> }));
+    };
+    if (withBoard) showBoard();
+    installStack();
+    const outside = () => screen.getByRole('button', { name: /검색/ });
+    const skip = () => screen.getByRole('link', { name: '본문으로 건너뛰기' });
+    const trace: string[] = [`${name}, seed ${randomSeed}`];
+    let firstRecord = 'p0';
+    let firstMenu = 'a';
+    let working = 'p0';
+    let focus: RecordFocus = 'body';
+    let enlarged: string | null = null;
+    let sharedOffset = 0;
+    let arrangement: RecordGroup[] = groups.map(records => ({ records, front: records[0]! }));
+    const offsets = new Map<string, number>();
+    const keptWork = new Map<string, string>();
+    const card = (record: string) => record === firstRecord ? first() : side(record);
+    const title = () => first().querySelector('h1');
+    const tab = (record: string) => dock()?.querySelector<HTMLElement>(`[data-tab-panel-id="${record}"]`);
+    const port = (record: string) => record === firstRecord ? first() : card(record)?.querySelector<HTMLElement>('[data-side-scroll]');
+    const front = () => arrangement.filter(g => enlarged === null || g.records.includes(enlarged)).map(g => g.front);
+    const size = (record: string) => card(record).querySelector<HTMLElement>(sizeSelector)!;
+    const focusElement = () => {
+      if (focus === 'outside') return outside();
+      if (focus === 'body') return document.body;
+      const { record, on } = focus;
+      if (on === 'title') return title();
+      if (on === 'tab') return tab(record);
+      if (on === 'size') return size(record);
+      if (on === 'link') return within(card(record)).getByRole('link', { name: 'Follow record link' });
+      return card(record);
+    };
+    const select = (record: string) => {
+      arrangement = arrangement.map(g => g.records.includes(record) ? { ...g, front: record } : g);
+      working = record;
+    };
+    const remove = (record: string) => {
+      arrangement = arrangement.flatMap(g => {
+        const records = g.records.filter(id => id !== record);
+        return records.length ? [{ records, front: g.front === record ? records[0]! : g.front }] : [];
+      });
+      offsets.delete(record);
+    };
+    const check = async (step: string) => {
+      trace.push(step);
+      const context = trace.join(' → ');
+      const records = arrangement.flatMap(g => g.records);
+      await shell.settle();
+      expect(shell.main.first ?? 'p0', context).toBe(firstRecord);
+      expect(shell.main.sides.map(s => s.id).sort(), context).toEqual(records.filter(id => id !== firstRecord).sort());
+      expect(title()?.textContent, context).toBe(`메뉴 ${firstMenu}`);
+      expect(readDrawing().cards.map(c => c.id).sort(), `duplicate or missing card: ${context}`).toEqual(records.map(id => card(id)?.id).sort());
+      const drawing = readDrawing();
+      if (withBoard) {
+        expect(within(board()).getByRole('region', { name: '칸 2 · 분석 Context' })).toBeInTheDocument();
+        expect(Boolean(within(board()).queryByRole('button', { name: '원래 크기로' })), `board maximize: ${context}`).toBe(boardMaximized);
+      }
+      if (width === 500) expect(getArea().scrollTop, `shared reveal: ${context}`).toBe(sharedOffset);
+      if (drawing.dockHidden === false) {
+        expect(drawing.groups.map(g => g.tabs.map(t => t.pane)), `arrangement: ${context}`).toEqual(arrangement.map(g => g.records));
+        expect(drawing.groups.map(g => g.tabs.find(t => t.active)?.pane), `group fronts: ${context}`).toEqual(arrangement.map(g => g.front));
+      } else {
+        expect(arrangement.every(g => g.records.length === 1) && records.length <= 2, `plain arrangement: ${context}`).toBe(true);
+        expect(drawing.stack, `stack: ${context}`).toBe(width === 500 && records.length === 2);
+      }
+      expect(front().filter(id => size(id)?.getAttribute('aria-label') === '원래 크기로'), `maximized group: ${context}`)
+        .toEqual(enlarged === null ? [] : front());
+      expect(records.filter(id => visible(card(id))).sort(), `visible fronts: ${context}`).toEqual(front().sort());
+      expect(document.activeElement === focusElement(), `focus (${JSON.stringify(focus)}, got ${document.activeElement?.outerHTML.slice(0, 200)}): ${context}`).toBe(true);
+      expect(shell.main.sideFocus.get(), `settled request: ${context}`).toBeNull();
+      if (records.length > 1) {
+        const marked = front().includes(working) ? working : front()[0];
+        expect(front().filter(id => card(id).dataset.working === 'true'), `working mark: ${context}`).toEqual([marked]);
+      }
+      for (const id of front()) {
+        expect(port(id)?.scrollTop, `inner offset of ${id}: ${context}`).toBe(offsets.get(id) ?? 0);
+        for (const label of ['Record work', 'Record display']) {
+          const field = card(id).querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+          expect(field?.value, `${label} for ${id}: ${context}`).toBe(keptWork.get(id) ?? '');
+        }
+      }
+    };
+    const scroll = (record: string, top: number) => {
+      const element = port(record)!;
+      fireEvent.wheel(element);
+      element.scrollTop = top;
+      fireEvent.scroll(element);
+      offsets.set(record, top);
+    };
+    const writeWork = (record: string) => {
+      for (const label of ['Record work', 'Record display']) {
+        fireEvent.change(within(card(record)).getByRole('textbox', { name: label }), { target: { value: work } });
+      }
+      keptWork.set(record, work);
+    };
+    const activateSkip = async () => {
+      const to = front().includes(working) ? working : front()[0]!;
+      fireEvent.click(skip());
+      focus = { record: to, on: 'card' };
+      working = to;
+      if (width === 500 && to !== firstRecord) sharedOffset = 408;
+      await check('skip');
+    };
+
+    try {
+      await within(first()).findByRole('link', { name: 'Follow record link' });
+      if (withBoard) {
+        fireEvent.click(await within(board()).findByRole('button', { name: '칸 2 최대화' }));
+        boardMaximized = true;
+        act(() => { outside().focus(); });
+        focus = 'outside';
+      }
+      await check('initial');
+      if (groups[0]!.includes('s1')) {
+        click(tab('s1')!, true);
+        select('s1');
+        focus = { record: 's1', on: 'tab' };
+        await check('select successor');
+        click(tab('p0')!, true);
+        select('p0');
+        focus = { record: 'p0', on: 'tab' };
+        await check('return to original tab');
+      }
+      // Give a surviving record work before the role change.
+      await act(async () => { shell.main.sideFocus.ask('s1'); });
+      select('s1');
+      focus = { record: 's1', on: 'card' };
+      if (width === 500) sharedOffset = 408;
+      await check('choose successor');
+      writeWork('s1');
+      scroll('s1', offset);
+      await check('work and scroll successor');
+
+      if (groups[0]!.includes('s1')) {
+        click(tab('p0')!, true);
+        select('p0');
+        focus = { record: 'p0', on: 'tab' };
+        await check('show first close control');
+      }
+      act(() => { outside().focus(); });
+      focus = 'outside';
+      await check('move focus outside');
+      const beforeClose = arrangement;
+      await shell.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+      remove('p0');
+      firstRecord = 's1';
+      firstMenu = 'b';
+      working = 's1';
+      sharedOffset = 0;
+      await check('close first');
+      const promoted = arrangement;
+      await shell.go(() => history.back());
+      firstRecord = 'p0';
+      firstMenu = 'a';
+      arrangement = beforeClose;
+      focus = { record: 'p0', on: 'title' };
+      working = 'p0';
+      await check('Back');
+      await shell.go(() => history.forward());
+      firstRecord = 's1';
+      firstMenu = 'b';
+      arrangement = promoted;
+      focus = { record: 's1', on: 'title' };
+      working = 's1';
+      await check('Forward');
+
+      for (const action of extras) {
+        if (action === 'skip') await activateSkip();
+        if (action === 'rail') {
+          act(() => { outside().focus(); });
+          focus = 'outside';
+          await check('generated rail focus');
+        }
+        if (action === 'scroll') {
+          scroll('s1', offset + 1);
+          await check('generated inner scroll');
+        }
+      }
+
+      if (size('s1')) {
+        click(size('s1'), true);
+        enlarged = 's1';
+        focus = { record: 's1', on: 'size' };
+        working = 's1';
+        await check('maximize');
+      }
+      const link = within(first()).getByRole('link', { name: 'Follow record link' });
+      act(() => { link.focus(); });
+      await shell.click(link);
+      firstMenu = 'item';
+      offsets.delete('s1');
+      keptWork.delete('s1');
+      focus = { record: 's1', on: 'title' };
+      working = 's1';
+      await check('ordinary path-only link');
+      if (enlarged) {
+        click(size('s1'), true);
+        enlarged = null;
+        focus = { record: 's1', on: 'size' };
+        await check('restore');
+      }
+
+      const beforeOpen = arrangement;
+      const openedMenu = 'a';
+      expect(await shell.beside(openedMenu)).toBe(true);
+      // The SDK allocates the new record ID. The model supplies its group and front.
+      const opened = shell.main.sides.find(s => s.screen.menuId === openedMenu)!.id;
+      arrangement = [arrangement[0]!, { records: [opened], front: opened }, ...(sides.length === 3 ? arrangement.slice(1) : [])];
+      focus = { record: opened, on: 'card' };
+      working = opened;
+      if (width === 500) sharedOffset = 408;
+      await check('open beside');
+      if (width === 500) {
+        getArea().scrollTop = 0;
+        sharedOffset = 0;
+        await check('manually scroll shared stack');
+        await activateSkip();
+      }
+      const afterOpen = arrangement;
+      act(() => { within(first()).getByRole('link', { name: 'Follow record link' }).focus(); });
+      focus = { record: 's1', on: 'link' };
+      working = 's1';
+      await check('focus first before combined history jump');
+      await shell.go(() => history.go(-2));
+      firstMenu = 'b';
+      arrangement = beforeOpen;
+      focus = { record: 's1', on: 'title' };
+      sharedOffset = 0;
+      await check('Back over path and sides');
+      if (size('s1')) {
+        click(size('s1'), true);
+        enlarged = 's1';
+        focus = { record: 's1', on: 'size' };
+        await check('maximize before combined Forward');
+        act(() => { within(first()).getByRole('link', { name: 'Follow record link' }).focus(); });
+      }
+      await shell.go(() => history.go(2));
+      firstMenu = 'item';
+      arrangement = afterOpen;
+      focus = { record: 's1', on: 'title' };
+      await check('Forward over path and sides');
+      if (enlarged) {
+        click(size('s1'), true);
+        enlarged = null;
+        focus = { record: 's1', on: 'size' };
+        await check('restore after combined Forward');
+      }
+
+      if (width === 500) {
+        scroll('s1', offset);
+        scroll(opened, offset + 1);
+        getArea().scrollTop = offset;
+        sharedOffset = offset;
+        await check('scroll the stack and both inner ports');
+        const link = within(first()).getByRole('link', { name: 'Follow record link' });
+        act(() => { link.focus(); });
+        await shell.click(link);
+        firstMenu = 'b';
+        offsets.delete('s1');
+        await check('path only with shared scroll');
+      }
+      await act(async () => { expect(shell.main.closeSide(opened)).toBe(true); });
+      remove(opened);
+      sharedOffset = 0;
+      await check('close beside');
+
+      if (sides.length === 3) {
+        click(tab('s3')!, true);
+        select('s3');
+        focus = { record: 's3', on: 'tab' };
+        await check('switch a group front after promotion');
+        click(size('s3'), true);
+        enlarged = 's3';
+        focus = { record: 's3', on: 'size' };
+        await check('maximize the switched group');
+        click(size('s3'), true);
+        enlarged = null;
+        await check('restore the switched group');
+        act(() => { tab('s3')!.focus(); });
+        fireEvent.keyDown(tab('s3')!, { key: 'Delete' });
+        remove('s3');
+        focus = { record: 's2', on: 'card' };
+        working = 's2';
+        await check('Delete the front of a group after promotion');
+        writeWork('s2');
+        scroll('s2', offset);
+        await check('record-local work and scroll before reload');
+      }
+
+      await activateSkip();
+      view.unmount();
+      view.container.remove();
+      resetLiveTabsForTests();
+      if (withBoard) dropIdleBoardSessionsForTests();
+      view = shell.mount();
+      if (withBoard) {
+        showBoard();
+        boardMaximized = false;
+      }
+      installStack();
+      focus = 'body';
+      working = firstRecord;
+      enlarged = null;
+      offsets.clear();
+      keptWork.clear();
+      await check('reload the promoted entry');
+    } finally {
+      view.unmount();
+      view.container.remove();
+      shell.inPage.draw = null;
+    }
+  }
+}, 20_000);

@@ -1,12 +1,12 @@
 import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
-import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
+import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type Place, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
 import { isFocusUnclaimed, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, pairPlaces } from './settled';
-import { MAIN_PANE, paneElementId, sideSplit, type LoseFocus } from './sideSplit';
+import { MAIN_PANE, paneElementId, revealPane, sideSplit, type LoseFocus } from './sideSplit';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
 import { reloadApp } from './reload';
 import type { DockHeir } from './TabDock';
@@ -24,14 +24,17 @@ type DockView = ReturnType<typeof import('./tabDrawing').draw>;
 type Scope = { owner: string; tab: string | null; first?: string };
 /** Translate a drawing role through the address place it represents. */
 function paneIn(pane: string, first: string | undefined, drawing: Picture): string | undefined {
-  return drawnPane(recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane)), drawing.first,
+  return paneAt(recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane)), drawing);
+}
+function paneAt(place: Place, drawing: Picture): string | undefined {
+  return drawnPane(place, drawing.first,
     id => drawing.kind === 'pair' ? drawing.side === id : drawing.kind === 'dock' && drawing.ids.includes(id));
 }
 export type Picture = Scope & (
   | { kind: 'one' }
   | { kind: 'pair'; side: string; share: number; box: Box }
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
-      ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
+      ids: readonly string[]; requested: Place | null; working: Place; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
 
 type Failure = { rollback: Picture; revision: number } & (
@@ -47,9 +50,9 @@ function hiddenWithFocus(settled: PanePlaces): string | undefined {
 }
 type Request = NonNullable<NonNullable<ReturnType<typeof useMainTabOptional>>['focusRequest']>;
 /** Does what `request` asks for. Whether it is done. */
-function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElement, focused?: Element) => void): boolean {
-  if (!settled[request.pane]?.visible) return false;
-  const card = document.getElementById(paneElementId(request.pane));
+function answer(settled: PanePlaces, pane: string, request: Request, reveal: (card: HTMLElement, focused?: Element) => void): boolean {
+  if (!settled[pane]?.visible) return false;
+  const card = document.getElementById(paneElementId(pane));
   if (!card || card.hidden) return false;
   if (request.focus === 'keep') return true;
   const active = document.activeElement;
@@ -73,10 +76,10 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   /** An approval review stands over the panes. */ covered: boolean;
   /** The code of the tab list could not be loaded. */ gaveUp: boolean;
   /** The address has a menu screen. */ page: boolean;
-  area: RefObject<HTMLElement | null>; working: string;
+  area: RefObject<HTMLElement | null>; working: Place;
   resize?: ((tab: string, side: string, share: number) => void) | null;
   arrange?: (tab: string, tree: LayoutNode) => void;
-  onWork?: (pane: string) => void;
+  onWork?: (place: Place) => void;
   closePane?: (pane: string, onWritten?: () => void) => void;
   firstCloseReason?: string;
 }) {
@@ -108,7 +111,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if (!failure && key !== null && wantsDock && snapshot.status === 'failed') {
     failure = { kind: 'download', error: snapshot.error, revision, rollback: kept ?? alone() };
   }
-  const requested = request && (request.pane === MAIN_PANE || ids.includes(request.pane)) ? request.pane : null;
+  const requested = request?.place ?? null;
+  const requestedPane = requested === null ? undefined : drawnPane(requested, first, id => ids.includes(id));
   let view = kept;
   let current = false;
   if (kind === 'one' && (!covered || !page)) {
@@ -144,14 +148,12 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       });
       if (kept.length === 0) return { owner, tab, first, kind: 'one' };
       if (source.kind !== 'dock') return source;
-      const wasRequested = requested === null ? null : paneIn(requested, first, source) ?? null;
-      return source.part.fitPicture(source, measured, kept, wasRequested, paneIn(working, first, source) ?? source.working);
+      return source.part.fitPicture(source, measured, kept, requested, working);
     }
     if (source.kind !== 'dock' || source.first === first) return source;
     // Apply the same front request to the retained dock until the new set has its drawing.
-    const wasRequested = requested === null ? null : paneIn(requested, first, source) ?? null;
     return source.part.drawPicture(source, source.owner, source.tab, source.first, source.box, source.sheet,
-      source.ids.slice(1), wasRequested, paneIn(working, first, source) ?? source.working, source.part);
+      source.ids.slice(1), requested, working, source.part);
   }, [rollback, measured, view, owner, tab, first, ids, requested, working]);
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
@@ -186,7 +188,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // A dock layout effect acknowledges its actual commit. Capture moves that proof into the
   // failure before parent effects run. A concealed rollback is still available to the next draw.
   const committed = useRef<Picture | null>(null);
-  const restoreFocus = useRef<string | null>(null);
+  const restoreFocus = useRef<Place | null>(null);
   useInsertionEffect(() => { committed.current = null; restoreFocus.current = null; }, [owner, tab]);
   useLayoutEffect(() => {
     if (rollback || (exposed && !dock)) committed.current = rollback ?? picture;
@@ -221,19 +223,22 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const settled = shown && (!page || current || failure)
     ? Object.fromEntries(Object.entries(shown.places).filter(([pane]) => pane === MAIN_PANE || ids.includes(pane)))
     : null;
+  const visiblePlaces = shown?.places ?? ALONE;
+  const workingPane = drawnPane(working, first, id => id in visiblePlaces) ?? heirOf(visiblePlaces);
 
   // The boundary can reject the dock in the same commit that presents the cards.
   const dockCommitted = () => !dock || failure !== null || committed.current === dock;
   const reveal = (pane: HTMLElement, focused?: Element) => {
-    if (!scrolls || !dock || !area.current) return;
-    dock.part.revealPane(area.current, pane, focused);
+    if (!area.current) return;
+    if (shown?.kind === 'pair' && shown.stacked) revealPane(area.current, pane, focused, 'vertical');
+    else if (scrolls) revealPane(area.current, pane, focused);
   };
 
   /**
    * The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. `skip` is of the link to
    * the content: that shows the card too, and only in the tab it was pressed in.
    */
-  const lost = useRef<{ prefer: readonly string[]; dockHeir?: DockHeir; skip?: { owner: string; tab: string | null } } | null>(null);
+  const lost = useRef<{ prefer: readonly Place[]; dockHeir?: DockHeir; skip?: { owner: string; tab: string | null } } | null>(null);
   // Who loses the focus can draw apart from the shell, as the messages do.
   const [, wake] = useReducer((n: number) => n + 1, 0);
   const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = { prefer }; wake(); }, []);
@@ -251,22 +256,23 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     if (request?.focus === 'give' && sideFocus?.get() === request) return;
     const isLost = prefer ? isFocusUnclaimed() || hiddenWithFocus(places) !== undefined : !request && !covered && hiddenWithFocus(places) !== undefined;
     if (!isLost) return;
-    const card = document.getElementById(paneElementId(dockHeir?.(first, places) ?? heirOf(places, prefer ?? [])));
+    const preferred = prefer?.flatMap(place => drawnPane(place, first, id => id in places) ?? []);
+    const card = document.getElementById(paneElementId(dockHeir?.(first, places) ?? heirOf(places, preferred ?? [])));
     programmaticFocus(() => card?.focus({ preventScroll: true }));
     if (card && skip && document.activeElement === card) reveal(card);
   });
   // The list stores the tab that was drawn. Its report must catch up before the request can end.
   const sheet = shown?.kind === 'dock' ? dock?.sheet : null;
   const tree = sheet ? dock?.layout.tree : undefined;
-  const differs = !!(sheet && tree && requested !== null && part?.needsConfirmation(sheet, requested));
+  const differs = !!(sheet && tree && requestedPane !== undefined && part?.needsConfirmation(sheet, requestedPane));
   useEffect(() => {
     if (differs && canWrite && committed.current === dock && sheet && tree && sideFocus?.get() === request) arrange?.(sheet.id, tree);
   }, [differs, canWrite, dock, sheet, tree, arrange, request, sideFocus]);
 
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {
-    if (dockCommitted() && request && sideFocus?.get() === request && settled && answer(settled, request, reveal) && (!differs || failure)) {
-      onWork?.(request.pane);
+    if (dockCommitted() && request && sideFocus?.get() === request && settled && requestedPane !== undefined && answer(settled, requestedPane, request, reveal) && (!differs || failure)) {
+      onWork?.(request.place);
       sideFocus.end(request);
     }
   });
@@ -279,7 +285,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && instance !== null && mainSeenIn !== instance) setMainSeenIn(instance);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, loseFocus, onPersonActs, picture: exposed,
+    shown, loseFocus, onPersonActs, picture: exposed, workingPane,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {
@@ -289,9 +295,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
         wake();
         return;
       }
-      const places = shown?.places ?? ALONE;
-      const card = document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])));
-      card?.focus();
+      const card = document.getElementById(paneElementId(heirOf(visiblePlaces, [workingPane, MAIN_PANE, ...ids])));
+      card?.focus({ preventScroll: true });
       if (card && document.activeElement === card) reveal(card);
     },
     main: (render: (body: ReactNode) => ReactElement<ComponentProps<'main'>>, reviewCopy: boolean) => {

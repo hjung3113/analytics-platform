@@ -180,7 +180,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
 
   const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({
     owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined,
-    firstId: first(owner), sides: sides(owner),
+    firstId: first(owner), firstRoute: entry.arrival.url.split('?')[0] ?? '', sides: sides(owner),
   });
   function announce() {
     for (const listener of listeners) listener();

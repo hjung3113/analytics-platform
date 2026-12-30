@@ -361,7 +361,7 @@ describe('unsaved input in the side screen (#4523)', () => {
 
   describe('the one request for the focus, beside the accepted address', () => {
     const ids = () => tabs.sides.map(({ id }) => id);
-    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.pane, tabs.focusRequest.follows];
+    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.place === 'main' ? '' : tabs.focusRequest.place.slice(5), tabs.focusRequest.follows];
     /** The pane that has the focus, as a shell tells it. */
     let focused: string | null;
     let leaveShell: () => void;
@@ -415,13 +415,24 @@ describe('unsaved input in the side screen (#4523)', () => {
       done();
       focused = '';
       await go(-1);
-      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, pane: '', follows: true, focus: 'keep' }]);
+      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, place: 'main', follows: true, focus: 'keep' }]);
       await go(1);
-      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, pane: '', follows: true, focus: 'keep' });
+      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, place: 'main', follows: true, focus: 'keep' });
       // The screens are the same ones, so nothing is asked.
       await go(-1);
       await go(-1);
       expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
+    it('gives the destination title focus when a history jump replaces the first screen and its sides', async () => {
+      start();
+      opened(third);
+      act(() => { left().navigate('/mars/second', { focus: 'page' }); });
+      done();
+      focused = '';
+      await go(-2);
+      expect(ids()).toEqual([]);
+      expect(left().pageNavigation.consume('/mars/first')).toBe('page');
     });
 
     it('S4: with nothing focused there is no screen to keep in sight', async () => {
@@ -509,7 +520,7 @@ describe('unsaved input in the side screen (#4523)', () => {
       expect(asked()).toBeNull();
       attach();
       expect(asked()).toBeNull();
-      expect(opened(third)).toBe(tabs.focusRequest?.pane);
+      expect(`side:${opened(third)}`).toBe(tabs.focusRequest?.place);
     });
 
     it('L23: an opening before the first shell listens waits for it, stays as StrictMode repeats its effects, and ends as it is hidden', async () => {
