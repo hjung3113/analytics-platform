@@ -1,13 +1,31 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
 import { layoutOf, moveSheet, setTree } from '../../board/boardModel';
-import { closeTab, MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, type LiveTabs, type ShownTab } from '../liveTabs';
+import { closeTab, MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, withTree, type LiveTabs, type ShownTab } from '../liveTabs';
 import { landMove, planMove, stopOf, type MenuFacts, type TabAction, type TabMove, type TabsState } from '../tabMoves';
 import { nameOf, STATES, TABLE, type Action, type Focus, type State, type Write } from './tabTable';
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const addressOf = ({ menuId, query }: PaneScreen) => `/${menuId}${query}`;
 const facts: MenuFacts = { startMenuId: 'start', rowOf: id => (id.endsWith('-detail') ? id.replace('-detail', '') : undefined), addressOf };
+
+it.each(['grouped', 'resized'])('duplicates the %s drawing of a promoted tab', arrangement => {
+  const tab = 'a';
+  const pair = { tab, first: 'b', screens: [screen('b'), screen('c')], sideIds: ['c'] };
+  const before = startTabs(null, { tab, screens: [screen('a'), ...pair.screens], sideIds: ['b', 'c'] });
+  const promoted = showTab(before, pair);
+  const tabs = arrangement === 'grouped'
+    ? withTree(promoted, tab, { type: 'group', panes: ['b', 'c'], active: 'c' })
+    : withShare(promoted, tab, 61);
+  const original = tabs.board.sheets[0];
+  const move = planMove({ tabs, shown: pair, last: null }, { do: 'duplicate', id: tab, newId: 'copy' }, facts);
+  const sheets = landMove(move, tabs, 'copy', false).tabs!.board.sheets;
+  expect(sheets[0]).toEqual(original);
+  expect(sheets[1].panes.map(({ id }) => id)).toEqual(['b', 'c']);
+  expect(sheets[1].tree).toEqual(original.tree);
+  expect(sheets[1].first).toBeUndefined();
+  expect(sheets[1].originalPane).toBeUndefined();
+});
 
 /** What the entry shows after `move`, as Kernel writes it: a new tab or the shown one arrives at `menu`. */
 function carryOut(state: TabsState, move: TabMove, menu: string, { callerGone = false, newId = 'new' } = {}) {

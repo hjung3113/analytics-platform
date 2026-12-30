@@ -173,6 +173,9 @@ it('closes the pinned live editor on the first Escape with its focused pin toolt
   await user.keyboard('{Enter}');
   const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
   expect(unpin).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.tab();
+  expect(unpin).toHaveFocus();
   expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정 해제');
 
   await user.keyboard('{Escape}');

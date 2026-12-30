@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
-import type { PaneScreen } from '@ap/kernel/host';
+import type { PaneScreen, Place } from '@ap/kernel/host';
 import { testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
 import { TabDock, draw, ready as dockReady } from '../../frame/TabDock';
@@ -195,15 +195,15 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
     function Harness({ sheet, address = sheet }: { sheet: Sheet; address?: Sheet }) {
       const area = useRef<HTMLDivElement>(null);
       const shownTab = useRef<string | null>(sheet.id);
-      const restoreFocus = useRef<string | null>(null);
+      const restoreFocus = useRef<Place | null>(null);
       shownTab.current = sheet.id;
       const menus = address.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
       const ids = sheet.panes.map((pane, index) => index === 0 ? MAIN_PANE : pane.id);
       const layout = draw({ sheet, paneIds: ids }, { width: 1200, height: 700 }, null, null, MAIN_PANE);
-      const drawing = { sheet, ids, layout, requested: null, working: MAIN_PANE };
+      const drawing = { sheet, ids, layout, requested: null, working: 'main' as const };
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
-          <TabDock tab={sheet.id} shownTab={shownTab} drawing={drawing} menus={menus} working={MAIN_PANE} hidden={false}
+          <TabDock tab={sheet.id} shownTab={shownTab} drawing={drawing} menus={menus} working="main" hidden={false}
             restoreFocus={restoreFocus} onMaximized={noop} onArrange={onArrange} onWork={noop} onClose={(_, onWritten) => { onWritten?.(); }} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;
