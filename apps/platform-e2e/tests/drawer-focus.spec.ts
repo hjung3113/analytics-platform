@@ -212,7 +212,8 @@ test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초�
     });
 
     await page.goto(path);
-    await page.getByText(voc.display_id, { exact: true }).first().click();
+    const opener = page.getByRole('table', { name: 'VOC 목록' }).getByRole('button', { name: voc.title });
+    await opener.press('Enter');
 
     const drawer = page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog');
     await expect(drawer).toBeVisible();

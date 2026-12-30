@@ -48,7 +48,7 @@ describe('SeverityBadge', () => {
   it.each(cases)('keeps the default pill of $severity exactly as it was', ({ severity }) => {
     const { container } = render(<SeverityBadge severity={severity} />);
     expect(container.firstElementChild?.className).toBe(
-      `inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold before:invisible before:-mr-1.5 before:w-0 before:self-baseline before:content-['x'] text-severity-${severity}-label bg-(--status-badge-tint)`,
+      `inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold before:invisible before:-mr-1.5 before:w-0 before:self-baseline before:content-['x'] text-severity-${severity}-label bg-(--status-badge-tint) row-tinted-label`,
     );
   });
 

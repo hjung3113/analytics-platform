@@ -8,7 +8,10 @@ import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, ty
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { MCC_BASES } from '../basis';
-import { MCC_BARS_DICTIONARY, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import {
+  MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
+  mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
+} from '../endpoints';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
@@ -850,6 +853,101 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
   vi.stubGlobal('localStorage', storage);
   load(async req => fixture(req, bars ? 'bars' : 'empty'), [EQ], { to: SHORT_TO });
   await wait(() => expect([...host.querySelectorAll('[role="status"] span')].some(node => node.textContent === count)).toBe(true));
+});
+
+it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending comparison jump only while its Lot remains (%s)', async action => {
+  const origin = wallClockEpochMs(FROM)!;
+  const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
+  const late = chunks.at(-1)!.fromMs + 15 * 60_000;
+  const motion = { type: 'bar', moduleId: 'pm', fromId: null, toId: null, motion: 'Purge' } as const;
+  const early = { ...motion, id: 'early', motion: 'Vent', start: origin + 2_000, end: origin + 3_000 };
+  const bars = ['a', 'b', 'c'].map((id, i) => ({
+    ...motion, id, start: late + i * 5_000, end: late + i * 5_000 + 2_000,
+  }));
+  const visits = bars.map(({ id }) => ({
+    visitId: id, waferName: `W-${id}`, lotId: id.toUpperCase(),
+    enteredAt: origin, leftAt: late + 30_000, enteredState: 'known', leftState: 'known',
+  }));
+  let finish: (() => void) | undefined;
+  await import('../compare/ComparePanel');
+  load(async req => {
+    switch (req.endpoint) {
+      case 'mcc.summary':
+        return good(chunks.map(chunk => ({
+          ...motion, from: chunk.from, to: chunk.to, version: 'fixture-v1', moduleName: 'PM1', moduleType: 'PM',
+          motion: chunk.from === FROM ? 'Vent' : 'Purge', started: chunk.from === FROM ? 1 : 3, busyMs: chunk.from === FROM ? 1_000 : 6_000,
+        })));
+      case 'mcc.bars':
+        if ((req.params as MccBarsParams).from === FROM) return new Promise(resolve => {
+          finish = () => resolve(good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
+        });
+        return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+      case 'mcc.waferVisits':
+        return good(packColumnarRows(visits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+      case 'mcc.waferLinks':
+        return good(packColumnarRows((req.params as MccBarsParams).from === FROM
+          ? [{ barId: early.id, visitId: 'b', state: 'wafer' }]
+          : bars.map(({ id }) => ({ barId: id, visitId: id, state: 'wafer' })),
+        { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+      case 'mcc.lotVisits':
+        return good(packColumnarRows(visits.filter(({ visitId }) => visitId === (req.params as { visitId: string }).visitId),
+          { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+      case 'mcc.visitMotions': {
+        const [visitId] = (req.params as { visitIds: string[] }).visitIds;
+        const motions = [...visitId === 'b' ? [early] : [], ...bars.filter(({ id }) => id === visitId)];
+        return good(packColumnarRows(motions.map(bar => ({ ...bar, visitId })), { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+      }
+      default: throw new Error(req.endpoint);
+    }
+  });
+  const press = (name: string) => act(() => {
+    const button = namedButton(name);
+    expect(!!button, name).toBe(true);
+    button?.click();
+  });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight'); key('Enter');
+  act(() => namedButton('패널 추가')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  const compareItem = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    .find(item => item.textContent?.trim() === 'wafer / Lot 비교');
+  await wait(() => expect(!!compareItem()).toBe(true));
+  act(() => compareItem()?.click());
+  await wait(() => expect(!!namedButton('시간선에서 보기')).toBe(true));
+  key('Home'); key('ArrowRight'); key('Enter');
+  await wait(() => expect(!!namedButton('Lot B 추가') && !namedButton('Lot B 추가')?.hasAttribute('aria-haspopup')).toBe(true));
+  press('Lot B 추가');
+  await wait(() => expect(host.textContent?.includes('차이 없음')).toBe(true));
+  press('다음 wafer');
+  await wait(() => expect(host.textContent?.includes('W-b · 2초')).toBe(true));
+  press('이전 Motion');
+  await wait(() => expect(host.textContent?.includes('Vent 1번째')).toBe(true));
+
+  if (action === 'replace source') { key('End'); key('Enter'); }
+  press('시간선에서 보기');
+  const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
+  await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
+  press(action === 'replace source' ? 'Lot B 바꾸기' : action === 'remove peer' ? 'Lot A · A 제거' : 'Lot B · B 제거');
+  const expectedPending = finding();
+  const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]');
+  const view = () => ['aria-valuenow', 'aria-valuemax'].map(name => overview()?.getAttribute(name));
+  const loading = () => !!overview()?.querySelector('[data-timeline-status="loading"]');
+  await wait(() => expect(loading()).toBe(true));
+  const before = view();
+  expect(before.every(value => value != null)).toBe(true);
+  await act(async () => finish?.());
+  await wait(() => expect(loading()).toBe(false));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
+  if (action === 'remove peer') {
+    await wait(() => expect(selection()).toContain('Motion Vent'));
+  } else {
+    expect(selection()).toContain('Motion Purge');
+    expect(selection()).not.toContain('Motion Vent');
+    expect(view()).toEqual(before);
+  }
+  expect(finding()).toBe(false);
+  expect(expectedPending).toBe(action === 'remove peer');
 });
 
 it('enables the marked-time slider in the main Motion timeline', async () => {

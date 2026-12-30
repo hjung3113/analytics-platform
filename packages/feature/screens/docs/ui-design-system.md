@@ -548,7 +548,7 @@ Rules:
 ```text
 - Signal badges are secondary unless they represent urgent action.
 - Critical and blocked states must remain distinguishable for color-blind users through icon or label.
-- Use the shared UnassignedBadge for missing owners and reviewers: danger text on a faint danger background, default label `담당자 없음`, reviewer label `검토자 없음`. `tone="neutral"` (bordered muted chip) is reserved for the Inbox `tab=unassigned` and Triage `activeTab=unassigned` rows; every other consumer keeps the danger default.
+- Use the shared UnassignedBadge for missing owners and reviewers. The default label is `담당자 없음` and the reviewer label is `검토자 없음`. The danger tint pairs with danger label text, or primary text on a selected row. Reserve the bordered `tone="neutral"` badge for Inbox `tab=unassigned` and Triage `activeTab=unassigned`.
 ```
 
 ### RichContentEditor
