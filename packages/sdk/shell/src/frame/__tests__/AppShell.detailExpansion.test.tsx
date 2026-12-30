@@ -51,7 +51,7 @@ it('reloads expanded and retains input through collapse; Escape then uses the ex
   fireEvent.keyDown(input, { key: 'Escape' }); expect(await screen.findByRole('alertdialog')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '머무르기' })); expect(screen.getByLabelText('상세 입력')).toBe(input); expect(input).toHaveValue('unsaved');
 });
-it('VOC uses the same expansion, preserves its input node, and never attaches the platform key as Context', () => {
+it('VOC uses the same expansion, preserves its input node, and never attaches the platform key as Context', async () => {
   mount('/mars/home?v=1&expand=1');
   fireEvent.click(screen.getByRole('button', { name: /^VOC 등록/ }));
   const drawer = screen.getByRole('complementary', { name: 'VOC 등록' }); const ui = within(drawer);
@@ -59,7 +59,7 @@ it('VOC uses the same expansion, preserves its input node, and never attaches th
   const toggle = ui.getByRole('button', { name: '원래 크기로' }); act(() => toggle.focus()); fireEvent.click(toggle);
   expect(key()).toBeNull(); fireEvent.click(ui.getByRole('button', { name: '크게 보기' })); expect(key()).toBe('1'); expect(toggle).toHaveFocus();
   expect(ui.getByLabelText('VOC 입력')).toBe(input); expect(input).toHaveValue('draft');
-  expect(ui.getByRole('region', { name: '첨부할 화면 정보' }).textContent).not.toContain('expand');
+  expect((await ui.findByRole('region', { name: '첨부할 화면 정보' })).textContent).not.toContain('expand');
   const link = buildShareLink({ kind: 'conditions', route: host.route, global: host.global, page: host.page, absoluteUrl: host.absoluteUrl });
   expect(JSON.stringify(link)).not.toContain('expand');
   fireEvent.keyDown(input, { key: 'Escape' }); expect(key()).toBeNull();

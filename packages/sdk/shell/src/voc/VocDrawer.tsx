@@ -1,12 +1,14 @@
 import { useLatestRef } from '../latestRef';
-import { X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
-import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape, useRowRemoval } from '@ap/ui';
+import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
+
+// Read on the first open: it brings the focus rules of a list whose rows go, which the start does not need.
+const VocChips = lazy(() => import('./VocChips'));
 
 const TEXT = {
   ko: { title: 'VOC 등록', close: '닫기', chips: '첨부할 화면 정보', remove: '제거', question: '작성 중인 내용을 버릴까요?', discard: '버리기', keep: '계속 작성', draft: '작성 중' },
@@ -189,7 +191,6 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
   const { context, slot } = voc;
   const expanded = useContext(DetailPanelFullscreenContext)?.expanded === true && voc.visible;
   const onKeyDown = useDetailPanelEscape(voc.requestClose);
-  const removal = useRowRemoval(voc.heading);
   return <aside id={voc.panelId} aria-label={text.title} hidden={!voc.visible} data-open={voc.visible} data-expanded={expanded} onKeyDown={onKeyDown} style={expanded ? { '--detail-left': expandedStyle?.['--detail-left'], '--detail-top': expandedStyle?.['--detail-top'], '--detail-width': expandedStyle?.['--detail-width'], '--detail-height': expandedStyle?.['--detail-height'] } as CSSProperties : undefined}
     className={expanded ? expandedDetailClass : cn('flex h-full max-w-[520px] shrink-0 flex-col overflow-hidden border-border-subtle bg-surface-detail',
       voc.visible ? 'relative z-30 w-[clamp(360px,var(--detail-panel-width,440px),520px)] min-w-[360px] border-l shadow-xl' : 'w-0 min-w-0 border-l-0')}>
@@ -201,17 +202,7 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
       </div>
     </header>
     {context !== null && <div className={cn('flex min-h-0 flex-1 flex-col', !expanded && 'overflow-y-auto')}>
-      <section aria-label={text.chips} className="shrink-0 border-b border-border-subtle px-4 py-2">
-        <p className="mb-1 text-caption text-text-muted">{text.chips}</p>
-        <ul className="flex flex-wrap gap-1.5">
-          {context.items.map(item => <li key={item.id} className="min-w-0 max-w-full">
-            <button ref={removal.control(item.id)} type="button" data-chip-id={item.id} aria-label={`${item.label}: ${item.value} ${text.remove}`} onClick={() => voc.removeChip(item.id)}
-              className="inline-flex max-w-full items-center gap-1 rounded-pill border border-border-default bg-surface-card px-2 py-0.5 text-caption hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-              <span className="text-text-muted">{item.label}</span><span className="min-w-0 truncate">{item.value}</span><X className="size-3 shrink-0" aria-hidden />
-            </button>
-          </li>)}
-        </ul>
-      </section>
+      <ShellBoundary><Suspense fallback={null}><VocChips voc={voc} items={context.items} label={text.chips} remove={text.remove} /></Suspense></ShellBoundary>
       {voc.confirming && <div role="alert" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-4 py-3">
         <p className="mb-2 text-sm">{text.question}</p>
         <div className="flex gap-2">

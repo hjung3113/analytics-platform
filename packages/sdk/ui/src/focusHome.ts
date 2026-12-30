@@ -1,19 +1,5 @@
-/** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
-const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
-/** Whether the key is pressed anew: the repeats of a held key belong to the press that began it, which can be the one that lost the focus. */
-const isKeyPress = (event: KeyboardEvent) => !event.repeat && !MODIFIERS.has(event.key);
-/** Until the focus leaves the control it was given back to, a held Enter or Space does not press it or submit its form. Typing goes on. */
-function blockRepeats(control: HTMLElement) {
-  if (control.isContentEditable || control.matches('textarea')) return;
-  const types = control.matches('input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"])');
-  const block = (event: KeyboardEvent) => {
-    if (!event.repeat || (event.key !== 'Enter' && (types || event.key !== ' '))) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-  control.addEventListener('keydown', block, true);
-  control.addEventListener('blur', () => { control.removeEventListener('keydown', block, true); }, { once: true });
-}
+import { blockRepeatsExceptTyping, isKeyPress } from './keyPress';
+
 const COVERING_ATTRIBUTES = ['hidden', 'inert', 'aria-hidden'];
 
 type Watch = {
@@ -206,7 +192,10 @@ function createFocusHome(doc: Document) {
       current.restore = null;
       // The key that pressed it can still be held, and would press it again.
       moveFocus(original);
-      if (active() === original) blockRepeats(original);
+      if (active() === original) {
+        original.addEventListener('keydown', blockRepeatsExceptTyping, true);
+        original.addEventListener('blur', () => { original.removeEventListener('keydown', blockRepeatsExceptTyping, true); }, { once: true });
+      }
       if (loss !== current || active()) return;
     }
     if (watch) return;
