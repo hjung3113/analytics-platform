@@ -14,6 +14,7 @@ vi.mock('../../../../lib/api/permission-admin', async (importOriginal) => ({
   ...permissionApi,
 }));
 
+import { writeAdminList } from '../../../../lib/api/admin-read-denial';
 import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { ADMIN_PERMISSIONS_COPY } from '../../../../lib/copy/admin-permissions';
@@ -146,6 +147,24 @@ describe('returned grant carry (#3305 R1)', () => {
     };
   }
 
+  it('a local grant update preserves the list read failure', async () => {
+    const client = approvedClient();
+    const query = permissionGrantsListQuery(client);
+    permissionApi.fetchPermissionGrants.mockResolvedValueOnce([returned]);
+    await client.fetchQuery(query);
+    const failedRead = new ApiError(503, { code: 'internal.unexpected', message: 'read failed' });
+    permissionApi.fetchPermissionGrants.mockRejectedValueOnce(failedRead);
+    await expect(client.fetchQuery(query)).rejects.toBe(failedRead);
+
+    const next = { ...returned, id: 'grant-2' };
+    writeAdminList<PermissionGrantAdminItem[]>(client, query.queryKey, current => [...(current ?? []), next]);
+    expect(client.getQueryState(query.queryKey)).toMatchObject({
+      status: 'error',
+      error: failedRead,
+      data: [returned, next],
+    });
+  });
+
   it('a revoke drops the carried copy even when the screen callback only updates its list (C5)', async () => {
     const client = approvedClient();
     carryReturnedGrant(client, returned);
@@ -215,7 +234,7 @@ describe('returned grant carry (#3305 R1)', () => {
       const adminKey = WORKSPACE_ADMIN_CHECK_KEY;
       expect(client.getQueryState(adminKey)).toBeUndefined();
       await client.fetchQuery({ queryKey: adminKey, queryFn: async () => ({ state: 'approved', decision: { allow: true } }) });
-      await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([returned]);
+      await expect(client.fetchQuery(permissionGrantsListQuery(client))).resolves.toEqual([{ ...returned, awaitingListRead: true }]);
     } finally {
       vi.useRealTimers();
     }

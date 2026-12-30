@@ -1,0 +1,7 @@
+# Legacy direct @tanstack/react-query read hook uses (#5016).
+# Format: <path relative to package root> <exact number of direct read hook uses>
+# This list may only shrink as surfaces migrate, never grow.
+src/access-request-slot.tsx 8
+src/feature/systems-overview.ts 1
+src/nav-counts.tsx 1
+src/pages/SavedViews.tsx 1

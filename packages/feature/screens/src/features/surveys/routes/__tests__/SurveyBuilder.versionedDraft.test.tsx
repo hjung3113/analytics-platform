@@ -819,7 +819,10 @@ describe('E1-E9: Design C schedules', () => {
     expect(dialog).toHaveTextContent('다른 창에서 바꾼 제목');
 
     // Person cancels their Task unlink by choosing the stored draft -> other tab's title stays, no second PUT.
-    fireEvent.click(within(dialog).getByRole('button', { name: '저장된 초안 쓰기' }));
+    const useStored = within(dialog).getByRole('button', { name: '저장된 초안 쓰기' });
+    expect(useStored).toHaveAccessibleDescription('저장된 초안을 쓰면 입력한 내용은 사라집니다.');
+    expect(within(dialog).getByRole('button', { name: '취소' })).not.toHaveAccessibleDescription();
+    fireEvent.click(useStored);
     await waitFor(() => expect(screen.queryByTestId('survey-draft-comparison-dialog')).toBeNull());
     expect(screen.getByLabelText('설문 제목')).toHaveValue('다른 창에서 바꾼 제목');
     expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();

@@ -58,6 +58,7 @@ export function VocComposeScreen({
     msOptions,
     aaOptions,
     selectedDenied,
+    canSubmit,
     showCreateDenied,
     hasDeniedOption,
     isSubmitting,
@@ -198,14 +199,18 @@ export function VocComposeScreen({
           >
             {VOC_CREATE_COPY.managedSystemField}
           </FieldLabel>
+          {msQuery.isError && (
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void msQuery.refetch()}>시스템 다시 시도</Button>
+            </div>
+          )}
           {msQuery.isLoading ? (
             <div className="flex flex-wrap gap-2">
               <Skeleton className="h-8 w-24" />
               <Skeleton className="h-8 w-32" />
             </div>
-          ) : msQuery.isError ? (
-            <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
-          ) : msOptions.length === 0 ? (
+          ) : msQuery.isError && msOptions.length === 0 ? null : msOptions.length === 0 ? (
             <p className="text-sm text-text-muted">선택할 수 있는 시스템이 없습니다</p>
           ) : (
             <Controller
@@ -246,6 +251,12 @@ export function VocComposeScreen({
           >
             {VOC_CREATE_COPY.analyticsAreaField}
           </FieldLabel>
+          {selectedMs && aaQuery.isError && (
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-text-danger">{mapUnknownError(aaQuery.error).message}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void aaQuery.refetch()}>분석 영역 다시 시도</Button>
+            </div>
+          )}
           {!selectedMs ? (
             <p className="text-sm text-text-muted">{VOC_CREATE_COPY.selectSystemFirst}</p>
           ) : aaQuery.isLoading ? (
@@ -340,7 +351,7 @@ export function VocComposeScreen({
               : missingRequired.length > 0
                 ? { 'aria-describedby': 'voc-compose-missing' }
                 : {})}
-            disabled={!valid || isSubmitting || attachmentsUploading || hasAttachmentErrors || defaultStatus !== 'ready' || selectedDenied}
+            disabled={!canSubmit || !valid || isSubmitting || attachmentsUploading || hasAttachmentErrors || defaultStatus !== 'ready' || selectedDenied}
           >
             VOC 제출
           </Button>

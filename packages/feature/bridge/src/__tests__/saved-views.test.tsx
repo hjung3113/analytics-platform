@@ -566,6 +566,55 @@ describe('delete and focus recovery', () => {
     expect(document.activeElement).toBe(removeButton('C'));
   });
 
+  it('can apply a retained view after a failed read and can delete it once confirmed again', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    vi.mocked(fetch).mockImplementationOnce(async () => json({ code: 'internal.error', message: 'x' }, 500));
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    await settle();
+    const deletes = () => calls.filter(call => call.startsWith('DELETE '));
+    await del('B');
+    expect(deletes()).toHaveLength(0);
+    expect(removeButton('B')!.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { applyButton('B').click(); });
+    expect(window.location.pathname).toBe('/flow/inbox');
+
+    await (await holdNextRead()).answer();
+    await del('B');
+    expect(deletes()).toHaveLength(1);
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('offers a retry beside retained views when the refresh after a delete fails', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      rows = rows.filter(view => view.id !== B);
+      return new Response(null, { status: 204 });
+    });
+    vi.mocked(fetch).mockImplementationOnce(async () => json({ code: 'internal.error', message: 'x' }, 500));
+    await del('B');
+
+    expect(applyButton('A')).toBeTruthy();
+    expect(removeButton('A')!.getAttribute('aria-disabled')).toBe('true');
+    expect(host!.querySelector('[role="status"]')?.textContent ?? '').toContain('저장된 보기를 불러오지 못했습니다.');
+    const retry = Array.from(host!.querySelectorAll('button')).find(button => button.textContent === '다시 시도');
+    expect(retry).toBeDefined();
+    const focusHome = retry!.closest('[tabindex="-1"]');
+    expect(focusHome).not.toBeNull();
+    retry!.focus();
+    await act(async () => { retry!.click(); });
+    await settle();
+
+    expect(host!.textContent).not.toContain('저장된 보기를 불러오지 못했습니다.');
+    expect(document.activeElement === focusHome).toBe(true);
+    expect(removeButton('A')!.getAttribute('aria-disabled')).toBeNull();
+    await del('A');
+    expect(applyButton('A')).toBeNull();
+  });
+
   it('a delete replaces a read that began before it, and shows what was deleted elsewhere', async () => {
     rows = three();
     await mount('/flow/dashboard');

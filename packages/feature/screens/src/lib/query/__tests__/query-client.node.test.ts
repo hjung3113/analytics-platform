@@ -1,5 +1,5 @@
 import { ApiError } from '../../api/types';
-import { focusManager, QueryObserver, type QueryClient } from '@tanstack/react-query';
+import { focusManager, InfiniteQueryObserver, QueryObserver, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFeatureQueryClient, FOCUS_REFETCH_AFTER_MS, shouldRefetchOnFocus, shouldRetryQuery } from '../query-client';
 
@@ -24,6 +24,101 @@ describe('shouldRetryQuery', () => {
 });
 
 describe('createFeatureQueryClient', () => {
+  const failure = (status: number) => new ApiError(status, { code: 'internal.unexpected', message: `HTTP ${status}` });
+
+  it.each(['fetchQuery', 'single observer', 'shared disabled observer', 'infinite reread', 'infinite next page'] as const)(
+    'keeps a refused answer withdrawn through an outage (%s)',
+    async (shape) => {
+      const client = createFeatureQueryClient();
+      const key = ['refusal', shape];
+      const read = vi.fn()
+        .mockResolvedValueOnce({ items: ['private'], next: 1 })
+        .mockRejectedValueOnce(failure(403))
+        .mockRejectedValueOnce(failure(503));
+      const options = { queryKey: key, queryFn: read, retry: false as const };
+      const single = new QueryObserver(client, options);
+      const infinite = new InfiniteQueryObserver(client, {
+        ...options, initialPageParam: 0, getNextPageParam: (page: { next: number }) => page.next,
+      });
+      const disabled = new QueryObserver(client, { ...options, enabled: false });
+      const stop = shape === 'shared disabled observer' ? disabled.subscribe(() => {}) : () => {};
+      const refetch = shape === 'infinite reread' || shape === 'infinite next page'
+        ? () => infinite.refetch()
+        : shape === 'fetchQuery'
+          ? () => client.fetchQuery(options).catch((error: unknown) => error)
+          : () => single.refetch();
+      try {
+        await refetch();
+        expect(client.getQueryData(key)).toBeDefined();
+        if (shape === 'infinite next page') await infinite.fetchNextPage();
+        else await refetch();
+        expect(client.getQueryState(key)).toMatchObject({ error: { status: 403 }, data: undefined, fetchMeta: null });
+        await refetch();
+        expect(client.getQueryState(key)).toMatchObject({ error: { status: 503 }, data: undefined });
+        expect(disabled.getCurrentResult().data).toBeUndefined();
+      } finally {
+        stop();
+        client.clear();
+      }
+    },
+  );
+
+  it('ends a configured retry at the refusal', async () => {
+    const client = createFeatureQueryClient();
+    const key = ['refusal', 'retry'];
+    const read = vi.fn().mockResolvedValueOnce('private').mockRejectedValueOnce(failure(403)).mockRejectedValueOnce(failure(503));
+    const observer = new QueryObserver(client, { queryKey: key, queryFn: read, retry: 1, retryDelay: 0 });
+    try {
+      await observer.refetch();
+      await observer.refetch();
+      expect(client.getQueryState(key)).toMatchObject({ error: { status: 403 }, data: undefined });
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it.each([401, 422, 503])('keeps loaded pages after a %s on the next page', async (status) => {
+    const client = createFeatureQueryClient();
+    const key = ['refusal', 'kept-page'];
+    const page = { items: ['visible'], next: 1 };
+    const read = vi.fn().mockResolvedValueOnce(page).mockRejectedValueOnce(failure(status));
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: key, queryFn: read, retry: false, initialPageParam: 0,
+      getNextPageParam: (answer: typeof page) => answer.next,
+    });
+    try {
+      await observer.refetch();
+      await observer.fetchNextPage();
+      expect(client.getQueryState(key)).toMatchObject({
+        data: { pages: [page], pageParams: [0] },
+        error: { status },
+      });
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('does not retire a new answer when a cancelled fetch later refuses', async () => {
+    const client = createFeatureQueryClient();
+    const key = ['refusal', 'cancelled'];
+    let refuse!: (error: ApiError) => void;
+    const original = client.fetchQuery({
+      queryKey: key, retry: false,
+      queryFn: () => new Promise<string>((_resolve, reject) => { refuse = reject; }),
+    }).catch((error: unknown) => error);
+    try {
+      await client.cancelQueries({ queryKey: key });
+      await client.fetchQuery({ queryKey: key, queryFn: async () => 'new answer' });
+      refuse(failure(403));
+      await original;
+      await Promise.resolve();
+      expect(client.getQueryData(key)).toBe('new answer');
+    } finally {
+      client.clear();
+    }
+  });
+
   it('waits seven seconds before retrying a 429 and attempts it only once more', async () => {
     vi.useFakeTimers();
     const client = createFeatureQueryClient();

@@ -6,7 +6,7 @@ import type { FindingDto, TaskDto } from '@ap/feature-shared';
 // this modal component (invalidation + close), so it is covered with RTL
 // instead of controller-level spies. See useFindingDetailController.test.tsx.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -99,6 +99,29 @@ describe('LinkTaskModal', () => {
     vi.mocked(toast.error).mockClear();
   });
 
+  it('keeps the same selected Task visible through a failed reread and only reopens submit after retry', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /TASK-901/ }));
+    const selection = screen.getByRole('combobox');
+    const submit = screen.getByTestId('link-task-submit');
+    expect(submit).toBeEnabled();
+    vi.mocked(listTasks).mockRejectedValueOnce(new Error('HTTP 503'));
+    await act(() => client.invalidateQueries());
+    await screen.findByText('Task 목록을 불러오지 못했습니다.');
+    expect(selection).toBeVisible();
+    expect(selection).toHaveTextContent('TASK-901');
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
   it('submitting a candidate invalidates the finding + tasks queries and closes', async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -108,7 +131,7 @@ describe('LinkTaskModal', () => {
     const user = userEvent.setup();
     render(
       <QueryClientProvider client={client}>
-        <LinkTaskModal finding={FINDING} open onClose={onClose} />
+        <LinkTaskModal canSubmit finding={FINDING} open onClose={onClose} />
       </QueryClientProvider>,
     );
 
@@ -157,7 +180,7 @@ describe('LinkTaskModal', () => {
     render(
       <HostSeamProvider value={seam}>
         <QueryClientProvider client={client}>
-          <LinkTaskModal finding={FINDING} open onClose={vi.fn()} />
+          <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />
         </QueryClientProvider>
       </HostSeamProvider>,
     );
@@ -183,7 +206,7 @@ describe('LinkTaskModal', () => {
     });
     const loadingView = render(
       <QueryClientProvider client={loadingClient}>
-        <LinkTaskModal finding={FINDING} open onClose={vi.fn()} />
+        <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />
       </QueryClientProvider>,
     );
 
@@ -204,7 +227,7 @@ describe('LinkTaskModal', () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <LinkTaskModal finding={FINDING} open onClose={vi.fn()} />
+        <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />
       </QueryClientProvider>,
     );
 
@@ -239,7 +262,7 @@ describe('LinkTaskModal', () => {
     const user = userEvent.setup();
     render(
       <QueryClientProvider client={client}>
-        <LinkTaskModal finding={FINDING} open onClose={vi.fn()} />
+        <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />
       </QueryClientProvider>,
     );
 

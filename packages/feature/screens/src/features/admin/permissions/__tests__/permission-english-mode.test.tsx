@@ -632,7 +632,7 @@ describe('Permission screens English localization', () => {
     cleanup();
     mountEn(
       <DetailPanelFullscreenContext.Provider value={{ expanded: false, toggle: vi.fn() }}>
-        <PermissionRequestBatchDetail
+        <PermissionRequestBatchDetail membershipConfirmed
           id={BATCH_ID}
           rows={[req2]}
           managedSystemNames={{ [SYSTEM_ID]: 'Ops System' }}

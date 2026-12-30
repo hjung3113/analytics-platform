@@ -2,6 +2,7 @@
 // Real-editor regression tests for C5a (one opening = one session),
 // C5b (unsent after success including default prefill), and
 // C5c ("still received" is an opening condition, not a staying condition) (#4801).
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import {
   noticeHost,
   registerNoticeHost,
@@ -237,6 +238,7 @@ function setupRealEditorTriage({
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(client);
   if (seededDetail) {
     client.setQueryData(['voc', seededDetail.id], seededDetail);
   }

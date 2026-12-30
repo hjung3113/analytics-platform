@@ -1,10 +1,12 @@
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import type { HostSearch } from '../../../../lib/host/search';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DashboardScreen } from '../../../../operator-screens/dashboard';
 import { TaskRequestsScreen } from '../TaskRequestsScreen';
 import { TaskRequestPanelFrame } from '../task-requests/TaskRequestPanelParts';
 
@@ -52,7 +54,7 @@ function json(body: unknown, status = 200) {
 }
 
 function makeServer() {
-  let listResponse: () => Response | Promise<Response> = () =>
+  let listResponse: (url: URL) => Response | Promise<Response> = () =>
     json({ items: [taskRequest, otherTaskRequest], page: { has_more: false, total: 2 } });
   let detailResponse: (id: string) => Response | Promise<Response> = (id) =>
     json(id === REQUEST_2 ? otherTaskRequest : taskRequest);
@@ -86,7 +88,7 @@ function makeServer() {
         return json({ actors: [], teams: [] });
       }
       if (url.pathname === '/task-requests' && method === 'GET') {
-        return listResponse();
+        return listResponse(url);
       }
       if (url.pathname.startsWith('/task-requests/') && url.pathname.endsWith('/reject') && method === 'POST') {
         return rejectResponse();
@@ -101,7 +103,7 @@ function makeServer() {
   );
 
   return {
-    setListResponse(fn: () => Response | Promise<Response>) {
+    setListResponse(fn: (url: URL) => Response | Promise<Response>) {
       listResponse = fn;
     },
     setDetailResponse(fn: (id: string) => Response | Promise<Response>) {
@@ -126,8 +128,10 @@ const INVALID_TRANSITION_422 = () =>
     422,
   );
 
-function ListViewHost({ selectedParam }: { selectedParam: string }) {
-  const search = React.useMemo<HostSearch>(() => ({ view: 'requests', param: selectedParam }), [selectedParam]);
+function ListViewHost({ selectedParam, dashboard = false }: { selectedParam: string; dashboard?: boolean }) {
+  const search = React.useMemo<HostSearch>(() => ({
+    view: 'requests', param: selectedParam, ...(dashboard ? { reviewer: REVIEWER_ID } : {}),
+  }), [dashboard, selectedParam]);
   const seam = React.useMemo<HostSeam>(
     () => ({
       canLink: () => true,
@@ -149,6 +153,7 @@ function ListViewHost({ selectedParam }: { selectedParam: string }) {
         autoSelect
         renderDetail={(parts) => <TaskRequestPanelFrame parts={parts} />}
       />
+      {dashboard && <DashboardScreen />}
     </HostSeamProvider>
   );
 }
@@ -204,6 +209,86 @@ afterEach(() => {
 });
 
 describe('TaskRequestsScreen temporary vs refused re-read while decision dialog is open (C26)', () => {
+  it('keeps the queue rows and totals withdrawn through an outage and remount after a refusal', async () => {
+    const server = makeServer();
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const queue = <QueryClientProvider client={client}><ListViewHost selectedParam={REQUEST_1} /></QueryClientProvider>;
+    const view = render(queue);
+    await screen.findByText('Review the other candidate task');
+    for (const status of [403, 503]) {
+      server.setListResponse(() => json({ code: status === 403 ? 'permission.denied' : 'internal.unexpected' }, status));
+      await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
+    }
+    view.unmount();
+    render(queue);
+    await waitFor(() => expect(client.isFetching({ queryKey: ['task-requests'] })).toBe(0));
+    expect(screen.queryByText('Review the other candidate task')).toBeNull();
+    expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
+  });
+  it('withdraws the refused summary and retains an independent Dashboard answer while the role stays the same', async () => {
+    const server = makeServer();
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const starts = new Map<string, number>();
+    let summaryRefused = false;
+    server.setListResponse((url) => {
+      const size = url.searchParams.get('limit');
+      const reviewer = url.searchParams.get('reviewer');
+      const reader = size === '1' ? reviewer === null ? 'summary' : 'filtered' : size === '4' ? 'dashboard' : 'pages';
+      starts.set(reader, (starts.get(reader) ?? 0) + 1);
+      if (summaryRefused) {
+        if (reader === 'summary') {
+          return json({ code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } }, 403);
+        }
+        if (reader === 'filtered') return json({ items: [], page: { has_more: false, total: 0 } });
+        return json({ code: 'internal.unexpected', message: 'Unavailable' }, 503);
+      }
+      const items = reader === 'dashboard'
+        ? [{ ...otherTaskRequest, requested_outcome: 'Visible dashboard request' }]
+        : [taskRequest, otherTaskRequest];
+      return json({ items, page: { has_more: false, total: 2 } });
+    });
+
+    render(<QueryClientProvider client={client}>
+      <ListViewHost selectedParam={REQUEST_1} dashboard />
+    </QueryClientProvider>);
+    await screen.findByText('Review the other candidate task');
+    await screen.findByText(/Visible dashboard request/);
+    await waitFor(() => expect([...starts.keys()].sort()).toEqual(['dashboard', 'filtered', 'pages', 'summary']));
+
+    const summaryKey = ['task-requests', undefined, 'summary'] as const;
+    summaryRefused = true;
+    await act(() => client.refetchQueries({ queryKey: summaryKey, exact: true }));
+    expect(client.getQueryState(summaryKey)?.status).toBe('error');
+    expect(client.getQueryData(summaryKey)).toBeUndefined();
+    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
+    expect(starts.get('filtered')).toBe(1);
+    expect(starts.get('pages')).toBe(1);
+    expect(starts.get('dashboard')).toBe(1);
+
+    await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
+    await act(() => client.refetchQueries({ queryKey: ['home-pending-task-requests'] }));
+    expect(client.getQueriesData({ queryKey: ['task-requests', undefined, 'filtered-summary'] })[0]?.[1])
+      .toMatchObject({ page: { total: 0 } });
+    expect(starts.get('pages')).toBe(2);
+    expect(starts.get('dashboard')).toBe(2);
+    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
+  });
+
+  it('closes reviewer assignment after a temporary queue reread failure and reopens it after recovery', async () => {
+    const server = makeServer();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ListViewHost selectedParam={REQUEST_1} /></QueryClientProvider>);
+    const opener = await screen.findByRole('button', { name: '배정 수정' });
+    server.setListResponse(() => json({ code: 'internal.unexpected' }, 503));
+    await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
+    await screen.findByText('Task 요청 목록을 불러오지 못했습니다');
+    expect(opener.isConnected && !opener.hasAttribute('disabled')).toBe(false);
+    server.setListResponse(() => json({ items: [taskRequest, otherTaskRequest], page: { has_more: false, total: 2 } }));
+    await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
+    expect(await screen.findByRole('button', { name: '배정 수정' })).toBeEnabled();
+  });
   it.each([
     ['422 invalid_transition', INVALID_TRANSITION_422, '이미 처리된 요청이라 이 결정은 저장되지 않았습니다.'],
     ['409 conflict', () => json({ code: 'conflict.stale_write', message: 'conflict' }, 409), '다른 사용자가 먼저 변경했습니다.'],
@@ -239,11 +324,12 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
       expect(textbox).toHaveValue('보존할 반려 사유');
       expect(screen.getByRole('button', { name: '다시 시도', hidden: true })).toBeInTheDocument();
 
-      // Closing the dialog returns to today's list error screen without the detail.
+      // Closing the dialog leaves the read-only request and the list retry.
       fireEvent.click(within(dialog).getByTestId('task-request-decision-cancel'));
       fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(screen.queryByRole('heading', { name: '검토 결정' })).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '검토 결정' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
     },
   );
@@ -283,11 +369,13 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
       expect(within(dialog).getByRole('textbox', { name: '반려 사유' })).toBe(textbox);
       expect(textbox).toHaveValue('전체 페이지 사유');
 
-      // Closing the dialog shows today's full-page detail error with retry.
+      // Closing the dialog leaves the retained full-page detail and its retry.
       fireEvent.click(within(dialog).getByTestId('task-request-decision-cancel'));
       fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
-      await waitFor(() => expect(screen.getByTestId('full-page-detail-error')).toBeInTheDocument());
-      expect(screen.queryByTestId('full-page-detail')).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByTestId('full-page-detail')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
     },
   );
 
@@ -414,7 +502,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByDisplayValue('요청 1 전용 사유')).not.toBeInTheDocument();
   });
 
-  it('shows today error screens when no decision dialog is open on 503 (list view and full page)', async () => {
+  it('keeps the request readable and closes decision actions on 503 with no open dialog', async () => {
     const server = makeServer();
     const listClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { unmount } = render(
@@ -430,7 +518,8 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await waitFor(() =>
       expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
     );
-    expect(screen.queryByRole('heading', { name: '검토 결정' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '검토 결정' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
     unmount();
 
     const fullClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -445,7 +534,9 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await act(async () => {
       await fullClient.refetchQueries({ queryKey: ['task-request'] });
     });
-    await waitFor(() => expect(screen.getByTestId('full-page-detail-error')).toBeInTheDocument());
-    expect(screen.queryByTestId('full-page-detail')).not.toBeInTheDocument();
+    await screen.findByText('Task 요청을 불러오지 못했습니다.');
+    expect(screen.getByTestId('full-page-detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
   });
 });

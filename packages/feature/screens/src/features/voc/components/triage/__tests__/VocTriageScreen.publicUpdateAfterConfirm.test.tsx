@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import {
   noticeHost,
   noticeMessages,
@@ -247,6 +248,7 @@ function setup({
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(client);
   if (seededDetail !== undefined) client.setQueryData(['voc', seededDetail.id], seededDetail);
   if (Screen === WithSessionRead) client.setQueryData(ME_QUERY_KEY, ME);
   const onProcessed = vi.fn();

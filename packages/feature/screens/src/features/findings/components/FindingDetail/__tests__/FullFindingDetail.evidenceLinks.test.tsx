@@ -1,6 +1,7 @@
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import type * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -26,7 +27,7 @@ vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (impor
 
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -184,6 +185,7 @@ function renderWithSeam(ui: React.ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(queryClient);
   const view = render(
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>{ui}</HostSeamProvider>
@@ -205,6 +207,42 @@ afterEach(() => {
 });
 
 describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
+  it.each([403, 404])('withdraws the evidence VOC on %s after the link read fails', async (status) => {
+    const voc = makeVocDetail(VOC_A_ID, 'VOC-101', '결제 승인 요청 타임아웃');
+    let vocAvailable = true;
+    let linksAvailable = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/entity-links' && url.searchParams.get('target_type') === 'finding') {
+        return linksAvailable
+          ? jsonResponse({ items: [makeAllowedEvidenceLink('a1000000-0000-4000-8000-000000000001', VOC_A_ID)] })
+          : jsonResponse({ code: 'internal.unexpected', message: 'Links unavailable' }, 503);
+      }
+      if (url.pathname === `/vocs/${VOC_A_ID}`) {
+        return vocAvailable ? jsonResponse(voc) : jsonResponse({ code: 'permission.denied', message: 'Forbidden' }, status);
+      }
+      return jsonResponse({ items: [] });
+    }) as typeof globalThis.fetch;
+
+    const { queryClient } = renderWithSeam(<FullFindingDetail finding={BASE_FINDING} />);
+    expect(await screen.findByText('VOC-101')).toBeInTheDocument();
+    linksAvailable = false;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'evidence_of'] });
+    });
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /VOC-101/ })).toHaveAttribute('href', `/vocs?view=inbox&selected=${VOC_A_ID}`);
+    vocAvailable = false;
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['voc', VOC_A_ID, 'evidence-ref'], refetchType: 'none' });
+      queryClient.getQueryCache().onFocus();
+    });
+
+    expect(await screen.findByTestId('linked-evidence-voc-restricted')).toBeInTheDocument();
+    expect(screen.queryByText('VOC-101')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /VOC-101/ })).not.toBeInTheDocument();
+  });
   it('links an existing VOC via 기존 근거 연결 and refreshes 연결된 VOC without reload', async () => {
     const user = userEvent.setup();
     const vocA = makeVocDetail(VOC_A_ID, 'VOC-101', '결제 승인 요청 타임아웃');

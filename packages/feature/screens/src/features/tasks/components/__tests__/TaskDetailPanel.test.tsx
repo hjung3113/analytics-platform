@@ -21,7 +21,7 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
 // Screens import the module paths; forward at call time to the barrel fakes above.
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { id: 'admin', role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { id: 'admin', role_level: 'admin' } }, confirmed: { actor: { id: 'admin', role_level: 'admin' } } }),
 }));
 vi.mock('../../../../lib/api/permission-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/permission-reads')>()),

@@ -259,7 +259,7 @@ jobs:
           node --test tooling/scripts/test-count.test.mjs
           # #4451: the `vmForks` jsdom project (file assignment, missing Node globals, process guard).
           node --test tooling/test-support/vm-project-setup.test.mjs
-          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-site.test.mjs .github/scripts/passed-tasks.test.mjs
+          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-site.test.mjs .github/scripts/passed-tasks.test.mjs .github/scripts/pr-guard-direct-reads.test.mjs
           # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
           node --test tooling/test-support/node-project-setup.test.mjs
           # #3747: fix hotspots for reviewers (unit test only; release-close.sh regenerates the file at slice close).
@@ -973,6 +973,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .agents/conductor
+            tooling/eslint/src
       - name: Size, scope and PR intent
         if: ${{ github.event_name == 'pull_request' }}
         env:

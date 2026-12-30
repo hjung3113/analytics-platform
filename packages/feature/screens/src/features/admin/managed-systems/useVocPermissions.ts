@@ -16,7 +16,7 @@ import { useHostLang } from '../../../lib/host/host-seam';
 import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
-import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
+import { awaitingGrantListRead, type GrantListItem, permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export type VocMode = 'open' | 'restricted';
@@ -80,13 +80,21 @@ const applyPeopleDelta = (basePeople: string[], added: string[], removed: string
   ...added.filter(p => !basePeople.includes(p)),
 ];
 
-const activeScopedGrants = (items: PermissionGrantAdminItem[], id: string) =>
+const activeScopedGrants = (items: GrantListItem[], id: string) =>
   items.filter(
     g =>
       g.capability === 'voc.create' &&
       g.managed_system_id === id &&
       (g.expires_at === null || Date.parse(g.expires_at) > Date.now()),
   );
+
+function confirmedPeopleRead(items: GrantListItem[], id: string, delta: DraftDelta): PermissionGrantAdminItem[] | undefined {
+  const scoped = activeScopedGrants(items, id);
+  return scoped.some(grant => grant.awaitingListRead &&
+    (delta.added.includes(grant.actor_id) || delta.removed.includes(grant.actor_id)))
+    ? undefined
+    : scoped;
+}
 
 export function useVocPermissions() {
   const client = useQueryClient();
@@ -122,7 +130,7 @@ export function useVocPermissions() {
     if (!key) { key = mintIdempotencyKey(); intents.current.set(intent, key); }
     return key;
   };
-  const cacheGrant = (item: PermissionGrantAdminItem) => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), item]);
+  const cacheGrant = (item: PermissionGrantAdminItem) => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), awaitingGrantListRead(item)]);
   const add = useDirectPermissionGrant(cacheGrant);
   const remove = useRevokePermission(id => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => (current ?? []).filter(g => g.id !== id)));
   const grantList = admin.allowed ? grants.data : undefined;
@@ -290,7 +298,8 @@ export function useVocPermissions() {
       // Refresh before applying the admin's own people delta. A retry never repeats a confirmed add/revoke.
       const fresh = await grants.refetch();
       if (fresh.isError || !fresh.data || !canReadAdminLists(client)) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
-      let current = activeScopedGrants(fresh.data, id);
+      let current = confirmedPeopleRead(fresh.data, id, liveDelta);
+      if (!current) throw new Error('저장된 사람을 확인하지 못했습니다');
       const settled = settlePeopleFromGrants(id, current, liveDelta);
       liveDelta = settled.nextDelta;
       const { toAdd, toRemove } = settled;
@@ -342,7 +351,8 @@ export function useVocPermissions() {
       setErrors(current => ({ ...current, [id]: `${baseError}${retryGuidance}` }));
       const { systems: freshSystems, grants: freshGrants } = await refresh();
       if (!freshGrants.isError && freshGrants.data && canReadAdminLists(client)) {
-        liveDelta = settlePeopleFromGrants(id, activeScopedGrants(freshGrants.data, id), liveDelta).nextDelta;
+        const current = confirmedPeopleRead(freshGrants.data, id, liveDelta);
+        if (current) liveDelta = settlePeopleFromGrants(id, current, liveDelta).nextDelta;
       }
       const refreshed = !freshSystems.isError ? freshSystems.data?.find(s => s.id === id) : undefined;
       if (!isArchived && refreshed && refreshed.archived_at !== null) {

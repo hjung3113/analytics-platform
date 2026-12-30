@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FormSurfaceHost, type FormSurfaceGuardProps } from '@ap/ui';
 import { PermissionGroupsScreen } from '../permission-groups-screen';
 import { configureApiClient } from '../../../../lib/api/client';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 
@@ -67,6 +68,7 @@ function parseSearch(href: string): Record<string, string> {
  */
 function mountScreen(initialSearch: Record<string, string> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  retireRefusedAnswers(client);
   const navCalls: Array<{ href: string; options?: { replace?: boolean } }> = [];
   let routePromptCount = 0;
 

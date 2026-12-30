@@ -116,10 +116,7 @@ it.each([false, true])(
       await waitFor(() =>
         expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument(),
       );
-      expect(client.getQueryData(['finding', finding.id])).toMatchObject({
-        owner_actor_id: null,
-        status: 'draft',
-      });
+      expect(client.getQueryData(['finding', finding.id])).toBeUndefined();
     }
     expect(bodies).toHaveLength(1);
   },
@@ -263,7 +260,8 @@ it('keeps the saved candidate name when the directory is unavailable', async () 
   function Detail() {
     const { data = finding } = useQuery<FindingDto>({
       queryKey: ['finding', finding.id],
-      enabled: false,
+      queryFn: async () => ({ ...finding, owner_actor_id: candidate.id }),
+      staleTime: Infinity,
     });
     return <FindingOwnerField finding={data} canManage actorsById={new Map()} actorsError={new Error('Directory unavailable')} />;
   }
@@ -355,7 +353,7 @@ it.each([
     });
 
     const refreshed = sameSession && status === 200;
-    expect(client.getQueryData(detailKey)).toEqual(refreshed ? updated : finding);
+    expect(client.getQueryData(detailKey)).toEqual(finding);
     for (const key of [detailKey, ...refreshKeys]) {
       expect(client.getQueryState(key)?.isInvalidated, key.join('/')).toBe(refreshed);
     }

@@ -1,4 +1,4 @@
-import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
 import { PUBLIC_VOC_PAGES_KEY, removeVocFromLists, stripVocFromCachedLists } from '../../../lib/cross-system/vocListRemoval';
 import { dropAnswer, settleRefused } from '../../../lib/query/refused-read';
@@ -14,24 +14,20 @@ export function removePublicVocFromPages(client: QueryClient, vocId: string): vo
 }
 
 /**
- * Handles a refused read of a public VOC list query and returns the failing query for `withdrawAnswers` to drop.
- * - If this read was already aborted (cancelled by an earlier 403), it is stale and must not affect newer reads.
- * - On 403: every other cached query in the public list family is covered. Observerless queries are dropped and removed
+ * A public list 403 also covers every other cached query in the public list family. Observerless queries are removed
  *   from the cache (destroying/cancelling any in-flight read so a late 200 settles on a detached query nobody holds).
  *   Observed queries are silently cancelled so an older in-flight read cannot overwrite them, and take the same 403 error
- *   in an idle state (never left `pending`/`idle` without retry). The failing query itself settles on rethrow.
- * - On any other final answer (e.g. 400/422 cursor error): only the failing query is dropped.
+ *   in an idle state. The feature query client settles the failed query, including its paging policy.
  */
 export function publicVocListsRefusedWith(
   client: QueryClient,
   queryKey: QueryKey,
   error: unknown,
   signal?: AbortSignal,
-): Query[] {
-  if (signal?.aborted) return [];
+): void {
+  if (signal?.aborted || !isListForbidden(error)) return;
   const cache = client.getQueryCache();
   const current = cache.find({ queryKey, exact: true });
-  if (!isListForbidden(error)) return current ? [current] : [];
 
   for (const query of cache.findAll({ queryKey: PUBLIC_VOC_PAGES_KEY })) {
     if (query === current) continue;
@@ -42,5 +38,4 @@ export function publicVocListsRefusedWith(
       settleRefused(query, error);
     }
   }
-  return current ? [current] : [];
 }

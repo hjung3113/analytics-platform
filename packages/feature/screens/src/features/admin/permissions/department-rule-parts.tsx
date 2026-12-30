@@ -78,7 +78,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   const deleting = useRef(false);
   const close = () => { if (!deleting.current) onClose(); };
   function remove(id: string) {
-    if (deleting.current) return;
+    if (deleting.current || failed || pending || denied) return;
     deleting.current = true;
     writes.mutate(id, {
       onSuccess: (_result, _args, boundary) => {
@@ -105,14 +105,14 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     </FieldList>
     {isPending ? <p role="status">{COPY.groupLoading}</p> : null}
     {isError || (!isPending && !group) ? <div role="alert">{COPY.groupError} <Button size="sm" variant="secondary" onClick={() => void refetch()}>{COPY.retry}</Button></div> : null}
-    {!isError && group ? <DepartmentRuleCapabilities capabilities={group.capabilities} declared={declared} /> : null}
+    {group ? <DepartmentRuleCapabilities capabilities={group.capabilities} declared={declared} /> : null}
     {writes.isError ? <p role="alert" className="text-sm text-text-danger-label">{mapUnknownError(writes.error, { lang }).message}</p> : null}
   </div>;
   const footer = <div className="flex flex-col gap-2">
     <p className="text-xs text-text-secondary">{COPY.removeNote}</p>
     <div className="flex justify-end gap-2">
       <Button size="toolbar" variant="secondary" disabled={writes.isPending} onClick={close}>{COPY.cancel}</Button>
-      <Button size="toolbar" variant="destructive" disabled={writes.isPending} onClick={() => remove(rule.id)}>{COPY.remove}</Button>
+      <Button size="toolbar" variant="destructive" disabled={writes.isPending || failed || pending || denied} onClick={() => remove(rule.id)}>{COPY.remove}</Button>
     </div>
   </div>;
   return renderDetail({ title: rule.department, body, footer, requestClose: close });

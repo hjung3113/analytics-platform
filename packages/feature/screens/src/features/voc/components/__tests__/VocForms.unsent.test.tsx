@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { VocDetailEnvelope, VocFollowUpState, VocListItem } from '@ap/feature-shared';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { FormSurfaceHost, type FormSurfaceGuardProps, type TipTapDoc } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -893,6 +894,7 @@ describe('8. ReporterReplyComposer unsent text (#4801)', () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
     });
+    retireRefusedAnswers(client);
     render(
       <HostSeamProvider value={seam}>
         <QueryClientProvider client={client}>

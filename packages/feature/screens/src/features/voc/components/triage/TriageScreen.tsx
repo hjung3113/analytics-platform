@@ -131,7 +131,7 @@ export function TriageScreen(): React.ReactElement {
 
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.
   const gate = useTriageGate(search.managedSystem);
-  const { allowed: isApproved, check: capCheck, me } = gate;
+  const { allowed: isApproved, check: capCheck, me, confirmedMe } = gate;
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, search.managedSystem] as const,
     queryFn: ({ signal }) =>
@@ -411,6 +411,7 @@ export function TriageScreen(): React.ReactElement {
       processedCount={processedCount}
       onProcessed={handleProcessed}
       {...(me !== undefined ? { me } : {})}
+      confirmedMe={confirmedMe}
       onAdvanceVoc={handleAdvanceVoc}
       onSelectVoc={handleSelectVoc}
       onTabChange={handleTabChange}

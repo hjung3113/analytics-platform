@@ -2,6 +2,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { MS_1, S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EntityLinkDto } from '@ap/feature-shared';
@@ -303,6 +304,7 @@ beforeEach(() => {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(client);
   onBack = vi.fn<() => void>();
   hostSeam = {
     canLink: () => false,
@@ -370,7 +372,9 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
 
     const checkAgainBtn = await screen.findByRole('button', { name: '다시 확인' });
-    expect(screen.getAllByText('시작됐는지 확인하지 못했습니다').length).toBeGreaterThan(0);
+    expect(screen.getByText('시작됐는지 확인하지 못했습니다')).toBeVisible();
+    expect(within(screen.getByTestId('survey-builder-toolbar')).queryByText('시작됐는지 확인하지 못했습니다'))
+      .not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('실패');
     expect(titleInput).toHaveAttribute('readonly');
 
@@ -613,7 +617,7 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     },
   );
 
-  it('C2: a Survey editor without Task management access sees the saved title and gets Task errors only in the picker', async () => {
+  it.each([403, 200, 503])('C2/C3/C4: exact Task 403 and list %i keep the saved title and report each read in the picker', async (listStatus) => {
     const server = new FakeSurveyServer();
     const denyTaskRead = () => json({
       code: 'permission.denied',
@@ -621,7 +625,11 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
       detail: { reason: 'role_required' },
     }, 403);
     server.onTaskGet = denyTaskRead;
-    server.onTaskList = denyTaskRead;
+    server.onTaskList = () => {
+      if (listStatus === 403) return denyTaskRead();
+      if (listStatus === 503) return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      return json({ items: [], page: { has_more: false, total: 0 } });
+    };
     server.install();
 
     mountScreen();
@@ -630,15 +638,25 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     const combobox = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
     const loadError = 'Task 연결 정보를 불러오지 못했습니다.';
     const rejected = '선택한 Task를 연결할 수 없습니다. 권한 또는 시스템을 확인하세요.';
+    const savedReadRefused = '기존 연결은 그대로 유지됩니다. 이 Task를 볼 권한이 없습니다.';
+    const searchError = 'Task 검색 결과를 불러오지 못했습니다.';
+    expect(combobox).toHaveTextContent('TSK-1 · 첫 번째 Task');
     expect(savedTitle).toBeVisible();
     expect(screen.queryByText(loadError)).not.toBeInTheDocument();
     expect(screen.queryByText(rejected)).not.toBeInTheDocument();
 
     fireEvent.click(combobox);
-    expect(await screen.findByText(rejected)).toHaveAttribute('role', 'alert');
+    if (listStatus === 200) {
+      expect(await screen.findByText('검색 결과가 없습니다.')).toHaveAttribute('role', 'status');
+    } else {
+      expect(await screen.findByText(searchError)).toHaveAttribute('role', 'alert');
+    }
+    expect(await screen.findByText(savedReadRefused)).toHaveAttribute('role', 'alert');
+    expect(screen.queryByText(rejected)).not.toBeInTheDocument();
     expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByPlaceholderText('Task 검색…'), { key: 'Escape' });
-    expect(screen.queryByText(rejected)).not.toBeInTheDocument();
+    expect(screen.queryByText(savedReadRefused)).not.toBeInTheDocument();
+    expect(combobox).toHaveTextContent('TSK-1 · 첫 번째 Task');
     expect(savedTitle).toBeVisible();
   });
 
