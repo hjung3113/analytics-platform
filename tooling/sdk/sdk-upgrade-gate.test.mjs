@@ -131,7 +131,9 @@ test('CI isolates the upgrade cost in its own job, which packs its own tarballs 
   assert.ok(job.indexOf('pnpm sdk:pack --out') > 0 && job.indexOf('pnpm sdk:pack --out') < job.indexOf('node tooling/sdk/sdk-upgrade-gate.mjs'));
   const consumer = workflow.indexOf('pnpm sdk:consumer-check');
   const negatives = workflow.indexOf('node tooling/sdk/sdk-consumer-negatives.mjs');
-  assert.ok(consumer > 0 && consumer < negatives && negatives < workflow.indexOf('\n  sdk-upgrade-gate:'), 'both stay in Platform static');
+  assert.ok(consumer > 0 && consumer < negatives && negatives < workflow.indexOf('\n  sdk-upgrade-gate:'), 'the shared host step keeps the outside consumer before the negatives');
+  assert.match(workflow, /- &sdk-release-checks\n\s+name: SDK release tarballs and outside consumer/);
+  assert.match(workflow, /- \*sdk-release-checks/);
   assert.match(job, /node tooling\/sdk\/sdk-upgrade-gate.mjs/);
   // The job builds the current kit with sdk-kit.mjs, which lists tracked files with git inside a container of another uid.
   assert.ok(job.indexOf('git config --global --add safe.directory "$GITHUB_WORKSPACE"') > 0 && job.indexOf('safe.directory') < job.indexOf('node tooling/sdk/sdk-upgrade-gate.mjs'));
@@ -155,20 +157,20 @@ test('assembly manifest scripts stay protected while nine release URLs change', 
   writeFileSync(join(kit, 'package.json'), JSON.stringify(manifest));
   assert.throws(() => assertAssembly(kit, expected), /assembly code changed/);
 }));
-test('required upgrade verdict rejects every failed, cancelled or missing gate; only a pull request may skip it', () => {
+test('required upgrade verdict rejects every failed, cancelled or missing gate; only an out-of-scope pull request may skip it', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const verdict = workflow.split('      - name: SDK upgrade verdict\n')[1].split('      - name: Shard verdict')[0];
   const script = verdict.split('        run: |\n')[1].trim();
   // #4467: a pull request outside the classifier's `sdk` paths skips the gate, and never runs the self-test; push and manual runs require both.
   for (const GITHUB_EVENT_NAME of ['push', 'workflow_dispatch', 'pull_request']) {
-    for (const CODE of ['true', '', 'false']) {
+    for (const [CODE, SDK] of [['true', 'true'], ['true', 'false'], ['', ''], ['false', 'false']]) {
       for (const UPGRADE of ['success', 'failure', 'cancelled', 'skipped', '']) {
         for (const SELFTEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
-          const result = spawnSync('sh', ['-e', '-c', script], { cwd: new URL('../..', import.meta.url), env: { ...process.env, GITHUB_EVENT_NAME, CODE, UPGRADE, SELFTEST } });
+          const result = spawnSync('sh', ['-e', '-c', script], { cwd: new URL('../..', import.meta.url), env: { ...process.env, GITHUB_EVENT_NAME, CODE, SDK, UPGRADE, SELFTEST } });
           const pass = CODE === 'false' || (GITHUB_EVENT_NAME === 'pull_request'
-            ? UPGRADE === 'success' || UPGRADE === 'skipped'
+            ? UPGRADE === 'success' || (SDK === 'false' && UPGRADE === 'skipped')
             : UPGRADE === 'success' && SELFTEST === 'success');
-          assert.equal(result.status === 0, pass, JSON.stringify({ GITHUB_EVENT_NAME, CODE, UPGRADE, SELFTEST }));
+          assert.equal(result.status === 0, pass, JSON.stringify({ GITHUB_EVENT_NAME, CODE, SDK, UPGRADE, SELFTEST }));
         }
       }
     }
