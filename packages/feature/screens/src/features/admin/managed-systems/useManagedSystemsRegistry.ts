@@ -15,10 +15,14 @@ import {
   fetchManagedSystems,
 } from '../../../lib/api/registry-reads';
 import { groupAreasByMs } from '../lib/groupAreasByMs.js';
+import { refreshSaveRead } from '../../../lib/query/use-save-frame';
 
 // Shared by string with other screens' ['managed-systems', …] queries; the
 // prefix invalidate below also refreshes them. Do not rename or narrow.
 export const managedSystemsQueryKey = ['managed-systems'] as const;
+const registryWriteReads = [
+  managedSystemsQueryKey, ['managed-system-default-diagnostics'], ['managed-system-default-candidates'],
+] as const;
 
 export function useManagedSystemsRegistry(includeArchived: boolean): {
   systems: ManagedSystemDto[];
@@ -26,7 +30,9 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   renderedAreaCount: number;
   resolved: ResolveActorsResponse | undefined;
   actorsPending: boolean;
+  listKey: readonly [...typeof managedSystemsQueryKey, { includeArchived: boolean }];
   listQuery: {
+    data: { items: ManagedSystemDto[]; total: number } | undefined;
     isPending: boolean;
     isSuccess: boolean;
     isError: boolean;
@@ -36,11 +42,13 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
   invalidate: () => Promise<void>;
+  refreshRegistration: () => void;
 } {
   const queryClient = useQueryClient();
 
+  const listKey = [...managedSystemsQueryKey, { includeArchived }] as const;
   const listQuery = useQuery({
-    queryKey: [...managedSystemsQueryKey, { includeArchived }] as const,
+    queryKey: listKey,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
     retry: false,
   });
@@ -89,11 +97,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   });
 
   async function invalidate() {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: managedSystemsQueryKey }),
-      queryClient.invalidateQueries({ queryKey: ['managed-system-default-diagnostics'] }),
-      queryClient.invalidateQueries({ queryKey: ['managed-system-default-candidates'] }),
-    ]);
+    await Promise.all(registryWriteReads.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   }
 
   return {
@@ -102,7 +106,9 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     renderedAreaCount,
     resolved: resolveQuery.data,
     actorsPending: resolveQuery.isPending,
+    listKey,
     listQuery: {
+      data: listQuery.data,
       isPending: listQuery.isPending,
       isSuccess: listQuery.isSuccess,
       isError: listQuery.isError,
@@ -112,6 +118,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     },
     diagnosticsQuery,
     invalidate,
+    refreshRegistration: () => refreshSaveRead(queryClient, ...registryWriteReads),
   };
 }
 
