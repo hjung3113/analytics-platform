@@ -1,3 +1,4 @@
+import { shouldOpenNameTagOnFocus, trackNameTagFocus } from '../nameTagFocus';
 import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
 import { TOOLTIP_SURFACE } from '../tooltipSurface';
 import * as React from 'react';
@@ -122,8 +123,12 @@ export interface FocusTooltipProps {
   describedBy?: string;
 }
 
+function trackNameTagTrigger(node: HTMLElement | null) {
+  if (node) trackNameTagFocus(node.ownerDocument);
+}
+
 /**
- * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`) only, and closes on blur.
+ * A tooltip that opens when a navigation key moves keyboard focus to the control, and closes on blur.
  * Hover uses the native `title`, not a Radix tooltip: a tooltip open by pointer would hold the document
  * Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
  */
@@ -135,8 +140,8 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
   }, [visible]);
   return <TooltipProvider delayDuration={0}>
     <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={title} aria-describedby={describedBy}
-        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+      <TooltipTrigger asChild ref={trackNameTagTrigger} title={title} aria-describedby={describedBy}
+        onFocus={event => setOpen(shouldOpenNameTagOnFocus(event.currentTarget))}
         onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
       <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);

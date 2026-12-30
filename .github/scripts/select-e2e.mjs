@@ -27,6 +27,7 @@
 //   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
 //   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
 //   the shared modal dialog files and DetailDrawer.tsx → also dialog-focus (#4968)
+//   FocusTooltip and the shared name-tag focus rule → also contract-live-tabs (#5078)
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
@@ -91,6 +92,7 @@ const WATCHED = [
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
   { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet)))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
+  { path: /^packages\/sdk\/ui\/src\/components\/(?:shadcn\/tooltip\.tsx|nameTagFocus\.ts)$/, specs: ['contract-live-tabs.spec.ts'] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
@@ -338,6 +340,9 @@ function selfTest() {
   }
   for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx']) check(`watch: PR ${f} → dialog focus`, pr([`packages/sdk/ui/src/components/${f}`], all),
     sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['shadcn/tooltip.tsx', 'nameTagFocus.ts']) check(`watch: PR ${f} → live tab focus`,
+    [existsSync(join(repo, `packages/sdk/ui/src/components/${f}`)), pr([`packages/sdk/ui/src/components/${f}`], all)],
+    [true, sub(`contract-live-tabs.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`)]);
   for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
     sub('conditions-line-focus.spec.ts', 'true'));
   check('watch: PR shell TabStrip.tsx → screen focus',
@@ -713,7 +718,7 @@ function selfTest() {
     check('storybook: unrelated PR with a failed main estimate keeps Storybook off',
       cli({ EVENT: 'pull_request', BASE: basePathCommit, HEAD: estimateFailure }).out.match(/^e2e(?:_storybook)?=.*$/gm),
       ['e2e=all', 'e2e_storybook=false']);
-    let producerBase = commit('Storybook producer selection baseline', [weights], [], { [weights]: WEIGHTS });
+    let producerBase = commit('Storybook producer selection baseline', [weights, `${T}contract-live-tabs.spec.ts`], [], { [weights]: WEIGHTS });
     for (const path of [
       'packages/sdk/ui/src/data/RowSelectionBar.tsx',
       'packages/sdk/ui/src/components/shadcn/checkbox.tsx',
@@ -729,10 +734,11 @@ function selfTest() {
       'packages/sdk/components/src/archetypes/Panel.tsx',
     ]) {
       const producerCommit = commit(`Storybook producer only: ${path}`, [path]);
+      const mainSpecs = path.endsWith('/tooltip.tsx') ? `contract-live-tabs.spec.ts ${HELD_TABLE_SPEC}` : HELD_TABLE_SPEC;
       check(`storybook: PR changes only ${path}`,
         cli({ EVENT: 'pull_request', BASE: producerBase, HEAD: producerCommit }).out
           .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
-        [`e2e=${HELD_TABLE_SPEC}`, 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
+        [`e2e=${mainSpecs}`, 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
       producerBase = producerCommit;
     }
     // #4443: last, so these commits are in no other case's range.
