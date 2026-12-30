@@ -5143,7 +5143,7 @@ describe('plot notes', () => {
     shown({ overview: true, view, plotNote });
     const strip = screen.getByRole('slider', { name: /^전체 기간/u });
     const frame = strip.querySelector('[data-timeline-window]')!;
-    const hand = { pointerId: 7, clientX: 120, buttons: 1, button: 0 };
+    const hand = { pointerId: 1, clientX: 120, buttons: 1, button: 0 };
     fireEvent.pointerDown(frame, hand);
     flush();
     expect(screen.queryByText('Resting note')).toBeNull();
