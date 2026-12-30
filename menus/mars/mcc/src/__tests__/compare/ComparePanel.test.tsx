@@ -355,6 +355,68 @@ it('draws each mode at its own height and restores the heights changed with the 
   await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(92));
 });
 
+it.each([
+  ['gap', 'inside'], ['gap', 'outside'], ['unlinked', 'inside'], ['unlinked', 'outside'],
+] as const)('draws a hatch and counts uncertainty together for a %s %s the stay', async (kind, where) => {
+  recordCompareFrames();
+  const context = vi.mocked(HTMLCanvasElement.prototype.getContext).getMockImplementation()!;
+  const striped = new Set<HTMLCanvasElement>();
+  const hatched = new Map<HTMLCanvasElement, { x: number; y: number }>();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement, ...args) {
+    const ctx = Reflect.apply(context, this, args) as CanvasRenderingContext2D;
+    return new Proxy(ctx, {
+      get: (target, method) => {
+        if (method === 'lineTo') return (x: number, y: number) => { if (x < 0 && y > 0) striped.add(this); };
+        if (method === 'drawImage') return (sheet: HTMLCanvasElement, x: number, y: number, wide: number, high: number) => {
+          if (striped.has(sheet)) hatched.set(this, { x: x + wide / 2, y: y + high / 2 });
+        };
+        return Reflect.get(target, method);
+      },
+    }) as never;
+  });
+  const inside = where === 'inside';
+  const fact: MccVisitMotionRow = {
+    ...pm, type: kind, visitId: null, id: kind === 'gap' ? null : 'unlinked',
+    motion: kind === 'gap' ? null : 'Purge',
+    start: origin + (inside ? 5_000 : 11_000), end: origin + (inside ? 6_000 : 12_000),
+  };
+  const route: MccVisitMotionRow[] = [
+    { ...bars[0]!, visitId: 'first' },
+    { ...bars[0]!, id: 'move', moduleId: 'robot', fromId: 'pm', toId: 'pm-b', start: origin + 7_000, end: origin + 8_000, motion: 'Get', visitId: 'first' },
+    { ...bars[0]!, id: 'process', moduleId: 'pm-b', motion: 'Process', start: origin + 9_000, end: origin + 10_000, visitId: 'first' },
+    fact,
+  ].sort((a, b) => a.start - b.start);
+  load(req => {
+    if (req.endpoint === 'mcc.summary') return Promise.resolve(accepted([
+      { ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version: 'v1', motion: 'Purge', started: 3, busyMs: 9000 },
+      { ...pm, moduleId: 'pm-b', moduleName: 'PM2', moduleType: 'PM', from, to, version: 'v1', motion: 'Process', started: 1, busyMs: 1000 },
+      { ...pm, moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', from, to, version: 'v1', motion: 'Get', started: 1, busyMs: 1000 },
+    ]));
+    if (req.endpoint === 'mcc.lotVisits') return Promise.resolve(accepted(packColumnarRows(visits.slice(0, 1), { dictionary: MCC_WAFER_VISITS_DICTIONARY })));
+    if (req.endpoint === 'mcc.visitMotions') return Promise.resolve(accepted(packColumnarRows(route, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })));
+    return reply(req);
+  });
+  await open(); await selected();
+  click('모두 합계');
+  const canvas = () => compare()?.querySelector<HTMLCanvasElement>('canvas[role="img"]');
+  const drawnHatch = () => {
+    const plotCanvas = canvas();
+    return plotCanvas && hatched.get(plotCanvas);
+  };
+  await wait(() => expect(!!drawnHatch()).toBe(inside));
+  const hatch = drawnHatch();
+  if (hatch) {
+    const scale = window.devicePixelRatio || 1;
+    act(() => canvas()?.dispatchEvent(new MouseEvent('pointermove', {
+      bubbles: true, clientX: hatch.x / scale, clientY: hatch.y / scale,
+    })));
+    await wait(() => expect(document.body.textContent).toMatch(/모름 · .*초/u));
+  }
+  const table = () => compare()?.querySelector('table');
+  click('표로 보기');
+  await wait(() => expect(table()?.tBodies[0]?.rows[0]?.cells[1]?.textContent).toBe(inside ? '모름' : '2초 · 1번'));
+});
+
 it('draws short stay labels without transfer groups and keeps the full chosen place', async () => {
   const frames = recordCompareFrames(850);
   const route: MccVisitMotionRow[] = [

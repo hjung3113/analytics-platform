@@ -221,3 +221,5 @@ export const mcc = {
     columns: { dictionary: MCC_VISIT_MOTIONS_DICTIONARY },
   }),
 } as const;
+
+export { orderWaferRoute } from './waferRoute';

@@ -24,7 +24,6 @@ export type CompareLayerRow = {
   gutterLabel?: string;
   row?: CompareRow;
   missing?: boolean;
-  gaps?: readonly { from: number; to: number }[];
 };
 
 type RoutesText = (types: readonly string[] | null, count: number, routes: readonly (readonly string[])[]) => string;
@@ -93,14 +92,14 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
   const rowStretches = new Map<string, Stretch[]>();
   const moduleNames = options.modules && new Map(options.modules.map(({ id, name }) => [id, name]));
   const gaps: NonNullable<TimelineProps['data']['gaps']>[number][] = [];
-  for (const [index, { id: visitId, row, gaps: rowGaps }] of rows.entries()) {
+  for (const [index, { id: visitId, row }] of rows.entries()) {
     if (!row) continue;
     const positions = laneRows.get(visitId);
     const stretches = moduleNames && new Map<string, Stretch>();
     if (!options.align) {
       end = Math.max(end, row.elapsedMs);
       const origin = row.originMs;
-      if (origin !== null) for (const gap of rowGaps ?? []) {
+      if (origin !== null) for (const gap of row.gaps) {
         gaps.push({ from: gap.from - origin, to: gap.to - origin, rowIds: [compareTimelineRowId(visitId)] });
       }
     }

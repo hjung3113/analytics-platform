@@ -1149,7 +1149,7 @@ describe('undoing the view', () => {
     expect(view.get()).toMatchObject({ time: [0, 90 * S], rowHeight: 48 });
     expect(frame).not.toHaveBeenCalled();
     flush();
-    expect(frame).toHaveBeenCalledExactlyOnceWith(view.get());
+    expect(frame).toHaveBeenCalledExactlyOnceWith(view.get(), [0, 90 * S]);
   });
 
   it.each(['undo', 'another move', 'another revision', 'unmount'] as const)('ends a screen wheel run once on %s', end => {

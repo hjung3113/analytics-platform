@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+// eslint-disable-next-line ap/no-menu-mock-import -- This test compares the synthetic response with the consumer under renamed bar IDs.
+import { publishVisitMotions } from '../../mock/observations';
 import { alignCompareRows } from '../../compare/lanes';
 import {
   buildCompareRow as buildRow,
@@ -408,4 +410,56 @@ describe('compare core — property tests (seeded)', () => {
     expect([stats.minMs, stats.maxMs]).toEqual([20, 40]);
     expect([stats.minVisitIds, stats.maxVisitIds]).toEqual([['closed-20'], ['closed-40']]);
   });
+});
+
+it('renaming any subset of bar IDs keeps the places, values and holes on a hand-written route', () => {
+  const rng = makeRng(4922);
+  const bars = [
+    { start: 10, end: 20, moduleId: 'LL1', motion: 'Pumping', fromId: null, toId: null },
+    { start: 30, end: 30, moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM1' },
+    { start: 30, end: 30, moduleId: 'VTM1', motion: 'Get', fromId: 'PM1', toId: 'LL1' },
+    { start: 30, end: 30, moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM2' },
+    { start: 40, end: 45, moduleId: 'PM2', motion: 'Purge', fromId: null, toId: null },
+    { start: 40, end: 43, moduleId: 'PM2', motion: 'Purge', fromId: null, toId: null },
+    { start: 50, end: 50, moduleId: 'VTM1', motion: 'Get', fromId: 'PM2', toId: 'LL1' },
+    { start: 60, end: 65, moduleId: 'LL1', motion: 'Vent', fromId: null, toId: null },
+    { start: 70, end: 75, moduleId: 'LL2', motion: 'Vent', fromId: null, toId: null },
+    { start: 75, end: 80, moduleId: 'VTM1', motion: 'Get', fromId: 'LL2', toId: 'LL1' },
+  ];
+  const positions = [
+    ['LL', 1, 'Pumping', 1], ['VTM', 1, 'Get', 1], ['VTM', 2, 'Get', 1], ['VTM', 3, 'Get', 1],
+    ['PM', 2, 'Purge', 2], ['PM', 2, 'Purge', 1], ['VTM', 4, 'Get', 1], ['LL', 3, 'Vent', 1], null, null,
+  ];
+  const visit = { visitId: 'route', waferName: null, lotId: null, enteredAt: 0, enteredState: 'known',
+    leftAt: 80, leftState: 'known' } as const;
+  for (let run = 0; run < 64; run++) {
+    const ids = shuffle(rng, bars.map((_, i) => `rename-${i}`));
+    const named = bars.map((fact, i) => ({ ...fact, id: rng() < 0.5 ? ids[i]! : `base-${i}`, type: 'bar' as const }));
+    const published = publishVisitMotions([{ row: visit, lock: 'LL1', bars: shuffle(rng, named) }], () => []);
+    const holes = published.flatMap(fact => fact.type === 'unknown' ? [{ from: fact.start, to: fact.end }] : []);
+    expect(holes).toEqual([{ from: 65, to: 70 }]);
+    const row = buildRow({ ...visit, bars: shuffle(rng, named), holes }, [], MODULE_TYPES);
+    const placeOf = new Map(row.bars.map(bar => [bar.id, bar.place]));
+    expect(named.map(({ id }) => {
+      const place = placeOf.get(id);
+      return place ? [place.moduleType, place.visit, place.motion, place.occurrence] : null;
+    })).toEqual(positions);
+    expect([1, 2, 3].map(occurrence =>
+      compareValueOfRow(row, { moduleType: 'PM', visit: 2, motion: 'Purge', occurrence }, 'same-place')))
+      .toEqual([{ kind: 'value', ms: 3, count: 1 }, { kind: 'value', ms: 5, count: 1 }, { kind: 'none' }]);
+  }
+});
+
+it('keeps the value of identical simultaneous occurrences without assigning either opaque ID a place', () => {
+  const first = { id: 'a', start: 10, end: 20, moduleId: 'PM1', motion: 'Purge', fromId: null, toId: null };
+  const second = { ...first, id: 'z' };
+  const compare = (bars: readonly CompareBarInput[]) => buildRow({
+    visitId: 'repeat', lotId: null, enteredAt: 0, enteredState: 'known', leftAt: 30, leftState: 'known', bars, holes: [],
+  }, [], MODULE_TYPES);
+  for (const row of [compare([first, second]), compare([{ ...first, id: 'zz' }, second])]) {
+    expect(row.bars.map(bar => bar.place)).toEqual([null, null]);
+    expect([1, 2].map(occurrence =>
+      compareValueOfRow(row, { moduleType: 'PM', visit: 1, motion: 'Purge', occurrence }, 'same-place')))
+      .toEqual([{ kind: 'value', ms: 10, count: 1 }, { kind: 'value', ms: 10, count: 1 }]);
+  }
 });

@@ -2614,7 +2614,9 @@ describe('kept Timeline row', () => {
     t.leave();
     if (when === 'after') t.top('r7');
     act(() => { vi.advanceTimersByTime(150); });
-    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: told }));
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ topRowId: told }), when === 'before' ? [0, 424_000] : null,
+    );
     t.remount(); flush();
     expect(t.view.get().topRowId).toBe('r7');
   });
@@ -2803,7 +2805,7 @@ describe('kept Timeline row', () => {
     expect.soft(readsOfScroll()).toBe(1);
     box.reads.mockClear();
     flush();
-    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }));
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }), [0, 424_000]);
     expect.soft(strokesAtNotice).toEqual([0]);
     expect.soft(readsAtNotice).toBe(1);
     expect.soft(box.reads.mock.contexts.filter(target => target === scroll)).toHaveLength(readsAtNotice);

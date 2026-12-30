@@ -1,3 +1,5 @@
+import { orderWaferRoute } from '../endpoints';
+
 export type CompareTimeState = 'known' | 'outside' | 'unknown';
 type Span = { readonly from: number; readonly to: number };
 type Route = { readonly fromId: string | null; readonly toId: string | null };
@@ -25,6 +27,7 @@ type CompareBar = CompareBarInput & {
 };
 type Stay = {
   moduleId: string; from: number; to: number; complete: boolean; bars: CompareBarInput[];
+  departedAt?: number;
   move?: { bar: CompareBarInput; source: Stay; destination: Stay };
 };
 type CountedStay = {
@@ -38,11 +41,12 @@ export type CompareRow = {
   readonly originIsEntry: boolean; readonly elapsedMs: number; readonly totalMs: number | null;
   readonly whole: boolean; readonly bars: readonly CompareBar[]; readonly stays: readonly CountedStay[];
   readonly hiddenMotions: ReadonlySet<string> | 'all'; readonly barByPlace: ReadonlyMap<string, CompareBar>;
+  readonly gaps: readonly Span[];
+  readonly interpretations?: readonly PlaceEvidence[];
 };
 
 export const compareCodeUnits = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export const placeKey = (p: ComparePlace) => `${p.moduleType}\0${p.visit}\0${p.motion}\0${p.occurrence}`;
-const isMove = (bar: Route) => bar.fromId !== null && bar.toId !== null;
 const intersects = (row: CompareNotKnownInterval, from: number, to: number) =>
   row.from === row.to ? from <= row.from && row.from <= to : row.from < to && row.to > from;
 const newStay = (moduleId: string, from: number, to = from): Stay =>
@@ -69,6 +73,7 @@ function splitStays(bars: readonly CompareBarInput[], from: number, to: number, 
         }
         current.to = Math.max(current.to, bar.start);
         current.complete = true;
+        current.departedAt = bar.start;
         source = current;
         stay = robot = newStay(bar.moduleId, bar.start, bar.end);
         robot.complete = true;
@@ -92,13 +97,131 @@ function splitStays(bars: readonly CompareBarInput[], from: number, to: number, 
   return { stays, brokenAt: Infinity };
 }
 
+/** The intervals where a missing fact can concern this wafer, and what those facts make uncertain. */
+function waferUncertainty(draft: readonly Stay[], brokenAt: number, uncertain: readonly CompareNotKnownInterval[], visible: Span) {
+  const terminal = draft.at(-1);
+  const hiddenMotions = new Set<string>();
+  const gaps: Span[] = [];
+  let allHidden = false;
+  let cutoff = brokenAt;
+  const mark = (row: CompareNotKnownInterval, from: number, to: number) => {
+    const start = Math.max(row.from, from, visible.from), end = Math.min(row.to, to, visible.to);
+    if (start < end) gaps.push({ from: start, to: end });
+  };
+
+  const stayed = draft.map(stay => {
+    const hidden = new Map<string, number>();
+    let back = -Infinity;
+    const departures: CompareNotKnownInterval[] = [];
+    const stayEnd = stay.departedAt ?? (stay.complete ? stay.to : brokenAt);
+    const move = stay.move;
+    for (const row of uncertain) {
+      if (row.kind === 'unlinked') {
+        const onModule = row.moduleId === null || row.moduleId === stay.moduleId;
+        const leaving = row.fromId === stay.moduleId && row.toId !== null && row.toId !== row.fromId;
+        const arriving = row.toId === stay.moduleId && row.fromId !== null && row.fromId !== row.toId;
+        if (!onModule && !leaving && !arriving) continue;
+        const sameMove = move && onModule && row.fromId === move.bar.fromId && row.toId === move.bar.toId;
+        const from = sameMove ? move.source.from : stay.from;
+        const to = sameMove ? Math.max(stayEnd, move.destination.bars[0]?.start ??
+          move.destination.departedAt ?? (move.destination.complete ? move.destination.to : brokenAt)) : stayEnd;
+        if (!intersects(row, from, to)) continue;
+        mark(row, from, to);
+        hiddenMotions.add(row.motion);
+        if (onModule) hidden.set(row.motion, Math.min(hidden.get(row.motion) ?? Infinity, row.from));
+        if (arriving) back = Math.max(back, row.from);
+        if (leaving) {
+          departures.push(row);
+          // A departure after the last confirmed location need not be followed by a return.
+          if (stay === terminal && row.from >= (stay.bars.at(-1)?.start ?? stay.from)) cutoff = Math.min(cutoff, row.from);
+        }
+      } else if ((row.moduleId === null || row.moduleId === stay.moduleId) && intersects(row, stay.from, stayEnd)) {
+        mark(row, stay.from, stayEnd);
+        cutoff = Math.min(cutoff, Math.max(stay.from, row.from));
+        allHidden = true;
+      }
+    }
+    for (const row of departures) {
+      if (row.to <= back) cutoff = Math.min(cutoff, Math.max(stay.from, row.from));
+    }
+    return { stay, stayEnd, hidden };
+  });
+
+  // Equipment-wide gaps have no location requirement. After losing the route, neither does any other fact.
+  for (const row of uncertain) {
+    if (!draft.length || (row.kind !== 'unlinked' && row.moduleId === null)) cutoff = Math.min(cutoff, row.from);
+  }
+  for (const row of uncertain) {
+    if (!intersects(row, cutoff, Infinity)) continue;
+    mark(row, cutoff, Infinity);
+    if (row.kind === 'unlinked') hiddenMotions.add(row.motion);
+    else allHidden = true;
+  }
+  return { stayed, cutoff, gaps: mergeSpans(gaps), hiddenMotions: allHidden ? 'all' as const : hiddenMotions };
+}
+
+function mergeSpans(gaps: Span[]) {
+  const merged: { from: number; to: number }[] = [];
+  for (const gap of gaps.sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const last = merged.at(-1);
+    if (last && gap.from <= last.to) last.to = Math.max(last.to, gap.to);
+    else merged.push(gap);
+  }
+  return merged;
+}
+
 export function buildCompareRow(
   input: CompareWaferInput, notKnown: readonly CompareNotKnownInterval[],
   moduleTypeOf: Readonly<Record<string, string>>,
 ): CompareRow {
-  const bars = [...new Map(input.bars.map(bar => [bar.id, bar])).values()].sort((a, b) =>
-    a.start - b.start || Number(isMove(b)) - Number(isMove(a)) || compareCodeUnits(a.id, b.id),
-  );
+  const orders = orderWaferRoute([...new Map(input.bars.map(bar => [bar.id, bar])).values()]);
+  const first = buildOrderedRow(input, orders.next().value ?? [], notKnown, moduleTypeOf);
+  const next = orders.next();
+  // Identical records can fill known occurrences, but no observable fact assigns either ID to one of them.
+  const firstByFact = new Map<string, string>();
+  const interchangeable = new Set<string>();
+  for (const [i, bar] of first.bars.entries()) {
+    if (first.bars[i - 1]?.start !== bar.start) {
+      firstByFact.clear();
+      if (first.bars[i + 1]?.start !== bar.start) continue;
+    }
+    const fact = JSON.stringify([bar.start, bar.end, bar.moduleId, bar.motion, bar.fromId, bar.toId]);
+    const other = firstByFact.get(fact);
+    if (other === undefined) firstByFact.set(fact, bar.id);
+    else {
+      interchangeable.add(other);
+      interchangeable.add(bar.id);
+    }
+  }
+  if (next.done && !interchangeable.size) return first;
+
+  const interpretations = [first];
+  if (!next.done) {
+    interpretations.push(buildOrderedRow(input, next.value, notKnown, moduleTypeOf));
+    for (const order of orders) interpretations.push(buildOrderedRow(input, order, notKnown, moduleTypeOf));
+  }
+  const places = interpretations.map(row => new Map(row.bars.map(bar => [bar.id, bar.place && placeKey(bar.place)])));
+  const bars = first.bars.map(bar => {
+    if (!bar.place) return bar;
+    const key = placeKey(bar.place);
+    return !interchangeable.has(bar.id) && places.every(route => route.get(bar.id) === key) ? bar : { ...bar, place: null };
+  });
+  const sequence = (row: CompareRow) => JSON.stringify(row.stays.filter(stay => !stay.transfer).map(stay => stay.moduleId));
+  const initialSequence = sequence(first);
+  const hiddenMotions = interpretations.some(row => row.hiddenMotions === 'all') ? 'all' as const :
+    new Set(interpretations.flatMap(row => row.hiddenMotions === 'all' ? [] : [...row.hiddenMotions]));
+  return { ...first, bars, hiddenMotions,
+    whole: interpretations.every(row => row.whole && sequence(row) === initialSequence),
+    barByPlace: new Map(bars.flatMap(bar => bar.place ? [[placeKey(bar.place), bar]] : [])),
+    gaps: mergeSpans(interpretations.flatMap(row => row.gaps)),
+    interpretations: interpretations.map(({ barByPlace, stays, whole }) => ({ barByPlace, stays, whole })),
+  };
+}
+
+function buildOrderedRow(
+  input: CompareWaferInput, bars: readonly CompareBarInput[], notKnown: readonly CompareNotKnownInterval[],
+  moduleTypeOf: Readonly<Record<string, string>>,
+): CompareRow {
   const entry = input.enteredState === 'known' ? input.enteredAt : null;
   const exit = input.leftState === 'known' ? input.leftAt : null;
   const originMs = entry ?? bars[0]?.start ?? null;
@@ -110,70 +233,20 @@ export function buildCompareRow(
     if (hole.from < hole.to) uncertain.push({ ...hole, kind: 'unknown', moduleId: null });
   }
   const { stays: draft, brokenAt } = splitStays(bars, from, to, exit !== null);
-  const terminal = draft.at(-1);
-  const hiddenMotions = new Set<string>();
-  let allHidden = false;
-  let cutoff = brokenAt;
-
-  // A shared row can affect this wafer where its Module or route meets a stay.
-  const stayed = draft.map(stay => {
-    const hidden = new Map<string, number>();
-    let back = -Infinity;
-    const stayEnd = stay.complete ? stay.to : brokenAt;
-    const move = stay.move;
-    for (const row of uncertain) {
-      if (row.kind === 'unlinked') {
-        const sameMove = move && row.moduleId === stay.moduleId && row.fromId === move.bar.fromId &&
-          row.toId === move.bar.toId && intersects(row, move.source.from, move.destination.bars[0]?.start ??
-            (move.destination.complete ? move.destination.to : brokenAt));
-        if (!sameMove && !intersects(row, stay.from, stayEnd)) continue;
-        if (row.moduleId === null || row.moduleId === stay.moduleId) {
-          hidden.set(row.motion, Math.min(hidden.get(row.motion) ?? Infinity, row.from));
-          hiddenMotions.add(row.motion);
-        }
-        if (row.toId === stay.moduleId && row.fromId !== null && row.fromId !== row.toId) back = Math.max(back, row.from);
-        if (row.fromId === stay.moduleId || row.toId === stay.moduleId) hiddenMotions.add(row.motion);
-        // A departure after the last confirmed location need not be followed by a return.
-        if (stay === terminal && row.fromId === stay.moduleId && row.toId !== null &&
-            row.toId !== row.fromId && row.from >= (stay.bars.at(-1)?.start ?? stay.from)) {
-          cutoff = Math.min(cutoff, row.from);
-        }
-      } else if ((row.moduleId === null || row.moduleId === stay.moduleId) && intersects(row, stay.from, stayEnd)) {
-        cutoff = Math.min(cutoff, Math.max(stay.from, row.from));
-        allHidden = true;
-      }
-    }
-    if (back !== -Infinity) {
-      for (const row of uncertain) {
-        if (row.kind === 'unlinked' && row.fromId === stay.moduleId && row.toId !== null &&
-            row.toId !== row.fromId && row.to <= back && intersects(row, stay.from, stayEnd)) {
-          cutoff = Math.min(cutoff, Math.max(stay.from, row.from));
-        }
-      }
-    }
-    return { stay, hidden };
+  const { stayed, cutoff, gaps, hiddenMotions } = waferUncertainty(draft, brokenAt, uncertain, {
+    from: Math.min(entry ?? Infinity, bars[0]?.start ?? Infinity), to: endMs ?? -Infinity,
   });
-
-  // Once the location is unknown, a relevant-time row can hide a Motion on any Module.
-  for (const row of uncertain) {
-    if (!draft.length || (row.kind !== 'unlinked' && row.moduleId === null)) cutoff = Math.min(cutoff, row.from);
-  }
-  for (const row of uncertain) {
-    if (draft.length && !intersects(row, cutoff, Infinity)) continue;
-    if (row.kind === 'unlinked') hiddenMotions.add(row.motion);
-    else allHidden = true;
-  }
 
   const visits = new Map<string, number>();
   const places = new Map<string, ComparePlace>();
   const stays: CountedStay[] = [];
-  for (const { stay, hidden } of stayed) {
+  for (const { stay, stayEnd, hidden } of stayed) {
     if (stay.from >= cutoff) continue;
     const moduleType = moduleTypeOf[stay.moduleId] ?? stay.moduleId;
     const visit = (visits.get(moduleType) ?? 0) + 1;
     visits.set(moduleType, visit);
     stays.push({ moduleId: stay.moduleId, from: stay.from, to: stay.to, moduleType, visit,
-      complete: stay.complete && stay.to <= cutoff, transfer: stay.move !== undefined, hidden });
+      complete: stay.complete && stayEnd <= cutoff, transfer: stay.move !== undefined, hidden });
     const occurrences = new Map<string, number>();
     for (const bar of stay.bars) {
       if (bar.start >= cutoff || bar.start >= (hidden.get(bar.motion) ?? Infinity)) continue;
@@ -195,18 +268,25 @@ export function buildCompareRow(
     elapsedMs: originMs === null || endMs === null ? 0 : Math.max(0, endMs - originMs),
     totalMs: entry === null || exit === null ? null : exit - entry,
     whole: exit !== null && cutoff === Infinity, bars: placedBars, stays,
-    hiddenMotions: allHidden ? 'all' : hiddenMotions, barByPlace,
+    hiddenMotions, barByPlace, gaps,
   };
 }
 
-export const buildCompareRows = (
-  inputs: readonly CompareWaferInput[], notKnown: readonly CompareNotKnownInterval[],
-  moduleTypeOf: Readonly<Record<string, string>>,
-) => inputs.map(input => buildCompareRow(input, notKnown, moduleTypeOf));
+type PlaceEvidence = Pick<CompareRow, 'barByPlace' | 'stays' | 'whole'>;
 
-export function readComparePlace(row: CompareRow, place: ComparePlace) {
+function placeIn(row: PlaceEvidence, place: ComparePlace) {
   const bar = row.barByPlace.get(placeKey(place));
   if (bar) return { kind: 'value', bar } as const;
   const stay = row.stays.find(s => s.moduleType === place.moduleType && s.visit === place.visit);
   return { kind: (stay ? stay.complete && !stay.hidden.has(place.motion) : row.whole) ? 'none' : 'unknown' } as const;
+}
+
+export function readComparePlace(row: CompareRow, place: ComparePlace) {
+  if (!row.interpretations || row.barByPlace.has(placeKey(place))) return placeIn(row, place);
+  const facts = row.interpretations.map(route => placeIn(route, place));
+  const first = facts[0];
+  if (first?.kind === 'value' && facts.every(fact => fact.kind === 'value' && fact.bar.durationMs === first.bar.durationMs)) {
+    return { kind: 'value', bar: null, durationMs: first.bar.durationMs } as const;
+  }
+  return { kind: facts.every(fact => fact.kind === 'none') ? 'none' : 'unknown' } as const;
 }

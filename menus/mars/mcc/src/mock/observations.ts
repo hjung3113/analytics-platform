@@ -1,6 +1,7 @@
 import { MockRequestError } from '@ap/mock-server';
 import {
   mccChunkEnd,
+  orderWaferRoute,
   MCC_VISIT_MOTIONS_MAX_ROWS,
   type MccBarRow,
   type MccVisitMotionRow,
@@ -107,41 +108,36 @@ export function publishVisitMotions(
   for (const { row, lock, bars } of visits) {
     const { visitId, enteredAt, leftAt } = row;
     const first = bars[0];
-    let lastModule = enteredAt === null ? null : lock;
-    let lastEnd = enteredAt ?? -Infinity;
-    const hole = (start: number, end: number) => {
-      if (start < end) append({ visitId, type: 'unknown', id: null, start, end, moduleId: null, motion: null, fromId: null, toId: null });
-    };
-    const observe = (atStart: string | null, start: number, atEnd: string | null, end: number) => {
-      if (lastModule !== null && lastModule !== atStart) hole(lastEnd, start);
-      if (end >= lastEnd) {
-        lastModule = atEnd;
-        lastEnd = end;
-      }
-    };
     for (const bar of bars) {
       for (const module of [bar.moduleId, bar.fromId, bar.toId]) if (module !== null) modules.add(module);
       append({ ...bar, type: 'bar', visitId });
     }
-    // Facts of one moment are taken along the route: first an arrival, then what it leads to; else what happens where the wafer is, then the move that leaves.
-    const placeOf = (bar: MccBarRow) => bar.fromId ?? bar.moduleId;
-    for (let i = 0; i < bars.length;) {
-      let end = i;
-      while (bars[end]?.start === bars[i]?.start) end++;
-      const waiting = bars.slice(i, end);
-      const rank = (bar: MccBarRow) =>
-        (waiting.some(other => other !== bar && other.toId !== null && other.start === other.end && other.toId === placeOf(bar)) ? 3 : 0) +
-        (placeOf(bar) !== lastModule ? 2 : bar.fromId === null ? 0 : 1);
-      while (waiting.length > 0) {
-        const ranks = waiting.map(rank);
-        const [bar] = waiting.splice(ranks.indexOf(Math.min(...ranks)), 1);
-        if (bar) observe(placeOf(bar), bar.start, bar.toId ?? bar.moduleId, bar.end);
-      }
-      i = end;
+    let agreedHoles: { start: number; end: number }[] | undefined;
+    let endOfVisit = -Infinity;
+    for (const order of orderWaferRoute(bars, enteredAt === null ? null : lock)) {
+      let lastModule = enteredAt === null ? null : lock;
+      let lastEnd = enteredAt ?? -Infinity;
+      const holes: { start: number; end: number }[] = [];
+      const observe = (atStart: string | null, start: number, atEnd: string | null, end: number) => {
+        if (lastModule !== null && lastModule !== atStart && lastEnd < start) holes.push({ start: lastEnd, end: start });
+        if (end >= lastEnd) {
+          lastModule = atEnd;
+          lastEnd = end;
+        }
+      };
+      for (const bar of order) observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
+      if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
+      endOfVisit = Math.max(endOfVisit, lastEnd);
+      agreedHoles = agreedHoles === undefined ? holes : agreedHoles.flatMap(a => holes.flatMap(b => {
+        const start = Math.max(a.start, b.start), end = Math.min(a.end, b.end);
+        return start < end ? [{ start, end }] : [];
+      }));
     }
-    if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
+    for (const { start, end } of agreedHoles ?? []) {
+      append({ visitId, type: 'unknown', id: null, start, end, moduleId: null, motion: null, fromId: null, toId: null });
+    }
     from = Math.min(from, enteredAt ?? first?.start ?? Infinity);
-    to = Math.max(to, leftAt ?? (first ? lastEnd : -Infinity));
+    to = Math.max(to, leftAt ?? (first ? endOfVisit : -Infinity));
   }
 
   if (from < to) {

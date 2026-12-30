@@ -7,7 +7,7 @@ export type CompareCellValue = Value | { readonly kind: 'none' | 'unknown' };
 export function compareValueOfRow(row: CompareRow, place: ComparePlace, mode: CompareValueMode): CompareCellValue {
   if (mode === 'same-place') {
     const result = readComparePlace(row, place);
-    return result.kind === 'value' ? { kind: 'value', ms: result.bar.durationMs, count: 1 } : result;
+    return result.kind === 'value' ? { kind: 'value', ms: result.bar ? result.bar.durationMs : result.durationMs, count: 1 } : result;
   }
   if (row.input.leftState !== 'known' || row.input.leftAt === null) return { kind: 'unknown' };
   if (row.hiddenMotions === 'all' || row.hiddenMotions.has(place.motion)) return { kind: 'unknown' };

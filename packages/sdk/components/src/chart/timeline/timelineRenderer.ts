@@ -844,7 +844,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (!drawn) return;
       shown = { ...shown, time: host.savedTime(), topRowId: shown.topRowId ?? drawn.layout.rows[0]?.id ?? null };
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
-      owner?.report(shown);
+      owner?.report(shown, frame.view);
     },
     onResize: (width, gutter, raster) => {
       if (width !== lastPlotWidth) owner?.cancelHold('overview');

@@ -95,15 +95,7 @@ function compareRows(visits: readonly MccWaferVisitRow[], motions: MccVisitMotio
     });
     const holes = Array.from(motions.holeRows.subarray(motions.holeOffset[index], motions.holeOffset[index + 1]), span);
     const row = buildCompareRow({ ...visit, bars, holes }, notKnown, moduleTypes);
-    const modules = new Set(bars.flatMap(bar => [bar.moduleId, bar.fromId, bar.toId]));
-    const first = Math.min(visit.enteredAt ?? Infinity, bars[0]?.start ?? Infinity);
-    const last = row.endMs ?? first;
-    const gaps = [...holes, ...notKnown.flatMap(gap => {
-      if (gap.moduleId !== null && !modules.has(gap.moduleId)) return [];
-      const from = Math.max(first, gap.from), to = Math.min(last, gap.to);
-      return from < to ? [{ from, to }] : [];
-    })];
-    return { row, gaps } satisfies Partial<CompareLayerRow>;
+    return { row } satisfies Partial<CompareLayerRow>;
   });
 }
 

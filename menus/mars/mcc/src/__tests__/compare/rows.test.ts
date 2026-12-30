@@ -38,7 +38,7 @@ const buildCompareRow = ({ notKnown, ...input }: Fixture) => buildRow(input, not
 const buildCompareRows = (inputs: readonly Fixture[]) => inputs.map(buildCompareRow);
 const barIdAtPlace = (row: CompareRow, place: ComparePlace) => {
   const result = readComparePlace(row, place);
-  return result.kind === 'value' ? result.bar.id : null;
+  return result.kind === 'value' ? result.bar?.id ?? null : null;
 };
 
 function wafer(
@@ -365,6 +365,27 @@ describe('compare core — named examples for rules 1-10', () => {
     expect(compareValueOfRow(row, pm1Purge, 'same-place')).toEqual({ kind: 'none' });
   });
 
+  it('carries equipment gaps and facts after a broken route into the same hatch and value evidence', () => {
+    const input = wafer('uncertain-route', [
+      bar('purge', 0, 10, 'PM3', 'Purge'),
+      bar('process', 30, 40, 'PM7', 'Process'),
+    ], { leftAt: 50 });
+    const purge = { moduleType: 'PM', visit: 1, motion: 'Purge', occurrence: 1 };
+    const unlinked = { kind: 'unlinked', from: 25, to: 35, moduleId: 'LL2', motion: 'Purge', fromId: null, toId: null } as const;
+    const beforeBreak = { ...unlinked, to: 30 };
+    const before = buildCompareRow({ ...input, notKnown: [beforeBreak] });
+    expect(before.gaps).toEqual([]);
+    expect(compareValueOfRow(before, purge, 'all-occurrences')).toEqual({ kind: 'value', ms: 10, count: 1 });
+    const after = buildCompareRow({ ...input, notKnown: [unlinked] });
+    expect(after.gaps).toEqual([{ from: 30, to: 35 }]);
+    expect(compareValueOfRow(after, purge, 'all-occurrences')).toEqual({ kind: 'unknown' });
+    const equipment = buildCompareRow({ ...input, notKnown: [
+      { kind: 'gap', from: 25, to: 30, moduleId: null }, unlinked,
+    ] });
+    expect(equipment.gaps).toEqual([{ from: 25, to: 35 }]);
+    expect(compareValueOfRow(equipment, purge, 'all-occurrences')).toEqual({ kind: 'unknown' });
+  });
+
   it('Rule 4 & 5 edge cases: chamber module jump without transfer breaks the route; all-occurrences uses linked bars when no not-known row can hide the Motion', () => {
     const broken = buildCompareRow(
       wafer('W-JUMP', [
@@ -543,6 +564,30 @@ describe('comparison certainty and alignment corrections', () => {
     ]));
     expect(sameStart.bars.map(b => b.id)).toEqual(['z-transfer', 'a-destination']);
     expect(barIdAtPlace(sameStart, process)).toBe('a-destination');
+  });
+
+  it('keeps the places and values that agree across two simultaneous routes', () => {
+    const row = buildCompareRow(wafer('two-loops', [
+      bar('pump', 0, 10, 'LL1', 'Pumping'),
+      bar('a-out', 20, 20, 'VTM1', 'Get', 'LL1', 'PM3'),
+      bar('a-return', 20, 20, 'VTM1', 'Get', 'PM3', 'LL1'),
+      bar('a-purge', 20, 24, 'PM3', 'Purge'),
+      bar('b-out', 20, 20, 'VTM1', 'Get', 'LL1', 'PM7'),
+      bar('b-return', 20, 20, 'VTM1', 'Get', 'PM7', 'LL1'),
+      bar('b-purge', 20, 26, 'PM7', 'Purge'),
+      bar('vent', 30, 40, 'LL1', 'Vent'),
+    ]));
+    const vent = { moduleType: 'LL', visit: 3, motion: 'Vent', occurrence: 1 };
+    const purge = { moduleType: 'PM', visit: 1, motion: 'Purge', occurrence: 1 };
+    expect(barIdAtPlace(row, vent)).toBe('vent');
+    expect(compareValueOfRow(row, vent, 'same-place')).toEqual({ kind: 'value', ms: 10, count: 1 });
+    expect(compareValueOfRow(row, purge, 'same-place')).toEqual({ kind: 'unknown' });
+    expect(compareValueOfRow(row, { ...purge, visit: 2 }, 'same-place')).toEqual({ kind: 'unknown' });
+    expect(compareValueOfRow(row, purge, 'all-occurrences')).toEqual({ kind: 'value', ms: 6, count: 2 });
+    const firstGet = { moduleType: 'VTM', visit: 1, motion: 'Get', occurrence: 1 };
+    expect(compareValueOfRow(row, firstGet, 'same-place')).toEqual({ kind: 'value', ms: 0, count: 1 });
+    expect(row.bars.filter(bar => bar.motion === 'Get' || bar.motion === 'Purge').every(bar => bar.place === null)).toBe(true);
+    expect(compareValueOfRow(row, { ...purge, visit: 3 }, 'same-place')).toEqual({ kind: 'none' });
   });
 
   it('only ordered unlinked departures and returns can break a chamber stay', () => {

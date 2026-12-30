@@ -129,7 +129,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   const view = useTimelineView({ initial: { time: initialTime } });
   const [selected, setSelected] = useState<BarSelection | null>(null);
   const [compare, setCompare] = useState(initialCompare);
-  useEffect(() => view.subscribe(({ time }) => onVisibleTime(time), { when: 'settled' }), [view, onVisibleTime]);
+  useEffect(() => view.subscribe((_saved, range) => onVisibleTime(range), { when: 'settled' }), [view, onVisibleTime]);
   return <QueryView query={query} fill>{(_rows, response) => accepted
     ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
         selected={selected} setSelected={setSelected} compare={compare} setCompare={setCompare} refresh={query.refetch} />
