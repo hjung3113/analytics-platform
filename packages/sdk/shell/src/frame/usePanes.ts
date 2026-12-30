@@ -203,7 +203,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     const over = [...document.querySelectorAll<HTMLElement>(OPEN_WINDOW)].at(-1);
     if (over) return over;
     const places = covered ? ALONE : settled;
-    if (!places || (!covered && !dockCommitted())) return null;
+    if (!places) return null;
     const { panes, shows, ...scope } = place.current;
     const here = scope.owner === owner && scope.tab === tab;
     const card = document.getElementById(paneElementId(heirOf(places, here ? panes : [])));

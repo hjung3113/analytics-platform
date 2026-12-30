@@ -266,9 +266,10 @@ it('an approval review closed while the dock is on its way leaves the focus on t
     });
   });
   await shell.search('b');
+  // The place of the first screen, under the review, holds the focus that the menu search lost.
+  await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
   fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
-  // The first screen, all that is seen, holds the focus that the menu search lost.
-  await waitFor(() => { expect(document.activeElement === screen.getByRole('main')).toBe(true); });
+  expect(document.activeElement === screen.getByRole('main')).toBe(true);
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
 });
