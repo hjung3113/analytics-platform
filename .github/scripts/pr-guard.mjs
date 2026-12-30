@@ -12,6 +12,7 @@
 //           a pull request number fails; any other API error fails the guard red. `--diff-only` / `--local` reports `not checked` offline.
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
 //   migrations  a changed Drizzle journal appends consecutive numbers with increasing timestamps to the latest base, or removes only its tail.
+//   direct reads  each seeded legacy read allowlist can only reduce paths and call counts from the merge base.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
 //           changes/<issue>.md (or <issue>-<name>.md) of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
 //           package.json change pass. The FAIL line names the menu and points at menus/AGENTS.md.
@@ -57,6 +58,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { parseDirectQueryHookAllowlist } from '../../tooling/eslint/src/no-direct-query-hook.js';
 
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
@@ -75,6 +77,10 @@ const RELEASE_CHANGE_COLUMN = '사용자에게 무엇이 달라졌나';
 const RELEASE_WHY_COLUMN = '왜';
 const RELEASE_NOTES_FILE = /^\.planning\/releases\/v\d+\.\d+\.\d+\.md$/;
 const MIGRATION_JOURNAL = 'apps/platform-api/migrations/meta/_journal.json';
+const DIRECT_READ_ALLOWLISTS = [
+  'packages/feature/bridge/direct-query-hook-allowlist.txt',
+  'packages/feature/screens/src/lib/query/direct-query-hook-allowlist.txt',
+];
 // tier.sh's test and doc paths: a change only there is light (#3746). The tests row adds the Python test names.
 const TIER_TEST = /(\/__tests__\/|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$)/;
 const HOST_RUNTIME = /^packages\/host\/app-host\//;
@@ -104,9 +110,31 @@ export function answerable(verdict, reason) {
 }
 
 /** The job's verdict: every row ok (a warning or «not checked» row is ok). */
-export function guardOk({ size, scope, budget, migration, menuChangelog, docs, intent }) {
-  if (migration?.ok === false) return false;
+export function guardOk({ size, scope, budget, migration, directReads = [], menuChangelog, docs, intent }) {
+  if (migration?.ok === false || directReads.some((verdict) => !verdict.ok)) return false;
   return size.ok && scope.ok && (budget?.ok ?? true) && menuChangelog.ok && docs.ok && intent.ok;
+}
+
+export function directReadAllowlistVerdict(path, base, head) {
+  if (head === null) return { ok: false, detail: `Keep ${path} even when it is empty` };
+  const current = parseDirectQueryHookAllowlist(head, path);
+  if (base === null) return { ok: true, detail: `Seeded ${path}` };
+  const previous = parseDirectQueryHookAllowlist(base, path);
+  const increases = [...current].filter(([file, count]) => count > (previous.get(file) ?? 0));
+  return increases.length === 0
+    ? { ok: true, detail: `${path} preserves or reduces its exceptions` }
+    : { ok: false, detail: `${path} raises or adds exceptions in ${increases.map(([file]) => file).join(', ')}` };
+}
+
+function directReadVerdicts(files, mergeBase, head) {
+  const paths = DIRECT_READ_ALLOWLISTS.filter((path) =>
+    files.some((file) => file.filename === path || file.previous_filename === path));
+  if (!paths.length) return [];
+  const base = mergeBase();
+  const read = (ref, path) => git(['ls-tree', '--name-only', ref, '--', path]).trim()
+    ? git(['show', `${ref}:${path}`])
+    : null;
+  return paths.map((path) => directReadAllowlistVerdict(path, read(base, path), read(head, path)));
 }
 
 function changedJournal(files) {
@@ -489,7 +517,7 @@ function intentRows(intent, mark) {
   return rows;
 }
 
-export function summarize({ size, workflowRuns, scope, budget, migration, labelEvents, menuChangelog, docs, intent }) {
+export function summarize({ size, workflowRuns, scope, budget, migration, directReads = [], labelEvents, menuChangelog, docs, intent }) {
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const markOf = (v) => (v.warn ? 'warn' : mark(v.ok));
   const warned = (v) => (v.warn ? `; warn: ${v.warn}` : '');
@@ -510,6 +538,7 @@ export function summarize({ size, workflowRuns, scope, budget, migration, labelE
   }
   if (budget) rows.push(`| CI budget | ${markOf(budget)} | ${budget.detail}${warned(budget)} |`);
   if (migration) rows.push(`| migration order | ${mark(migration.ok)} | ${migration.detail} |`);
+  for (const verdict of directReads) rows.push(`| legacy direct reads | ${mark(verdict.ok)} | ${cell(verdict.detail)} |`);
   if (menuChangelog) {
     const detail = menuChangelog.ok
       ? 'version and CHANGELOG change only when that menu deletes a fragment'
@@ -1578,6 +1607,8 @@ async function main() {
     .catch(() => null);
   const labels = pr.labels.map((l) => l.name);
   const files = await paged(`/repos/${repo}/pulls/${n}/files`);
+  const directReads = directReadVerdicts(files,
+    () => git(['merge-base', `origin/${pr.base.ref}`, pr.head.sha]).trim(), pr.head.sha);
   let budget;
   if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
     const readBudget = async (ref) => JSON.parse(await api(`/repos/${repo}/contents/${BUDGET_FILE}?ref=${ref}`, { raw: true }));
@@ -1630,10 +1661,10 @@ async function main() {
   const { issues: scopeIssuesMap, tags: scopeTags } = await readScopeInputs(repo, closes);
   const scope = scopeVerdict({ closes, issues: scopeIssuesMap, tags: scopeTags, prCreatedAt: pr.created_at });
   const menuChangelog = menuChangelogVerdict(files);
-  const text = summarize({ size, workflowRuns: await workflowRuns, scope, budget, migration, labelEvents, menuChangelog, docs, intent });
+  const text = summarize({ size, workflowRuns: await workflowRuns, scope, budget, migration, directReads, labelEvents, menuChangelog, docs, intent });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  if (!guardOk({ size, scope, budget, migration, menuChangelog, docs, intent })) {
+  if (!guardOk({ size, scope, budget, migration, directReads, menuChangelog, docs, intent })) {
     const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
     console.error(`pr-guard: FAIL (size=${size.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/steps/flow.md §Size and path, Mechanical caps.`);
     process.exit(1);
@@ -1690,6 +1721,7 @@ function localCheck(argv) {
   const from = git(['merge-base', base, head]).trim();
   const title = option(argv, '--title') ?? git(['log', '-1', '--format=%s', head]).trim();
   const files = gitFiles(git(['diff', '-z', '--name-status', '-M', from, head]), git(['diff', '-z', '--numstat', '-M', from, head]));
+  const directReads = directReadVerdicts(files, () => from, head);
   // Patches only where a verdict reads them (package.json); a rename diffs both paths so git pairs them as GitHub does.
   for (const file of files) {
     if (!/(^|\/)package\.json$/.test(file.filename) || file.status === 'removed') continue;
@@ -1721,9 +1753,9 @@ function localCheck(argv) {
   const size = diffOnly ? answerable(sizeRow, `a \`Size:\` line or \`${SIZE_LABEL}\` can answer`) : sizeRow;
   const scope = { ok: true, notChecked: true, reason: diffOnly ? 'offline (--diff-only)' : 'offline (--local)' };
   const menuChangelog = menuChangelogVerdict(files);
-  console.log(summarize({ size, scope, budget, migration, labelEvents: [], menuChangelog, docs, intent }));
+  console.log(summarize({ size, scope, budget, migration, directReads, labelEvents: [], menuChangelog, docs, intent }));
   if (!bodyFile && !diffOnly) console.error('pr-guard --local: no --body-file, so the body lines and sections were read from an empty body');
-  const ok = guardOk({ size, scope, budget, migration, menuChangelog, docs, intent });
+  const ok = guardOk({ size, scope, budget, migration, directReads, menuChangelog, docs, intent });
   if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} scope=${scope.notChecked ? 'unchecked' : scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/steps/flow.md §Size and path, Mechanical caps.`);
   return ok ? 0 : 1;
 }

@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -175,6 +176,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  retireRefusedAnswers(client);
   const twoRows = () =>
     json({
       items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],

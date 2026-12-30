@@ -3,7 +3,6 @@ import { usePublicUpdateReviewCandidates } from '../../hooks/usePublicUpdateRevi
 import { useRequestTaskFromVoc } from '../../hooks/useRequestTaskFromVoc';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import { getTask } from '../../../../lib/api/tasks';
 import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
@@ -12,13 +11,12 @@ import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirect
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostNavigate, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../../lib/cross-system/taskDetailQueryOptions';
 import {
   isVocTabAllowedForView,
   taskStatusSchema,
   type CreateTaskRequestRequest,
   type EntityLinkDto,
-  type TaskDetailDto,
   type VocDetailEnvelope,
 } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
@@ -93,11 +91,8 @@ export function useVocDetailPanelController({
         ? allowedTaskLink.target_id
         : null;
   const linkedTaskQuery = useQuery({
-    queryKey: ['task', linkedTaskId] as const,
-    queryFn: ({ signal }) => getTask(linkedTaskId as string, signal),
+    ...taskDetailQueryOptions(linkedTaskId),
     enabled: linkedTaskId !== null && canRenderAllowedTask,
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   const inheritedTask = canRenderAllowedTask
     ? voc.linked_execution.trails

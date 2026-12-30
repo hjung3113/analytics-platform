@@ -25,6 +25,7 @@ export function PermissionGrantActionForm({
   kind,
   id,
   actorId,
+  canDecide = true,
   impactText,
   onGrantRevoked,
   onSuccess,
@@ -33,6 +34,7 @@ export function PermissionGrantActionForm({
   kind: 'grants' | 'denies';
   id: string;
   actorId: string;
+  canDecide?: boolean;
   impactText: string;
   onGrantRevoked: (id: string) => void;
   onSuccess: () => void;
@@ -82,6 +84,7 @@ export function PermissionGrantActionForm({
     selfDenyDecision.verdict === 'unknown' ? selfDenyDecision.retry : null;
   // Why the action is disabled, named once under the button (#2574 variant b); the policy block first, as it outlasts any typing.
   const blockers: readonly [boolean, string][] = [
+    [!canDecide, copy.confirmList],
     [selfDenyBlockedReason !== undefined, selfDenyBlockedReason ?? ''],
     [reason.trim().length === 0, copy.reasonRequired],
   ];

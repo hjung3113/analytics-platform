@@ -17,23 +17,21 @@ const verdict = aggregate.split('        run: |\n')[1].split('\n      - ')[0].tr
 test('required workspace verdict fails every failed, cancelled or accidental skipped feature gate', () => {
   assert.match(aggregate, /needs: \[changes, platform-static, platform-typecheck, platform-test, feature-integration, pr-guard\]/);
   let cases = 0;
-  for (const CODE of ['true', '', 'false']) {
-    for (const STATIC of ['success', 'failure', 'cancelled', 'skipped', '']) {
-     for (const TYPECHECK of ['success', 'failure', 'cancelled', 'skipped', '']) {
-      for (const TEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
-        for (const INTEGRATION of ['success', 'failure', 'cancelled', 'skipped', '']) {
-          const run = spawnSync('bash', ['-e', '-c', verdict], {
-            cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', CODE, STATIC, TYPECHECK, TEST, INTEGRATION, GUARD: 'success' },
-          });
-          const succeeds = STATIC === 'success' && TYPECHECK === 'success' && TEST === 'success' && (INTEGRATION === 'success' || (CODE === 'false' && INTEGRATION === 'skipped'));
-          assert.equal(run.status === 0, succeeds, JSON.stringify({ CODE, STATIC, TYPECHECK, TEST, INTEGRATION }));
-          cases++;
-        }
+  for (const STATIC of ['success', 'failure', 'cancelled', 'skipped', '']) {
+   for (const TYPECHECK of ['success', 'failure', 'cancelled', 'skipped', '']) {
+    for (const TEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      for (const INTEGRATION of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        const run = spawnSync('bash', ['-e', '-c', verdict], {
+          cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', SERVER: 'false', STATIC, TYPECHECK, TEST, INTEGRATION, GUARD: 'success' },
+        });
+        const succeeds = STATIC === 'success' && TYPECHECK === 'success' && TEST === 'success' && ['success', 'skipped'].includes(INTEGRATION);
+        assert.equal(run.status === 0, succeeds, JSON.stringify({ STATIC, TYPECHECK, TEST, INTEGRATION }));
+        cases++;
       }
-     }
     }
+   }
   }
-  assert.equal(cases, 1875);
+  assert.equal(cases, 625);
 });
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
@@ -64,21 +62,20 @@ test('a failed changes job discards populated skip and matrix outputs at every c
   }
 });
 
-// #4032: PRs touching the server or a contract run DB integration (including real-server conformance);
-// only a PR with code=false or server=false may skip it, and a failed changes job runs it and rejects skipped.
-test('only a PR with code=false or server=false may skip integration; server PRs and failed changes require it', () => {
+test('a PR or push may skip integration only with server=false from successful changes', () => {
   const parsed = parse(workflow);
   const jobs = workflowJobs(workflow);
   const condition = jobs.get('feature-integration').condition;
-  assert.match(condition, /needs\.changes\.outputs\.server \|\| ''\) != 'false' \}\}/);
-  assert.doesNotMatch(condition, /github\.event_name != 'pull_request'/, 'server/contract PRs must run feature-integration');
   assert.match(aggregate, /SERVER: \$\{\{ needs\.changes\.result == 'success' && needs\.changes\.outputs\.server \|\| '' \}\}/);
   const unit = parsed.jobs['platform-test'].steps.find(step => step.run === 'pnpm --filter @ap/platform-api test');
   assert.equal(unit, undefined, 'shard 4 must not duplicate the no-database platform-api suite');
   assert.equal(prJobActive(condition, { code: 'true', server: 'true' }), true, 'PR+server activates integration');
   assert.equal(prJobActive(condition, { code: 'true', server: 'false' }), false, 'PR+non-server skips integration');
-  assert.equal(prJobActive(condition, { code: 'false', server: 'true' }), false, 'PR+docs-only skips integration');
+  assert.equal(prJobActive(condition, { code: 'false', server: 'true' }), true, 'server=true runs even if code=false');
   assert.equal(prJobActive(condition, {}), true, 'failed changes (empty outputs) activates integration');
+  assert.equal(prJobActive(condition, { server: 'false' }, 'success', 'push'), false, 'push+non-server skips integration');
+  assert.equal(prJobActive(condition, { server: 'false' }, 'failure', 'push'), true, 'failed changes activates integration on push');
+  assert.equal(prJobActive(condition, { server: 'false' }, 'success', 'workflow_dispatch'), true, 'manual runs always activate integration');
   for (const GITHUB_EVENT_NAME of ['pull_request', 'push', 'workflow_dispatch']) {
     for (const CODE of ['true', 'false', '']) {
       for (const SERVER of ['true', 'false', '']) {
@@ -89,14 +86,25 @@ test('only a PR with code=false or server=false may skip integration; server PRs
               STATIC: 'success', TYPECHECK: 'success', TEST: 'success', GUARD: 'success', INTEGRATION,
             },
           });
-          const skipAllowed = CODE === 'false' || (GITHUB_EVENT_NAME === 'pull_request' && SERVER === 'false');
+          const skipAllowed = GITHUB_EVENT_NAME !== 'workflow_dispatch' && SERVER === 'false';
           const succeeds = INTEGRATION === 'success' || (INTEGRATION === 'skipped' && skipAllowed);
-          assert.equal(run.status === 0, succeeds,
+          assert.equal(run.status, succeeds ? 0 : 1,
             JSON.stringify({ GITHUB_EVENT_NAME, CODE, SERVER, INTEGRATION }));
+          if (succeeds && INTEGRATION === 'skipped') assert.match(run.stdout, /^integration=skipped$/m);
         }
       }
     }
   }
+});
+
+test('main baseline precedes classification and a failed lookup cannot supply a range', () => {
+  const steps = parse(workflow).jobs.changes.steps;
+  const baseline = steps.findIndex(({ id }) => id === 'baseline');
+  const classify = steps.findIndex(({ id }) => id === 'classify');
+  assert.ok(baseline >= 0 && baseline < classify, 'baseline must run before classify');
+  assert.equal(steps[baseline].if, "${{ github.event_name == 'push' }}");
+  assert.equal(steps[baseline]['continue-on-error'], true, 'a failed lookup must leave other decisions available');
+  assert.equal(steps[classify].env.BASELINE, "${{ steps.baseline.outcome == 'success' && steps.baseline.outputs.sha || '' }}");
 });
 
 // #4467: the upgrade gate runs on a PR under the same condition as the tarball step of Platform static, and beside that job.
@@ -496,7 +504,7 @@ function workflowJobs(yaml) {
 }
 
 // `changesResult` 'failure' models a failed Changes job: GitHub drops its outputs, so each guard yields '' whatever `outputs` holds.
-function prJobActive(condition, outputs, changesResult = 'success') {
+function prJobActive(condition, outputs, changesResult = 'success', event = 'pull_request') {
   if (condition === undefined) return true;
   assert.match(condition, /^\$\{\{ .+ \}\}$/);
   const evalTerm = (term) => {
@@ -505,7 +513,7 @@ function prJobActive(condition, outputs, changesResult = 'success') {
     const match = /^\(?((?:github\.event_name|changes\.\w+))\)? (==|!=) '([^']*)'$/.exec(term);
     assert.ok(match, `unsupported job condition term: ${term}`);
     const key = match[1].replace(/^changes\./, '');
-    const value = key !== 'github.event_name' ? resultGuard(key, '', changesResult === 'success' ? outputs : {}) : 'pull_request';
+    const value = key !== 'github.event_name' ? resultGuard(key, '', changesResult === 'success' ? outputs : {}) : event;
     return (value === match[3]) === (match[2] === '==');
   };
   return condition.slice(4, -3).trim().replace(comparableOutput, (expression, key, fallback) => {
@@ -830,12 +838,14 @@ test('PR job graph stays within the CI runner slot budget', () => {
   assert.equal(prSlots(workflowJobs('jobs:\n  setup:\n    runs-on: ubuntu-latest\n  a:\n    needs: setup\n  b:\n    needs: setup\n'), {}), 2);
 });
 
-test('push and dispatch publish full parallelism for both matrices', () => {
+test('push and dispatch publish the full E2E selection and parallelism even with SERVER=false', () => {
   const script = fileURLToPath(new URL('./select-e2e.mjs', import.meta.url));
   for (const event of ['push', 'workflow_dispatch']) {
     const output = execFileSync(process.execPath, [script], {
-      env: { EVENT: event, FULL_INPUT: 'false' }, encoding: 'utf8',
+      env: { EVENT: event, FULL_INPUT: 'false', SERVER: 'false' }, encoding: 'utf8',
     });
+    assert.match(output, /^e2e=all$/m, event);
+    assert.match(output, /^e2e_shards=\[1,2,3,4,5,6,7,8\]$/m, event);
     assert.match(output, /^e2e_parallel=8$/m, event);
     assert.match(output, /^integration_parallel=2$/m, event);
   }

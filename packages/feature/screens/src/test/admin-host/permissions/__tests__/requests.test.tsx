@@ -617,8 +617,11 @@ describe('/admin/permissions/requests', () => {
       fireEvent.change(screen.getByLabelText(/^사유/), { target: { value: 'old review' } });
       fireEvent.click(screen.getByTestId('permission-decision-submit'));
       if (failedRead) {
-        await screen.findByText('요청 상세를 불러오지 못했습니다. 다시 확인해 주세요.');
-        expect(screen.queryByTestId('permission-decision-section')).not.toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+        expect(screen.getByTestId('permission-decision-section')).toBeInTheDocument();
+        expect(within(screen.getByTestId('permission-request-detail-panel')).getByText(REQUESTS[0].reason)).toBeVisible();
+        expect(screen.getByTestId('permission-decision-submit')).toBeDisabled();
+        fireEvent.click(screen.getByTestId('permission-decision-submit'));
       } else {
         await screen.findByText('latest ask');
         expect(screen.getByLabelText(/^사유/)).toHaveValue('');

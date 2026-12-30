@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   fetchMe: vi.fn(),
   fetchPermissionCheck: vi.fn(),
   fetchTaskRequests: vi.fn(),
+  getTaskRequest: vi.fn(),
   resolveActors: vi.fn(),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
@@ -129,7 +130,7 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   fetchPermissionCheck: api.fetchPermissionCheck,
   fetchTaskRequests: async (options: ListTaskRequestsQuery) =>
     taskRequestPage(await api.fetchTaskRequests(options), options),
-  getTaskRequest: vi.fn(async () => pending),
+  getTaskRequest: api.getTaskRequest,
   listTasks: vi.fn(async () => ({ items: [] })),
   resolveActors: api.resolveActors,
 }));
@@ -159,7 +160,10 @@ vi.mock('../../../../lib/api/permission-reads', async (importOriginal) => ({
 }));
 vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => useMe(),
+  useMeBridge: () => {
+    const me = useMe();
+    return { ...me, confirmed: me.isSuccess ? me.data : undefined };
+  },
 }));
 
 // Mirrors the router: the URL `param` is the single source of the selection.
@@ -208,6 +212,11 @@ describe('TaskRequestsRoute approve toast action (#1293)', () => {
           ? pendingRows
           : [...pendingRows, ...approvedRows],
     );
+    api.getTaskRequest.mockImplementation(async (id: string) => {
+      const record = [...pendingRows, ...approvedRows].find((item) => item.id === id);
+      if (!record) throw new Error('Unexpected Task Request ID');
+      return record;
+    });
     api.approveTaskRequest.mockImplementation(async () => {
       pendingRows = [nextPending];
       approvedRows = [{ ...pending, status: 'approved' }, approvedA, approvedB];

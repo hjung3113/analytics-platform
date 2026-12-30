@@ -2,6 +2,7 @@
 // including when the follow-up detail re-read fails, only when the detail is unchanged since the
 // send and, for a full answer, no conversation check is running.
 import type { ConversationEntry, VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
@@ -307,6 +308,7 @@ const reporterReplyReceipt = (voc: VocDetailEnvelope | VocSummaryEnvelope) => ({
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 }, mutations: { retry: false } } });
+  retireRefusedAnswers(client);
   const twoRows = () =>
     json({
       items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],

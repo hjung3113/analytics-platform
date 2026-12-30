@@ -62,7 +62,8 @@ function renderDecision(queryClient = new QueryClient({ defaultOptions: { querie
   return renderHook(
     () =>
       useTaskRequestDecision({
-        item: taskRequest,
+        readReady: true,
+         item: taskRequest,
         currentActorId: '60000000-0000-0000-0000-000000000006',
         currentRole: 'admin',
       }),
@@ -76,7 +77,7 @@ function renderDecision(queryClient = new QueryClient({ defaultOptions: { querie
 
 function submitDecision(decision: UseTaskRequestDecisionResult) {
   act(() => {
-    decision.submitDecision({
+    decision.submitDecision?.({
       preventDefault: () => undefined,
     } as unknown as FormEvent<HTMLFormElement>);
   });
@@ -159,7 +160,8 @@ describe('useTaskRequestDecision success toast', () => {
     const { result, rerender } = renderHook(
       ({ item }: { item: TaskRequestDto }) =>
         useTaskRequestDecision({
-          item,
+          readReady: true,
+           item,
           currentActorId: '60000000-0000-0000-0000-000000000006',
           currentRole: 'admin',
         }),
@@ -194,7 +196,8 @@ describe('useTaskRequestDecision success toast', () => {
     const { result, rerender } = renderHook(
       ({ item }: { item: TaskRequestDto }) =>
         useTaskRequestDecision({
-          item,
+          readReady: true,
+           item,
           currentActorId: '60000000-0000-0000-0000-000000000006',
           currentRole: 'admin',
         }),
@@ -249,7 +252,8 @@ describe('useTaskRequestDecision success toast', () => {
     const { result, rerender } = renderHook(
       ({ item }: { item: TaskRequestDto }) =>
         useTaskRequestDecision({
-          item,
+          readReady: true,
+           item,
           currentActorId: '60000000-0000-0000-0000-000000000006',
           currentRole: 'admin',
         }),
@@ -380,7 +384,8 @@ describe('useTaskRequestDecision success toast', () => {
         const { result, rerender } = renderHook(
           ({ item }: { item: TaskRequestDto }) =>
             useTaskRequestDecision({
-              item,
+              readReady: true,
+               item,
               currentActorId: '60000000-0000-0000-0000-000000000006',
               currentRole: 'admin',
             }),

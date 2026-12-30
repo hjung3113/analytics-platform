@@ -4,6 +4,7 @@ import { MS_1, S1, S1_ID, installSurveysFetch } from '../../__tests__/surveys-se
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -148,6 +149,7 @@ const defaults = (type: 'outcome' | 'discovery'): Partial<Record<Read, Answer | 
 beforeEach(() => {
   title = null;
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
+  retireRefusedAnswers(client);
   installSurveysFetch();
   const base = globalThis.fetch;
   answers = defaults('outcome');
@@ -269,9 +271,9 @@ describe('a refused read', () => {
   });
 });
 
-// Every screen shares the session read: the gate closes on its refusal, and the others keep the identity.
+// Every screen shares the session read and its cache withdrawal.
 describe('a session read that answers 404', () => {
-  it.each(drafts)('$name: takes the text away through a later 503, keeps the identity in the cache, and a new answer opens the screen', async ({ element, type, form }) => {
+  it.each(drafts)('$name: withdraws the text and cached identity through a later 503, then opens on a new answer', async ({ element, type, form }) => {
     open(element);
     await type();
     const session = client.getQueryData(KEYS.me);
@@ -281,7 +283,7 @@ describe('a session read that answers 404', () => {
     expect(document.body.textContent).toContain('설문 결과를 볼 권한이 없습니다.');
     await reread('me', failWith(503));
     expect(document.body.textContent).toContain('설문 결과를 볼 권한이 없습니다.');
-    expect(client.getQueryData(KEYS.me)).toBe(session);
+    expect(client.getQueryData(KEYS.me)).toBeUndefined();
     await reread('me', undefined);
     expect(await screen.findByTestId('survey-result-header')).toBeInTheDocument();
     expect(screen.queryByTestId(form)).toBeNull();

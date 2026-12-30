@@ -312,10 +312,6 @@ export default function DockEngine(props: DockEngineProps) {
         if (!ownsDockFocus(event.target, containerRef.current)) return;
         setFocusedGroup(event.target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
       }}
-      onKeyUp={event => {
-        if (event.key !== 'Tab' || !ownsDockFocus(event.target, containerRef.current)) return;
-        if (event.target instanceof HTMLElement) revealDockGroup(event.target);
-      }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;
         // Disabling the focused control fires focusout with no target after the commit; keep the group active.

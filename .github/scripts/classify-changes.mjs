@@ -6,16 +6,16 @@
 //   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs, outside-consumer check and upgrade gate read
 //         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, .nvmrc, root package.json, lockfile,
 //         workspace yaml, the packed SDK READMEs and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
-//   server 'false' only for a PR that cannot affect the API integration suite.
+//   server 'false' only for a PR with code=false, and when a known, non-empty PR or last-green-main push diff has no API integration inputs.
 //   bundle 'false' only for a pull request whose every changed file is one the app's real bundle does not read (isBundleInput); 'true' builds
 //         that bundle on the PR and judges its start-up size, which main push always does (#4665).
 //   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
 //   full  'true' for a manual run with full=true (weekly cold run), and whenever this script cannot decide: the consumers then run cold
 //         (turbo --force, no cache restore).
-// Fail-safe: any exception or git failure prints code=true site=true full=true sdk=true server=true arch=true bundle=true and exits 0 (stderr says why). If the job itself fails the
-// workflow ignores its outputs and uses the full-run defaults.
+// Fail-safe: an unknown push baseline or an error classifying only the push's server range sets server=true. The other push outputs still use BEFORE.
+// An undecidable event diff uses the full-run defaults for the outputs based on it. If the job itself fails, the workflow uses the full-run defaults.
 //
-//   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
+//   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, BASELINE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
 //   node .github/scripts/classify-changes.mjs --self-test
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -197,7 +197,7 @@ export function workspaceTargetDirectory(directory, name, version, byName) {
 }
 
 export function serverChanged({ event, files }, cwd) {
-  if (event !== 'pull_request' || !files?.length) return 'true';
+  if ((event !== 'pull_request' && event !== 'push') || !files?.length) return 'true';
   if (files.some((file) => !REPO_PATH.test(file) || SERVER_SETUP.test(file))) return 'true';
   const read = (file) => readFileSync(join(cwd, file), 'utf8');
   // The workspace declares plain path globs. Refuse an unfamiliar YAML form rather than reading only part of the graph.
@@ -225,6 +225,9 @@ export function serverChanged({ event, files }, cwd) {
       if (version.startsWith('workspace:')) {
         const target = workspaceTargetDirectory(dir, name, version, byName);
         if (!byDir.has(target)) throw new Error(`unresolved workspace dependency: ${name} (${version}) in ${dir}`);
+        // Integration builds and tests the server. The ESLint preset is loaded by lint alone.
+        if (target === 'tooling/eslint' && !pkg.dependencies?.[name] &&
+            !pkg.peerDependencies?.[name] && !pkg.optionalDependencies?.[name]) continue;
         visit(target);
       } else if (/^(?:file|link):/.test(version)) {
         throw new Error(`unresolved local dependency: ${name}`);
@@ -297,7 +300,7 @@ function changedNames(range, cwd) {
   return null;
 }
 
-/** Changed files for the event, or null when the base is unknown (new branch, force-push), git fails or a name is quoted (changedNames). */
+/** Changed files for the event, or null when the base is unknown (no baseline, or a commit this checkout lacks), git fails or a name is quoted (changedNames). */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
@@ -324,6 +327,8 @@ export function run(env, cwd) {
 }
 
 function main() {
+  const { EVENT: event, BASELINE: baseline, SHA: sha } = process.env;
+  const cwd = process.cwd();
   let result = { ...ALL };
   let files = null;
   let sdk = 'true';
@@ -331,14 +336,17 @@ function main() {
   let arch = 'true';
   let bundle = 'true';
   try {
-    ({ result, files, sdk, arch, bundle } = run(process.env, process.cwd()));
-    server = serverChanged({ event: process.env.EVENT, files }, process.cwd());
+    ({ result, files, sdk, arch, bundle } = run(process.env, cwd));
+    const serverFiles = event === 'push' ? changedFiles({ event, before: baseline, sha }, cwd) : files;
+    server = result.code === 'false' ? 'false' : serverChanged({ event, files: serverFiles }, cwd);
   } catch (error) {
     process.stderr.write(`classify-changes: ${error.stack ?? error}\n`);
-    result = { ...ALL };
-    sdk = 'true';
-    arch = 'true';
-    bundle = 'true';
+    if (event !== 'push') {
+      result = { ...ALL };
+      sdk = 'true';
+      arch = 'true';
+      bundle = 'true';
+    }
   }
   if (files) process.stdout.write(`changed files:\n${files.join('\n')}\n`);
   const text = `code=${result.code}\nsite=${result.site}\nfull=${result.full}\nsdk=${sdk}\nserver=${server}\narch=${arch}\nbundle=${bundle}\n`;
@@ -346,7 +354,8 @@ function main() {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, text);
 }
 
-function selfTest() {
+async function selfTest() {
+  const { findBaseline } = await import('./last-green-main-sha.mjs');
   let bad = 0;
   const check = (name, got, want) => {
     const ok = JSON.stringify(got) === JSON.stringify(want);
@@ -481,15 +490,22 @@ function selfTest() {
   check('arch: dispatch → true', arch('workflow_dispatch', []), T);
   const repoRoot = resolve(fileURLToPath(import.meta.url), '../../..');
   const server = (event, files) => serverChanged({ event, files }, repoRoot);
+  for (const event of ['push', 'pull_request']) {
+    for (const [file, expected] of [
+      ['packages/feature/screens/src/lib/api/tasks.ts', F],
+      ['packages/feature/screens/src/components/FeatureTimestamp.tsx', F],
+      ['tooling/eslint/src/index.js', F],
+      ['apps/platform-api/src/modules/auth/list-actors-routes.ts', T],
+    ]) check(`server: ${event} ${file} → ${expected}`, server(event, [file]), expected);
+  }
   for (const f of [
     'apps/platform-api/migrations/new.sql', 'ops/platform-api/scripts/ci/gate.sh',
     'packages/sdk/contracts/src/a.ts', 'packages/sdk/contract-schemas/src/a.ts',
     'packages/sdk/contract-schemas/endpoints.json', 'packages/host/server-conformance/src/a.ts',
     'packages/host/http-adapter/src/a.ts', 'packages/feature/shared/src/a.ts',
-    'packages/eqv/core/src/a.ts', 'tooling/eslint/src/a.js', 'tooling/tsconfig/base.json',
-    'menus/log-dev/log-analysis/src/endpoints.ts', 'packages/feature/screens/src/a.ts',
+    'packages/eqv/core/src/a.ts', 'tooling/tsconfig/base.json',
+    'menus/log-dev/log-analysis/src/endpoints.ts',
     'menus/tools/topview/src/limits.ts', 'menus/tools/topview/src/index.ts',
-    'packages/feature/screens/src/lib/api/tasks.ts', 'packages/feature/screens/src/components/FeatureTimestamp.tsx',
     'apps/platform-web/src/menus.ts',
     'docs/architecture/platform-api/api/platform-port.md', 'pnpm-lock.yaml',
     '.github/workflows/ci.yml', 'unknown/a.ts',
@@ -507,7 +523,6 @@ function selfTest() {
     'menus/log-dev/log-analysis/src/a.tsx', 'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
     'menus/tools/topview/src/screens/TopViewScreen.tsx',
     'platform/improvement-items/src/pages/ImprovementItems.tsx', 'docs/INDEX.md',
-    // Feature screens CSS, frontend tests and non-TS files are not read by fe-call-endpoints-exist.test.ts.
     'packages/feature/screens/src/styles.css',
     'packages/feature/screens/src/__tests__/ime-form-guard.node.test.ts',
     'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
@@ -567,7 +582,7 @@ function selfTest() {
   check('server: unknown diff → true', server('pull_request', null), T);
   check('server: empty diff → true', server('pull_request', []), T);
   check('server: packed SDK README → false', server('pull_request', SDK_PACKAGES.map((name) => `packages/sdk/${name}/README.md`)), F);
-  check('server: push → true', server('push', ['packages/sdk/ui/src/a.tsx']), T);
+  check('server: push uses the PR path rules', server('push', ['packages/sdk/ui/src/a.tsx']), F);
   check('server: dispatch → true', server('workflow_dispatch', []), T);
   check('push: diff known → code=true site=true full=false', classify({ event: 'push', files: ['docs/a.md'] }), out(T, T, F));
   check('push: empty diff → code=true', classify({ event: 'push', files: [] }), out(T, T, F));
@@ -632,6 +647,53 @@ function selfTest() {
     writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - apps/*\n  - ops/*\n  - packages/*\n  - menus/*/*\n');
     writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({ tasks: { test: { inputs: ['$TURBO_DEFAULT$'] } } }));
     g('add', '-A');
+    const green = commit('green A', []);
+    const red = commit('red B', ['apps/platform-api/src/red.ts']);
+    const frontend = commit('frontend C', ['docs/frontend.md']);
+    const runAt = (head_sha, conclusion) => ({ head_sha, conclusion, head_branch: 'main', event: 'push', status: 'completed' });
+    const baseline = await findBaseline({
+      repo: 'o/r', sha: frontend, cwd: dir,
+      fetchJson: async () => ({ workflow_runs: [runAt(red, 'failure'), runAt(green, 'success')] }),
+      runId: 99,
+    });
+    check('git push: green A is selected over red B', baseline, green);
+    const push = (baselineSha, sha = frontend, before = red) => {
+      const log = execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
+        cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, EVENT: 'push', BASELINE: baselineSha, BEFORE: before, SHA: sha, GITHUB_OUTPUT: '' },
+      });
+      return lines(log).slice(-7);
+    };
+    const pushOutputs = (server, full = F) => [
+      'code=true', 'site=true', `full=${full}`, 'sdk=true', `server=${server}`, 'arch=true', 'bundle=true',
+    ];
+    const clean = commit('frontend D after a green C', ['docs/another-frontend.md']);
+    check('git push: green A..C includes the server change in red B', push(baseline), pushOutputs(T));
+    check('git push: a green C..D with no integration input skips', push(frontend, clean, green), pushOutputs(F));
+    check('git push: known green range skips with unknown BEFORE and keeps full=true', push(frontend, clean, ''), pushOutputs(F, T));
+    check('git push: missing green baseline runs', push('', frontend), pushOutputs(T));
+    check('git push: failed baseline diff runs', push('de'.repeat(20)), pushOutputs(T));
+    check('git push: empty green diff runs', push(frontend), pushOutputs(T));
+    // A documents-only PR skips the suite although the setup rule and the API's `ops` input match these paths.
+    const runbook = commit('runbook and issue form', ['ops/platform-api/docs/release/a.md', '.github/ISSUE_TEMPLATE/work.md']);
+    const documents = lines(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
+      cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, EVENT: 'pull_request', BASE: clean, HEAD: runbook, GITHUB_OUTPUT: '' },
+    })).filter((line) => /^(code|server)=/.test(line));
+    check('git pr: documents only → code=false server=false', documents, ['code=false', 'server=false']);
+    const oddlyNamed = commit('quoted name from green A', ['docs/a "b".md']);
+    const following = commit('clean change after quoted name', ['docs/following.md']);
+    const greenAfterSkip = await findBaseline({
+      repo: 'o/r', sha: oddlyNamed, cwd: dir,
+      fetchJson: async () => ({ workflow_runs: [runAt(clean, 'success'), runAt(frontend, 'success')] }),
+      runId: 99,
+    });
+    check('git push: green D is eligible after its integration skip', greenAfterSkip, clean);
+    check('git push: a quoted name in the green range runs', push(clean, following, oddlyNamed), pushOutputs(T));
+    check('git push: a quoted name only before the green baseline leaves server=false', push(oddlyNamed, following, clean), pushOutputs(F, T));
+    writeFileSync(join(dir, 'apps/platform-api/turbo.json'), '{');
+    check('git push: server classification exception runs integration without changing other outputs', push(frontend, clean, frontend), pushOutputs(T));
+    writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({ tasks: { test: { inputs: ['$TURBO_DEFAULT$'] } } }));
     const impact = (file) => serverChanged({ event: 'pull_request', files: [file] }, dir);
     check('workspace alias reaches provider even when alias name exists', impact('packages/provider/src/a.ts'), T);
     check('workspace alias does not reach unrelated namesake', impact('packages/alias/src/a.ts'), F);
@@ -715,6 +777,6 @@ function selfTest() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  if (process.argv[2] === '--self-test') selfTest();
+  if (process.argv[2] === '--self-test') await selfTest();
   else main();
 }

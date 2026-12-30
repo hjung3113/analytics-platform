@@ -43,9 +43,6 @@
         "$TURBO_ROOT$/packages/sdk/contract-schemas/endpoints.json",
         "$TURBO_ROOT$/packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json",
         "$TURBO_ROOT$/docs/design/features/log-knowledge-hub/design-v0.6-candidate.md",
-        "$TURBO_ROOT$/packages/feature/screens/src/**/*.ts",
-        "$TURBO_ROOT$/packages/feature/screens/src/**/*.tsx",
-        "!$TURBO_ROOT$/packages/feature/screens/src/**/__tests__/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/cluster-single/layout.json",
 
         "$TURBO_ROOT$/packages/eqv/assets/observations/eqsynth02/windows/**",
@@ -95,9 +92,6 @@
         "$TURBO_ROOT$/packages/sdk/contract-schemas/endpoints.json",
         "$TURBO_ROOT$/packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json",
         "$TURBO_ROOT$/docs/design/features/log-knowledge-hub/design-v0.6-candidate.md",
-        "$TURBO_ROOT$/packages/feature/screens/src/**/*.ts",
-        "$TURBO_ROOT$/packages/feature/screens/src/**/*.tsx",
-        "!$TURBO_ROOT$/packages/feature/screens/src/**/__tests__/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/cluster-single/layout.json",
 
         "$TURBO_ROOT$/packages/eqv/assets/observations/eqsynth02/windows/**",

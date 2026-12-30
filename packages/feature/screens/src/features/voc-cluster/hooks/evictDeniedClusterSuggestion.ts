@@ -7,12 +7,14 @@ export async function evictDeniedClusterSuggestion(
   client: QueryClient,
   error: unknown,
   intent: { id: string; actorContext?: string | undefined },
+  isCurrent?: () => boolean,
 ) {
-  if (!(error instanceof ApiError) || ![403, 404].includes(error.status)) return;
+  if (!isCurrent?.() || !(error instanceof ApiError) || ![403, 404].includes(error.status)) return;
   const filters = {
     queryKey: ['voc-cluster-suggestions', { actorContext: intent.actorContext }],
   };
   await client.cancelQueries(filters);
+  if (!isCurrent()) return;
   client.setQueriesData<VocClusterSuggestionsResponse>(filters, (data) =>
     data?.available ? { ...data, items: data.items.filter((item) => item.id !== intent.id) } : data,
   );

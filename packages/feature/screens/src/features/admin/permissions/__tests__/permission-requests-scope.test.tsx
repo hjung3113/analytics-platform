@@ -321,7 +321,7 @@ it('only submits the batch approval while current rows offer it and sends the cu
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{}} onClose={vi.fn()} />
+      <PermissionRequestBatchDetail membershipConfirmed rows={rows} id={batch} managedSystemNames={{}} onClose={vi.fn()} />
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
@@ -364,7 +364,7 @@ it('asks before closing when only the checked rows of a batch were edited and th
   const onClose = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{}} onClose={onClose} />
+      <PermissionRequestBatchDetail membershipConfirmed rows={rows} id={batch} managedSystemNames={{}} onClose={onClose} />
     </QueryClientProvider>,
   );
   const user = userEvent.setup();

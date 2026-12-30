@@ -7,7 +7,7 @@ import { FullFindingDetail } from '../../../findings/components/FindingDetail/Fu
 import { getTask } from '../../../../lib/api/tasks';
 import { shortId } from '../../../../lib/identity';
 import { shouldRetryQuery } from '../../../../lib/query/query-client';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -101,7 +101,6 @@ function UnreadDetailOpener({ taskId }: { taskId: string }) {
   const query = useQuery({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId, signal),
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   return <div>{query.data ? `${query.data.title}:${query.data.status}` : 'loading'}</div>;
 }
@@ -147,6 +146,7 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: 0 } },
     });
+    retireRefusedAnswers(queryClient);
     let transition!: ReturnType<typeof useTaskStatusTransition>;
     render(
       <QueryClientProvider client={queryClient}>
@@ -229,6 +229,7 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    retireRefusedAnswers(queryClient);
     let transition!: ReturnType<typeof useTaskStatusTransition>;
     function WriteOnly() {
       transition = useTaskStatusTransition({ mode: 'detail', detailKey: DETAIL_KEY });

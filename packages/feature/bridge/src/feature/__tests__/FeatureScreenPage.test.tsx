@@ -1,13 +1,14 @@
-import type { ReactNode } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { carrySetId, groupId, spaceId } from '@ap/contracts';
-import { HostPrimaryAction, useHostSearch } from '@ap/feature-screens/global-screens/core';
+import { HostPrimaryAction, registerSessionDraft, takeSessionDraft, useHostSearch } from '@ap/feature-screens/global-screens/core';
 import { setFeatureApi } from '../../feature-api';
 import { FeatureScreenPage } from '../FeatureScreenPage';
+import { featureQueryClient, resetFeatureSessionForTests } from '../session';
 import { operatorRoute, routeHere, routeSearch } from '../operator-route';
 
 const route = operatorRoute({ screenPath: '/vocs', screenFixed: { view: 'inbox' }, menuId: 'inbox', keys: { selected: 'focus', managedSystem: 'managedSystem' } });
@@ -110,4 +111,53 @@ describe('FeatureScreenPage', () => {
     expect(container.querySelector('[data-feature-primary-action]')).toBeNull();
     expect(screen.queryByRole('button', { name: '생성' })).toBeNull();
   });
+});
+
+it('remounts once on role confirmation, restores the draft, and remounts once on the subsequent host revision', async () => {
+  resetFeatureSessionForTests();
+  featureQueryClient.clear();
+  window.history.replaceState(null, '', '/inbox?v=1');
+  const mount = vi.fn();
+  let liveSession = session;
+  const listeners = new Set<() => void>();
+  const liveAdapter = testAdapter({
+    session: () => liveSession,
+    subscribe: (changed) => {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
+    },
+  });
+  function DraftScreen() {
+    const [draft, setDraft] = useState('');
+    useEffect(() => {
+      mount();
+      const saved = takeSessionDraft('role-test');
+      if (typeof saved === 'string') setDraft(saved);
+    }, []);
+    useEffect(() => registerSessionDraft('role-test', () => draft || null), [draft]);
+    return <input aria-label="Draft" value={draft} onChange={event => setDraft(event.target.value)} />;
+  }
+  const readRole = (role: string) => featureQueryClient.fetchQuery({
+    queryKey: ['me'], meta: { sessionIdentity: true }, queryFn: async () => ({ actor: { role_level: role } }),
+  });
+  render(<I18nProvider><PlatformProvider adapter={liveAdapter} registry={registry}>
+    <FeatureScreenPage route={route} isValid={() => true} useSearch={useSearch} useHere={useHere}><DraftScreen /></FeatureScreenPage>
+  </PlatformProvider></I18nProvider>);
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Draft' }), { target: { value: 'Typed draft' } });
+  expect(mount).toHaveBeenCalledTimes(1);
+  await act(async () => { await readRole('admin'); });
+  await act(async () => { await readRole('developer'); });
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveProperty('value', 'Typed draft');
+  await act(async () => { await readRole('developer'); });
+  expect(mount).toHaveBeenCalledTimes(2);
+  expect(takeSessionDraft('role-test')).toBeNull();
+
+  act(() => {
+    liveSession = testSession(['platform:view'], { user: { ...session.user, title: { ko: '개발자', en: 'Developer' } } });
+    for (const listener of listeners) listener();
+  });
+  expect(mount).toHaveBeenCalledTimes(3);
+  await act(async () => { await readRole('developer'); });
+  expect(mount).toHaveBeenCalledTimes(3);
 });

@@ -60,7 +60,7 @@ it.each([true, false])('settles a status save across remount (same session: %s)'
       write.resolve(Response.json(updated));
       await pending;
     });
-    expect(client.getQueryData(detailKey)).toEqual(sameSession ? updated : populatedFinding);
+    expect(client.getQueryData(detailKey)).toEqual(populatedFinding);
     for (const key of [detailKey, ...refreshKeys]) {
       expect(client.getQueryState(key)?.isInvalidated, key.join('/')).toBe(sameSession);
     }
@@ -130,17 +130,21 @@ it.each([true, false])('reports a 401 from a status-save detail refresh only whi
   }), { wrapper });
 
   try {
-    await act(async () => {
-      await result.current.save.mutateAsync({ status: 'not_actionable' });
+    const saved = result.current.save.mutateAsync({ status: 'not_actionable' });
+    await waitFor(() => {
       expect(request.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
         [`/api/features/findings/${findingId}`, 'PATCH'],
         [`/api/features/findings/${findingId}`, 'GET'],
       ]);
+      expect(client.isMutating()).toBe(0);
+    });
+    await act(async () => {
       expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
       // Join the existing refetch to observe its settlement without starting another GET.
       const settled = result.current.detail.refetch({ cancelRefetch: false });
       current = sameSession;
       refresh.resolve(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 }));
+      expect(await saved).toEqual(metadata);
       expect((await settled).error).toMatchObject({ status: 401, code: 'auth.session_invalid' });
       expect(onSessionLost).toHaveBeenCalledTimes(sameSession ? 1 : 0);
     });

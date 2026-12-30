@@ -50,6 +50,7 @@ export function SurveySettings({
   const storedSelection = useSelectedOutcomeTask(outcomeTaskSelection ? null : outcomeTaskId, {
     enabled,
     systemId,
+    savedLink: true,
   });
   const taskPicker = useOutcomeTaskPicker({
     enabled: enabled && !locked,

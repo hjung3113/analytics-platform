@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { listTasks } from '../../../lib/api/tasks';
 import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_OUTCOME_LINK_COPY as COPY } from '../../../lib/copy/survey-builder';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { useOutcomeTaskSearch } from './useOutcomeTaskSearch';
 
 function PickerStatus({
@@ -25,10 +26,14 @@ function PickerStatus({
     return () => onShowingChange(false);
   }, [onShowingChange]);
 
-  const error = selectionError ?? (failed ? COPY.taskLoadError : undefined);
   return (
     <>
-      {error && <p role="alert" className="px-3 py-2 text-sm text-text-muted">{error}</p>}
+      {selectionError && <p role="alert" className="px-3 py-2 text-sm text-text-muted">{selectionError}</p>}
+      {failed && (
+        <p role="alert" className="px-3 py-2 text-sm text-text-muted">
+          {selectionError ? COPY.taskSearchLoadError : COPY.taskLoadError}
+        </p>
+      )}
       {(loading || empty) && (
         <p role="status" className="px-3 py-2 text-sm text-text-muted">
           {loading ? '불러오는 중…' : COPY.taskSearchEmpty}
@@ -62,7 +67,7 @@ export function useOutcomeTaskPicker({
   }, []);
   const client = useQueryClient();
   const ready = enabled && showing.open && !waiting;
-  const query = useQuery({
+  const query = useCheckQuery({
     queryKey: ['tasks', 'survey-outcome-picker', pickerId, showing.generation, scope, systemId, ready ? term : null],
     enabled: ready,
     staleTime: 0,
@@ -76,8 +81,8 @@ export function useOutcomeTaskPicker({
   });
 
   // A key switch can expose that key's old success while its replacement read is running.
-  const settled = ready && query.fetchStatus === 'idle' && !query.isPlaceholderData;
-  const failure = settled && query.isError ? query.error : null;
+  const settled = ready && query.fetchStatus === 'idle';
+  const failure = settled && (query.failed || query.rereadFailed) ? query.error : null;
   // Only the current showing can reset the current selection's exact read.
   React.useLayoutEffect(() => {
     if (taskId && isPermissionDenied(failure) && failure.detail?.reason === 'role_required') {
@@ -85,8 +90,8 @@ export function useOutcomeTaskPicker({
     }
   }, [client, failure, taskId]);
 
-  const candidates = settled && query.isSuccess
-    ? query.data.items.filter((task) => task.primary_managed_system_id === systemId && task.id !== taskId)
+  const candidates = settled && query.confirmed
+    ? query.confirmed.items.filter((task) => task.primary_managed_system_id === systemId && task.id !== taskId)
     : [];
   const loading = enabled && (!settled || query.isPending);
   return {
@@ -99,7 +104,7 @@ export function useOutcomeTaskPicker({
         selectionError={selectionError}
         loading={loading}
         failed={failure !== null}
-        empty={settled && query.isSuccess && candidates.length === 0}
+        empty={settled && query.confirmed !== undefined && candidates.length === 0}
       />
     ),
   };

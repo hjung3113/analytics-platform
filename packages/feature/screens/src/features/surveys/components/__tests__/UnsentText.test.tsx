@@ -1,5 +1,6 @@
 // Unsent text of the survey forms (#4801): closing the form or leaving the page asks first; a sent or withdrawn text asks nothing.
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
@@ -37,6 +38,7 @@ const mount = (element: React.ReactElement) => render(
 );
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  retireRefusedAnswers(client);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     respond(new URL(String(input), 'http://localhost').pathname, init?.method ?? 'GET')));
 });

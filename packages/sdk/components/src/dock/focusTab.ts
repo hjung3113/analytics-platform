@@ -1,5 +1,5 @@
 import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
-import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
+import { alignUnderChrome, revealDockGroup, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome. */
@@ -17,6 +17,28 @@ export const workspaceTab = (root: HTMLElement | null | undefined, panelId: stri
   return Array.from(layout?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? [])
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
 };
+
+/** The last word on a key step: the browser's own focus shows a control that is out of sight, but leaves one alone of which a little shows. */
+function showFocused(element: HTMLElement): void {
+  element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+/**
+ * Focus for a step the person takes with Tab. The dock lines up its pane and row first, and the browser shows the control last: it knows every box
+ * around the element, so nothing the dock moves can hide the focus.
+ */
+export function focusByKey(element: HTMLElement, layout: HTMLElement, rowMode: boolean): void {
+  revealDockGroup(element);
+  if (rowMode) revealInScrollContainer(element, layout);
+  element.focus();
+  showFocused(element);
+}
+
+/** The same order for a tab an arrow key chose: it holds the focus before it is drawn, and a second `focus()` would not scroll. */
+export function revealChosenTab(tab: HTMLElement): void {
+  revealDockGroup(tab);
+  if (tab === document.activeElement) showFocused(tab);
+}
 
 type FocusOutcome = 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled';
 

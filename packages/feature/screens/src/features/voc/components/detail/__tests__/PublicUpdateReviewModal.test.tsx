@@ -24,6 +24,7 @@ const candidate = {
 beforeEach(() => {
   reviewHooks.candidates.mockReset().mockReturnValue({
     data: { items: [candidate] },
+    confirmed: { items: [candidate] },
     isLoading: false,
   });
   reviewHooks.mutate.mockReset();
@@ -50,7 +51,10 @@ describe('PublicUpdateReviewModal shared pickers', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '담당자 답변 적용' }));
 
-    expect(reviewHooks.mutate.mock.calls[0]?.[0]).toEqual({
+    const variables = reviewHooks.mutate.mock.calls[0]?.[0];
+    if (!variables) throw new Error('Expected the candidate resolution to be sent');
+    const { target, body } = variables;
+    expect({ ...body, candidate_id: target.value }).toEqual({
       action: 'apply',
       candidate_id: candidate.id,
       public_update: {

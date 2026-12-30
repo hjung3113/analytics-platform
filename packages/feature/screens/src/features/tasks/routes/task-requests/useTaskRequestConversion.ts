@@ -1,3 +1,7 @@
+import { fromConfirmed, useCheckQuery, useQueryReadResult, type Decided } from '../../../../lib/query/use-read';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
+import { rereadFailure, type RereadFailure, type RereadQuery } from '../../../../components/RereadFailedNotice';
+import { armWrite } from '../../../../lib/query/armWrite';
 import { resolveActors } from '../../../../lib/api/actors';
 import { GENERIC_ERROR_MESSAGE, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -48,9 +52,13 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 
 export interface UseTaskRequestConversionArgs {
   item: TaskRequestDto;
+  readReady: boolean;
+  confirmedItem?: TaskRequestDto;
+  approvalHandoff?: boolean;
+  sourceFindingRead?: RereadQuery;
   currentRole: string | null;
-  defaultAnalyticsAreaId?: string | null;
-  defaultAnalyticsAreaResolved?: boolean;
+  defaultAnalyticsAreaId?: string | null | undefined;
+  confirmedDefaultArea?: Decided<string | null> | undefined;
 }
 
 export type AnalyticsAreaSelection =
@@ -58,13 +66,14 @@ export type AnalyticsAreaSelection =
   | { kind: 'none' }
   | {
       kind: 'unresolved';
-      reason: 'source-unavailable' | 'selection-unavailable';
-      unavailableId: string;
+      reason: 'source-unavailable' | 'selection-unavailable' | null;
     };
 
 type ConversionSubmission = {
-  requestId: string;
-  body: ConvertTaskRequestRequest;
+  target: Decided<TaskRequestDto>;
+  area: Decided<string | null>;
+  milestone: Decided<string | null>;
+  body: Omit<ConvertTaskRequestRequest, 'milestone_id' | 'analytics_area_id'>;
   selectionKey: string;
   refreshCandidates: RefreshTaskAssigneeCandidates | null;
 };
@@ -135,12 +144,12 @@ export interface UseTaskRequestConversionResult {
   setDueDate: (value: string) => void;
   milestoneId: string;
   setMilestoneId: (value: string) => void;
-  /** Retained cache is suppressed on a settled read error (R2, Astra P2-3). */
   milestones: MilestoneDto[] | undefined;
   /** Settled picker read error, classified; null while the read stands. */
   milestonePickerError: { denied: boolean; message: string } | null;
   /** R4 — a held selection missing from a settled successful list. */
   milestoneSelectionUnavailable: boolean;
+  pickerFailure: RereadFailure | null;
   analyticsAreaSelection: AnalyticsAreaSelection;
   analyticsAreaUnresolvedReason: 'source-unavailable' | 'selection-unavailable' | null;
   setAnalyticsAreaId: (value: string) => void;
@@ -159,8 +168,12 @@ export interface UseTaskRequestConversionResult {
 export function useTaskRequestConversion({
   item,
   currentRole,
-  defaultAnalyticsAreaId = null,
-  defaultAnalyticsAreaResolved = true,
+  readReady,
+  confirmedItem = item,
+  approvalHandoff = false,
+  sourceFindingRead,
+  defaultAnalyticsAreaId,
+  confirmedDefaultArea,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
   const queryClient = useQueryClient();
   const navigate = useHostNavigate();
@@ -189,10 +202,7 @@ export function useTaskRequestConversion({
   const [assigneeError, setAssigneeError] = React.useState<string | null>(null);
   const [convertDueDate, setConvertDueDate] = React.useState('');
   const [convertMilestoneId, setConvertMilestoneId] = React.useState('');
-  const [convertAnalyticsAreaSelection, setConvertAnalyticsAreaSelection] =
-    React.useState<AnalyticsAreaSelection>({ kind: 'none' });
-  const [analyticsAreaChoiceInitialized, setAnalyticsAreaChoiceInitialized] = React.useState(false);
-  const analyticsAreaEdited = React.useRef(false);
+  const [editedAnalyticsArea, setEditedAnalyticsArea] = React.useState<string | null | undefined>(undefined);
 
   React.useEffect(() => {
     if (lastResetRequestIdRef.current === requestId) return;
@@ -206,13 +216,11 @@ export function useTaskRequestConversion({
     setTeamId('');
     setConvertDueDate('');
     setConvertMilestoneId('');
-    setConvertAnalyticsAreaSelection({ kind: 'none' });
-    setAnalyticsAreaChoiceInitialized(false);
-    analyticsAreaEdited.current = false;
+    setEditedAnalyticsArea(undefined);
     setForm({ kind: 'closed', mode: 'automatic' });
   }, [requestId]);
 
-  const manageCheck = useQuery({
+  const manageCheck = useCheckQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {
@@ -222,7 +230,7 @@ export function useTaskRequestConversion({
     enabled: currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
+  const canManage = currentRole === 'admin' || (manageCheck.confirmed?.state === 'approved');
 
   const previewOpening = convertOpen && form.kind === 'automatic' &&
     form.managedSystemId === managedSystemId && canManage
@@ -233,9 +241,6 @@ export function useTaskRequestConversion({
   const managedSystemsQuery = useQuery({
     ...systemCatalog,
     queryKey: systemPreviewQueryKey,
-    initialData: () =>
-      queryClient.getQueryData<Awaited<ReturnType<typeof systemCatalog.queryFn>>>(systemCatalog.queryKey),
-    initialDataUpdatedAt: () => queryClient.getQueryState(systemCatalog.queryKey)?.dataUpdatedAt,
     enabled: false,
     retry: false,
   });
@@ -263,6 +268,7 @@ export function useTaskRequestConversion({
     ...areaCatalog,
     enabled: convertOpen,
   });
+  const areasRead = useQueryReadResult(analyticsAreasQuery, areaCatalog);
   // A cold picker read can serve the preview. Refresh a warm catalog independently
   // so a preview failure cannot invalidate the operator's Area selection.
   const previewAreasQuery = useQuery({
@@ -308,59 +314,27 @@ export function useTaskRequestConversion({
     () => analyticsAreasQuery.data?.items.filter((area) => area.archived_at === null),
     [analyticsAreasQuery.data?.items],
   );
-  const analyticsAreaOptionsResolved = analyticsAreasQuery.isSuccess || analyticsAreasQuery.isError;
-  const inheritedAnalyticsAreaIsActive =
-    defaultAnalyticsAreaId !== null &&
-    analyticsAreasQuery.isSuccess &&
-    (activeAnalyticsAreaOptions?.some((area) => area.id === defaultAnalyticsAreaId) ?? false);
-
-  React.useEffect(() => {
-    if (
-      itemRef.current.id !== selectedRequestId ||
-      analyticsAreaEdited.current ||
-      !analyticsAreaOptionsResolved ||
-      !defaultAnalyticsAreaResolved
-    ) {
-      return;
-    }
-    setConvertAnalyticsAreaSelection(
-      defaultAnalyticsAreaId === null
-        ? { kind: 'none' }
-        : inheritedAnalyticsAreaIsActive
-          ? { kind: 'active', id: defaultAnalyticsAreaId }
-          : {
-              kind: 'unresolved',
-              reason: 'source-unavailable',
-              unavailableId: defaultAnalyticsAreaId,
-            },
-    );
-    setAnalyticsAreaChoiceInitialized(true);
-  }, [
-    analyticsAreaOptionsResolved,
-    defaultAnalyticsAreaId,
-    defaultAnalyticsAreaResolved,
-    inheritedAnalyticsAreaIsActive,
-    selectedRequestId,
-  ]);
-  const selectedAnalyticsAreaUnavailable =
-    convertAnalyticsAreaSelection.kind === 'active' &&
-    (analyticsAreasQuery.isError ||
-      (analyticsAreasQuery.isSuccess &&
-        !(
-          activeAnalyticsAreaOptions?.some(
-            (area) => area.id === convertAnalyticsAreaSelection.id,
-          ) ?? false
-        )));
-  const analyticsAreaSelection: AnalyticsAreaSelection = selectedAnalyticsAreaUnavailable
-    ? {
-        kind: 'unresolved',
-        reason: 'selection-unavailable',
-        unavailableId:
-          convertAnalyticsAreaSelection.kind === 'active' ? convertAnalyticsAreaSelection.id : '',
-      }
-    : convertAnalyticsAreaSelection;
+  const shownDefaultArea = sourceFindingRead ? defaultAnalyticsAreaId : null;
+  const analyticsAreaId = editedAnalyticsArea === undefined ? shownDefaultArea : editedAnalyticsArea;
+  const defaultArea = sourceFindingRead ? confirmedDefaultArea : fromConfirmed({}, () => null);
+  const writeAreaId = editedAnalyticsArea === undefined ? defaultArea?.value : editedAnalyticsArea;
+  const analyticsAreaChoiceInitialized = writeAreaId !== undefined;
+  const analyticsAreaAvailable = activeAnalyticsAreaOptions?.some((area) => area.id === analyticsAreaId);
+  const analyticsAreaSelection: AnalyticsAreaSelection = analyticsAreaId === null
+    ? { kind: 'none' }
+    : analyticsAreaId !== undefined && analyticsAreaAvailable
+      ? { kind: 'active', id: analyticsAreaId }
+      : {
+          kind: 'unresolved',
+          reason: analyticsAreaId === undefined ? null
+            : editedAnalyticsArea === undefined ? 'source-unavailable' : 'selection-unavailable',
+        };
   const analyticsAreaUnresolvedReason =
     analyticsAreaSelection.kind === 'unresolved' ? analyticsAreaSelection.reason : null;
+  const area = writeAreaId === undefined ? undefined
+    : writeAreaId === null ? fromConfirmed({}, () => null)
+    : fromConfirmed({ catalog: areasRead }, ({ catalog }) =>
+        catalog.items.find((area) => area.id === writeAreaId && area.archived_at === null)?.id);
   let automaticAssigneePreview: string = TASK_REQUEST_COPY.automaticTargetAtConversion;
   if (system && !system.default_owner_team_id && freshAreaCatalog) {
     const canPreviewActor = assigneeCandidates.kind === 'ready' &&
@@ -384,18 +358,7 @@ export function useTaskRequestConversion({
     }
   }
 
-  React.useEffect(() => {
-    if (!selectedAnalyticsAreaUnavailable || convertAnalyticsAreaSelection.kind !== 'active') {
-      return;
-    }
-    setConvertAnalyticsAreaSelection({
-      kind: 'unresolved',
-      reason: 'selection-unavailable',
-      unavailableId: convertAnalyticsAreaSelection.id,
-    });
-  }, [convertAnalyticsAreaSelection, selectedAnalyticsAreaUnavailable]);
-
-  const milestonesQuery = useQuery({
+  const milestonesQuery = useCheckQuery({
     queryKey: ['milestones', item.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listMilestones({
@@ -406,11 +369,6 @@ export function useTaskRequestConversion({
     staleTime: 10 * 60 * 1000,
   });
 
-  // R2 (Astra P2-3) — a settled picker read error wins over the data React
-  // Query retains (same terminal-error contract as the milestone detail
-  // panel, R2-1): retained titles must not render as options, a denial is
-  // distinguishable from an empty list, and a selection made from the
-  // retained cache cannot be submitted.
   const milestonesError = milestonesQuery.error;
   const milestonePickerDenied = isPermissionDenied(milestonesError);
   const milestonePickerError =
@@ -418,15 +376,14 @@ export function useTaskRequestConversion({
       ? null
       : { denied: milestonePickerDenied, message: mapUnknownError(milestonesError).message };
 
-  // R4 (Astra P2-2) — the list can also drop the held row inside a 200
-  // response (the list filters rows the actor can no longer see). A held id
-  // absent from a settled successful list is unavailable exactly like the
-  // error case; it is never silently cleared.
-  const milestoneSelectionUnavailable =
-    milestonesError === null &&
-    milestonesQuery.data != null &&
-    convertMilestoneId !== '' &&
-    !milestonesQuery.data.items.some((milestone) => milestone.id === convertMilestoneId);
+  const milestones = withdrawsRecord(milestonesError) ? undefined : milestonesQuery.shown?.items;
+  const milestoneSelectionUnavailable = convertMilestoneId !== '' &&
+    (milestonesError !== null || milestonesQuery.shown !== undefined) &&
+    !milestones?.some((milestone) => milestone.id === convertMilestoneId);
+  const milestone = convertMilestoneId === '' ? fromConfirmed({}, () => null)
+    : fromConfirmed({ list: milestonesQuery }, ({ list }) =>
+        list.items.find(({ id }) => id === convertMilestoneId)?.id);
+  const pickerFailure = rereadFailure(areasRead, milestonesQuery, ...(sourceFindingRead ? [sourceFindingRead] : []));
 
   // A rejection is about the responsibility selection that was submitted; one that settles after
   // the user changed the mode or assignee must not put its field error on the new selection.
@@ -440,8 +397,10 @@ export function useTaskRequestConversion({
   }, [currentSelectionKey]);
 
   const convertMutation = useMutation({
-    mutationFn: ({ requestId, body }: ConversionSubmission) =>
-      convertTaskRequest(requestId, body, mintIdempotencyKey()),
+    mutationFn: ({ target, area, milestone, body }: ConversionSubmission) =>
+      convertTaskRequest(target.value.id, {
+        ...body, analytics_area_id: area.value, milestone_id: milestone.value,
+      }, mintIdempotencyKey()),
     onSuccess: async (task) => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
@@ -514,17 +473,16 @@ export function useTaskRequestConversion({
     responsibilityMode !== 'actor' ||
     (assigneeCandidates.kind === 'ready' && convertAssigneeId.trim() !== '' && !assigneeSelectionUnavailable);
 
-  function submit(event: React.FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    // R2 + R4 — a selection made from retained cache cannot ride once its
-    // read has failed terminally, and a held id omitted from a successful
-    // refreshed list is equally unavailable; only an explicit None ('') is
-    // allowed through.
-    if ((milestonesError !== null || milestoneSelectionUnavailable) && convertMilestoneId !== '') {
-      return;
-    }
-    if (analyticsAreaSelection.kind === 'unresolved' || selectedAnalyticsAreaUnavailable) return;
-    if (!assigneeReady || convertMutation.isPending) return;
+  const target = fromConfirmed({ request: { confirmed: readReady && canManage ? confirmedItem : undefined } },
+    ({ request }) => canConvertTaskRequest(request.status) ? request : undefined);
+  const canOpen = canConvertTaskRequest(item.status) && (target !== undefined || approvalHandoff);
+  const submitWrite = armWrite({ target, area, milestone }, () =>
+    assigneeReady && !convertMutation.isPending && (responsibilityMode !== 'team' || teamId.trim() !== '')
+      ? submitConversion : undefined,
+  );
+
+  function submitConversion(): void {
+    if (!target || !area || !milestone) return;
     const titleResult = convertTaskRequestRequestSchema.shape.title.safeParse(convertTitle);
     if (!titleResult.success) {
       const issue = titleResult.error.issues[0];
@@ -535,7 +493,9 @@ export function useTaskRequestConversion({
     setConvertTitleError(null);
     setAssigneeError(null);
     convertMutation.mutate({
-      requestId: item.id,
+      target,
+      area,
+      milestone,
       selectionKey: currentSelectionKey,
       refreshCandidates: responsibilityMode === 'actor' ? captureRefresh() : null,
       body: {
@@ -549,11 +509,6 @@ export function useTaskRequestConversion({
               ? { assignee_actor_id: null, assignee_team_id: teamId.trim() }
               : { assignee_actor_id: null, assignee_team_id: null }),
         due_date: convertDueDate.trim() || null,
-        milestone_id: convertMilestoneId || null,
-        analytics_area_id:
-          convertAnalyticsAreaSelection.kind === 'active' && !selectedAnalyticsAreaUnavailable
-            ? convertAnalyticsAreaSelection.id
-            : null,
       },
     });
   }
@@ -561,7 +516,7 @@ export function useTaskRequestConversion({
   return {
     open: convertOpen,
     setOpen: (open) => {
-      if (open === convertOpen) return;
+      if (open === convertOpen || (open && !canOpen)) return;
       if (!open) {
         setForm({ kind: 'closed', mode: responsibilityMode });
       } else if (responsibilityMode === 'automatic') {
@@ -608,34 +563,23 @@ export function useTaskRequestConversion({
     setDueDate: setConvertDueDate,
     milestoneId: convertMilestoneId,
     setMilestoneId: setConvertMilestoneId,
-    milestones: milestonesError === null ? milestonesQuery.data?.items : undefined,
+    milestones,
+    pickerFailure,
     milestonePickerError,
     milestoneSelectionUnavailable,
     analyticsAreaSelection,
     analyticsAreaUnresolvedReason,
-    setAnalyticsAreaId: (value) => {
-      analyticsAreaEdited.current = true;
-      setAnalyticsAreaChoiceInitialized(true);
-      setConvertAnalyticsAreaSelection(
-        value === '' ? { kind: 'none' } : { kind: 'active', id: value },
-      );
-    },
-    analyticsAreas: analyticsAreasQuery.isError
-      ? undefined
-      : activeAnalyticsAreaOptions?.map(({ id, name }) => ({ id, name })),
+    setAnalyticsAreaId: (value) => setEditedAnalyticsArea(value || null),
+    analyticsAreas: activeAnalyticsAreaOptions?.map(({ id, name }) => ({ id, name })),
     isPending: convertMutation.isPending,
     result: convertMutation.data ?? null,
     error: convertMutation.error ?? null,
     canAssign: canManage && (currentRole === 'admin' || currentRole === 'developer'),
-    canConvert: canConvertTaskRequest(item.status) && canManage,
-    canSubmit:
-      canConvertTaskRequest(item.status) &&
-      canManage &&
-      assigneeReady &&
-      (responsibilityMode !== 'team' || teamId.trim() !== '') &&
-      analyticsAreaChoiceInitialized &&
-      analyticsAreaSelection.kind !== 'unresolved' &&
-      !selectedAnalyticsAreaUnavailable,
-    submit,
+    canConvert: canOpen || convertOpen,
+    canSubmit: submitWrite !== undefined,
+    submit: event => {
+      event.preventDefault();
+      submitWrite?.();
+    },
   };
 }

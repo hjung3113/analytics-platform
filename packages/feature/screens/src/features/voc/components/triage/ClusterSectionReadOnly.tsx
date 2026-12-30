@@ -1,3 +1,4 @@
+import { fromConfirmed, useQueryReadResult, type Decided } from '../../../../lib/query/use-read';
 /**
  * ClusterSectionReadOnly — semantic VOC recommendation section (#168 step 6, chunk 6b).
  *
@@ -34,7 +35,7 @@ import {
   useConfirmVocRecommendation,
 } from '../../hooks/useConfirmVocRecommendation';
 import { useDismissVocRecommendation } from '../../hooks/useDismissVocRecommendation';
-import { useVocRecommendations } from '../../hooks/useVocRecommendations';
+import { useVocRecommendations, vocRecommendationsQueryKey } from '../../hooks/useVocRecommendations';
 
 export interface ClusterSectionReadOnlyProps {
   /** Source VOC id — the recommendation resource is scoped to it. */
@@ -63,7 +64,11 @@ export function ClusterSectionReadOnly({
   similarCount,
 }: ClusterSectionReadOnlyProps): React.ReactElement {
   const listMotion = useListMotion();
-  const { data, isPending, isError } = useVocRecommendations(vocId);
+  const query = useVocRecommendations(vocId);
+  const { data, isPending, isError } = query;
+  const read = useQueryReadResult(query, { queryKey: vocRecommendationsQueryKey(vocId) });
+  const writeTarget = (id: string) => fromConfirmed({ read }, ({ read: confirmed }) =>
+    confirmed.available ? confirmed.items.find((item) => item.voc_id === id)?.voc_id : undefined);
   const [feedback, setFeedback] = React.useState<{ tone: 'ok' | 'error'; text: string } | null>(
     null,
   );
@@ -79,8 +84,8 @@ export function ClusterSectionReadOnly({
   const busy = dismiss.isPending || confirm.isPending;
 
   const handleDismiss = React.useCallback(
-    (item: VocRecommendationItem) => {
-      dismiss.mutate(item.voc_id, {
+    (item: VocRecommendationItem, target: Decided<string>) => {
+      dismiss.mutate(target, {
         onSuccess: () => {
           setFeedback({ tone: 'ok', text: `${item.display_id} 추천을 무시했습니다.` });
         },
@@ -93,8 +98,8 @@ export function ClusterSectionReadOnly({
   );
 
   const handleConfirm = React.useCallback(
-    (item: VocRecommendationItem) => {
-      confirm.mutate(item.voc_id, {
+    (item: VocRecommendationItem, target: Decided<string>) => {
+      confirm.mutate(target, {
         onSuccess: (res) => {
           setFeedback({
             tone: 'ok',
@@ -171,7 +176,9 @@ export function ClusterSectionReadOnly({
               data-testid="cluster-recommendation-list"
               className="flex flex-col gap-2 list-none p-0 m-0"
             >
-              {data.items.map((item) => (
+              {data.items.map((item) => {
+                const target = writeTarget(item.voc_id);
+                return (
                 <li
                   key={item.voc_id}
                   data-testid={`cluster-recommendation-row-${item.voc_id}`}
@@ -194,10 +201,10 @@ export function ClusterSectionReadOnly({
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={busy}
+                      disabled={busy || !target}
                       data-testid={`cluster-recommendation-confirm-${item.voc_id}`}
                       onClick={() => {
-                        handleConfirm(item);
+                        if (target) handleConfirm(item, target);
                       }}
                     >
                       <Check size={11} aria-hidden="true" />
@@ -206,17 +213,18 @@ export function ClusterSectionReadOnly({
                     <Button
                       variant="subtle"
                       size="sm"
-                      disabled={busy}
+                      disabled={busy || !target}
                       data-testid={`cluster-recommendation-dismiss-${item.voc_id}`}
                       onClick={() => {
-                        handleDismiss(item);
+                        if (target) handleDismiss(item, target);
                       }}
                     >
                       무시
                     </Button>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
             <p className="text-xs text-text-muted leading-relaxed">
               유사도는 참고 신호입니다. 추천 임계값은 실제 임베딩으로 검증되지 않았습니다.

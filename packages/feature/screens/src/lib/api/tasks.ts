@@ -1,7 +1,7 @@
 import { taskDetailDtoSchema, taskDtoSchema } from '@ap/feature-shared';
 import type { ListTasksResponse } from '@ap/feature-shared';
 import { apiRequest } from './client';
-import { apiPath, withRequestedId } from './path';
+import { apiPath } from './path';
 export type { ListTasksResponse } from '@ap/feature-shared';
 import type {
   AssignTaskMilestoneRequest,
@@ -63,7 +63,7 @@ export async function listTasks(
 }
 
 export async function getTask(id: string, signal?: AbortSignal): Promise<TaskDetailDto> {
-  const res = await apiRequest('GET', apiPath`/tasks/${id}`, withRequestedId(taskDetailDtoSchema, id), {
+  const res = await apiRequest('GET', apiPath`/tasks/${id}`, taskDetailDtoSchema, {
     ...(signal !== undefined ? { signal } : {}),
   });
   return res.data;

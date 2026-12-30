@@ -1,3 +1,4 @@
+import { configureApiClient } from '../../../../../lib/api/client';
 import * as api from '../../../../../lib/api';
 import { useMe } from '../../../../../lib/auth/useMe';
 import { taskRequestPage } from '../../../../../test/task-request-pages';
@@ -376,7 +377,7 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
     expect(badgeFor(result.current.tabs, 'rejected')).toBe(0);
   });
 
-  it('keeps settled team names and conversion candidates through a failed background refetch on the same key while gating person labels', async () => {
+  it('keeps settled person and team names and conversion candidates through a failed background refetch on the same key', async () => {
     const assignedTeamId = '50000000-0000-0000-0000-000000000001';
     const candidateTeamId = '50000000-0000-0000-0000-000000000002';
     const firstRequest: TaskRequestDto = {
@@ -432,10 +433,30 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
     await waitFor(() => expect(activeResolveQuery()?.state.status).toBe('error'));
     expect(activeResolveQuery()?.queryKey).toEqual(sameKey);
     expect(resolveActorsMock).toHaveBeenCalledTimes(2);
-    expect(result.current.names.actorsById).toEqual({});
+    expect(result.current.names.actorsById[taskRequest.requester_actor_id]?.display_name).toBe('김요청');
     expect(result.current.names.teamsById).toEqual({
       [assignedTeamId]: { name: '담당팀' },
       [candidateTeamId]: { name: '후보팀' },
     });
   });
+});
+
+it('keeps an old queue decision receipt out of a newer session cache', async () => {
+  let current = true;
+  configureApiClient({ basePath: '', isSessionCurrent: () => current });
+  try {
+    fetchTaskRequestsMock.mockResolvedValue({ items: [taskRequest] });
+    resolveActorsMock.mockResolvedValue({ actors: [], teams: [] });
+    const { result, queryClient: client } = renderQueue();
+    await waitFor(() => expect(result.current.selected?.id).toBe(taskRequest.id));
+    const complete = result.current.onDecisionComplete;
+    current = false;
+    client.clear();
+    const currentItem = { ...taskRequest, requested_outcome: 'Current generation' };
+    client.setQueryData(['task-request', taskRequest.id], currentItem);
+    act(() => complete({ ...taskRequest, status: 'approved' }));
+    expect(client.getQueryData(['task-request', taskRequest.id])).toEqual(currentItem);
+  } finally {
+    configureApiClient({ basePath: '' });
+  }
 });

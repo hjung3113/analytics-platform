@@ -2,7 +2,7 @@ import { apiClient } from '../../../lib/api/client';
 import type { VocListItem } from '@ap/feature-shared';
 import { type Query, type UseQueryResult, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
-import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { isFinalAnswer } from '../../../lib/query/refused-read';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
@@ -124,7 +124,6 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     // read another search's cached page.
     queryKey,
     enabled: enabled !== false,
-    behavior: withdrawOnRefusal<VocListPage>(),
     queryFn: ({ signal, queryKey: activeKey }) =>
       readVocList(
         { client, family, queryKey: activeKey, signal },

@@ -131,7 +131,7 @@ describe('Analytics Area catalog shared across surfaces', () => {
     );
 
     const conversion = renderHook(
-      () => useTaskRequestConversion({ item: TASK_REQUEST, currentRole: 'admin' }),
+      () => useTaskRequestConversion({ readReady: true, item: TASK_REQUEST, currentRole: 'admin' }),
       { wrapper },
     );
     await act(async () => {

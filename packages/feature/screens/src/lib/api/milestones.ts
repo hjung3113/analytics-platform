@@ -21,7 +21,7 @@ import {
 import { z } from 'zod';
 
 import { apiRequest } from './client';
-import { apiPath, withRequestedId } from './path';
+import { apiPath } from './path';
 
 const listMilestonesResponseSchema = z.object({ items: z.array(milestoneDtoSchema) }).strict();
 export type ListMilestonesResponse = z.infer<typeof listMilestonesResponseSchema>;
@@ -42,7 +42,7 @@ export async function listMilestones(
 }
 
 export async function getMilestone(id: string, signal?: AbortSignal): Promise<MilestoneDetailDto> {
-  const res = await apiRequest('GET', apiPath`/milestones/${id}`, withRequestedId(milestoneDetailDtoSchema, id), {
+  const res = await apiRequest('GET', apiPath`/milestones/${id}`, milestoneDetailDtoSchema, {
     ...(signal !== undefined ? { signal } : {}),
   });
   return res.data;

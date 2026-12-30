@@ -318,7 +318,31 @@ const cutOfFocus = (page: Page) => paneArea(page).evaluate(area => {
 });
 const setLeft = (page: Page, to: number) => paneArea(page).evaluate((element, left) => { element.scrollLeft = left; }, to);
 
-test('가장자리에 걸친 단추는 브라우저가 Tab으로 옮기면 모두 보이고, 마우스로 누르면 자리가 그대로다 (#5067)', async ({ page }) => {
+test('가로로 스크롤한 줄에서 Tab과 Shift+Tab, 카드 안 탭의 화살표가 옮긴 포커스가 보인다 (#5067, #5100)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  // The dock moves the focus between a tab and its card.
+  await paneTab(page, 'p3').evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
+  await page.keyboard.press('Tab');
+  await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  await setLeft(page, 0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(paneTab(page, 'p3')).toBeFocused();
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+
+  const tabs = card(page, 'p3').getByRole('tab');
+  await tabs.first().evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
+  const top = await topOf(page, 'p3');
+  await page.keyboard.press('End');
+  await expect(tabs.last()).toBeFocused();
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  expect(await paneArea(page).evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await topOf(page, 'p3')).toBe(top);
+});
+
+test('가장자리에 걸친 단추는 Tab으로 가면 모두 보이고, 마우스로 누르면 자리가 그대로다 (#5067)', async ({ page }) => {
   await open(page, 4, FOUR_ACROSS);
   await page.setViewportSize({ width: 1000, height: 900 });
   const area = paneArea(page);
@@ -337,14 +361,10 @@ test('가장자리에 걸친 단추는 브라우저가 Tab으로 옮기면 모�
     for (const [away, back] of [['Shift+Tab', 'Tab'], ['Tab', 'Shift+Tab']] as const) {
       await more.evaluate(button => { button.focus({ preventScroll: true }); });
       await page.keyboard.press(away);
-      const cut = await cutAt(more, edge);
-      // From a tab of the dock inside the card, the dock moves the focus itself and leaves the area alone.
-      const byDock = await page.evaluate(() => document.activeElement?.getAttribute('role') === 'tab');
-      expect(byDock, `${edge} ${back}`).toBe(edge === 'right' && back === 'Shift+Tab');
+      await cutAt(more, edge);
       await page.keyboard.press(back);
       await expect(more).toBeFocused();
-      if (byDock) expect(await area.evaluate(el => el.scrollLeft)).toBe(cut);
-      else await expect.poll(() => cutOfFocus(page), `${edge} ${back}`).toBe(0);
+      await expect.poll(() => cutOfFocus(page), `${edge} ${back}`).toBe(0);
     }
     await more.evaluate(button => {
       button.blur();
@@ -457,7 +477,7 @@ test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에
   await area.evaluate(el => { el.scrollLeft = 0; });
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
-  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
 });
 
 test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이 보인다 (#5067)', async ({ page }) => {

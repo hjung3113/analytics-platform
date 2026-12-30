@@ -3,6 +3,7 @@ import { type InfiniteData, QueryClient, QueryClientProvider, focusManager, onli
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 
 // TipTap does not run in jsdom: a textarea holds the text of the document the composer controls.
 vi.mock('@ap/ui', async (importActual) => {
@@ -144,6 +145,7 @@ function ListAndPane({
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  retireRefusedAnswers(client);
   paths = [];
   listPage1 = () => json({ items: [listItem(ID_1, '첫 번째 VOC'), listItem(ID_2, '두 번째 VOC')], page: { has_more: true, cursor: 'c2' } });
   listNextPage = () => json({ items: [listItem(ID_4, '네 번째 VOC')], page: { has_more: false } });
@@ -363,7 +365,7 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     expect(client.getQueryData(OTHER_LIST_KEY)).toBeUndefined();
   });
 
-  it('drops only the failing query without emptying other cached queries when a later page returns 400', async () => {
+  it.each([400, 422])('keeps the loaded rows and other cached queries when a later page returns %s', async (status) => {
     seedOtherListQuery();
     render(
       <QueryClientProvider client={client}>
@@ -379,11 +381,11 @@ describe('public VOC list itself handles final vs non-final answers', () => {
     await screen.findByRole('button', { name: /첫 번째 VOC/ });
     const callsBefore = listRequests().length;
 
-    listNextPage = failWith(400, 'validation.invalid_cursor');
+    listNextPage = failWith(status, 'validation.invalid_cursor');
     fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
 
-    expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /첫 번째 VOC/ })).toBeNull();
+    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /첫 번째 VOC/ })).toBeVisible();
     expect(listRequests()).toHaveLength(callsBefore + 1);
 
     const otherData = client.getQueryData<InfiniteData<PublicVocListResponse, string | undefined>>(OTHER_LIST_KEY);
@@ -859,7 +861,7 @@ describe('keyboard focus stays on the list section when a focused control disapp
     expect(screen.getByText('VOC를 찾을 수 없습니다')).toBeInTheDocument();
   });
 
-  it('moves focus to the list section when focused load-more fails finally with 422', async () => {
+  it('moves focus to the list section when focused load-more is denied', async () => {
     render(
       <QueryClientProvider client={client}>
         <PublicVocListScreen
@@ -875,7 +877,7 @@ describe('keyboard focus stays on the list section when a focused control disapp
     loadMore.focus();
     expect(document.activeElement).toBe(loadMore);
 
-    listNextPage = failWith(422, 'validation.invalid_cursor');
+    listNextPage = failWith(403, 'permission.denied');
     fireEvent.click(loadMore);
 
     expect(await screen.findByText('불러오기 실패')).toBeInTheDocument();
@@ -1037,7 +1039,7 @@ describe('empty preserved pages and single retry button', () => {
     );
 
     await screen.findByRole('button', { name: /첫 번째 VOC/ });
-    listNextPage = failWith(400, 'validation.invalid_cursor');
+    listNextPage = failWith(403, 'permission.denied');
     fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
 
     const retries = await screen.findAllByRole('button', { name: '다시 시도' });
@@ -1231,7 +1233,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
     }
   });
 
-  it('keeps focus on the VOC 목록 section when focused load-more fails finally with 422 under browser disabled-blur', async () => {
+  it('keeps focus on the VOC 목록 section when focused load-more is denied under browser disabled-blur', async () => {
     const pending = deferred<Response>();
     listNextPage = () => pending.promise;
 
@@ -1256,7 +1258,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       await waitFor(() => expect(loadMore).toBeDisabled());
 
       await act(async () => {
-        pending.resolve(failWith(422, 'validation.invalid_cursor')());
+        pending.resolve(failWith(403, 'permission.denied')());
         await pending.promise;
       });
 
@@ -1367,7 +1369,8 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
 describe('paused load-more focus handover, empty-body retry lock, and scroll-preserving focus', () => {
   it.each([
     ['success', () => json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }), 'row'],
-    ['final 422 failure', failWith(422, 'validation.invalid_cursor'), 'section'],
+    ['scope denial', failWith(403, 'permission.denied'), 'section'],
+    ['invalid cursor', failWith(422, 'validation.invalid_cursor'), 'button'],
     ['transient 503 failure', failWith(503), 'button'],
   ] as const)(
     'keeps focus handover alive across an offline pause before retry and settles on %s',
