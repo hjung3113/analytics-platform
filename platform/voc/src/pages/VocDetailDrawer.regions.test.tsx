@@ -1,16 +1,16 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { DetailPanelSlotProvider, ListTable, ListTableCell, ListTableRow, useDetailPanelSlotHost } from '@ap/ui';
 import { VocDetailDrawer } from './VocDetailDrawer';
 
-const state = vi.hoisted(() => ({ full: true, notice: false, body: 'Loading state', close: vi.fn() }));
+const state = vi.hoisted(() => ({ full: true, notice: false, body: 'Loading state' }));
 vi.mock('@ap/feature-screens/operator-screens/voc-detail', () => ({
-  useVocDetailParts: () => ({
+  useVocDetailParts: ({ onClose }: { onClose: () => void }) => ({
     title: 'VOC detail',
     body: <p>{state.body}</p>,
-    requestClose: state.close,
+    requestClose: onClose,
     ...(state.full
       ? {
           renderRegions: (renderLayout: (layout: {
@@ -132,4 +132,31 @@ it('draws the notice of the detail outside the scroll that holds the body and th
   const notice = screen.getByRole('alert');
   expect(notice.closest('[data-detail-main-scroll]')).toBeNull();
   expect(notice.closest('[role="dialog"]')?.contains(screen.getByLabelText('Composer'))).toBe(true);
+});
+
+it('returns focus to the named list button when the VOC detail closes', async () => {
+  function Inbox() {
+    const [open, setOpen] = useState(false);
+    return (
+      <I18nProvider>
+        <DetailPanelSlotProvider>
+          <Host />
+          <ListTable label="VOC 목록" columns={[{ id: 'title', label: '제목' }]} openColumn="title" gridClassName="grid-cols-1">
+            <ListTableRow selected={open} onSelect={() => setOpen(true)}>
+              <ListTableCell column="title">범례가 겹칩니다</ListTableCell>
+            </ListTableRow>
+          </ListTable>
+          {open && <VocDetailDrawer vocId="voc" onClose={() => setOpen(false)} />}
+        </DetailPanelSlotProvider>
+      </I18nProvider>
+    );
+  }
+
+  render(<Inbox />);
+  const opener = screen.getByRole('button', { name: /^제목 범례가 겹칩니다/ });
+  fireEvent.click(screen.getByText('범례가 겹칩니다'));
+  const close = await screen.findByRole('button', { name: '상세 닫기' });
+  close.focus();
+  fireEvent.click(close);
+  expect(document.activeElement === opener).toBe(true);
 });

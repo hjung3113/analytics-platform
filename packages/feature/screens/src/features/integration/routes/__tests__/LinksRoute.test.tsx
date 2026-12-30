@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -176,6 +176,8 @@ function pagedInventoryForRoute(url: URL) {
   };
 }
 
+const linkRows = () => within(screen.getByRole('rowgroup', { name: '연결 관계 목록' })).getAllByRole('row');
+
 describe('integration links route', () => {
   const originalFetch = globalThis.fetch;
 
@@ -192,7 +194,7 @@ describe('integration links route', () => {
     });
   });
 
-  test('renders headerless object rows with status counts, badges, hidden row, and filter controls', async () => {
+  test('renders one table with status counts, badges, hidden row, and filter controls', async () => {
     const urls: string[] = [];
     stubFetch(urls);
     const { router, qc } = buildHarness('/integration/links');
@@ -211,13 +213,14 @@ describe('integration links route', () => {
       expect(screen.getByText(`${LINK_B.slice(0, 8)}`)).toBeInTheDocument();
       expect(screen.getByText('권한 제한')).toBeInTheDocument();
       expect(screen.getAllByText('운영자')).toHaveLength(2);
-      expect(screen.getAllByText(/업데이트/)).toHaveLength(2);
       expect(screen.getByText('필터')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('연결 관계 검색…')).toBeInTheDocument();
     });
-    expect(screen.getByRole('list', { name: '연결 관계 목록' })).toBeInTheDocument();
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.queryByRole('table', { name: '연결 관계 목록' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: '연결 관계 목록' })).toBeInTheDocument();
+    const rows = linkRows();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(within(row).getAllByText(/업데이트/)).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader', { name: '업데이트' })).toHaveLength(1);
     expect(screen.queryByRole('columnheader', { name: 'Relation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Managed System' })).not.toBeInTheDocument();
     expect(document.querySelector('[data-shell="list"]')).not.toBeNull();
@@ -392,7 +395,7 @@ describe('integration links route', () => {
     await userEvent.click(screen.getByRole('button', { name: '더 보기' }));
 
     expect(await screen.findByText(VOC_D.slice(0, 8))).toBeInTheDocument();
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(linkRows()).toHaveLength(2);
     expect(screen.getByRole('tab', { name: /^활성\s*,\s*2$/ })).toBeInTheDocument();
     expect(
       urls.some(
@@ -703,7 +706,7 @@ describe('integration links route', () => {
         <RouterProvider router={first.router} />
       </QueryClientProvider>,
     );
-    const row = await screen.findByRole('listitem');
+    const row = await screen.findByRole('row', { name: /^출발 VOC/ });
     expect(row).toHaveTextContent('생성자 …');
     expect(row).not.toHaveTextContent('이름 확인 불가');
 
@@ -729,7 +732,7 @@ describe('integration links route', () => {
         <RouterProvider router={second.router} />
       </QueryClientProvider>,
     );
-    const missingRow = await screen.findByRole('listitem');
+    const missingRow = await screen.findByRole('row', { name: /^출발 VOC/ });
     await waitFor(() => expect(missingRow).toHaveTextContent('생성자 이름 확인 불가'));
     missingView.unmount();
 
@@ -740,7 +743,7 @@ describe('integration links route', () => {
         <RouterProvider router={third.router} />
       </QueryClientProvider>,
     );
-    const refusedRow = await screen.findByRole('listitem');
+    const refusedRow = await screen.findByRole('row', { name: /^출발 VOC/ });
     await waitFor(() => expect(refusedRow).toHaveTextContent('생성자 이름 확인 불가'));
     refusedView.unmount();
   });

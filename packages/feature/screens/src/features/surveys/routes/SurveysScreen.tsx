@@ -34,9 +34,11 @@ export type SurveysDetailSlot = {
 export type SurveysScreenProps = {
   /** The host's detail slot, called once per render and handed to the list as returned (`null`/`undefined` = no `detailPanel`). */
   renderDetail: (selectedId: string | null, slot: SurveysDetailSlot) => React.ReactNode;
+  /** Tracks the mounted focus target for each survey in the current view. */
+  setSurveyRow?: (id: string, row: HTMLElement | null) => void;
 };
 
-export function SurveysScreen({ renderDetail }: SurveysScreenProps): React.ReactElement {
+export function SurveysScreen({ renderDetail, setSurveyRow }: SurveysScreenProps): React.ReactElement {
   const { search, write } = useHostSearchWriter('/surveys', validateSurveysSearch);
   const navigate = useHostNavigate();
   const context = surveyListContextFromSearch(search);
@@ -103,6 +105,7 @@ export function SurveysScreen({ renderDetail }: SurveysScreenProps): React.React
     <SurveyListScreen
       context={context}
       selectedId={selectedId}
+      setSurveyRow={setSurveyRow}
       onSelect={handleSelect}
       onClose={handleClose}
       onRemoveFilters={removeFilters}

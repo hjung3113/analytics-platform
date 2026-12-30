@@ -207,7 +207,7 @@ Anatomy:
 - ListToolbar (composes the reusable ListTabs strip)
 - ListTabs: compact 28px strip with optional bare counts, decorative icons, native title tips, and overflow controls
 - FilterViewTabs
-- ObjectRow[]
+- ObjectRow[] or ListTable with aligned columns and responsive facts
 - `ListStateMessage` for application list states, wrapping `@ap/ui` `EmptyState` with `empty`,
   `filtered`, and `error` variants
 - LoadingState
@@ -216,6 +216,8 @@ Anatomy:
 ```
 
 The `ListToolbar` main block (`data-list-toolbar-main`, `basis-[22rem]`) renders only when `tabs` or `title` is given; with `action` only, the actions sit on the single 50px row, and a fully empty toolbar keeps its 50px bar frame (#1364).
+
+Finding uses [ListTable](routes-and-layout.md#finding-list-layout-4765) for the two-line layout.
 
 ObjectRow anatomy:
 
@@ -548,7 +550,7 @@ Rules:
 ```text
 - Signal badges are secondary unless they represent urgent action.
 - Critical and blocked states must remain distinguishable for color-blind users through icon or label.
-- Use the shared UnassignedBadge for missing owners and reviewers: danger text on a faint danger background, default label `담당자 없음`, reviewer label `검토자 없음`. `tone="neutral"` (bordered muted chip) is reserved for the Inbox `tab=unassigned` and Triage `activeTab=unassigned` rows; every other consumer keeps the danger default.
+- Use the shared UnassignedBadge for missing owners and reviewers. The default label is `담당자 없음` and the reviewer label is `검토자 없음`. The danger tint pairs with danger label text, or primary text on a selected row. Reserve the bordered `tone="neutral"` badge for Inbox `tab=unassigned` and Triage `activeTab=unassigned`.
 ```
 
 ### RichContentEditor

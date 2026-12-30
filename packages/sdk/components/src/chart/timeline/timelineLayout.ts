@@ -60,16 +60,16 @@ function splitMissing(missing: readonly Span[], failed: TimelineData['failed'] =
   return { loading: waits, failed: gone };
 }
 
-export function timelineAvailability(data: TimelineData, available: (chunk: TimelineChunk) => boolean): Pick<TimelineLayout, 'loading' | 'failed'> {
+export function timelineAvailability(data: TimelineData, rows: TimelineRows): Pick<TimelineLayout, 'loading' | 'failed'> {
   const missing: Span[] = [];
   let reached = data.domain[0];
   for (const chunk of data.chunks) {
-    if (!available(chunk)) continue;
+    if (!rows.placements.has(chunk.key)) continue;
     if (chunk.from > reached) missing.push([reached, chunk.from]);
     reached = Math.max(reached, chunk.to);
   }
   if (reached < data.domain[1]) missing.push([reached, data.domain[1]]);
-  return splitMissing(missing, data.failed);
+  return splitMissing(missing, rows.failed?.length ? [...data.failed ?? [], ...rows.failed] : data.failed);
 }
 
 /**
@@ -86,7 +86,7 @@ export function layoutTimeline(data: TimelineData, rows: TimelineRows): Timeline
     for (const id of leavingIds(chunk)) drawn.add(id);
     chunks.push({ chunk, placement, index: rowIndex(chunk, placement, rows.rows.length), elsewhere });
   }
-  return { rows: rows.rows, chunks, ...timelineAvailability(data, chunk => rows.placements.has(chunk.key)) };
+  return { rows: rows.rows, chunks, ...timelineAvailability(data, rows) };
 }
 
 /** Visits the bars of one row that touch `from`–`to`. Returns true if the visitor stops the search with false. */
