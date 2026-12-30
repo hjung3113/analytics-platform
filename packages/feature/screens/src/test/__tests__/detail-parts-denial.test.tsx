@@ -1,3 +1,4 @@
+import { createFeatureQueryClient } from '../../lib/query/query-client';
 import { VocClusterDetailPanel } from '../../features/voc-cluster/components/detail/VocClusterDetailPanel';
 import * as api from '../../lib/api';
 import { fetchTaskRequests } from '../../lib/api';
@@ -11,7 +12,7 @@ import { tanstackHost } from '../host-adapters/lib/host/tanstack-host';
 import { AppFrame } from '../detail-slot-host';
 import { TaskRequestsRoute } from '../screen-host/features/tasks/routes/TaskRequestsRoute';
 import type { TaskDetailDto, TaskRequestDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
   RouterProvider,
@@ -249,7 +250,7 @@ function renderAtRoute(
     routeTree: root.addChildren([pageRoute]),
     history: createMemoryHistory({ initialEntries: [initialUrl] }),
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = testFeatureClient();
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -563,7 +564,7 @@ describe('production detail parts under a host that owns the title: denial, miss
     expect(screen.queryByTestId('milestone-record')).not.toBeInTheDocument();
   });
 
-  it('Finding: a settled failed refetch keeps the React Query data but never renders the stale record', async () => {
+  it('Finding: a settled refused refetch withdraws the cached React Query data and never renders the stale record', async () => {
     const { queryClient } = renderAtRoute('/findings', FindingSelection);
     await waitFor(() => expect(screen.getByTestId('finding-record')).toBeInTheDocument());
 
@@ -581,7 +582,8 @@ describe('production detail parts under a host that owns the title: denial, miss
     await waitFor(() =>
       expect(queryClient.getQueryState(['finding', IDS.allowed])?.status).toBe('error'),
     );
-    expect(queryClient.getQueryData(['finding', IDS.allowed])).toMatchObject({ id: IDS.allowed });
+    // #5016: useFindingDetail uses withdrawOnRefusal so a refused read drops cached data and a later 503 cannot restore it.
+    expect(queryClient.getQueryData(['finding', IDS.allowed])).toBeUndefined();
     expect(screen.queryByTestId('finding-record')).not.toBeInTheDocument();
   });
 
@@ -596,3 +598,9 @@ describe('production detail parts under a host that owns the title: denial, miss
     await waitFor(() => expect(detailSlot()).not.toHaveTextContent('REQ-'));
   });
 });
+
+function testFeatureClient() {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  return client;
+}

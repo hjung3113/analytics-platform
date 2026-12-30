@@ -6,7 +6,10 @@ import { mainSelectionKey, openVersionKey, writeSelected } from '../../saved-vie
 import { createViewSlotStore, slotScreenKey } from '../../saved-view/table-slots';
 import { createTabMemory, screenName, type Place, type TabEntry, type WorkPlace } from '../tab-memory';
 
-type Address = { tab: string; menu: string; scope: string | null; side?: { id: string; menu: string }; board?: true };
+import { placeKey } from '../tab-stamp';
+import { createSideFocus } from '../side-focus';
+
+type Address = { tab: string; menu: string; scope: string | null; first?: string; side?: { id: string; menu: string }; other?: { id: string; menu: string }; board?: true };
 type Records = { work: string | undefined; display: boolean; recents: boolean; draft: boolean; history: boolean; selection: string | null; version: string | null; open: boolean; groups: boolean; slots: boolean };
 const NONE: Records = { work: undefined, display: false, recents: false, draft: false, history: false, selection: null, version: null, open: false, groups: false, slots: false };
 const session = testSession(['platform:view']);
@@ -25,6 +28,60 @@ function random(seed: number) {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it('follows the focused record across close, Back and Forward for seeded pane IDs', () => {
+  for (let seed = 1; seed <= 9; seed++) {
+    const below = random(seed);
+    const id = `pane-${below(1000)}`;
+    const base = { owner: 'owner', tab: 'tab', first: true, firstRoute: '/analysis' };
+    const pair = { ...base, sides: [{ id, screen: { menuId: 'analysis', query: '', params: {} } }] };
+    const promoted = { ...base, firstId: id, sides: [] };
+    let focused = id;
+    const focus = createSideFocus();
+    focus.attach({ focusedPane: () => focused });
+    focus.bind(pair);
+    for (const [entry, history, role] of [[promoted, false, ''], [pair, true, id], [promoted, true, '']] as const) {
+      focus.accept(entry, { history });
+      expect(focus.get()).toEqual({ tab: 'tab', place: `side:${id}`, focus: 'give', follows: true });
+      focus.end();
+      focused = role;
+    }
+  }
+});
+
+it('retires the saved-view selection on Back to an entry without the place, even after reload', () => {
+  const storage = memoryStorage();
+  vi.stubGlobal('window', { sessionStorage: storage });
+  const newMemory = (openRecords = createOpenRecords()) => {
+    const generation = { user: userId, session: 'session', renewal: '0' };
+    const controller = createTabMemory({ register: () => () => {}, recheck: () => {} });
+    controller.enter(generation);
+    return controller.of(generation, { userId, openRecords, slots: createViewSlotStore() });
+  };
+  const menu = tagged('analysis', null);
+  const before: TabEntry = { kind: 'menu', tab: 'a', main: menu, sides: new Map() };
+  const paired: TabEntry = { ...before, sides: new Map([['side:copy', menu]]) };
+  const promoted: TabEntry = { ...before, first: 'copy' };
+  const A = mainSelectionKey(userId, 'analysis', 'a');
+  const B = mainSelectionKey(userId, 'analysis', 'a', 'side:copy');
+  const openRecords = createOpenRecords();
+  const memory = newMemory(openRecords);
+  const opened = openRecords.begin({
+    place: A, keptAt: openVersionKey(A), tab: 'a', scopeId: null, revision: 0, view: saved, version: 1, onlyVersion: false,
+  });
+  const pending = openRecords.run(opened, null, 0);
+  writeSelected(A, null, 'view');
+  memory.arrive(promoted);
+  openRecords.finish(opened, pending, { ...saved, version: 2 });
+  expect([storage.getItem(A), storage.getItem(openVersionKey(A)), openRecords.at(A)]).toEqual([null, null, null]);
+  writeSelected(B, null, 'view');
+  writeSelected(openVersionKey(B), null, '1:view');
+  const reloaded = newMemory();
+  reloaded.arrive(paired);
+  expect([storage.getItem(A), storage.getItem(B), storage.getItem(openVersionKey(B))]).toEqual([null, 'view', '1:view']);
+  reloaded.arrive(before);
+  expect([storage.getItem(B), storage.getItem(openVersionKey(B))]).toEqual([null, null]);
+});
+
 it.each([false, true])('compares every place record after each seeded move (window list: %s)', (listed) => {
   for (let seed = 1; seed <= 9; seed++) {
     const storage = memoryStorage();
@@ -39,6 +96,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     let lagging = false;
     const transitions = new Map<string, number>();
     let previousEvent: string | undefined;
+    let earlierEvent: string | undefined;
     const held = new Map<string, { at: WorkPlace; records: Records }>();
     const readers = new Map<string, () => Records>();
     const unmount: (() => void)[] = [];
@@ -67,20 +125,21 @@ it.each([false, true])('compares every place record after each seeded move (wind
     function arrive(address: Address) {
       shown = address;
       const places = new Map<Place, ReturnType<typeof tagged>>();
-      if (address.side) places.set(`side:${address.side.id}`, tagged(address.side.menu, null));
+      for (const side of [address.side, address.other]) if (side) places.set(`side:${side.id}`, tagged(side.menu, null));
       const entry: TabEntry = address.board
         ? { kind: 'none', tab: address.tab }
-        : { kind: 'menu', tab: address.tab, main: tagged(address.menu, address.scope), sides: places };
+        : { kind: 'menu', tab: address.tab, first: address.first, main: tagged(address.menu, address.scope), sides: places };
       memory.arrive(entry);
       // The entry is told before React takes the old screens down.
       for (const release of unmount.splice(0)) release();
       // The board says nothing of the places of its tab, and does not list it.
       if (address.board) return;
+      places.set(address.first === undefined ? 'main' : `side:${address.first}`, tagged(address.menu, address.scope));
       for (const { at, records } of held.values()) {
         if (at.tab !== address.tab) continue;
-        if (at.place !== 'main' && !places.has(at.place)) Object.assign(records, NONE);
+        if (!places.has(at.place)) Object.assign(records, NONE);
         else {
-          const current = at.place === 'main' ? tagged(address.menu, address.scope) : places.get(at.place)!;
+          const current = places.get(at.place)!;
           if (current.screen !== at.screen || current.scopeId !== at.scopeId) Object.assign(records, { work: undefined, display: false });
         }
       }
@@ -91,7 +150,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
       tell();
     }
     const write = (address: Address) => { history.push(address); arrive(address); };
-    function keep(at: WorkPlace, menuId: string) {
+    function keep(at: WorkPlace, menuId: string, isFirst = false) {
       const key = JSON.stringify(at), mount = {}, note = `work-${serial++}`;
       const retained = held.get(key)?.records ?? { ...NONE };
       held.set(key, { at, records: retained });
@@ -103,21 +162,23 @@ it.each([false, true])('compares every place record after each seeded move (wind
       recents.own(owner);
       recents.leave(owner, { id: 'row', step: '', conditions: '', global: emptyGlobal, page: [] });
       Object.assign(retained, { work: note, display: true, recents: true });
-      unmount.push(() => { memory.work.leave(at, mount); memory.display.leave(at, mount); });
+      let drawn = true;
+      unmount.push(() => { drawn = false; memory.work.leave(at, mount); memory.display.leave(at, mount); });
       const capture = memory.work.capture(at)!;
       const apply = (answer: unknown) => memory.work.put(at, mount, String(answer), false, false, undefined, facts);
       memory.work.attach(at, apply);
       late = () => { capture.send('saved'); };
-      expectedLate = () => { if (retained.work === note && unmount.length === 0) retained.work = 'saved'; };
-      const selected = mainSelectionKey(userId, menuId, at.tab);
-      const slotKey = slotScreenKey(menuId, at.scopeId, at.tab);
-      if (at.place === 'main') {
-        const draft = memory.drafts.of(at.tab);
+      expectedLate = () => { if (retained.work === note && !drawn) retained.work = 'saved'; };
+      const instance = placeKey(at.tab, at.place);
+      const selected = mainSelectionKey(userId, menuId, at.tab, at.place);
+      const slotKey = slotScreenKey(menuId, at.scopeId, instance);
+      if (isFirst) {
+        const draft = memory.drafts.of(instance);
         draft.put({ identity: at.screen, session, address: '', addressGeneration: 0, draft: { global: emptyGlobal, page: [['q', 'draft']] },
           editRevision: 1, historyInitialized: true, pending: null });
         draft.history.put({ ...draft.history.get(), raw: [{ key: '1', id: 'row', query: '', schemaVersion: 1, lastAppliedAt: 0, count: 1 }] });
-        openRecords.begin({ place: selected, keptAt: openVersionKey(selected), tab: at.tab, scopeId: at.scopeId, revision, view: saved, version: 1, onlyVersion: false });
-        openRecords.openings.open(selected, { tab: at.tab, viewId: 'view', scopeId: at.scopeId, revision, source: {} });
+        openRecords.begin({ place: selected, keptAt: openVersionKey(selected), tab: instance, scopeId: at.scopeId, revision, view: saved, version: 1, onlyVersion: false });
+        openRecords.openings.open(selected, { tab: instance, viewId: 'view', scopeId: at.scopeId, revision, source: {} });
         writeSelected(selected, null, 'view');
         slots.set(key, slotStore.screen(slotKey));
         Object.assign(retained, { draft: true, history: true, selection: 'view', version: '1:view', open: true, groups: true, slots: true });
@@ -126,8 +187,8 @@ it.each([false, true])('compares every place record after each seeded move (wind
         work: memory.work.read(at) as string | undefined,
         display: memory.display.read(at, 'display') === true,
         recents: memory.recents.of(at.place, at.tab).read(owner).length > 0,
-        ...(at.place === 'main' ? {
-          draft: memory.drafts.of(at.tab).get() !== null, history: memory.drafts.of(at.tab).history.get().raw.length > 0,
+        ...(isFirst ? {
+          draft: memory.drafts.of(instance).get() !== null, history: memory.drafts.of(instance).history.get().raw.length > 0,
           selection: storage.getItem(selected), version: storage.getItem(openVersionKey(selected)),
           open: openRecords.at(selected) !== null, groups: openRecords.openings.at(selected) !== null,
           slots: slots.get(key) === slotStore.screen(slotKey),
@@ -140,6 +201,11 @@ it.each([false, true])('compares every place record after each seeded move (wind
     function observe(event: string) {
       const pair = `${previousEvent}, ${event}`;
       transitions.set(pair, (transitions.get(pair) ?? 0) + 1);
+      if (previousEvent === 'Back' && earlierEvent === 'close first' && event === 'Forward') {
+        const roundTrip = 'close first, Forward';
+        transitions.set(roundTrip, (transitions.get(roundTrip) ?? 0) + 1);
+      }
+      earlierEvent = previousEvent;
       previousEvent = event;
       check(event);
     }
@@ -151,9 +217,15 @@ it.each([false, true])('compares every place record after each seeded move (wind
     };
     const putFirst = () => {
       if (shown.board) return;
-      const { tab, menu, scope } = shown;
-      keep({ tab, place: 'main', screen: screenName(menu, {}), scopeId: scope }, menu);
+      const { tab, menu, scope, first } = shown;
+      keep({ tab, place: first === undefined ? 'main' : `side:${first}`, screen: screenName(menu, {}), scopeId: scope }, menu, true);
     };
+    function closeFirst() {
+      const { tab, side, other } = shown;
+      if (shown.board || !side) return;
+      write({ tab, menu: side.menu, scope: null, first: side.id, side: other });
+      observe('close first');
+    }
     const close = () => {
       open.delete('a'); closed.add('a'); memory.close('a'); tell();
       for (const { at, records } of held.values()) if (at.tab === 'a') Object.assign(records, { display: false, recents: false, open: false, groups: false });
@@ -163,6 +235,26 @@ it.each([false, true])('compares every place record after each seeded move (wind
     observe('first conditions');
     putSide();
     observe('open beside');
+    const extra = { id: `p${serial++}`, menu: seed % 3 === 0 ? main.menu : 'another' };
+    write({ ...shown, other: extra });
+    keep({ tab: shown.tab, place: `side:${extra.id}`, screen: screenName(extra.menu, {}), scopeId: null }, extra.menu);
+    const paired = shown;
+    closeFirst();
+    const promoted = shown;
+    putFirst();
+    check('records written after promotion');
+    arrive(paired);
+    observe('Back');
+    arrive(promoted);
+    observe('Forward');
+    closeFirst();
+    arrive(promoted);
+    observe('Back');
+    arrive(paired);
+    observe('Back');
+    closeFirst();
+    closeFirst();
+    arrive(paired);
     putSide('replacement');
     observe('replace side');
     write({ ...main, board: true });
@@ -199,7 +291,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     lagging = true;
     for (let step = 0; step < 72; step++) {
       const at = shown, before = shown.board ? null : shown;
-      const act = below(16);
+      const act = below(18);
       switch (act) {
         case 0: if (listed) write({ ...main, tab: 'b' }); break;
         case 1: if (before?.side) write({ ...before, side: undefined }); break;
@@ -234,11 +326,14 @@ it.each([false, true])('compares every place record after each seeded move (wind
         case 13: if (listed && before?.tab === 'b' && open.has('a')) close(); break;
         case 14: if (listed && (before?.tab === 'b' || at.board) && closed.delete('a')) tell(); break;
         case 15: hold(); break;
+        case 16: closeFirst(); break;
+        case 17: if (before?.first && before.scope === null && before.menu === promoted.menu) putFirst(); break;
         case 11: expectedLate?.(); late?.(); break;
       }
       check(`step ${step}, event ${act}`);
     }
     expect(transitions.get('board, jump')).toBeGreaterThan(0);
+    for (const pair of ['close first, Back', 'close first, Forward', 'close first, close first']) expect(transitions.get(pair), pair).toBeGreaterThan(0);
     if (listed) for (const pair of ['evict, jump', 'evict under its board, leave the board']) expect(transitions.get(pair)).toBeGreaterThan(0);
   }
 });

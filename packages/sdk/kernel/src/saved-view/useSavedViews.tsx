@@ -7,6 +7,7 @@ import { useI18n, type Text } from '../i18n';
 import { useHostPlatform, useLeaveGuard } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
 import { screenName } from '../platform/tab-memory';
+import type { Place } from '../platform/tab-stamp';
 import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
@@ -224,8 +225,8 @@ const REOPENING_FAILED: Text = { ko: '뷰의 패널을 다시 불러오지 못�
 const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: () => ({ refused: OFF, waiting: null, loss: null, save: async () => OFF }), isSelected: () => false, overtaken: () => false, saveAs: async () => OFF };
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 /** `tab`: the shown live tab, empty in a host without them. */
-const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
-  ? mainSelectionKey(userId, menuId, tab)
+const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string, place: Place) => paneId === null
+  ? mainSelectionKey(userId, menuId, tab, place)
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
 function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
@@ -256,7 +257,7 @@ function readSelected(
       const current = readKept(key);
       if (current !== null) return { id: current || null };
       if (!takesEarlier || readKept(claimKey(userId, menuId)) !== null) return { id: null };
-      let earlier = storage.getItem(selectionKey(userId, menuId, null, ''));
+      let earlier = storage.getItem(mainSelectionKey(userId, menuId, ''));
       if (earlier === null) {
         const legacy = legacySelectionKey(userId, menuId, registry);
         earlier = legacy === null ? null : storage.getItem(legacy);
@@ -462,7 +463,7 @@ function useSavedViewController(
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs are triggers only
   const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath, tab.key]);
 
-  const key = policy === null ? null : selectionKey(userId, menuId, paneId, tab.id);
+  const key = policy === null ? null : selectionKey(userId, menuId, paneId, tab.id, tab.place);
   const takesEarlier = paneId === null && tab.key === '';
   const appRecords = app?.internal.openRecords;
   // A pane keeps its record with its mount.
@@ -497,8 +498,8 @@ function useSavedViewController(
   useLayoutEffect(() => { committedConditions.current = appliedNow; });
   /** Begins the record of a copy this screen takes; `version` is older where something on the screen is from an older copy, and `onlyVersion` as in `OpenView`. */
   const takeContent = useCallback((view: RestorableEntry['view'], scopeId: string | null, version = view.version, onlyVersion = false) => records.begin({
-    place, tab: tab.id, keptAt: key !== null && paneId === null && tab.id ? openVersionKey(key) : null, scopeId, revision, view, version, onlyVersion,
-  }, entryGen, arrival), [records, place, tab.id, key, paneId, revision, entryGen, arrival]);
+    place, tab: tab.recordId, keptAt: key !== null && paneId === null && tab.id ? openVersionKey(key) : null, scopeId, revision, view, version, onlyVersion,
+  }, entryGen, arrival), [records, place, tab.id, tab.recordId, key, paneId, revision, entryGen, arrival]);
   /** What the record of this place says of the view, also from before its tab was left or the session was renewed. */
   const readRecord = useCallback((id: string | null) => {
     const open = records.at(place);
@@ -568,8 +569,8 @@ function useSavedViewController(
   }, [readRecord, takeContent, records, place, paneId, key, revision, sessionGen, entryGen, arrival, panelSlots, support, anchor, tab.id]);
   const tabWork = app?.internal.tabWork ?? null;
   const workAt = useMemo(() => app?.internal.mainTabs && paneId === null && route && policy
-    ? { tab: tab.key, place: 'main' as const, screen: screenName(route.menu.id, route.params), scopeId: currentScope }
-    : null, [app?.internal.mainTabs, paneId, route, policy, tab.key, currentScope]);
+    ? { tab: tab.tab, place: tab.place, screen: screenName(route.menu.id, route.params), scopeId: currentScope }
+    : null, [app?.internal.mainTabs, paneId, route, policy, tab.tab, tab.place, currentScope]);
   const keptPanels = useCallback(() => workAt && !panelSlots?.has(PANELS_SLOT, PANELS_SLOT) ? tabWork?.facts(workAt) : undefined, [workAt, panelSlots, tabWork]);
   const subscribeWork = app?.internal.tabMemory.unsaved.subscribe ?? NOOP_SUBSCRIBE;
   const absent = useSyncExternalStore(subscribeWork, keptPanels, () => undefined) !== undefined;
@@ -1066,7 +1067,7 @@ function useSavedViewController(
     const confirmSelection = () => {
       if (paneId === null) {
         if (view.kind === 'menu-view') {
-          records.openings.open(place, { tab: tab.id, viewId: view.id, scopeId: current.global.scopeId, revision: sessionGen, sourceVersion: view.version, source: view.tables });
+          records.openings.open(place, { tab: tab.recordId, viewId: view.id, scopeId: current.global.scopeId, revision: sessionGen, sourceVersion: view.version, source: view.tables });
         } else {
           records.openings.drop(place);
         }
@@ -1100,7 +1101,7 @@ function useSavedViewController(
     confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelsNow, watchPanels, isNewest, recordFresh, paneId, records, place, tab.id, tabWork]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelsNow, watchPanels, isNewest, recordFresh, paneId, records, place, tab.recordId, tabWork]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -1176,7 +1177,7 @@ function useSavedViewController(
         resume(view, currentScope);
       } else if (view && reopens()) {
         if (paneId === null) {
-          records.openings.reenter(place, { tab: tab.id, viewId: view.id, scopeId: currentScope, revision: sessionGen, sourceVersion: view.version, source: view.tables });
+          records.openings.reenter(place, { tab: tab.recordId, viewId: view.id, scopeId: currentScope, revision: sessionGen, sourceVersion: view.version, source: view.tables });
         }
         deliverSelection({ kind: 'restore', view, scopeId: currentScope });
       } else if (
@@ -1190,13 +1191,13 @@ function useSavedViewController(
         && isOpenable(selected.view, comparisonSupport)
         && reopens()
       ) {
-        records.openings.reenter(place, { tab: tab.id, viewId: selected.view.id, scopeId: currentScope, revision: sessionGen, sourceVersion: selected.view.version, source: selected.view.tables });
+        records.openings.reenter(place, { tab: tab.recordId, viewId: selected.view.id, scopeId: currentScope, revision: sessionGen, sourceVersion: selected.view.version, source: selected.view.tables });
       }
     }
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.id, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key, absent, olderListPending]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.recordId, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key, absent, olderListPending]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -1239,7 +1240,7 @@ function useSavedViewController(
     if (!enabled || !support) return NO_START;
     const { applied, selectedId: openId, selected: shown, readRecord: recordOf, host: { appliedUrl, scope, route: saveRoute } } = live.current;
     const { scopeId } = applied.global;
-    const workPlace = paneId === null && saveRoute ? { tab: tab.key, place: 'main' as const, screen: screenName(saveRoute.menu.id, saveRoute.params), scopeId } : null;
+    const workPlace = paneId === null && saveRoute ? { tab: tab.tab, place: tab.place, screen: screenName(saveRoute.menu.id, saveRoute.params), scopeId } : null;
     const panelCapture = panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT);
     const readHandover = handover.current;
     const readDuring = {
@@ -1509,7 +1510,7 @@ function useSavedViewController(
             if (paneId === null) {
               if (view.kind === 'menu-view') {
                 records.openings.carryOver(place, {
-                  tab: tab.id,
+                  tab: tab.recordId,
                   viewId: view.id,
                   scopeId,
                   revision: sessionGen,
@@ -1535,7 +1536,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishSaveChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, panelsNow, currentRevision, revision, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.id, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishSaveChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, panelsNow, currentRevision, revision, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.recordId, tab.tab, tab.place, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);

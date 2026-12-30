@@ -21,6 +21,7 @@ export interface TaskRequestDraftCardProps {
   sourceDisplayId: string;
   evidenceSummaryDefault: string;
   isSubmitting: boolean;
+  canSubmit?: boolean;
   onClose: () => void;
   onSubmit: (values: CreateTaskRequestRequest) => void;
   source?: { type: TaskRequestSourceType; id: string } | undefined;
@@ -35,6 +36,7 @@ export function TaskRequestDraftCard({
   sourceDisplayId,
   evidenceSummaryDefault,
   isSubmitting,
+  canSubmit = true,
   onClose,
   onSubmit,
   source,
@@ -90,7 +92,10 @@ export function TaskRequestDraftCard({
     // The card itself moves the focus and closes on Escape, also outside its fields.
     modal: true,
     onClose,
-    onSubmit: () => form.handleSubmit(onSubmit)(),
+    onSubmit: () => {
+      if (!canSubmit) return;
+      return form.handleSubmit(onSubmit)();
+    },
   });
 
   const { requestExit, markSaved } = surface;
@@ -241,7 +246,7 @@ export function TaskRequestDraftCard({
         {/* docs/product/features/06-task-project-system.md owns request fields; its contract overrides the prototype selectors. */}
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            disabled={isSubmitting}
+            disabled={!canSubmit || isSubmitting}
             data-testid="request-task-submit"
             size="sm"
             type="submit"

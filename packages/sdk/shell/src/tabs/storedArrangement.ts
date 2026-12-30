@@ -5,7 +5,7 @@ import { liveTabsKey } from './liveTabsKey';
 export type StoredPairArrangement = { kind: 'pair'; share: number } | { kind: 'dock' } | { kind: 'new' };
 
 type RawNode = { type?: string; dir?: string; active?: string; panes?: string[]; children?: RawNode[]; sizes?: number[] };
-type RawSheet = { id?: string; panes?: { id?: string }[]; tree?: RawNode; arrangements?: RawNode[] };
+type RawSheet = { id?: string; panes?: { id?: string }[]; tree?: RawNode; arrangements?: RawNode[]; first?: string; originalPane?: string };
 type RawDoc = { v?: number; board?: { v?: number; sheets?: RawSheet[] }; closed?: { sheet?: RawSheet }[] };
 
 const lonePane = (node: RawNode | undefined): string | null =>
@@ -43,7 +43,7 @@ const leavesOf = (node: RawNode | undefined): string[] | null => {
  * Null is «not certain»: `pair` and `new` are said only where the list ends with the two side by side. It works
  * without importing `liveTabsSession`, `liveTabs`, or any board code at run time.
  */
-export function readStoredPairArrangement(owner: string, tab: string, side: string): StoredPairArrangement | null {
+export function readStoredPairArrangement(owner: string, tab: string, side: string, promoted?: string): StoredPairArrangement | null {
   if (!tab || !side) return null;
   try {
     const raw = sessionStorage.getItem(liveTabsKey(owner));
@@ -53,10 +53,10 @@ export function readStoredPairArrangement(owner: string, tab: string, side: stri
     const sheet = data.board.sheets?.find(s => s?.id === tab) ?? data.closed?.find(c => c?.sheet?.id === tab)?.sheet;
     if (!sheet) return Array.isArray(data.board.sheets) ? { kind: 'new' } : null;
     const panes = sheet.panes;
-    const first = panes?.[0]?.id;
+    const first = promoted ?? sheet.originalPane ?? (sheet.first === undefined ? panes?.[0]?.id : undefined);
     if (!Array.isArray(panes) || typeof first !== 'string' || !first || first === side) return null;
     // Current tree of this exact pair: an invalid one makes the full reader refuse the list, so stop with null.
-    if (panes.length === 2 && panes[1]?.id === side) return classify(sheet.tree, first, side);
+    if (panes.length === 2 && panes[0]?.id === first && panes[1]?.id === side) return classify(sheet.tree, first, side);
     const remembered = Array.isArray(sheet.arrangements) ? sheet.arrangements : [];
     for (const tree of remembered) {
       const found = classify(tree, first, side);

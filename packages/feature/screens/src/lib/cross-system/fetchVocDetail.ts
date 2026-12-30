@@ -1,5 +1,5 @@
 import { apiRequest } from '../api/client';
-import { apiPath, withRequestedId } from '../api/path';
+import { apiPath } from '../api/path';
 import { type VocDetailResult, vocDetailResultSchema } from './vocDetailSchema';
 
 export async function fetchVocDetail(
@@ -9,7 +9,7 @@ export async function fetchVocDetail(
   const res = await apiRequest(
     'GET',
     apiPath`/vocs/${id}`,
-    withRequestedId(vocDetailResultSchema, id),
+    vocDetailResultSchema,
     { ...(signal !== undefined && { signal }) },
   );
   return res.data;

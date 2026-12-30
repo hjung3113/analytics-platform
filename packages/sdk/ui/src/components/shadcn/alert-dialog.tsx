@@ -1,6 +1,7 @@
 import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
 import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
+import { composePopupFocus } from '../../useFocusHome';
 import * as AlertDialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
 import { cn } from '../../utils/cn.js';
@@ -48,8 +49,8 @@ export const AlertDialogContent = React.forwardRef<
         className,
       )}
       {...props}
+      {...composePopupFocus(props, { onCloseAutoFocus: returnFocus.onCloseAutoFocus })}
       onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
       onInteractOutside={(event) => {
         if (isToastTarget(event.target)) event.preventDefault();
         onInteractOutside?.(event);

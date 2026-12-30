@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -19,7 +19,7 @@ import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePer
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
 import { parseWith } from '../../../../test/parse-with';
-import { permissionGrantsListQuery } from '../useRevokePermission';
+import { type GrantListItem, permissionGrantsListQuery, useBatchRevokePermission } from '../useRevokePermission';
 import {
   directPermissionGrantSchema,
   directPermissionGrantBatchSchema,
@@ -825,6 +825,57 @@ describe('/admin/permissions/grants screen', () => {
     },
   );
 
+  test.each(['grants', 'denies'] as const)('closes %s actions during a failed list read and keeps the reason', async (tab) => {
+    installApi();
+    const id = tab === 'grants' ? GRANT_ID : DENY_ID;
+    const key = tab === 'grants' ? permissionGrantsListKey : permissionDeniesListKey;
+    const { queryClient } = renderScreen(`/admin/permissions/grants?selected=${id}${tab === 'denies' ? '&tab=denies' : ''}`);
+    const panel = await screen.findByTestId('permission-grants-detail-panel');
+    const reason = within(panel).getByRole('textbox');
+    fireEvent.change(reason, { target: { value: 'Draft reason' } });
+    const submit = within(panel).getByTestId('permission-grants-submit');
+    expect(submit).toBeEnabled();
+
+    const original = apiRequestMock.getMockImplementation();
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === `/permissions/${tab}`) {
+        throw new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' });
+      }
+      return original?.(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(reason).toHaveValue('Draft reason');
+
+    if (!original) throw new Error('Expected the installed API mock');
+    apiRequestMock.mockImplementation(original);
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  test('batch revoke does not send a decision from a failed list read', async () => {
+    installApi();
+    const { queryClient } = renderScreen();
+    await screen.findByTestId('permission-grants-detail-panel');
+    const { result } = renderHook(() => useBatchRevokePermission(vi.fn(), 2000), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+    expect(result.current.canSend(GRANT_ID)).toBeNull();
+    const request = result.current.prepare(GRANT_ID, 'Batch reason');
+    const original = apiRequestMock.getMockImplementation();
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === '/permissions/grants') {
+        throw new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' });
+      }
+      return original?.(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }));
+    expect(result.current.canSend(GRANT_ID)).not.toBeNull();
+    const answer = await result.current.send(request, { signal: new AbortController().signal, confirmingUnknown: false });
+    expect(answer.kind).toBe('refused');
+    expect(apiRequestMock.mock.calls.some(([method, path]) => method === 'POST' && path.includes('/revoke'))).toBe(false);
+  });
+
   test('keeps counts unknown while loading and shows them after both lists succeed', async () => {
     const api = installApi({ deferLists: true });
     renderScreen();
@@ -1629,10 +1680,10 @@ describe('/admin/permissions/grants screen', () => {
     );
   });
 
-  test('does not restore a returned grant after revoking it from a stale list', async () => {
+  test('waits for the grant to appear in a successful list read before revoking it', async () => {
     const api = installApi({ initialGrants: [], deferGrantRefetch: true });
     const user = userEvent.setup();
-    const { router } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const { router, queryClient } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
 
     const dialog = await openDirectGrantDialogWithUser(user);
     await selectDirectGrantTargetAndScopeWithUser(user);
@@ -1656,6 +1707,26 @@ describe('/admin/permissions/grants screen', () => {
     const detail = await screen.findByTestId('permission-grants-detail-panel');
     expect(within(detail).getByText('Finding 관리')).toBeInTheDocument();
     await user.type(within(detail).getByLabelText('사유 · 필수'), '중복 부여를 취소합니다.');
+    const revoke = within(detail).getByTestId('permission-grants-submit');
+    expect(revoke).toBeDisabled();
+
+    await act(async () => api.releaseGrantRefetch());
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: permissionGrantsListKey })).toBe(0));
+    expect(revoke).toBeDisabled();
+
+    const original = apiRequestMock.getMockImplementation();
+    if (!original) throw new Error('Expected the installed API mock');
+    const returnedGrant = queryClient.getQueryData<GrantListItem[]>(permissionGrantsListKey)?.[0];
+    if (!returnedGrant) throw new Error('Expected the displayed provisional grant');
+    const { awaitingListRead: _awaitingListRead, ...confirmed } = returnedGrant;
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === '/permissions/grants') return { data: { items: [confirmed] } };
+      return original(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }));
+    await waitFor(() => expect(revoke).toBeEnabled());
+    apiRequestMock.mockImplementation(original);
+
     await user.click(within(detail).getByRole('button', { name: '권한 취소' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '권한 취소' }));
     await waitFor(() =>
@@ -1674,8 +1745,6 @@ describe('/admin/permissions/grants screen', () => {
         }),
       ).not.toBeInTheDocument(),
     );
-    await act(async () => api.releaseGrantRefetch());
-
     await waitFor(() => expect(router.state.location.search).not.toHaveProperty('selected'));
     await waitFor(() =>
       expect(

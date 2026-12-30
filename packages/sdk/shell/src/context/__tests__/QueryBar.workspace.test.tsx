@@ -344,6 +344,7 @@ it('closes the query editor on the first Escape with its focused pin tooltip vis
   await user.keyboard('{Enter}');
   const editor = await screen.findByRole('dialog', { name: '조회 조건' });
   const pin = within(editor).getByRole('button', { name: '편집기 고정' });
+  fireEvent.keyDown(document.body, { key: 'Tab' });
   act(() => { pin.focus(); });
   expect(screen.getByRole('tooltip')).toHaveTextContent('편집기 고정');
 

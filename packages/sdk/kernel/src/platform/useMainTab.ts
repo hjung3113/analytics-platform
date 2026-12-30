@@ -3,11 +3,12 @@ import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWri
 import { usePlace } from './hooks';
 import type { PaneScreen } from './PaneProviders';
 import type { TabNote } from './tab-memory';
-import type { SideScreen } from './tab-stamp';
+import { placeKey, recordPlace, type Place, type SideScreen } from './tab-stamp';
 
 const NO_SIDES: readonly SideScreen[] = [];
 const noSubscribe = () => () => {};
 const noTab = () => '';
+const noFirst = () => undefined;
 const noSide = () => null;
 const noSides = () => NO_SIDES;
 const noRequest = () => null;
@@ -26,14 +27,26 @@ export function useTabKey(): string {
   return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
 }
 
-const NO_TAB = { key: '', id: '' };
-/** For what a main screen keeps per live tab: `key` as `useTabKey` says it, and `id`, which stays the same after a reload. Both are empty in a pane and in a host without `mainTabs`. */
-export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
+export function useFirstSideId(): string | undefined {
   const tabs = useContext(MainTabContext);
-  const key = useTabKey();
+  const read = tabs?.first ?? noFirst;
+  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
+}
+
+/** The mount key of the drawn first screen. A promoted side has its own key within the tab. */
+export function useFirstScreenKey(): string {
+  return placeKey(useTabKey(), recordPlace(useFirstSideId()));
+}
+
+const NO_TAB = { key: '', id: '', tab: '', place: 'main' as const, recordId: '' };
+/** First-screen identity for records, with both the document's tab key and the stable tab id used in storage. */
+export function useMainTabIdentity(paneId: string | null): { key: string; id: string; tab: string; place: Place; recordId: string } {
+  const tabs = useContext(MainTabContext);
+  const tab = useTabKey();
+  const place = recordPlace(useFirstSideId());
   const readId = tabs?.tab ?? noTab;
   const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, readId, readId);
-  return paneId === null ? { key, id } : NO_TAB;
+  return paneId === null ? { key: placeKey(tab, place), id, tab, place, recordId: placeKey(id, place) } : NO_TAB;
 }
 
 /**
@@ -48,6 +61,8 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * An id that a host makes itself for `activate` or `open` has no `~`: the part before it names the cell the screen stands in (`cellOf`).
  * When restoring a tab, pass the ids from its `sides`: an accepted menu entry ends the tab's side places whose ids it omits. The guard asks
  * first when the move would discard unsaved work.
+ * `first` is the optional promoted side id. Pass it to `activate` to restore the tab. `canCloseFirst` checks whether a side may take over,
+ * and `closeFirst` asks to do it as one Back step. False while waiting for confirmation or if the write was refused.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
  * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
@@ -89,6 +104,7 @@ export function useTabNote(what: TabNote, on: boolean): void {
 export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
+  const first = useFirstSideId();
   const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
   const sides = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sides ?? noSides);
   const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
@@ -108,5 +124,5 @@ export function useMainTabOptional() {
     if (!tabs) return false;
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
+  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
 }

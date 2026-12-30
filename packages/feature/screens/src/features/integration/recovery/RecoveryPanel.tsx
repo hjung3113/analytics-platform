@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { DETAIL_PANEL_KICKERS } from '../../../lib/copy/detail-panel';
 import { FeatureTimestamp, useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListStateMessage } from '../../../components/ListStateMessage';
@@ -40,6 +41,7 @@ function sourceHref(route: string, returnTo: string) {
 }
 type RecoveryPanelProps = {
   id: string;
+  target: Decided<string> | undefined;
   item: RecoveryDetail | undefined;
   loading: boolean;
   detailError: unknown;
@@ -61,11 +63,10 @@ export type RecoveryPanelParts = ClosableDetailParts & {
 export function buildRecoveryPanelParts(
   props: RecoveryPanelProps & { itemKey: string },
 ): RecoveryPanelParts {
-  const { item, detailError, sessionError, itemKey } = props;
-  const failed = !!(detailError || sessionError);
+  const { item, itemKey } = props;
   const source = item?.source;
   const sourceHeader =
-    source && source.type !== 'permission_request' && !failed
+    source && source.type !== 'permission_request'
       ? {
           kind: source.type,
           ...(source.display_id ? { displayId: source.display_id } : {}),
@@ -74,7 +75,7 @@ export function buildRecoveryPanelParts(
       : undefined;
   const title = sourceHeader
     ? sourceHeader.title
-    : !failed && item
+    : item
       ? item.source?.type === 'permission_request'
         ? `Permission Request · ${item.source.title}`
         : item.source?.title || item.reason
@@ -129,7 +130,7 @@ export function RecoveryPanel(props: RecoveryPanelProps) {
 }
 
 function RecoveryPanelBody({
-  id,
+  target,
   item,
   loading,
   detailError,
@@ -149,9 +150,11 @@ function RecoveryPanelBody({
     hostCarriesReturn === true ? route : sourceHref(route, returnTo);
   const fullscreen = useContext(DetailPanelFullscreenContext);
   const failed = !!(detailError || sessionError);
+  const writeTarget = failed ? undefined : target;
   const itemMissing = detailError instanceof ApiError && detailError.status === 404;
   const mutation = useMutation({
-    mutationFn: (body: RecoveryPresentationPatch) => patchRecoveryPresentation(id, body),
+    mutationFn: ({ target, body }: { target: Decided<string>; body: RecoveryPresentationPatch }) =>
+      patchRecoveryPresentation(target.value, body),
     // Hook-level callbacks survive selection changes/unmount; never close a newer selection.
     onSuccess: (data) =>
       Promise.all([invalidateRecovery(client), invalidateRecoverySource(client, data.category)]),
@@ -196,7 +199,8 @@ function RecoveryPanelBody({
           title={itemMissing ? COPY.missing : COPY.error}
           {...(itemMissing ? {} : { action: { label: COPY.retry, onClick: onRetry } })}
         />
-      ) : item ? (
+      ) : null}
+      {item && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-2">
             <OutlineBadge>{COPY.state[item.state]}</OutlineBadge>
@@ -264,7 +268,7 @@ function RecoveryPanelBody({
                   <>
                     <p>{action.blocked_reason}</p>
                     <PermissionBlockedPanel state="denied" category={COPY.title} />
-                    {action.availability === 'blocked_requestable' &&
+                    {!failed && action.availability === 'blocked_requestable' &&
                       action.requestable_permission &&
                       renderRequestAccess?.(action.requestable_permission, returnTo)}
                   </>
@@ -279,24 +283,24 @@ function RecoveryPanelBody({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'snooze', days: 1 })}
+                    disabled={!writeTarget || mutation.isPending}
+                    onClick={() => { if (writeTarget) mutation.mutate({ target: writeTarget, body: { action: 'snooze', days: 1 } }); }}
                   >
                     {COPY.snooze1}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'snooze', days: 7 })}
+                    disabled={!writeTarget || mutation.isPending}
+                    onClick={() => { if (writeTarget) mutation.mutate({ target: writeTarget, body: { action: 'snooze', days: 7 } }); }}
                   >
                     {COPY.snooze7}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'mute' })}
+                    disabled={!writeTarget || mutation.isPending}
+                    onClick={() => { if (writeTarget) mutation.mutate({ target: writeTarget, body: { action: 'mute' } }); }}
                   >
                     {COPY.mute}
                   </Button>
@@ -305,8 +309,8 @@ function RecoveryPanelBody({
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={mutation.isPending}
-                  onClick={() => mutation.mutate({ action: 'restore' })}
+                  disabled={!writeTarget || mutation.isPending}
+                  onClick={() => { if (writeTarget) mutation.mutate({ target: writeTarget, body: { action: 'restore' } }); }}
                 >
                   {COPY.restore}
                 </Button>
@@ -321,7 +325,7 @@ function RecoveryPanelBody({
             </p>
           )}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

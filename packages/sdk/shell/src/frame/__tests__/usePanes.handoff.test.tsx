@@ -99,7 +99,7 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   const area = useRef<HTMLDivElement>(null);
   const shownTab = useRef(step.tab);
   const panes = usePanes({
-    area, working, shownTab, menuId: 'main',
+    area, working: working === MAIN_PANE ? 'main' : `side:${working}`, shownTab, menuId: 'main',
     mainTab: makeMainTab(step.tab, step.sideIds),
     arranged,
     page: true,

@@ -14,18 +14,20 @@ export interface UseFindingStatusMutationArgs {
   onError?: (err: ApiError) => void;
 }
 
+type FindingStatusWrite = PatchFindingRequest & { writeKey?: string };
+
 export function useFindingStatusMutation(
   args: UseFindingStatusMutationArgs,
-): UseMutationResult<PatchFindingResponse, ApiError, PatchFindingRequest> {
+): UseMutationResult<PatchFindingResponse, ApiError, FindingStatusWrite> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
   const isSessionCurrent = captureApiSession();
 
-  return useMutation<PatchFindingResponse, ApiError, PatchFindingRequest>({
-    mutationFn: async (body) => {
+  return useMutation<PatchFindingResponse, ApiError, FindingStatusWrite>({
+    mutationFn: async ({ writeKey, ...body }) => {
       const res = await apiRequest('PATCH', apiPath`/findings/${findingId}`, patchFindingResponseSchema, {
         body,
-        idempotencyKey,
+        idempotencyKey: writeKey ?? idempotencyKey,
         isSessionCurrent,
       });
       return res.data;
@@ -34,7 +36,6 @@ export function useFindingStatusMutation(
       if (!isSessionCurrent()) return;
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      if ('source_type' in data) queryClient.setQueryData(['finding', findingId], data);
       void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
       void queryClient.invalidateQueries({ queryKey: ['findings'] });
       void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) });

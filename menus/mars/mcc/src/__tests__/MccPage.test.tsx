@@ -949,3 +949,10 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   expect(finding()).toBe(false);
   expect(expectedPending).toBe(action === 'remove peer');
 });
+
+it('enables the marked-time slider in the main Motion timeline', async () => {
+  load(async req => fixture(req), [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  const mark = plot()?.querySelector<HTMLElement>('[role="slider"][aria-label="시각 선"]');
+  expect(mark?.getAttribute('aria-valuetext')).toBe('없음');
+});

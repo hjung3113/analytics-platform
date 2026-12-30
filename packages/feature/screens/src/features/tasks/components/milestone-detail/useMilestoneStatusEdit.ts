@@ -1,3 +1,4 @@
+import type { Decided } from '../../../../lib/query/use-read';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { updateMilestone } from '../../../../lib/api/milestones';
@@ -8,10 +9,10 @@ import * as React from 'react';
 import type { UseMilestoneTitleEditResult } from './useMilestoneTitleEdit';
 
 export function useMilestoneStatusEdit({
-  milestone,
+  target,
   titleEdit: { titleDraftSession, reconcileTitleDraft },
 }: {
-  milestone: MilestoneDetailDto | undefined;
+  target: Decided<MilestoneDetailDto> | undefined;
   titleEdit: Pick<UseMilestoneTitleEditResult, 'titleDraftSession' | 'reconcileTitleDraft'>;
 }) {
   const queryClient = useQueryClient();
@@ -19,11 +20,11 @@ export function useMilestoneStatusEdit({
   const statusMutation = useMutation<
     MilestoneDto,
     Error,
-    { id: string; status: MilestoneStatusFilter; ifMatch: string; titleSession: symbol | undefined }
+    { target: Decided<MilestoneDetailDto>; status: MilestoneStatusFilter; titleSession: symbol | undefined }
   >({
-    mutationFn: async ({ id, status, ifMatch }) =>
+    mutationFn: async ({ target: { value: { id, updated_at: ifMatch } }, status }) =>
       updateMilestone(id, { status }, { ifMatch, idempotencyKey: mintIdempotencyKey() }),
-    onSuccess: async (updated, { id, ifMatch, titleSession }) => {
+    onSuccess: async (updated, { target: { value: { id, updated_at: ifMatch } }, titleSession }) => {
       setStatusError(null);
       // R2 — the draft token is advanced ONLY when the status PATCH started
       // from the same version the open draft was composed against: the two
@@ -37,7 +38,7 @@ export function useMilestoneStatusEdit({
       await queryClient.invalidateQueries({ queryKey: ['milestone', id] });
       await queryClient.invalidateQueries({ queryKey: ['milestones'] });
     },
-    onError: async (err, { id, titleSession }) => {
+    onError: async (err, { target: { value: { id } }, titleSession }) => {
       if (err instanceof ApiError && err.status === 409 && err.code === 'conflict.stale_write') {
         setStatusError(null);
         // B2e-status fixup (midreview P2) — the refetched row carries a new
@@ -56,7 +57,7 @@ export function useMilestoneStatusEdit({
 
   function handleStatusChange(value: string, titleMutationPending: boolean): void {
     const status = value as MilestoneStatusFilter;
-    if (milestone === undefined || status === milestone.status) return;
+    if (target === undefined || status === target.value.status) return;
     // R3 — serialized with the title mutation: a status change issued while
     // a title save is in flight would commit from the same version and
     // 409-clear the just-submitted draft. The disabled select and this guard
@@ -65,10 +66,10 @@ export function useMilestoneStatusEdit({
     setStatusError(null);
     // R2 — the token is captured here so onSuccess can compare it with the
     // open draft's captured version (same-version-only coordination).
-    statusMutation.mutate({ id: milestone.id, status, ifMatch: milestone.updated_at, titleSession: titleDraftSession });
+    statusMutation.mutate({ target, status, titleSession: titleDraftSession });
   }
 
-  return { statusError, statusMutation, handleStatusChange };
+  return { statusError, statusMutation, handleStatusChange, canChangeStatus: target !== undefined };
 }
 
 export type UseMilestoneStatusEditResult = ReturnType<typeof useMilestoneStatusEdit>;

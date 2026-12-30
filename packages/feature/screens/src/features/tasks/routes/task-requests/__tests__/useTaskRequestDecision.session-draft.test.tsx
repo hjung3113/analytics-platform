@@ -33,7 +33,7 @@ const draftKeys = () => Object.keys(sessionStorage).filter((key) => key.startsWi
 function renderDecision() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderHook(
-    () => useTaskRequestDecision({ item: taskRequest, currentActorId: '60000000-0000-0000-0000-000000000006', currentRole: 'admin' }),
+    () => useTaskRequestDecision({ readReady: true, item: taskRequest, currentActorId: '60000000-0000-0000-0000-000000000006', currentRole: 'admin' }),
     { wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> },
   );
 }

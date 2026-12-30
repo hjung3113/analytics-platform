@@ -14,6 +14,9 @@ vi.mock('../../../../../lib/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/client')>()),
   apiClient: apiClientMock,
 }));
+vi.mock('../../../../../lib/api/list-all', () => ({
+  fetchAllTaskRequests: async () => ({ items: [], page: { has_more: false } }),
+}));
 vi.mock('../../../../../lib/api/errorMapper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/errorMapper')>()),
   errorMapper: () => ({ message: 'mapped error' }),
@@ -80,6 +83,7 @@ async function submitDraft(seam: HostSeam) {
         <FindingRequestTaskDraftHost
           findingId={FINDING.id}
           finding={FINDING}
+          canSubmit
           open
           onClose={() => {}}
         />

@@ -72,6 +72,8 @@ export const SHELL_MESSAGES = {
   mainScreen: { ko: '본 화면 {menu}', en: 'Main screen {menu}' },
   sideScreen: { ko: '옆 화면 {menu}', en: 'Side screen {menu}' },
   sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
+  firstScreenClose: { ko: '첫 화면 닫기', en: 'Close first screen' },
+  firstScreenCloseUnavailable: { ko: '이어 열 수 있는 옆 화면이 없습니다.', en: 'No side screen can become the first screen.' },
   menuRowActions: { ko: '{menu} 메뉴 동작', en: 'Actions for {menu}' },
   openInNewTab: { ko: '새 탭으로 열기', en: 'Open in a new tab' },
   paneMaximize: { ko: '최대화', en: 'Maximize' },

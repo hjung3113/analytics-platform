@@ -2,6 +2,7 @@ import { useRecoveryQueue } from '../../../../test/host-adapters/features/integr
 import { validateHomeSearch } from '../../../../test/screen-host/routes/_authed/home';
 import { validateIntegrationDashboardSearch } from '../../../../test/screen-host/routes/_authed/integration/index';
 import { registerTaggedTimeHost } from '../../../../test/fixtures/tagged-time';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { DetailPanelSlotProvider, PageShell, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import {
@@ -142,8 +143,7 @@ function Queue({ view = 'operational' }: { view?: 'operational' | 'actionable' }
   const recovery = useRecoveryQueue(view);
   return <PageShell detailPanel={recovery.detailPanel}>{recovery.queue}</PageShell>;
 }
-async function mount(url = '/integration') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function mount(url = '/integration', client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const root = createRootRoute({ component: Host });
   const integration = createRoute({
     getParentRoute: () => root,
@@ -172,6 +172,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
   focusManager.setFocused(undefined);
 });
+it.each([false, true])('refuses Recovery for a different id (reread: %s)', async (reread) => {
+  let wrong = !reread;
+  setup({
+    detail: () => response({
+      ...item, computed_at: time,
+      ...(wrong ? { recovery_item_id: SECOND, reason: 'Another recovery record' } : {}),
+    }),
+  });
+  const { client } = await mount(`/integration?selected=${ID}`);
+  if (reread) {
+    await screen.findByRole('button', { name: '내 화면에서 1일 숨기기' });
+    wrong = true;
+    await act(() => client.invalidateQueries({ queryKey: ['recovery', 'detail'] }));
+  }
+  await waitFor(() => expect(within(screen.getByTestId('recovery-panel')).getByText('항목을 불러오지 못했습니다.')).toBeVisible());
+  const panel = within(screen.getByTestId('recovery-panel'));
+  expect(panel.queryByText('Another recovery record')).toBeNull();
+  const action = panel.queryByRole('button', { name: '내 화면에서 1일 숨기기' });
+  if (action) expect(action).toBeDisabled();
+});
+it.each(['/integration', '/integration?presentation=hidden', '/integration?history=true'])(
+  'keeps refused Recovery entries withdrawn after an outage and remount at %s',
+  async (url) => {
+    let status = 200;
+    const list = () => status === 200
+      ? response({ computed_at: time, items: [item], total: 1, visible_total: 1, hidden_total: 1, page: { has_more: false } })
+      : response({ code: 'permission.denied' }, status);
+    const history = () => status === 200 ? response({
+      computed_at: time,
+      window_start: '2026-05-01T00:00:00.000Z',
+      total: 1,
+      page: { has_more: false },
+      items: [{
+        id: SOURCE, item, occurrence: 1,
+        resolution: { resolved_at: time, outcome: 'resolved', evidence: 'command', action: 'triage' },
+      }],
+    }) : response({ code: 'permission.denied' }, status);
+    setup({ list, history });
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const view = await mount(url, client);
+    await screen.findByText(item.source.title);
+    const key = ['recovery', url.includes('history') ? 'history' : 'list'];
+    for (status of [403, 503]) await act(() => client.refetchQueries({ queryKey: key }));
+    view.unmount();
+    await mount(url, client);
+    await waitFor(() => expect(client.isFetching({ queryKey: key })).toBe(0));
+    expect(screen.queryByText(item.source.title)).toBeNull();
+    expect(client.getQueriesData({ queryKey: key }).every(([, data]) => data === undefined)).toBe(true);
+  },
+);
 it('restores independent detail on refresh and Back; keyboard close returns focus through the real slot', async () => {
   setup();
   const { router, history, unmount } = await mount();
@@ -730,6 +781,35 @@ it('appends a bounded continuation without dropping loaded rows or selected deta
     { view: 'operational', presentation: 'visible', limit: '50', cursor: 'continuation' },
   ]);
   expect(screen.queryByRole('button', { name: '더 불러오기' })).toBeNull();
+});
+
+it('keeps a restored cursor and loaded rows when a later Recovery page is rejected', async () => {
+  let reject = true;
+  const requests = setup({
+    list: (url) => {
+      const later = url.searchParams.get('cursor') === 'later';
+      if (later && reject) return response({ code: 'validation.failed', message: 'Invalid cursor' }, 422);
+      return response({
+        computed_at: time,
+        items: later ? [{ ...item, recovery_item_id: SECOND, reason: '다른 VOC 담당자 배정' }] : [item],
+        total: 2,
+        visible_total: 2,
+        hidden_total: 0,
+        page: later ? { has_more: false } : { has_more: true, cursor: 'later' },
+      });
+    },
+  });
+  const { router } = await mount('/integration?cursor=restored');
+  await screen.findByRole('button', { name: /VOC 담당자 배정이 필요/ });
+  fireEvent.click(await screen.findByRole('button', { name: '더 불러오기' }));
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(router.state.location.search.cursor).toBe('restored');
+  expect(screen.getByRole('button', { name: /VOC 담당자 배정이 필요/ })).toBeVisible();
+  reject = false;
+  fireEvent.click(retry);
+  await screen.findByRole('button', { name: /다른 VOC 담당자 배정/ });
+  expect(requests.filter(({ url }) => url.pathname === '/dashboard/recovery-items')
+    .map(({ url }) => url.searchParams.get('cursor'))).toEqual(['restored', 'later', 'later']);
 });
 
 it('restores a non-first-page cursor with its filter on Back and Forward', async () => {

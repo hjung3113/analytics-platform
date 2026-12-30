@@ -76,7 +76,8 @@ it('keeps reject enabled without an opening error and shows and focuses the requ
 
 function DecisionHarness({ item }: { item: TaskRequestDto }) {
   const decision = useTaskRequestDecision({
-    item,
+    readReady: true,
+     item,
     currentActorId: '60000000-0000-0000-0000-000000000006',
     currentRole: 'admin',
   });

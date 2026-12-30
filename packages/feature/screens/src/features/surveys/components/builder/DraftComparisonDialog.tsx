@@ -69,6 +69,7 @@ export function DraftComparisonDialog({
 }) {
   const contentRef = React.useRef<HTMLDivElement>(null);
   const openerRef = React.useRef<HTMLElement | null>(null);
+  const useStoredDraftWarningId = React.useId();
   const storedQuestions = storedSurvey.questions ?? [];
   const storedDescription = storedSurvey.description ?? '';
 
@@ -177,25 +178,28 @@ export function DraftComparisonDialog({
             </div>
           </section>
         </div>
-        <DialogFooter spacing="compact" className="shrink-0 items-center justify-between">
-          <span className="text-xs text-text-muted">
-            {SURVEY_BUILDER_COPY.useStoredDraftWarning}
-          </span>
+        <DialogFooter spacing="compact" className="shrink-0 items-center">
           <div className="flex items-center gap-2">
             <Button type="button" variant="secondary" onClick={onClose}>
               취소
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              aria-disabled={sendLocked || undefined}
-              className="aria-disabled:opacity-50"
-              onClick={() => {
-                if (!sendLocked) onUseStored();
-              }}
-            >
-              {SURVEY_BUILDER_COPY.useStoredDraft}
-            </Button>
+            <div className="flex items-center gap-2">
+              <span id={useStoredDraftWarningId} className="text-xs text-text-muted">
+                {SURVEY_BUILDER_COPY.useStoredDraftWarning}
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                aria-describedby={useStoredDraftWarningId}
+                aria-disabled={sendLocked || undefined}
+                className="aria-disabled:opacity-50"
+                onClick={() => {
+                  if (!sendLocked) onUseStored();
+                }}
+              >
+                {SURVEY_BUILDER_COPY.useStoredDraft}
+              </Button>
+            </div>
             <Button
               type="button"
               aria-disabled={sendLocked || undefined}

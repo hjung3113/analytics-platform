@@ -361,7 +361,7 @@ describe('unsaved input in the side screen (#4523)', () => {
 
   describe('the one request for the focus, beside the accepted address', () => {
     const ids = () => tabs.sides.map(({ id }) => id);
-    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.pane, tabs.focusRequest.follows];
+    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.place === 'main' ? '' : tabs.focusRequest.place.slice(5), tabs.focusRequest.follows];
     /** The pane that has the focus, as a shell tells it. */
     let focused: string | null;
     let leaveShell: () => void;
@@ -415,13 +415,24 @@ describe('unsaved input in the side screen (#4523)', () => {
       done();
       focused = '';
       await go(-1);
-      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, pane: '', follows: true, focus: 'keep' }]);
+      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, place: 'main', follows: true, focus: 'keep' }]);
       await go(1);
-      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, pane: '', follows: true, focus: 'keep' });
+      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, place: 'main', follows: true, focus: 'keep' });
       // The screens are the same ones, so nothing is asked.
       await go(-1);
       await go(-1);
       expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
+    it('gives the destination title focus when a history jump replaces the first screen and its sides', async () => {
+      start();
+      opened(third);
+      act(() => { left().navigate('/mars/second', { focus: 'page' }); });
+      done();
+      focused = '';
+      await go(-2);
+      expect(ids()).toEqual([]);
+      expect(left().pageNavigation.consume('/mars/first')).toBe('page');
     });
 
     it('S4: with nothing focused there is no screen to keep in sight', async () => {
@@ -509,7 +520,7 @@ describe('unsaved input in the side screen (#4523)', () => {
       expect(asked()).toBeNull();
       attach();
       expect(asked()).toBeNull();
-      expect(opened(third)).toBe(tabs.focusRequest?.pane);
+      expect(`side:${opened(third)}`).toBe(tabs.focusRequest?.place);
     });
 
     it('L23: an opening before the first shell listens waits for it, stays as StrictMode repeats its effects, and ends as it is hidden', async () => {
@@ -1346,5 +1357,52 @@ describe('multiple side screens by id (round B, #4523)', () => {
     act(() => { staleReplaced.setPage({ q: 'late' }, { onWritten: onWrittenReplaced }); });
     expect(onWrittenReplaced).not.toHaveBeenCalled();
     expect(m.tabs().sides).toEqual([{ id: 'b', screen: second }]);
+  });
+});
+
+describe('closing the first screen (#4523)', () => {
+  it('asks before closing the first of two copies at the same address and accepts Back and Forward', async () => {
+    open('/mars/first?v=1&q=same', { menuId: 'first', params: {}, query: '?v=1&q=same' });
+    const id = tabs.sides[0]!.id;
+    const previous = left().navigate;
+    const length = history.length;
+    dirty('left');
+    act(() => { expect(tabs.closeFirst(id)).toBe(false); });
+    expect(leave).not.toBeNull();
+    act(() => { leave!.cancel(); });
+    expect([tabs.first, tabs.sides[0]?.id, shown.left!.draft, history.length]).toEqual([undefined, id, 'typed left', length]);
+    act(() => { tabs.closeFirst(id); });
+    act(() => { leave!.confirm(); });
+    expect([tabs.first, tabs.sides.length, history.length]).toEqual([id, 0, length + 1]);
+    expect(previous('/mars/third')).toBe(false);
+    act(() => { shown.left!.setDraft(''); }); // The fixture's Probe is outside the Shell outlet.
+    await go(-1);
+    expect([tabs.first, tabs.sides[0]?.id]).toEqual([undefined, id]);
+    await go(1);
+    expect([tabs.first, tabs.sides.length, here()]).toEqual([id, 0, '/mars/first?v=1&q=same']);
+  });
+
+  it.each(['host', 'browser'])('keeps both screens when the %s refuses the close', refusal => {
+    open();
+    const id = tabs.sides[0]!.id;
+    const state = history.state;
+    const onWritten = vi.fn();
+    if (refusal === 'browser') vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    act(() => { expect(tabs.closeFirst(id, { onWritten, ...(refusal === 'host' && { run: () => false }) })).toBe(false); });
+    expect([history.state, tabs.first, tabs.sides[0]?.id, here()]).toEqual([state, undefined, id, '/mars/first?v=1']);
+    expect(onWritten).not.toHaveBeenCalled();
+  });
+
+  it('closes first twice and restores each set of places on Back', async () => {
+    open();
+    act(() => { tabs.open('b', '/mars/first?v=1', { side: [{ id: 'side', screen: second }, { id: 'other', screen: third }] }); });
+    act(() => { expect(tabs.closeFirst('side')).toBe(true); });
+    expect([tabs.first, here(), tabs.sides.map(({ id }) => id)]).toEqual(['side', '/mars/second', ['other']]);
+    act(() => { expect(tabs.closeFirst('other')).toBe(true); });
+    expect([tabs.first, here(), tabs.sides.length]).toEqual(['other', '/mars/third', 0]);
+    await go(-1);
+    expect([tabs.first, tabs.sides.map(({ id }) => id)]).toEqual(['side', ['other']]);
+    await go(-1);
+    expect([tabs.first, tabs.sides.map(({ id }) => id)]).toEqual([undefined, ['side', 'other']]);
   });
 });

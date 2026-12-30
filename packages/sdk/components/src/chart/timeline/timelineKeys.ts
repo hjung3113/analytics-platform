@@ -1,17 +1,38 @@
 import { actionOf, type ChartKeymap } from '../input/chartKeymap';
-import { OVERVIEW_KEYS } from '../input/chartActions';
+import { MARK_KEYS, OVERVIEW_KEYS } from '../input/chartActions';
 import { bindingLabel } from '../input/chartBinding';
 import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
+import { markStep, roundMark, stepMark, type MarkGeometry } from './timelineMark';
+
+type SliderKey = Pick<KeyboardEvent, 'code'> & Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode'>>;
+
+function sliderBinding(event: SliderKey): string | undefined {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+  return `${event.shiftKey ? 'Shift+' : ''}${event.code}`;
+}
 
 /** Range adjustments at the overview's single focus stop. The chart's other bindings still bubble. */
 export function overviewArrow(event: KeyboardEvent): { direction: number; grip: OverviewGrip } | undefined {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229) return;
-  const key = `${event.shiftKey ? 'Shift+' : ''}${event.code}`;
+  const key = sliderBinding(event);
+  if (key === undefined) return;
   for (const grip of ['window', 'start', 'end'] as const) {
     const bindings: { earlier: readonly string[]; later: readonly string[] } = OVERVIEW_KEYS[grip];
     if (bindings.earlier.includes(key)) return { grip, direction: -1 };
     if (bindings.later.includes(key)) return { grip, direction: 1 };
   }
+}
+
+/** A handled binding carries the next mark, including null to clear it. Escape also goes through the store's drag priority. */
+export function markKey(event: SliderKey, view: readonly [number, number], geometry: MarkGeometry, mark: number | null): { mark: number | null } | undefined {
+  const key = sliderBinding(event);
+  if (key === undefined) return;
+  if (MARK_KEYS.clear.includes(key)) return { mark: null };
+  if (MARK_KEYS.first.includes(key)) return { mark: roundMark(view[0], view, markStep(view, geometry)) };
+  if (MARK_KEYS.last.includes(key)) return { mark: roundMark(view[1], view, markStep(view, geometry)) };
+  if (MARK_KEYS.earlier.includes(key)) return { mark: stepMark(mark, view, geometry, -1) };
+  if (MARK_KEYS.later.includes(key)) return { mark: stepMark(mark, view, geometry, 1) };
+  if (MARK_KEYS.muchEarlier.includes(key)) return { mark: stepMark(mark, view, geometry, -10) };
+  if (MARK_KEYS.muchLater.includes(key)) return { mark: stepMark(mark, view, geometry, 10) };
 }
 
 export function overviewKeyLabels(lang: 'ko' | 'en') {

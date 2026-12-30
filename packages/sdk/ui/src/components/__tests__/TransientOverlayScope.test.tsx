@@ -258,7 +258,10 @@ describe('keepModals option for reading passes', () => {
     }
     const view = render(<Fixture active />);
     const trigger = screen.getByRole('button', { name: 'trigger' });
-    if (kind === 'focus-tooltip') act(() => trigger.focus());
+    if (kind === 'focus-tooltip') {
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      act(() => trigger.focus());
+    }
     expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
     view.rerender(<Fixture active={false} />);
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
@@ -340,6 +343,7 @@ describe('keepModals option for reading passes', () => {
     const view = render(<Fixture active />);
     if (kind === 'focus-tooltip') {
       const focusBtn = document.querySelector<HTMLButtonElement>('button[data-focus-btn]')!;
+      fireEvent.keyDown(document.body, { key: 'Tab' });
       act(() => { focusBtn.focus(); });
     }
     expect(screen.getAllByText(expected).length).toBeGreaterThan(0);
@@ -581,7 +585,10 @@ it.each(['tooltip', 'focus-tooltip'] as const)('preserves %s under a legacy inac
   }
   const view = render(<Fixture active />);
   const trigger = screen.getByRole('button', { name: 'trigger' });
-  if (kind === 'focus-tooltip') act(() => trigger.focus());
+  if (kind === 'focus-tooltip') {
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => trigger.focus());
+  }
   expect(screen.getByRole('tooltip')).toHaveTextContent('legacy tip');
   view.rerender(<Fixture active={false} />);
   expect(screen.getByRole('tooltip')).toHaveTextContent('legacy tip');

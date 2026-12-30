@@ -1,7 +1,8 @@
 import { buildQuery, parseQuery, sameGlobal, type GlobalContext, type Pair } from '@ap/contracts';
-import { pathFor, type MenuEntry, type Registry } from '../registry/registry';
+import { pathFor, routeParamNames, type MenuEntry, type Registry } from '../registry/registry';
 import { enterPane } from '../links/detail-expansion';
 import type { PaneScreen } from '../platform/platform';
+import { hasDotSegment } from './location';
 
 type ResetRule = Pick<MenuEntry, 'contextResetKeys'>;
 
@@ -30,4 +31,18 @@ export function withPaneContext(menu: Pick<MenuEntry, 'pageKeys' | 'contextReset
 export function paneHref(registry: Registry, screen: PaneScreen): string {
   const query = screen.query === '' || screen.query.startsWith('?') ? screen.query : `?${screen.query}`;
   return pathFor(registry.menuById(screen.menuId), screen.params) + enterPane(query);
+}
+
+/** Whether a stored screen still resolves to its own menu and route parameters. */
+export function hasPaneAddress(registry: Registry, screen: PaneScreen): boolean {
+  const menu = registry.menus.find(item => item.id === screen.menuId);
+  if (!menu) return false;
+  const names = routeParamNames(menu.path);
+  if (Object.keys(screen.params).length !== names.length
+    || !names.every(name => Object.hasOwn(screen.params, name) && typeof screen.params[name] === 'string' && screen.params[name] !== '')) return false;
+  let path: string;
+  try { path = pathFor(menu, screen.params); } catch { return false; }
+  if (hasDotSegment(path)) return false;
+  const matched = registry.matchRoute(path);
+  return matched?.menu.id === menu.id && names.every(name => matched.params[name] === screen.params[name]);
 }

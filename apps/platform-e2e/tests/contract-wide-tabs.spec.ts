@@ -37,7 +37,8 @@ async function open(page: Page, count: number, tree: Node, menus = MENUS, querie
   await expect(mainHeading(page)).toHaveText('생산성 개요');
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
-  await expect(paneTab(page, 'p1')).toBeAttached();
+  if (count === 2) await expect(card(page, 'p1')).toBeAttached();
+  else await expect(paneTab(page, 'p1')).toBeAttached();
   // Every screen in front, for a caller to use as it is. A CI runner at two thirds of its usual speed needs more than five seconds when they load together.
   await Promise.all(front(tree).map(id => loaded(card(page, id === 'p0' ? '' : id), 15_000)));
 }
@@ -317,7 +318,31 @@ const cutOfFocus = (page: Page) => paneArea(page).evaluate(area => {
 });
 const setLeft = (page: Page, to: number) => paneArea(page).evaluate((element, left) => { element.scrollLeft = left; }, to);
 
-test('가장자리에 걸친 단추는 브라우저가 Tab으로 옮기면 모두 보이고, 마우스로 누르면 자리가 그대로다 (#5067)', async ({ page }) => {
+test('가로로 스크롤한 줄에서 Tab과 Shift+Tab, 카드 안 탭의 화살표가 옮긴 포커스가 보인다 (#5067, #5100)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  // The dock moves the focus between a tab and its card.
+  await paneTab(page, 'p3').evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
+  await page.keyboard.press('Tab');
+  await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  await setLeft(page, 0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(paneTab(page, 'p3')).toBeFocused();
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+
+  const tabs = card(page, 'p3').getByRole('tab');
+  await tabs.first().evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
+  const top = await topOf(page, 'p3');
+  await page.keyboard.press('End');
+  await expect(tabs.last()).toBeFocused();
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  expect(await paneArea(page).evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await topOf(page, 'p3')).toBe(top);
+});
+
+test('가장자리에 걸친 단추는 Tab으로 가면 모두 보이고, 마우스로 누르면 자리가 그대로다 (#5067)', async ({ page }) => {
   await open(page, 4, FOUR_ACROSS);
   await page.setViewportSize({ width: 1000, height: 900 });
   const area = paneArea(page);
@@ -336,14 +361,10 @@ test('가장자리에 걸친 단추는 브라우저가 Tab으로 옮기면 모�
     for (const [away, back] of [['Shift+Tab', 'Tab'], ['Tab', 'Shift+Tab']] as const) {
       await more.evaluate(button => { button.focus({ preventScroll: true }); });
       await page.keyboard.press(away);
-      const cut = await cutAt(more, edge);
-      // From a tab of the dock inside the card, the dock moves the focus itself and leaves the area alone.
-      const byDock = await page.evaluate(() => document.activeElement?.getAttribute('role') === 'tab');
-      expect(byDock, `${edge} ${back}`).toBe(edge === 'right' && back === 'Shift+Tab');
+      await cutAt(more, edge);
       await page.keyboard.press(back);
       await expect(more).toBeFocused();
-      if (byDock) expect(await area.evaluate(el => el.scrollLeft)).toBe(cut);
-      else await expect.poll(() => cutOfFocus(page), `${edge} ${back}`).toBe(0);
+      await expect.poll(() => cutOfFocus(page), `${edge} ${back}`).toBe(0);
     }
     await more.evaluate(button => {
       button.blur();
@@ -456,7 +477,7 @@ test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에
   await area.evaluate(el => { el.scrollLeft = 0; });
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
-  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
 });
 
 test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이 보인다 (#5067)', async ({ page }) => {
@@ -794,3 +815,77 @@ test('칸의 손잡이는 머리의 글자와 컨트롤을 가리지 않고, 최
     expect(maximize.x + maximize.width, id).toBeLessThanOrEqual(close.x);
   }
 });
+
+for (const count of [2, 3]) {
+  test(`화면 ${count}개의 첫 화면을 키보드로 닫기 전에 저장하지 않은 패널을 묻는다`, async ({ page }, testInfo) => {
+    const tree = count === 2 ? split('row', group('p0'), group('p1')) : THREE;
+    await open(page, count, tree, ['hw-time', 'cycle-time', 'productivity-overview'], {
+      0: `?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&${PERIOD}`,
+    });
+    const first = card(page, '');
+    const before = page.url();
+    const close = first.getByRole('button', { name: '첫 화면 닫기', exact: true });
+    const more = first.getByRole('button', { name: '더보기', exact: true }).first();
+    await expect(more).toBeVisible();
+    await expect(close).toBeVisible();
+    const [menuBox, closeBox] = await Promise.all([box(more), box(close)]);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(closeBox.x);
+    if (count === 2) {
+      await first.evaluate(element => {
+        const spacer = document.createElement('div');
+        spacer.dataset.closeScrollFixture = '';
+        spacer.style.height = '100vh';
+        element.append(spacer);
+        element.scrollTop = 120;
+      });
+      await expect.poll(() => first.evaluate(element => element.scrollTop)).toBe(120);
+      expect(Math.abs((await box(close)).y - closeBox.y)).toBeLessThanOrEqual(1);
+      await first.evaluate(element => {
+        element.scrollTop = 0;
+        element.querySelector('[data-close-scroll-fixture]')?.remove();
+      });
+    }
+
+    // The narrow head keeps its actions under «더보기».
+    await more.press('Enter');
+    await page.getByRole('button', { name: '패널 추가', exact: true }).press('Enter');
+    const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
+    // A chart the person made is hard to make again, so leaving it asks (12-08). A panel added from the list does not.
+    await picker.getByRole('button', { name: '종류로 만들기', exact: true }).press('Enter');
+    for (const name of ['막대', 'Module 평균 동작시간', '설비']) await picker.getByRole('radio', { name, exact: true }).press('Space');
+    await picker.getByRole('button', { name: '더하기', exact: true }).press('Enter');
+    const made = first.getByRole('tab', { name: 'Module 평균 동작시간 · 설비', exact: true });
+    await expect(made).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // The side screen takes its scroll offset along as it becomes the first one, and back.
+    if (count === 3) await scrollTo(page, 'p1', 100);
+
+    const question = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
+    const submit = () => count === 2 ? close.press('Enter') : paneTab(page, 'p0').press('Delete');
+    await submit();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: '머무르기', exact: true }).press('Enter');
+    await expect(page).toHaveURL(before);
+    await expect(made).toBeVisible();
+    await submit();
+    await question.getByRole('button', { name: '변경 버리고 이동', exact: true }).press('Enter');
+    await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+    if (count === 2) await expect(first).toBeFocused();
+    await expect(card(page, 'p1')).toHaveCount(0);
+    if (count === 3) await expect.poll(() => first.evaluate(element => element.scrollTop)).toBe(100);
+    await evidence(page, testInfo, '첫 화면 닫은 뒤');
+
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+    await expect(card(page, 'p1')).toBeVisible();
+    if (count === 3) {
+      await expect.poll(() => topOf(page, 'p1')).toBe(100);
+      expect(await first.evaluate(element => element.scrollTop)).toBe(0);
+    }
+    await expect(made).toHaveCount(0);
+    await page.goForward();
+    await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+    await expect(card(page, 'p1')).toHaveCount(0);
+  });
+}

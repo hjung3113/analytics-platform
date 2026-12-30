@@ -206,7 +206,7 @@ function TimelineWithScatterDemo() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} overview />
+      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} overview timeMark />
       <AnalysisChart chartId="timeline-shared-scatter" title="같은 기간의 산점도" unit="ms" height={240} spec={scatterSpec} />
     </div>
   );

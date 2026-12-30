@@ -60,6 +60,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     const { rerender } = render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -77,6 +78,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     rerender(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={{ ...baseSystem, name: 'Tableau Other', updated_at: T2 }}
           target={{ ...baseSystem, name: 'Tableau Other', updated_at: T2 }}
           resolvedActors={[]}
           actorsPending={false}
@@ -136,6 +138,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -204,6 +207,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -318,6 +322,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
       render(
         <QueryClientProvider client={qc}>
           <EditDialog
+            confirmedTarget={baseSystem}
             target={baseSystem}
             resolvedActors={[
               { id: ACTOR_A, display_name: '김담당', email: 'a@example.com' },
@@ -371,6 +376,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -423,6 +429,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -491,6 +498,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
       render(
         <QueryClientProvider client={qc}>
           <EditDialog
+            confirmedTarget={baseSystem}
             target={baseSystem}
             resolvedActors={[]}
             actorsPending={false}
@@ -555,6 +563,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}
@@ -627,6 +636,7 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     render(
       <QueryClientProvider client={qc}>
         <EditDialog
+          confirmedTarget={baseSystem}
           target={baseSystem}
           resolvedActors={[]}
           actorsPending={false}

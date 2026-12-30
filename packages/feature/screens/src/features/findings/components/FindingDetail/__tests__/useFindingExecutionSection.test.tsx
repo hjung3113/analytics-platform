@@ -1,4 +1,3 @@
-import type { FindingDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type * as React from 'react';
@@ -9,11 +8,11 @@ vi.mock('../../../../../lib/api/entity-links', () => ({
   fetchEntityLinksBySource: vi.fn(async () => ({ items: [] })),
 }));
 
-const FINDING = { id: 'finding-1' } as FindingDto;
+const FINDING_ID = 'finding-1';
 
 function renderExecutionSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderHook(() => useFindingExecutionSection(FINDING), {
+  return renderHook(() => useFindingExecutionSection(FINDING_ID), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),

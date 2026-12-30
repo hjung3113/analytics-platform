@@ -7,11 +7,10 @@ import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem'
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ReporterStatusBadge } from '../../../../ui/index';
-import { PanelTitleBlock, personFallbackLabel } from '@ap/ui';
+import { Fact, FactLine, PanelTitleBlock, personFallbackLabel } from '@ap/ui';
 import type * as React from 'react';
 
 import { managedSystemText } from '../../../../lib/copy/voc';
-import { Fact, FactLine } from '../FactLine';
 
 // ── Source context labels ────────────────────────────────────────────────────
 
@@ -90,7 +89,7 @@ export function IdentityMetadataStrip({ voc }: IdentityMetadataStripProps): Reac
   const sourceContextLabel = SOURCE_CONTEXT_LABELS[voc.source_context] ?? voc.source_context;
 
   return (
-    <FactLine className="mt-3 text-xs text-text-secondary">
+    <FactLine className="mt-3">
       {managedSystem !== null && <Fact>{managedSystemText(managedSystem)}</Fact>}
       <Fact>{sourceContextLabel}</Fact>
     </FactLine>

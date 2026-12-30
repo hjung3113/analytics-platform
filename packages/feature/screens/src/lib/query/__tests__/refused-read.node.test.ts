@@ -7,9 +7,9 @@ interface Item { id: string }
 
 // The assertion is the type check: `@ts-expect-error` fails it when the omitted type compiles again.
 test('withdrawOnRefusal takes the answer type written out, never inferred', () => {
-  const written: Pick<UseQueryOptions<Item>, 'behavior'> = { behavior: withdrawOnRefusal<Item>() };
+  const written: Pick<UseQueryOptions<Item>, 'behavior'> = { behavior: withdrawOnRefusal<Item>(() => []) };
   // @ts-expect-error the type argument is missing
-  const omitted: Pick<UseQueryOptions<Item>, 'behavior'> = { behavior: withdrawOnRefusal() };
+  const omitted: Pick<UseQueryOptions<Item>, 'behavior'> = { behavior: withdrawOnRefusal(() => []) };
   expect([typeof written.behavior?.onFetch, typeof omitted.behavior?.onFetch]).toEqual(['function', 'function']);
 });
 
@@ -83,7 +83,7 @@ describe('R0: aborted read refusal has no effect and preserves unmount behaviour
     const query = client.getQueryCache().build(client, {
       queryKey: key,
       queryFn: () => readPromise,
-      behavior: withdrawOnRefusal<Item>(),
+      behavior: withdrawOnRefusal<Item>(() => []),
     });
 
     // Simulate an observer mounting and unmounting while the fetch is in flight.

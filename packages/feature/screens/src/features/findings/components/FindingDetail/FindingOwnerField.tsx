@@ -1,4 +1,5 @@
-import { personFallbackLabel } from '@ap/ui';
+import { useCheckQuery } from '../../../../lib/query/use-read';
+import { isFocusUnclaimed, personFallbackLabel } from '@ap/ui';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
 import { apiRequest, captureApiSession } from '../../../../lib/api/client';
@@ -6,11 +7,14 @@ import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { FINDING_RESPONSIBILITY_COPY as COPY } from '../../../../lib/copy/finding-responsibility';
+import { FINDING_SAVE_COPY } from '../../../../lib/copy/finding-saves';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { shortId } from '../../../../lib/identity';
+import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import {
   type FindingDto,
   findingOwnerCandidatesSchema,
@@ -47,12 +51,14 @@ function isIneligibleOwnerError(error: unknown): boolean {
 export function FindingOwnerField({
   finding,
   canManage,
+  canSave = canManage,
   actorsById,
   actorsError,
   actorsPending = false,
 }: {
   finding: FindingDto;
   canManage: boolean;
+  canSave?: boolean;
   actorsById: Map<string, string>;
   actorsError?: unknown;
   actorsPending?: boolean;
@@ -94,7 +100,7 @@ export function FindingOwnerField({
   }
   const candidatesKey = ['finding-owner-candidates', finding.workspace_id, finding.id];
   // The FeatureBridge clears its QueryClient when the session changes.
-  const candidates = useQuery({
+  const candidates = useCheckQuery({
     queryKey: candidatesKey,
     queryFn: async ({ signal }) => {
       const response = await apiRequest(
@@ -110,12 +116,23 @@ export function FindingOwnerField({
     retry: false,
   });
   const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
-  const eligibleOwners = !writeDenied && !candidatesLoading && candidates.isSuccess
-    ? candidates.data.actors
+  const eligibleOwners = canManage && !writeDenied && !candidatesLoading
+    ? candidates.confirmed?.actors ?? []
     : [];
+  const keptSelection = canManage && !writeDenied
+    ? candidates.shown?.actors.find(({ id }) => value === `actor:${id}`)
+    : undefined;
+  const keptSelectionLabel = keptSelection
+    ? actorsById.get(keptSelection.id) || personFallbackLabel({ id: keptSelection.id, displayName: keptSelection.display_name })
+    : undefined;
   const actorSelectionUnavailable =
-    value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
+    value.startsWith('actor:') &&
+    (candidates.confirmed === undefined || candidatesLoading || !eligibleOwners.some(({ id }) => value === `actor:${id}`));
   const teamId = finding.owner_team_id;
+  const selectionUnavailable = actorSelectionUnavailable ||
+    (value.startsWith('team:') && value !== `team:${teamId}`);
+  const recordReading = useFindingReadBusy(finding.id);
+  const { notifySuccess } = useHostSeam();
   const team = useQuery({
     queryKey: ['actors-resolve', [], teamId ? [teamId] : []],
     enabled: !!teamId,
@@ -152,19 +169,14 @@ export function FindingOwnerField({
           isSessionCurrent,
         })
       ).data,
-    onSuccess: (updated, { owner, displayName }) => {
+    onSuccess: () => {
       if (!isSessionCurrent()) return;
       markConsumed();
-      setSavedOwner(owner.owner_actor_id && displayName
-        ? { id: owner.owner_actor_id, displayName }
-        : null);
-      if ('source_type' in updated) client.setQueryData(['finding', finding.id], updated);
+      notifySuccess(FINDING_SAVE_COPY.owner);
+      invalidateNavCounts(client);
       void client.invalidateQueries({ queryKey: ['finding', finding.id] });
       void client.invalidateQueries({ queryKey: ['findings'] });
       void client.invalidateQueries({ queryKey: ['home'] });
-      invalidateNavCounts(client);
-      restoreFocusRef.current = true;
-      setEditing(false);
     },
     onError: (error) => {
       if (isSessionCurrent() && isIneligibleOwnerError(error)) {
@@ -189,18 +201,23 @@ export function FindingOwnerField({
     restoreFocusRef.current = true;
     setEditing(false);
   }
+  const busy = mutation.isPending || recordReading;
+  const saveDisabled = !canSave || busy || writeDenied || selectionUnavailable;
   return (
     <div data-testid="finding-owner-field">
       <FieldList>
         <FieldRow label={GLOSSARY.owner} inset="none">
           <span className="inline-flex items-center gap-2">
             <span>{label}</span>
-            {canManage && !writeDenied && !editing && (
+            {canSave && !writeDenied && !editing && (
               <Button
                 ref={editButtonRef}
                 variant="secondary"
                 size="sm"
+                aria-busy={busy}
+                aria-disabled={busy}
                 onClick={() => {
+                  if (busy) return;
                   mutation.reset();
                   restoreFocusRef.current = false;
                   setValue(
@@ -219,7 +236,7 @@ export function FindingOwnerField({
           </span>
         </FieldRow>
       </FieldList>
-      {editing && (canManage || writeDenied) && (
+      {editing && (
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the focusable owner Select and buttons inside; the wrapper has no role because it is not itself interactive
         <div
           className="flex flex-col gap-2"
@@ -234,7 +251,7 @@ export function FindingOwnerField({
           }}
         >
           <Select
-            value={actorSelectionUnavailable ? '' : value}
+            value={value}
             onValueChange={setValue}
             onOpenChange={setListOpen}
             disabled={mutation.isPending || writeDenied}
@@ -242,7 +259,7 @@ export function FindingOwnerField({
             <SelectTrigger ref={selectTriggerRef} aria-label={GLOSSARY.owner}>
               <SelectValue
                 placeholder={value === `actor:${finding.owner_actor_id}` ? label : COPY.selectOwner}
-              />
+              >{keptSelectionLabel}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">{GLOSSARY.unassigned}</SelectItem>
@@ -254,9 +271,9 @@ export function FindingOwnerField({
               {teamId && <SelectItem value={`team:${teamId}`}>{teamLabel}</SelectItem>}
             </SelectContent>
           </Select>
-          {writeDenied ? null : candidatesLoading ? (
+          {!canManage || writeDenied ? null : candidatesLoading ? (
             <output className="text-xs text-text-muted">{COPY.candidatesLoading}</output>
-          ) : candidates.isError ? (
+          ) : (candidates.failed || candidates.rereadFailed) ? (
             <div className="flex items-center gap-2">
               <p role="alert" className="text-xs text-accent-danger">
                 {readErrorMessage(candidates.error, COPY.candidatesLoadFailed)}
@@ -280,8 +297,11 @@ export function FindingOwnerField({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={mutation.isPending || writeDenied || actorSelectionUnavailable}
-              onClick={() => {
+              aria-busy={busy}
+              disabled={saveDisabled}
+              onClick={(event) => {
+                if (saveDisabled) return;
+                const saveButton = event.currentTarget;
                 const actorId = value.startsWith('actor:') ? value.slice(6) : null;
                 mutation.mutate({
                   owner: {
@@ -289,7 +309,19 @@ export function FindingOwnerField({
                     owner_team_id: value.startsWith('team:') ? value.slice(5) : null,
                   },
                   displayName: eligibleOwners.find(({ id }) => id === actorId)?.display_name,
-                }, { onError: recoverDeniedSave });
+                }, {
+                  onSuccess: (_, { owner, displayName }) => {
+                    if (!isSessionCurrent()) return;
+                    setSavedOwner(owner.owner_actor_id && displayName
+                      ? { id: owner.owner_actor_id, displayName }
+                      : null);
+                    restoreFocusRef.current = isFocusUnclaimed() ||
+                      document.activeElement === saveButton ||
+                      document.activeElement === selectTriggerRef.current;
+                    setEditing(false);
+                  },
+                  onError: recoverDeniedSave,
+                });
               }}
             >
               {COPY.save}

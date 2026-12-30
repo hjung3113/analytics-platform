@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../lib/query/refused-read';
 import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -79,6 +80,8 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     retry: false,
   });
   const rows = tokens.data?.items ?? [];
+  if (revoke && withdrawsRecord(tokens.error)) setRevoke(null);
+  const canRevoke = tokens.isSuccess && rows.some(row => row.id === revoke?.id && !row.revokedAt);
   const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))].sort();
   const owners = useQuery({ queryKey: ['api-token-owners', actorIds], queryFn: ({ signal }) => resolveActors({ actorIds }, signal), enabled: service && enabled && actorIds.length > 0 });
   const refresh = () => client.invalidateQueries({ queryKey: API_TOKENS_QUERY_KEY });
@@ -110,7 +113,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
     }}>{COPY.next}</Button>
   </div>;
   async function confirmRevoke() {
-    if (!revoke || revokeLock.current) return;
+    if (!revoke || revokeLock.current || !canRevoke) return;
     revokeLock.current = true; setRevoking(true); setRevokeError(null);
     try { await revokeApiToken(service, revoke.id); setRevoke(null); await refresh(); }
     catch (error) {
@@ -129,12 +132,13 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
         <label className="flex items-center gap-2 text-sm"><Checkbox checked={kind === undefined} onCheckedChange={value => write(previous => ({ ...previous, kind: value === true ? 'all' : undefined }))} />{COPY.includePersonal}</label>
       </div> : null}
     </div>
-    {tokens.isPending ? <p role="status">{COPY.loading}</p> : tokens.isError ? <Callout tone="red" title={mapUnknownError(tokens.error).message} action={<Button variant="secondary" size="sm" onClick={() => void tokens.refetch()}>{COPY.retry}</Button>}>{null}</Callout>
-      : rows.length === 0 ? <><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>
+    {tokens.isPending && <p role="status">{COPY.loading}</p>}
+    {tokens.isError && <Callout tone="red" title={mapUnknownError(tokens.error).message} action={<Button variant="secondary" size="sm" onClick={() => void tokens.refetch()}>{COPY.retry}</Button>}>{null}</Callout>}
+    {tokens.data && (rows.length === 0 ? <><EmptyState icon={<KeyRound className="size-4" />} title={noExpiry || page.index > 0 ? COPY.noResults : COPY.empty} body={COPY.emptyHint} action={<Button variant="primary" size="sm" disabled={issuing || revoking} onClick={() => setIssuing(true)}>{COPY.firstIssue}</Button>} />{page.index > 0 ? pagination : null}</>
       : renderTable({ rows, columns, preferenceKey: service ? 'service-tokens' : 'api-tokens',
         summary: `현재 페이지 ${rows.length}건 · ${page.index + 1}페이지`, pagination,
-        rowAction: row => row.revokedAt ? <span className="text-xs text-text-muted">폐기 완료</span> : <Button variant="secondary" size="toolbar" aria-label={`${row.name} 폐기`} disabled={issuing || revoking} onClick={() => { setRevokeError(null); setRevoke(row); }}>폐기</Button>,
-      })}
+        rowAction: row => row.revokedAt ? <span className="text-xs text-text-muted">폐기 완료</span> : <Button variant="secondary" size="toolbar" aria-label={`${row.name} 폐기`} disabled={issuing || revoking || !tokens.isSuccess} onClick={() => { setRevokeError(null); setRevoke(row); }}>폐기</Button>,
+      }))}
     {service ? (
       <SystemActorGrantStatus
         actors={actors.data ?? []}
@@ -149,7 +153,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
         <p className="text-sm font-medium">{revoke?.name}</p><p className="font-mono text-xs">ap_{revoke?.prefix}_…</p>
         <p className="text-xs text-text-secondary">{revoke?.lastUsedAt ? <FeatureTimestamp at={revoke.lastUsedAt} notation="summary" /> : COPY.noUse} · {revoke?.lastUsedIp ?? COPY.noAddress}</p>
         {revokeError ? <p role="alert" className="text-sm text-text-danger-label">{revokeError}</p> : null}
-        <AlertDialogFooter><AlertDialogCancel disabled={revoking}>{COPY.cancel}</AlertDialogCancel><Button variant="destructive" disabled={revoking} onClick={() => void confirmRevoke()}>{COPY.revoke}</Button></AlertDialogFooter>
+        <AlertDialogFooter><AlertDialogCancel disabled={revoking}>{COPY.cancel}</AlertDialogCancel><Button variant="destructive" disabled={revoking || !canRevoke} onClick={() => void confirmRevoke()}>{COPY.revoke}</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </div>;

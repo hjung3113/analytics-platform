@@ -261,7 +261,7 @@ describe('revealDockGroup horizontal reveal', () => {
     page.remove();
   });
 
-  it('reveals on Tab keyup and tab click, but not on pointer focus or clicking a text field', async () => {
+  it('reveals on tab click, but not on pointer focus, clicking a text field or a key coming up', async () => {
     const layout = row([50, 50], group(['a']), group(['b']));
     const panels = [
       { id: 'a', title: '패널 a', render: () => <button type="button">앞 버튼</button> },
@@ -307,10 +307,10 @@ describe('revealDockGroup horizontal reveal', () => {
     fireEvent.click(lastTab);
     expect(scroller.scrollLeft).toBe(142);
 
-    // Keyboard Tab keyup on a focused control inside the group reveals the group.
+    // The key coming up moves nothing: what it could still move would take the focus out of sight (#5100).
     scroller.scrollLeft = 0;
     fireEvent.keyUp(input, { key: 'Tab' });
-    expect(scroller.scrollLeft).toBe(142);
+    expect(scroller.scrollLeft).toBe(0);
   });
 });
 
@@ -426,7 +426,7 @@ describe('scrolling dock interactions', () => {
     expect(width).not.toHaveBeenCalled();
   });
 
-  it('leaves bare tab strips alone and reveals a managed Tab only on keyup', async () => {
+  it('leaves bare tab strips alone, and lines up the group before a Tab step gives the focus to the browser (#5100)', async () => {
     const { container } = mountDock({ layout: twoGroups, props: { minPanelSize: minimum } });
     await screen.findAllByRole('tab');
     observer.resize(306, 400);
@@ -437,15 +437,20 @@ describe('scrolling dock interactions', () => {
     fireEvent.click(b.closest('[role="tablist"]')!);
     expect(line.scrollLeft).toBe(0);
     act(() => a.focus());
+    const given: { left: number; options: FocusOptions | undefined }[] = [];
+    const focus = b.focus.bind(b);
+    b.focus = options => { given.push({ left: line.scrollLeft, options }); focus(options); };
     fireEvent.keyDown(a, { key: 'Tab' });
     if (document.activeElement !== b) {
       const previous = document.activeElement!;
       fireEvent.keyDown(previous, { key: 'Tab' });
     }
     expect(b).toHaveFocus();
-    expect(line.scrollLeft).toBe(0);
+    // The line stands where the group shows before the focus, which then scrolls as it does on any page.
+    expect(given).toEqual([{ left: 238, options: undefined }]);
+    line.scrollLeft = 0;
     fireEvent.keyUp(b, { key: 'Tab' });
-    expect(line.scrollLeft).toBe(238);
+    expect(line.scrollLeft).toBe(0);
   });
 
   it('focuses the clipped group menu without moving the line', async () => {

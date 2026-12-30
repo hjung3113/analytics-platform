@@ -15,6 +15,7 @@ import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { useQueryReadResult } from '../../../../lib/query/use-read';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
@@ -86,6 +87,7 @@ export interface VocTriageScreenProps {
   processedCount?: number;
   onProcessed?: (delta: 1 | -1) => void;
   me?: MeResponse | null;
+  confirmedMe?: MeResponse | null;
   onAdvanceVoc?: (id: string | null) => void;
   onSelectVoc: (id: string) => void;
   onTabChange: (tab: TriageTab) => void;
@@ -148,6 +150,7 @@ export function VocTriageScreen({
   processedCount = 0,
   onProcessed,
   me,
+  confirmedMe = me,
   onAdvanceVoc,
   onSelectVoc,
   onTabChange,
@@ -163,13 +166,16 @@ export function VocTriageScreen({
   const [publicUpdateSession, setPublicUpdateSession] = useState<PublicUpdateSession | null>(null);
   const publicUpdateSessionRef = useRef<PublicUpdateSession | null>(null);
   const queryClient = useQueryClient();
-  const publicUpdateDetailQuery = useVocDetail(publicUpdateSession?.vocId ?? null);
+  const publicUpdateId = publicUpdateSession?.vocId ?? null;
+  const publicUpdateDetailQuery = useVocDetail(publicUpdateId);
+  const publicUpdateRead = useQueryReadResult(publicUpdateDetailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const publicUpdateVoc =
     publicUpdateDetailQuery.data !== undefined &&
     'description_rich_content' in publicUpdateDetailQuery.data
       ? (publicUpdateDetailQuery.data as VocDetailEnvelope)
       : null;
-  const mayPublishPublicUpdate = canUsePublicComposer(me);
+  const mayPublishPublicUpdate = canUsePublicComposer(confirmedMe);
+  const retainPublicUpdate = canUsePublicComposer(me) || me === undefined;
   const closePublicUpdate = useCallback((sessionId?: number): void => {
     if (sessionId !== undefined && publicUpdateSessionRef.current?.id !== sessionId) return;
     publicUpdateSessionRef.current = null;
@@ -184,7 +190,7 @@ export function VocTriageScreen({
   const publicUpdateDialogOpen =
     publicUpdateSession !== null &&
     pendingFocus === null &&
-    mayPublishPublicUpdate &&
+    retainPublicUpdate &&
     (keepPublicUpdateOnStatusChange ||
       publicUpdateDetailQuery.isPending ||
       publicUpdateDetailQuery.isFetching ||
@@ -401,7 +407,7 @@ export function VocTriageScreen({
   }, [publicUpdateSession]);
   useEffect(() => {
     if (publicUpdateSession === null) return;
-    if (!mayPublishPublicUpdate) {
+    if (!retainPublicUpdate) {
       closePublicUpdate(publicUpdateSession.id);
       return;
     }
@@ -442,7 +448,7 @@ export function VocTriageScreen({
   }, [
     closePublicUpdate,
     keepPublicUpdateOnStatusChange,
-    mayPublishPublicUpdate,
+    retainPublicUpdate,
     publicUpdateDetailQuery.data?.reporter_facing_status,
     publicUpdateDetailQuery.isFetching,
     publicUpdateDetailQuery.isPending,
@@ -488,7 +494,7 @@ export function VocTriageScreen({
         voc={publicUpdateVoc}
         me={me}
         submissionBlocked={
-          !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
+          !mayPublishPublicUpdate || !publicUpdateRead.confirmed || !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
         }
         initialNextStatus="reviewing"
         initialDraftDoc={initialDraftDoc}

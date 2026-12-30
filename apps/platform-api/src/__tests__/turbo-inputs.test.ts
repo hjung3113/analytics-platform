@@ -180,41 +180,11 @@ function isCovered(rel: string, { includes, excludes }: ParsedInputs): boolean {
   return candidates.some((c) => includes.some((re) => re.test(c)) && !excludes.some((re) => re.test(c)));
 }
 
-function listFilteredFiles(dir: string, exts: readonly string[], skipDirs: readonly string[], out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.includes(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) listFilteredFiles(full, exts, skipDirs, out);
-    else if (exts.some((ext) => entry.name.endsWith(ext))) out.push(full);
-  }
-  return out;
-}
-
-// Directories whose sole reader filters by extension/subdirectory instead of reading every file in the tree.
-const NARROWED_DIRS: Record<string, { reader: string; files: (dir: string) => string[] }> = {
-  'packages/feature/screens/src': {
-    reader: 'src/__tests__/fe-call-endpoints-exist.test.ts',
-    files: (dir) => listFilteredFiles(dir, ['.ts', '.tsx'], ['node_modules', '__tests__']),
-  },
-};
-
 function uncovered(paths: string[], inputs: ParsedInputs): string[] {
-  const missing: string[] = [];
-  for (const abs of paths) {
+  return paths.filter((abs) => {
     const rel = path.relative(REPO, abs).split(path.sep).join('/');
-    const narrowed = Object.hasOwn(NARROWED_DIRS, rel) ? NARROWED_DIRS[rel] : undefined;
-    if (narrowed) {
-      const files = narrowed.files(abs);
-      if (files.length === 0) missing.push(abs);
-      for (const file of files) {
-        const fileRel = path.relative(REPO, file).split(path.sep).join('/');
-        if (!isCovered(fileRel, inputs)) missing.push(file);
-      }
-      continue;
-    }
-    if (!isCovered(rel, inputs)) missing.push(abs);
-  }
-  return missing;
+    return !isCovered(rel, inputs);
+  });
 }
 
 /** The `.ts` source an import specifier names (`./x`, `./x.js` or `./x.ts`), or null when there is none. */
@@ -247,16 +217,8 @@ export function importedSiblings(entries: Iterable<string>): string[] {
 
 describe('turbo inputs cover every file the package reads from outside itself', () => {
   const outside = new Set<string>();
-  const readersByRel = new Map<string, Set<string>>();
   for (const file of listSources(path.join(PKG, 'src'))) {
-    const readerRel = path.relative(PKG, file).split(path.sep).join('/');
-    for (const abs of outsidePaths(file, readFileSync(file, 'utf8'))) {
-      outside.add(abs);
-      const rel = path.relative(REPO, abs).split(path.sep).join('/');
-      const readers = readersByRel.get(rel) ?? new Set<string>();
-      readers.add(readerRel);
-      readersByRel.set(rel, readers);
-    }
+    for (const abs of outsidePaths(file, readFileSync(file, 'utf8'))) outside.add(abs);
   }
   for (const abs of importedSiblings(outside)) outside.add(abs);
 
@@ -269,7 +231,6 @@ describe('turbo inputs cover every file the package reads from outside itself', 
         'menus/log-dev/log-knowledge/src/itemStateMessages.ts',
         'tooling/scripts/validation-worker-mock.mjs',
         'docs/architecture/platform-api/api/log-knowledge.md',
-        'packages/feature/screens/src',
         'ops/platform-api/.env.example',
       ]),
     );
@@ -286,16 +247,11 @@ describe('turbo inputs cover every file the package reads from outside itself', 
     expect(uncovered([base], inputGlobs(task)).map((p) => path.relative(REPO, p))).toEqual([]);
   });
 
-  it('narrowed directories only have their declared reader and exclude screen CSS and __tests__', () => {
-    for (const [rel, { reader }] of Object.entries(NARROWED_DIRS)) {
-      expect([...(readersByRel.get(rel) ?? [])]).toEqual([reader]);
-    }
+  it('test and typecheck inputs exclude feature screen sources', () => {
     for (const task of ['test', 'typecheck'] as const) {
       const inputs = inputGlobs(task);
-      expect(isCovered('packages/feature/screens/src/lib/api/tasks.ts', inputs)).toBe(true);
-      expect(isCovered('packages/feature/screens/src/styles.css', inputs)).toBe(false);
-      expect(isCovered('packages/feature/screens/src/__tests__/ime-form-guard.node.test.ts', inputs)).toBe(false);
-      expect(isCovered('packages/feature/screens/src/ui/__tests__/pickers.test.tsx', inputs)).toBe(false);
+      expect(isCovered('packages/feature/screens/src/lib/api/tasks.ts', inputs)).toBe(false);
+      expect(isCovered('packages/feature/screens/src/components/FeatureTimestamp.tsx', inputs)).toBe(false);
     }
   });
 });

@@ -2,13 +2,10 @@ import type { TaskDetailDto } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { getTask } from '../../../lib/api/tasks';
+import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
-import {
-  isFinalAnswer,
-  withdrawOnRefusal,
-  withdrawsRecord,
-} from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 
 /**
  * Exact read for a user-chosen outcome Task ID (#4989).
@@ -19,7 +16,7 @@ import {
  */
 export function useSelectedOutcomeTask(
   taskId: string | null,
-  options: { enabled: boolean; systemId: string },
+  options: { enabled: boolean; systemId: string; savedLink?: boolean },
 ): {
   task: TaskDetailDto | null;
   isFetching: boolean;
@@ -35,12 +32,9 @@ export function useSelectedOutcomeTask(
     setRetrying(null);
   }
   const query = useQuery<TaskDetailDto>({
-    queryKey: ['task', taskId] as const,
-    queryFn: ({ signal }) => getTask(taskId as string, signal),
+    ...taskDetailQueryOptions(taskId),
     enabled: active,
     staleTime: 0,
-    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
 
   const isIdle = !query.isFetching && !query.isPaused;
@@ -63,11 +57,17 @@ export function useSelectedOutcomeTask(
 
   let errorMessage: string | undefined;
   if (settledError) {
-    errorMessage = withdrawsRecord(query.error)
-      ? OUTCOME_LINK_COPY.taskRejected
-      : OUTCOME_LINK_COPY.taskLoadError;
+    if (options.savedLink) {
+      errorMessage = isPermissionDenied(query.error)
+        ? OUTCOME_LINK_COPY.savedTaskReadDenied
+        : OUTCOME_LINK_COPY.taskLoadError;
+    } else {
+      errorMessage = withdrawsRecord(query.error)
+        ? OUTCOME_LINK_COPY.taskRejected
+        : OUTCOME_LINK_COPY.taskLoadError;
+    }
   } else if (settledMismatch) {
-    errorMessage = OUTCOME_LINK_COPY.taskRejected;
+    errorMessage = options.savedLink ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskRejected;
   }
 
   const retryFailure: RereadFailure | undefined = failedRetryable

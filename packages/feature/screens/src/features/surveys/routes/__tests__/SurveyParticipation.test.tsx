@@ -7,6 +7,7 @@ import {
   surveyRespondentFormDtoSchema,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
 import {
   Outlet,
@@ -326,6 +327,7 @@ function renderWithQuery(
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   }),
 ) {
+  retireRefusedAnswers(client);
   return {
     client,
     ...render(<QueryClientProvider client={client}>{node}</QueryClientProvider>),

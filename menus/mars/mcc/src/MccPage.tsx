@@ -399,7 +399,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     })}
     {loading ? <LoadingBlock /> : empty
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
-      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
+      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
           onSelectBar={id => {
             retireJump();
             if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });

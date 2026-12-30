@@ -14,7 +14,7 @@ import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigation
 import type { OriginRecord } from './return-origin';
 import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
-import { besideOf, cellOf, readTabStamp, reuseSides, sameSide, sidesChange, stepOf, withTabStamp, type SideScreen, type TabStamp } from './tab-stamp';
+import { besideOf, cellOf, firstMove, readTabStamp, reuseSides, sameTabPlaces, sidesChange, stepOf, withTabStamp, type Place, type SideScreen, type TabStamp } from './tab-stamp';
 import { createSideFocus } from './side-focus';
 import type { HostPlatform } from './types';
 import { readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
@@ -76,7 +76,7 @@ type AddressEnvironment = WriteEnvironment & {
   settlePick: (pick: MainCommitOptions['myMenuPick'], keeps: boolean) => void;
   dropPick: () => void;
   /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
-  losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => boolean;
+  losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[], place?: Place) => boolean;
   /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
   keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
   /** Marks kept work that an agreed move would end as given up before the move runs. */
@@ -152,6 +152,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const screenKey = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => (stamp?.owner === owner.id && stamp.tab !== homeTab(owner) ? stamp.tab : '');
   /** The live tab drawn for `owner`. */
   const shownTab = (owner: TabOwner) => (entry.stamp?.owner === owner.id ? entry.stamp.tab : homeTab(owner));
+  const first = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => stamp?.owner === owner.id ? stamp.first : undefined;
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
   /** Every side screen of the shown entry for `owner`; another person's entry has none. */
@@ -177,7 +178,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({ owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined, sides: sides(owner) });
+  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({
+    owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined,
+    firstId: first(owner), firstRoute: entry.arrival.url.split('?')[0] ?? '', sides: sides(owner),
+  });
   function announce() {
     for (const listener of listeners) listener();
   }
@@ -186,9 +190,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened }: { scroll?: boolean; giveUp?: boolean; opened?: string } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, focus }: { scroll?: boolean; giveUp?: boolean; opened?: string; focus?: Focus } = {}) {
     if (plan.move.kind === 'traversal') {
-      requestFocus(env.pageNavigation, plan.move.focus);
+      focus = plan.move.focus;
       publishVia('history', env);
       env.guard.dropRequest();
     } else if (plan.move.kind === 'stamp') {
@@ -215,7 +219,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     keepTab();
     // Before `announce`, so the page still has the screens of the address before. The owner is asked anew: a session can have ended by now.
     const owner = ownerNow();
-    if (env.tabOwner) sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
+    const paneFocus = env.tabOwner && sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
+    if (focus) requestFocus(env.pageNavigation, focus, paneFocus?.follows === true);
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -285,9 +290,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
+  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus, followsPane: boolean) {
     switch (focus.kind) {
-      case 'advance': navigation.advance(focus.url, focus.focus); break;
+      case 'advance': navigation.advance(focus.url, followsPane ? undefined : focus.focus); break;
       case 'materialize': navigation.materialize(focus.url); break;
       case 'activate': navigation.activate(focus.url); break;
       case 'redirect': navigation.redirect(focus.url); break;
@@ -316,10 +321,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const { url, tabChanged, guarded } = asked;
     const rawSides = sidesChange(from.stamp, asked.stamp);
     const sides = rawSides && options.opens ? rawSides.map(item => ({ ...item, opens: true })) : rawSides;
-    const loses = () => env.losesWork?.(url, asked.stamp, asked.hidden) === true;
+    const loses = (place?: Place) => env.losesWork?.(url, asked.stamp, asked.hidden, place) === true;
+    const moved = firstMove(from.stamp, asked.stamp);
     const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
     const shownUrl = readEntry(location).url;
-    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }) };
+    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }), ...(moved && { firstMove: moved }) };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize', undefined, options.onSame);
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
 
@@ -408,15 +414,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return false;
         }
         holdWritten(location, call, written);
-        if (plan.focus) {
-          guard.dropRequest(); // changing the accepted address retires a pending request (F3)
-          requestFocus(pageNavigation, plan.focus);
-        }
+        if (plan.focus) guard.dropRequest(); // changing the accepted address retires a pending request (F3)
         applyMemos(plan.memos, env.originProofs);
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened });
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened, focus: plan.focus });
         plan.onWritten?.();
         return true;
       }
@@ -522,7 +525,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const stamp = seenTab(readTabStamp(state));
         const hiddenKeys = env.hiddenKeysFor(url);
         const arrived = readArrival(url, state, hiddenKeys);
-        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: () => env.losesWork?.(arrived.url, stamp, arrived.hidden) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
+        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: (place?: Place) => env.losesWork?.(arrived.url, stamp, arrived.hidden, place) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }
@@ -554,7 +557,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const held = memos.stampAt(seg, idx - 1);
         const behind = held && { stamp: seenTab(held.stamp), over: held.over };
         // Whether one Back step gives just this is asked of what the entry behind holds now.
-        if (!before || (behind && stepOf({ seg, idx: idx - 1, ...behind }) === before.step && sameSide(behind.stamp?.side ?? [], stamp?.side ?? []))) return { kind: 'undo', event: operation.event };
+        if (!before || (behind && stepOf({ seg, idx: idx - 1, ...behind }) === before.step && sameTabPlaces(behind.stamp, stamp))) return { kind: 'undo', event: operation.event };
         // It would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
         operation.event.preventDefault();
         return decide({ kind: 'write', request: { next: before.url, how: 'push', options: {
@@ -629,6 +632,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     publishVia,
     screenKey,
     shownTab,
+    first,
     hasSeveral,
     setSeveral(owner: TabOwner, next: boolean) {
       if (hasSeveral(owner) === next) return;

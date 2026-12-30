@@ -925,6 +925,9 @@ _Avoid_: 패널, 패인 — 상세 패널·작업 영역 패널과 섞인다. `p
 
 ### 메뉴 화면 안 배치
 
+**목록 표** (`ListTable`):
+기록을 열 이름에 맞춰 읽는 목록. 표 자체 너비에 따라 칸을 아랫줄의 사실로 옮길 수 있다([ListTable](docs/contract/components/13-29-listtable.md)).
+
 **작업 영역** (`PanelWorkspace`):
 메뉴 화면 한 장 안에서 내용을 여러 패널로 나누어 놓는 영역. 패널을 탭으로 겹치고, 끌어 옮기고, 나누고, 최대화하고, 숨길 수 있다. 메뉴는 패널·프리셋·기본 패널만 선언하고 조작은 플랫폼이 소유한다(06 §12.8, [ADR-0067](docs/adr/0067-dockview-layout-engine-board-v2.md)). 분석 보드는 화면 여러 개를 나란히 놓고, 작업 영역은 화면 하나의 내용을 나눈다.
 _Avoid_: 워크스페이스, 대시보드 — 분석 보드·Analysis Workspace 페이지 유형과 섞인다.
@@ -974,6 +977,9 @@ _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈�
 
 **패널 빌려주기** (`MenuMeta.lentPanels`, `PanelBinding`):
 받는 메뉴가 자신의 입력을 연결해 원본 메뉴에 선언된 패널을 재사용하는 방식. 원본의 데이터 접근 권한과 받는 메뉴에 적용된 조회 조건을 함께 따른다([ADR-0171](docs/adr/0171-registered-panel-lending.md)).
+
+**시각 선**:
+분석용 시간선에서 사용자가 고른 한 시각을 나타내는 세로선. 한 보기에 하나를 두며, 같은 보기를 따르는 전체 기간 띠와 시간 축 산점도에도 이어진다. [Chart §16.8](docs/contract/chart/16-08-timeline-view-and-hits.md#시각-선).
 
 **행 구성** (`TimelineRows`, `collapsedGroups`):
 분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)). 데이터를 거르지 않는다. 행의 기준은 메뉴가 정한다(예: [MCC 시간선 분석 설계](docs/design/mcc-timeline-analysis.md)).

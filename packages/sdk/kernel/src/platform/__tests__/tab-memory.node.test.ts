@@ -50,6 +50,25 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
 }
 const ALL = [true, true], NONE = [false, false], MAIN_ONLY = [true, false], SIDE_ONLY = [false, true];
 
+describe('closing the first screen', () => {
+  it.each(['another tab', 'the board with no tab list'])('ends the missing first place when arriving from %s', from => {
+    const { memory, kept } = left();
+    if (from === 'the board with no tab list') memory.arrive({ kind: 'none', tab: 'a' });
+    const promoted = { ...LEFT_WITH, first: 'side', main: entryPlace(SECOND), sides: sideMap() };
+    expect(memory.loses(promoted)).toBe(true);
+    expect(kept()).toEqual({ work: ALL, seen: ALL });
+    memory.arrive(promoted);
+    expect(kept()).toEqual({ work: SIDE_ONLY, seen: SIDE_ONLY });
+    expect(memory.unsaved.read('main', 'made')).toBe(true);
+    memory.arrive(LEFT_WITH);
+    expect(kept()).toEqual({ work: SIDE_ONLY, seen: SIDE_ONLY });
+    const beforeSide = { ...LEFT_WITH, sides: sideMap() };
+    expect(memory.loses(beforeSide)).toBe(true);
+    memory.arrive(beforeSide);
+    expect(kept()).toEqual({ work: NONE, seen: NONE });
+  });
+});
+
 describe('an entry of a tab that is not shown', () => {
   it.each<[string, TabEntry, work: boolean[], seen: boolean[], loses: boolean]>([
     ['the same screens', LEFT_WITH, ALL, ALL, false],

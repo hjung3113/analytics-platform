@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSync
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
 import { createTextWidths, elementTextFont, useChartFontGeneration } from '../chartTextMeasure';
-import { holdKey, holdPointer } from '../input/heldHand';
+import { holdKey, holdPointer, releaseHeldEscape } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
@@ -10,6 +10,7 @@ import { TimelineOverviewPicture } from './TimelineOverviewPicture';
 import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
+import { markColumn } from './timelineMark';
 import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
 import { exactTime, namedTicks, timelineTicks, timelineTickWidth, type NamedTicks } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
@@ -26,13 +27,14 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, columns, formatTick, formatTimes, named, gapName, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, view, input, display, timeMark, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, columns, formatTick, formatTimes, named, gapName, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   view: TimelineViewStore;
   input: () => OverviewInput | undefined;
   display: OverviewDisplay;
+  timeMark?: boolean;
   times: readonly EmptyTime[];
   unavailable: boolean;
   onUnavailable: (unavailable: boolean) => void;
@@ -62,8 +64,36 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     slider.current = node;
     watchSlider(node);
   }, [watchSlider]);
+  useLayoutEffect(() => {
+    const pointer = track.current, keyboard = slider.current;
+    return () => { releaseHeldEscape(pointer); releaseHeldEscape(keyboard); };
+  }, []);
   const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
   const [pointerFocus, setPointerFocus] = useState(false);
+  const markLine = useRef<HTMLDivElement>(null);
+  const markRaster = unavailable ? undefined : drawn?.raster;
+  useLayoutEffect(() => {
+    const line = markLine.current;
+    if (!line) return;
+    if (!markRaster) { line.style.visibility = 'hidden'; return; }
+    const { ratio } = markRaster;
+    let raf: number | null = null;
+    const paint = (mark: number | null) => {
+      const column = markColumn(mark, [from, to], markRaster);
+      line.style.visibility = column === null ? 'hidden' : 'inherit';
+      if (column === null) return;
+      line.style.transform = `translateX(${column / ratio}px)`;
+      line.style.width = `${1 / ratio}px`;
+    };
+    paint(view.mark);
+    const unsubscribe = view.subscribeMark(() => {
+      raf ??= requestAnimationFrame(() => { raf = null; paint(view.mark); });
+    });
+    return () => {
+      unsubscribe();
+      if (raf !== null) cancelAnimationFrame(raf);
+    };
+  }, [timeMark, markRaster, from, to, view]);
   const width = plotWidth ?? 0;
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
@@ -156,6 +186,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     if (!onFrame) hold.move(base);
   }
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (timeMark && event.key === 'Escape') return;
     if (!enabled) { event.stopPropagation(); return; }
     const owner = input();
     if (event.defaultPrevented || !overviewArrow(event.nativeEvent) || !width || !owner) return;
@@ -213,6 +244,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
         {drawn && !formatTimes && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={width} columns={columns} height={OVERVIEW_HEIGHT} environment={environment}
           statusId={pictureStatus} times={times} gapName={gapName} unavailable={unavailable} onUnavailable={onUnavailable} />
+        {timeMark && <div ref={markLine} data-timeline-overview-mark aria-hidden className="pointer-events-none invisible absolute inset-y-0 left-0 z-10 bg-chart-selection-outline" />}
         {enabled && <>
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
             style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>

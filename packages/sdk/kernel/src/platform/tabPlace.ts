@@ -2,7 +2,8 @@ import { useContext, useMemo } from 'react';
 import { AppContext, LentPanelPlatformContext, MainTabContext, type AppValue } from './contexts';
 import { useHostPlatformOptional, usePlace } from './hooks';
 import { screenName, type WorkPlace } from './tab-memory';
-import { useTabKey } from './useMainTab';
+import { recordPlace } from './tab-stamp';
+import { useFirstSideId, useTabKey } from './useMainTab';
 
 /**
  * Resolves the live tab place (`main` or `side:<id>`), screen and Scope for hooks backed by `tabMemory`.
@@ -12,7 +13,9 @@ export function useTabPlace(): { app: AppValue; at: WorkPlace } | null {
   const app = useContext(AppContext);
   const tabs = useContext(MainTabContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
-  const place = usePlace();
+  const drawn = usePlace();
+  const first = useFirstSideId();
+  const place = drawn === 'pane' ? drawn : recordPlace(first, drawn);
   const tab = useTabKey();
   const host = useHostPlatformOptional();
   const route = host?.route;

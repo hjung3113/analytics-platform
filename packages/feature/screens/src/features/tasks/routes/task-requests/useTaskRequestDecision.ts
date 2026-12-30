@@ -1,3 +1,5 @@
+import { fromConfirmed, useCheckQuery, type Decided } from '../../../../lib/query/use-read';
+import { armWrite } from '../../../../lib/query/armWrite';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
@@ -14,7 +16,7 @@ import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import { draftRecord, draftString, useFormDraftAcrossExpiry } from '../../../../lib/session-draft/useFormDraftAcrossExpiry';
 import type { TaskRequestDto } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import type { DecisionAction, DecisionDialogState } from './TaskRequestDecisionDialog';
@@ -28,6 +30,8 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 
 export interface UseTaskRequestDecisionArgs {
   item: TaskRequestDto;
+  readReady: boolean;
+  confirmedItem?: TaskRequestDto;
   currentActorId: string | null;
   currentRole: string | null;
   /** Called after the approve toast action navigates, so the queue follows the reopened request. */
@@ -50,7 +54,7 @@ export interface UseTaskRequestDecisionResult {
   approve: () => void;
   requestEvidence: () => void;
   reject: () => void;
-  submitDecision: (event: React.FormEvent<HTMLFormElement>) => void;
+  submitDecision: ((event: React.FormEvent<HTMLFormElement>) => void) | undefined;
   changeValue: (value: string) => void;
   close: () => void;
 }
@@ -58,6 +62,8 @@ export interface UseTaskRequestDecisionResult {
 export function useTaskRequestDecision({
   item,
   currentActorId,
+  readReady,
+  confirmedItem = item,
   currentRole,
   onReopen,
 }: UseTaskRequestDecisionArgs): UseTaskRequestDecisionResult {
@@ -104,7 +110,7 @@ export function useTaskRequestDecision({
     restore: (draft) => setDecisionDialog({ requestId: item.id, action: draft.action, value: draft.value, error: null }),
   });
 
-  const selfApprovalCheck = useQuery({
+  const selfApprovalCheck = useCheckQuery({
     queryKey: permissionCheckQueryKey({ capability: 'task_request.self_approve', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('task_request.self_approve', {
@@ -114,7 +120,8 @@ export function useTaskRequestDecision({
     enabled: isSelfApproval && currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canSelfApprove = currentRole === 'admin' || selfApprovalCheck.data?.state === 'approved';
+  const canSelfApprove = currentRole === 'admin' || (selfApprovalCheck.confirmed?.state === 'approved');
+  const approvalReadReady = readReady && (!isSelfApproval || currentRole === 'admin' || selfApprovalCheck.confirmed !== undefined);
   const canApprove = canApproveTaskRequest(item.status);
   const canReject = canRejectTaskRequest(item.status);
   const canRequestEvidence = canRequestEvidenceForTaskRequest(item.status);
@@ -137,23 +144,26 @@ export function useTaskRequestDecision({
           }
         : decisionDialog;
 
+  const request = fromConfirmed({ request: { confirmed: readReady ? confirmedItem : undefined } }, ({ request }) =>
+    decisionDialog?.action !== 'approve' || !isSelfApproval || canSelfApprove ? request.id : undefined);
   const decisionMutation = useMutation<
     TaskRequestDto,
     ApiError,
-    { action: 'approve' | 'reject' | 'request-more-evidence'; reason?: string; note?: string }
+    { request: Decided<string>; action: 'approve' | 'reject' | 'request-more-evidence'; reason?: string; note?: string }
   >({
     mutationFn: async (vars) => {
-      const payload = JSON.stringify(vars);
+      const { request, ...decision } = vars;
+      const payload = JSON.stringify(decision);
       if (sentRef.current !== null && sentRef.current !== payload) keyRef.current = mintIdempotencyKey();
       const key = (keyRef.current ??= mintIdempotencyKey());
       sentRef.current = payload;
       if (vars.action === 'approve') {
-        return approveTaskRequest(item.id, vars.reason ? { reason: vars.reason } : {}, key);
+        return approveTaskRequest(request.value, vars.reason ? { reason: vars.reason } : {}, key);
       }
       if (vars.action === 'reject') {
-        return rejectTaskRequest(item.id, { reason: vars.reason ?? '' }, key);
+        return rejectTaskRequest(request.value, { reason: vars.reason ?? '' }, key);
       }
-      return requestMoreEvidenceForTaskRequest(item.id, { note: vars.note ?? '' }, key);
+      return requestMoreEvidenceForTaskRequest(request.value, { note: vars.note ?? '' }, key);
     },
     onSuccess: (_result, variables) => {
       decisionSubmittingRef.current = false;
@@ -222,6 +232,7 @@ export function useTaskRequestDecision({
   });
 
   function approve(): void {
+    if (!approvalReadReady || !canApprove) return;
     if (isSelfApproval && !canSelfApprove) {
       notifyError('본인 승인에는 범위가 지정된 권한이 필요합니다.');
       return;
@@ -232,6 +243,7 @@ export function useTaskRequestDecision({
   }
 
   function requestEvidence(): void {
+    if (!readReady || !canRequestEvidence) return;
     keyRef.current = mintIdempotencyKey();
     sentRef.current = null;
     setDecisionDialog({
@@ -243,6 +255,7 @@ export function useTaskRequestDecision({
   }
 
   function reject(): void {
+    if (!readReady || !canReject) return;
     keyRef.current = mintIdempotencyKey();
     sentRef.current = null;
     setDecisionDialog({ requestId: item.id, action: 'reject', value: '', error: null });
@@ -250,7 +263,7 @@ export function useTaskRequestDecision({
 
   function submitDecision(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (!decisionDialog || decisionSubmittingRef.current || decisionBlocked) return;
+    if (!request || !decisionDialog || decisionSubmittingRef.current || decisionBlocked) return;
     const value = decisionDialog.value.trim();
     const error = decisionReasonError(decisionDialog.action, isSelfApproval, value);
     if (error) {
@@ -262,13 +275,13 @@ export function useTaskRequestDecision({
     decisionSubmittingRef.current = true;
     setIsDecisionSubmitting(true);
     if (decisionDialog.action === 'approve') {
-      decisionMutation.mutate(value ? { action: 'approve', reason: value } : { action: 'approve' });
+      decisionMutation.mutate(value ? { request, action: 'approve', reason: value } : { request, action: 'approve' });
       return;
     }
     decisionMutation.mutate(
       decisionDialog.action === 'reject'
-        ? { action: 'reject', reason: value }
-        : { action: 'request-more-evidence', note: value },
+        ? { request, action: 'reject', reason: value }
+        : { request, action: 'request-more-evidence', note: value },
     );
   }
 
@@ -293,14 +306,18 @@ export function useTaskRequestDecision({
     result: decisionMutation.data ?? null,
     error: decisionMutation.error ?? null,
     isSelfApproval,
-    canApprove,
-    canReject,
-    canRequestEvidence,
+    canApprove: approvalReadReady && canApprove,
+    canReject: readReady && canReject,
+    canRequestEvidence: readReady && canRequestEvidence,
     canSelfApprove,
     approve,
     requestEvidence,
     reject,
-    submitDecision,
+    submitDecision: armWrite({ request }, () =>
+      decisionDialog?.requestId === item.id && !decisionBlocked &&
+      (decisionDialog.action !== 'approve' || !isSelfApproval || canSelfApprove)
+        ? submitDecision : undefined,
+    ),
     changeValue,
     close,
   };

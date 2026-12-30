@@ -1,6 +1,7 @@
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
-import { Button, Input } from '@ap/ui';
+import { Button, Input, useRowRemoval } from '@ap/ui';
 import { Plus, Trash2 } from 'lucide-react';
+import { useRef } from 'react';
 import type { SurveyQuestion } from '../../types';
 import { createClientId } from './lib/createClientId';
 import { MAX, MIN } from './lib/optionValidation';
@@ -25,6 +26,8 @@ export function OptionsEditor({
   const textEditable = showsText ?? editable;
   const textLocked = locked || !editable;
   const options = question.options ?? [];
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const removal = useRowRemoval(addButtonRef, question.id);
   const branchTriggerKeys = new Set(branchTriggerOptionKeys);
   const branchNoticeId = `survey-branch-option-reset-${question.id}`;
 
@@ -78,6 +81,7 @@ export function OptionsEditor({
             </div>
             <div className="flex h-10 items-center">
               <Button
+                ref={removal.control(option.key)}
                 type="button"
                 variant="ghost"
                 size="icon-xs"
@@ -93,6 +97,7 @@ export function OptionsEditor({
         );
       })}
       <Button
+        ref={addButtonRef}
         type="button"
         variant="outline"
         size="sm"

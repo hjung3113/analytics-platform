@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../../test/confirmed-fixture';
 // useVocRecommendations / dismiss / confirm — #168 step 6 chunk 6b hook layer.
 //
 // Asserts the wire calls (URL + method) and the cache invalidation contract:
@@ -95,7 +96,7 @@ describe('#168 recommendation hooks', () => {
     });
 
     const { result } = renderHook(() => useDismissVocRecommendation(VOC_ID), { wrapper });
-    result.current.mutate(CANDIDATE_ID);
+    result.current.mutate(confirmedFixture(CANDIDATE_ID));
 
     await waitFor(() => {
       expect(result.current.isSuccess).toBe(true);
@@ -123,7 +124,7 @@ describe('#168 recommendation hooks', () => {
     });
 
     const { result } = renderHook(() => useConfirmVocRecommendation(VOC_ID), { wrapper });
-    result.current.mutate(CANDIDATE_ID);
+    result.current.mutate(confirmedFixture(CANDIDATE_ID));
 
     await waitFor(() => {
       expect(result.current.isSuccess).toBe(true);
@@ -153,7 +154,7 @@ describe('#168 recommendation hooks', () => {
 
     const { wrapper } = makeHarness();
     const { result } = renderHook(() => useConfirmVocRecommendation(VOC_ID), { wrapper });
-    result.current.mutate(CANDIDATE_ID);
+    result.current.mutate(confirmedFixture(CANDIDATE_ID));
 
     await waitFor(() => {
       expect(result.current.isError).toBe(true);

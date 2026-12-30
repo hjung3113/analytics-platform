@@ -24,7 +24,7 @@ export type MovedBy = 'person' | 'code';
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
-type HoldKind = 'drag' | 'overview';
+type HoldKind = 'drag' | 'overview' | 'mark';
 type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
 export type ViewHold = { start: () => boolean; finish: (cancel: boolean) => void };
 /** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
@@ -48,9 +48,10 @@ export type TimelinePlotBox = {
   /** The timeline's drawing area on screen (after its name gutter, without its vertical scrollbar). */
   plotLeft: number;
   plotWidth: number;
+  raster?: { columns: number; ratio: number };
 };
 /** What Escape ends in a mounted timeline; each returns whether there was something to end. */
-export type EscapeTarget = { endDrag: () => boolean; /** The chosen bar and the place of the keyboard, while the focus is in the timeline. */ endPlace: () => boolean };
+export type EscapeTarget = { endDrag: () => boolean; /** The chosen bar and the place of the keyboard, while the focus is in the timeline. */ endPlace: () => boolean; markFocused?: () => boolean; focused?: () => boolean; /** Clears the mark and returns focus when the label owned it. */ endMark?: () => boolean };
 type ViewRange = TimelineViewState['time'];
 type ViewReport = { state: TimelineViewState; range: ViewRange };
 type Listener = (state: TimelineViewState) => void;
@@ -127,6 +128,8 @@ export class TimelineViewStore implements TimelineView {
   #plot: TimelinePlotBox | null = null;
   readonly #plotListeners = new ViewNotice<TimelinePlotBox | null>();
   #revision: string | null = null;
+  #mark: number | null = null;
+  readonly #markListeners = new ViewNotice<number | null>();
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
   #hold: (ViewHold & { kind: HoldKind }) | null = null;
@@ -156,6 +159,7 @@ export class TimelineViewStore implements TimelineView {
     // Whoever has not heard of the last frame or rest hears of the next one instead, also when it stands at the same place.
     const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop(), this.#settledListeners.stop()];
     this.during(() => {
+      if (this.#hold?.kind === 'mark') this.#hold.finish(false);
       if (this.#revision !== null) {
         this.cancelHold();
         this.end(undefined, false);
@@ -171,7 +175,27 @@ export class TimelineViewStore implements TimelineView {
       this.#followOverview = false;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
       if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+      this.setMark(null);
     });
+  }
+  /** A person's marked time, shared by the surfaces showing this view. */
+  get mark(): number | null { return this.#mark; }
+  subscribeMark(listener: (mark: number | null) => void): () => void {
+    return this.#markListeners.subscribe(listener);
+  }
+  setMark(mark: number | null): void {
+    if (this.#mark === mark || (mark !== null && !this.#containsMark(mark))) return;
+    this.#mark = mark;
+    this.#markListeners.send(mark);
+  }
+  #containsMark(mark: number): boolean {
+    const domain = this.limits?.domain;
+    return Number.isFinite(mark) && (!domain || (mark >= domain[0] && mark <= domain[1]));
+  }
+  #checkMarkDomain(): void {
+    if (this.#mark === null || this.#containsMark(this.#mark)) return;
+    if (this.#hold?.kind === 'mark') this.#hold.finish(false);
+    this.setMark(null);
   }
   get(): TimelineViewState { return this.#state; }
   get holding(): boolean { return this.#hold !== null; }
@@ -236,7 +260,7 @@ export class TimelineViewStore implements TimelineView {
         if (this.#hold !== hold) return false;
         if (!started) {
           started = true;
-          this.#begin(kind);
+          if (kind !== 'mark') this.#begin(kind);
         }
         if (kind === 'overview') this.#followOverview = true;
         return this.#hold === hold;
@@ -249,6 +273,7 @@ export class TimelineViewStore implements TimelineView {
           if (kind === 'overview') this.#followOverview = true;
           restore();
         }
+        if (kind === 'mark') return;
         if (started) this.end(kind, !cancel);
         else this.refreshSteps();
       }),
@@ -318,6 +343,7 @@ export class TimelineViewStore implements TimelineView {
     this.#state = state;
     if (state.rowHeight !== 'all') this.#handHeight = state.rowHeight;
     this.refreshSteps();
+    this.#checkMarkDomain();
   }
   /** The part of the top row, and any row request to resolve when a box returns. */
   get place() { return this.#place; }
@@ -347,7 +373,7 @@ export class TimelineViewStore implements TimelineView {
   /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
   #leave(queryChanged = false) {
     if (!this.#attachment) return;
-    this.#hold?.finish(queryChanged);
+    this.#hold?.finish(this.#hold.kind === 'mark' || queryChanged);
     const place = this.#attachment.target.leave?.();
     this.end();
     if (place) this.#place = place;
@@ -366,14 +392,23 @@ export class TimelineViewStore implements TimelineView {
         copy.#place = this.#place;
         copy.#revision = this.#revision;
         copy.#handHeight = this.#handHeight;
+        copy.#mark = this.#mark;
       }
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
+      this.#checkMarkDomain();
       if (copy) outgoing.continueOn?.(copy);
     });
     return {
-      take: (kind: HoldKind, restore: () => void, release: () => void) =>
+      take: (kind: Exclude<HoldKind, 'mark'>, restore: () => void, release: () => void) =>
         publish(() => this.#take(kind, restore, release)),
+      takeMark: (release: () => void) => publish(() => {
+        const before = this.#mark, revision = this.#revision;
+        return this.#take('mark', () => publish(() => {
+          if (this.#revision === revision) this.setMark(before !== null && this.#containsMark(before) ? before : null);
+        }), release);
+      }),
+      setMark: (mark: number | null) => publish(() => this.setMark(mark)),
       cancelHold: (kind?: HoldKind) => publish(() => this.cancelHold(kind)) ?? false,
       keep: (state: TimelineViewState) => publish(() => this.keep(state)),
       begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
@@ -417,7 +452,8 @@ export class TimelineViewStore implements TimelineView {
   #reportPlot(next: TimelinePlotBox | null): void {
     const last = this.#plot;
     if (last === null && next === null) return;
-    if (last && next && last.boxLeft === next.boxLeft && last.boxWidth === next.boxWidth && last.plotLeft === next.plotLeft && last.plotWidth === next.plotWidth) return;
+    if (last && next && last.boxLeft === next.boxLeft && last.boxWidth === next.boxWidth && last.plotLeft === next.plotLeft && last.plotWidth === next.plotWidth
+      && last.raster?.columns === next.raster?.columns && last.raster?.ratio === next.raster?.ratio) return;
     this.#plot = next;
     this.#notifyPlot(next);
   }
@@ -433,9 +469,14 @@ export class TimelineViewStore implements TimelineView {
     return () => { this.#escapes.delete(target); };
   }
   /** For a host that takes Escape before a timeline sees it: ends one thing, a drag before anything else. False when there was nothing to end. */
-  escape(): boolean {
-    const mounted = [...this.#escapes];
-    return mounted.some(target => target.endDrag()) || mounted.some(target => target.endPlace());
+  escape(local?: EscapeTarget): boolean {
+    const mounted = local ? [local] : [...this.#escapes];
+    if (mounted.some(target => target.endDrag()) || (!local && this.cancelHold('mark'))) return true;
+    const focused = mounted.find(target => target.markFocused?.());
+    if (focused?.endMark?.()) return true;
+    if (mounted.some(target => target.endPlace())) return true;
+    const own = mounted.find(target => target.focused?.());
+    return own ? own.endMark?.() ?? false : mounted.some(target => target.endMark?.());
   }
   /** What the last frame showed. */
   report(state: TimelineViewState, range = state.time ?? this.limits?.domain ?? null): void {

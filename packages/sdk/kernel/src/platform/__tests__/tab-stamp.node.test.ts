@@ -47,6 +47,24 @@ function oldStampFor(shown: OldTabStamp | undefined, { tab, side = tab?.side }: 
 }
 
 describe('tab-stamp side screen ids (2.8)', () => {
+  it('round trips a promoted legacy side id and reserves it when opening another side', () => {
+    const stamp = { ...readTabStamp(entry([]))!, first: 'side' };
+    const side = applySideEdit(stamp.side, { do: 'open', id: 'new', over: null, screen: second }, stamp.first);
+    expect(side).not.toBe('refused');
+    expect(readTabStamp(withTabStamp(null, { ...stamp, side: side as SideScreen[] }))).toEqual({ ...stamp, side });
+  });
+
+  it('reserves the first id when normalizing fallback side ids', () => {
+    const state = entry([{ ...first, id: 'explicit' }, second, third]);
+    expect(readTabStamp({ ...state, apTab: { ...state.apTab, first: 'side-2' } })).toMatchObject({
+      first: 'side-2', side: [{ id: 'explicit' }, { id: 'side' }, { id: 'side-3' }],
+    });
+  });
+
+  it.each([123, '', 'side', 'explicit'])('drops invalid or conflicting first field %s alone', invalid => {
+    const state = entry([first, { ...second, id: 'explicit' }]);
+    expect(readTabStamp({ ...state, apTab: { ...state.apTab, first: invalid } })).toEqual(readTabStamp(state));
+  });
   it.each<{ name: string; raw: unknown[]; ids: string[] }>([
     { name: 'one without id', raw: [first], ids: ['side'] },
     { name: 'two without id', raw: [first, second], ids: ['side', 'side-2'] },
