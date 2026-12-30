@@ -6,7 +6,7 @@ import { chartTextLineHeight, getChartFontGeneration, measureChartText, type Cha
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, donutRing, firstGap, fitAxisNames, fitTitle, labelFitsSegment, LOW_PANEL, nameGutter, nameStrip, placeValues, plotFoot, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type PlotFoot, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
 import { referenceLabelMatchesTick, thinValueTickIndices } from './valueAxisTicks';
-import { alignedGrid, drawnTimes, PLOT_EPSILON, scatterTimeAxis, type FitTime } from './scatterTimeAxis';
+import { alignedGrid, drawnTimes, scatterTimeAxis, type FitTime } from './scatterTimeAxis';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -247,7 +247,8 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
   const aligned = dom ? alignedGrid(dom, fit.place()) : null;
   if (dom) drawnTimes.set(dom, { time, aligned });
   Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, width: undefined, outerBoundsMode: 'auto' });
-  const font = aligned && aligned.right <= PLOT_EPSILON ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
+  // A timeline that reaches the right end can leave less than a pixel there, which is no room for a text.
+  const font = aligned && aligned.right < 1 ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
   const tried = new Set<string>();
   let key = '';
   let placed = 0;

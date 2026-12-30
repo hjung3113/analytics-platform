@@ -342,19 +342,23 @@ function referenceLines(bars: ReferenceBar[], height: number): ReferenceLine[] {
   return lines;
 }
 
-/** `nudge` moves every edge by a part of a column: an edge on exactly half a column then rounds to the side it names. */
-function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[], nudge = 0) {
+/** How far two orders of floating point can put the same edge apart, in columns. */
+const HALF = 1e-6;
+
+/** An edge on exactly half a column rounds up, or down when `halfDown` says so. Nothing else depends on it. */
+function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[], halfDown = false) {
   const inset = Math.round(frame.rowHeight * 0.05 * frame.dpr);
   const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset;
   const bottom = Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset;
   const height = Math.max(1, bottom - top);
   const least = Math.max(1, Math.round(1.5 * dpr));
   const scale = width / (view[1] - view[0]);
-  const rasterX = (time: number) => (time - view[0]) * scale + nudge;
+  const rasterX = (time: number) => (time - view[0]) * scale;
+  const nearest = (at: number) => Math.abs(at - Math.floor(at) - 0.5) < HALF ? Math.floor(at) + Number(!halfDown) : Math.round(at);
   const candidates = lines.filter(({ bar }) => bar.from <= view[1] && bar.to >= view[0]).map(entry => {
     const start = rasterX(entry.bar.from), end = rasterX(entry.bar.to);
-    const length = Math.round(end) - Math.round(start);
-    const left = Math.min(Math.round(start), width - least);
+    const length = nearest(end) - nearest(start);
+    const left = Math.min(nearest(start), width - least);
     const right = Math.max(least, Math.ceil(left + Math.max(least, length - (length / dpr >= 6 ? dpr : 0))));
     const y = Math.round(height * entry.line / entry.count);
     const next = Math.round(height * (entry.line + 1) / entry.count);
@@ -393,6 +397,21 @@ function referenceRaster(lines: ReferenceLine[], view: readonly [number, number]
   return Object.assign(read, { edges });
 }
 
+it('lets the half-column choice of the reference move a tied edge and nothing else', () => {
+  const frame: StripFrame = { ...base, columns: 200, rowHeight: 4, height: 4 };
+  const read = (bars: [number, number][], halfDown: boolean) => {
+    const lines = referenceLines(bars.map(([from, to], i) => ({ id: String(i), from, to, color: i, row: 'r' })), 4);
+    const raster = referenceRaster(lines, [0, 200], 200, 1, 0, frame, [false, false], halfDown);
+    return Array.from({ length: 200 }, (_, x) => raster(x, 1)?.id);
+  };
+  // Both cover three quarters of column 100: the later colour wins, whichever way halves go.
+  const even: [number, number][] = [[99.25, 100.75], [100.25, 101.75]];
+  expect(read(even, true)).toEqual(read(even, false));
+  expect(read(even, true)[100]).toBe('1');
+  expect(read([[27.5, 28]], false).indexOf('0')).toBe(28);
+  expect(read([[27.5, 28]], true).indexOf('0')).toBe(27);
+});
+
 function referenceWeight(bars: ReferenceBar[], [from, to]: StripFrame['view']) {
   const first = bars.findIndex(bar => bar.to >= from);
   if (first < 0) return 0;
@@ -420,8 +439,6 @@ function checkRemovedOverlap(offset: number) {
   expect(after.windows[0]?.records).not.toBe(before.windows[0]?.records);
 }
 
-/** Enough to turn a half column, too little to turn anything else. */
-const HALF = 1e-6;
 const commands = ['zoom', 'pan', 'scroll', 'height', 'all', 'add', 'replace', 'remove', 'same colors', 'colors',
   'emphasis', 'tokens', 'order', 'domain', 'width', 'DPR', 'box height', 'slice', 'rest', 'pan pixels', 'pan fraction'] as const;
 
@@ -646,9 +663,9 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
             sheets.retain(plan.windows);
             sheets.draw(ctx as unknown as CanvasRenderingContext2D, 0,
               frame, plan.windows, { bars: Uint32Array.of(0, 1, 2, 3), ground: 0 }, 0, width, false);
-            const stretched = (nudge: number) => {
+            const stretched = (halfDown: boolean) => {
               const sample = shown.map(({ left, right, edge, made, dpr }) => ({
-                left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags, nudge)),
+                left, right, edge, rows: rowLines.map((lines, row) => referenceRaster(lines, made, 1024 + 2 * edge, dpr, row, frame, flags, halfDown)),
               }));
               return order.map((_, row) => Object.assign((x: number, y: number) => {
                 const window = sample.find(({ left, right }) => x >= left && x < right);
@@ -657,11 +674,11 @@ it.each(Array.from({ length: 12 }, (_, i) => 5013 + i))('matches independent dev
               }, { edges: sample.flatMap(({ rows }) => rows[row]!.edges) }));
             };
             // Accepted (ADR-0145): at the resting scale an edge on exactly half a column can round to either side.
-            compare(plan.row, stretched(0), image, level === RESTING_LEVEL ? () => [stretched(HALF), stretched(-HALF)] : undefined);
+            compare(plan.row, stretched(false), image, level === RESTING_LEVEL ? () => [stretched(true)] : undefined);
             if (level === RESTING_LEVEL && rest?.span === viewSpan) {
               const offsetPx = (relative[0] - rest.start) * width / rest.span;
               const integral = offsetPx === Math.round(offsetPx);
-              const either = integral ? [HALF, -HALF].map(nudge => rowLines.map((lines, row) => referenceRaster(lines, relative, width, frame.dpr, row, frame, flags, nudge))) : [];
+              const either = integral ? [false, true].map(halfDown => rowLines.map((lines, row) => referenceRaster(lines, relative, width, frame.dpr, row, frame, flags, halfDown))) : [];
               const margin = Math.round(1.5 * frame.dpr);
               for (let row = first; row < last; row++) {
                 const strip = plan.row(row);
