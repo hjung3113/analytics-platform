@@ -26,13 +26,14 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, columns, formatTick, formatTimes, named, gapName, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, view, input, display, timeMark, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, columns, formatTick, formatTimes, named, gapName, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   view: TimelineViewStore;
   input: () => OverviewInput | undefined;
   display: OverviewDisplay;
+  timeMark?: boolean;
   times: readonly EmptyTime[];
   unavailable: boolean;
   onUnavailable: (unavailable: boolean) => void;
@@ -64,6 +65,29 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   }, [watchSlider]);
   const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
   const [pointerFocus, setPointerFocus] = useState(false);
+  const markLine = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const line = markLine.current;
+    if (!line || !enabled || !columns) return;
+    const ratio = environment.ratio;
+    let raf: number | null = null;
+    const paint = (mark: number | null) => {
+      const visible = mark !== null && to > from && mark >= from && mark <= to;
+      line.style.visibility = visible ? 'visible' : 'hidden';
+      if (!visible) return;
+      const column = Math.min(columns - 1, Math.floor((mark - from) / (to - from) * columns));
+      line.style.transform = `translateX(${column / ratio}px)`;
+      line.style.width = `${1 / ratio}px`;
+    };
+    paint(view.mark);
+    const unsubscribe = view.subscribeMark(() => {
+      raf ??= requestAnimationFrame(() => { raf = null; paint(view.mark); });
+    });
+    return () => {
+      unsubscribe();
+      if (raf !== null) cancelAnimationFrame(raf);
+    };
+  }, [timeMark, enabled, columns, from, to, environment.ratio, view]);
   const width = plotWidth ?? 0;
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
@@ -213,6 +237,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
         {drawn && !formatTimes && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={width} columns={columns} height={OVERVIEW_HEIGHT} environment={environment}
           statusId={pictureStatus} times={times} gapName={gapName} unavailable={unavailable} onUnavailable={onUnavailable} />
+        {timeMark && <div ref={markLine} data-timeline-overview-mark aria-hidden className="pointer-events-none invisible absolute inset-y-0 left-0 z-10 bg-chart-selection-outline" />}
         {enabled && <>
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
             style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>

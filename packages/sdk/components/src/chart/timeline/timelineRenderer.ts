@@ -11,6 +11,7 @@ import type { GroupHeading } from './timelineFold';
 import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
+import { markStep, roundMark } from './timelineMark';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
@@ -96,6 +97,7 @@ export type TimelineState = {
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
+  onMarkFrame?: (frame: TimelineFrame | null) => void;
   onOverviewDisplay?: (display: OverviewDisplay) => void;
   onViewChange?: (view: TimelineViewStore) => void;
   onUnavailable?: () => void;
@@ -832,6 +834,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
     },
     drawHeader, drawRows, drawnNothing: () => {
+      state.onMarkFrame?.(null);
+      owner?.cancelHold('mark');
       drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; values.clear(); publishOverviewFrame();
     }, drawMarks, drawSelection, hoverAt, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
@@ -842,10 +846,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       state.onSelect(chosen?.id ?? null);
       host.schedule(false);
     },
+    hasAxisPress: () => state.onMarkFrame !== undefined,
+    axisPress: (time, { view: shownTime, raster, ratio }) => {
+      if (state.onMarkFrame && raster) owner?.setMark(roundMark(time, shownTime, markStep(shownTime, { columns: raster.columns, ratio })));
+    },
     look, box: { visible: boxVisible, restore: () => write() },
     painted: frame => {
       if (!drawn) return;
       shown = { ...shown, time: host.savedTime(), topRowId: shown.topRowId ?? drawn.layout.rows[0]?.id ?? null };
+      state.onMarkFrame?.(frame);
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown, frame.view);
     },
@@ -954,6 +963,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const revised = next.data.revision !== last.data.revision;
     const timeBoundsChanged = next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan;
     if (timeBoundsChanged && !revised) owner?.cancelHold('overview');
+    if (!next.onMarkFrame && last.onMarkFrame) owner?.cancelHold('mark');
     if (!next.onOverviewDisplay && last.onOverviewDisplay) owner?.cancelHold('overview');
     if (revised) {
       // End the old gesture without recording a step or giving its range to the new query.
@@ -1022,6 +1032,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.stand(); fine = undefined;
     }
     if (next.paint !== last.paint) { needsSwatches = true; colors = null; host.schedule(); }
+    if (next.onMarkFrame && !last.onMarkFrame) host.schedule();
     if (next.onOverviewDisplay !== last.onOverviewDisplay) {
       publishOverviewFrame();
       if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
@@ -1220,6 +1231,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const note = id === undefined ? undefined : namedNotes?.get(id);
       if (whole !== undefined && note) return { name: `${whole} · ${note}` };
       return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+    },
+    mark: {
+      take: (release: () => void) => owner?.takeMark(release),
+      set: (time: number | null) => owner?.setMark(time),
     },
     clearHover: host.clearHover, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),

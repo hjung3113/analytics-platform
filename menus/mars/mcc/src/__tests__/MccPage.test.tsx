@@ -851,3 +851,10 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
   load(async req => fixture(req, bars ? 'bars' : 'empty'), [EQ], { to: SHORT_TO });
   await wait(() => expect([...host.querySelectorAll('[role="status"] span')].some(node => node.textContent === count)).toBe(true));
 });
+
+it('enables the marked-time slider in the main Motion timeline', async () => {
+  load(async req => fixture(req), [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  const mark = plot()?.querySelector<HTMLElement>('[role="slider"][aria-label="시각 선"]');
+  expect(mark?.getAttribute('aria-valuetext')).toBe('없음');
+});

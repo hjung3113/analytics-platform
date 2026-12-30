@@ -96,6 +96,8 @@ export type TimelineScene = {
   /** Whether the painted picture can recheck a stationary pointer without weighing bars. */
   exactHits?: () => boolean;
   press: (x: number, y: number) => void;
+  hasAxisPress?: () => boolean;
+  axisPress?: (time: number, frame: TimelineFrame) => void;
   /** A frame was drawn. */
   painted?: (frame: TimelineFrame) => void;
   /** The timeline container resized or its scrollbar changed. */
@@ -165,7 +167,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   let hoverPoint: { clientX: number; clientY: number } | null = null;
   type Drag = {
     pointer: number; /** The canvas that holds the pointer. */ on: HTMLCanvasElement; part: TimelinePart; /** Decided when the pointer went down, by its keys. */ gesture: TimelineGesture;
-    x: number; y: number; time: number; view: [number, number]; plotWidth: number; plotLeft: number; moved: boolean;
+    x: number; y: number; time: number; view: [number, number]; plotWidth: number; plotLeft: number; moved: boolean; axisPress: boolean;
     /** The range to go back to when the drag is cancelled. */ range: AxisRange | null; rowHeight: number; hold?: ViewHold;
   };
   let drag: Drag | null = null;
@@ -501,6 +503,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const held: Drag = {
       pointer: event.pointerId, on, part, gesture, x: event.clientX, y: event.clientY, time: timeAt(drawn.raster ? on : canvas, event.clientX, from, plotWidth, plotLeft), view: [...from], plotWidth, plotLeft, moved: false,
       range, rowHeight: analysis?.rowHeight() ?? 0,
+      axisPress: event.button === 0 && part === 'axis' && gesture === 'time.zoom' && scene.hasAxisPress?.() === true,
     };
     if (analysis) {
       // The settings dialog gives its confirmation the first Escape before asking the attached view to cancel.
@@ -532,6 +535,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function dragTo(held: Drag, event: PointerEvent) {
     const byX = event.clientX - held.x, byY = event.clientY - held.y, { gesture } = held;
+    if (held.axisPress && Math.abs(byY) > RANGE_BRUSH_DRAG_THRESHOLD) held.axisPress = false;
     if (!held.moved) {
       const far = analysis && gesture === 'press' ? Math.max(Math.abs(byX), Math.abs(byY)) : gesture === 'rows.zoom' ? Math.abs(byY) : gesture === 'both.zoom' ? Math.max(Math.abs(byX), Math.abs(byY)) : Math.abs(byX);
       if (far <= RANGE_BRUSH_DRAG_THRESHOLD) return;
@@ -570,6 +574,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (held.moved && event.type === 'pointerup') brush.onSelect(held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft));
+    } else if (!held.moved && held.axisPress && drawn && event.type === 'pointerup'
+      && Math.max(Math.abs(event.clientX - held.x), Math.abs(event.clientY - held.y)) <= RANGE_BRUSH_DRAG_THRESHOLD) {
+      scene.axisPress?.(timeAt(axis, event.clientX, drawn.view, drawn.plotWidth, drawn.gutter), drawn);
     } else if (!held.moved && held.part === 'plot' && event.type === 'pointerup') {
       const bounds = canvas.getBoundingClientRect(); const x = event.clientX - bounds.left;
       if (!drawn || !inRight(x, drawn)) scene.press(x, event.clientY - bounds.top);

@@ -28,6 +28,8 @@ import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent 
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
+import { TimelineMark, type TimelineMarkHandle } from './timeline/TimelineMarkLabel';
+import type { TimelineFrame } from './timeline/timelineHost';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
@@ -49,6 +51,8 @@ import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
 
 export type TimelineProps = {
+  /** Lets a person mark a time shared with the overview and time scatter. Off by default. */
+  timeMark?: boolean;
   ariaLabel: string;
   /** The bars, by chunk of time. Memoize each layer: a new object of one layer redoes the work of that layer only. */
   data: TimelineData;
@@ -170,6 +174,9 @@ export function Timeline(props: TimelineProps) {
   }, []);
   const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
   const [overviewUnavailable, setOverviewUnavailable] = useState(false);
+  const mark = useRef<TimelineMarkHandle>(null);
+  const markInput = useCallback(() => engine.current?.mark, []);
+  const paintMark = useCallback((frame: TimelineFrame | null) => { mark.current?.paint(frame); }, []);
   const overviewInput = useCallback(() => engine.current?.overview, []);
   const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   useLayoutEffect(() => {
@@ -285,6 +292,7 @@ export function Timeline(props: TimelineProps) {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
+    onMarkFrame: props.timeMark ? paintMark : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
@@ -341,17 +349,27 @@ export function Timeline(props: TimelineProps) {
   }
   const escape = useRef({ endDrag, endPlace });
   useLayoutEffect(() => { escape.current = { endDrag, endPlace }; });
-  useLayoutEffect(() => view.onEscape({
-    endDrag: () => escape.current.endDrag(),
-    endPlace: () => root.current !== null && root.current.contains(document.activeElement) && escape.current.endPlace(),
-  }), [view]);
+  useLayoutEffect(() => {
+    const target = {
+      endDrag: () => escape.current.endDrag(),
+      endPlace: () => root.current !== null && root.current.contains(document.activeElement) && escape.current.endPlace(),
+    };
+    const withMark = {
+      ...target,
+      markFocused: () => mark.current?.focused() ?? false,
+      endMark: () => mark.current?.clear() ?? false,
+    };
+    const off = view.onEscape(attached === view ? withMark : target);
+    const offAttached = attached !== view && props.timeMark ? attached.onEscape(withMark) : undefined;
+    return () => { off(); offAttached?.(); };
+  }, [view, attached, props.timeMark]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
-    if (onPlot && key === 'Escape') {
+    if (key === 'Escape' && (onPlot || mark.current?.focused())) {
       // With nothing to end the key is left to the panel around it.
-      if (endDrag() || endPlace()) { event.preventDefault(); event.stopPropagation(); }
+      if (props.timeMark ? attached.escape() : endDrag() || endPlace()) { event.preventDefault(); event.stopPropagation(); }
       return;
     }
     if (!onPlot && (key === ' ' || key === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;
@@ -386,6 +404,7 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
+    if (props.timeMark && attached.holding) return;
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
@@ -442,7 +461,7 @@ export function Timeline(props: TimelineProps) {
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
-    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} />
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} timeMark={props.timeMark} />
     <TimelineViewTools view={attached} keymap={keymap} lang={lang} toggleAllRows={toggleAllRows}
       table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
@@ -477,6 +496,7 @@ export function Timeline(props: TimelineProps) {
         {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
           <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
             {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
+            {props.timeMark && <TimelineMark ref={mark} root={root} view={attached} input={markInput} />}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
             <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
@@ -499,7 +519,7 @@ export function Timeline(props: TimelineProps) {
           </div>
         </div>}
         {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={view}
-          input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
+          timeMark={props.timeMark} input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={plot?.gutter ?? NAME_GUTTER} plotWidth={plot?.width} columns={plot?.columns} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
           gapName={props.gapName} leastSpan={props.leastSpan} />}

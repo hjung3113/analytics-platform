@@ -39,6 +39,7 @@ export type ScatterTimeViewBinding = {
   sync: () => void;
   /** Updates the resolved chart keymap without tearing down listeners. */
   setKeymap: (next: ChartKeymap) => void;
+  setMarkVisible: (visible: boolean) => void;
   destroy: () => void;
 };
 
@@ -62,6 +63,46 @@ export function bindScatterTimeView(
   let faded = false;
   let fadeTimer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
+  let line: HTMLDivElement | undefined;
+  let markVisible = true;
+  let markFrame: number | null = null;
+  let drawn: ReturnType<typeof drawnTimes.get>;
+  let grid: ReturnType<typeof chartGridRect>;
+
+  function paintMark() {
+    const time = drawn?.time, mark = store.mark;
+    if (!markVisible || !grid || grid.width < 1 || grid.height <= 0 || !store.limits || !time || mark === null || mark < time[0] || mark > time[1] || time[1] <= time[0]) {
+      if (line) line.style.visibility = 'hidden';
+      return;
+    }
+    if (!line) {
+      line = dom.ownerDocument.createElement('div');
+      line.dataset.scatterTimeMark = '';
+      line.setAttribute('aria-hidden', 'true');
+      line.className = 'pointer-events-none absolute left-0 top-0 w-px bg-chart-selection-outline';
+      dom.append(line);
+    }
+    const x = grid.x + Math.min(grid.width - 1, (mark - time[0]) / (time[1] - time[0]) * grid.width);
+    line.style.transform = `translate(${x}px, ${grid.y}px)`;
+    line.style.height = `${grid.height}px`;
+    line.style.visibility = 'visible';
+  }
+
+  function afterDraw() {
+    const picture = drawnTimes.get(dom);
+    if (drawn === picture) return;
+    drawn = picture;
+    grid = drawn?.time ? chartGridRect(instance) : undefined;
+    paintMark();
+  }
+
+  const unsubMark = store.subscribeMark(() => {
+    markFrame ??= requestAnimationFrame(() => {
+      markFrame = null;
+      paintMark();
+    });
+  });
+  instance.on?.('rendered', afterDraw);
 
   function cancelFadeTimer() {
     if (fadeTimer !== null) { clearTimeout(fadeTimer); fadeTimer = null; }
@@ -103,6 +144,8 @@ export function bindScatterTimeView(
       instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
       instance.getZr().flush();
     }
+    afterDraw();
+    paintMark();
     updateBehind();
   }
 
@@ -169,6 +212,10 @@ export function bindScatterTimeView(
     dom.style.opacity = '';
     dom.style.transition = '';
     dom.removeEventListener('transitionend', onTransitionEnd);
+    instance.off?.('rendered', afterDraw);
+    unsubMark();
+    if (markFrame !== null) cancelAnimationFrame(markFrame);
+    line?.remove();
     unsubFrame();
     unsubView();
     unsubPlot();
@@ -182,6 +229,11 @@ export function bindScatterTimeView(
   return {
     sync,
     setKeymap(next: ChartKeymap) { if (!destroyed) keymap = next; },
+    setMarkVisible(visible) {
+      if (destroyed || markVisible === visible) return;
+      markVisible = visible;
+      paintMark();
+    },
     destroy,
   };
 }

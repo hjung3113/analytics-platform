@@ -12,7 +12,7 @@ import { overviewKeyLabels } from './timelineKeys';
 type ToolAction = 'time.zoomIn' | 'time.zoomOut' | 'view.all' | 'rows.taller' | 'rows.shorter' | 'undo';
 type Language = 'ko' | 'en';
 
-export function TimelineHelp({ keymap, lang, descriptionId, overview }: { keymap: ChartKeymap; lang: Language; descriptionId: string; overview: boolean }) {
+export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark }: { keymap: ChartKeymap; lang: Language; descriptionId: string; overview: boolean; timeMark?: boolean }) {
   const m = useMessages(CHART_MESSAGES);
   const line = (...ids: ChartActionId[]) => ids.flatMap(id => {
     const binding = keymap.bindings.get(id);
@@ -24,12 +24,13 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview }: { keymap
   const groups = [
     { heading: m('timelineHelpMouse'), lines: [
       line('time.zoom'), line('rows.zoom'), line('both.zoom'), line('time.pan'), line('range.pick', 'view.drag'),
-      m('timelineHelpTimeAxis'), m('timelineHelpRowNames'), m('timelineHelpDoubleClick'),
+      m('timelineHelpTimeAxis'), timeMark ? m('timelineMarkMouse') : '', m('timelineHelpRowNames'), m('timelineHelpDoubleClick'),
       overview ? m('timelineOverviewMouse', { strip: m('timelineOverview') }) : '',
     ] },
     { heading: m('timelineHelpKeyboard'), lines: [
       zoom, line('rows.taller', 'rows.shorter'),
       [`${bindingLabel(VIEW_UNDO_BINDING, lang)}: ${m('timelineUndo')}`, line('view.all')].filter(Boolean).join(' · '),
+      timeMark ? m('timelineMarkKeys') : '',
       m('timelineHelpNavigate'), m('timelineHelpEnter'), m('timelineHelpRange'), m('timelineHelpEscape'),
       overview ? m('timelineOverviewKeys', { ...overviewKeyLabels(lang), strip: m('timelineOverview') }) : '',
     ] },

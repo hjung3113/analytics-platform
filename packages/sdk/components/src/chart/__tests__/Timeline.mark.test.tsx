@@ -1,0 +1,357 @@
+import { Profiler } from 'react';
+import { I18nProvider } from '@ap/kernel';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Timeline, type TimelineProps } from '../Timeline';
+import { escapeTimeline, TimelineViewStore } from '../timeline/timelineView';
+import { recordingContext, type Op } from './laneTimelineLod.helpers';
+import { installTimelineScrollBox } from './timelineScrollBox.helpers';
+
+const domain: [number, number] = [0, 424_000];
+const data = { revision: 'query', domain, chunks: [{
+  key: 'chunk', from: domain[0], to: domain[1], carried: 0,
+  start: Float64Array.of(30_000), end: Float64Array.of(150_000), barId: () => 'bar',
+}] };
+const rows = { rows: [{ id: 'row', label: 'Row' }], placements: new Map([
+  ['chunk', { bar: Uint32Array.of(0), row: Uint32Array.of(0) }],
+]) };
+const paint = { palette: [{ colorToken: 'chart-series-1' as const, label: 'Bars', emphasis: false }], colorOf: new Map() };
+const calls: Op[] = [];
+let latestFrame = 0;
+let frames: Map<number, FrameRequestCallback>;
+let layout: ReturnType<typeof installTimelineScrollBox>;
+let width = 600;
+function flush() {
+  act(() => {
+    for (let i = 0; i < 8 && frames.size; i++) {
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(run => run(0));
+    }
+  });
+}
+
+beforeEach(() => {
+  calls.length = 0; width = 600; frames = new Map();
+  layout = installTimelineScrollBox();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { frames.set(++latestFrame, run); return latestFrame; });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(name: string, init: PointerEventInit) {
+      super(name, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  });
+  vi.stubGlobal('ImageData', class {
+    readonly data: Uint8ClampedArray;
+    constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => recordingContext(calls) as never);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 200));
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+});
+afterEach(() => { cleanup(); layout.restore(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const tree = (view: TimelineViewStore, props?: Partial<TimelineProps>) =>
+  <I18nProvider><Timeline ariaLabel="Timeline" data={data} rows={rows} paint={paint} view={view} {...props} /></I18nProvider>;
+function setup(props?: Partial<TimelineProps>) {
+  const view = new TimelineViewStore();
+  const result = render(tree(view, { timeMark: true, ...props }));
+  flush();
+  const axis = result.container.querySelector('canvas')!;
+  return { ...result, axis, view };
+}
+const slider = () => screen.getByRole('slider', { name: '시각 선' });
+const line = () => document.querySelector<HTMLElement>('[data-timeline-mark-line]')!;
+const region = () => screen.getByRole('region', { name: 'Timeline' });
+const point = (clientX: number, other: PointerEventInit = {}) => ({ clientX, clientY: 12, button: 0, buttons: 1, ...other });
+function press(on: Element, from: number, to = from, other?: PointerEventInit) {
+  fireEvent.pointerDown(on, point(from, other));
+  fireEvent.pointerUp(on, point(to, other));
+  flush();
+}
+function key(on: Element, code: string, options?: KeyboardEventInit) {
+  fireEvent.keyDown(on, { key: code, code, ...options });
+  flush();
+}
+
+it('opts in without changing the off-axis press or snapshot', () => {
+  const { axis, view } = setup({ timeMark: false });
+  const before = view.get();
+  press(axis, 250);
+  expect(screen.queryByRole('slider', { name: '시각 선' })).toBeNull();
+  expect(line()).toBeNull();
+  expect(view.get()).toEqual(before);
+  expect(view.mark).toBeNull();
+});
+
+it('marks the axis release and keeps larger axis drags as view zooms', () => {
+  const { axis, view } = setup();
+  const before = view.get();
+  const move = vi.fn();
+  view.onMove(move);
+  press(axis, 250, 253);
+  expect(view.mark).toBe(77_000);
+  expect(view.get()).toEqual(before);
+  expect(move).not.toHaveBeenCalled();
+  expect(slider().getAttribute('aria-valuetext')).toBe('1970-01-01 00:01:17');
+  expect(slider().textContent).toBe('00:01:17');
+  fireEvent.pointerDown(axis, point(250));
+  fireEvent.pointerMove(axis, point(289));
+  fireEvent.pointerUp(axis, point(289));
+  flush();
+  expect(view.get().time).not.toBeNull();
+  expect(view.mark).toBe(77_000);
+});
+
+it.each([{ x: 100 }, { x: 250, button: 2 }, { x: 250, isPrimary: false }])('ignores corner and other presses %o', ({ x, ...other }) => {
+  const { axis, view } = setup();
+  press(axis, x, x, other);
+  expect(view.mark).toBeNull();
+});
+
+it('moves the label by its displacement with zero React commits and canvas calls until release', () => {
+  const view = new TimelineViewStore();
+  const onRender = vi.fn();
+  const result = render(<Profiler id="time mark" onRender={onRender}>{tree(view, { timeMark: true })}</Profiler>);
+  flush();
+  press(result.container.querySelector('canvas')!, 250);
+  press(slider(), 260);
+  expect(document.activeElement).toBe(slider());
+  expect(view.mark).toBe(74_000);
+  fireEvent.pointerDown(slider(), point(260));
+  const spoken = slider().getAttribute('aria-valuetext');
+  onRender.mockClear();
+  calls.length = 0;
+  fireEvent.pointerMove(slider(), point(290));
+  flush();
+  expect(view.mark).toBe(104_000);
+  expect(slider().getAttribute('aria-valuetext')).toBe(spoken);
+  expect(onRender).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(0);
+  fireEvent.pointerUp(slider(), point(291));
+  flush();
+  expect(view.mark).toBe(105_000);
+  expect(slider().getAttribute('aria-valuetext')).not.toBe(spoken);
+});
+
+it.each(['Escape', 'blur', 'pointercancel', 'lostpointercapture', 'second pointer', 'document hidden', 'settings'])('restores a cancelled label drag (%s)', (reason) => {
+  const { axis, view } = setup();
+  press(axis, 250);
+  fireEvent.pointerDown(slider(), point(250));
+  fireEvent.pointerMove(slider(), point(350));
+  flush();
+  expect(view.mark).toBe(174_000);
+  if (reason === 'Escape') key(slider(), reason);
+  else if (reason === 'blur') fireEvent.blur(window);
+  else if (reason === 'lostpointercapture') fireEvent(slider(), new PointerEvent(reason, point(350, { bubbles: true })));
+  else if (reason === 'second pointer') fireEvent.pointerDown(axis, point(300, { pointerId: 2 }));
+  else if (reason === 'document hidden') {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    fireEvent(document, new Event('visibilitychange'));
+  } else if (reason === 'settings') act(() => { expect(escapeTimeline(view)).toBe(true); });
+  else fireEvent.pointerCancel(slider(), point(350));
+  flush();
+  expect(view.mark).toBe(74_000);
+});
+
+it.each([
+  ['ArrowLeft', false, 211_000], ['ArrowDown', false, 211_000],
+  ['ArrowRight', false, 213_000], ['ArrowUp', false, 213_000],
+  ['ArrowLeft', true, 202_000], ['ArrowRight', true, 222_000],
+  ['Home', false, 0], ['End', false, 424_000],
+  ['Escape', false, null], ['Delete', false, null], ['Backspace', false, null],
+] as const)('handles %s (Shift %s) independently of the view', (code, shiftKey, expected) => {
+  const { view } = setup();
+  const before = view.get();
+  expect(slider().getAttribute('aria-valuetext')).toBe('없음');
+  act(() => { slider().focus(); });
+  key(slider(), 'ArrowRight');
+  expect(view.mark).toBe(212_000);
+  key(slider(), code, { shiftKey });
+  expect(view.mark).toBe(expected);
+  expect(view.get()).toEqual(before);
+  expect(document.activeElement).toBe(expected === null ? region() : slider());
+});
+
+it('clears the bar and mark one at a time, giving an axis-focused mark priority', () => {
+  const select = vi.fn();
+  const { axis, view } = setup({ onSelectBar: select });
+  press(axis, 250);
+  press(screen.getByRole('img', { name: 'Timeline' }), 250);
+  expect(select).toHaveBeenLastCalledWith('bar');
+  key(region(), 'Escape');
+  expect(select).toHaveBeenLastCalledWith(null);
+  expect(view.mark).toBe(74_000);
+  key(region(), 'Escape');
+  expect(view.mark).toBeNull();
+  press(axis, 250);
+  press(screen.getByRole('img', { name: 'Timeline' }), 250);
+  act(() => slider().focus());
+  key(slider(), 'Escape');
+  expect(view.mark).toBeNull();
+  expect(select).toHaveBeenLastCalledWith('bar');
+});
+
+it('keeps the strip mark with an offscreen plot mark and removes both on a new query', () => {
+  const { axis, view, rerender } = setup({ overview: true });
+  press(axis, 250);
+  const strip = document.querySelector<HTMLElement>('[data-timeline-overview-mark]')!;
+  expect(strip.style.visibility).toBe('visible');
+  act(() => { view.set({ time: [150_000, 250_000] }); });
+  flush();
+  expect(line().style.visibility).toBe('hidden');
+  expect(strip.style.visibility).toBe('visible');
+  rerender(tree(view, { timeMark: true, overview: true, data: { ...data, revision: 'next' } }));
+  flush();
+  expect(view.mark).toBeNull();
+  expect(strip.style.visibility).toBe('hidden');
+});
+
+it.each([1, 1.25, 1.6, 2])('uses the painted device column across zoom, pan and resize at DPR %s', ratio => {
+  vi.stubGlobal('devicePixelRatio', ratio);
+  const { axis, view } = setup();
+  press(axis, 352);
+  const time = view.mark!;
+  expect(time).toBeGreaterThan(0);
+  const check = () => {
+    const plot = view.plot!;
+    const painted = view.movingTime!;
+    const origin = Math.round(plot.plotLeft * ratio);
+    const columns = axis.width - origin;
+    const column = origin + Math.floor((time - painted[0]) / (painted[1] - painted[0]) * columns);
+    expect(line().style.transform).toBe(`translateX(${column / ratio}px)`);
+    expect(parseFloat(line().style.width) * ratio).toBeCloseTo(1);
+  };
+  check();
+  act(() => view.set({ time: [50_000, 350_000] })); flush();
+  check();
+  act(() => view.set({ time: [100_000, 400_000] })); flush();
+  check();
+  width = 721.4;
+  fireEvent.resize(window);
+  flush();
+  expect(axis.width).toBe(Math.floor(width * ratio));
+  check();
+});
+
+it.each(['Home', 'End'])('keeps the label and clear control inside the plot at %s without shifting the text', code => {
+  const { view } = setup();
+  const knob = slider(), box = knob.parentElement!;
+  act(() => knob.focus());
+  key(knob, code);
+  const before = [box.style.transform, line().style.transform];
+  const button = document.querySelector<HTMLButtonElement>('button[aria-label="지우기"]')!;
+  fireEvent.pointerEnter(knob);
+  expect([box.style.transform, line().style.transform]).toEqual(before);
+  const left = parseFloat(box.style.transform.slice('translateX('.length));
+  const labelWidth = parseFloat(box.style.getPropertyValue('--timeline-mark-label-width'));
+  const buttonLeft = left + parseFloat(box.style.getPropertyValue('--timeline-mark-clear'));
+  expect(Math.min(left, buttonLeft)).toBeGreaterThanOrEqual(view.plot!.plotLeft);
+  expect(Math.max(left + labelWidth, buttonLeft + 28)).toBeLessThanOrEqual(view.plot!.plotLeft + view.plot!.plotWidth);
+  fireEvent.click(button);
+  flush();
+  expect(view.mark).toBeNull();
+  expect(document.activeElement).toBe(region());
+});
+
+it('keeps bar choice, tooltip, range and context menu active at the time under the line', () => {
+  const onSelectBar = vi.fn(), onRangeChange = vi.fn(), onBarMenu = vi.fn();
+  const { axis } = setup({ onSelectBar, onRangeChange, onBarMenu });
+  press(axis, 250);
+  const canvas = screen.getByRole('img', { name: 'Timeline' });
+  fireEvent.pointerMove(canvas, point(250, { buttons: 0 }));
+  flush();
+  expect(screen.getByText(/Row · .*Bars/)).toBeTruthy();
+  press(canvas, 250);
+  expect(onSelectBar).toHaveBeenLastCalledWith('bar');
+  fireEvent.contextMenu(canvas, point(250, { button: 2, buttons: 2 }));
+  expect(onBarMenu).toHaveBeenCalledWith('bar', { x: 250, y: 12 });
+  fireEvent.pointerDown(canvas, point(245));
+  fireEvent.pointerMove(canvas, point(270));
+  fireEvent.pointerUp(canvas, point(270));
+  expect(onRangeChange).toHaveBeenLastCalledWith([69_000, 94_000]);
+});
+
+it('restores the pre-drag mark when hidden and paints it again when reopened', () => {
+  const view = new TimelineViewStore();
+  const panel = (hidden = false) => <div hidden={hidden}>{tree(view, { timeMark: true })}</div>;
+  const { container, rerender } = render(panel());
+  flush();
+  press(container.querySelector('canvas')!, 250);
+  fireEvent.pointerDown(slider(), point(250));
+  fireEvent.pointerMove(slider(), point(350));
+  flush();
+  expect(view.mark).toBe(174_000);
+  rerender(panel(true));
+  fireEvent.resize(window);
+  flush();
+  expect(view.mark).toBe(74_000);
+  expect(line().style.visibility).toBe('hidden');
+  rerender(panel());
+  fireEvent.resize(window);
+  flush();
+  expect(line().style.visibility).toBe('visible');
+  expect(line().style.transform).toBe('translateX(250px)');
+});
+
+it('does not let the wheel or chart shortcuts move the view during a label hold', () => {
+  const { axis, view } = setup();
+  const original = view.get();
+  press(axis, 250);
+  fireEvent.pointerDown(slider(), point(250));
+  fireEvent.pointerMove(slider(), point(350));
+  const canvas = screen.getByRole('img', { name: 'Timeline' });
+  fireEvent.wheel(canvas, { clientX: 300, clientY: 12, deltaY: -100, ctrlKey: true });
+  key(slider(), 'Equal', { key: '+' });
+  key(slider(), 'ArrowUp', { shiftKey: true });
+  key(slider(), 'KeyZ', { key: 'z', ctrlKey: true });
+  expect(view.get()).toEqual(original);
+  fireEvent.pointerUp(slider(), point(350));
+  flush();
+  key(slider(), 'Equal', { key: '+' });
+  expect(view.get().time).not.toBeNull();
+});
+
+it('keeps the previous mark when the component unmounts mid-drag and then returns', () => {
+  const { axis, view, unmount } = setup();
+  press(axis, 250);
+  fireEvent.pointerDown(slider(), point(250));
+  fireEvent.pointerMove(slider(), point(350));
+  expect(view.mark).toBe(174_000);
+  unmount();
+  expect(view.mark).toBe(74_000);
+  render(tree(view, { timeMark: true }));
+  flush();
+  expect(line().style.transform).toBe('translateX(250px)');
+});
+
+it('brings an out-of-view mark back to the nearer end before taking a step', () => {
+  const { axis, view } = setup();
+  press(axis, 250);
+  act(() => view.set({ time: [100_000, 300_000] }));
+  flush();
+  expect(line().style.visibility).toBe('hidden');
+  act(() => slider().focus());
+  key(slider(), 'ArrowRight');
+  expect(view.mark).toBe(100_000);
+  expect(line().style.visibility).toBe('visible');
+});
+
+it.each(['Escape', 'pointercancel', 'vertical travel'])('does not mark or zoom after a cancelled axis press (%s)', reason => {
+  const { axis, view } = setup();
+  const untouched = view.get();
+  press(axis, 250);
+  fireEvent.pointerDown(axis, point(350));
+  if (reason === 'Escape') key(region(), reason);
+  else if (reason === 'pointercancel') fireEvent.pointerCancel(axis, point(350));
+  else fireEvent.pointerMove(axis, point(350, { clientY: 25 }));
+  fireEvent.pointerUp(axis, point(350));
+  flush();
+  expect(view.mark).toBe(74_000);
+  expect(view.get()).toEqual(untouched);
+});

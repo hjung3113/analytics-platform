@@ -629,6 +629,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   useEffect(() => {
     scatterTimeBinding.current?.setKeymap(scatterKeymap);
   }, [scatterKeymap, timeView, hasTimeScatter, instanceReady]);
+  useEffect(() => {
+    scatterTimeBinding.current?.setMarkVisible(!table);
+  }, [table, timeView, hasTimeScatter, empty, instanceReady]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
     ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, noDataLabel: m('chartNoData').toLowerCase(), unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
     : m('chartDonutSummary', { count: rows.length, total: valueWithUnit(format(total), unit) }));
