@@ -1,4 +1,3 @@
-import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
@@ -324,14 +323,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       onSelectionChange,
     },
   );
-  const detailOptions = taskDetailQueryOptions(selectedId);
-  const detailQuery = useQuery({ ...detailOptions, enabled: selectedId !== null });
-  const detailRead = useQueryReadResult(detailQuery, detailOptions);
-  function taskTarget(id: string) {
-    return fromConfirmed({ board: { confirmed: data.confirmedItems } }, ({ board }) =>
-      board.find((task) => task.id === id)) ??
-      fromConfirmed({ detailRead }, ({ detailRead }) => detailRead.id === id ? detailRead : undefined);
-  }
+  const detailQuery = useQuery({ ...taskDetailQueryOptions(selectedId), enabled: selectedId !== null });
   React.useEffect(() => {
     const detail = detailQuery.data;
     const outOfScope =
@@ -488,7 +480,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       : null;
   const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
-    const task = taskTarget(taskId);
+    const task =
+      items.find((item) => item.id === taskId) ??
+      (detailQuery.data?.id === taskId ? detailQuery.data : undefined);
     const nextStatus: Partial<Record<TaskStatus, TaskStatus>> = {
       backlog: 'todo',
       todo: 'doing',
@@ -497,7 +491,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       done: 'released',
       reopened: 'todo',
     };
-    const next = task && nextStatus[task.value.status];
+    const next = task && nextStatus[task.status];
     if (task && next) {
       keyboardFocus.replaceTask(taskId);
       mutation.mutate({ task, status: next });

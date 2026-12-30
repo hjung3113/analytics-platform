@@ -1,4 +1,3 @@
-import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -161,7 +160,7 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
 
     let pendingWrite!: Promise<unknown>;
     act(() => {
-      pendingWrite = transition.mutateAsync({ task: confirmedFixture(TASK_DETAIL), status: 'doing' });
+      pendingWrite = transition.mutateAsync({ task: TASK_DETAIL, status: 'doing' });
     });
     await waitFor(() => expect(patchStarted).toBe(true));
 
@@ -245,7 +244,7 @@ describe('useTaskStatusTransition detail cache refusal handling', () => {
 
     expect(queryClient.getQueryData(DETAIL_KEY)).toBeUndefined();
     await act(async () => {
-      await transition.mutateAsync({ task: confirmedFixture(TASK_DETAIL), status: 'doing' });
+      await transition.mutateAsync({ task: TASK_DETAIL, status: 'doing' });
     });
     expect(queryClient.getQueryData(DETAIL_KEY)).toBeUndefined();
 

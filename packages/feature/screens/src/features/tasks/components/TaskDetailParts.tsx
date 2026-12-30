@@ -370,7 +370,7 @@ export function useTaskDetailParts({
                     value={task.status}
                     disabled={!statusTarget || statusTransition.isPending}
                     onValueChange={(status) => {
-                      if (statusTarget) statusTransition.mutate({ task: statusTarget, status: status as TaskStatus });
+                      if (statusTarget) statusTransition.mutate({ task: statusTarget.value, status: status as TaskStatus });
                     }}
                   >
                     <SelectTrigger
@@ -597,8 +597,7 @@ export function useTaskDetailParts({
                 type="button"
                 variant="primary"
                 className="w-full"
-                disabled={!canManageAssignment}
-                onClick={() => { if (canManageAssignment) onMoveToNextStatus(task.id); }}
+                onClick={() => onMoveToNextStatus(task.id)}
               >
                 <ArrowRight className="h-4 w-4" />
                 다음 상태로 이동

@@ -1,9 +1,10 @@
 import { getTask, listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
-import { ME_QUERY_KEY } from '../../../../lib/api/me';
+import { ME_QUERY_KEY, meBridgeQueryOptions } from '../../../../lib/api/me';
 import { ApiError } from '../../../../lib/api/types';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { retireRefusedAnswers } from '../../../../lib/query/read-retention';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
-import type { TaskStatus } from '@ap/feature-shared';
+import type { TaskDetailDto, TaskStatus } from '@ap/feature-shared';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
@@ -1153,6 +1154,64 @@ describe('TaskBoardRoute keyboard dragging', () => {
     );
     await within(screen.getByLabelText('진행 중 열')).findByRole('button', { name: /TASK-1000:/ });
     expect(document.body).toHaveFocus();
+  });
+
+  it('advances from the displayed column when the drawer is used during a pending drag save', async () => {
+    const review: TaskDetailDto = { ...task, status: 'review', source: null };
+    let rejectDrag!: (error: Error) => void;
+    let resolveNext!: (result: TaskDetailDto) => void;
+    vi.mocked(updateTaskStatus)
+      .mockClear()
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { rejectDrag = reject; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveNext = resolve; }));
+    vi.mocked(getTask).mockClear().mockResolvedValue({ ...task, source: null });
+    const client = createFeatureQueryClient();
+    await client.fetchQuery({
+      ...meBridgeQueryOptions(),
+      queryFn: async () => ({
+        actor: {
+          id: task.created_by,
+          external_id: 'board-admin',
+          email: 'board@example.test',
+          display_name: 'Board Admin',
+          role_level: 'admin',
+        },
+        workspace_id: task.workspace_id,
+      }),
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TaskBoardRoute selectedParam={task.id} />
+      </QueryClientProvider>,
+    );
+    const next = await screen.findByRole('button', { name: '다음 상태로 이동' });
+    expect(getTask).toHaveBeenCalledWith(task.id, expect.any(AbortSignal));
+    await startKeyboardDrag(await screen.findByRole('button', { name: /TASK-1000:/ }));
+    await aimRight(task.display_id, '할 일');
+    await aimRight(task.display_id, '진행 중');
+    dropCard();
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenNthCalledWith(
+      1, task.id, 'doing', expect.objectContaining({ ifMatch: task.updated_at }),
+    ));
+    await within(screen.getByLabelText('진행 중 열')).findByRole('button', { name: /TASK-1000:/ });
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenNthCalledWith(
+      2, task.id, review.status, expect.objectContaining({ ifMatch: task.updated_at }),
+    ));
+    expect(client.isMutating()).toBe(2);
+    await within(screen.getByLabelText('검토 열')).findByRole('button', { name: /TASK-1000:/ });
+
+    vi.mocked(listTasks).mockImplementation(boardList([review]));
+    vi.mocked(getTask).mockResolvedValue(review);
+    await act(async () => {
+      resolveNext(review);
+      rejectDrag(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale move' }));
+    });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
+    expect(within(screen.getByLabelText('검토 열')).getByRole('button', { name: /TASK-1000:/ }))
+      .toBeInTheDocument();
   });
 
   it('does not redirect focus when a same-Task next-status action supersedes a pending keyboard move', async () => {

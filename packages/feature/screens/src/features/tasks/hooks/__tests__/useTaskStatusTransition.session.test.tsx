@@ -1,4 +1,3 @@
-import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import { ApiError } from '../../../../lib/api/types';
 import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -81,7 +80,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       () => new Promise((resolve) => { finishCancellation = resolve; }),
     );
     let pending!: Promise<unknown>;
-    act(() => { pending = result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }).catch(() => undefined); });
+    act(() => { pending = result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
     await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
 
     sessionState.current = false;
@@ -115,7 +114,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       ensureColumn: () => new Promise((resolve) => { finishEnsure = () => resolve(undefined); }),
     }), { wrapper: withClient(client) });
     let pending!: Promise<unknown>;
-    act(() => { pending = hook.result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }).catch(() => undefined); });
+    act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
     await waitFor(() => expect(finishEnsure).toBeTypeOf('function'));
 
     sessionState.current = false;
@@ -154,7 +153,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       () => new Promise((resolve) => { finishCancellation = resolve; }),
     );
     let pending!: Promise<unknown>;
-    act(() => { pending = hook.result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }).catch(() => undefined); });
+    act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
     await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
 
     sessionState.current = false;
@@ -184,7 +183,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       );
       const { result, unmount, client } = setupDetail();
       let pending!: Promise<unknown>;
-      act(() => { pending = result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }).catch(() => undefined); });
+      act(() => { pending = result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
       await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
 
       sessionState.current = false;
@@ -216,7 +215,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     );
     const { result, unmount, client } = setupDetail();
     let pending!: Promise<unknown>;
-    act(() => { pending = result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }); });
+    act(() => { pending = result.current.mutateAsync({ task, status: 'doing' }); });
     await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
     unmount();
     const returned = { ...task, status: 'doing', updated_at: '2026-12-02T00:00:00.000Z' } as TaskDto;
@@ -239,8 +238,8 @@ describe('useTaskStatusTransition session lifecycle', () => {
     let first!: Promise<unknown>;
     let second!: Promise<unknown>;
     act(() => {
-      first = result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' });
-      second = result.current.mutateAsync({ task: confirmedFixture(task), status: 'review' }).catch(() => undefined);
+      first = result.current.mutateAsync({ task, status: 'doing' });
+      second = result.current.mutateAsync({ task, status: 'review' }).catch(() => undefined);
     });
     await waitFor(() => expect(finishes).toHaveLength(2));
     const finishFirst = finishes[0];
@@ -278,7 +277,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     const { result, client } = setupDetail();
 
     await act(async () => {
-      await result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' });
+      await result.current.mutateAsync({ task, status: 'doing' });
     });
 
     expect(client.getQueryData(detailKey)).toEqual(returned);

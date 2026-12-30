@@ -969,6 +969,8 @@ Task from its source column pages, inserts it at the destination's first-page to
 adjusts both first-page totals by one; a failure undoes only that invocation's membership and
 count delta, so a later move of another Task is never overwritten. A second move can start
 while a save is pending. Each drag sends the displayed card's version as `If-Match`.
+The Board drawer's next-status action advances the displayed card when available and
+sends that card's version. A Task outside the loaded Board uses its detail response.
 Settlement invalidates lists
 immediately but defers active list refetches until no status move remains pending or the oldest
 deferred settlement has waited 1,500 ms, whichever comes first. One timer per board is cleared

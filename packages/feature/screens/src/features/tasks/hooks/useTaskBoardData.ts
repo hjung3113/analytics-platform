@@ -1,4 +1,3 @@
-import { useQueryReadResult } from '../../../lib/query/use-read';
 import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
@@ -142,8 +141,7 @@ function useBoardColumn(
     [query.data],
   );
   const total = query.data?.pages[0]?.page?.total;
-  const confirmed = useQueryReadResult(query, options).confirmed;
-  return { status, query, items, total, confirmed };
+  return { status, query, items, total };
 }
 
 /**
@@ -204,11 +202,7 @@ export function useTaskBoardData({
       openItems,
     ],
   );
-  const confirmedOpen = useQueryReadResult(openSet, { queryKey: openKey }).confirmed;
-  const confirmedItems = statusGrouping
-    ? columns.flatMap(({ confirmed }) => confirmed?.pages.flatMap((page) => page.items) ?? [])
-    : confirmedOpen?.items ?? NO_TASKS;
-  return { columns, openSet, openItems, openKey, loaded, confirmedItems };
+  return { columns, openSet, openItems, openKey, loaded };
 }
 
 /** Operational totals: board scope and `q` only, never the personal filters. */

@@ -112,7 +112,7 @@ const repairs = [
     name: 'Task status transition',
     useRepair: () => {
       const mutation = useTaskStatusTransition({ mode: 'open', openKey: ['tasks'] });
-      return () => mutation.mutate({ task: confirmedFixture(task), status: 'released' });
+      return () => mutation.mutate({ task, status: 'released' });
     },
     body: { status: 'released' },
     response: { ...task, status: 'released', source: null },
@@ -236,9 +236,9 @@ it('a superseded successful Task status transition still invalidates recovery', 
     () => useTaskStatusTransition({ mode: 'open', openKey: ['tasks'] }),
     { wrapper },
   );
-  act(() => result.current.mutate({ task: confirmedFixture(task), status: 'doing' }));
+  act(() => result.current.mutate({ task, status: 'doing' }));
   await waitFor(() => expect(pending).toHaveLength(1));
-  act(() => result.current.mutate({ task: confirmedFixture(task), status: 'released' }));
+  act(() => result.current.mutate({ task, status: 'released' }));
   await waitFor(() => expect(pending).toHaveLength(2));
   await act(async () =>
     pending[0]?.(new Response(JSON.stringify({ ...task, status: 'doing', source: null }))),
