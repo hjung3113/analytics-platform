@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Checkbox } from '../components/shadcn/checkbox.js';
 import { cn } from '../utils/cn.js';
+import { isRowPress } from './row-interaction.js';
 import { RowSelectionBar } from './RowSelectionBar.js';
 
 export type ObjectRowSeverity = 'low' | 'medium' | 'high' | 'critical';
@@ -39,15 +40,6 @@ const severityClassName: Record<ObjectRowSeverity, string> = {
   critical: 'bg-severity-critical',
 };
 
-const INTERACTIVE_CHILD_SELECTOR =
-  'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="checkbox"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="radio"], [role="switch"], [role="tab"], [tabindex]:not([tabindex="-1"])';
-
-function isNestedInteractiveTarget(target: EventTarget | null, row: HTMLElement): boolean {
-  if (!(target instanceof Element)) return false;
-  const interactive = target.closest(INTERACTIVE_CHILD_SELECTOR);
-  return interactive !== null && interactive !== row && row.contains(interactive);
-}
-
 export const ObjectRow = React.forwardRef<HTMLDivElement, ObjectRowProps>(
   (
     {
@@ -76,11 +68,11 @@ export const ObjectRow = React.forwardRef<HTMLDivElement, ObjectRowProps>(
           role: 'button' as const,
           tabIndex: 0,
           onClick(event: React.MouseEvent<HTMLDivElement>) {
-            if (isNestedInteractiveTarget(event.target, event.currentTarget)) return;
+            if (!isRowPress(event)) return;
             onClick(event);
           },
           onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-            if (event.target !== event.currentTarget) return;
+            if (event.defaultPrevented || event.target !== event.currentTarget) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               event.currentTarget.click();
