@@ -501,7 +501,7 @@ describe('#4560 rule 11 — marks without a meaning (D1, D2, D3)', () => {
 
       // 3. Click an empty place of the plot while track keeps focus -> repaints with no ring
       recorder.opsByCanvas.set(plotCanvas, []);
-      fireEvent.pointerDown(plotCanvas, { button: 0, clientX: 300, clientY: 12 });
+      fireEvent.pointerDown(plotCanvas, { button: 0, clientX: 300, clientY: 12, pointerId: 1 });
       expect((recorder.opsByCanvas.get(plotCanvas) ?? []).length).toBeGreaterThan(0);
       expect(hasFocusRing()).toBe(false);
 

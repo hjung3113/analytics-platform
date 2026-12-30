@@ -328,7 +328,8 @@ describe('SystemSwitcher keyboard and focus (06 §26, ADR-0032)', () => {
 
     open();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    fireEvent.pointerDown(document.body);
+    fireEvent.pointerDown(document.body, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(document.body);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '시스템 및 플랫폼 메뉴' })).toBeNull());
     await waitFor(() => expect(trigger()).toHaveFocus());
     (document.activeElement as HTMLElement).blur();

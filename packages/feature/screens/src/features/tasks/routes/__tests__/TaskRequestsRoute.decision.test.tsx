@@ -968,7 +968,8 @@ describe('TaskRequestsRoute decision dialogs', () => {
       } else if (dismissal === 'close icon') {
         fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
       } else {
-        fireEvent.pointerDown(document.body, { button: 0 });
+        fireEvent.pointerDown(document.body, { button: 0, pointerType: 'mouse' });
+        fireEvent.click(document.body);
       }
       await waitFor(() => expect(opener).toHaveFocus());
     },

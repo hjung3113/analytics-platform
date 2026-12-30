@@ -66,7 +66,7 @@ let sheet: HTMLStyleElement;
 beforeEach(() => {
   drawn.length = 0; observers.clear(); plot = undefined; letters = 1; panel.width = 340; reads.count = 0;
   sheet = document.head.appendChild(document.createElement('style'));
-  sheet.textContent = '.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"]{padding-bottom:4px}';
+  sheet.textContent = '*{margin:0;padding:0}.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"]{padding-bottom:4px}';
   setChartTextMeasurer(text => text.length * 6 * letters);
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
   vi.stubGlobal('ResizeObserver', class {

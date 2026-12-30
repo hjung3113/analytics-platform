@@ -265,7 +265,9 @@ it.each(['Escape', 'X', 'shortcut', 'outside'])('returns to the rail opener afte
   if (close === 'X') fireEvent.click(screen.getByRole('button', { name: '닫기' }));
   if (close === 'shortcut') fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
   if (close === 'outside') {
-    fireEvent.pointerDown(document.querySelector('.fixed.inset-0[data-state="open"]')!, { button: 0 });
+    const outside = document.querySelector('.fixed.inset-0[data-state="open"]')!;
+    fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(outside);
   }
   await waitForClose();
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -283,7 +285,11 @@ it.each(['Escape', 'X', 'shortcut', 'outside'])('returns to the pre-shortcut ele
   if (close === 'Escape') fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
   if (close === 'X') fireEvent.click(screen.getByRole('button', { name: '닫기' }));
   if (close === 'shortcut') fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-  if (close === 'outside') fireEvent.pointerDown(document.querySelector('.fixed.inset-0[data-state="open"]')!, { button: 0 });
+  if (close === 'outside') {
+    const outside = document.querySelector('.fixed.inset-0[data-state="open"]')!;
+    fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(outside);
+  }
   await waitForClose();
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(opener).toHaveFocus());

@@ -186,6 +186,7 @@ describe('FormSurface', () => {
     if (exit === 'close button') await user.click(screen.getByRole('button', { name: '닫기' }));
     if (exit === 'outside') {
       fireEvent.pointerDown(document.body, { button: 0, pointerType: 'mouse' });
+      fireEvent.click(document.body);
     }
     if (exit === 'row switch') await user.click(screen.getByRole('button', { name: 'Switch row' }));
     const prompt = await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });

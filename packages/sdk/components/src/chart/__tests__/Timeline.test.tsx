@@ -137,7 +137,12 @@ describe('compared rows', () => {
 
   it('keeps default canvas calls on mount and on time movement', () => {
     const view = new TimelineViewStore();
-    shown({ view });
+    // Freeze the font input to the original draw-call baseline.
+    render(<>
+      <style>{`[aria-label="Bars"] { font: 12px sans-serif; }`}</style>
+      {tree({ view })}
+    </>);
+    flush();
     const record = () => [...logs.values()].map(ops => ops.slice());
     const first = record();
     logs.forEach(ops => { ops.length = 0; });
@@ -148,6 +153,22 @@ describe('compared rows', () => {
       '9a7bf83dfc8ddfe851b21916a1b5f5868d62cd98156b0b296fe500cf482dd05e',
       '976a2bcc3f9bb2a696a224ce873f1000c6285472faab6eab22c31b1a146a6d63',
     ]);
+  });
+
+  it('draws the time axis with the default canvas font when computed font values are missing', () => {
+    const compute = globalThis.getComputedStyle;
+    vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = compute(element, pseudo);
+      if (element.getAttribute('aria-label') === 'Bars') {
+        Object.defineProperties(style, { fontSize: { value: '' }, fontFamily: { value: '' } });
+      }
+      return style;
+    });
+
+    shown();
+
+    const fonts = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === '=font'));
+    expect(fonts).toContainEqual(['=font', '12px sans-serif']);
   });
 
   it('keeps same-color neighbors separate when their bars are too short for a whole label', () => {
@@ -2757,8 +2778,8 @@ describe('whole-period strip', () => {
       if (focused) expect(document.activeElement === focused && strip === focused).toBe(true);
       expect(fireEvent.keyDown(strip, right)).toBe(true);
       fireEvent.keyUp(strip, right);
-      fireEvent.pointerDown(track, { clientX: 400, pointerId: 7, buttons: 1 });
-      fireEvent.pointerUp(track, { clientX: 400, pointerId: 7 });
+      fireEvent.pointerDown(track, { clientX: 400, pointerId: 1, buttons: 1 });
+      fireEvent.pointerUp(track, { clientX: 400, pointerId: 1 });
       expect(fireEvent.wheel(strip, { shiftKey: true, deltaX: 80 })).toBe(true);
       expect(view.get()).toEqual(before);
       plotTicks.length = 0;
@@ -3724,7 +3745,7 @@ describe('whole-period strip', () => {
     const rendered = shown({ view, overview: true, leastSpan: 2 * S });
     const strip = screen.getByRole('slider', { name: /^전체 기간/u });
     const track = strip.querySelector<HTMLElement>('[data-timeline-track]')!;
-    const at = (clientX: number) => ({ clientX, pointerId: 7, button: 0, buttons: 1 });
+    const at = (clientX: number) => ({ clientX, pointerId: 1, button: 0, buttons: 1 });
     const down = (x: number, target = track) => fireEvent.pointerDown(target, at(x));
     const move = (x: number) => { fireEvent.pointerMove(track, at(x)); flush(); };
     const up = (x: number) => { fireEvent.pointerUp(track, { ...at(x), buttons: 0 }); flush(); };
@@ -3823,14 +3844,14 @@ describe('whole-period strip', () => {
       down(300); move(320);
     } else {
       const x = surface === 'names' ? 20 : GUTTER + 140;
-      const start = { clientX: x, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+      const start = { clientX: x, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true };
       fireEvent.pointerDown(on, start);
       fireEvent.pointerMove(on, { ...start, clientX: x + 40, clientY: 52 });
     }
     expect(view.get()).not.toMatchObject({ time, rowHeight: 24 });
     expect(capture.size).toBe(surface === 'strip key' ? 0 : 1);
     fireEvent.pointerDown(document.body, { pointerId: 8, buttons: 1, isPrimary });
-    fireEvent.pointerUp(track, { pointerId: 7 });
+    fireEvent.pointerUp(track, { pointerId: 1 });
     flush();
     expect(view.get()).toMatchObject({ time, rowHeight: 24 });
     expect(view.steps.canGoBack()).toBe(false);
@@ -3882,13 +3903,13 @@ describe('whole-period strip', () => {
     const draft = view.get().time;
     if (input === 'plot wheel') {
       fireEvent.wheel(canvas(), { shiftKey: true, deltaX: 100 });
-      expect(capture.has(7)).toBe(true);
+      expect(capture.has(1)).toBe(true);
       expect(view.get().time).toEqual(draft);
       up(320);
       expect(view.steps.canGoBack()).toBe(true);
       fireEvent.keyDown(region(), { key: 'z', code: 'KeyZ', ctrlKey: true });
     } else if (input === 'second pointer') {
-      fireEvent.pointerDown(canvas(), { ...point(50), buttons: 1, pointerType: 'touch' });
+      fireEvent.pointerDown(canvas(), { ...point(50), pointerId: 8, buttons: 1, pointerType: 'touch', isPrimary: false });
     } else if (input === 'window blur') {
       fireEvent.blur(window);
     } else {
@@ -3946,7 +3967,7 @@ describe('whole-period strip', () => {
     }
     const plot = surface === 'axis' ? region().querySelector('canvas[aria-hidden]')! : canvas();
     if (surface === 'names' || surface === 'axis') {
-      const start = { clientX: surface === 'names' ? 20 : GUTTER + 140, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+      const start = { clientX: surface === 'names' ? 20 : GUTTER + 140, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true };
       const moved = { ...start, clientX: start.clientX + 40, clientY: 52 };
       fireEvent.pointerDown(plot, start);
       fireEvent.pointerMove(plot, moved);
@@ -4125,8 +4146,8 @@ describe('whole-period strip', () => {
     fireEvent.wheel(current!, { shiftKey: true, deltaX: 42.4 }); flush();
     expect(view.get().time).toEqual([603_500, 613_500]);
     const currentTrack = current!.querySelector('[data-timeline-track]')!;
-    fireEvent.pointerDown(currentTrack, { clientX: 200, buttons: 1 });
-    fireEvent.pointerUp(currentTrack, { clientX: 203 });
+    fireEvent.pointerDown(currentTrack, { clientX: 200, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(currentTrack, { clientX: 203, pointerId: 1 });
     flush();
     expect(view.get().time).toEqual([698 * S, 708 * S]);
     expect(old).toHaveAttribute('aria-valuenow', String(233_500));
@@ -4277,7 +4298,7 @@ describe('whole-period strip', () => {
     const { view, strip, track, down, move, time } = setup();
     down(200); move(222);
     if (method === 'Escape') fireEvent.keyDown(strip, { key: 'Escape' });
-    else fireEvent[method](track, { pointerId: 7 });
+    else fireEvent[method](track, { pointerId: 1 });
     flush();
     expect(view.get().time).toEqual(time);
     expect(view.steps.canGoBack()).toBe(false);
@@ -4377,7 +4398,7 @@ describe('whole-period strip', () => {
     describeBar.mockClear();
     const plot = canvas();
     const down = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
-    const stripPoint = (clientX: number) => ({ clientX, pointerId: 7, buttons: 1 });
+    const stripPoint = (clientX: number) => ({ clientX, pointerId: 1, buttons: 1 });
     if (gesture === 'plot drag') fireEvent.pointerDown(plot, down(150));
     if (gesture === 'strip drag') fireEvent.pointerDown(track.querySelector('[data-timeline-window]')!, stripPoint(150));
     for (const x of [130, 110]) {
