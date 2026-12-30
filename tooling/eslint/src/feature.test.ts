@@ -68,7 +68,7 @@ describe('save and read ownership', () => {
   });
 
   it('requires deleting spent exceptions', async () => {
-    const rules = await lint(SCREENS, 'src/features/findings/hooks/useFindingStatusMutation.ts', 'export {};');
+    const rules = await lint(SCREENS, 'src/features/findings/hooks/useSurveyEvidence.ts', 'export {};');
     expect(rules).toContain('ap/no-screen-cache-write');
   });
 });
