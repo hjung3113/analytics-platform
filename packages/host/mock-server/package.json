@@ -19,7 +19,7 @@
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "eslint": "^10.17.0",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }
