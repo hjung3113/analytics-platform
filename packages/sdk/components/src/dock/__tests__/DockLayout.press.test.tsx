@@ -52,6 +52,13 @@ it('keeps a nested mouse press on the inner dock edit channel', async () => {
   expect(onOuterEdit).not.toHaveBeenCalled();
 });
 
+const mouse = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+const finger = { pointerId: 2, pointerType: 'touch', isPrimary: true };
+/** jsdom drops the pointer fields of `fireEvent`. */
+function contact(target: HTMLElement, type: string, pointer: typeof mouse) {
+  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }), pointer));
+}
+
 it.each(['nothing', 'a click by code', 'pointercancel', 'window blur', 'Escape', 'dragstart', 'another button'] as const)('in Firefox the release chooses the pressed tab, once, unless the press was ended before it: %s', async between => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
   const onEdit = vi.fn<(edit: DockEdit) => void>();
@@ -62,7 +69,7 @@ it.each(['nothing', 'a click by code', 'pointercancel', 'window blur', 'Escape',
   const user = userEvent.setup();
   await user.pointer({ keys: '[MouseLeft>]', target: tab });
   if (between === 'a click by code') act(() => { tab.click(); });
-  if (between === 'pointercancel') fireEvent.pointerCancel(tab);
+  if (between === 'pointercancel') contact(tab, 'pointercancel', mouse);
   if (between === 'window blur') fireEvent.blur(window);
   if (between === 'Escape') fireEvent.keyDown(tab, { key: 'Escape' });
   if (between === 'dragstart') fireEvent.dragStart(tab);
@@ -78,22 +85,56 @@ it.each(['nothing', 'a click by code', 'pointercancel', 'window blur', 'Escape',
   vi.restoreAllMocks();
 });
 
-it.each(['outside the dock', 'on the tab, with no click'] as const)('in Firefox the release ends the press on a tab, and nothing listens for it any more: %s', async where => {
+it.each(['a finger outside lifts first', 'the click of a finger', 'two releases, then another tab'] as const)('in Firefox only the mouse ends the press of the mouse: %s', async order => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
   const onEdit = vi.fn<(edit: DockEdit) => void>();
   render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /><button type="button">outside</button></I18nProvider>);
-  const tab = await screen.findByRole('tab', { name: 'b' });
+  const b = await screen.findByRole('tab', { name: 'b' });
+  const a = screen.getByRole('tab', { name: 'a' });
+  const outside = screen.getByRole('button', { name: 'outside' });
+  if (order === 'the click of a finger') {
+    contact(b, 'pointerdown', mouse);
+    fireEvent(b, Object.assign(new MouseEvent('click', { bubbles: true, detail: 1 }), finger));
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.click(b, { detail: 1 });
+    expect(onEdit.mock.calls).toEqual([[{ kind: 'activate', panelId: 'b', user: true }]]);
+  } else if (order === 'a finger outside lifts first') {
+    contact(outside, 'pointerdown', finger);
+    contact(b, 'pointerdown', mouse);
+    contact(outside, 'pointerup', finger);
+    contact(b, 'pointerup', mouse);
+    fireEvent.click(b, { detail: 1 });
+    expect(onEdit.mock.calls).toEqual([[{ kind: 'activate', panelId: 'b', user: true }]]);
+  } else {
+    contact(b, 'pointerdown', mouse);
+    contact(b, 'pointerup', finger);
+    contact(b, 'pointerup', mouse);
+    fireEvent.click(b, { detail: 1 });
+    contact(a, 'pointerdown', mouse);
+    await new Promise(done => { setTimeout(done, 5); });
+    contact(a, 'pointerup', mouse);
+    fireEvent.click(a, { detail: 1 });
+    expect(onEdit.mock.calls).toEqual([[{ kind: 'activate', panelId: 'b', user: true }], [{ kind: 'activate', panelId: 'a', user: true }]]);
+  }
+  vi.restoreAllMocks();
+});
+
+it('in Firefox a tab released outside the dock is not chosen, and the dock listens no more once it is gone', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  const onEdit = vi.fn<(edit: DockEdit) => void>();
   const listen = vi.spyOn(window, 'addEventListener');
+  const signals = () => listen.mock.calls.flatMap(([, , options]) => typeof options === 'object' && options.signal ? [options.signal] : []);
+  const view = render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /><button type="button">outside</button></I18nProvider>);
+  const tab = await screen.findByRole('tab', { name: 'b' });
+  const before = signals().length;
   const user = userEvent.setup();
-  await user.pointer({ keys: '[MouseLeft>]', target: tab });
-  const signals = listen.mock.calls.flatMap(([, , options]) => typeof options === 'object' && options.signal ? [options.signal] : []);
-  expect(signals.length).toBeGreaterThan(0);
-  expect(signals.every(({ aborted }) => aborted)).toBe(false);
-  if (where === 'outside the dock') await user.pointer({ keys: '[/MouseLeft]', target: screen.getByRole('button', { name: 'outside' }) });
-  else fireEvent.pointerUp(tab, { pointerId: 1, pointerType: 'mouse' });
-  await new Promise(done => { setTimeout(done, 5); });
-  expect(signals.every(({ aborted }) => aborted)).toBe(true);
+  await user.pointer([{ keys: '[MouseLeft>]', target: tab }, { keys: '[/MouseLeft]', target: screen.getByRole('button', { name: 'outside' }) }]);
   fireEvent.click(tab, { detail: 1 });
   expect(onEdit).not.toHaveBeenCalled();
+  // A press adds no listener, so none can outlive it.
+  expect(signals()).toHaveLength(before);
+  view.unmount();
+  expect(before).toBeGreaterThan(0);
+  expect(signals().every(({ aborted }) => aborted)).toBe(true);
   vi.restoreAllMocks();
 });

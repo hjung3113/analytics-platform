@@ -501,30 +501,24 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
-  /** A press on a tab that its click is to choose: drawing at the press would end the drag that Firefox starts there. */
-  const clickPress = useRef<{ tab: HTMLElement; end: () => void } | null>(null);
-  useLayoutEffect(() => () => { clickPress.current?.end(); }, [props.layoutScope, props.gestureScope]);
-  const awaitClick = (tab: HTMLElement, view: Window) => {
+  /** The tab that the mouse pressed and its click is to choose: drawing at the press would end the drag that Firefox starts there. A click of the mouse always follows a press of its own, so a tab left here chooses nothing. */
+  const pressedTab = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const view = container.current?.ownerDocument.defaultView;
+    if (!view) return;
     const listening = new AbortController();
-    let released: ReturnType<typeof setTimeout> | undefined;
-    const end = () => { clearTimeout(released); listening.abort(); clickPress.current = null; };
-    const on = <K extends keyof WindowEventMap>(type: K, ends: (event: WindowEventMap[K]) => boolean) => {
-      view.addEventListener(type, event => { if (ends(event)) end(); }, { capture: true, signal: listening.signal });
+    const forget = <K extends keyof WindowEventMap>(type: K, ends: (event: WindowEventMap[K]) => boolean) => {
+      view.addEventListener(type, event => { if (ends(event)) pressedTab.current = null; }, { capture: true, signal: listening.signal });
     };
-    on('pointerdown', () => true);
-    on('pointercancel', () => true);
-    // The release ends it. On the tab its click comes at once, before a timer can.
-    on('pointerup', event => {
-      if (!(event.target instanceof Node && tab.contains(event.target))) return true;
-      released = setTimeout(end, 0);
-      return false;
-    });
-    on('dragstart', () => true);
-    on('mousedown', event => event.button !== 0);
-    on('keydown', event => event.key === 'Escape');
-    on('blur', event => event.target === view);
-    clickPress.current = { tab, end };
-  };
+    forget('pointerdown', event => event.pointerType === 'mouse');
+    forget('pointercancel', event => event.pointerType === 'mouse');
+    forget('pointerup', event => event.pointerType === 'mouse' && !(event.target instanceof Node && pressedTab.current?.contains(event.target)));
+    forget('mousedown', event => event.button !== 0);
+    forget('dragstart', () => true);
+    forget('keydown', event => event.key === 'Escape');
+    forget('blur', event => event.target === view);
+    return () => { listening.abort(); pressedTab.current = null; };
+  }, [failed, props.layoutScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -541,16 +535,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const root = event.currentTarget;
       const tab = dockTabChoice(event.target, root);
       if (tab) revealDockGroup(tab);
-      const press = clickPress.current;
-      // Code and assistive technology click with no press, and leave this one alone.
-      if (press && event.detail > 0) {
-        press.end();
+      const { pointerType } = event.nativeEvent as PointerEvent;
+      const touch = pointerType === 'touch' || pointerType === 'pen';
+      // Code and assistive technology click with no press, and a finger is not the mouse: they leave its press alone.
+      if (event.detail > 0 && !touch) {
+        const pressed = pressedTab.current;
+        pressedTab.current = null;
         // The press was the primary one; a click does not say so.
-        if (tab?.dataset.tabPanelId && tab === press.tab && canStartPointerPress({ button: event.button, isPrimary: true }, root)) activate(tab.dataset.tabPanelId);
+        if (tab?.dataset.tabPanelId && tab === pressed && canStartPointerPress({ button: event.button, isPrimary: true }, root)) activate(tab.dataset.tabPanelId);
       }
       if (!pointerMove || event.detail === 0) return;
-      const { pointerType } = event.nativeEvent as PointerEvent;
-      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, root)?.focus({ preventScroll: true });
+      if (touch) movableDockTab(event.target, root)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
@@ -572,7 +567,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       });
       if (!activated) {
         const view = tab?.ownerDocument.defaultView;
-        if (mouse && tab?.draggable && !event.shiftKey && view?.navigator.userAgent.includes('Firefox/')) awaitClick(tab, view);
+        if (mouse && tab?.draggable && !event.shiftKey && view?.navigator.userAgent.includes('Firefox/')) pressedTab.current = tab;
         else activate(id);
       }
       if (claimed) {
