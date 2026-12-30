@@ -1100,7 +1100,7 @@ describe('a request for the focus', () => {
     await click(button('p1'));
     act(() => { closeOf('p1').focus(); });
     await click(closeOf('p1'));
-    expect([seen(), maximized(), focused()]).toEqual([[''], [true], '']);
+    await waitFor(() => { expect([seen(), maximized(), focused()]).toEqual([[''], [true], '']); });
   });
 
   it('X4: the maximize ends as one group is left, and the focus stays where it is', async () => {
