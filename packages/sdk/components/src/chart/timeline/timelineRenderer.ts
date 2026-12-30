@@ -70,6 +70,7 @@ const ROW_INK = { guide: 'border-subtle', note: 'text-secondary' } satisfies Rec
 
 export type ShownPlotNote = {
   note: NonNullable<ReturnType<TimelinePlotNote>>;
+  go?: () => void;
   left: number; width: number; height: number;
 };
 
@@ -838,36 +839,51 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     owner?.reportPlot(readPlot());
   }
   function observePlotNote({ publish }: NonNullable<TimelineState['plotNote']>) {
-    let inspected: { frame: TimelineFrame; state: TimelineState; strip: StripFrame } | undefined;
-    let visible = false;
+    let inspected: { picture: NonNullable<typeof drawn>; source: TimelinePlotNote; domainEnd: number } | undefined;
+    let visible: ShownPlotNote | null = null;
     function clear() {
       inspected = undefined;
       if (visible) publish(null);
-      visible = false;
+      visible = null;
     }
     function inspect(frame: TimelineFrame | null) {
       const source = state.plotNote?.read;
-      if (!source || !frame || !drawn || frame.plotWidth <= 0 || frame.height <= 0 || host.dragging() || view.inputActive || host.moving()) {
+      if (!source || !frame?.canvas || !drawn || frame.plotWidth <= 0 || frame.canvas.lines <= 0 || host.dragging() || view.inputActive || host.moving()) {
         clear();
         return;
       }
-      const last = inspected?.frame, strip = drawn.frame;
-      if (last && inspected?.state.plotNote?.read === source && inspected.state.data === state.data &&
-          inspected.state.layout === state.layout && last.view[0] === frame.view[0] && last.view[1] === frame.view[1] &&
-          last.scroll === frame.scroll && last.gutter === frame.gutter && last.plotWidth === frame.plotWidth &&
-          last.height === frame.height && last.ratio === frame.ratio && inspected.strip.rowHeight === strip.rowHeight &&
-          inspected.strip.rowStretches === strip.rowStretches) return;
-      const rows = drawn.layout.rows;
-      inspected = { frame, state, strip };
-      const { first, last: end } = visibleRows(strip, rows.length);
-      const rowIds: string[] = [];
-      for (let row = first; row < end; row++) {
-        const { top, height } = rowBox(strip, row);
-        if (top < strip.height * strip.dpr && top + height > 0) rowIds.push(itemAt(rows, row).id);
+      const domainEnd = state.data.domain[1];
+      if (inspected?.picture === drawn && inspected.source === source && inspected.domainEnd === domainEnd) return;
+      inspected = { picture: drawn, source, domainEnd };
+      const { exact, window, frame: strip, emptyTimes, layout: { rows } } = drawn;
+      const [from, to] = strip.view, bottom = frame.canvas.lines;
+      const bars = exact ? exact.lines.some(({ top, height }, line) => {
+        if (height <= 0 || top >= bottom || top + height <= 0) return false;
+        const end = (line + 1) * exact.width;
+        for (let pixel = line * exact.width; pixel < end; pixel++) if (exact.pixels[pixel]) return true;
+        return false;
+      }) : window && windowSheets.hasBar(window.windows, strip.columns, bottom);
+      const read = !bars && !emptyTimes.some(time => time.to > from && (time.from < to || (time.from === to && to < domainEnd)));
+      let picture: ShownPlotNote | null = null;
+      if (read) {
+        const { first, last } = visibleRows(strip, rows.length);
+        const rowIds: string[] = [];
+        for (let row = first; row < last; row++) {
+          const { top, height } = rowBox(strip, row);
+          if (top < bottom && top + height > 0) rowIds.push(itemAt(rows, row).id);
+        }
+        const note = source({ time: strip.view, rowIds });
+        if (note) {
+          const topRowId = note.action?.rowId;
+          picture = { note, left: frame.gutter, width: frame.plotWidth, height: frame.height,
+            ...(topRowId !== undefined && { go: () => {
+              if (visible === picture) move('person', () => apply({ topRowId }));
+            } }),
+          };
+        }
       }
-      const note = source({ time: frame.view, rowIds });
-      if (note || visible) publish(note && { note, left: frame.gutter, width: frame.plotWidth, height: frame.height });
-      visible = note !== null;
+      if (picture || visible) publish(picture);
+      visible = picture;
     }
     return { inspect, clear };
   }

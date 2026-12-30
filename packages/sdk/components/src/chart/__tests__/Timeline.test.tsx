@@ -4960,13 +4960,147 @@ it('clears an open gutter title and retired row text on the next frame', () => {
 describe('plot notes', () => {
   afterEach(() => { vi.useRealTimers(); });
 
+  const emptyChunk: TimelineChunk = { ...chunk, start: new Float64Array(), end: new Float64Array() };
+  const emptyData = { ...data, chunks: [emptyChunk] };
+  const edge = 200 * S;
+  const leftChunk = { ...emptyChunk, to: edge };
+  const rightChunk = { ...emptyChunk, key: 'right', from: edge };
+  const readyRows = { ...rows, placements: new Map([
+    ['k', { row: new Uint32Array() }], ['right', { row: new Uint32Array() }],
+  ]) };
+
+  it.each([
+    { name: 'loading at the right edge', reading: { ...data, chunks: [leftChunk] } },
+    { name: 'failed at the right edge', reading: { ...data, chunks: [leftChunk], failed: [{ from: edge, to: chunk.to }] } },
+    { name: 'gap at the right edge', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [{ from: edge, to: edge + S }] } },
+    { name: 'gap in the middle', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [{ from: 150 * S, to: 151 * S }] } },
+    { name: 'missing throughout', reading: { ...data, chunks: [] } },
+    { name: 'missing before the right edge', reading: { ...data, chunks: [{ ...leftChunk, to: edge - S }] } },
+    { name: 'missing at the left edge', reading: { ...data, chunks: [{ ...leftChunk, from: 101 * S }, rightChunk] } },
+    { name: 'missing in the middle', reading: { ...data, chunks: [{ ...leftChunk, to: 150 * S }, rightChunk] } },
+    { name: 'right edge bar', rowData: { ...rows, placements: new Map([...readyRows.placements, ['right', { row: Uint32Array.of(0) }]]) }, reading: { ...data, chunks: [leftChunk, { ...rightChunk, start: Float64Array.of(edge), end: Float64Array.of(edge + S) }] } },
+    { name: 'failed rows', reading: { ...data, chunks: [leftChunk, rightChunk] }, rowData: {
+      ...readyRows, placements: new Map([['k', { row: new Uint32Array() }]]), failed: [{ from: edge, to: chunk.to }],
+    } },
+  ])('does not ask for a note with $name', ({ reading, rowData }) => {
+    const plotNote = vi.fn(() => ({ text: 'Empty reading' }));
+    shown({ data: reading, rows: rowData ?? readyRows, view: new TimelineViewStore({ time: [100 * S, edge] }), plotNote });
+    expect(plotNote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'domain end', reading: { ...data, domain: [0, edge], chunks: [leftChunk] } satisfies TimelineData },
+    { name: 'both outside gaps', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [
+      { from: 90 * S, to: 100 * S }, { from: edge + S, to: edge + 2 * S },
+    ] } },
+    { name: 'empty reading', reading: emptyData },
+  ])('shows words without a button for $name', ({ reading }) => {
+    shown({ data: reading, rows: readyRows, view: new TimelineViewStore({ time: [100 * S, edge] }),
+      plotNote: () => ({ text: 'Empty reading' }) });
+    expect(screen.getByText('Empty reading')).toBeVisible();
+    expect(screen.getByText('Empty reading').parentElement?.querySelector('button')).toBeNull();
+  });
+
+  it('does not ask for a note for overlapping bars in a folded group', () => {
+    const plotNote = vi.fn(() => ({ text: 'Empty reading' }));
+    shown({ plotNote, collapsedGroups: new Set(['g']), rows: {
+      ...rows,
+      rows: rows.rows.map((row, index) => index < 2 ? { ...row, group: 'g' } : row),
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 1) }]]),
+    }, data: { ...data, chunks: [{ ...chunk, start: Float64Array.of(10 * S, 20 * S), end: Float64Array.of(40 * S, 90 * S) }] } });
+    expect(plotNote).not.toHaveBeenCalled();
+  });
+
+  it.each([10, 12])('uses split line pixels at %i px scroll and reveals the clipped bar on press', offset => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore({ time: [16 * S, 19 * S] });
+      const onSelectBar = vi.fn();
+      const plotNote = vi.fn(() => ({ text: 'Row is above', action: {
+        label: 'Find split row', rowId: 'r0',
+      } }));
+      shown({ height: HEADER_HEIGHT + 48, view, onSelectBar, plotNote,
+        data: { ...data, chunks: [{ ...chunk, start: Float64Array.of(0, 10 * S), end: Float64Array.of(20 * S, 15 * S) }] },
+        rows: { ...rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      });
+      plotNote.mockClear();
+      const scroll = region().querySelector('.overflow-y-auto')!;
+      scroll.scrollTop = offset;
+      fireEvent.scroll(scroll);
+      flush();
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      if (offset === 10) {
+        expect(plotNote).not.toHaveBeenCalled();
+        return;
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Find split row' }));
+      flush();
+      expect(scroll.scrollTop).toBe(0);
+      const hit = { ...point(60), clientY: 5 };
+      fireEvent.pointerDown(canvas(), hit);
+      fireEvent.pointerUp(canvas(), hit);
+      expect(onSelectBar).toHaveBeenLastCalledWith('a');
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      expect(screen.queryByRole('button', { name: 'Find split row' })).toBeNull();
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('moves and undoes the outgoing plot after a shared view handover', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const shared = view.share();
+      shown({ view, height: HEADER_HEIGHT + 48,
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(2) }]]) },
+        plotNote: () => ({ text: 'Row is below', action: { label: 'Find outgoing row', rowId: 'r2' } }),
+      });
+      const old = region();
+      expect(within(old).getByRole('button', { name: 'Find outgoing row' })).toBeVisible();
+      const held = { ...point(20), buttons: 1 };
+      fireEvent.pointerDown(within(old).getByRole('img'), held);
+      flush();
+      expect(within(old).queryByRole('button', { name: 'Find outgoing row' })).toBeNull();
+      shown({ view: shared, ariaLabel: 'Incoming' });
+      fireEvent.pointerCancel(within(old).getByRole('img'), held);
+      const settle = () => {
+        flush();
+        act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+        flush();
+      };
+      settle();
+      const before = shared.get();
+      const scroll = old.querySelector('.overflow-y-auto')!;
+      fireEvent.click(within(old).getByRole('button', { name: 'Find outgoing row' }));
+      settle();
+      expect(scroll.scrollTop).toBe(24);
+      expect(shared.get()).toEqual(before);
+      expect(old).toHaveFocus();
+      const back = within(old).getByRole('button', { name: '보기 되돌리기' });
+      fireEvent.click(back);
+      settle();
+      expect(scroll.scrollTop).toBe(0);
+      expect(back).toHaveAttribute('aria-disabled', 'true');
+      expect(within(old).getByRole('button', { name: 'Find outgoing row' })).toBeVisible();
+    } finally {
+      box.restore();
+    }
+  });
+
   it.each(['view', 'revision', 'prop'] as const)('retires the note and action when the %s changes and returns', boundary => {
     const view = new TimelineViewStore();
-    const onPress = vi.fn();
-    const props = { view, plotNote: () => ({ text: 'Original note', action: { label: 'Original action', onPress } }) };
+    const move = vi.fn();
+    view.onMove(move);
+    const props = { view, data: emptyData, rows: readyRows, plotNote: () => ({ text: 'Original note', action: { label: 'Original action', rowId: 'r2' } }) };
     const changed = {
       view: { view: new TimelineViewStore() },
-      revision: { data: { ...data, revision: 'other' } },
+      revision: { data: { ...emptyData, revision: 'other' } },
       prop: { plotNote: undefined },
     }[boundary];
     const ui = shown(props);
@@ -4977,11 +5111,11 @@ describe('plot notes', () => {
     expect(screen.queryByRole('button', { name: 'Original action' })).toBeNull();
     flush();
     expect(screen.queryByText('Original note')).toBeNull();
-    expect(onPress).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
   });
 
   it('returns focus to the plot when the focused note is removed with the prop', async () => {
-    const ui = shown({ plotNote: () => ({ text: 'Row is below', action: { label: 'Find row', onPress: vi.fn() } }) });
+    const ui = shown({ data: emptyData, rows: readyRows, plotNote: () => ({ text: 'Row is below', action: { label: 'Find row', rowId: 'r2' } }) });
     screen.getByRole('button', { name: 'Find row' }).focus();
     ui.rerender(tree());
     await act(async () => {});
@@ -5018,9 +5152,10 @@ describe('plot notes', () => {
       const view = new TimelineViewStore();
       const selected = vi.fn();
       shown({ height: HEADER_HEIGHT + height, view, onSelectBar: selected,
-        plotNote: ({ rowIds }) => rowIds.includes('r2') ? null : {
-          text: 'Row is below', action: { label: 'Find row', onPress: () => view.set({ topRowId: 'r2' }, { by: 'person' }) },
-        } });
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(2) }]]) },
+        plotNote: () => ({
+          text: 'Row is below', action: { label: 'Find row', rowId: 'r2' },
+        }) });
       if (height === 50) {
         expect(screen.queryByRole('button', { name: 'Find row' })).toBeNull();
         return;
@@ -5052,7 +5187,7 @@ describe('plot notes', () => {
       return this instanceof HTMLButtonElement ? new DOMRect(0, 0, 80, 32) : new DOMRect();
     });
     const message = 'No Motion appears on these rows in the selected time window';
-    shown({ height: HEADER_HEIGHT + height, plotNote: () => ({ text: message, action: { label: 'Find row', onPress: vi.fn() } }) });
+    shown({ height: HEADER_HEIGHT + height, data: emptyData, rows: readyRows, plotNote: () => ({ text: message, action: { label: 'Find row', rowId: 'r2' } }) });
     const action = screen.queryByRole('button', { name: 'Find row' });
     if (fits) {
       expect(action).toBeVisible();
@@ -5068,7 +5203,7 @@ describe('plot notes', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
     const plotNote = vi.fn(() => ({ text: 'First note' }));
-    const opts = { view, height: HEADER_HEIGHT + 25 };
+    const opts = { view, height: HEADER_HEIGHT + 25, data: emptyData, rows: readyRows };
     const ui = shown({ ...opts, plotNote });
     expect(plotNote).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0'] });
     const status = screen.getByText('First note');
@@ -5085,9 +5220,9 @@ describe('plot notes', () => {
   it('keeps the same status text when its callback is refreshed', () => {
     const first = () => ({ text: 'Resting note' });
     const refreshed = vi.fn(first);
-    const { rerender } = shown({ plotNote: first });
+    const { rerender } = shown({ data: emptyData, rows: readyRows, plotNote: first });
     const status = screen.getByText('Resting note');
-    rerender(tree({ plotNote: refreshed }));
+    rerender(tree({ data: emptyData, rows: readyRows, plotNote: refreshed }));
     expect(status).toHaveTextContent('Resting note');
     expect(refreshed).not.toHaveBeenCalled();
     flush();
@@ -5098,7 +5233,7 @@ describe('plot notes', () => {
   it.each(['release', 'Escape', 'cancel', 'blur'])('suspends the note during a brush until %s without rendering per frame', end => {
     const plotNote = vi.fn(() => ({ text: 'Resting note' }));
     const renders = vi.fn();
-    render(<Profiler id="timeline" onRender={renders}>{tree({ plotNote, range: null })}</Profiler>);
+    render(<Profiler id="timeline" onRender={renders}>{tree({ data: emptyData, rows: readyRows, plotNote, range: null })}</Profiler>);
     flush();
     expect(screen.getByText('Resting note')).toBeVisible();
     fireEvent.pointerDown(canvas(), { ...point(20), buttons: 1 });
@@ -5123,7 +5258,7 @@ describe('plot notes', () => {
   it('waits out a continuing wheel run, including a turn at the time limit', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const plotNote = vi.fn(() => ({ text: 'Resting note' }));
-    shown({ plotNote });
+    shown({ data: emptyData, rows: readyRows, plotNote });
     expect(screen.getByText('Resting note')).toBeVisible();
     fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: 90, clientX: GUTTER + 30 });
     flush();
@@ -5140,7 +5275,7 @@ describe('plot notes', () => {
   it('suspends the note as soon as a hand takes the overview window', () => {
     const plotNote = vi.fn(() => ({ text: 'Resting note' }));
     const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
-    shown({ overview: true, view, plotNote });
+    shown({ overview: true, view, data: emptyData, rows: readyRows, plotNote });
     const strip = screen.getByRole('slider', { name: /^전체 기간/u });
     const frame = strip.querySelector('[data-timeline-window]')!;
     const hand = { pointerId: 1, clientX: 120, buttons: 1, button: 0 };
@@ -5155,8 +5290,8 @@ describe('plot notes', () => {
 
   it('reports a folded group heading in place of its child rows', () => {
     const plotNote = vi.fn(() => null);
-    shown({ plotNote, collapsedGroups: new Set(['g']), rows: {
-      ...rows,
+    shown({ data: emptyData, plotNote, collapsedGroups: new Set(['g']), rows: {
+      ...readyRows,
       rows: rows.rows.map((row, index) => index < 2 ? { ...row, group: 'g' } : row),
       groups: [{ id: 'g', label: 'Group' }],
     } });
@@ -5170,8 +5305,9 @@ describe('plot notes', () => {
       const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
       const onSelectBar = vi.fn();
       shown({ view, height: HEADER_HEIGHT + 48, selectedBarId: 'a', onSelectBar,
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(0, 2), row: Uint32Array.of(0, 2) }]]) },
         plotNote: ({ rowIds }) => rowIds.includes('r2') ? null : {
-          text: 'Last row', action: { label: 'Go to last row', onPress: () => view.set({ topRowId: 'r2' }, { by: 'person' }) },
+          text: 'Last row', action: { label: 'Go to last row', rowId: 'r2' },
         } });
       const before = view.get();
       const settle = () => {
@@ -5195,11 +5331,14 @@ describe('plot notes', () => {
   });
 
   it('gives the plot focus before running the note action', () => {
-    const onPress = vi.fn(() => expect(region()).toHaveFocus());
-    shown({ plotNote: () => ({ text: 'Rows are elsewhere', action: { label: 'Go to row', onPress } }) });
+    const view = new TimelineViewStore();
+    const move = vi.fn(() => expect(region()).toHaveFocus());
+    view.onMove(move);
+    shown({ view, data: emptyData, rows: readyRows, height: HEADER_HEIGHT + 48,
+      plotNote: () => ({ text: 'Rows are elsewhere', action: { label: 'Go to row', rowId: 'r2' } }) });
     const go = screen.getByRole('button', { name: 'Go to row' });
     go.focus();
     fireEvent.click(go);
-    expect(onPress).toHaveBeenCalledOnce();
+    expect(move.mock.calls).toHaveLength(2);
   });
 });

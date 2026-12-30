@@ -107,7 +107,7 @@ export type TimelineProps = {
   formatTick?: (time: number) => string;
   /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
   rowValues?: RowValues;
-  /** An optional note for the visible time and displayed rows when the plot is at rest. */
+  /** An optional note for a fully read, empty plot at rest. */
   plotNote?: TimelinePlotNote;
   /** Optional row gap, resting gutter labels, plot notes, and tick guides. All row maps use displayed row IDs. */
   rowPresentation?: TimelineState['rowPresentation'];
@@ -214,7 +214,7 @@ function TimelinePlotNoteView({ view, revision, root, publish }: {
       <span role="status" className="min-w-0 truncate" title={fits ? picture.note.text : undefined}>{fits ? picture.note.text : undefined}</span>
       {action && <Button key={fits ? 'action' : 'measure'} ref={fits ? watchButton : button} type="button" size="toolbar" variant="outline"
         className={fits ? 'pointer-events-auto' : 'invisible'} aria-hidden={!fits || undefined} disabled={!fits}
-        onClick={() => { focusPlot(); action.onPress(); }}>{action.label}</Button>}
+        onClick={() => { focusPlot(); picture?.go?.(); }}>{action.label}</Button>}
     </div>
   </div>;
 }

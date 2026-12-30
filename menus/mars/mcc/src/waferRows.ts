@@ -91,15 +91,11 @@ export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows | nul
 export type PicturedWaferChunk = { chunk: TimelineChunk; placement: TimelinePlacement };
 type Interval = readonly [number, number];
 
-function* rowsWithBars(chunks: Iterable<PicturedWaferChunk>, [from, to]: Interval, includeEdges = false) {
-  for (const { chunk, placement } of chunks) {
-    const outside = includeEdges ? chunk.from > to || chunk.to < from : chunk.from >= to || chunk.to <= from;
-    if (outside || !('bar' in placement)) continue;
-    for (let i = 0; i < placement.row.length; i++) {
-      const bar = atIndex(placement.bar, i);
-      const start = atIndex(chunk.start, bar);
-      if ((start < to || includeEdges && start === to) && atIndex(chunk.end, bar) >= from) yield atIndex(placement.row, i);
-    }
+function* rowsWithBars({ chunk, placement }: PicturedWaferChunk, [from, to]: Interval) {
+  if (!('bar' in placement)) return;
+  for (let i = 0; i < placement.row.length; i++) {
+    const bar = atIndex(placement.bar, i), start = atIndex(chunk.start, bar);
+    if (start <= to && atIndex(chunk.end, bar) >= from) yield { row: atIndex(placement.row, i), start };
   }
 }
 
@@ -113,47 +109,36 @@ export function firstWaferInSight(model: WaferRows, chunks: Iterable<PicturedWaf
   const { rows, ordered } = model;
   const stay = firstWaferStay(model, time);
   let first = stay < 0 ? ordered.length : stay;
-  if (first > 0) for (const row of rowsWithBars(chunks, time)) {
-    first = Math.min(first, row);
+  for (const part of chunks) {
     if (first === 0) break;
+    if (part.chunk.from >= time[1] || part.chunk.to <= time[0]) continue;
+    for (const { row, start } of rowsWithBars(part, time)) if (start < time[1]) {
+      first = Math.min(first, row);
+      if (first === 0) break;
+    }
   }
   return first < ordered.length ? atIndex(rows, first).id : null;
 }
 
 export function waferAway(
-  model: WaferRows, chunks: readonly PicturedWaferChunk[], time: Interval,
-  visibleRows: readonly string[], gaps: readonly { from: number; to: number }[], periodEnd: number,
-): { kind: 'empty' } | { kind: 'above' | 'below' | 'none' | 'unknown'; rowId: string } | null {
-  const [from, to] = time;
-  // The painter includes the right edge. At the period end there is no
-  // further data to read. Chunks and reported gaps are both end-exclusive.
-  const needsCoverage = (at: number) => at < to || (at === to && to < periodEnd);
-  if (!visibleRows.length || gaps.some(gap => gap.to > from && needsCoverage(gap.from))) return null;
-  let readThrough = from;
-  for (const { chunk } of chunks) {
-    if (chunk.from > readThrough) break;
-    readThrough = Math.max(readThrough, chunk.to);
-  }
-  if (needsCoverage(readThrough)) return null;
-
-  const { rows, ordered } = model;
-  const visible = new Set(visibleRows);
+  { rows, ordered }: WaferRows, chunks: readonly TimelineChunk[], placements: ReadonlyMap<string, TimelinePlacement>,
+  time: Interval, shownRows: readonly string[],
+): { kind: 'empty' } | { kind: 'above' | 'below' | 'none' | 'unknown'; rowId: string } {
   let first = rows.length;
-  // Timeline paints bars touching either edge; the basis switch still uses the query window.
-  for (const row of rowsWithBars(chunks, time, true)) {
-    if (visible.has(atIndex(rows, row).id)) return null;
-    first = Math.min(first, row);
+  for (const chunk of chunks) {
+    if (first === 0 || chunk.from > time[1]) break;
+    if (chunk.to < time[0]) continue;
+    const placement = placements.get(chunk.key);
+    if (placement) for (const { row } of rowsWithBars({ chunk, placement }, time)) {
+      first = Math.min(first, row);
+      if (first === 0) break;
+    }
   }
   if (first === rows.length) return { kind: 'empty' };
-  if (first < ordered.length) {
-    // The first and last bar areas may be only partly visible. Count the rows that are certain to fit.
-    const stay = firstWaferStay(model, time);
-    const target = stay >= 0 && stay < first && first - stay < visibleRows.length - 2 ? stay : first;
-    const start = rows.findIndex(({ id }) => id === visibleRows[0]);
-    return { kind: first < start ? 'above' : 'below', rowId: atIndex(rows, target).id };
-  }
   const rowId = atIndex(rows, first).id;
-  return { kind: rowId === 'wafer-none' ? 'none' : 'unknown', rowId };
+  if (first >= ordered.length) return { kind: rowId === 'wafer-none' ? 'none' : 'unknown', rowId };
+  const top = rows.findIndex(({ id }) => id === shownRows[0]);
+  return { kind: first <= top ? 'above' : 'below', rowId };
 }
 
 export function waferWords(result: WaferLinkState, index: number, visits: MccWaferVisits | null, lang: Language): string {

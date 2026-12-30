@@ -291,18 +291,13 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const denied = !!wafer.denied || lotDenied;
   const model = waferOn && !refused && !denied ? wafer.model : null;
   const placements = wafer.rows.placements;
-  const pictured = useMemo(() => model ? layers.data.chunks.flatMap(chunk => {
-    const placement = placements.get(chunk.key);
-    return placement ? [{ chunk, placement }] : [];
-  }) : [], [model, layers.data.chunks, placements]);
   const plotNote = useCallback<NonNullable<TimelineProps['plotNote']>>(({ time, rowIds }) => {
     if (!model) return null;
-    const away = waferAway(model, pictured, time, rowIds, layers.gaps, layers.data.domain[1]);
-    if (!away) return null;
+    const away = waferAway(model, layers.data.chunks, placements, time, rowIds);
     const text = m(WAFER_NOTE[away.kind]);
     if (away.kind === 'empty') return { text };
-    return { text, action: { label: m('waferAwayGo'), onPress: () => view.set({ topRowId: away.rowId }, { by: 'person' }) } };
-  }, [model, layers.data.domain, layers.gaps, pictured, m, view]);
+    return { text, action: { label: m('waferAwayGo'), rowId: away.rowId } };
+  }, [model, layers.data.chunks, placements, m]);
 
   const hasLot = (id: string) => compare.lots.includes(id) ||
     comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id));

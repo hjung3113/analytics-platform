@@ -2,9 +2,9 @@
 
 [TopN·Lane 시간선 §16.8](16-08-topn-lane-timelines.md#분석용-시간선-timeline)의 `Timeline`에 적용한다.
 
-`Timeline`의 `fill`은 높이가 정해진 세로 flex 영역에서 축과 행에 남은 높이를 쓴다. 개발 중 폭만 있고 플롯 높이가 0이면 한 번 알린다. `rowHeader`는 시간축 높이 안에서 행 이름 위에 제어를 세로 가운데에 둔다. `showBarTable: false`는 표 단추를 숨긴다. `showBarTable: { rowValuesHeading }`은 같은 표를 행별 값으로 채운다. 값 열 머리는 그 문구, 첫 열은 머리 «행»과 시간선의 행 이름을 쓰고, `rowHeading`과 행 ID별 `rowLabels`로 바꾼다. 빈 간격 행을 뺀 모든 행의 이름과 `rowValues`의 전체 값, 부호를 보인다. `legendNote`는 범례 표본 뒤에 둔다. `showSelectionSummary: false`는 막대 요약만 숨기고 화면 읽기와 구간 조작은 둔다.
+`fill`은 높이가 정해진 세로 flex의 남은 높이를 쓴다. 개발 중 높이 0은 폭이 있으면 한 번 알린다. `rowHeader`는 행 이름 위 축에 가운데 맞춘다. `showBarTable: false`는 표 단추를 숨긴다. `showBarTable: { rowValuesHeading }`은 간격 행 외 이름과 `rowValues` 전체 값·부호를 보인다. 값 열 머리는 `rowValuesHeading`, 첫 열은 «행»과 행 이름이다. `rowHeading`과 ID별 `rowLabels`로 바꾼다. `legendNote`는 범례 표본 뒤에 둔다. `showSelectionSummary: false`는 막대 요약만 숨긴다.
 
-`plotNote`는 멈춘 보기의 시간과 막대 영역이 보이는 행 ID로 플롯 가운데의 글·단추를 정한다.
+`plotNote({ time, rowIds })`는 정지한 플롯이 막대 픽셀 없이 다 읽히면 부른다(오른쪽 끝 포함, 도메인까지). `rowIds`는 막대 영역이 보이는 행이다. `{ text, action?: { label, rowId } }`를 중앙에 표시한다. 단추는 그 플롯으로 초점을 옮기고 행 이동은 한 번에 되돌린다.
 
 `rowValues`는 플롯 오른쪽에 144px 값 열을 둔다. 행 이름과 값 열을 빼고 플롯에 160px가 남을 때만 열을 그리며, 시간축과 띠는 남은 플롯 폭을 함께 쓴다. 열 머리는 `name`이고 각 행은 `of`에서 ID로 값을 읽는다. 묶음 머리의 ID는 `group:<id>`다. 열은 행의 접기, 높이와 스크롤을 따른다. `share`는 값 막대에 배정된 너비의 0~1 비율이며 생략하면 막대를 그리지 않는다.
 
