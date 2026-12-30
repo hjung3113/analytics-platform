@@ -13,7 +13,7 @@ import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { markStep, roundMark } from './timelineMark';
-import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
+import { findBars, placesOf, type BarPlaces, type TimelineBar, type TimelineLayout } from './timelineLayout';
 import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
@@ -75,6 +75,8 @@ export type TimelineState = {
   nameOf: (row: number) => string;
   /** The numbers of the rows that head a group, and what they say beside its name. */
   headings: readonly number[]; headingTexts: (heading: GroupHeading) => { count: string; toggle: string }; onFold: (groupId: string) => void;
+  /** Confirms the bar belongs to a specific child of a folded heading. */
+  hasFoldedCopy?: (bar: TimelineBar, rowId: string) => boolean;
   keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
@@ -767,13 +769,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const away = (row: number) => Math.max(0, top - row * high, (row + 1) * high - bottom);
     return bar.rows.reduce((best, next) => away(next) < away(best) || (away(next) === away(best) && next < best) ? next : best);
   }
-  function revealBar(id: string, by: MovedBy, step: boolean) {
+  function revealBar(id: string, by: MovedBy, step: boolean, rowId?: string) {
     const bar = placesOf(state.layout, id);
     if (!bar?.rows.length) return false;
+    const row = rowId === undefined ? undefined : rowNumber(rowId);
+    if (rowId !== undefined && (row === undefined || !bar.rows.includes(row) ||
+      state.layout.rows[row]?.id !== rowId && !state.hasFoldedCopy?.(bar, rowId))) return false;
     view.during(() => {
       owner?.cancelHold();
       if (by === 'person') host.dropDrag();
-      owner?.reveal(by, () => revealPlace({ ...bar, row: nearestRow(bar) }), step);
+      owner?.reveal(by, () => revealPlace({ ...bar, row: row ?? nearestRow(bar) }), step);
     });
     return true;
   }

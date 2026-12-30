@@ -22,7 +22,7 @@ export type TimelineViewState = {
 export type MovedBy = 'person' | 'code';
 /** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
-type RevealOptions = { by?: MovedBy; step?: boolean };
+type RevealOptions = { by?: MovedBy; step?: boolean; row?: string };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
 type HoldKind = 'drag' | 'overview' | 'mark';
@@ -33,7 +33,7 @@ export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?
 /** What a mounted timeline does for its view. */
 export type ViewTarget = {
   apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
-  revealBar: (barId: string, by: MovedBy, step: boolean) => boolean;
+  revealBar: (barId: string, by: MovedBy, step: boolean, row?: string) => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
@@ -105,7 +105,7 @@ export type TimelineView = {
   get: () => TimelineViewState;
   /** `by: 'person'` for screen input; otherwise it counts as code. `run: 'wheel'` groups turns until the wheel rests. */
   set: (next: Partial<TimelineViewState>, options?: ViewSetOptions) => void;
-  /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. With `step: true`, a change by a person gets its own undo step. */
+  /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. With `row`, only that row’s copy qualifies. With `step: true`, a change by a person gets its own undo step. */
   revealBar: (barId: string, options?: RevealOptions) => boolean;
   /** The saved view and the effective time of that frame. `settled` waits until the frame has rested. Returns the way to stop. */
   subscribe: (listener: ReportListener, options: { when: 'frame' | 'settled' }) => () => void;
@@ -455,8 +455,8 @@ export class TimelineViewStore implements TimelineView {
     this.refreshSteps();
     return next;
   }
-  revealBar(barId: string, { by = 'code', step = false }: RevealOptions = {}, key = this.#own): boolean {
-    return key === this.#shown && (this.#target?.revealBar(barId, by, step) ?? false);
+  revealBar(barId: string, { by = 'code', step = false, row }: RevealOptions = {}, key = this.#own): boolean {
+    return key === this.#shown && (this.#target?.revealBar(barId, by, step, row) ?? false);
   }
   onMove(listener: (move: TimelineMove) => void): () => void { return this.#moves.subscribe(listener); }
   /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */

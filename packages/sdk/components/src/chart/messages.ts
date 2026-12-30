@@ -290,6 +290,8 @@ export const CHART_MESSAGES = {
   timelineNoUndo: { ko: '되돌릴 확대나 이동이 없습니다', en: 'No zoom or pan to undo' },
   timelineAllRows: { ko: '모든 행 보기', en: 'Show all rows' },
   timelineClearRange: { ko: '구간 지우기', en: 'Clear range' },
+  /** A chosen bar whose data is not here: still being read, failed, or not in the answer. */
+  timelineSelectionUnread: { ko: '고른 막대를 아직 읽지 못했습니다.', en: 'The selected bar has not been read yet.' },
   /** A time whose data could not be read; the menu offers to read it again. */
   timelineFailed: { ko: '읽지 못함', en: 'Could not be read' },
   timelineEveryRow: { ko: '모든 행', en: 'All rows' },

@@ -326,14 +326,19 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       modules.get(bar.fromId ?? '')?.type, modules.get(bar.toId ?? '')?.type);
     return id && rowIds.has(id) ? id : undefined;
   };
-  const preferredWafer = selected?.visitId && waferRowId(selected.visitId);
+  const visitRow = waferOn && selected?.visitId ? waferRowId(selected.visitId) : undefined;
+  const visitIndex = visitRow === undefined ? undefined : rows.rows.findIndex(row => row.id === visitRow);
   const placed = useMemo(() => selected?.start !== undefined && layers.data.chunks.some(chunk => {
     const placement = rows.placements.get(chunk.key);
     if (!placement) return false;
     const bar = chunk.start.findIndex((_start, i) => chunk.barId(i) === selected.id);
     if (bar < 0) return false;
-    return 'bar' in placement ? placement.bar.includes(bar) : (placement.row[bar] ?? TIMELINE_NO_ROW) < rows.rows.length;
-  }), [selected, layers.data.chunks, rows]);
+    if ('bar' in placement) {
+      return placement.bar.some((index, copy) => index === bar && (visitIndex === undefined || placement.row[copy] === visitIndex));
+    }
+    const row = placement.row[bar] ?? TIMELINE_NO_ROW;
+    return visitIndex === undefined ? row < rows.rows.length : row === visitIndex;
+  }), [selected, layers.data.chunks, rows, visitIndex]);
   const start = selected?.start;
   const targetChunk = start === undefined || placed || denied || refused ? undefined : summary.chunks.find(({ params }) => {
     const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
@@ -394,7 +399,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const waferNotice = !waferOn ? null : wafer.denied ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : wafer.lost.length || wafer.needsSummary ? m('waferLinksFailed') : null;
-  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, preferredWafer && rowIds.has(preferredWafer) ? preferredWafer : undefined]}>
+  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, placed ? visitRow : undefined]}>
     {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
     {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
     {failures.map(({ id, windows }) => {
@@ -419,7 +424,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         : <>{visits.status === 'visits-failed' ? retryAction(visits.read.retry)
           : wafer.lost.length > 0 && retryAction(() => wafer.retry(wafer.lost))}
           {wafer.needsSummary && retryAction(refresh, m('refreshSummary'))}</>} />}
-    {loading && !compareOpen ? <LoadingBlock /> : empty && !waferOn && !compareOpen
+    {loading ? <LoadingBlock /> : empty && !waferOn
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
           onSelectBar={id => {
@@ -472,13 +477,14 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                   ? (visits.status === 'visits-failed' ? m('waferVisitsFailed') : c('loading')) : c('jumpMissing')}
                 onJump={(bar, visitId, row) => {
                   retireLotNotice();
-                  const focusIsInTimeline = chartHome.current?.contains(document.activeElement);
+                  const timelinePlot = () => chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
+                  const focusIsInTimeline = timelinePlot() && chartHome.current?.contains(document.activeElement);
                   // A focused reveal supersedes the saved stack scroll. If focus is already here, skip its tab handoff.
                   flushSync(() => panels.show('timeline', {
                     ...(!focusIsInTimeline && { focus: true }),
                     restoreHidden: true, exitMaximize: true,
                   }));
-                  if (!view.revealBar(bar.id, { by: 'person', step: true })) {
+                  if (!view.revealBar(bar.id, { by: 'person', step: true, row })) {
                     const [from, to] = view.get().time ?? domain;
                     const half = (to - from) / 2;
                     const middle = (bar.start + bar.end) / 2;
@@ -487,7 +493,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                     view.set({ topRowId: row, ...(inView ? {} : { time: [middle - half, middle + half] as const }) }, { by: 'person' });
                   }
                   setSelected({ id: bar.id, revision: summary.revision, start: Math.max(bar.start, domain[0]), visitId });
-                  chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]')?.focus();
+                  timelinePlot()?.focus();
                 }} />
             </Suspense>,
       } },

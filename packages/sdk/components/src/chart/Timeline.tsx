@@ -317,6 +317,7 @@ export function Timeline(props: TimelineProps) {
     markPanelShown: props.timeMark ? panelVisible : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === store ? undefined : { of: view, view: next }),
+    hasFoldedCopy: fold ? (bar, id) => givenRows(bar).some(row => rows.rows[row]?.id === id) : undefined,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
       count: gutterCount(heading),
       toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
@@ -563,7 +564,7 @@ export function Timeline(props: TimelineProps) {
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
-      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection'))}
+      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
     </section>}
     {table && (rowValuesHeading === undefined
       ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}

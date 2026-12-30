@@ -1337,9 +1337,12 @@ it.each([
   });
 });
 
-it.each((['ready', 'error', 'missing'] as const).flatMap(outcome =>
-  MCC_MODULE_BASES.flatMap(basis => (['visible', 'stack'] as const).map(layout => [outcome, layout, basis] as const)),
-))('settles a Module jump when its destination becomes %s (%s, %s)', async (outcome, layout, basis) => {
+it.each([
+  ...(['ready', 'error', 'missing'] as const).flatMap(outcome =>
+    MCC_MODULE_BASES.flatMap(basis => (['visible', 'stack'] as const).map(layout => [outcome, layout, basis] as const)),
+  ),
+  ['cleared', 'visible', 'module'] as const,
+])('settles a Module jump when its destination becomes %s (%s, %s)', async (outcome, layout, basis) => {
   if (layout === 'stack') vi.stubGlobal('localStorage', memoryStorage());
   const end = '2026-09-25T10:10:00';
   const chunks = splitMccChunks(origin, wallClockEpochMs(end)!);
@@ -1393,17 +1396,26 @@ it.each((['ready', 'error', 'missing'] as const).flatMap(outcome =>
   await wait(() => {
     seen('시간선에서 Motion 찾는 중');
     expect(timeWindow()).not.toEqual(before);
-    expect(selection()).not.toContain('Motion Purge');
+    expect(selection()).toBe('고른 막대를 아직 읽지 못했습니다.');
     expect(document.activeElement).toBe(plot());
   });
+  if (outcome === 'cleared') {
+    key(plot(), 'Escape');
+    await wait(() => {
+      expect(selection()).toBe('선택 없음');
+      expect(host.textContent).not.toContain('시간선에서 Motion 찾는 중');
+    });
+  }
   await act(async () => finish?.());
   await wait(() => {
     expect(host.textContent).not.toContain('시간선에서 Motion 찾는 중');
-    if (outcome === 'ready') {
+    if (outcome === 'cleared') {
+      expect(selection()).toBe('선택 없음');
+    } else if (outcome === 'ready') {
       expect(selection()).toContain('Motion Vent');
     } else {
       seen('시간선에서 같은 Motion을 찾지 못했습니다.');
-      expect(selection()).not.toContain('Motion Purge');
+      expect(selection()).toBe('고른 막대를 아직 읽지 못했습니다.');
     }
   });
   act(() => plot()?.dispatchEvent(new KeyboardEvent('keydown', {
@@ -1417,18 +1429,19 @@ it.each((['ready', 'error', 'missing'] as const).flatMap(outcome =>
 });
 
 it.each((['ready', 'failed', 'missing links', 'missing visit', 'retired version', 'failed bars', 'missing bar', 'refused'] as const).flatMap(outcome =>
-  (outcome === 'refused' ? ['visible'] as const : ['visible', 'hidden', 'maximized', 'stack', 'maximized after', 'row only', 'basis switch', 'retry another chunk'] as const)
-    .filter(layout => !['row only', 'basis switch', 'retry another chunk'].includes(layout) || outcome === 'ready').map(layout => [outcome, layout] as const),
+  (outcome === 'refused' ? ['visible'] as const : ['visible', 'hidden', 'maximized', 'stack', 'maximized after', 'row only', 'basis switch', 'retry another chunk', 'shared ready', 'shared held'] as const)
+    .filter(layout => !['row only', 'basis switch', 'retry another chunk', 'shared ready', 'shared held'].includes(layout) || outcome === 'ready').map(layout => [outcome, layout] as const),
 ))('settles a wafer jump with %s at the target (%s)', async (outcome, layout) => {
   if (layout === 'stack') vi.stubGlobal('localStorage', memoryStorage());
   const end = '2026-09-25T10:10:00';
   const chunks = splitMccChunks(origin, wallClockEpochMs(end)!);
   const early = { ...bars[0]!, id: 'early', motion: 'Vent' };
   const late = { ...bars[0]!, start: origin + 65 * 60_000, end: origin + 65 * 60_000 + 2_000 };
-  const separated = layout === 'row only' || layout === 'basis switch';
+  const shared = layout === 'shared ready' || layout === 'shared held';
+  const separated = shared || layout === 'row only' || layout === 'basis switch';
   if (separated) {
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
-      return this.classList.contains('overflow-clip') ? 88 : 0;
+      return this.classList.contains('overflow-clip') ? (shared ? 64 : 88) : 0;
     });
   }
   const targetVisit = separated ? 'target' : 'first';
@@ -1464,6 +1477,13 @@ it.each((['ready', 'failed', 'missing links', 'missing visit', 'retired version'
       if (layout === 'retry another chunk' && start === chunks[1]?.from && ++middleReads === 1) {
         return { ...accepted(null), outcome: 'error' };
       }
+      if (shared && start === from) {
+        const copies = accepted(packColumnarRows(['first', targetVisit].map(visitId => ({
+          barId: early.id, state: 'wafer', visitId,
+        })), { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+        if (layout === 'shared ready') return copies;
+        return new Promise(resolve => { finish = () => resolve(copies); });
+      }
       if (start !== from || outcome === 'failed bars' || outcome === 'missing bar') return accepted(last ? links(late.id) : empty);
       if (layout === 'basis switch') return accepted(links(early.id, targetVisit));
       return new Promise(resolve => {
@@ -1474,20 +1494,29 @@ it.each((['ready', 'failed', 'missing links', 'missing visit', 'retired version'
     }
     if (req.endpoint === 'mcc.waferVisits' || req.endpoint === 'mcc.lotVisits') return accepted(packColumnarRows(testVisits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
     if (req.endpoint === 'mcc.visitMotions') return accepted(packColumnarRows([
+      ...(shared ? [{ ...early, visitId: 'first' }] : []),
       { ...early, visitId: targetVisit },
       ...(separated ? [{ ...late, id: 'target-purge', start: early.end, end: early.end + 2_000, visitId: targetVisit }] : []),
       { ...late, visitId: 'first' },
     ], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
     return reply(req);
-  }, false, end, layout === 'basis switch' ? 'module' : 'wafer');
-  await wait(() => expect(finish).toBeDefined());
+  }, false, end, layout === 'basis switch' || shared ? 'module' : 'wafer');
+  if (!shared) await wait(() => expect(finish).toBeDefined());
   if (layout === 'stack') {
     await wait(() => expect(named('높이 방식')).toBeDefined());
     key(named('높이 방식'), 'Enter');
     await wait(() => expect(named('아래로 쌓기')).toBeDefined());
     click('아래로 쌓기');
   }
-  await open(); await selected();
+  if (shared) {
+    await chooseMain(2);
+    await addPanel();
+  } else await open();
+  await selected();
+  if (shared) {
+    await switchRows('Module', 'wafer');
+    if (layout === 'shared held') await wait(() => expect(finish).toBeDefined());
+  }
   const workspace = host.querySelector('[data-panel-workspace]');
   expect(workspace?.getAttribute('data-workspace-mode')).toBe(layout === 'stack' ? 'stack' : 'fit');
   const timelineTab = [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
@@ -1526,6 +1555,26 @@ it.each((['ready', 'failed', 'missing links', 'missing visit', 'retired version'
     await wait(() => expect(plot()?.closest('[aria-hidden="true"]')).toBeTruthy());
   }
   click('시간선에서 보기');
+  if (shared) {
+    await wait(() => expect(scroller()?.scrollTop).toBe(6 * 24));
+    const target = scroller()?.scrollTop;
+    await act(async () => finish?.());
+    await wait(() => {
+      expect(host.textContent).not.toContain('시간선에서 Motion 찾는 중');
+      expect(scroller()?.scrollTop).toBe(target);
+    });
+    const undo = () => plot()?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+    act(() => { expect(undo()).toBe(false); });
+    await wait(() => {
+      expect(scroller()?.scrollTop).toBe(beforeRow);
+      expect(timeWindow()).toEqual(before);
+    });
+    act(() => { expect(undo()).toBe(false); });
+    await wait(() => expect(timeWindow()).toEqual(initial));
+    return;
+  }
   if (layout === 'row only') {
     expect(timeWindow()).toEqual(before);
     await wait(() => expect(scroller()?.scrollTop).toBeGreaterThan(beforeRow ?? 0));
@@ -1551,7 +1600,7 @@ it.each((['ready', 'failed', 'missing links', 'missing visit', 'retired version'
   }
   if (layout === 'basis switch') {
     await switchRows('Module', 'wafer');
-    await wait(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
+    expect(scroller()?.scrollTop).toBe(0);
   }
   const centered = timeWindow();
   if (layout === 'retry another chunk') {
@@ -2241,5 +2290,128 @@ it('names the empty Lot in its status', async () => {
   await wait(() => {
     expect([...host.querySelectorAll('[role="status"]')].some(node => node.textContent === status)).toBe(true);
     seen('W1 · 2초');
+  });
+});
+
+it.each(['empty', 'populated'] as const)('shows loading and then %s during an open Compare reread', async outcome => {
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('overflow-clip') ? 64 : 0;
+  });
+  const replacementBars = bars.map(bar => bar.id === 'b' ? { ...bar, moduleId: 'pm2' } : bar);
+  let version = 'v1';
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return accepted([
+      { ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 3, busyMs: 9000 },
+      { ...pm, moduleId: 'pm2', moduleName: 'PM2', moduleType: 'PM', from, to, version, motion: 'Purge', started: 1, busyMs: 2000 },
+    ]);
+    if (req.endpoint === 'mcc.visitMotions') {
+      return accepted(packColumnarRows(replacementBars.slice(0, 2).map(bar => ({ ...bar, visitId: 'first' })),
+        { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.bars' && (req.params as { version?: string }).version === 'v2') {
+      return new Promise(resolve => {
+        finish = () => resolve(accepted(packColumnarRows(outcome === 'empty' ? [] : replacementBars, { dictionary: MCC_BARS_DICTIONARY })));
+      });
+    }
+    if (req.endpoint === 'mcc.bars') return accepted(packColumnarRows(replacementBars, { dictionary: MCC_BARS_DICTIONARY }));
+    return reply(req);
+  }, true, to, 'module');
+  await open(); await selected();
+  click('다음 Motion');
+  const time = () => {
+    const slider = plot()?.querySelector('[role="slider"][aria-label^="전체 기간"]');
+    return [slider?.getAttribute('aria-valuenow'), slider?.getAttribute('aria-valuemax')];
+  };
+  const scroll = () => plot()?.querySelector('.overflow-y-auto')?.scrollTop;
+  expect(scroll()).toBe(0);
+  const initial = time();
+  key(plot(), '=', 'Equal');
+  await wait(() => expect(time()).not.toEqual(initial));
+  const before = time();
+  expect(before.every(value => value != null)).toBe(true);
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => {
+    expect(finish).toBeDefined();
+    expect(plot()).toBeNull();
+    expect(host.querySelector('[role="status"][aria-busy="true"]')).toBeTruthy();
+    expect(compare()).toBeTruthy();
+  });
+  click('시간선에서 보기');
+  await wait(() => expect(document.activeElement).toBe(
+    [...host.querySelectorAll('[role="tab"]')].find(tab => tab.textContent?.trim() === 'Motion 시간선'),
+  ));
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(compare()).toBeTruthy();
+    expect(host.querySelector('[role="status"][aria-busy="true"]')).toBeNull();
+    if (outcome === 'empty') {
+      seen('이 기간에 Motion이 없습니다.');
+      expect(plot()).toBeNull();
+    } else {
+      expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('09:00:03');
+      expect(time()).not.toEqual(before);
+      expect(scroll()).toBe(24);
+    }
+  });
+  if (outcome === 'populated') {
+    act(() => expect(plot()?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+    }))).toBe(false));
+    await wait(() => {
+      expect(time()).toEqual(before);
+      expect(scroll()).toBe(0);
+    });
+  }
+});
+
+it.each([false, true])('uses the newest wafer membership for a remembered visit (reassigned: %s)', async reassigned => {
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('overflow-clip') ? 88 : 0;
+  });
+  let version = 'v1';
+  let latestLinks = false;
+  const testVisits = [visits[0]!, ...Array.from({ length: 6 }, (_, i) => ({
+    ...visits[1]!, visitId: i === 5 ? 'target' : `filler-${i}`, waferName: `Z${i}`, enteredAt: origin + i,
+  }))];
+  const target = bars[1]!;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return accepted([
+      { ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 2, busyMs: 4000 },
+    ]);
+    if (req.endpoint === 'mcc.bars') return accepted(packColumnarRows([bars[0]!, target], { dictionary: MCC_BARS_DICTIONARY }));
+    if (req.endpoint === 'mcc.waferLinks') {
+      latestLinks = (req.params as { version?: string }).version === 'v2';
+      return accepted(packColumnarRows([
+      { barId: 'a', state: 'wafer', visitId: 'first' },
+      { barId: 'b', state: 'wafer', visitId: version === 'v2' && reassigned ? 'first' : 'target' },
+          ], { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.waferVisits' || req.endpoint === 'mcc.lotVisits') {
+      return accepted(packColumnarRows(testVisits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.visitMotions') return accepted(packColumnarRows([
+      { ...bars[0]!, visitId: 'first' }, { ...target, visitId: 'target' },
+    ], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+    return reply(req);
+  }, true, to, 'module');
+  await open(); await selected();
+  click('다음 wafer');
+  await wait(() => seen('Z5 ·'));
+  click('시간선에서 보기');
+  const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
+  await wait(() => expect(selection()).toContain('09:00:03'));
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => {
+    expect(latestLinks).toBe(true);
+    expect(selection()).toContain(reassigned ? 'W1' : 'Z5');
+  });
+  await switchRows('Module', 'wafer');
+  const scroll = () => plot()?.querySelector('.overflow-y-auto')?.scrollTop;
+  await wait(() => {
+    expect(selection()).toContain(reassigned ? 'W1' : 'Z5');
+    expect(scroll()).toBe(reassigned ? 0 : 144);
   });
 });
