@@ -229,14 +229,14 @@ export function Timeline(props: TimelineProps) {
   }, [parted]);
   const fold = useMemo(() => runs?.length ? foldRows(rows.rows, runs, collapsed) : null, [rows.rows, runs, collapsed]);
   /** The rows of the picture. Texts name the rows as given: `rows`. */
-  const pictured = useMemo((): TimelineRows => fold ? { rows: fold.rows, placements: foldPlacements(fold, rows.placements) } : rows, [fold, rows]);
+  const pictured = useMemo((): TimelineRows => fold ? { ...rows, rows: fold.rows, placements: foldPlacements(fold, rows.placements) } : rows, [fold, rows]);
   const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
   const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
   const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
   const overviewRows = !unavailable && overviewDisplay && props.overview ? props.overview === true ? rows : props.overview : undefined;
   const overviewTimes = useMemo(() => {
     if (!overviewRows || overviewUnavailable) return noEmptyTimes;
-    return emptyTimes(timelineAvailability(data, chunk => overviewRows.placements.has(chunk.key)), data.gaps);
+    return emptyTimes(timelineAvailability(data, overviewRows), data.gaps);
   }, [data, overviewRows, overviewUnavailable]);
   const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
   /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
@@ -297,6 +297,15 @@ export function Timeline(props: TimelineProps) {
     () => !chosen ? undefined : !fold ? chosen.rows : placedRows(rows.placements.get(chosen.chunk.key), chosen.bar, rows.rows.length),
     [chosen, fold, rows.placements, rows.rows.length],
   );
+  // Only a chosen bar without a place is looked for: this asks every loaded bar.
+  const unplacedBar = useMemo(() => {
+    if (selectedId === null || chosen) return undefined;
+    for (const chunk of data.chunks) {
+      const bar = chunk.start.findIndex((_start, index) => chunk.barId(index) === selectedId);
+      if (bar !== -1) return { chunk, bar };
+    }
+  }, [data.chunks, selectedId, chosen]);
+  const chosenBar = chosen ?? unplacedBar;
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
@@ -311,6 +320,7 @@ export function Timeline(props: TimelineProps) {
         props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
     }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
+    describeBar, describeBarAsName: props.describeBarAsName,
     describe: place => describe(place, givenAt(place), props.rowValues ? [place.row] : []), formatTick: props.formatTick, describeTimes: timesText,
     rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
     gestureOf: (event, part) => {
@@ -474,7 +484,8 @@ export function Timeline(props: TimelineProps) {
       const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
       return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
     });
-  const chosenText = chosen && chosenRows && describe(chosen, chosenRows, chosen.rows), { range } = brush;
+  const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], chosen?.rows ?? []);
+  const { range } = brush;
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
@@ -559,7 +570,7 @@ export function Timeline(props: TimelineProps) {
             page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
         </div>)}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
-    <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>
+    <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText || (!chosen?.rows.length && chosenText)}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
     <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover && wholeDays(hover)}</BodyTooltipPortal>
   </section>;

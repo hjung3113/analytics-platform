@@ -33,7 +33,7 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
   reviewing: { text: 'text-status-reporter-reviewing-label', dot: 'bg-status-reporter-reviewing' },
   assigned: { text: 'text-status-reporter-assigned-label', dot: 'bg-status-reporter-assigned' },
   progress: { text: 'text-status-reporter-progress-label', dot: 'bg-status-reporter-progress' },
-  prep: { text: 'text-status-reporter-prep-label', dot: 'bg-status-reporter-prep' },
+  prep: { text: 'text-text-secondary', dot: 'bg-status-reporter-prep' },
   resolved: { text: 'text-status-reporter-resolved-label', dot: 'bg-status-reporter-resolved' },
   reopened: { text: 'text-status-reporter-reopened-label', dot: 'bg-status-reporter-reopened' },
   closed: { text: 'text-status-reporter-closed-label', dot: 'bg-status-reporter-closed' },
@@ -51,11 +51,11 @@ function reporterStatusNeedsAttention(status: ReporterFacingStatusEnum): boolean
  * Pill badge (`rounded-full`) for reporter-facing VOC status.
  *
  * Visual contract (per `.review/title-reference.png`):
- *   - a soft tinted pill background — `--status-reporter-<status>` at ~18 % opacity
+ *   - a soft tinted pill background — `--status-reporter-<status>` at 14% opacity
  *     so the pill is unambiguously a pill, not naked muted text;
  *   - a leading 6 px solid dot in the same token, so the status is scannable
  *     before reading the label;
- *   - the label text uses the same token directly.
+ *   - the label uses a foreground that clears 4.5:1 on the tint.
  */
 export function ReporterStatusBadge({ status, appearance = 'pill', label = REPORTER_STATUS_LABELS[status], className }: ReporterStatusBadgeProps) {
   const token = `--status-reporter-${status}`;

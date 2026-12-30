@@ -3,6 +3,7 @@ import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
+import { clearGutterName } from '../gutterName';
 import { timeWheelAction } from '../input/chartActions';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
@@ -22,7 +23,7 @@ import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPix
 import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
-import type { TimelineData, TimelinePaint } from '../timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
 export type OverviewEnvironment = {
@@ -77,6 +78,8 @@ export type TimelineState = {
   keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
+  describeBar?: (id: string, source: { chunk: TimelineChunk; index: number }) => string | undefined;
+  describeBarAsName?: boolean;
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
   rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
   barLabels?: readonly (string | undefined)[]; barLabelFont?: number;
@@ -123,7 +126,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let drawn: {
     layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
-    describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
+    describe: TimelineState['describe']; describeBar: TimelineState['describeBar']; describeBarAsName: TimelineState['describeBarAsName']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
     formatTimes: TimelineState['formatTimes']; rowValues: TimelineState['rowValues'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[];
   } | null = null;
@@ -393,13 +396,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     drawn = {
       layout, paint, frame: at, raster, exact, window: plan.kind === 'windows' ? plan : undefined,
-      describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
+      describe: state.describe, describeBar: state.describeBar, describeBarAsName: state.describeBarAsName, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       formatTimes: state.formatTimes, rowValues: state.rowValues,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings,
     };
     host.prepare(plan.kind === 'windows' || moving.heavy());
     return last !== null && (last.layout !== layout || last.paint !== paint || last.window?.level !== drawn.window?.level
       || last.frame.rowStretches !== at.rowStretches || last.frame.rowHeight !== at.rowHeight || last.frame.dpr !== at.dpr || last.emptyTimes !== drawn.emptyTimes
+      || last.describeBar !== drawn.describeBar || last.describeBarAsName !== drawn.describeBarAsName
       || last.emptyNames.gap !== drawn.emptyNames.gap || last.formatTimes !== drawn.formatTimes || last.rowValues !== drawn.rowValues);
   }
 
@@ -499,6 +503,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const showValues = hasRight(frame);
     const key = `${gutter}|${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`;
     if (key === named && namedBy === state.nameOf && restingBy === quiet && namedNotes === notes && showValues === Boolean(valueLabels)) return;
+    const namesChanged = namedBy !== state.nameOf;
+    if (namesChanged) clearGutterName(canvas);
     named = key; namedBy = state.nameOf; restingBy = quiet; namedNotes = notes;
     const visibleHeadings = grouped ? allPlaces.slice(hStart, hEnd) : [];
     valueLabels = showValues ? [...visibleHeadings] : undefined;
@@ -534,7 +540,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         label.prepend(caption);
       }
     }
-    for (const [at, label] of labels.entries()) if (!used.has(at)) label.hidden = true;
+    for (const [at, label] of labels.entries()) if (!used.has(at)) {
+      label.hidden = true;
+      if (namesChanged) {
+        label.replaceChildren();
+        written[at] = '';
+      }
+    }
   }
 
   function boxesOf({ chunk, bar, rows }: BarPlaces, frame: TimelineFrame): OverlayBox[] {
@@ -1052,6 +1064,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.schedule();
     }
     if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
+    if (drawn?.layout === next.layout && drawn.paint === next.paint &&
+        (next.describeBar !== drawn.describeBar || next.describeBarAsName !== drawn.describeBarAsName)) {
+      drawn.describe = next.describe;
+      drawn.describeBar = next.describeBar;
+      drawn.describeBarAsName = next.describeBarAsName;
+      host.refreshTooltip();
+    }
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.layout !== last.layout || timeBoundsChanged) {

@@ -1,10 +1,10 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   paintTimelineBars, placeTimelineBars, type DecodedTimelineChunk, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows,
 } from '@ap/components';
 import { readQueryRecovery, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import { formatText, type ProtectedChunkPart } from '@ap/kernel';
-import { MCC_BASES, type MccScreenBasis } from './basis';
+import { MCC_MODULE_BASES, type MccScreenBasis } from './basis';
 import { MCC_MESSAGES } from './messages';
 import { mccRowBasis } from './rowBases';
 import type { MccSummary } from './summary';
@@ -60,9 +60,9 @@ export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
 
 function basisInfo(summary: MccSummary) {
   const bases = {
-    'module-motion': mccRowBasis('module-motion', { ...summary, wafers: [] }),
-    'type-motion': mccRowBasis('type-motion', { ...summary, wafers: [] }),
-    module: mccRowBasis('module', { ...summary, wafers: [] }),
+    'module-motion': mccRowBasis('module-motion', summary),
+    'type-motion': mccRowBasis('type-motion', summary),
+    module: mccRowBasis('module', summary),
   };
   const rowIds = new Map<string, Set<string>>();
   const add = (moduleId: string, rowId: string) => {
@@ -70,7 +70,7 @@ function basisInfo(summary: MccSummary) {
     if (!ids) rowIds.set(moduleId, ids = new Set());
     ids.add(rowId);
   };
-  for (const basis of MCC_BASES) {
+  for (const basis of MCC_MODULE_BASES) {
     const result = bases[basis];
     summary.kinds.forEach((kind, index) => {
       const row = result.rows[result.basis.rowOf[index] ?? -1];
@@ -165,7 +165,13 @@ function usePlacedRows(basis: ReturnType<typeof mccRowBasis>, ready: ReadonlyMap
   }), [basis, ready, place]);
 }
 
-export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary, domain: TimelineData['domain'], revision: string, basisId: MccScreenBasis, lang: 'ko' | 'en') {
+type WaferLayer = {
+  rows: TimelineRows;
+  words: (id: string, chunk: TimelineChunk, index: number) => string | undefined;
+};
+
+export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary, domain: TimelineData['domain'],
+  revision: string, basisId: MccScreenBasis, lang: 'ko' | 'en', wafer?: WaferLayer) {
   const info = useMemo(() => basisInfo(summary), [summary]);
   const { ready, failures, quality, gaps } = useMemo(() => readParts(parts, summary, info), [parts, summary, info]);
   const data = useMemo<TimelineData>(() => ({
@@ -173,8 +179,9 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     failed: failures.map(({ from, to }) => ({ from, to })), gaps,
   }), [revision, domain, ready, failures, gaps]);
   const overview = usePlacedRows(info.bases.module, ready);
-  const selectedRows = usePlacedRows(info.bases[basisId], basisId === 'module' ? undefined : ready);
-  const rows = basisId === 'module' ? overview : selectedRows;
+  const moduleBasis = basisId === 'wafer' ? 'module' : basisId;
+  const selectedRows = usePlacedRows(info.bases[moduleBasis], moduleBasis === 'module' ? undefined : ready);
+  const rows = basisId === 'wafer' && wafer ? wafer.rows : moduleBasis === 'module' ? overview : selectedRows;
   const palette = useMemo(() => motionPalette(summary, lang), [summary, lang]);
   const colorCache = useMemo(() => {
     const cache = new WeakMap<TimelineChunk, Uint8Array>();
@@ -191,16 +198,22 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     colorOf: new Map(Array.from(ready, ([key, part]) => [key, colorCache(part)])),
   }), [palette, ready, colorCache]);
 
-  function describeBar(_id: string, { chunk, index }: { chunk: TimelineChunk; index: number }) {
+  const wordsFor = wafer?.words;
+  const describeBar = useCallback((id: string, { chunk, index }: { chunk: TimelineChunk; index: number }) => {
     const kindIndex = ready.get(chunk.key)?.columns.kind[index];
     const kind = kindIndex === undefined ? null : summary.kinds[kindIndex];
     if (!kind) return;
     const module = info.modules.get(kind.moduleId) ?? kind.moduleId;
     const text = formatText(MCC_MESSAGES.bar, lang, { module, motion: kind.motion });
-    if (!kind.route) return text;
-    const from = info.modules.get(kind.route.fromId) ?? kind.route.fromId;
-    const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
-    return `${text} · ${formatText(MCC_MESSAGES.route, lang, { from, to })}`;
-  }
+    const words = [text];
+    if (kind.route) {
+      const from = info.modules.get(kind.route.fromId) ?? kind.route.fromId;
+      const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
+      words.push(formatText(MCC_MESSAGES.route, lang, { from, to }));
+    }
+    const extra = wordsFor?.(id, chunk, index);
+    if (extra) words.push(extra);
+    return words.join(' · ');
+  }, [ready, summary.kinds, info.modules, lang, wordsFor]);
   return { data, failures, quality, gaps, timeline: { data, rows, paint, overview, describeBar, describeBarAsName: true } };
 }

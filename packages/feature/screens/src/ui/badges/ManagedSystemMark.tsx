@@ -1,5 +1,6 @@
 import { cn } from '@ap/ui';
 import type * as React from 'react';
+import { managedSystemMarkColor } from './managed-system-mark.js';
 
 export interface ManagedSystemMarkProps {
   label: string;
@@ -16,6 +17,8 @@ const SIZE_CLASS: Record<ManagedSystemMarkProps['size'], string> = {
   22: 'size-5.5 rounded-md text-tiny',
   28: 'size-7 rounded-md text-tiny',
 };
+
+const LIGHT_FILLS = new Set(['power-bi', 'looker', 'metabase'].map(managedSystemMarkColor));
 
 /** Compact square identity mark for a Managed System. */
 export function ManagedSystemMark({
@@ -35,7 +38,8 @@ export function ManagedSystemMark({
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center bg-(--managed-system-mark-color) font-semibold text-white',
+        'inline-flex shrink-0 items-center justify-center bg-(--managed-system-mark-color) font-semibold',
+        LIGHT_FILLS.has(color) ? 'text-entity-icon-foreground-dark' : 'text-white',
         SIZE_CLASS[size],
         className,
       )}

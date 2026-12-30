@@ -2,8 +2,9 @@ import { TIMELINE_NO_ROW, type TimelineRowBasis, type TimelineRows } from '@ap/c
 
 export type MccModule = { id: string; name: string; type: string };
 export type MccKind = { moduleId: string; motion: string; route?: { fromId: string; toId: string } };
-export type MccWafer = { id: string; name: string };
-export type MccRowBasisId = 'module-motion' | 'type-motion' | 'module' | 'wafer';
+import type { MCC_MODULE_BASES } from './basis';
+
+export type MccRowBasisId = typeof MCC_MODULE_BASES[number];
 
 type ModuleEntry = { mod: MccModule; order: number };
 
@@ -44,32 +45,9 @@ function requireModule(moduleById: ReadonlyMap<string, ModuleEntry>, moduleId: s
   return entry;
 }
 
-function buildWaferBasis(wafers: readonly MccWafer[]): { rows: TimelineRows['rows']; basis: TimelineRowBasis } {
-  const rows: { id: string; label: string }[] = [];
-  const rowIndexById = new Map<string, number>();
-  const rowOf = new Uint32Array(wafers.length);
-
-  for (let i = 0; i < wafers.length; i++) {
-    const wafer = wafers[i];
-    if (!wafer) continue;
-    let rowIndex = rowIndexById.get(wafer.id);
-    if (rowIndex === undefined) {
-      rowIndex = rows.length;
-      rowIndexById.set(wafer.id, rowIndex);
-      rows.push({ id: wafer.id, label: wafer.name });
-    }
-    rowOf[i] = rowIndex;
-  }
-
-  return {
-    rows,
-    basis: { by: 'member', rowOf, rowCount: rows.length },
-  };
-}
-
-export function mccRowBasis(
+export function mccRowBasis<Source extends { modules: readonly MccModule[]; kinds: readonly (MccKind | null)[] }>(
   id: MccRowBasisId,
-  source: { modules: readonly MccModule[]; kinds: readonly (MccKind | null)[]; wafers: readonly MccWafer[] },
+  source: Source,
 ): { rows: TimelineRows['rows']; groups?: TimelineRows['groups']; basis: TimelineRowBasis } {
   const moduleById = new Map<string, ModuleEntry>();
   const typeOrder = new Map<string, number>();
@@ -83,19 +61,6 @@ export function mccRowBasis(
     if (!typeOrder.has(mod.type)) {
       typeOrder.set(mod.type, typeOrder.size);
     }
-  }
-
-  if (id === 'wafer') {
-    // The wafer rows do not read the kinds, but a broken answer is refused on every basis alike.
-    for (const kind of source.kinds) {
-      if (!kind) continue;
-      requireModule(moduleById, kind.moduleId);
-      if (kind.route) {
-        requireModule(moduleById, kind.route.fromId);
-        requireModule(moduleById, kind.route.toId);
-      }
-    }
-    return buildWaferBasis(source.wafers);
   }
 
   const draftById = new Map<string, KindRowDraft>();

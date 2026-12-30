@@ -4713,3 +4713,81 @@ it.each([
   resize(72, shrunk);
   resize(24, shrunk);
 });
+
+it('keeps describing the same selected bar as its row placement changes', () => {
+  const unplaced = { rows: rows.rows, placements: new Map() };
+  const update = (description: string, layer: TimelineRows = unplaced) => ({
+    selectedBarId: 'b', rows: layer, describeBar: (id: string) => `${id} ${description}`,
+  });
+  const { rerender } = shown(update('waiting'));
+  expect(summary()).toContain('b waiting');
+  expect(screen.getByRole('status').textContent).toContain('b waiting');
+  for (const status of ['unreadable', 'refused']) {
+    rerender(tree(update(status)));
+    flush();
+    expect(summary()).toContain(`b ${status}`);
+    expect(screen.getByRole('status').textContent).toContain(`b ${status}`);
+  }
+  rerender(tree(update('read', rows)));
+  flush();
+  expect(summary()).toContain('Row 0, Row 2');
+  expect(summary()).toContain('b read');
+  rerender(tree({ ...update('read'), data: { ...data, chunks: [] } }));
+  flush();
+  expect(summary()).toBe('선택 없음');
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
+it('refreshes bar descriptions without touching the canvases', () => {
+  const { rerender } = shown({ describeBar: id => `old name ${id}` });
+  fireEvent.pointerMove(canvas(), point(60, 0));
+  flush();
+  expect(screen.getByRole('tooltip')).toHaveTextContent('old name b');
+  for (const description of ['old name', 'new name']) {
+    logs.forEach(ops => { ops.length = 0; });
+    rerender(tree({ describeBar: id => `${description} ${id}` }));
+    flush();
+    expect(screen.getByRole('tooltip')).toHaveTextContent(`${description} b`);
+    expect([...logs.values()].flat()).toHaveLength(0);
+  }
+});
+
+it('refreshes an open bar tooltip without resetting the keyboard place or folded group', () => {
+  const view = new TimelineViewStore();
+  const groupedRows = { ...rows, rows: rows.rows.map((row, i) => i === 1 ? { ...row, group: 'g' } : row),
+    groups: [{ id: 'g', label: 'Group' }] };
+  const opts = { view, rows: groupedRows, selectedBarId: 'b' };
+  const { rerender } = shown({ ...opts, describeBar: id => `old name ${id}` });
+  fireEvent.click(screen.getByRole('button', { name: /Group.*접기|접기.*Group/u }));
+  flush();
+  const plot = region();
+  act(() => plot.focus());
+  fireEvent.keyDown(plot, { key: 'Home' });
+  flush();
+  fireEvent.pointerMove(canvas(), point(60, 0));
+  expect(screen.getByRole('tooltip').textContent).toContain('old name b');
+  const spoken = screen.getByRole('status').textContent;
+  expect(spoken).toContain('old name');
+  const before = view.get();
+  rerender(tree({ ...opts, describeBar: id => `refused ${id}` }));
+  flush();
+  expect(screen.getByRole('tooltip').textContent).toContain('refused b');
+  expect(summary()).toContain('refused b');
+  expect(screen.getByRole('status').textContent).toBe(spoken?.replace('old name', 'refused'));
+  expect(screen.getByRole('button', { name: /Group.*펼치기|펼치기.*Group/u })).toBeInTheDocument();
+  expect(document.activeElement).toBe(plot);
+  expect(view.get()).toEqual(before);
+});
+
+it('clears an open gutter title and retired row text on the next frame', () => {
+  const name = 'Wafer ' + 'long name '.repeat(35);
+  const namedRows = { ...rows, rows: rows.rows.map((row, index) => index === 0 ? { ...row, label: name } : row) };
+  const { rerender } = shown({ rows: namedRows });
+  const plot = canvas();
+  fireEvent.pointerMove(plot, { ...point(20), clientX: 60 });
+  expect(plot).toHaveAttribute('title', name);
+  rerender(tree({ rows: { rows: [], placements: new Map() } }));
+  flush();
+  expect(plot).not.toHaveAttribute('title', name);
+  expect(region().textContent).not.toContain(name);
+});
