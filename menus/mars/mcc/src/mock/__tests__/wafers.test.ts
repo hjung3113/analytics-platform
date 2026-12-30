@@ -13,7 +13,7 @@ import {
 } from '../index';
 import { baseChunkVersion } from '../version';
 import { completeOrdinaryLots, generateOrdinaryVisitMotions, ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
-import { publishVisitMotions } from '../observations';
+import { compareBars, publishVisitMotions } from '../observations';
 
 const at = (text: string) => Date.parse(`${text}Z`);
 const DAY = 24 * 3_600_000;
@@ -104,7 +104,8 @@ describe('synthetic wafer story', () => {
       return [{ bar: gap, visitIds: null }];
     });
     expect(rows).toContainEqual({ ...gap, visitId: null });
-    expect(rows).toContainEqual({ ...gap, type: 'unknown', visitId: 'without-bars', moduleId: null, start: 10, end: 50 });
+    // Both bounds place the wafer at its own lock, so no hole is known for it.
+    expect(rows.some(row => row.visitId === 'without-bars')).toBe(false);
   });
 
   it('reads only equipment gaps between two distant pool visits with no linked bars', () => {
@@ -138,11 +139,30 @@ describe('synthetic wafer story', () => {
       },
     };
     const motions = generateMccVisitMotions(equipment, ids, source);
-    expect(motions.filter(row => row.type === 'bar')).toEqual([]);
-    expect(motions.filter(row => row.visitId === null)).toEqual(Array.from({ length: days + 1 }, (_, day) => ({
+    expect(motions).toEqual(Array.from({ length: days + 1 }, (_, day) => ({
       visitId: null, type: 'gap', id: null, moduleId: null, motion: null, fromId: null, toId: null,
       start: first + day * DAY, end: first + day * DAY + 12 * 60_000,
     })));
+  });
+
+  it.each([['a-process', 'b-get'], ['b-process', 'a-get']])('joins an instantaneous transfer and the Motion that starts with it (%s, %s)', (process, get) => {
+    const bar = (id: string, moduleId: string, motion: string, start: number, end: number, fromId: string | null = null, toId: string | null = null) =>
+      ({ type: 'bar' as const, id, moduleId, motion, start, end, fromId, toId });
+    const row = { visitId: 'v', enteredAt: 10, leftAt: null, enteredState: 'known' as const, leftState: 'unknown' as const, lotId: null, waferName: null };
+    const bars = [
+      bar('pumping', 'LL1', 'Pumping', 10, 20), bar(get, 'VTM1', 'Get', 30, 30, 'LL1', 'PM1'), bar(process, 'PM1', 'Process', 30, 40),
+    ].sort(compareBars);
+    expect(publishVisitMotions([{ row, lock: 'LL1', bars }], () => []).filter(motion => motion.type === 'unknown')).toEqual([]);
+  });
+
+  it('reads only the rows of the named Modules from the measuring source', () => {
+    const from = at('2026-09-25T09:00:00'), to = from + 10 * 60_000, modules = new Set(['PM1']);
+    const all = mccWaferSource.generateBars(MCC_MEASURING_EQUIPMENT, from, to);
+    const eligible = all.filter(row => [row.moduleId, row.fromId, row.toId].includes('PM1') || (row.type === 'gap' && row.moduleId === null));
+    expect(eligible.some(row => row.fromId === 'PM1')).toBe(true);
+    expect(eligible.some(row => row.toId === 'PM1')).toBe(true);
+    expect(eligible.length).toBeLessThan(all.length);
+    expect(mccWaferSource.generateBars(MCC_MEASURING_EQUIPMENT, from, to, modules)).toEqual(eligible);
   });
 
   it('binds dense shared reads to the Modules named by linked bars', () => {

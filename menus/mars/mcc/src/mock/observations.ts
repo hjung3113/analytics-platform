@@ -122,13 +122,18 @@ export function publishVisitMotions(
     for (const bar of bars) {
       for (const module of [bar.moduleId, bar.fromId, bar.toId]) if (module !== null) modules.add(module);
       append({ ...bar, type: 'bar', visitId });
-      observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
     }
-    if (leftAt !== null) {
-      // With bounds alone the source has no Motion evidence anywhere in the visit.
-      if (!first && enteredAt !== null) hole(enteredAt, leftAt);
-      observe(lock, leftAt, lock, leftAt);
+    // Facts of one moment are taken along the route: what happens where the wafer is, then the move that leaves, then the rest.
+    const rank = (bar: MccBarRow) => (bar.fromId ?? bar.moduleId) !== lastModule ? 2 : bar.fromId === null ? 0 : 1;
+    const waiting = [...bars];
+    while (waiting[0]) {
+      const { start } = waiting[0];
+      let next = 0;
+      for (let i = 1; waiting[i]?.start === start; i++) if (rank(waiting[i]!) < rank(waiting[next]!)) next = i;
+      const [bar] = waiting.splice(next, 1);
+      if (bar) observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
     }
+    if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
     from = Math.min(from, enteredAt ?? first?.start ?? Infinity);
     to = Math.max(to, leftAt ?? (first ? lastEnd : -Infinity));
   }
