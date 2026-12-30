@@ -92,31 +92,43 @@ test('저장한 화면 셋이 저장한 자리에 카드로 놓이고, 한 화�
 
 /** The parts of the area that focus visits in turn until it leaves it, one entry for each part however many controls it has. */
 async function walk(page: Page, key: 'Tab' | 'Shift+Tab') {
-  const parts: string[] = [];
-  for (let press = 0; press < 400; press += 1) {
-    const part = await page.evaluate(() => {
+  // The page notes the focus after every press, so the test asks for it once in ten presses. Presses after the focus left are not noted.
+  await page.evaluate(() => {
+    const seen = { parts: [] as string[], left: false };
+    const note = () => {
+      if (seen.left) return;
       const at = document.activeElement;
       const pane = at?.closest('#platform-main, [data-side-screen]');
-      if (pane) return `화면 ${pane.getAttribute('data-side-screen') ?? 'p0'}`;
-      if (!at?.closest('[data-pane-dock]')) return null;
-      const tab = at.closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
-      return tab ? `탭 ${tab}` : at.getAttribute('role') === 'separator' ? '경계' : '동작';
-    });
-    if (part === null) return parts;
-    if (parts.at(-1) !== part) parts.push(part);
-    await page.keyboard.press(key);
+      const tab = at?.closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
+      if (!pane && !at?.closest('[data-pane-dock]')) { seen.left = true; return; }
+      const part = pane ? `화면 ${pane.getAttribute('data-side-screen') ?? 'p0'}` : tab ? `탭 ${tab}` : at?.getAttribute('role') === 'separator' ? '경계' : '동작';
+      if (seen.parts.at(-1) !== part) seen.parts.push(part);
+    };
+    note();
+    window.addEventListener('keyup', event => { if (event.key === 'Tab') note(); }, true);
+    Object.assign(window, { walkSeen: seen });
+  });
+  let parts: string[] = [];
+  for (let press = 0; press < 400; press += 10) {
+    for (let step = 0; step < 10; step += 1) await page.keyboard.press(key);
+    const seen = await page.evaluate(() => (window as unknown as { walkSeen: { parts: string[]; left: boolean } }).walkSeen);
+    parts = seen.parts;
+    if (seen.left) return parts.filter(part => part.startsWith('탭') || part.startsWith('화면'));
   }
   throw new Error(`Focus did not leave the panes: ${parts.join(' → ')}`);
 }
+const WALK = split('row', group('p0'), split('column', group('p1', 'p3'), group('p2')));
 
-test('Tab은 칸의 탭, 그 화면, 다음 칸 순서로 지나 영역을 떠나고, Shift+Tab은 거꾸로 지난다', async ({ page }) => {
-  await open(page, 4, split('row', group('p0'), split('column', group('p1', 'p3'), group('p2'))));
-  const order = (parts: string[]) => parts.filter(part => part.startsWith('탭') || part.startsWith('화면'));
+test('Tab은 칸의 탭, 그 화면, 다음 칸 순서로 지나 영역을 떠난다', async ({ page }) => {
+  await open(page, 4, WALK);
   await paneTab(page, 'p0').focus();
-  expect(order(await walk(page, 'Tab'))).toEqual(['탭 p0', '화면 p0', '탭 p1', '화면 p1', '탭 p2', '화면 p2']);
+  expect(await walk(page, 'Tab')).toEqual(['탭 p0', '화면 p0', '탭 p1', '화면 p1', '탭 p2', '화면 p2']);
+});
 
+test('Shift+Tab은 칸을 거꾸로 지나 영역을 떠난다', async ({ page }) => {
+  await open(page, 4, WALK);
   await card(page, 'p2').getByRole('button', { name: '옆 화면 닫기', exact: true }).focus();
-  expect(order(await walk(page, 'Shift+Tab'))).toEqual(['화면 p2', '탭 p2', '화면 p1', '탭 p1', '화면 p0', '탭 p0']);
+  expect(await walk(page, 'Shift+Tab')).toEqual(['화면 p2', '탭 p2', '화면 p1', '탭 p1', '화면 p0', '탭 p0']);
 });
 
 test('칸을 최대화하면 영역을 혼자 쓰고, Esc와 단추가 되돌리며 포커스는 최대화 단추로 돌아온다', async ({ page }, testInfo) => {
