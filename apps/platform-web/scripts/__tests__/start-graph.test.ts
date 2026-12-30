@@ -154,12 +154,13 @@ describe('findStartOffenders (#4380)', () => {
 });
 
 describe('startGroupTable (#5106)', () => {
-  it('names the group that grew since the last cut, and one that left', () => {
+  // A folder above the checkout may carry the name of one inside it.
+  it.each([['/work/apps/x/'], ['C:\\packages\\a\\b\\']])('names the group that grew since the last cut, and one that left: %s', root => {
     const module = (id: string, kb: number) => ({ id, renderedBytes: kb * 1024 });
     expect(startGroupTable([
-      module('/repo/packages/sdk/kernel/src/a.ts', 3), module('C:\\repo\\packages\\sdk\\kernel\\src\\b.ts', 2),
-      module('/repo/node_modules/.pnpm/react@19/node_modules/react/index.js', 4), module('/repo/menus/mars/equipment/src/index.ts', 1), module('\0virtual', 0.5),
-    ], { 'packages/sdk/kernel': 3, npm: 4, platform: 2 })).toEqual([
+      module(`${root}packages/sdk/kernel/src/a.ts`, 3), module(`${root}packages\\sdk\\kernel\\src\\b.ts`, 2),
+      module(`${root}node_modules/.pnpm/react@19/node_modules/react/index.js`, 4), module(`${root}menus/mars/equipment/src/index.ts`, 1), module('\0virtual', 0.5),
+    ], { 'packages/sdk/kernel': 3, npm: 4, platform: 2 }, root)).toEqual([
       '  packages/sdk/kernel: 5.0 KB (+2.0)', '  npm: 4.0 KB (+0.0)', '  menus: 1.0 KB (+1.0)', '  other: 0.5 KB (+0.5)', '  platform: 0.0 KB (-2.0)',
     ]);
   });

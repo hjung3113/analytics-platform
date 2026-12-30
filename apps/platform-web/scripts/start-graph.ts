@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Plugin, Rollup } from 'vite';
 
@@ -122,17 +123,24 @@ const GROUPS_AT_LAST_CUT_KB: Record<string, number> = {
   other: 6.2,
 };
 
-/** The package a module belongs to. Menus, platform features and npm packages are one group each. */
-function startGroup(id: string): string {
+const REPOSITORY = `${resolve(import.meta.dirname, '../../..')}/`;
+
+/** The package a module belongs to, read below the repository's own folder. Menus, platform features and npm packages are one group each. */
+function startGroup(id: string, repository: string): string {
   const path = id.replaceAll('\\', '/');
   if (path.includes('/node_modules/')) return 'npm';
-  return /\/(packages\/[^/]+\/[^/]+|apps\/[^/]+)\//.exec(path)?.[1] ?? /\/(menus|platform)\/[^/]+\//.exec(path)?.[1] ?? 'other';
+  const root = repository.replaceAll('\\', '/');
+  if (!path.startsWith(root)) return 'other';
+  return /^(packages\/[^/]+\/[^/]+|apps\/[^/]+|menus|platform)\//.exec(path.slice(root.length))?.[1] ?? 'other';
 }
 
 /** One line for each group, largest first, with its change since the last cut. */
-export function startGroupTable(modules: StartModule[], before: Record<string, number> = GROUPS_AT_LAST_CUT_KB): string[] {
+export function startGroupTable(modules: StartModule[], before: Record<string, number> = GROUPS_AT_LAST_CUT_KB, repository = REPOSITORY): string[] {
   const bytes = new Map(Object.keys(before).map(group => [group, 0]));
-  for (const module of modules) bytes.set(startGroup(module.id), (bytes.get(startGroup(module.id)) ?? 0) + module.renderedBytes);
+  for (const module of modules) {
+    const group = startGroup(module.id, repository);
+    bytes.set(group, (bytes.get(group) ?? 0) + module.renderedBytes);
+  }
   return [...bytes].sort(([, a], [, b]) => b - a).map(([group, size]) => {
     const change = (size / 1024 - (before[group] ?? 0)).toFixed(1).replace('-0.0', '0.0');
     return `  ${group}: ${kb(size)} KB (${change.startsWith('-') ? '' : '+'}${change})`;
