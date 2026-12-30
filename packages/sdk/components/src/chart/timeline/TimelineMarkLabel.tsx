@@ -168,9 +168,8 @@ export function TimelineMark({ ref, root, view, domain, input, watchGroup }: {
     const next = markKey(event.nativeEvent, at.view, { columns: raster.columns, ratio: at.ratio }, view.mark);
     if (!next) return;
     event.preventDefault();
-    if (view.holding) return;
     if (next.mark === null) clear();
-    else input()?.set(next.mark);
+    else if (!view.holding) input()?.set(next.mark);
   }
 
   return <div className="pointer-events-none absolute inset-0 z-10">

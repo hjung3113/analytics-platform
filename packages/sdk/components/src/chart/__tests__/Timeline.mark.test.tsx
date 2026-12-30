@@ -393,6 +393,43 @@ it.each(['resize', 'domain', 'clear'])('retires a label hold on %s before late i
   expect(view.mark).toBe(reason === 'clear' ? null : 74_000);
 });
 
+it.each(['Delete', 'Backspace'])('clears a held mark by %s and hears nothing more of the hand', code => {
+  const { axis, view } = setup();
+  press(axis, 250);
+  const knob = slider();
+  fireEvent.pointerDown(knob, point(250));
+  fireEvent.pointerMove(knob, point(350));
+  flush();
+  key(knob, code);
+  expect(view.mark).toBeNull();
+  expect(document.activeElement).toBe(region());
+  fireEvent.pointerMove(knob, point(400));
+  fireEvent.pointerUp(knob, point(400));
+  flush();
+  expect(view.mark).toBeNull();
+});
+
+it.each(['label', 'strip'])('ends a held %s by Escape after Tab moved the focus to a tool', held => {
+  const { axis, view } = setup({ overview: true });
+  press(axis, 250);
+  if (held === 'strip') act(() => { view.set({ time: [0, 200_000] }); });
+  flush();
+  const knob = held === 'label' ? slider() : region().querySelector('[data-timeline-window]')!;
+  const before = view.get().time;
+  fireEvent.pointerDown(knob, point(250));
+  fireEvent.pointerMove(knob, point(300));
+  flush();
+  expect(held === 'label' ? view.mark : view.get().time).not.toEqual(held === 'label' ? 74_000 : before);
+  const tool = region().querySelector('button')!;
+  tool.focus();
+  key(tool, 'Escape');
+  fireEvent.pointerMove(knob, point(320));
+  fireEvent.pointerUp(knob, point(320));
+  flush();
+  expect(view.mark).toBe(74_000);
+  expect(view.get().time).toEqual(before);
+});
+
 it('dispatches Escape on the strip and consumes repeats after a focus transfer', () => {
   const onSelectBar = vi.fn();
   const { axis, view } = setup({ overview: true, onSelectBar });
