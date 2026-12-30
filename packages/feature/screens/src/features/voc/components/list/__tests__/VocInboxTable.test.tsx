@@ -3,6 +3,7 @@ import * as workspaceActors from '../../../../../lib/cross-system/useWorkspaceAc
 import type { VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VocList, type VocListProps } from '../VocList';
 
@@ -64,6 +65,11 @@ afterEach(() => {
 });
 
 describe('VOC inbox list (#4765)', () => {
+  it('names the open button by the number when the saved title is blank', () => {
+    renderInbox([{ title: '   ' }]);
+    expect(within(dataRow()).getByRole('button', { name: 'VOC-001' })).toBeDefined();
+  });
+
   it.each([
     ['received', '접수됨', false], ['reviewing', '검토 중', false], ['assigned', '담당자 배정됨', false], ['progress', '처리 중', false],
     ['prep', '해결 준비 중', false], ['resolved', '해결됨', false], ['reopened', '다시 처리 중', true], ['closed', '종료됨', false],
@@ -158,12 +164,39 @@ describe('VOC inbox list (#4765)', () => {
     });
   });
 
-  it.each(['Enter', ' '])('selects the focused row with key %j', (key) => {
+  it.each(['{Enter}', ' '])('selects the focused row with key %j', async (key) => {
     renderInbox([{}]);
-    dataRow().focus();
-    expect(dataRow()).toHaveFocus();
-    fireEvent.keyDown(dataRow(), { key });
+    const opener = screen.getByRole('button', { name: VOC.title });
+    opener.focus();
+    expect(opener).toHaveFocus();
+    await userEvent.setup().keyboard(key);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('id-1');
+  });
+
+  it('tabs through exactly one title button per row and hands focus to the frame when that row leaves', async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const secondVoc = { ...VOC, id: 'id-2', display_id: 'VOC-002', title: '축 이름이 잘립니다' };
+    const tree = (items: VocListItem[]) => (
+      <QueryClientProvider client={client}>
+        <section aria-label="목록" tabIndex={-1}>
+          <VocList items={items} loading={false} error={null} onSelect={onSelect} view="inbox" />
+        </section>
+        <button type="button">Next</button>
+      </QueryClientProvider>
+    );
+    const view = render(tree([VOC, secondVoc]));
+    const first = screen.getByRole('button', { name: VOC.title });
+    const second = screen.getByRole('button', { name: secondVoc.title });
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab();
+    expect(second).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus();
+    second.focus();
+    view.rerender(tree([VOC]));
+    expect(screen.getByRole('region', { name: 'VOC 목록' })).toHaveFocus();
   });
 
   it('selects on click and marks only the selected row', () => {

@@ -46,7 +46,7 @@ const QUEUE_SEVERITY_COUNT_TONE: Record<DashboardQueue['severity'], string> = {
 
 const INFO_QUEUE_BADGE = {
   label: '검토',
-  className: 'bg-accent-info/10 text-accent-info',
+  className: 'bg-accent-info/10 text-text-info-label',
 } as const;
 
 export const INTEGRATION_DASHBOARD_QUEUE_ORDER: readonly QueueId[] = [

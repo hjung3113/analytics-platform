@@ -5,7 +5,7 @@
 - Owns frontend route composition and mutations for VOC Cluster list, detail, membership management, cluster-to-existing-Finding association, and cluster-originated Create Finding / Request Task flows (hooks under `hooks/`).
 - Does not own VOC record lifecycle, reporter-facing VOC status, or Finding/Task persistence — those belong to VOC, Findings, and Tasks respectively.
 - The platform menu and bridge own URL wiring and after-create navigation.
-- Cluster detail owns `components/detail/VocClusterMemberRow.tsx` for its VOC member presentation; `EntityRelationRow` in Integration is reserved for Entity Link DTOs. The Request Task draft form itself is shared from `features/cross-system/request-task/`; Cluster keeps its source-specific mutation here.
+- Cluster detail owns `components/detail/VocClusterMemberRow.tsx` for its VOC member presentation; `EntityLinksTable` in Integration is reserved for Entity Link DTOs. The Request Task draft form itself is shared from `features/cross-system/request-task/`; Cluster keeps its source-specific mutation here.
 
 ## Route Boundary
 

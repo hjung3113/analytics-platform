@@ -186,10 +186,9 @@ describe('InboxScreen denial, evictDeniedVocRead, focus, and [guard] C9', () => 
     );
     expect(await screen.findByText('수신함 VOC')).toBeInTheDocument();
     expect(currentSearch.selected).toBe(VOC_1);
-    const outgoingRow = screen.getByText('수신함 VOC').closest<HTMLElement>('button, [tabindex]');
-    expect(outgoingRow).not.toBeNull();
-    outgoingRow?.focus();
-    expect(document.activeElement).toBe(outgoingRow);
+    const opener = screen.getByRole('button', { name: '수신함 VOC' });
+    opener.focus();
+    expect(opener).toHaveFocus();
 
     deny = true;
     await act(async () => {

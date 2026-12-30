@@ -296,9 +296,21 @@
   [data-list-row][data-selected] {
     --row-meta-color: var(--color-text-secondary);
   }
+  [data-list-row] {
+    --row-tinted-label-color: initial;
+  }
+  [data-list-row][data-selected] {
+    --row-tinted-label-color: var(--color-text-primary);
+  }
 }
 @utility row-meta {
   color: var(--row-meta-color, var(--color-text-muted));
+}
+
+/* A selected row can be darker with an imported accent. The nearest row sets or clears the override.
+ * Revert the unlayered override when there is no selected row, exposing the badge's own text utility. */
+.row-tinted-label {
+  color: var(--row-tinted-label-color, revert-layer);
 }
 
 /* A control on a canvas band clears its fill so it reads as part of the band rather than a white chip on it

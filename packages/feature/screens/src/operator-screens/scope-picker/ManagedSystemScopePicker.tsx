@@ -279,7 +279,7 @@ function ScopeBadge({
     <span
       className={cn(
         'inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-primary/10 px-1 py-0.5 text-micro font-medium text-accent-primary-label',
-        urgent && 'bg-accent-danger/15 text-accent-danger',
+        urgent && 'bg-accent-danger/15 text-text-danger-label',
       )}
       data-testid={testId}
     >
