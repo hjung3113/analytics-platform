@@ -134,8 +134,8 @@ function record(href: string): Record<string, string> {
   return Object.fromEntries(new URL(href, 'http://platform.local').searchParams);
 }
 
-function mount(initial: Record<string, string>, { hostCarriesReturn = false, usePermissionLinks }: {
-  hostCarriesReturn?: boolean; usePermissionLinks?: NonNullable<HostSeam['usePermissionLinks']>;
+function mount(initial: Record<string, string>, { hostCarriesReturn = false, usePermissionLinks, time }: {
+  hostCarriesReturn?: boolean; usePermissionLinks?: NonNullable<HostSeam['usePermissionLinks']>; time?: HostSeam['time'];
 } = {}) {
   let current: Record<string, string> = initial;
   let setHost: (next: Record<string, string>) => void = () => {};
@@ -156,6 +156,7 @@ function mount(initial: Record<string, string>, { hostCarriesReturn = false, use
     useSearch: () => React.useState(current)[0],
     ...(hostCarriesReturn ? { hostCarriesReturn: true } : {}),
     ...(usePermissionLinks ? { usePermissionLinks, useAccessRequestState } : {}),
+    ...(time ? { time } : {}),
   };
   function Host() {
     const [search, set] = React.useState(initial);
@@ -246,6 +247,35 @@ describe('FindingsScreen under a host seam', () => {
     expect(within(row).getByText('심각도')).toHaveClass('@2xl/list-table:hidden');
     expect(within(row).getByText('신뢰도 낮음').closest('[role="cell"]')).toHaveTextContent('FND-101 신뢰도 낮음 근거 3개 —');
     expect(within(row).getByText('—')).toHaveAttribute('datetime', F1.created_at);
+
+    const header = within(table).getByRole('columnheader', { name: '제목' }).closest('[role="row"]');
+    for (const grid of [header, row]) {
+      expect(grid).toHaveClass(
+        'grid-cols-[minmax(0,1fr)_8.75rem]',
+        '@2xl/list-table:grid-cols-[minmax(0,1fr)_4.5rem_6.75rem_8.75rem]',
+      );
+    }
+    const [title, severityCell, status, facts, owner] = within(row).getAllByRole('cell');
+    expect(title).toHaveClass('col-start-1', 'row-start-1');
+    expect(owner).toHaveClass('col-start-2', 'row-start-1', '@2xl/list-table:col-start-4', '@4xl/list-table:row-span-2');
+    expect(severityCell).toHaveClass('@2xl/list-table:col-start-2', '@2xl/list-table:row-start-1', '@4xl/list-table:row-span-2');
+    expect(status).toHaveClass('@2xl/list-table:col-start-3', '@2xl/list-table:row-start-1', '@4xl/list-table:row-span-2');
+    expect(facts).toHaveClass('@2xl/list-table:col-span-full', '@2xl/list-table:row-start-2', '@4xl/list-table:col-span-1', '@4xl/list-table:col-start-1');
+    const lowerLine = severityCell?.parentElement;
+    expect(lowerLine).toContainElement(status ?? null);
+    expect(lowerLine).toContainElement(facts ?? null);
+    expect(lowerLine).toHaveClass('@2xl/list-table:contents');
+    expect(lowerLine?.parentElement).toHaveClass('col-span-full', 'row-start-2', '@2xl/list-table:contents');
+  });
+
+  it('shows the creation date using the host list formatter', async () => {
+    const formatter = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'UTC' });
+    const list = (at: string) => formatter.format(new Date(at));
+    mount({ managedSystem: MS }, { time: { list, summary: list, feed: (at) => ({ text: list(at) }) } });
+    const row = await screen.findByRole('row', { name: /제목 결제 실패 반복/ });
+    const date = within(row).getByText('2026-01-01');
+    expect(date).toBeVisible();
+    expect(date).toHaveAttribute('datetime', F1.created_at);
   });
 
   it.each([
@@ -295,9 +325,9 @@ describe('FindingsScreen under a host seam', () => {
     expect(lastDetailCall()[1]).toMatchObject({ listDenied: false });
   });
 
-  it('pushes the row click with selected, and renderDetail follows the new selection', async () => {
+  it('pushes selection from the title button and renderDetail follows it', async () => {
     mount({ managedSystem: MS, returnTo: RETURN_TO });
-    fireEvent.click(await screen.findByText('결제 실패 반복'));
+    fireEvent.click(await screen.findByRole('button', { name: F1.title }));
     expect(calls).toHaveLength(1);
     expect(calls[0]?.options).toBeUndefined();
     expect(record(calls[0]?.href ?? '')).toEqual({
@@ -648,7 +678,12 @@ describe('FindingsScreen under a host seam', () => {
     expect(screen.getByText('결제 실패 반복')).toBeInTheDocument();
   });
 
-  it('keeps the load-more control and focus when another page is still available', async () => {
+  it.each([
+    { scenario: 'more pages without disabled blur', hasMore: true, disabledBlur: false, focusMoved: false },
+    { scenario: 'more pages after disabled blur', hasMore: true, disabledBlur: true, focusMoved: false },
+    { scenario: 'the last page after disabled blur', hasMore: false, disabledBlur: true, focusMoved: false },
+    { scenario: 'the last page after focus moved', hasMore: false, disabledBlur: true, focusMoved: true },
+  ])('records load-more focus for $scenario', async ({ hasMore, disabledBlur, focusMoved }) => {
     const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
     const page = deferredResponse();
     const original = fetch;
@@ -660,13 +695,41 @@ describe('FindingsScreen under a host seam', () => {
         : json({ items: [F1], page: { total: 3, has_more: true, cursor: 'second' } });
     }) as typeof fetch;
     mount({ managedSystem: MS });
-    const more = await screen.findByRole('button', { name: '더 불러오기' });
+    const more = await screen.findByRole<HTMLButtonElement>('button', { name: '더 불러오기' });
+    const search = screen.getByPlaceholderText('제목 또는 ID');
     more.focus();
-    fireEvent.click(more);
-    await act(async () => page.resolve(json({ items: [next], page: { total: 3, has_more: true, cursor: 'third' } })));
-    expect(await screen.findByText(next.title)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '더 불러오기' }) === more).toBe(true);
     expect(more).toHaveFocus();
+    fireEvent.click(more);
+    await waitFor(() => expect(more).toBeDisabled());
+    if (disabledBlur) {
+      // jsdom neither blurs on disable nor accepts blur() on a disabled button.
+      const stop = (event: Event) => event.stopImmediatePropagation();
+      more.addEventListener('blur', stop, true);
+      more.addEventListener('focusout', stop, true);
+      more.disabled = false;
+      more.blur();
+      more.disabled = true;
+      more.removeEventListener('blur', stop, true);
+      more.removeEventListener('focusout', stop, true);
+      more.dispatchEvent(new FocusEvent('blur', { relatedTarget: null }));
+      more.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+      expect(document.body).toHaveFocus();
+    }
+    if (focusMoved) search.focus();
+    await act(async () => page.resolve(json({
+      items: [next],
+      page: hasMore ? { total: 3, has_more: true, cursor: 'third' } : { total: 2, has_more: false },
+    })));
+    expect(await screen.findByText(next.title)).toBeInTheDocument();
+    if (hasMore) {
+      expect(screen.getByRole('button', { name: '더 불러오기' }) === more).toBe(true);
+      expect(more).toBeEnabled();
+    } else {
+      expect(more).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '더 불러오기' })).not.toBeInTheDocument();
+    }
+    // Findings currently has no focus recovery after the browser blurs the control.
+    expect(focusMoved ? search : disabledBlur ? document.body : more).toHaveFocus();
   });
 
   it('keeps the domain exit and suppresses a grant CTA for a Finding role denial', async () => {

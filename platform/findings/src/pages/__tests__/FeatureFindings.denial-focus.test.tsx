@@ -68,26 +68,27 @@ afterEach(() => {
 
 async function openFinding() {
   mountAt(PATH);
-  fireEvent.click(await screen.findByText(FINDING.title, undefined, LAZY_MOUNT_WAIT));
+  fireEvent.click(await screen.findByRole('button', { name: FINDING.title }, LAZY_MOUNT_WAIT));
   return screen.findByRole('button', { name: '상세 닫기' });
 }
 
-it.each(['click', 'Enter', 'Space'])('opens the Finding with %s and returns focus to its row on close', async (action) => {
+it.each(['click', 'Enter', 'Space'])('opens the Finding with %s and returns focus to its title button on close', async (action) => {
   const user = userEvent.setup();
   mountAt(PATH);
   const row = await screen.findByRole('row', { name: /제목 Pump fault/ }, LAZY_MOUNT_WAIT);
+  const opener = within(row).getByRole('button', { name: FINDING.title });
   expect(row.getAttribute('aria-selected')).toBe('false');
   if (action === 'click') {
     await user.click(within(row).getByText(FINDING.title));
   } else {
-    row.focus();
+    opener.focus();
     await user.keyboard(action === 'Enter' ? '{Enter}' : ' ');
   }
   const close = await screen.findByRole('button', { name: '상세 닫기' });
   expect(row.getAttribute('aria-selected')).toBe('true');
   expect(document.activeElement === close).toBe(true);
   await user.click(close);
-  await waitFor(() => expect(document.activeElement === row).toBe(true));
+  await waitFor(() => expect(document.activeElement === opener).toBe(true));
   expect(row.getAttribute('aria-selected')).toBe('false');
 });
 

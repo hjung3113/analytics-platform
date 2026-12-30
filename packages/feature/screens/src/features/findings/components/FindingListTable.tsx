@@ -31,6 +31,7 @@ export function FindingListTable({ children, busy = false }: { children: ReactNo
       label={GLOSSARY.findingList}
       busyLabel={busy ? 'Finding 목록을 불러오는 중' : undefined}
       columns={COLUMNS}
+      openColumn="title"
       gridClassName={GRID}
       data-testid={busy ? 'finding-list-skeleton' : 'finding-list'}
     >
