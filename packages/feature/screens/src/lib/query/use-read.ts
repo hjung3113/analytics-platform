@@ -14,7 +14,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { hasFetchedAnswer, ownsReadRetention } from './read-retention';
+import { hasFetchedAnswer, ownsReadRetention, readProvenance } from './read-retention';
 
 export type ReadResult<T, E = DefaultError> =
   Pick<UseQueryResult<T, E>, 'error' | 'isFetching' | 'isPending' | 'fetchStatus' | 'errorUpdateCount'> & {
@@ -80,6 +80,29 @@ function useFetchedAnswers(hashes: readonly string[]): string {
     });
   }, [client, hashes]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+export type GoverningRead = { queryKey: QueryKey; data: object | undefined };
+
+/** A drawn answer keeps its own query's full-read start across cache writes and page extensions. */
+export function useReadStarts(active: boolean): (read: GoverningRead) => number {
+  const client = useQueryClient();
+  const provenance = readProvenance(client);
+  const subscribe = useCallback((changed: () => void) => {
+    if (!active || !provenance) return () => {};
+    const notify = notifyManager.batchCalls(changed);
+    provenance.subscribers.add(notify);
+    return () => { provenance.subscribers.delete(notify); };
+  }, [active, provenance]);
+  const revision = useSyncExternalStore(subscribe, () => active ? provenance?.revision ?? 0 : 0, () => 0);
+  return useCallback(({ queryKey, data }) => {
+    // Keep downstream reconciliation current even when structural sharing keeps the answer object.
+    void revision;
+    if (data === undefined || !provenance) return 0;
+    const { queryHash } = client.defaultQueryOptions({ queryKey });
+    const query = client.getQueryCache().get(queryHash);
+    return query ? provenance.starts.get(query)?.answers.get(data) ?? 0 : 0;
+  }, [client, provenance, revision]);
 }
 
 type ReadOptions<Key extends QueryKey> = {
