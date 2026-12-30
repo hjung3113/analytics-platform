@@ -79,6 +79,16 @@ Route naming rules:
 - Analytics Areas, Permission Requests, and active grants/denies are Admin routes,
   not top-level work routes.
 - Managed Systems are MVP scope, filters, defaults, and dashboard grouping; they do not create per-Managed-System route trees.
+- Managed System registration and re-registration close the submitting dialog as soon as the write succeeds. Registration of the submitted
+  slug stays disabled while the registry has no answer or still displays an answer from a read started before the acknowledgement.
+  Other slugs can be submitted.
+  Registry reads supply the rows, labels, and counts.
+
+For these registrations and manual same-System VOC Cluster creation, the screen supplies each governing query and the answer it uses to
+draw an action or reconcile selection. The save takes effect over each answer until a successful full read started after the write acknowledgement
+replaces it. The rule applies when the new answer is equal, omits the saved record, or gives it a different value. A failed or cancelled
+read, a late answer from an earlier read, a cache write, and a page extension keep that query's prior full-read age. The screen retires its
+save intents on exit or session end. A read refusal withdraws the refused content.
 - Analytics Area is secondary classification under Managed System; it may appear as filter, column, detail metadata, Admin catalog item, or nested dashboard breakdown, but not as top-level navigation.
 - `managedSystem=all` means the actor's effective Managed System scope union. It is workspace-wide only for Admin.
 - Work Initiatives may group execution work after triage, but they are not VOC scope owners.
@@ -719,6 +729,11 @@ and focus falls to the page body.
 After VOC Cluster or Milestone creation, an explicitly scoped list moves to the new record's Primary Managed System
 and selects the record in the same URL update. The destination list checks fresh permission and list data.
 A VOC Cluster scope change after creation opens the «전체» tab so the new draft stays visible.
+For manual same-System VOC Cluster creation, the dialog closes and the host selects the returned ID on acknowledgement, using the
+submitted System. The older answers behind a scoped empty-list denial cannot clear that selection. The detail read authorizes and
+supplies the drawer content. A current list refusal or an empty-list denial confirmed by fresh reads can still clear the selection.
+An in-flight create takes priority over the first list's automatic selection. A later explicit record selection or System change
+takes priority over the create. Closing the drawer or choosing another record takes effect immediately and a later refresh does not reopen the created record.
 The effective scope union stays selected when the URL omits the System
 or uses `all`.
 Rows use the default compact Integration density: snippet title plus one truncated
@@ -729,6 +744,16 @@ sources have no source jump. Explain `Finding에 저장된 Evidence를 찾습니
 No editing, standalone creation, Unlinked tab, count/coverage KPI or execution
 control. Use FO ADR-0060's prototype reference only for this new surface and shipped
 Integration patterns for density/copy/scroll; verify desktop 1440 and keyboard focus.
+
+#### Finding list layout (#4765)
+
+`전체 Finding` uses a two-line `ListTable` with 제목, 심각도, 상태 and 담당자 columns.
+The lower line reads ID, 신뢰도 (including 신뢰도 없음), evidence count and creation date.
+The list width controls layout with the same breakpoints when the detail is open.
+Below 42rem, severity and status move to the lower line and severity gains the visible
+심각도 label. At 56rem and above, the facts stay under the title column.
+Finding owners appear as text without avatars. The 담당자 없음 badge becomes plain
+muted text for 조치 불필요, 보관됨 and Task 전환됨.
 
 Finding responsibility (#1090): the source-owned list uses persisted owner fields for its
 owner display and `assignment=assigned|unassigned` URL filter. Owner-only detail edits preserve

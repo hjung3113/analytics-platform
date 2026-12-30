@@ -5,7 +5,6 @@ import {
   type MccKind,
   type MccModule,
   type MccRowBasisId,
-  type MccWafer,
 } from '../rowBases';
 
 const MODULES: readonly MccModule[] = [
@@ -25,19 +24,7 @@ const KINDS: readonly MccKind[] = [
   { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-pm1', toId: 'm-ll1' } },
 ];
 
-const WAFERS: readonly MccWafer[] = [
-  { id: 'arr-1', name: 'W01' },
-  { id: 'arr-2', name: 'W02' },
-  { id: 'arr-3', name: 'W01' },
-];
-
-const SAMPLE_COLUMNS: TimelineColumns = {
-  kind: Uint16Array.from([1, 0, 2, 3, 4, 5]),
-  members: {
-    at: Uint32Array.from([0, 1, 2, 3, 4, 6, 7]),
-    id: Uint32Array.from([0, 0, 1, 0, 0, 2, 2]),
-  },
-};
+const SAMPLE_COLUMNS: TimelineColumns = { kind: Uint16Array.from([1, 0, 2, 3, 4, 5]) };
 
 function placedRowIds(
   placement: TimelinePlacement,
@@ -113,33 +100,18 @@ describe('mccRowBasis', () => {
       expectedGroups: [undefined, undefined, undefined, undefined, undefined],
       expectedPlacedLabels: ['PM1', 'PM1', 'PM2', 'LL1', 'VTM', 'VTM'],
     },
-    {
-      basisId: 'wafer',
-      expectedLabels: ['W01', 'W02', 'W01'],
-      expectedGroups: [undefined, undefined, undefined],
-      expectedPlacedLabels: [
-        '0:arr-1:W01',
-        '1:arr-1:W01',
-        '2:arr-2:W02',
-        '3:arr-1:W01',
-        '4:arr-1:W01',
-        '4:arr-3:W01',
-        '5:arr-3:W01',
-      ],
-    },
   ])(
     'builds $basisId rows and places bars end to end through placeTimelineBars',
     ({ basisId, expectedLabels, expectedGroups, expectedGroupDefs, expectedPlacedLabels }) => {
       const result = mccRowBasis(basisId, {
         modules: MODULES,
         kinds: KINDS,
-        wafers: WAFERS,
       });
       const { rows, basis } = result;
 
       expect(rows.map(r => r.label)).toEqual(expectedLabels);
       expect(rows.map(r => r.group)).toEqual(expectedGroups);
-      if (basisId === 'module' || basisId === 'wafer') {
+      if (basisId === 'module') {
         expect(rows.every(r => !('group' in r))).toBe(true);
         expect('groups' in result).toBe(false);
       } else {
@@ -172,16 +144,16 @@ describe('mccRowBasis', () => {
       { moduleId: 'chamber-b', motion: 'Purge' },
     ];
 
-    const mm = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+    const mm = mccRowBasis('module-motion', { modules, kinds });
     expect(mm.rows.map(r => r.label)).toEqual(['PM1 Purge', 'PM1 Purge']);
     expect(new Set(mm.rows.map(r => r.id)).size).toBe(2);
     expect(Array.from(mm.basis.rowOf)).toEqual([0, 1]);
 
-    const mod = mccRowBasis('module', { modules, kinds, wafers: [] });
+    const mod = mccRowBasis('module', { modules, kinds });
     expect(mod.rows.map(r => r.label)).toEqual(['PM1', 'PM1']);
     expect(new Set(mod.rows.map(r => r.id)).size).toBe(2);
 
-    const tm = mccRowBasis('type-motion', { modules, kinds, wafers: [] });
+    const tm = mccRowBasis('type-motion', { modules, kinds });
     expect(tm.rows).toEqual([
       { id: JSON.stringify(['type-motion', 'Alpha', 'Purge']), label: 'Alpha Purge', group: 'Alpha' },
     ]);
@@ -237,7 +209,7 @@ describe('mccRowBasis', () => {
   ])(
     'names Module-Motion groups by module id with contiguous runs for $name',
     ({ modules, kinds, expectedGroups, expectedRowGroups }) => {
-      const { rows, groups } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+      const { rows, groups } = mccRowBasis('module-motion', { modules, kinds });
 
       expect(groups).toEqual(expectedGroups);
       expect(rows.map(r => r.group)).toEqual(expectedRowGroups);
@@ -275,7 +247,7 @@ describe('mccRowBasis', () => {
       { moduleId: 'm-1', motion: 'Get' },
     ];
 
-    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds });
     const labels = rows.map(r => r.label);
 
     expect(new Set(rows.map(r => r.id)).size).toBe(kinds.length - 1);
@@ -300,7 +272,7 @@ describe('mccRowBasis', () => {
       { moduleId: 'm-vtm', motion: 'Get", "m-ll1", "m-pm1' },
     ];
 
-    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds });
     expect(rows).toHaveLength(3);
     expect(new Set(rows.map(r => r.id)).size).toBe(3);
 
@@ -319,11 +291,10 @@ describe('mccRowBasis', () => {
       const barKinds = [0, 1, 2, 3, 4, 5];
       const remappedBarKinds = barKinds.map(k => permutation.indexOf(k));
 
-      const original = mccRowBasis(basisId, { modules: MODULES, kinds: KINDS, wafers: WAFERS });
+      const original = mccRowBasis(basisId, { modules: MODULES, kinds: KINDS });
       const shuffled = mccRowBasis(basisId, {
         modules: MODULES,
         kinds: shuffledKinds,
-        wafers: WAFERS,
       });
 
       expect(shuffled.rows).toEqual(original.rows);
@@ -351,7 +322,7 @@ describe('mccRowBasis', () => {
       { moduleId: 'm-vtm', motion: 'Step 02' },
     ];
     for (const given of [kinds, [...kinds].reverse()]) {
-      expect(mccRowBasis('module-motion', { modules: MODULES, kinds: given, wafers: [] }).rows.map(r => r.label))
+      expect(mccRowBasis('module-motion', { modules: MODULES, kinds: given }).rows.map(r => r.label))
         .toEqual(['VTM Get', 'VTM Step 02', 'VTM Step 2']);
     }
   });
@@ -370,12 +341,6 @@ describe('mccRowBasis', () => {
       missingId: 'm-bad-from',
     },
     {
-      label: 'unknown kind moduleId in wafer',
-      basisId: 'wafer',
-      kind: { moduleId: 'm-missing', motion: 'Purge' },
-      missingId: 'm-missing',
-    },
-    {
       label: 'unknown route toId in module',
       basisId: 'module',
       kind: { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-ll1', toId: 'm-bad-to' } },
@@ -383,7 +348,7 @@ describe('mccRowBasis', () => {
     },
   ])('throws an Error naming the id for $label', ({ basisId, kind, missingId }) => {
     expect(() =>
-      mccRowBasis(basisId, { modules: MODULES, kinds: [kind], wafers: WAFERS }),
+      mccRowBasis(basisId, { modules: MODULES, kinds: [kind] }),
     ).toThrow(missingId);
   });
 
@@ -399,8 +364,8 @@ describe('mccRowBasis', () => {
     const denseKinds: MccKind[] = sparseKinds.filter((k): k is MccKind => k !== null);
 
     for (const basisId of ['module-motion', 'type-motion', 'module'] as const) {
-      const sparse = mccRowBasis(basisId, { modules: MODULES, kinds: sparseKinds, wafers: WAFERS });
-      const dense = mccRowBasis(basisId, { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
+      const sparse = mccRowBasis(basisId, { modules: MODULES, kinds: sparseKinds });
+      const dense = mccRowBasis(basisId, { modules: MODULES, kinds: denseKinds });
 
       expect(sparse.rows).toEqual(dense.rows);
       if (basisId === 'module') {
@@ -452,12 +417,5 @@ describe('mccRowBasis', () => {
       expect(Array.from(sums.started)).toEqual(Array.from(denseSums.started));
       expect(Array.from(sums.ms)).toEqual(Array.from(denseSums.ms));
     }
-
-    // Wafer basis ignores null kinds too without requiring a module for them.
-    const waferSparse = mccRowBasis('wafer', { modules: MODULES, kinds: sparseKinds, wafers: WAFERS });
-    const waferDense = mccRowBasis('wafer', { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
-    expect(waferSparse.rows).toEqual(waferDense.rows);
-    expect('groups' in waferSparse).toBe(false);
-    expect('groups' in waferDense).toBe(false);
   });
 });

@@ -70,8 +70,6 @@ export function VocInboxRow({
 }: VocInboxRowProps): React.ReactElement {
   const rowRef = React.useRef<HTMLElement>(null);
   useFocusHandOver(rowRef);
-  // An edit can save a title of spaces only. The number then names the row's open button.
-  const title = voc.title.trim() === '' ? voc.display_id : voc.title;
   const unassigned = voc.owner_user_id === null && voc.owner_team_id === null;
   // The badge already says «담당자 없음», and an empty cell has nothing to name.
   const namedOwner = voc.owner_team_id != null || voc.owner_user_id != null;
@@ -86,8 +84,8 @@ export function VocInboxRow({
   return (
     <ListTableRow ref={rowRef} name={name} selected={selected} onSelect={onSelect} selectionBarTestId="voc-row-left-bar">
       <ListTableCell column="title">
-        <span className="line-clamp-2 user-text text-sm font-medium text-text-primary" title={title}>
-          {title}
+        <span className="line-clamp-2 user-text text-sm font-medium text-text-primary" title={voc.title}>
+          {voc.title}
         </span>
       </ListTableCell>
       <ListTableLowerLine until="2xl">
