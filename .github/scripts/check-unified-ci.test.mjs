@@ -162,6 +162,11 @@ function checkBalancedSdkChecks(yaml) {
   const selftest = jobs['sdk-upgrade-gate-selftest'];
   const selftestStep = selftest.steps.find(step => step.run === 'node tooling/sdk/sdk-upgrade-gate.mjs --self-test');
   assert.ok(selftestStep, 'SDK upgrade gate self-test command');
+  for (const [eventName, scopeRun] of [['workflow_dispatch', 'true'], ['push', 'true'], ['push', 'false']]) {
+    const ctx = makeStepCtx(selftest, { eventName });
+    ctx.steps.scope = { outputs: { run: scopeRun } };
+    assert.equal(evalStepIf(selftestStep.if, ctx), scopeRun === 'true', `self-test command on ${eventName} with Scope run=${scopeRun}`);
+  }
   for (const owner of [jobs['platform-static'], jobs['platform-test'], jobs['sdk-upgrade-gate'], selftest, selftestStep, pack, kit, upgrade, ...instances(sdkReleaseStep).map(({ step }) => step)]) {
     assert.equal(owner['continue-on-error'], undefined, `${owner.name} must fail its job`);
   }
@@ -252,7 +257,7 @@ test('Storybook runs once on the first shard and base-path once on the last, on 
   const job = parse(workflow).jobs['platform-contracts-e2e-shard'];
   const storybook = job.steps.find(step => step.name === 'Run Storybook table states');
   const basePath = job.steps.find(step => step.run === 'pnpm e2e:base-path');
-  for (const [label, eventName, e2e, total, storySelected, baseSelected] of [
+  for (const [label, eventName, e2e, total, storySelected, baseSelected, changesResult = 'success'] of [
     ['one shard with addons', 'pull_request', 'all', 1, true, true],
     ['one shard without addons', 'pull_request', 'all', 1, false, false],
     ['eight shards without addons', 'pull_request', 'all', 8, false, false],
@@ -260,11 +265,15 @@ test('Storybook runs once on the first shard and base-path once on the last, on 
     ['Storybook-only PR', 'pull_request', 'none', 1, true, false],
     ['base-path-only PR', 'pull_request', 'base-path-only', 1, false, true],
     ['full run', 'push', 'all', 8, true, true],
+    ['manual dispatch', 'workflow_dispatch', 'all', 8, true, true],
+    ['failed Changes fallback', 'pull_request', 'none', 8, true, true, 'failure'],
   ]) {
-    const changesOutputs = { code: 'true', e2e, e2e_total: String(total),
-      e2e_shards: JSON.stringify(Array.from({ length: total }, (_, index) => index + 1)),
-      e2e_storybook: String(storySelected), e2e_base_path: String(baseSelected) };
-    const ctx = makeStepCtx(job, { eventName, changesOutputs });
+    const changesOutputs = changesResult === 'failure'
+      ? { code: 'false', e2e, e2e_total: '1', e2e_shards: '[1]', e2e_storybook: 'false', e2e_base_path: 'false' }
+      : { code: 'true', e2e, e2e_total: String(total),
+        e2e_shards: JSON.stringify(Array.from({ length: total }, (_, index) => index + 1)),
+        e2e_storybook: String(storySelected), e2e_base_path: String(baseSelected) };
+    const ctx = makeStepCtx(job, { eventName, changesOutputs, changesResult });
     ctx.steps['playwright-image'] = { outcome: 'success' };
     const axis = job.strategy.matrix.shard;
     const shards = evalStepIf(job.if, ctx) ? (Array.isArray(axis) ? axis : evalGhExpr(axis, ctx)) : [];

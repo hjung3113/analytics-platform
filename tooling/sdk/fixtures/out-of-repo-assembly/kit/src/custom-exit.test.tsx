@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from '@testing-library/react';
-import { EChart, type EChartProps } from '@ap/components';
+import { EChart, preloadWorkspaceEngines, type EChartProps } from '@ap/components';
 import { I18nProvider } from '@ap/kernel';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
@@ -22,6 +22,9 @@ vi.mock('echarts/core', async importOriginal => {
       actual.init(element, theme, { renderer: 'svg', width: INITIAL_WIDTH, height: HEIGHT }),
   };
 });
+
+// Load the shared chart chunk before the test's render and readiness wait.
+await Promise.all(preloadWorkspaceEngines());
 
 it('verifies custom exit and return in installed SDK', async () => {
   echarts.use([SVGRenderer]);
