@@ -1,7 +1,7 @@
 import { itemAt } from '../../itemAt';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 import type { TimelineLayout } from './timelineLayout';
-import { bandsOf, drawStrip, lineBox, rowBars, rowClass, rowWeight, stripWeight, visibleRows, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barLineBox, barSpan, drawStrip, lineBox, rowBars, rowBox, rowClass, rowWeight, stripWeight, visibleRows, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { atRestingScale, createWindows, edgeOf, levelFor, originOf, RESTING_LEVEL, restingOf, stepOf, WINDOW_EDGE, WINDOW_STEPS, windowsIn, windowTime, type WindowGrid, type WindowPlace } from './timelineWindows';
 
 const LIMIT = 40_000;
@@ -9,14 +9,17 @@ const LIMIT = 40_000;
 const MOST_WINDOWS = 40;
 
 type Line = { line: number; count: number };
-type RecordOfRow = { heightClass: number; lines: Line[]; pixels: Uint8Array; scores?: Int32Array };
+type RecordOfRow = { heightClass: number; lines: Line[]; pixels: Uint8Array; scores?: Int32Array; owners?: Uint32Array };
 type Records = ReadonlyMap<number, RecordOfRow>;
-type Input = { revision: string; layout: TimelineLayout; paint: TimelinePaint; hits: TimelinePaint; frame: StripFrame };
+type Input = { revision: string; layout: TimelineLayout; paint: TimelinePaint; hits: TimelinePaint; frame: StripFrame; keepOwners: boolean };
 /** Cached step pixels and the rounded device columns the window stretches across. */
 export type MovingWindow = { records: Records; left: number; right: number; edge: number };
+type ShownWindow = MovingWindow & { frame: StripFrame };
 type Exact = { kind: 'exact'; weighed: number };
 export type WindowPicture = {
   kind: 'windows'; level: number; weighed: number; windows: MovingWindow[]; row: (row: number) => Strip;
+  nameRows: () => Iterable<Strip>;
+  boxes: (place: BarPlace) => { x: number; y: number; width: number; height: number }[];
 };
 type Work = { place: WindowPlace; records: Records | null; rows: { row: number; weight: number }[] };
 const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, i) => value === b[i]);
@@ -52,7 +55,7 @@ export function createTimelineMoving(limit = LIMIT) {
     if (grid) grid.width = frame.columns;
   }
   function heightClass(row: number) {
-    return rowClass(rowBars(input.layout, row), input.frame.rowHeight);
+    return rowClass(rowBars(input.layout, row), input.frame, row);
   }
   function valid(records: Records | null, row: number) {
     const record = records?.get(row);
@@ -79,12 +82,13 @@ export function createTimelineMoving(limit = LIMIT) {
     const frame = windowFrame(place, input.frame);
     for (const { row, weight } of rows) {
       if (weight > budget - weighed || enough?.()) break;
-      const { width, lines, pixels, scores, weighed: turns } = drawStrip(input.layout, input.hits, frame, undefined, undefined, row);
+      const { width, lines, pixels, scores, owners, weighed: turns } = drawStrip(input.layout, input.hits, frame, undefined, undefined, row);
       next ??= new Map(records);
       const size = lines.length * width;
       next.set(row, {
         heightClass: heightClass(row), lines: lines.map(({ line, count }) => ({ line, count })),
         pixels: pixels.length === size ? pixels : pixels.slice(0, size),
+        ...(input.keepOwners ? { owners: owners.length === size ? owners : owners.slice(0, size) } : {}),
         ...(lines.length > 1 ? { scores: scores.length === size ? scores : scores.slice(0, size) } : {}),
       });
       weighed += turns;
@@ -114,9 +118,11 @@ export function createTimelineMoving(limit = LIMIT) {
     return fullWeight.weight > limit;
   }
   /** Rebinds data and paint, retiring records whose steps or ranks have changed. */
-  function update(revision: string, domain: WindowGrid['domain'], layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
+  function update(revision: string, domain: WindowGrid['domain'], layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, keepOwners = false) {
     const width = frame.columns, old = input;
     const reset = !old || old.revision !== revision || !same(grid.domain, domain) || old.frame.dpr !== frame.dpr
+      // An owner is an index into this layout's row, so only that layout can reuse it.
+      || old.keepOwners !== keepOwners || (keepOwners && old.layout !== layout)
       || (old.layout.rows !== layout.rows && (old.layout.rows.length !== layout.rows.length || old.layout.rows.some((row, i) => {
         const next = layout.rows[i];
         return row.id !== next?.id || row.group !== next.group || row.heading?.folded !== next.heading?.folded;
@@ -125,7 +131,7 @@ export function createTimelineMoving(limit = LIMIT) {
       palette: paint.palette.map(entry => ({ ...entry })),
       colorOf: new Map(paint.colorOf),
     };
-    input = { revision, layout, paint, hits, frame };
+    input = { revision, layout, paint, hits, frame, keepOwners };
     setFrame(frame);
     if (reset) {
       // The painter can push an edge mark inward by its least width.
@@ -211,14 +217,20 @@ export function createTimelineMoving(limit = LIMIT) {
     });
     if (cost <= limit) weighed += prepare(false, Math.min(limit - weighed, limit / 4), places).weighed;
 
-    const { layout, hits } = input;
+    const { layout, hits, keepOwners } = input;
+    const visible = { first, last };
     let kept: Strip | undefined;
     return {
       kind: 'windows', level, windows: shown, weighed,
       row(row: number) {
-        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row);
+        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row, keepOwners);
         return kept;
       },
+      *nameRows() {
+        if (!keepOwners) return;
+        for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row, true);
+      },
+      boxes: place => windowBoxes(layout, frame, shown, place),
     };
   }
   const wholeDomain = (view: StripFrame['view']) => view[1] - view[0] >= grid.domain[1] - grid.domain[0];
@@ -243,11 +255,14 @@ export function createTimelineMoving(limit = LIMIT) {
   };
 }
 
-function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, windows: readonly (MovingWindow & { frame: StripFrame })[], row: number): Strip {
+function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, windows: readonly ShownWindow[], row: number, keepOwners: boolean): Strip {
   const { columns: width } = frame;
   const lines: Strip['lines'] = [], offsets = new Map<number, number>();
   const parts = windows.map(window => {
-    const strip = drawStrip(layout, paint, window.frame, undefined, undefined, row);
+    const record = keepOwners ? window.records.get(row) : undefined;
+    const strip = record?.owners ? {
+      ...record, width: WINDOW_STEPS + 2 * window.edge, owners: record.owners,
+    } : drawStrip(layout, paint, window.frame, undefined, undefined, row);
     const slots = strip.lines.map(({ line, count }) => {
       const key = count * 256 + line;
       let slot = offsets.get(key);
@@ -266,9 +281,31 @@ function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFra
     for (let x = Math.max(0, left), end = Math.min(width, right); x < end; x++) {
       const at = source + Math.floor((x + 0.5 - left) * WINDOW_STEPS / (right - left));
       pixels[dest + x] = itemAt(strip.pixels, at);
-      scores[dest + x] = itemAt(strip.scores, at);
+      scores[dest + x] = strip.scores?.[at] ?? 0;
       owners[dest + x] = itemAt(strip.owners, at);
     }
   }
   return { layout, paint, frame, width, lines, pixels, scores, owners, bands: bandsOf(lines), whole: true, spare: null, spareScores: null, spareOwners: null };
+}
+
+/** Project the marked bar's source span through the same nearest-neighbour sampling as its window. */
+function windowBoxes(layout: TimelineLayout, frame: StripFrame, windows: readonly ShownWindow[], place: BarPlace) {
+  const { dpr, height, columns } = frame, row = rowBox(frame, place.row);
+  if (row.top >= height * dpr || row.top + row.height <= 0) return [];
+  const start = itemAt(place.chunk.start, place.bar), end = itemAt(place.chunk.end, place.bar);
+  const spans: { left: number; right: number }[] = [];
+  for (const window of windows) {
+    const span = barSpan(window.frame, start, end);
+    if (!span) continue;
+    const { left, right, edge } = window;
+    const at = (step: number) => Math.ceil(left + (step - edge) * (right - left) / WINDOW_STEPS - 0.5);
+    const from = Math.max(0, left, at(span.from)), to = Math.min(columns, right, at(span.to));
+    if (from >= to) continue;
+    const previous = spans.at(-1);
+    if (previous?.right === from) previous.right = to;
+    else spans.push({ left: from, right: to });
+  }
+  if (!spans.length) return [];
+  const { top, height: high } = barLineBox(layout, frame, place);
+  return spans.map(({ left, right }) => ({ x: left / dpr, y: top / dpr, width: (right - left) / dpr, height: high / dpr }));
 }

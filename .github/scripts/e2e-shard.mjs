@@ -75,12 +75,12 @@ function selfTest() {
     if (total > 1) assert(Math.max(...load) - Math.min(...load) <= 7 * 3, `balanced at ${total} shards: ${load.join(' ')}`);
   }
   const total = 8;
-  const timed = tests.map(test => ({ ...test, count: test.count * 4 }));
+  const timed = tests.map(test => ({ ...test, count: test.count * 8 }));
   for (const [label, env, recordedLoad] of [
     ['no addons', { E2E_LOAD_STORYBOOK: 'false', E2E_LOAD_BASE_PATH: 'false' }, [0, 0, 0, 0, 0, 0, 0, 0]],
-    ['storybook', { E2E_LOAD_STORYBOOK: 'true' }, [125, 0, 0, 0, 0, 0, 0, 0]],
-    ['base-path', { E2E_LOAD_BASE_PATH: 'true' }, [0, 0, 0, 0, 0, 0, 0, 60]],
-    ['both', { E2E_LOAD_STORYBOOK: 'true', E2E_LOAD_BASE_PATH: 'true' }, [125, 0, 0, 0, 0, 0, 0, 60]],
+    ['storybook', { E2E_LOAD_STORYBOOK: 'true' }, [252, 0, 0, 0, 0, 0, 0, 0]],
+    ['base-path', { E2E_LOAD_BASE_PATH: 'true' }, [0, 0, 0, 0, 0, 0, 0, 56]],
+    ['both', { E2E_LOAD_STORYBOOK: 'true', E2E_LOAD_BASE_PATH: 'true' }, [252, 0, 0, 0, 0, 0, 0, 56]],
   ]) {
     const initialLoad = extraLoad(total, env);
     assert(JSON.stringify(initialLoad) === JSON.stringify(recordedLoad), `event addon load: ${label}`);
@@ -138,12 +138,16 @@ function selfTest() {
   console.log('e2e-shard self-test ok');
 }
 
-// Storybook took 125 s in the main baseline for #5083. Base-path's step
-// time was unavailable in that baseline, so reserve an estimated 60 s.
+// A weight is a test's own seconds, and the suite runs WORKERS tests at a time (playwright.config.ts). An addon step runs
+// after the suite, alone, so each of its seconds keeps the shard as long as WORKERS seconds of tests do.
+// Step times of CI run 52691072743: Storybook 126 s, base-path 28 s.
+const WORKERS = 2;
+const STORYBOOK_LOAD = 126 * WORKERS;
+const BASE_PATH_LOAD = 28 * WORKERS;
 function extraLoad(total, env) {
   const load = Array(total).fill(0);
-  if (env.E2E_LOAD_STORYBOOK === 'true') load[0] += 125;
-  if (env.E2E_LOAD_BASE_PATH === 'true') load[total - 1] += 60;
+  if (env.E2E_LOAD_STORYBOOK === 'true') load[0] += STORYBOOK_LOAD;
+  if (env.E2E_LOAD_BASE_PATH === 'true') load[total - 1] += BASE_PATH_LOAD;
   return load;
 }
 

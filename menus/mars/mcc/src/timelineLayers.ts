@@ -16,10 +16,10 @@ type Gap = { id: string; from: number; to: number; rowIds?: readonly string[]; m
 type ChunkAnswer = { from: number; to: number; key: string; response: ApiResponse<ColumnarRows> };
 const MOTION_SERIES = [
   { motions: ['Process'], colorToken: 'chart-series-1' },
-  { motions: ['Get'], colorToken: 'chart-series-2' },
+  { motions: ['Get', 'Put'], colorToken: 'chart-series-2' },
   { motions: ['Stabilize'], colorToken: 'chart-series-5' },
   { motions: ['Purge'], colorToken: 'chart-series-4' },
-  { motions: ['Vent', 'Pumping'], colorToken: 'chart-series-3' },
+  { motions: ['Pumping', 'Vent'], colorToken: 'chart-series-3' },
 ] as const;
 
 export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
@@ -28,15 +28,17 @@ export function motionPalette(summary: MccSummary, lang: 'ko' | 'en') {
   const index = new Map<string, number>();
   const available: (typeof MOTION_SERIES)[number]['colorToken'][] = [];
   for (const series of MOTION_SERIES) {
-    if (!series.motions.some(motion => motions.has(motion))) {
+    const present = series.motions.filter(motion => motions.has(motion));
+    if (!present.length) {
       available.push(series.colorToken);
       continue;
     }
-    for (const motion of series.motions) {
+    for (const motion of present) {
       index.set(motion, palette.length);
       motions.delete(motion);
+      const soft = motion === 'Vent' || (motion === 'Put' && present.length > 1);
+      palette.push({ label: motion, colorToken: series.colorToken, emphasis: false, ...(soft && { soft }) });
     }
-    palette.push({ label: series.motions.join(', '), colorToken: series.colorToken, emphasis: false });
   }
   const overflow: string[] = [];
   for (const motion of [...motions].sort()) {

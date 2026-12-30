@@ -23,10 +23,22 @@ function filledRow(layout: TimelineLayout, row: number, by: 1 | -1) {
 }
 
 /** Where a key moves the keyboard's place: along the row, to the nearest bar of the next row that has any, or to the ends of the row. */
-export function stepFocus(layout: TimelineLayout, from: BarPlace, key: FocusKey): BarPlace {
+export function stepFocus(layout: TimelineLayout, from: BarPlace, key: FocusKey, rowKey?: (barId: string) => string | undefined): BarPlace {
   const bars = rowBars(layout, from.row);
   if (key === 'ArrowUp' || key === 'ArrowDown') {
-    const by = key === 'ArrowUp' ? -1 : 1, row = filledRow(layout, from.row + by, by);
+    const by = key === 'ArrowUp' ? -1 : 1;
+    const same = rowKey?.(from.chunk.barId(from.bar));
+    if (rowKey && same !== undefined) {
+      for (let row = from.row + by; row >= 0 && row < layout.rows.length; row += by) {
+        const next = rowBars(layout, row);
+        for (let i = 0; i < next.count; i++) {
+          const place = placeAt(layout, row, i);
+          if (rowKey(place.chunk.barId(place.bar)) === same) return place;
+        }
+      }
+      return from;
+    }
+    const row = filledRow(layout, from.row + by, by);
     return row === null ? from : nearest(layout, row, itemAt(from.chunk.start, from.bar));
   }
   if (key === 'Home' || key === 'End') return placeAt(layout, from.row, key === 'Home' ? 0 : bars.count - 1);

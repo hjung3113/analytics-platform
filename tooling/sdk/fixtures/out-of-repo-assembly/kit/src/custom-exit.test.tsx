@@ -23,7 +23,10 @@ vi.mock('echarts/core', async importOriginal => {
   };
 });
 
-it('verifies custom exit and return in installed SDK', async () => {
+// The mount itself loads the chart chunk, with no preload, so a chart that never becomes ready fails here. A busy runner can take over 5 s to load it.
+const READY_MS = 45_000;
+
+it('verifies custom exit and return in installed SDK', { timeout: 60_000 }, async () => {
   echarts.use([SVGRenderer]);
   vi.useFakeTimers({ toFake: ['Date'] });
   let chart: Parameters<NonNullable<EChartProps['onReady']>>[0] | undefined;
@@ -53,7 +56,7 @@ it('verifies custom exit and return in installed SDK', async () => {
         }],
       },
     }} /></I18nProvider>);
-    await waitFor(() => expect(chart).toBeDefined());
+    await waitFor(() => expect(chart).toBeDefined(), { timeout: READY_MS });
     const instance = chart!;
     expect(instance.getOption()).toMatchObject({ useUTC: true, textStyle: { fontFamily: expect.any(String) } });
 

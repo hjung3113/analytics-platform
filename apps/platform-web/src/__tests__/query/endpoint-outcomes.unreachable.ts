@@ -60,8 +60,4 @@ export const unreachableEndpointGroups = [
     reason: 'Log Rules needs coverage, an option picker, or a selected rule set.',
     ids: ['logRules.coverage', 'logRules.coverageSummary', 'logRules.modelOptions', 'logRules.ruleSetDetail', 'logRules.softwareOptions'],
   },
-  {
-    reason: 'MCC wafer reads have no screen yet: the comparison panel of #4922 asks for them after a bar is chosen.',
-    ids: ['mcc.lotVisits', 'mcc.visitMotions', 'mcc.waferLinks', 'mcc.waferVisits'],
-  },
 ] as const;

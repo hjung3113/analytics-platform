@@ -5,14 +5,15 @@ import { expect, it, vi } from 'vitest';
 import type { MccSummary } from '../summary';
 import { motionPalette, useTimelineLayers, type MccChunkPart } from '../timelineLayers';
 
-it('shares one legend entry and paint index for the load-lock cycle, reserving neutral for overflow', () => {
-  const kinds = ['Process', 'Get', 'Stabilize', 'Purge', 'Pumping', 'Vent', 'Inspect'].map(motion => ({ moduleId: 'synthetic', motion }));
+it('uses separate paired shades for the load-lock and transfer motions, reserving neutral for overflow', () => {
+  const kinds = ['Process', 'Get', 'Stabilize', 'Purge', 'Pumping', 'Vent', 'Inspect', 'Put'].map(motion => ({ moduleId: 'synthetic', motion }));
   const summary: MccSummary = { chunks: [], modules: [], kinds, kindOf: () => undefined, revision: 'synthetic' };
   const { palette, colors } = motionPalette(summary, 'ko');
-  expect(palette.map(entry => entry.label)).toEqual(['Process', 'Get', 'Stabilize', 'Purge', 'Vent, Pumping', '기타 Motion (Inspect)']);
-  expect(Array.from(colors)).toEqual([0, 1, 2, 3, 4, 4, 5]);
-  expect(palette[4]?.colorToken).not.toBe('chart-remainder');
-  expect(palette[5]?.colorToken).toBe('chart-remainder');
+  expect(palette.map(entry => entry.label)).toEqual(['Process', 'Get', 'Put', 'Stabilize', 'Purge', 'Pumping', 'Vent', '기타 Motion (Inspect)']);
+  expect(Array.from(colors)).toEqual([0, 1, 3, 4, 5, 6, 7, 2]);
+  expect(palette[2]).toMatchObject({ colorToken: palette[1]?.colorToken, soft: true });
+  expect(palette[6]).toMatchObject({ colorToken: palette[5]?.colorToken, soft: true });
+  expect(palette[7]?.colorToken).toBe('chart-remainder');
 });
 
 it('keeps the overview on the same Module lanes when the chart basis changes', () => {

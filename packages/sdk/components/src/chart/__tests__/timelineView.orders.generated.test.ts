@@ -11,6 +11,7 @@ import { SETTLED_MS, TimelineViewStore, type TimelineMove, type TimelinePlotBox,
 import { recordingContext } from './laneTimelineLod.helpers';
 
 type Period = NonNullable<TimelineViewState['time']>;
+type PublicReport = { state: TimelineViewState; range: Period | null };
 type Channel = 'frame' | 'public settled' | 'internal settled' | 'plot' | 'move';
 type Attachment = ReturnType<TimelineViewStore['attach']>;
 const WHOLE: Period = [0, 424_000];
@@ -108,8 +109,8 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
       }
     }));
   const stops = [
-    ...subscribe('frame', fn => view.subscribe(fn, { when: 'frame' })),
-    ...subscribe('public settled', fn => view.subscribe(fn, { when: 'settled' })),
+    ...subscribe('frame', fn => view.subscribe((state, range) => fn({ state, range }), { when: 'frame' })),
+    ...subscribe('public settled', fn => view.subscribe((state, range) => fn({ state, range }), { when: 'settled' })),
     ...subscribe('internal settled', fn => view.subscribeSettled(fn)),
     ...subscribe('plot', fn => view.subscribePlot(fn)),
     ...subscribe('move', fn => view.onMove(fn)),
@@ -224,8 +225,8 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
         const [first, second] = events[channel];
         expect(second!.at(-1)).toEqual(first!.at(-1));
       }
-      const frame = events.frame[1]!.at(-1) as TimelineViewState | undefined;
-      if (frame) expect(frame.time).toEqual(view.movingTime);
+      const frame = events.frame[1]!.at(-1) as PublicReport | undefined;
+      if (frame) expect(frame.range).toEqual(view.movingTime);
       if (events.plot[1]!.length) expect(events.plot[1]!.at(-1) as TimelinePlotBox | null).toEqual(view.plot);
       if (events['internal settled'][1]!.length) {
         expect((events['internal settled'][1]!.at(-1) as TimelineViewState).time).toEqual(view.settledTime);
@@ -246,9 +247,9 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
         if (!current?.renderer.dragging()) expect(moving).toBeUndefined();
         expect(vi.getTimerCount()).toBe(0);
         expect(view.settledTime).toEqual(view.movingTime);
-        for (const channel of PERIOD_CHANNELS) {
-          expect((events[channel][1]!.at(-1) as TimelineViewState).time).toEqual(view.movingTime);
-        }
+        const settled = events['public settled'][1]!.at(-1) as PublicReport;
+        expect(settled.range).toEqual(frame?.range);
+        expect((events['internal settled'][1]!.at(-1) as TimelineViewState).time).toEqual(view.movingTime);
         expect(drawn).toEqual(view.movingTime);
         expect(scatter.style.opacity).toBe('');
       }

@@ -601,8 +601,9 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
     const entry = page.getByRole('region', { name: '판정 비율 도넛', exact: true }).getByRole('group', { name: '범례', exact: true }).locator('[title*=" · "]').first();
     await expect(entry).toBeVisible();
+    type SweepOptions = { unnamed?: boolean; figuresFrom?: number; fullName?: string };
     // All within one task, so no size reaches the chart in between: what is painted at each width is what the page alone makes of the last fit.
-    const sweep = (target: Locator, { unnamed = false, figuresFrom = 1 } = {}) => target.evaluate((element, { unnamed, figuresFrom }) => {
+    const sweep = (target: Locator, { unnamed = false, figuresFrom = 1, fullName }: SweepOptions = {}) => target.evaluate((element, { unnamed, figuresFrom, fullName }) => {
       const host = (unnamed ? element.cloneNode(true) : element) as HTMLElement;
       // The key of a slice without a name: the same line, of which the name is not painted.
       if (unnamed) { host.querySelector('[data-painted-text]')?.remove(); element.after(host); }
@@ -613,16 +614,17 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
         host.style.width = `${width}px`;
         const line = figures[0]?.parentElement?.getBoundingClientRect();
         if (!line) return { states: [], cut: ['no figure'] };
-        states.add(figures.map(figure => {
+        states.add(figures.map((figure, index) => {
           const box = figure.getBoundingClientRect();
           if (box.top >= line.bottom - 0.5) return 'left out';
           if (box.left < line.left - 0.5 || box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5 || figure.scrollWidth > figure.clientWidth + 1) cut.push(`${width}px: ${figure.dataset.paintedText}`);
+          if (index === 0 && fullName !== undefined && figure.dataset.paintedText !== fullName) cut.push(`${width}px: painted ${figure.dataset.paintedText}, expected ${fullName}`);
           return 'whole';
         }).join(', '));
       }
       if (unnamed) host.remove(); else host.style.width = '';
       return { states: [...states], cut };
-    }, { unnamed, figuresFrom });
+    }, { unnamed, figuresFrom, fullName });
     const seen = await sweep(entry);
     expect(seen.cut).toEqual([]);
     expect(seen.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
@@ -668,12 +670,12 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await expect(entry).toBeVisible();
     expect([...replaced].sort(), 'the served donut labels replaced with dates').toEqual(['all', 'normal', 'over', 'under', 'unjudgeable']);
     await expect(entry).toHaveAttribute('title', new RegExp(`^${firstDate} · `));
-    const dated = await sweep(entry, { figuresFrom: 0 });
+    const dated = await sweep(entry, { figuresFrom: 0, fullName: firstDate });
     expect(dated.cut).toEqual([]);
     expect(dated.states).toEqual(['whole, whole, whole', 'whole, whole, left out', 'whole, left out, left out', 'left out, left out, left out']);
     const centreName = page.getByTestId('donut-centre').locator('> *').first();
     await expect(centreName).toContainText(firstDate);
-    const centred = await sweep(centreName, { figuresFrom: 0 });
+    const centred = await sweep(centreName, { figuresFrom: 0, fullName: firstDate });
     expect(centred.cut).toEqual([]);
     expect(centred.states).toEqual(['whole', 'left out']);
   });

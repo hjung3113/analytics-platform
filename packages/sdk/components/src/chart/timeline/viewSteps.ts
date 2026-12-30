@@ -6,8 +6,8 @@ function sameTime(a: TimelineViewState['time'], b: TimelineViewState['time']) {
   return Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance;
 }
 
-export function changed(before: TimelineViewState, after: TimelineViewState, trackTop: boolean) {
-  return !sameTime(before.time, after.time) || before.rowHeight !== after.rowHeight || (trackTop && before.topRowId !== after.topRowId);
+export function changed(before: TimelineViewState, after: TimelineViewState, trackTop: boolean, domain: TimelineViewState['time'] = null) {
+  return !sameTime(before.time ?? domain, after.time ?? domain) || before.rowHeight !== after.rowHeight || (trackTop && before.topRowId !== after.topRowId);
 }
 
 export class ViewSteps {
@@ -49,9 +49,9 @@ export class ViewSteps {
   }
 }
 
-export function difference(before: TimelineViewState, now: TimelineViewState): Partial<TimelineViewState> {
+export function difference(before: TimelineViewState, now: TimelineViewState, domain: TimelineViewState['time'] = null): Partial<TimelineViewState> {
   return {
-    ...(!sameTime(before.time, now.time) && { time: before.time }),
+    ...(!sameTime(before.time ?? domain, now.time ?? domain) && { time: before.time }),
     ...(before.rowHeight !== now.rowHeight && { rowHeight: before.rowHeight }),
     ...(before.topRowId !== now.topRowId && { topRowId: before.topRowId }),
   };
