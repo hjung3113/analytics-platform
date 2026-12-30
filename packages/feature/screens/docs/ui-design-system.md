@@ -951,6 +951,9 @@ column, returning to the origin is announced normally. After a keyboard move, th
 for the optimistic destination card to render, then focuses it only if focus
 is on the body or still inside the board. Focus moved outside the board is respected;
 same-column drops and Escape keep focus on the card. Pointer drops do not change focus.
+After a failed full read, the column keeps its available cards openable and shows a
+retry. A successful retry restores dragging. If the source loses confirmation during a
+drag, release announces cancellation. When a focused retry disappears, focus returns to its column.
 The route disables dnd-kit's scheduled focus restoration and owns the active copy and per-drop
 animation choice. Its route-lifetime `useTaskBoardKeyboardFocus` hook owns pending keyboard
 focus recovery, with its scope (grouping, Managed System, `public_update`, `q` and the
@@ -964,7 +967,9 @@ an older move's failure cannot clear a newer drag's request.
 `useTaskStatusTransition` continues to own cache writes and rollback: a move removes the
 Task from its source column pages, inserts it at the destination's first-page top and
 adjusts both first-page totals by one; a failure undoes only that invocation's membership and
-count delta, so a later move of another Task is never overwritten. Settlement invalidates lists
+count delta, so a later move of another Task is never overwritten. Placement and rollback
+preserve each column's existing read confirmation. A second move can start while a save
+is pending and uses the card's fetched write version. Settlement invalidates lists
 immediately but defers active list refetches until no status move remains pending or the oldest
 deferred settlement has waited 1,500 ms, whichever comes first. One timer per board is cleared
 on flush and unmount; same-session unmount and scope, grouping or filter changes flush immediately.

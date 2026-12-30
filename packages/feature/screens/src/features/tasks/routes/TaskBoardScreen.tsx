@@ -1,4 +1,5 @@
 import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
+import { hasFetchedAnswer } from '../../../lib/query/read-retention';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
@@ -24,7 +25,7 @@ import { HostLink, useHostNavigate, useHostSeam, useHostSearch } from '../../../
 import { searchHref } from '../../../lib/host/search';
 import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
+import { type ListTasksResponse, type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -48,7 +49,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -332,6 +333,22 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       board.find((task) => task.id === id)) ??
       fromConfirmed({ detailRead }, ({ detailRead }) => detailRead.id === id ? detailRead : undefined);
   }
+  function dragTarget(task: TaskDto) {
+    if (!statusGrouping) return undefined;
+    const { queryHash } = queryClient.defaultQueryOptions({
+      queryKey: taskBoardColumnKey(scope, serverFilters, task.status),
+    });
+    const source = queryClient.getQueryCache().get<InfiniteData<ListTasksResponse>>(queryHash);
+    // A read can settle before React commits the new column state.
+    const confirmed = source?.state.status === 'success' && hasFetchedAnswer(queryClient, queryHash)
+      ? source.state.data : undefined;
+    return fromConfirmed({ source: { confirmed } }, ({ source }) =>
+      source.pages.flatMap((page) => page.items).find(({ id }) => id === task.id));
+  }
+  // Retire the gesture's card when its source loses confirmation, even if a retry succeeds before release.
+  if (statusGrouping && activeTask && !data.columns.find(({ status }) => status === activeTask.status)?.confirmed) {
+    setActiveTask(null);
+  }
   React.useEffect(() => {
     const detail = detailQuery.data;
     const outOfScope =
@@ -466,8 +483,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     geometry.onDragEnd();
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
-    const decided = task && taskTarget(task.id);
-    const willMove = groupBy === 'status' && decided && typeof target === 'string' && decided.value.status !== target;
+    const decided = task && dragTarget(task);
+    const willMove = decided && typeof target === 'string' && decided.value.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
@@ -769,6 +786,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                 autoScroll={geometry.autoScroll}
                 measuring={geometry.measuring}
                 collisionDetection={geometry.collisionDetection}
+                cancelDrop={() => activeTask === null || !dragTarget(activeTask)}
                 onDragStart={onDragStart}
                 onDragEnd={onDragEnd}
                 onDragCancel={() => {
@@ -781,12 +799,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                   {columns.map((column, index) => {
                     const source = statusGrouping ? data.columns[index] : undefined;
                     const query = source?.query;
-                    const state =
-                      query === undefined || query.data !== undefined
-                        ? 'ready'
-                        : query.isError
-                          ? 'error'
-                          : 'loading';
+                    const state = query?.isError && !query.isFetchNextPageError
+                      ? 'error'
+                      : query && query.data === undefined ? 'loading' : 'ready';
                     return (
                       <TaskBoardColumn
                         key={column.key}
@@ -809,7 +824,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                                 failed: query.isFetchNextPageError,
                                 onLoadMore: () => void query.fetchNextPage(),
                               },
-                              onRetry: () => void query.refetch(),
+                              onRetry: () => void query.refetch({ cancelRefetch: false }),
                             }
                           : {})}
                         groupBy={groupBy}
@@ -817,7 +832,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         selectTask={selectRow}
                         names={{ systems: systemNames, actors: actorNames, teams: teamNames }}
                         unknownActorLabel={unknownActorLabel}
-                        enabled={statusGrouping}
+                        enabled={source?.confirmed !== undefined}
                       />
                     );
                   })}

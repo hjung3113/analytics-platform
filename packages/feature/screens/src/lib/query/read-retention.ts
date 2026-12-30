@@ -1,4 +1,4 @@
-import { isCancelledError, type Query, type QueryClient } from '@tanstack/react-query';
+import { isCancelledError, notifyManager, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 
 import type { MeResponse } from '../api/me-query';
 import { ApiError } from '../api/types';
@@ -53,6 +53,32 @@ export function hasFetchedAnswer(client: QueryClient, hash: string): boolean {
   if (!retention) return true;
   const query = client.getQueryCache().get(hash);
   return query !== undefined && retention.get(query) === query.state.dataUpdateCount;
+}
+
+/** A Board column projection (including rollback) changes placement without replacing fetched IDs or write versions. */
+export function setTaskBoardProjection<T>(
+  client: QueryClient,
+  key: QueryKey,
+  update: T | ((previous: T | undefined) => T | undefined),
+): void {
+  const { queryHash } = client.defaultQueryOptions({ queryKey: key });
+  const query = client.getQueryCache().get(queryHash);
+  const confirmed = retentionByClient.get(client);
+  if (!query || !confirmed || query.state.status !== 'success' ||
+      confirmed.get(query) !== query.state.dataUpdateCount) {
+    client.setQueryData<T>(key, update);
+    return;
+  }
+
+  const count = query.state.dataUpdateCount;
+  notifyManager.batch(() => {
+    client.setQueryData<T>(key, update);
+    // The listener handles the manual write and any retained error first. Carry confirmation
+    // forward only for this update, before the batched observer notifications run.
+    if (query.state.status === 'success' && query.state.dataUpdateCount === count + 1) {
+      confirmed.set(query, query.state.dataUpdateCount);
+    }
+  });
 }
 
 /** Retire a refused response at the cache, for all readers of the key and future mounts. */

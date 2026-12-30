@@ -9,6 +9,7 @@ import { ReadContent, ReadContentRegion } from '../ReadContent';
 import { ApiError } from '../../api/types';
 import { UnauthenticatedError } from '../../api/unauthenticated';
 import { retireRefusedAnswers } from '../refused-read';
+import { hasFetchedAnswer, setTaskBoardProjection } from '../read-retention';
 import {
   useCheckInfiniteQuery,
   useCheckQuery,
@@ -75,6 +76,35 @@ describe('ReadContent and read hooks (#5016)', () => {
     await waitFor(() => expect(result.current.shown).toBe('Another receipt'));
     expect(result.current.confirmed).toBeUndefined();
   });
+
+  it.each(['confirmed', 'manual', 'failed'] as const)(
+    'keeps a %s query at its previous confirmation after a Task Board projection',
+    async (previous) => {
+      const { client } = createWrapper();
+      const queryKey = ['task-board-projection'];
+      const options = {
+        queryKey,
+        queryFn: () => Promise.resolve('Server answer'),
+      };
+      await client.fetchQuery(options);
+      if (previous === 'manual') client.setQueryData(queryKey, 'Manual answer');
+      const outage = apiErr(503, 'Unavailable');
+      if (previous === 'failed') {
+        await expect(client.fetchQuery({
+          ...options, queryFn: () => Promise.reject(outage),
+        })).rejects.toBe(outage);
+      }
+
+      const hash = client.defaultQueryOptions(options).queryHash;
+      setTaskBoardProjection<string>(client, queryKey, () => 'Projected position');
+      expect(client.getQueryData(queryKey)).toBe('Projected position');
+      expect(hasFetchedAnswer(client, hash)).toBe(previous === 'confirmed');
+      expect(client.getQueryState(queryKey)?.error).toBe(previous === 'failed' ? outage : null);
+
+      client.setQueryData(queryKey, 'Ordinary manual write');
+      expect(hasFetchedAnswer(client, hash)).toBe(false);
+    },
+  );
 
   it('keeps content on a failed reread, closes actions, and retries via one notice', async () => {
     const { client, wrapper } = createWrapper();

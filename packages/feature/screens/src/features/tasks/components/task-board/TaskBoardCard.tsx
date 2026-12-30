@@ -16,7 +16,7 @@ export function TaskBoardCard({
   managedSystemName,
   assigneeName,
   unknownActorLabel,
-  enabled,
+  dragDisabledReason,
 }: {
   task: TaskDto;
   selected: boolean;
@@ -24,8 +24,9 @@ export function TaskBoardCard({
   managedSystemName: string;
   assigneeName?: string | undefined;
   unknownActorLabel?: string | undefined;
-  enabled: boolean;
+  dragDisabledReason: string | undefined;
 }) {
+  const enabled = dragDisabledReason === undefined;
   const draggable = useDraggable({
     id: task.id,
     data: { task },
@@ -60,7 +61,7 @@ export function TaskBoardCard({
       />
       {!enabled && (
         <span id={disabledHintId} className="sr-only">
-          상태 그룹화일 때만 드래그로 상태가 변경됩니다.
+          {dragDisabledReason}
         </span>
       )}
     </button>

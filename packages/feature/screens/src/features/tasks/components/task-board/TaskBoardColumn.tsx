@@ -2,8 +2,9 @@ import { ListLoadMore } from '../../../../components/ListLoadMore';
 import { TASK_BOARD_COPY } from '../../../../lib/copy/task-board';
 import type { TaskDto, TaskStatus } from '@ap/feature-shared';
 import { InternalTaskBadge } from '../../../../ui/index';
-import { Button } from '@ap/ui';
+import { Button, useFocusHome } from '@ap/ui';
 import { useDroppable } from '@dnd-kit/core';
+import { useRef } from 'react';
 
 import { resolveTaskAssignee, taskTeamLabel } from '../../adapters/taskDisplayAdapters';
 import { TaskBoardCard } from './TaskBoardCard';
@@ -29,7 +30,7 @@ export function TaskBoardColumn({
   tasks: TaskDto[];
   /** Server total for the column; `null` while unknown. Defaults to the loaded count. */
   total?: number | null | undefined;
-  /** `loading`/`error` describe a column whose first page is not available. */
+  /** A failed refresh can show both the retained cards and the retry. */
   state?: 'ready' | 'loading' | 'error';
   paging?: { hasMore: boolean; loadingMore: boolean; failed: boolean; onLoadMore: () => void };
   onRetry?: () => void;
@@ -45,11 +46,19 @@ export function TaskBoardColumn({
   enabled: boolean;
 }) {
   const droppable = useDroppable({ id, disabled: groupBy !== 'status' });
+  const { onFocus: watchRetryFocus, ...focusHome } = useFocusHome<HTMLElement>();
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const dragDisabledReason = groupBy !== 'status' ? TASK_BOARD_COPY.dragStatusGrouping
+    : enabled ? undefined : TASK_BOARD_COPY.dragUnavailable;
   return (
     <section
       data-task-board-column
       className={`flex min-h-0 min-w-72 flex-1 basis-0 flex-col rounded-sm border border-border-subtle bg-surface-raised ${droppable.isOver ? 'ring-1 ring-accent-primary' : ''}`}
       aria-label={`${label} 열`}
+      onFocus={(event) => {
+        if (event.target === retryRef.current) watchRetryFocus(event);
+      }}
+      {...focusHome}
     >
       <header className="flex items-center gap-2 border-b border-border-subtle px-3 py-2">
         {groupBy === 'status' ? (
@@ -73,7 +82,7 @@ export function TaskBoardColumn({
                 task={task}
                 selected={task.id === selectedId}
                 onSelect={() => selectTask(task.id)}
-                enabled={enabled}
+                dragDisabledReason={dragDisabledReason}
                 unknownActorLabel={unknownActorLabel}
                 managedSystemName={
                   names.systems.get(task.primary_managed_system_id) ?? '시스템'
@@ -98,9 +107,9 @@ export function TaskBoardColumn({
           )}
           {state === 'error' && (
             <div className="flex flex-col items-center gap-1 p-3 text-center text-xs text-text-muted">
-              {TASK_BOARD_COPY.columnError}
+              <div role="alert">{TASK_BOARD_COPY.columnError}</div>
               {onRetry ? (
-                <Button variant="ghost" size="sm" onClick={onRetry}>
+                <Button ref={retryRef} variant="ghost" size="sm" onClick={onRetry}>
                   다시 시도
                 </Button>
               ) : null}
