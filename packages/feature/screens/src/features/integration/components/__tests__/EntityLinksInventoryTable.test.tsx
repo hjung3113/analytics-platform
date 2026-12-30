@@ -1,5 +1,5 @@
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { EntityLinksInventoryTable } from '../EntityLinksInventoryTable';
@@ -48,14 +48,14 @@ describe('EntityLinksInventoryTable identity', () => {
   it('uses user-facing language while loading entity links', () => {
     render(<EntityLinksInventoryTable items={[]} loading />);
 
-    expect(screen.getByText('연결 관계를 불러오는 중…')).toBeInTheDocument();
+    expect(screen.getByRole('rowgroup', { name: '연결 관계를 불러오는 중…' })).toBeInTheDocument();
     expect(screen.queryByText(/entity_links/)).not.toBeInTheDocument();
   });
 
   it('leads with endpoint display ids and keeps link/system/actor ids secondary', () => {
     render(<EntityLinksInventoryTable items={[ALLOWED_LINK]} />);
 
-    const row = screen.getByRole('listitem');
+    const row = screen.getByRole('row', { name: /FIN-12/ });
     expect(row.textContent?.indexOf('FIN-12')).toBeLessThan(
       row.textContent?.indexOf('TASK-1000') ?? -1,
     );
@@ -204,7 +204,7 @@ describe('EntityLinksInventoryTable load-more focus continuity (#4819)', () => {
       />,
     );
 
-    const rows = screen.getAllByRole('listitem');
+    const rows = within(screen.getByRole('rowgroup', { name: '연결 관계 목록' })).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(document.activeElement).toBe(rows[1]);
   });
