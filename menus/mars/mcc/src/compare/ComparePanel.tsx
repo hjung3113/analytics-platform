@@ -44,6 +44,7 @@ type Props = {
   onCompareAction: () => void;
   onRemoveLot: (seed: string) => void;
   onAdd: (visitId: string, barId?: string) => void;
+  jumpAvailable: boolean;
   onJump: (bar: JumpBar, trigger: HTMLButtonElement) => void;
   onReloadSummary: () => void;
   accessNotice: ReactNode;
@@ -68,7 +69,7 @@ const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
 const stayKey = ({ moduleType, visit }: Pick<ComparePlace, 'moduleType' | 'visit'>) => JSON.stringify([moduleType, visit]);
 
 export default function ComparePanel({
-  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, onJump, onReloadSummary, accessNotice, summary, owner, domain, opening,
+  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, jumpAvailable, onJump, onReloadSummary, accessNotice, summary, owner, domain, opening,
 }: Props) {
   const m = useMessages(MCC_COMPARE_MESSAGES);
   const mainText = useMessages(MCC_MESSAGES);
@@ -478,9 +479,10 @@ export default function ComparePanel({
               <PopoverContent align="start" aria-label={m('fullResult')}><p className="break-words text-xs">{fullResult}</p></PopoverContent>
             </Popover>
           </div>}
-          {selectedBar && !outside && <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
-            onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
-          {outside && <span className="ms-auto">{m('outside')}</span>}
+          {selectedBar && (outside || !jumpAvailable
+            ? <span className="ms-auto">{m(outside ? 'outside' : 'jumpModuleRows')}</span>
+            : <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
+                onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>)}
         </div>}
       </div>
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : m(sourceMessage[source.status])}

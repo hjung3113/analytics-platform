@@ -322,6 +322,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     setCompare(current => current.lots[1] === secondSeed ? withCompareLots(current, current.lots.slice(0, 1)) : current);
   }, [duplicate, secondSeed, setCompare, denied]);
 
+  useLayoutEffect(() => { if (waferOn) retireJump(); }, [waferOn, retireJump]);
+
   const chartHome = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     retireJump();
@@ -337,45 +339,31 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       return;
     }
     // The workspace reveals and focuses its tab before the plot takes focus.
-    const resolve = () => {
+    const frame = requestAnimationFrame(() => {
       if (currentJump.current !== jump) return;
       const plot = chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
-      if (plot && !plot.closest('[hidden],[aria-hidden="true"]')) {
-        const active = plot.ownerDocument.activeElement;
-        if (active === jump.trigger || isFocusUnclaimed(plot.ownerDocument) ||
-            active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
-        if (view.revealBar(jump.id)) {
-          setSelected({ id: jump.id, revision: summary.revision });
-          retireJump();
-          return;
-        }
+      if (!plot || plot.closest('[hidden],[aria-hidden="true"]')) return;
+      const active = plot.ownerDocument.activeElement;
+      if (active === jump.trigger || isFocusUnclaimed(plot.ownerDocument) ||
+          active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
+      if (view.revealBar(jump.id)) {
+        setSelected({ id: jump.id, revision: summary.revision });
+        retireJump();
+        return;
       }
       const part = summary.chunks.find(({ params }) => {
         const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
         return from !== null && to !== null && from <= jump.start && jump.start < to;
       });
       const answer = part && parts?.get(part.key);
-      const link = waferOn && part ? waferChunks.get(part.key)?.status : undefined;
-      if (link === 'visits-failed' || link === 'links-failed' || link === 'missing-visit' ||
-          answer?.status === 'failed' || (answer?.status === 'ready' &&
+      if (answer?.status === 'failed' || (answer?.status === 'ready' &&
           !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
         retireJump();
         setJumpFailed(true);
       }
-    };
-    let frame: number;
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(resolve);
-    };
-    // A retained dock panel can become visible without another read or page render.
-    const visibility = new MutationObserver(schedule);
-    for (let node = chartHome.current?.parentElement; node; node = node.parentElement) {
-      visibility.observe(node, { attributes: true, attributeFilter: ['aria-hidden', 'hidden'] });
-    }
-    schedule();
-    return () => { cancelAnimationFrame(frame); visibility.disconnect(); };
-  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view, waferOn, waferChunks]);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -499,6 +487,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                     };
                   });
                 }}
+                jumpAvailable={!waferOn}
                 onJump={(bar, trigger) => {
                   if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
