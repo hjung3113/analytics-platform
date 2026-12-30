@@ -8,7 +8,7 @@ import { StatusBadge, type Tone } from '../components/StatusBadge';
 import { cn } from '../utils/cn';
 import { RequiredMark } from './FieldLabel';
 import { SearchInput } from './SearchInput';
-import { useRowFocus } from '../useRowFocus';
+import { useRowRemoval } from '../useRowRemoval';
 
 export type GroupedSelectionItem = {
   id: string;
@@ -101,7 +101,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const [showHidden, setShowHidden] = useState(false);
   const [chipsOpen, setChipsOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement | null>(null);
-  const removeFocus = useRowFocus(searchInput);
+  const removal = useRowRemoval(searchInput);
   const compact = props.density === 'compact';
   const chips = props.mode === 'multiple' && props.selectionSummary === 'chips';
   const presetPreview = props.mode === 'multiple' && props.presetPreview === true;
@@ -141,7 +141,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     const chipClass = 'inline-flex h-6 max-w-full items-center gap-1 rounded-xs border border-border-subtle bg-surface-sunken px-2 text-xs';
     const chipRow = chips && selectedItems.length > 0 ? <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={statusText}>
       {shown.map(item => enabled.has(item.id)
-        ? <button key={item.id} ref={removeFocus} type="button" data-selection-chip={item.id} aria-label={copy.removeSelection(item.label)}
+        ? <button key={item.id} ref={removal.control(item.id)} type="button" data-selection-chip={item.id} aria-label={copy.removeSelection(item.label)}
           onClick={() => toggle([item.id], false)}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>

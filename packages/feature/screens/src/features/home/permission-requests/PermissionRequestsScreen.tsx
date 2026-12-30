@@ -73,7 +73,7 @@ import {
   GroupedSelectionList,
   Label,
   ListTabs,
-  useRowFocus,
+  useRowRemoval,
   Select,
   SelectContent,
   SelectGroup,
@@ -227,7 +227,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
-  const capabilityRemoveFocus = useRowFocus(reasonRef);
+  const removal = useRowRemoval(reasonRef);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. One
   // granted per Site or process (ADR-0192) is asked for in the Site modes only; the others are workspace-wide and take no Managed System.
@@ -706,7 +706,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             return (
               <Button
                 key={capability}
-                ref={capabilityRemoveFocus}
+                ref={removal.control(capability)}
                 type="button"
                 variant="secondary"
                 size="sm"

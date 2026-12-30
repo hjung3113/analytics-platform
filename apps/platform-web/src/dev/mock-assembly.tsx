@@ -185,6 +185,12 @@ function consoleAuditEvent(event: AuditEvent): AuditEvent {
   return summary;
 }
 
+/** `VITE_MOCK_LATENCY`: one fixed delay in ms for every mock reply; unset keeps the demo delays. */
+function mockLatency(): number | undefined {
+  const ms: unknown = import.meta.env.VITE_MOCK_LATENCY;
+  return typeof ms === 'string' && ms !== '' ? Number(ms) : undefined;
+}
+
 /**
  * Mock assembly (#153, ADR-0009): what `#platform-assembly` resolves to in `vite` dev and `--mode mock` builds.
  * Menu mocks are registered in MOCK_ENDPOINTS by `pnpm gen:menu`; a production build never reaches this file.
@@ -202,7 +208,7 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
   hooks.endpoints?.(MOCK_ENDPOINTS, MOCK_ACTIONS);
   exposeMock(registry);
   const directory = hooks.directory ?? MOCK_DIRECTORY;
-  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS, people: directory });
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS, people: directory, latency: mockLatency() });
   const savedViews = createLocalSavedViewStore({
     seed: { ...defaultSavedViewSeed, directory },
     menuPermissionsOf: menuId => { try { return menuPermissions(registry.menuById(menuId)); } catch { return undefined; } },

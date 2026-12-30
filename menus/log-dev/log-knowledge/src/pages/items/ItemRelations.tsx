@@ -3,7 +3,7 @@ import { catalogMessages, commonMessages, itemMessages, searchMessages, specMess
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useI18n, useMenuQuery } from '@ap/kernel';
-import { Button, FieldLabel, FocusTooltip, FormField, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge, useRowFocus } from '@ap/ui';
+import { Button, FieldLabel, FocusTooltip, FormField, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge, useRowRemoval } from '@ap/ui';
 import { ITEM_RELATION_LIMITS, modelSpecEndpoint } from '../../endpoints';
 import { eventsOf, eventIdentity } from '../spec/specModel';
 import { EventKeyPicker } from './EventKeyPicker';
@@ -24,7 +24,7 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
   const { tx } = useI18n();
   const uid = useId(), [expanded, setExpanded] = useState<number | null>(null);
   const root = useRef<HTMLElement>(null), addButton = useRef<HTMLButtonElement>(null);
-  const removeFocus = useRowFocus(addButton);
+  const removal = useRowRemoval(addButton);
   const focusRequest = useRef<{ index: number } | null>(null);
   useLayoutEffect(() => {
     const request = focusRequest.current;
@@ -50,7 +50,7 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
       const target = row.target || 'Event B';
       return <fieldset key={index} data-relation-index={index} aria-label={name} className="min-w-0 rounded-md border border-border-subtle bg-surface-card p-3">
         <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">
-          {name}<Button ref={removeFocus} type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(itemMessages.remove)}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
+          {name}<Button ref={removal.control(row)} type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(itemMessages.remove)}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
           {editing && <RelationCollapseButton label={collapseLabel} onCollapse={() => { focusRequest.current = { index }; setExpanded(null); }} />}
         </legend>
         {editing ? <div className="grid gap-2">

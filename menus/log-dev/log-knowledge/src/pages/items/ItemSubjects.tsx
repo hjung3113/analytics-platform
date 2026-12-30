@@ -3,7 +3,7 @@ import { commonMessages, itemMessages } from '../../messages';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isAppRelativePath } from '@ap/contracts';
 import { useI18n, PlatformLink, usePlatform } from '@ap/kernel';
-import { Button, Input, StatusBadge, useRowFocus } from '@ap/ui';
+import { Button, Input, StatusBadge, useRowRemoval } from '@ap/ui';
 import { ITEM_PUBLISH_PERMISSION, type ItemSubject } from '../../endpoints';
 import { SpecSelect } from '../spec/SpecControls';
 import { useSubjectPickerSpec } from './useSubjectData';
@@ -44,7 +44,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   const searchRef = useRef<HTMLInputElement>(null);
   // Without a specification there is no search; the title of the list always stands.
   const listTitle = useRef<HTMLHeadingElement>(null);
-  const removeFocus = useRowFocus({ get current() { return searchRef.current ?? listTitle.current; } });
+  const removal = useRowRemoval({ get current() { return searchRef.current ?? listTitle.current; } });
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   const malformed = !!data && (!Array.isArray(data.modules) || !Array.isArray(data.events));
   const spec = malformed ? null : data;
@@ -76,7 +76,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
           <div className="grid grid-cols-[minmax(0,5rem)_auto_minmax(0,1fr)_minmax(0,8rem)_auto] items-center gap-1">
           <SubjectText text={p.key} className="t-mono min-w-0 truncate" /><StatusBadge tone="neutral">{p.kind === 'module' ? tx(itemMessages.module) : 'Event'}</StatusBadge><SubjectText text={node?.name ?? subject?.targetName ?? '—'} className="min-w-0 truncate text-sm" />
           <SpecSelect hideLabel label={`${p.key} ${tx(itemMessages.relationship)}`} value={p.relation} disabled={disabled || !allowed} options={Object.entries(SUBJECT_RELATION_LABEL).map(([value, label]) => ({ value, label: tx(label) }))} onChange={value => onChange(setPickRelation(picks, pickId(p), value === 'context' ? 'context' : 'about'))} />
-          <Button ref={removeFocus} type="button" size="sm" variant="secondary" disabled={disabled || !allowed} aria-label={`${p.key} ${tx(itemMessages.remove)}`} onClick={() => onChange(removePick(picks, pickId(p)))}>{tx(itemMessages.remove)}</Button>
+          <Button ref={removal.control(pickId(p))} type="button" size="sm" variant="secondary" disabled={disabled || !allowed} aria-label={`${p.key} ${tx(itemMessages.remove)}`} onClick={() => onChange(removePick(picks, pickId(p)))}>{tx(itemMessages.remove)}</Button>
           </div>
           {gone && <p className="flex flex-wrap items-center gap-1 text-xs text-text-secondary"><StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge><span>{tx(itemMessages.removeMissingTarget)}</span></p>}
         </li>;

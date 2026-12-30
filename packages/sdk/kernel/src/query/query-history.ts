@@ -3,6 +3,7 @@ import { buildQuery, compareHistoryText, compareQueryHistory, emptyGlobal, parse
 import { useHostPlatform } from '../platform/hooks';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import type { Derive } from '../stable-derivation';
+import type { ScreenVisit } from '../platform/visit';
 import type { DraftStore, DraftInputs, DraftValues } from './draft-state';
 
 /** `key` tells the stored rows apart, also two with one `id`, and stays with its row while the list is read again, checked or reordered. It says nothing of the condition. */
@@ -16,21 +17,34 @@ export type QueryHistory = {
   restore: (entry: QueryHistoryRow) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
   clear: () => Promise<void>;
-  /** Opening the control validates the displayed selection union, once per logical screen. */
+  /** Opening the control validates the displayed selection union, once for each provider that opens it. */
   open: () => void;
 };
 export function useQueryHistory(): QueryHistory { return useHostPlatform().queryHistory; }
 
-// Store ports remain swappable; an app-local bus refreshes screens after accepted mutations.
+// Store ports remain swappable; an app-local bus refreshes screens after accepted mutations. An accepted one changed the stored rows,
+// so every list of its key reads them again, whichever visit or session sent it.
 const changes = new WeakMap<QueryHistoryStore, Set<(key: QueryHistoryKey) => void>>();
 export function historyChanged(port: QueryHistoryStore, key: QueryHistoryKey) { changes.get(port)?.forEach(listener => listener(key)); }
 type Tag = { port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
 type HeldEntry = QueryHistoryEntry & { key: string };
-type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; checking: boolean };
+/**
+ * Several providers of one pane share the stored rows, and nothing that was found about them: what a check found lies under the answer
+ * about the Scope it was asked for, so no provider and no later answer can take it for its own. `end` aborts when the answer, or its provider, ends.
+ */
+type Answer = { end: AbortController };
+/** What the checks under one answer found for one list, by row key. A row that is not in it is still being checked. */
+type Check = { raw: readonly HeldEntry[]; opened: boolean; found: ReadonlyMap<string, QueryHistoryRow> };
+/**
+ * `raw` is what the newest read of the list that ended gave for `tag`: its rows, or nothing when it failed; `reading` is the read under way
+ * until it ends. `opened` holds the tags of the providers that show the list; `refused` the visits whose save, removal or clear was refused
+ * since that read began, for a refused write leaves the rows.
+ */
+type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; opened: ReadonlySet<Tag>; reading: object | null; refused: ReadonlySet<ScreenVisit>; checks: ReadonlyMap<Answer, Check> };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
 let issued = 0;
 export function createHistoryState() {
-  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], rows: [], opened: false, checking: false };
+  let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], opened: new Set(), reading: null, refused: new Set(), checks: new Map() };
   const listeners = new Set<() => void>();
   let owners = 0;
   let held = new Map<string, string>();
@@ -87,83 +101,95 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
 }
 function base(entry: Pick<HeldEntry, 'key' | 'id' | 'lastAppliedAt' | 'count'>) { return { key: entry.key, id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
+const unchecked = (entry: HeldEntry): QueryHistoryRow => ({ ...base(entry), status: 'loading', reason: 'checking' });
+
 export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
   const scopeKey = JSON.stringify(input.global.scopeId);
   const tag = derive<Tag>('query-history/tag', [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
-  const checks = derive('query-history/checks', [tag], () => new Set<AbortController>());
   const enabled = input.menu?.query?.mode === 'apply' && input.history !== undefined;
   const userId = input.session.user.id; const menuId = input.menu?.id ?? ''; const scopeId = input.global.scopeId;
   const key = derive('query-history/key', [userId, menuId, scopeId], (): QueryHistoryKey => ({ userId, menuId, scopeId }));
   // The history actions depend on the stable draft inputs (#824).
   const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
   const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
-  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly HeldEntry[]): Promise<QueryHistoryRow[]> => {
+  const answer = derive<Answer>('query-history/answer', [tag, input.scope], () => ({ end: new AbortController() }));
+  // An action and a notice belong to the visit they came from (Kernel §5); a read of the list belongs to its key.
+  const acting = derive('query-history/acting', [historyCurrent, input], () => () => historyCurrent() && input.visit.isCurrent());
+  const refused = derive('query-history/refused', [acting, history, input], () => () => { if (acting()) history.put({ ...history.get(), refused: new Set(history.get().refused).add(input.visit) }); });
+  const validate = derive('query-history/validate', [input, normalize, authorizedScope, historyCurrent, key], () => async (entries: readonly HeldEntry[], signal: AbortSignal): Promise<QueryHistoryRow[] | null> => {
     if (!entries.length) return [];
     const candidates = entries.map(entry => candidate(input, entry, normalize));
     if (!authorizedScope()) return entries.map(entry => ({ ...base(entry), status: input.scope.status === 'validating' ? 'loading' : 'unavailable', reason: input.scope.status === 'validating' ? 'checking' : 'permission' }));
-    const controller = new AbortController();
-    checks.add(controller);
-    try {
-      let rooms = new Set<string>();
-      if (key.scopeId !== null) {
-        try {
-          const result = await input.adapter.validateScope(key.scopeId, controller.signal);
-          if (result.status !== 'valid') return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
-          rooms = new Set(result.grantedRooms);
-        } catch { return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
-      }
-      if (controller.signal.aborted || !historyCurrent()) return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
-      const allowed = candidates.map(value => value !== null && (value.global.roomNames ?? []).every(room => rooms.has(room)));
-      const ids = [...new Set(candidates.flatMap((value, index) => allowed[index] ? value?.global.selection ?? [] : []))];
-      let resolved: Map<string, string> | null = new Map();
-      if (ids.length) {
-        try {
-          if (key.scopeId === null) resolved = null;
-          else {
-            const result = await input.adapter.resolveSelection({ scopeId: key.scopeId, ids }, controller.signal);
-            resolved = new Map(result.items.map(item => [item.id, item.status]));
-          }
-        } catch { resolved = null; }
-      }
-      return entries.map((entry, index) => {
-        const value = candidates[index];
-        if (!value) return { ...base(entry), status: 'unavailable', reason: 'invalid' };
-        if (!allowed[index] || !(value.global.selection ?? []).every(id => resolved?.get(id) === 'ok')) return { ...base(entry), status: 'unavailable', reason: 'permission' };
-        return { ...base(entry), status: 'ready', candidate: value };
-      });
-    } finally { checks.delete(controller); }
+    let rooms = new Set<string>();
+    if (key.scopeId !== null) {
+      try {
+        const result = await input.adapter.validateScope(key.scopeId, signal);
+        if (signal.aborted) return null;
+        if (result.status !== 'valid') return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
+        rooms = new Set(result.grantedRooms);
+      } catch { return signal.aborted ? null : entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
+    }
+    if (signal.aborted || !historyCurrent()) return null;
+    const allowed = candidates.map(value => value !== null && (value.global.roomNames ?? []).every(room => rooms.has(room)));
+    const ids = [...new Set(candidates.flatMap((value, index) => allowed[index] ? value?.global.selection ?? [] : []))];
+    let resolved: Map<string, string> | null = new Map();
+    if (ids.length) {
+      try {
+        if (key.scopeId === null) resolved = null;
+        else {
+          const result = await input.adapter.resolveSelection({ scopeId: key.scopeId, ids }, signal);
+          resolved = new Map(result.items.map(item => [item.id, item.status]));
+        }
+      } catch { resolved = null; }
+    }
+    if (signal.aborted) return null;
+    return entries.map((entry, index) => {
+      const value = candidates[index];
+      if (!value) return { ...base(entry), status: 'unavailable', reason: 'invalid' };
+      if (!allowed[index] || !(value.global.selection ?? []).every(id => resolved?.get(id) === 'ok')) return { ...base(entry), status: 'unavailable', reason: 'permission' };
+      return { ...base(entry), status: 'ready', candidate: value };
+    });
   });
-  const fail = derive('query-history/fail', [historyCurrent, history], () => () => { if (historyCurrent()) history.put({ ...history.get(), status: 'unavailable', rows: [] }); });
-  const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
+  /** Keeps what a check found for my answer. A refusal stands until the list or the answer is new, whichever check ends last. */
+  const settle = derive('query-history/settle', [history, answer], () => (raw: readonly HeldEntry[], rows: readonly QueryHistoryRow[]) => {
+    const view = history.get(); const mine = view.checks.get(answer);
+    if (mine?.raw !== raw) return;
+    const found = new Map(mine.found);
+    for (const row of rows) if (found.get(row.key)?.status !== 'unavailable') found.set(row.key, row);
+    history.put({ ...view, checks: new Map(view.checks).set(answer, { ...mine, found }) });
+  });
+  const check = derive('query-history/check', [history, tag, answer, validate, settle], () => () => {
+    const view = history.get(); const { raw } = view; const opened = view.opened.has(tag); const { signal } = answer.end;
+    const mine = view.checks.get(answer);
+    history.put({ ...view, checks: new Map(view.checks).set(answer, { raw, opened, found: mine?.raw === raw ? mine.found : new Map() }) });
+    // Revisit checks only the newest; opening checks every displayed entry in one batch.
+    void validate(opened ? raw : raw.slice(0, 1), signal).then(rows => { if (rows && !signal.aborted) settle(raw, rows); });
+  });
+  const load = derive('query-history/load', [input, history, historyCurrent, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
-    // The same owner reads its list again: the rows stay, unchecked, so only the row that was removed leaves. A new owner starts empty (`refresh`).
-    const view = history.get();
-    const token = { ...view, status: 'loading' as const, rows: view.rows.map((row): QueryHistoryRow => ({ ...base(row), status: 'loading', reason: 'checking' })), raw: [] };
-    history.put(token);
-    let reading: HistorySnapshot = token;
-    void Promise.resolve().then(() => store.list(key)).then(async entries => {
-      if (!historyCurrent() || history.get() !== token) return;
-      const raw = history.hold([...entries].sort(compareQueryHistory).slice(0, 10));
-      const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
-      const pending = { ...token, status: 'ready' as const, raw, rows: checking, checking: true };
-      history.put(pending);
-      reading = pending;
-      // Revisit checks only the newest; opening checks every displayed entry in one batch.
-      const rows = await validate(pending.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
-      if (!historyCurrent() || history.get() !== pending) return;
-      history.put({ ...pending, rows: [...rows, ...checking.slice(rows.length)], checking: false });
-    }).catch(() => { if (history.get() === reading) fail(); }); // An older read that fails leaves the newer list alone.
+    const reading = {};
+    history.put({ ...history.get(), status: 'loading', reading, refused: new Set() });
+    const newest = () => historyCurrent() && history.get().reading === reading;
+    void Promise.resolve().then(() => store.list(key)).then(entries => {
+      if (!newest()) return;
+      history.put({ ...history.get(), status: 'ready', raw: history.hold([...entries].sort(compareQueryHistory).slice(0, 10)), reading: null });
+    }).catch(() => {
+      // A failed read leaves no rows: a removal or a clear that succeeded meanwhile does not say which row it took.
+      if (newest()) history.put({ ...history.get(), status: 'unavailable', raw: [], reading: null });
+    });
   });
   function refresh() {
     if (!enabled) return;
     const view = history.get();
     if (sameTag(view.tag, tag)) {
-      if (view.status === 'ready' && !view.checking && view.rows[0]?.status === 'loading' && authorizedScope() && (view.opened || historyEmpty(input))) load();
+      const mine = view.checks.get(answer);
+      const due = mine?.raw !== view.raw || mine.opened !== view.opened.has(tag);
+      if (view.reading === null && view.raw.length > 0 && due && input.scope.status !== 'validating' && (view.opened.has(tag) || historyEmpty(input))) check();
       return;
     }
-    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], rows: [], opened: false, checking: false });
+    history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], opened: new Set(), reading: null, refused: new Set(), checks: new Map() });
     if (enabled) load();
   }
   function listen() {
@@ -177,57 +203,73 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   }
   const visible = sameTag(snapshot.tag, tag) ? snapshot : null;
   function initializeDraft() {
-    const state = store.get(); const view = history.get();
-    if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || view.rows[0]?.status === 'loading' || !authorizedScope()) return;
+    const state = store.get(); const view = history.get(); const mine = view.checks.get(answer);
+    const row = mine?.raw === view.raw ? mine.found.get(view.raw[0]?.key ?? '') : undefined;
+    const unanswered = view.raw.length > 0 && historyEmpty(input) && row === undefined;
+    if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || unanswered || !authorizedScope()) return;
     // No screen reads this mark. A restored row below is announced by `replace`.
     store.settle({ ...state, historyInitialized: true });
-    if (state.editRevision !== 0 || !historyEmpty(input) || !view.rows.length) return;
-    const [row] = view.rows;
+    if (state.editRevision !== 0 || !historyEmpty(input)) return;
     if (row !== undefined && row.status === 'ready') replace(row.candidate);
   }
-  const status = enabled ? visible?.status ?? 'loading' : 'disabled';
+  const told = visible?.refused.has(input.visit) ? 'unavailable' : visible?.status ?? 'loading';
+  const status = enabled ? told : 'disabled';
   // A masked row keeps one identity while its inputs are equal, so the render converges (#824).
-  const authorized = authorizedScope();
-  const rows = visible?.rows;
-  const entries = derive('query-history/entries', [enabled, rows, authorized], () => enabled ? (rows ?? []).map(row => row.status !== 'ready' || authorized ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : []);
-  const queryHistory = derive('query-history/queryHistory', [status, entries, historyCurrent, enabled, history, load, authorizedScope, store, validate, replace, input.history, key, fail], (): QueryHistory => ({
+  const raw = visible?.raw; const mine = visible?.checks.get(answer);
+  const found = visible?.reading === null && mine?.raw === raw ? mine?.found : undefined;
+  const entries = derive('query-history/entries', [enabled, raw, found], () => enabled ? (raw ?? []).map(entry => found?.get(entry.key) ?? unchecked(entry)) : []);
+  const queryHistory = derive('query-history/queryHistory', [status, entries, tag, acting, refused, answer, enabled, history, load, authorizedScope, store, validate, settle, replace, input.history, key], (): QueryHistory => ({
     status, entries,
     open() {
-      if (!historyCurrent() || !enabled || history.get().opened) return;
-      history.put({ ...history.get(), opened: true }); load();
+      // The first opening reads the list or joins the read under way; a later provider checks the same rows. After a failure each opening reads again.
+      // An accepted write makes every active list of its key read again, opened or not (`listen`).
+      const view = history.get(); const again = status === 'unavailable';
+      if (!acting() || !enabled || (view.opened.has(tag) && !again)) return;
+      history.put({ ...view, opened: new Set(view.opened).add(tag) });
+      if (view.reading === null && (again || view.opened.size === 0)) load();
     },
     async restore(row) {
-      if (!historyCurrent() || !authorizedScope()) return false;
-      const source = history.get(); const index = source.rows.indexOf(row);
-      if (index < 0 || row.status !== 'ready') return false;
-      const entry = source.raw[index];
-      if (entry === undefined) return false;
-      const revision = store.get()?.editRevision;
-      const addressGeneration = store.get()?.addressGeneration;
-      const checked = await validate([entry]);
-      if (!historyCurrent() || history.get() !== source || store.get()?.editRevision !== revision || store.get()?.addressGeneration !== addressGeneration) return false;
-      const [next] = checked;
-      if (next === undefined || next.status !== 'ready') {
-        if (next !== undefined) history.put({ ...source, rows: source.rows.map((old, i) => i === index ? next : old) });
-        return false;
-      }
+      const { signal } = answer.end; const { raw } = history.get();
+      const entry = raw.find(held => held.key === row.key);
+      const revision = store.get()?.editRevision; const addressGeneration = store.get()?.addressGeneration;
+      const refusedNow = () => { const mine = history.get().checks.get(answer); return mine?.raw === raw && mine.found.get(row.key)?.status === 'unavailable'; };
+      const may = () => acting() && authorizedScope() && !signal.aborted && history.get().reading === null && history.get().raw === raw && !refusedNow()
+        && store.get()?.editRevision === revision && store.get()?.addressGeneration === addressGeneration;
+      if (entry === undefined || row.status === 'unavailable' || !may()) return false;
+      const next = (await validate([entry], signal))?.[0];
+      // A refusal belongs to the row under this answer, so it reaches the list also when the person edited or moved meanwhile; only the
+      // replacement needs the draft and the address that asked.
+      if (next === undefined) return false;
+      if (next.status !== 'ready') { settle(raw, [next]); return false; }
+      if (!may()) return false;
       replace(next.candidate); return true;
     },
     async remove(id) {
-      if (!historyCurrent() || !input.history) return;
-      try { await input.history.remove(key, id); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
+      if (!acting() || !input.history) return;
+      try { await input.history.remove(key, id); historyChanged(input.history, key); } catch { refused(); }
     },
     async clear() {
-      if (!historyCurrent() || !input.history) return;
-      try { await input.history.clear(key); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
+      if (!acting() || !input.history) return;
+      try { await input.history.clear(key); historyChanged(input.history, key); } catch { refused(); }
     },
   }));
-  return { history, checks, queryHistory, refresh, listen, initializeDraft };
+  return { history, answer, refused, queryHistory, refresh, listen, initializeDraft };
 }
 
-export function useScreenHistoryEffects({ history, checks, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
+export function useScreenHistoryEffects({ history, answer, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
   useLayoutEffect(() => history.retain(), [history]);
-  useLayoutEffect(() => () => { checks.forEach(controller => controller.abort()); checks.clear(); }, [checks]);
+  useLayoutEffect(() => {
+    // Strict Mode and a hidden screen that is shown again run this effect anew for an answer that still stands.
+    if (answer.end.signal.aborted) answer.end = new AbortController();
+    return () => {
+      answer.end.abort();
+      const view = history.get();
+      if (!view.checks.has(answer)) return;
+      const checks = new Map(view.checks);
+      checks.delete(answer);
+      history.put({ ...view, checks });
+    };
+  }, [answer, history]);
   useLayoutEffect(refresh);
   useLayoutEffect(listen);
   useLayoutEffect(initializeDraft);

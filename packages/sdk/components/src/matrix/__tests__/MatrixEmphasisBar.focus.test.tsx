@@ -40,3 +40,21 @@ describe('MatrixEmphasisBar row focus (#5063)', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'A 강조 지우기' }));
   });
 });
+
+it('focuses the next chip after removing the first of two distinct rules for one row', async () => {
+  function InterleavedRules() {
+    const [rules, setRules] = useState<MatrixEmphasisRule[]>([
+      { row: 'a', match: { kind: 'values', values: ['1'] } },
+      { row: 'b', match: { kind: 'values', values: ['2'] } },
+      { row: 'a', match: { kind: 'values', values: ['3'] } },
+    ]);
+    return <I18nProvider><MatrixEmphasisBar emphasis={rules} onEmphasisChange={setRules}
+      onlyMatchingColumns={false} onOnlyMatchingColumnsChange={() => {}} rowLabel={id => id.toUpperCase()} /></I18nProvider>;
+  }
+  render(<InterleavedRules />);
+  const [first] = screen.getAllByRole('button', { name: 'A 강조 지우기' });
+  first!.focus();
+  await act(async () => { fireEvent.click(first!); });
+  expect(screen.getByRole('button', { name: 'B 강조 지우기' })).toHaveFocus();
+  expect(screen.getAllByRole('button', { name: 'A 강조 지우기' })).toHaveLength(1);
+});

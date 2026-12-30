@@ -12,7 +12,7 @@
 // AttachmentRow (icon mapping, oversize / pending / uploaded state, remove
 // button, formatFileSize) mirrors screen-voc-create.jsx:285-340.
 
-import { FieldLabel, cn, useRowFocus } from '@ap/ui';
+import { FieldLabel, cn, useRowRemoval } from '@ap/ui';
 import { Check, FileText, Paperclip, X } from 'lucide-react';
 import * as React from 'react';
 
@@ -78,7 +78,7 @@ export function AttachmentDropzone({
     removeRow,
   } = suppliedQueue ?? internalQueue;
   const addButtonRef = React.useRef<HTMLButtonElement>(null);
-  const removeFocus = useRowFocus(addButtonRef);
+  const removal = useRowRemoval(addButtonRef);
 
   return (
     <section data-testid={testId} className="flex flex-col gap-2">
@@ -131,7 +131,7 @@ export function AttachmentDropzone({
           data-testid={testId ? `${testId}-rows` : undefined}
         >
           {rows.map((row) => (
-            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} removeButtonRef={removeFocus} />
+            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} removeButtonRef={removal.control(row.rowId)} />
           ))}
         </ul>
       )}
