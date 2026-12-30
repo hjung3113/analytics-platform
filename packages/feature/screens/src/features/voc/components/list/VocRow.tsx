@@ -167,7 +167,7 @@ export function VocRow({
               <span className="min-w-0 flex-1 font-medium text-text-primary truncate">{voc.title}</span>
               {voc.attachment_count > 0 && (
                 <span
-                  className="row-meta inline-flex items-center gap-1 rounded-full bg-text-muted/10 px-1.5 py-0.5 text-xs font-medium shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-text-muted/10 px-1.5 py-0.5 text-xs font-medium text-text-secondary row-tinted-label shrink-0"
                   aria-label={`첨부 ${voc.attachment_count}개`}
                 >
                   <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />

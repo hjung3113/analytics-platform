@@ -60,7 +60,7 @@ function capture(width: number, busy: boolean) {
       bar.parentElement.querySelector('[role="cell"]')?.prepend(bar);
     }
     const ids = [...copy.querySelectorAll('[id]')].map((element) => element.id);
-    const seeds = [...new Set(ids.map((id) => id.slice(0, id.lastIndexOf('-'))))];
+    const seeds = [...new Set(ids.map((id) => id.replace(/-\d+(-title)?$/, '')))];
     const columnNames = ['title', 'severity', 'status', 'facts', 'owner'];
     return seeds.reduce((html, seed, index) => html.replaceAll(seed, `scope-${index}`), copy.outerHTML)
       .replaceAll(/\b(scope-\d+)-(\d+)\b/g, (_, scope: string, col: string) => `${scope}-${columnNames[Number(col)] ?? col}`)
