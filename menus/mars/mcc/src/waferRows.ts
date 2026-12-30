@@ -7,6 +7,8 @@ import { decodeMccWaferLinks, MCC_LINK_STATE, type MccLinkBars, type MccWaferLin
 
 type Language = 'ko' | 'en';
 const entryOrder = { outside: 0, known: 1, unknown: 2 };
+export const waferRowId = (visitId: string) => JSON.stringify(['wafer', visitId]);
+
 const pair = ({ waferName, lotId }: MccWaferVisitRow) =>
   waferName !== null && lotId !== null ? JSON.stringify([waferName, lotId]) : null;
 
@@ -37,7 +39,7 @@ export function buildWaferRows(answer: MccWaferVisits, lang: Language) {
       const entry = visit.enteredAt === null ? MCC_MESSAGES.waferEntryUnknown[lang] : formatDateTime(new Date(visit.enteredAt)).replace('T', ' ');
       label += ` · ${entry}`;
     }
-    return { id: JSON.stringify(['wafer', visit.visitId]), label };
+    return { id: waferRowId(visit.visitId), label };
   });
   rowOf[visits.length] = rows.length;
   rowOf[visits.length + 1] = rows.length + 1;

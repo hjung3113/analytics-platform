@@ -127,7 +127,6 @@ export const MCC_COMPARE_MESSAGES = {
   lotCount: { ko: '{lot} · {count}장', en: '{lot} · {count} wafers' },
   remove: { ko: '{name} 제거', en: 'Remove {name}' },
   jump: { ko: '시간선에서 보기', en: 'Show in timeline' },
-  jumpModuleRows: { ko: '행을 Module로 바꾸면 볼 수 있습니다.', en: 'Switch to Module rows to see it.' },
   jumpPending: { ko: '시간선에서 Motion 찾는 중', en: 'Finding the Motion in the timeline' },
   jumpMissing: { ko: '시간선에서 같은 Motion을 찾지 못했습니다.', en: 'Could not find the same Motion in the timeline.' },
   outside: { ko: '조회 기간 밖의 Motion입니다.', en: 'This Motion is outside the selected period.' },

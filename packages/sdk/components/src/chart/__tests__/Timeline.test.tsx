@@ -1600,6 +1600,86 @@ describe('undoing the view', () => {
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it.each((['folded group', 'lower visible row', 'middle wafer row'] as const).flatMap(scenario =>
+    [undefined, true].map(step => [scenario, step] as const),
+  ))(
+    'keeps the main reveal placement for a %s (step %s)', (scenario, step) => {
+      const folded = scenario === 'folded group';
+      const many = scenario === 'middle wafer row';
+      const target = many ? 10 : 1;
+      const chartRows = Array.from({ length: many || folded ? 20 : 3 }, (_, row) => ({
+        id: `r${row}`, label: `Row ${row}`, ...(folded && row === 12 ? { group: 'g' } : {}),
+      }));
+      const row = folded ? 12 : target;
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore({ topRowId: many ? 'r9' : 'r0' });
+        shown({ view, height: HEADER_HEIGHT + 48, rows: {
+          rows: chartRows, ...(folded ? { groups: [{ id: 'g', label: 'Group' }] } : {}),
+          placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(row) }]]),
+        }, collapsedGroups: folded ? new Set(['g']) : undefined });
+        const scroll = canvas().closest<HTMLElement>('.overflow-y-auto')!;
+        const before = scroll.scrollTop;
+        act(() => { expect(view.revealBar('a', { by: 'person', ...(step && { step }) })).toBe(true); }); flush();
+        expect(scroll.scrollTop).toBe(folded ? 264 : before);
+      } finally { box.restore(); }
+    },
+  );
+
+  it.each([false, true])('reveals only the requested copy (folded: %s)', folded => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      shown({ view, height: HEADER_HEIGHT + 24, rows: {
+        ...rows,
+        rows: [...rows.rows.slice(0, 1), ...rows.rows.slice(1).map(row => ({ ...row, group: 'g' }))],
+        groups: [{ id: 'g', label: 'Group' }],
+      }, collapsedGroups: folded ? new Set(['g']) : undefined });
+      const options = { by: 'person', step: true } as const;
+      const before = view.get();
+      expect(view.revealBar('b', { ...options, row: 'r1' })).toBe(false);
+      expect(view.get()).toEqual(before);
+      act(() => { expect(view.revealBar('b', { ...options, row: 'r2' })).toBe(true); });
+      flush();
+      expect(view.get().topRowId).toBe(folded ? 'group:g' : 'r2');
+      back();
+      expect(view.get()).toEqual(before);
+    } finally { box.restore(); }
+  });
+
+  it('keeps discrete jumps through a timeOf view', () => {
+    const primary = new TimelineViewStore({ time: [0, 45 * S] });
+    function Shared() {
+      const view = useTimelineView({ timeOf: primary });
+      return tree({ view, rowHeader: <button type="button" onClick={() => view.revealBar(view.get().time?.[0] === 0 ? 'b' : 'c', { by: 'person', step: true })}>Jump</button> });
+    }
+    render(<Shared />);
+    flush();
+    const before = primary.get().time;
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    const first = primary.get().time;
+    expect(first).not.toEqual(before);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    expect(primary.get().time).not.toEqual(first);
+    back();
+    expect(primary.get().time).toEqual(first);
+    back();
+    expect(primary.get().time).toEqual(before);
+  });
+
+  it('undoes each discrete person jump separately with Ctrl+Z', () => {
+    const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
+    const before = view.get();
+    const options = { by: 'person', step: true } as const;
+    act(() => { expect(view.revealBar('b', options)).toBe(true); });
+    const first = view.get();
+    act(() => { expect(view.revealBar('c', options)).toBe(true); });
+    expect(view.get().time).not.toEqual(first.time);
+    const undo = () => fireEvent.keyDown(region(), { ctrlKey: true, code: 'KeyZ', key: 'z' });
+    undo(); expect(view.get()).toEqual(first);
+    undo(); expect(view.get()).toEqual(before);
+  });
+
   it('stores a walking run as one step', () => {
     const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
     const before = view.get();
@@ -4899,7 +4979,7 @@ it('keeps describing the same selected bar as its row placement changes', () => 
   expect(summary()).toContain('b read');
   rerender(tree({ ...update('read'), data: { ...data, chunks: [] } }));
   flush();
-  expect(summary()).toBe('선택 없음');
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
   expect(screen.getByRole('status').textContent).toBe('');
 });
 
@@ -4955,6 +5035,21 @@ it('clears an open gutter title and retired row text on the next frame', () => {
   flush();
   expect(plot).not.toHaveAttribute('title', name);
   expect(region().textContent).not.toContain(name);
+});
+
+it('describes a chosen unread bar until it arrives or Escape clears it', () => {
+  const onSelectBar = vi.fn();
+  const { rerender } = shown({ selectedBarId: 'a', data: { ...data, chunks: [] }, onSelectBar });
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
+  expect(within(region()).getByRole('status').textContent).toBe('');
+  rerender(tree({ selectedBarId: 'a', onSelectBar })); flush();
+  expect(summary()).toContain('Rest');
+  rerender(tree({ selectedBarId: 'unread', onSelectBar })); flush();
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
+  fireEvent.keyDown(region(), { key: 'Escape' });
+  expect(onSelectBar).toHaveBeenLastCalledWith(null);
+  rerender(tree({ selectedBarId: null, onSelectBar })); flush();
+  expect(summary()).toBe('선택 없음');
 });
 
 describe('plot notes', () => {

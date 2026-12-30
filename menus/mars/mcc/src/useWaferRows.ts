@@ -142,6 +142,7 @@ export function useWaferStart(
   domain: readonly [number, number],
   ready: boolean,
   onPendingChange?: (pending: boolean) => void,
+  preferredRow?: string,
 ) {
   const pending = useRef(false);
   const previous = useRef<boolean | undefined>(undefined);
@@ -164,7 +165,7 @@ export function useWaferStart(
     return () => { pending.current = false; stop(); };
   }, [enabled, view, cancel, onPendingChange]);
   useLayoutEffect(() => {
-    if (!enabled || !pending.current || !ready || !model) return;
+    if (!enabled || !pending.current || (!ready && !preferredRow) || !model) return;
     // A basis switch replaces the scroll extent on the renderer's next frame.
     // Moving before that frame lets the previous extent clamp the requested row.
     let frame = requestAnimationFrame(() => {
@@ -176,12 +177,12 @@ export function useWaferStart(
           return bar?.status === 'ready' ? [{ chunk: bar.data.chunk, placement }] : [];
         });
         pending.current = false;
-        view.set({ topRowId: firstWaferInSight(model, pictured, time) });
+        view.set({ topRowId: preferredRow ?? firstWaferInSight(model, pictured, time) });
         onPendingChange?.(false);
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [enabled, ready, model, placements, bars, view, domain, onPendingChange]);
+  }, [enabled, ready, model, placements, bars, view, domain, preferredRow, onPendingChange]);
   return cancel;
 }
 

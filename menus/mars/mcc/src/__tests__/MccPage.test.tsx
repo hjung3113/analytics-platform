@@ -855,7 +855,9 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
   await wait(() => expect([...host.querySelectorAll('[role="status"] span')].some(node => node.textContent === count)).toBe(true));
 });
 
-it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending comparison jump only while its Lot remains (%s)', async action => {
+it.each(([undefined, 'wafer'] as const).flatMap(basis =>
+  ['remove source', 'replace source', 'remove peer'].map(action => [action, basis] as const),
+))('keeps the timeline selection when its comparison Lot changes (%s, %s)', async (action, basis) => {
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
   const late = chunks.at(-1)!.fromMs + 15 * 60_000;
@@ -899,7 +901,7 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
       }
       default: throw new Error(req.endpoint);
     }
-  });
+  }, [EQ], { basis });
   const press = (name: string) => act(() => {
     const button = namedButton(name);
     expect(!!button, name).toBe(true);
@@ -914,7 +916,7 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   await wait(() => expect(!!compareItem()).toBe(true));
   act(() => compareItem()?.click());
   await wait(() => expect(!!namedButton('시간선에서 보기')).toBe(true));
-  key('Home'); key('ArrowRight'); key('Enter');
+  key('Home'); key(basis === 'wafer' ? 'ArrowDown' : 'ArrowRight'); key('Enter');
   await wait(() => expect(!!namedButton('Lot B 추가') && !namedButton('Lot B 추가')?.hasAttribute('aria-haspopup')).toBe(true));
   press('Lot B 추가');
   await wait(() => expect(host.textContent?.includes('차이 없음')).toBe(true));
@@ -923,7 +925,7 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   press('이전 Motion');
   await wait(() => expect(host.textContent?.includes('Vent 1번째')).toBe(true));
 
-  if (action === 'replace source') { key('End'); key('Enter'); }
+  if (action === 'replace source') { key(basis === 'wafer' ? 'ArrowDown' : 'End'); key('Enter'); }
   press('시간선에서 보기');
   const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
   await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
@@ -939,21 +941,17 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   await wait(() => expect(loading()).toBe(false));
   await act(async () => { vi.advanceTimersToNextFrame(); });
   const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
-  if (action === 'remove peer') {
-    await wait(() => expect(selection()).toContain('Motion Vent'));
-  } else {
-    expect(selection()).toContain('Motion Purge');
-    expect(selection()).not.toContain('Motion Vent');
-    expect(view()).toEqual(before);
-  }
+  await wait(() => expect(selection()).toContain('Motion Vent'));
+  expect(view()).toEqual(before);
   expect(finding()).toBe(false);
-  expect(expectedPending).toBe(action === 'remove peer');
+  expect(expectedPending).toBe(true);
 });
 
-it.each([
+it.each((['module', 'wafer'] as const).flatMap(basis => [
   ...(['tab', 'maximized', 'stack'] as const).map(layout => ['remove source', layout] as const),
   ...(['visible', 'tab', 'maximized', 'stack'] as const).map(layout => ['refuse peer', layout] as const),
-])('retires a pending Module jump on %s (%s)', async (action, layout) => {
+].map(([action, layout]) => [basis, action, layout] as const)))('keeps the %s timeline selection on %s (%s)', async (basis, action, layout) => {
+  if (layout === 'stack') vi.stubGlobal('localStorage', memoryStorage());
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
   const late = chunks.at(-1)!.fromMs + 15 * 60_000;
@@ -1001,7 +999,7 @@ it.each([
       }
       default: throw new Error(req.endpoint);
     }
-  }, [EQ], { basis: 'module' });
+  }, [EQ], { basis });
   const press = (name: string) => act(() => {
     const button = namedButton(name);
     expect(!!button, name).toBe(true);
@@ -1014,8 +1012,9 @@ it.each([
       .find(item => item.textContent?.trim() === '아래로 쌓기');
     await wait(() => expect(stack()).toBeDefined());
     act(() => stack()?.click());
-    await wait(() => expect(host.querySelector('[data-workspace-mode="stack"]')).toBeTruthy());
   }
+  await wait(() => expect(host.querySelector('[data-panel-workspace]')?.getAttribute('data-workspace-mode'))
+    .toBe(layout === 'stack' ? 'stack' : 'fit'));
   act(() => plot()?.focus());
   key('ArrowRight'); key('Enter');
   act(() => namedButton('패널 추가')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
@@ -1024,7 +1023,7 @@ it.each([
   await wait(() => expect(!!compareItem()).toBe(true));
   act(() => compareItem()?.click());
   await wait(() => expect(!!namedButton('시간선에서 보기')).toBe(true));
-  key('Home'); key('ArrowRight'); key('Enter');
+  key('Home'); key(basis === 'wafer' ? 'ArrowDown' : 'ArrowRight'); key('Enter');
   await wait(() => expect(!!namedButton('Lot B 추가') && !namedButton('Lot B 추가')?.hasAttribute('aria-haspopup')).toBe(true));
   press('Lot B 추가');
   const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
@@ -1047,11 +1046,26 @@ it.each([
     if (layout === 'maximized') press('원래 크기로');
     else act(() => tabBody?.removeAttribute('hidden'));
   };
+  const undoJump = async (before: ReturnType<typeof view>) => {
+    act(() => plot()?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+    })));
+    await wait(() => {
+      expect(view()).toEqual(before);
+      expect(selection()).not.toContain('Motion Purge');
+      expect(finding()).toBe(false);
+    });
+  };
   if (action === 'refuse peer') {
     await wait(() => expect(refusePeer).toBeDefined());
     press('이전 Motion');
+    const beforeJump = view();
     press('시간선에서 보기');
-    await wait(() => expect(finding()).toBe(true));
+    await wait(() => {
+      expect(finding()).toBe(true);
+      expect(view()).not.toEqual(beforeJump);
+    });
+    const centered = view();
     await hideTimeline();
     if (layout === 'tab' || layout === 'maximized') {
       // The placement exists independently of the pending Lot read.
@@ -1063,8 +1077,10 @@ it.each([
     await act(async () => finish?.());
     showTimeline();
     await wait(() => expect(finding()).toBe(false));
-    expect(selection()).toContain('Motion Purge');
+    expect(selection()).not.toContain('Motion Purge');
     expect(host.textContent).not.toContain('시간선에서 같은 Motion을 찾지 못했습니다.');
+    expect(view()).toEqual(centered);
+    await undoJump(beforeJump);
     return;
   }
   await wait(() => expect(host.textContent?.includes('차이 없음')).toBe(true));
@@ -1073,11 +1089,16 @@ it.each([
   press('이전 Motion');
   await wait(() => expect(host.textContent?.includes('Vent 1번째')).toBe(true));
 
+  const beforeJump = view();
   press('시간선에서 보기');
-  await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
+  await wait(() => {
+    expect(finding()).toBe(true);
+    expect(!!finish).toBe(true);
+    expect(view()).not.toEqual(beforeJump);
+  });
   await hideTimeline();
   press('Lot B · B 제거');
-  expect(finding()).toBe(false);
+  expect(finding()).toBe(true);
   showTimeline();
   await wait(() => expect(loading()).toBe(true));
   const before = view();
@@ -1085,10 +1106,10 @@ it.each([
   await act(async () => finish?.());
   await wait(() => expect(loading()).toBe(false));
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  expect(selection()).toContain('Motion Purge');
-  expect(selection()).not.toContain('Motion Vent');
+  expect(selection()).not.toContain('Motion Purge');
   expect(view()).toEqual(before);
   expect(finding()).toBe(false);
+  await undoJump(beforeJump);
 });
 
 it('enables the marked-time slider in the main Motion timeline', async () => {
