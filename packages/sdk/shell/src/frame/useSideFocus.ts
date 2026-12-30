@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { isProgrammaticFocus } from '@ap/components';
 import type { useMainTabOptional } from '@ap/kernel/host';
-import { isFocusUnclaimed } from '@ap/ui';
+import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
@@ -28,8 +28,8 @@ function focusedPane(working: string | null): string | null {
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
-export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
-  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
+export function useSideFocus({ mainTab, drawn, working, onFocusClaim }: {
+  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With the control that takes the focus. */ onFocusClaim: (target: Element) => void;
 }) {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
@@ -39,26 +39,24 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
     if (!sideFocus) return;
     const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
     const onPress = ({ target }: Event) => {
-      onPersonActs();
       const now = sideFocus.get();
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
     const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
-    const onFocus = () => {
-      // An area that holds a lost focus (`useFocusHome`): nobody moved it.
-      if (isFocusUnclaimed()) return;
-      onPersonActs();
+    // An owner that holds a lost focus (`useFocusHome`, `usePanes`) claims nothing: nobody moved it.
+    const onClaim = (target: Element) => {
+      onFocusClaim(target);
       const now = sideFocus.get();
       if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
     };
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('focusin', onFocus, true);
+    const detachClaims = listenForFocusClaim(document, onClaim);
     return () => {
       detach();
       document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('focusin', onFocus, true);
+      detachClaims();
     };
-  }, [sideFocus, page, onPersonActs]);
+  }, [sideFocus, page, onFocusClaim]);
 }

@@ -6,12 +6,6 @@ export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
 /**
- * Says that the focus is lost among the screens of the shown tab, and which panes would be right for it, best first. It names no other: `usePanes` alone gives the
- * focus, once the arrangement is final. Nothing outside the shell's own frame takes it.
- */
-export type LoseFocus = (...prefer: string[]) => void;
-export const LoseFocusContext = createContext<LoseFocus>(() => {});
-/**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
  * the accent is always on it then, so there is no second outline. Forced colours drop the ring and one colour both borders: there the outline marks it.

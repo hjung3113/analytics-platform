@@ -4,6 +4,9 @@ import { MAIN_PANE } from './sideSplit';
 export const ALONE: PanePlaces = { [MAIN_PANE]: { visible: true, lone: true, group: 0 } };
 export const pairPlaces = (side: string): PanePlaces => ({ ...ALONE, [side]: { visible: true, lone: true, group: 1 } });
 
+/** A window that is open over the screens. No drawer or popover: the screens beside those can be used. */
+export const OPEN_WINDOW = ':is([role="dialog"], [role="alertdialog"])[data-state="open"]:not([data-radix-popper-content-wrapper] *)';
+
 /**
  * The screen that takes a lost focus: the first of `prefer` that is in front, else the first screen, or the one in front of it. Where its whole group is out of
  * sight, the one that is seen.

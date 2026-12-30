@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, PlatformLink } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import { PlatformPage } from '@ap/components';
-import { LoseFocusContext } from '../../frame/sideSplit';
+import { setLastFocusHolder } from '@ap/ui';
 import { CommandPalette } from '../CommandPalette';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, menuPermissions, spaceId, type GroupId } from '@ap/contracts';
@@ -55,7 +55,7 @@ function Open() {
   return <button type="button" onClick={() => setPaletteOpen(true)}>open palette</button>;
 }
 
-function mount(extra?: ReactNode, useRegistry = registry, permissions: Parameters<typeof testSession>[0] = ['platform:view', 'console:access', 'notice:view'], loseFocus = () => {}) {
+function mount(extra?: ReactNode, useRegistry = registry, permissions: Parameters<typeof testSession>[0] = ['platform:view', 'console:access', 'notice:view']) {
   const session = testSession(permissions);
   const forbidden = { outcome: 'forbidden' as const, data: null, assessments: [], trust: null, correlationId: 'fixture' };
   const adapter = testAdapter({
@@ -63,7 +63,7 @@ function mount(extra?: ReactNode, useRegistry = registry, permissions: Parameter
     getEntity: async () => forbidden,
     listAnnotations: async () => forbidden,
   });
-  render(<I18nProvider><PlatformProvider adapter={adapter} registry={useRegistry}><Open />{extra}<LoseFocusContext.Provider value={loseFocus}><CommandPalette /></LoseFocusContext.Provider></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={useRegistry}><Open />{extra}<CommandPalette /></PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
 }
 
@@ -333,38 +333,20 @@ it('leaves a keyCode 229 Enter and the Safari post-composition Enter in the pale
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(window.location.pathname).toBe('/no-such-page');
 });
-it('says that the focus is lost when the saved opener is removed, and names no screen itself', async () => {
-  const loseFocus = vi.fn();
-  mount(<main id="platform-main" tabIndex={-1} />, undefined, undefined, loseFocus);
-  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
-  await waitForClose();
-  const opener = screen.getByRole('button', { name: 'open palette' });
-  opener.focus();
-  fireEvent.click(opener);
-  const parent = opener.parentNode!;
-  const sibling = opener.nextSibling;
-  opener.remove();
-  loseFocus.mockClear();
-  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
-  await waitForClose();
-  await waitFor(() => expect(loseFocus.mock.calls).toEqual([[]]));
-  expect(screen.getByRole('main')).not.toHaveFocus();
-  parent.insertBefore(opener, sibling);
-});
-
-it('reports lost focus when the saved opener is inside the covered main', async () => {
-  const loseFocus = vi.fn();
-  mount(<main><button type="button">main action</button></main>, undefined, undefined, loseFocus);
+it.each(['disabled', 'covered'])('leaves the focus to the last holder when the saved opener is %s, and names no screen itself', async way => {
+  const drop = setLastFocusHolder(() => document.getElementById('screen-in-front'));
+  mount(<><main id="platform-main" tabIndex={-1}><button type="button">main action</button></main><section id="screen-in-front" tabIndex={-1} /></>);
   fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
   await waitForClose();
   const main = screen.getByRole('main');
-  screen.getByRole('button', { name: 'main action' }).focus();
+  const opener = screen.getByRole('button', { name: 'main action' });
+  opener.focus();
   fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
-  main.setAttribute('inert', '');
-  loseFocus.mockClear();
+  if (way === 'disabled') opener.setAttribute('disabled', ''); else main.setAttribute('inert', '');
   fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
   await waitForClose();
-  await waitFor(() => expect(loseFocus.mock.calls).toEqual([[]]));
+  await waitFor(() => expect(document.activeElement?.id).toBe('screen-in-front'));
+  drop();
 });
 
 it('restores the opener when the chosen result has the current URL', async () => {

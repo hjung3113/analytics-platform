@@ -965,7 +965,7 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     { control: '되돌리기', movesAway: false },
     { control: '닫기', movesAway: false },
     { control: '되돌리기', movesAway: true },
-  ])('hands off focus on eviction ($control, moved away: $movesAway)', ({ control, movesAway }) => {
+  ])('hands off focus on eviction ($control, moved away: $movesAway)', async ({ control, movesAway }) => {
     mount(<ActionProbe onAction={vi.fn()} />);
     const fire = screen.getByRole('button', { name: 'fire' });
     fireEvent.click(fire);
@@ -979,6 +979,7 @@ describe('toast action and caller-driven dismiss (#761 k2)', () => {
     fireEvent.click(fire);
     fireEvent.click(fire);
     expect(item).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(movesAway ? fire : main).toHaveFocus();
     expect(focusMain).toHaveBeenCalledTimes(movesAway ? 0 : 1);
   });
@@ -1438,14 +1439,14 @@ describe('toast stack placement and live regions (#886)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'fire info' }));
     expect(before[0]!.textContent).toBe('알림: 안내Notice: 안내');
   });
-  it('hands focus to main when a focused toast closes, not to <body> (#886 UX-3)', () => {
+  it('hands focus to main when a focused toast closes, not to <body> (#886 UX-3)', async () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'fire info' }));
     const close = within(document.querySelector<HTMLElement>('[data-toast-item]')!).getByRole('button', { name: '닫기' });
     close.focus();
     fireEvent.click(close);
     expect(document.querySelector('[data-toast-item]')).toBeNull();
-    expect(document.activeElement).toBe(document.getElementById('platform-main'));
+    await waitFor(() => { expect(document.activeElement).toBe(document.getElementById('platform-main')); });
   });
   it('keeps newest at the bottom across tones: danger A then info B puts B below A', () => {
     mount();

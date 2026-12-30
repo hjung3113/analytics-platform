@@ -223,7 +223,7 @@ describe('closing a side screen', () => {
     await openLayout(THREE);
     act(() => { closeOf('p1').focus(); });
     await click(closeOf('p1'));
-    expect(document.activeElement).toBe(pane(''));
+    await waitFor(() => { expect(document.activeElement).toBe(pane('')); });
   });
 
   it('Delete on its tab closes it, and the first screen has no such key', async () => {

@@ -357,7 +357,7 @@ it('closing to a plain pair moves focus from the dock handle to a remaining card
   await act(async () => { shell.main.closeSide('s2'); });
   expect(dock()).toBeNull();
   expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBeTruthy();
-  expect(document.activeElement).toBe(first());
+  await waitFor(() => { expect(document.activeElement).toBe(first()); });
 });
 
 it.each([1208, 500])('Back and Forward keep the group in front at width %i', async widthInTest => {

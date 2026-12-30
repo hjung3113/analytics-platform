@@ -3,16 +3,23 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { useMainTab } from '@ap/kernel/host';
 import { usePanes } from '../usePanes';
 
+/** A control outside the screens has the focus and goes away. Whoever takes a loss has acted at the end. */
+async function losesFocus() {
+  const control = document.createElement('button');
+  document.body.append(control);
+  await act(async () => { control.focus(); });
+  await act(async () => { control.remove(); await new Promise(done => { setTimeout(done, 5); }); });
+}
 const area = { current: document.createElement('div') };
 
 vi.mock('../TabDock', () => new Promise(() => {}));
 afterEach(() => { document.body.replaceChildren(); });
 
-it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list and the dock only at the address of a menu (%s)', (page, id) => {
+it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list and the dock only at the address of a menu (%s)', async (page, id) => {
   document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
   const mainTab = { tab: 't', sides: [{ id: 'x' }, { id: 'y' }], focusRequest: null } as unknown as ReturnType<typeof useMainTab>;
   const { result } = renderHook(() => usePanes({ area, working: '', mainTab, owner: "owner", arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
-  act(() => { result.current.loseFocus(); });
+  await losesFocus();
   expect(document.activeElement?.id).toBe(id);
 
   const { shown } = result.current;
@@ -24,7 +31,7 @@ it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list
   }
 });
 
-it('waits for the requested pair before giving up a lost focus', () => {
+it('waits for the requested pair before giving up a lost focus', async () => {
   document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
   const address = (sides: { id: string }[]) => ({ tab: 't', sides, focusRequest: null }) as unknown as ReturnType<typeof useMainTab>;
   const { result, rerender } = renderHook(({ mainTab, confirmed }) => usePanes({ area, working: '',
@@ -33,8 +40,9 @@ it('waits for the requested pair before giving up a lost focus', () => {
   }), { initialProps: { mainTab: address([]), confirmed: false } });
   rerender({ mainTab: address([{ id: 'x' }]), confirmed: false });
   expect(Object.keys(result.current.shown?.places ?? {}).filter(pane => result.current.shown?.places[pane]?.visible)).toEqual(['']);
-  act(() => { result.current.loseFocus(); });
+  await losesFocus();
   expect(document.activeElement?.id).toBe('');
   rerender({ mainTab: address([{ id: 'x' }]), confirmed: true });
+  await act(async () => {});
   expect(document.activeElement?.id).toBe('platform-main');
 });
