@@ -7,8 +7,8 @@ import { preloadWorkspaceEngines } from '@ap/components';
 import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
-import { MCC_BASES } from '../basis';
-import { MCC_BARS_DICTIONARY, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_MODULE_BASES } from '../basis';
+import { MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
@@ -364,7 +364,7 @@ it('reaches a bar by keyboard and reads the Module, Motion, times, duration and 
   for (const value of ['VTM1', 'Transfer', '09:05:00', '09:05:04', '4초', 'LL1 → PM1']) expect(text).toContain(value);
 });
 
-it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion => ({ basis, motion }))))(
+it.each(MCC_MODULE_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion => ({ basis, motion }))))(
   'reads each $motion bar detail once in the tooltip, selection and live status on the $basis basis',
   async ({ basis, motion }) => {
     load(async req => fixture(req, 'bars', { ...moduleInfo, motion }), [EQ], { to: SHORT_TO, basis });
@@ -378,13 +378,13 @@ it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion =>
     key('ArrowRight');
     key('Enter');
     const details = [
-      tooltip,
       plot()?.querySelector('[aria-label="선택 요약"]')?.textContent,
       plot()?.querySelector('[role="status"]')?.textContent,
     ];
-    expect(details).toEqual(Array(3).fill(
-      `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1 · 2026-09-25 09:05:00 – 09:05:04 · 4초`,
-    ));
+    const route = `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1`;
+    const time = '2026-09-25 09:05:00 – 09:05:04 · 4초';
+    expect(tooltip).toBe(`${route} · ${time}`);
+    expect(details).toEqual(Array(2).fill(`${route} · wafer 연결 읽는 중 · ${time}`));
     if (motion === 'Vent') expect([...plot()?.querySelectorAll('[data-legend-sample="rect"]') ?? []]
       .map(sample => sample.parentElement?.textContent)).toContain('Vent');
   },
@@ -438,7 +438,7 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   });
   press(trigger, 'ArrowDown');
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-  expect(items.map(item => item.textContent)).toEqual(['Module-Motion', 'Module 타입-Motion', 'Module']);
+  expect(items.map(item => item.textContent)).toEqual(['Module-Motion', 'Module 타입-Motion', 'Module', 'wafer']);
   expect(items[0]?.getAttribute('aria-checked')).toBe('true');
   press(items[2], 'Enter');
   await wait(() => {
@@ -858,3 +858,94 @@ it('enables the marked-time slider in the main Motion timeline', async () => {
   const mark = plot()?.querySelector<HTMLElement>('[role="slider"][aria-label="시각 선"]');
   expect(mark?.getAttribute('aria-valuetext')).toBe('없음');
 });
+
+const visitRows = () => packColumnarRows([
+  { visitId: 'v1', waferName: 'W01', lotId: 'L01', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v2', waferName: 'W01', lotId: 'L01', enteredAt: wallClockEpochMs(FROM)! + 60_000, enteredState: 'known', leftAt: null, leftState: 'outside' },
+], { dictionary: MCC_WAFER_VISITS_DICTIONARY });
+const chunkLinks = (from: string) => packColumnarRows([
+  { barId: `${EQ}/${from}`, state: 'wafer', visitId: 'v1' },
+  { barId: `${EQ}/${from}`, state: 'wafer', visitId: 'v2' },
+], { dictionary: MCC_WAFER_LINKS_DICTIONARY });
+
+it('asks for one chunk of wafer links only after a bar is chosen on Module rows', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return fixture(req);
+  });
+  load(read, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const waferRequests = () => read.mock.calls.map(([req]) => req.endpoint).filter(endpoint => endpoint.startsWith('mcc.wafer'));
+  expect(waferRequests()).toEqual([]);
+  plot()?.focus();
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('wafer W01 · Lot L01'));
+  expect(waferRequests().sort()).toEqual(['mcc.waferLinks', 'mcc.waferVisits']);
+});
+
+it.each(['error', 'forbidden'] as const)('keeps the Module overview when wafer links return %s', async outcome => {
+  let publish: (() => void) | undefined;
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (!publish) await new Promise<void>(resolve => { publish = resolve; });
+      return answer(outcome);
+    }
+    return fixture(req);
+  });
+  load(read, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => {
+    expect(publish).toBeDefined();
+    expect(plot()?.textContent).toContain('W01 · L01');
+  });
+  await act(async () => publish?.());
+  const notice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함';
+  await wait(() => {
+    expect(host.textContent).toContain(notice);
+    if (outcome === 'error') expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+    expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] canvas')).toBeTruthy();
+    expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] .border-dashed')).toBeNull();
+  });
+  if (outcome === 'forbidden') expect(plot()?.textContent).not.toContain('W01');
+  await chooseRows('wafer', 'Module');
+  expect(host.textContent).not.toContain(notice);
+  await chooseRows('Module', 'wafer');
+  await wait(() => expect(host.textContent).toContain(notice));
+  expect(host.querySelector('[aria-label^="전체 기간"] .surface-hatched')).toBeNull();
+});
+
+it('keeps visit rows while moving time and reuses a fully read day across basis switches', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return fixture(req);
+  });
+  load(read, [EQ], { basis: 'wafer' });
+  const rows = () => [...plot()?.querySelectorAll('[data-painted-text]') ?? []].map(node => node.previousElementSibling?.textContent);
+  await wait(() => {
+    expect(rows().slice(0, 2)).toEqual(['W01 · L01 · 2026-09-25 09:00:00', 'W01 · L01 · 2026-09-25 09:01:00']);
+    expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.waferLinks')).toHaveLength(3);
+    expect(plot()?.textContent).not.toContain('읽는 중');
+  });
+  const before = rows();
+  act(() => namedButton('전체 시간')?.click());
+  await wait(() => expect(host.querySelector('[role="slider"][aria-label^="전체 기간"]')?.getAttribute('aria-valuetext')).toContain('09:00 –'));
+  expect(rows()).toEqual(before);
+  const calls = read.mock.calls.length;
+  await chooseRows('wafer', 'Module');
+  await chooseRows('Module', 'wafer');
+  await wait(() => expect(rows()).toEqual(before));
+  expect(read).toHaveBeenCalledTimes(calls);
+});
+
+async function chooseRows(from: string, to: string) {
+  const trigger = namedButton(`행 기준: ${from}`);
+  expect(trigger).toBeDefined();
+  act(() => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+  const item = [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent === to);
+  expect(item).toBeDefined();
+  act(() => item?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await wait(() => expect(namedButton(`행 기준: ${to}`)).toBeDefined());
+}

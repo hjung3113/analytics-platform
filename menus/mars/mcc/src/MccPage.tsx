@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
@@ -11,6 +11,8 @@ import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type Mcc
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
+import { useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches } from './useWaferRows';
+import { waferWords, type WaferLinkState } from './waferRows';
 import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 import type { CompareState } from './compare/ComparePanel';
 import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource } from './compare/useCompareReads';
@@ -32,7 +34,7 @@ function withCompareLots(state: CompareState, lots: CompareState['lots']): Compa
 
 type QueryPeriod = MccSummaryPeriod & { fromMs: number; toMs: number };
 type SummaryReply = ApiResponse<readonly MccSummaryRow[]>;
-type RecoveredSummary = { summary: MccSummary; count: number };
+type RecoveredSummary = { summary: MccSummary; count: number; generation: number };
 
 export default function MccPage() {
   return <PlatformPage layout="fill"><MccBody /></PlatformPage>;
@@ -86,7 +88,7 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
     let accepted: RecoveredSummary | null = null;
     try {
       const summary = readMccSummary(rows, { period, previous: parsed?.accepted?.summary ?? null });
-      accepted = { summary, count: rows.reduce((total, row) => total + row.started, 0) };
+      accepted = { summary, count: rows.reduce((total, row) => total + row.started, 0), generation: (parsed?.accepted?.generation ?? 0) + 1 };
     } catch { /* An invalid reply cannot replace the accepted summary or be drawn. */ }
     setParsed({ rows, current: accepted !== null, accepted: accepted ?? parsed?.accepted ?? null });
   }
@@ -113,7 +115,7 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
   const result = response?.outcome === 'empty' ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
   return <MccPlace owner={owner} period={period} domain={domain} initialTime={initialTime} onVisibleTime={setVisibleTime}
     query={result} accepted={rows !== null && parsed?.current ? accepted : undefined}
-    parts={chunks.status === 'open' ? chunks.parts : undefined} retry={chunks.retry} />;
+    first={first} parts={chunks.status === 'open' ? chunks.parts : undefined} retry={chunks.retry} />;
 }
 
 type TimelineViewState = ReturnType<TimelineView['get']>;
@@ -126,6 +128,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   owner: string;
   period: QueryPeriod;
   domain: [number, number];
+  first: readonly [string, string];
   parts: ReadonlyMap<string, MccChunkPart> | undefined;
   retry: (key: string) => void;
 }) {
@@ -181,9 +184,10 @@ function BasisControl({ basis }: { basis: MccScreenBasis }) {
   </DropdownMenu>;
 }
 
-function MccTimeline({ owner, period, domain, summary, count, response, parts, retry, view, selected, setSelected, compare, setCompare, refresh }: {
+function MccTimeline({ owner, period, domain, summary, count, generation, response, first, parts, retry, view, selected, setSelected, compare, setCompare, refresh }: {
   owner: string; period: QueryPeriod; domain: [number, number]; refresh: () => void;
   response: SummaryReply;
+  first: readonly [string, string];
   parts: ReadonlyMap<string, MccChunkPart> | undefined; retry: (key: string) => void;
   view: TimelineView; selected: BarSelection | null; setSelected: Dispatch<SetStateAction<BarSelection | null>>;
   compare: CompareState; setCompare: Dispatch<SetStateAction<CompareState>>;
@@ -193,7 +197,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const { lang, t } = useI18n();
   const rawBasis = usePageParam(MCC_BASIS_KEY);
   const basis = rawBasis && isMccScreenBasis(rawBasis) ? rawBasis : DEFAULT_MCC_BASIS;
-  const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang);
+  const waferOn = basis === 'wafer';
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
   const [lotNotice, setLotNotice] = useState<LotNotice>(null);
@@ -250,9 +254,34 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   }, [selected?.id, anchor?.id, summary.chunks, parts, view, domain]);
   const candidate = selected && !refused ? byBar.get(selected.id) : undefined;
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
-  const visits = useCompareVisits(!refused && !!(candidate || opening || (compareOpen && compare.lots.length)), summary.revision);
-  const source = useCompareSource(candidate, summary.revision, visits);
-  const original = useCompareSource(opening && opening.id !== candidate?.id ? opening : undefined, summary.revision, visits);
+  const readKey = JSON.stringify([generation, summary.revision]);
+  const waferIdentity = useWaferReadIdentity(readKey);
+  const visits = useCompareVisits(waferOn || !refused && !!(selected || opening || (compareOpen && compare.lots.length)),
+    readKey, waferOn, waferIdentity);
+  const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity);
+  const bulkFor = (target: CompareSource | undefined) => waferOn ? {
+    result: target && wafer.chunks.get(target.chunk.key), denied: wafer.denied,
+    retry: () => { if (target) wafer.retry([target.chunk.key]); },
+  } : undefined;
+  const source = useCompareSource(candidate, readKey, visits, bulkFor(candidate));
+  const anchorSource = opening && opening.id !== candidate?.id ? opening : undefined;
+  const original = useCompareSource(anchorSource, readKey, visits, bulkFor(anchorSource));
+  const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang, {
+    rows: wafer.rows,
+    failures: wafer.failures,
+    words: (id, chunk, index) => {
+      if (!waferOn && id !== selected?.id) return;
+      const result: WaferLinkState = waferOn
+        ? wafer.denied ? { status: 'denied' } : wafer.chunks.get(chunk.key) ?? { status: 'loading' }
+        : refused ? { status: 'denied' } : source.linkState;
+      return waferWords(result, waferOn ? index : candidate?.index ?? index, visits.visits, lang);
+    },
+  });
+  const visibleFrom = wallClockEpochMs(first[0]), visibleTo = wallClockEpochMs(first[1]);
+  const awaitingVisible = waferOn && visibleFrom !== null && visibleTo !== null && summary.chunks.some(({ key, params }) =>
+    waferTimeTouches(params, [visibleFrom, visibleTo]) &&
+    parts?.get(key)?.status !== 'failed' && (!wafer.chunks.has(key) || wafer.chunks.get(key)?.status === 'loading'));
+
   const firstSource = opening?.id === candidate?.id ? source : original;
   const linked = firstSource.status === 'linked' ? firstSource : null;
   const seed = linked?.visit.visitId;
@@ -303,7 +332,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   useLayoutEffect(() => {
     retireJump();
     return () => { currentJump.current = null; };
-  }, [retireJump, owner, response, compareOpen, denied, refused]);
+  }, [retireJump, owner, response, compareOpen]);
   useLayoutEffect(() => view.onMove(move => {
     if (move.phase === 'start' && move.by === 'person') retireJump();
   }), [view, retireJump]);
@@ -317,9 +346,9 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       const active = plot.ownerDocument.activeElement;
       if (active === jump.trigger || isFocusUnclaimed(plot.ownerDocument) ||
           active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
-      if (view.revealBar(jump.id)) {
-        setSelected({ id: jump.id, revision: summary.revision });
+      if (wafer.denied || denied || refused) {
         retireJump();
+        setJumpFailed(true);
         return;
       }
       const part = summary.chunks.find(({ params }) => {
@@ -327,14 +356,21 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
         return from !== null && to !== null && from <= jump.start && jump.start < to;
       });
       const answer = part && parts?.get(part.key);
-      if (answer?.status === 'failed' || (answer?.status === 'ready' &&
+      const waferStatus = waferOn && part ? wafer.chunks.get(part.key)?.status : undefined;
+      if ((!waferOn || waferStatus === 'ready') && view.revealBar(jump.id)) {
+        setSelected({ id: jump.id, revision: summary.revision });
+        retireJump();
+        return;
+      }
+      const waferFailed = waferStatus === 'visits-failed' || waferStatus === 'links-failed' || waferStatus === 'missing-visit';
+      if (waferFailed || answer?.status === 'failed' || (answer?.status === 'ready' &&
           !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
         retireJump();
         setJumpFailed(true);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, m, parts, retireJump, setSelected, summary, view]);
+  }, [jump, m, parts, retireJump, setSelected, summary, view, waferOn, wafer.chunks, wafer.denied, denied, refused]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -373,7 +409,14 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   </div>;
   const loading = !parts || (!layers.data.chunks.length && !layers.failures.length);
   if (loading && !compareOpen) return <>{status}<LoadingBlock /></>;
-  const chart = <div ref={chartHome} className="flex h-full min-h-0 flex-col">
+  const retryAction = (action: () => void, label = m('retryWafer')) =>
+    <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
+  // The SDK paints labels and tooltip text on a frame. End that renderer at refusal so its old names leave with this commit.
+  const hideWaferLabels = (waferOn && !!wafer.denied) || source.linkState.status === 'denied' || refused;
+  const waferNotice = !waferOn ? null : wafer.denied ? m('waferDenied')
+    : wafer.visitStatus === 'visits-failed' ? m('waferVisitsFailed')
+    : wafer.lost.length || wafer.needsSummary ? m('waferLinksFailed') : null;
+  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible]}>
     {jump && <p role="status">{c('jumpPending')}</p>}
     {jumpFailed && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
     {failures.map(({ id, windows }) => {
@@ -393,9 +436,13 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
         </WindowDisclosure>
       </div>;
     })}
-    {loading ? <LoadingBlock /> : empty
+    {waferNotice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
+      title={waferNotice} action={wafer.denied ? undefined : wafer.visitStatus === 'visits-failed' ? retryAction(visits.read.retry)
+        : <>{wafer.lost.length > 0 && retryAction(() => wafer.retry(wafer.lost))}
+          {wafer.needsSummary && retryAction(refresh, m('refreshSummary'))}</>} />}
+    {loading ? <LoadingBlock /> : empty && !waferOn
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
-      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
+      : <Timeline key={hideWaferLabels ? 'wafer-refused' : 'timeline'} ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
           onSelectBar={id => {
             retireJump();
             if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
@@ -403,7 +450,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
             setSelected(id === null ? null : { id, revision: summary.revision });
           }}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
-  </div>;
+  </MccChart>;
   return <>
     {status}
     <DeclaredWorkspace {...declaredWorkspace({
@@ -448,7 +495,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                   const target = Math.max(bar.start, domain[0]);
                   panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
                   retireJump();
-                  if (!view.revealBar(bar.id, { by: 'person' })) {
+                  if (waferOn || !view.revealBar(bar.id, { by: 'person' })) {
                     const [from, to] = view.get().time ?? domain;
                     const half = (to - from) / 2;
                     view.set({ time: [target - half, target + half] }, { by: 'person' });
@@ -461,4 +508,13 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       } },
     })} />
   </>;
+}
+
+function MccChart({ home, start, children }: { home: Ref<HTMLDivElement>; start: Parameters<typeof useWaferStart>; children: ReactNode }) {
+  // The dock commits its chart independently. Start after the renderer has received the new rows.
+  const cancel = useWaferStart(...start);
+  return <div ref={home} className="flex h-full min-h-0 flex-col" onWheelCapture={cancel}
+    onScrollCapture={event => { if (event.target instanceof HTMLElement && event.target.scrollTop > 0) cancel(); }}>
+    {children}
+  </div>;
 }

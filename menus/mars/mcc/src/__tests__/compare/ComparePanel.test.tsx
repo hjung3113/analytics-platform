@@ -103,8 +103,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function load(menuQuery = reply, reload = false, end = to) {
+function load(menuQuery = reply, reload = false, end = to, wafer = false) {
   const params = new URLSearchParams({ v: '1', scopeId: 'first', from, to: end, selectedEquipmentIds: 'SYNTH' });
+  if (wafer) params.set('basis', 'wafer');
   window.history.replaceState(null, '', `/mars/mcc?${params}`);
   const adapter = testAdapter({ menuQuery, session: () => session });
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
@@ -1020,6 +1021,50 @@ it.each(['arrives', 'moved', 'missing', 'cleared', 'closed'])('waits to jump to 
     const status = plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
     if (event === 'cleared') expect(status).not.toMatch(/Motion (Vent|Purge)/u);
     else expect(status?.includes(event === 'arrives' ? 'Motion Vent' : 'Motion Purge'), status ?? '').toBe(true);
+  });
+});
+
+it.each(['ready', 'error', 'forbidden'] as const)('settles a wafer-row jump when its links are %s', async outcome => {
+  const end = '2026-09-25T10:10:00';
+  const chunks = splitMccChunks(origin, wallClockEpochMs(end)!);
+  const early = { ...bars[0]!, id: 'early', motion: 'Vent' };
+  const late = { ...bars[0]!, start: origin + 65 * 60_000, end: origin + 65 * 60_000 + 2_000 };
+  let finish: (() => void) | undefined;
+  const links = (id: string) => accepted(packColumnarRows([{ barId: id, state: 'wafer', visitId: 'first' }],
+    { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return accepted(chunks.map((chunk, i) => ({
+      ...pm, from: chunk.from, to: chunk.to, version: 'v1', moduleName: 'PM1', moduleType: 'PM',
+      motion: i === 0 ? 'Vent' : 'Purge', started: i === 1 ? 0 : 1, busyMs: i === 1 ? 0 : 2_000,
+    })));
+    const start = (req.params as { from?: string }).from;
+    if (req.endpoint === 'mcc.bars') return accepted(packColumnarRows(
+      start === from ? [early] : start === chunks.at(-1)?.from ? [late] : [], { dictionary: MCC_BARS_DICTIONARY },
+    ));
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (start === from) return new Promise(resolve => {
+        finish = () => resolve(outcome === 'ready' ? links('early') : { ...accepted(null), outcome });
+      });
+      return start === chunks.at(-1)?.from ? links('a') : accepted(packColumnarRows([], { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.waferVisits' || req.endpoint === 'mcc.lotVisits') return accepted(packColumnarRows([
+      { ...visits[0]!, leftAt: late.end },
+    ], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    if (req.endpoint === 'mcc.visitMotions') return accepted(packColumnarRows([
+      { ...early, visitId: 'first' }, { ...late, visitId: 'first' },
+    ], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+    return reply(req);
+  }, false, end, true);
+  await wait(() => expect(!!finish && !!named('행 기준: wafer')).toBe(true));
+  await open(); await selected();
+  click('이전 Motion');
+  click('시간선에서 보기');
+  await wait(() => seen('시간선에서 Motion 찾는 중'));
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(host.textContent).not.toContain('시간선에서 Motion 찾는 중');
+    if (outcome === 'ready') expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('Motion Vent · wafer W1 · Lot L1');
+    else seen('시간선에서 같은 Motion을 찾지 못했습니다.');
   });
 });
 
