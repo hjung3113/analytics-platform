@@ -103,6 +103,22 @@ const many = (count: number, size: number): TimelineRows => ({
 });
 
 describe('the heading of a group', () => {
+  it('draws the plot note only while open and keeps the median and full heading name when folded', () => {
+    const note = '2 of 3 · elapsed median 9 s', median = 'Median 3 s';
+    shown({ rows: grouped, rowPresentation: { plotNotes: new Map([['group:pm', note], ['group:ll', 'Other note']]) },
+      rowValues: { name: 'Duration', of: new Map([['group:pm', { text: median }]]) } });
+    const texts = () => [...logs.values()].flat().filter(([op]) => op === 'fillText').map(([, text]) => text);
+    expect(texts()).toEqual(expect.arrayContaining([note, median, 'Other note']));
+    logs.forEach(log => { log.length = 0; });
+    press('PM');
+    expect(button('PM').getAttribute('aria-label')).toBe(`PM 그룹 펼치기 · ${note} · ${median}`);
+    expect(texts()).toEqual(expect.arrayContaining([median, 'Other note']));
+    expect(texts()).not.toContain(note);
+    logs.forEach(log => { log.length = 0; });
+    press('PM');
+    expect(texts()).toContain(note);
+  });
+
   it('is a row with a button, the name and the row count, and folds to that row', () => {
     shown({ rows: grouped });
     expect(names().map(({ name }) => name)).toEqual(['PM', 'PM1', 'PM2', 'LL', 'LL1', 'LL2', 'VTM1']); expect(names().every(({ high }) => high === 24)).toBe(true);

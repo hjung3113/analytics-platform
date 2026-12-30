@@ -41,6 +41,7 @@ type Props = {
   knownVisits: readonly MccWaferVisitRow[];
   sameLot: boolean;
   onChoose: () => void;
+  onCompareAction: () => void;
   onRemoveLot: (seed: string) => void;
   onAdd: (visitId: string, barId?: string) => void;
   onJump: (bar: JumpBar, trigger: HTMLButtonElement) => void;
@@ -66,7 +67,7 @@ const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
 const stayKey = ({ moduleType, visit }: Pick<ComparePlace, 'moduleType' | 'visit'>) => JSON.stringify([moduleType, visit]);
 
 export default function ComparePanel({
-  state, setState, lots, source, knownVisits, sameLot, onChoose, onRemoveLot, onAdd, onJump, onReloadSummary, summary, owner, domain, opening,
+  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, onJump, onReloadSummary, summary, owner, domain, opening,
 }: Props) {
   const m = useMessages(MCC_COMPARE_MESSAGES);
   const mainText = useMessages(MCC_MESSAGES);
@@ -190,8 +191,10 @@ export default function ComparePanel({
     (next ?? addField.current)?.focus();
   }, [cards, out]);
 
-  const field = <K extends keyof CompareState>(name: K, value: CompareState[K]) =>
+  const field = <K extends keyof CompareState>(name: K, value: CompareState[K]) => {
+    onCompareAction();
     setState(current => ({ ...current, [name]: value }));
+  };
   const changeMode = (next: CompareState['mode']) => {
     if (next === mode) return;
     for (const pair of [views.elapsed, views.aligned]) {
@@ -331,12 +334,15 @@ export default function ComparePanel({
   ] as const;
   const outside = selectedBar && (selectedBar.end < domain[0] || selectedBar.start >= domain[1]);
   const firstOnly = rows.some(row => row.row) && !rows.some(row => row.row?.originIsEntry);
-  const setWaferIncluded = (id: string, included: boolean) => setState(current => {
-    const next = new Set(current.out);
-    if (included) next.delete(id);
-    else next.add(id);
-    return { ...current, out: next };
-  });
+  const setWaferIncluded = (id: string, included: boolean) => {
+    onCompareAction();
+    setState(current => {
+      const next = new Set(current.out);
+      if (included) next.delete(id);
+      else next.add(id);
+      return { ...current, out: next };
+    });
+  };
   const difference = !firstCard || !secondCard || a == null || b == null ? null : a === b ? m('equalLots')
     : m('medianDiff', { lot: (b > a ? secondCard : firstCard).letter, time: differenceText(b - a, false) });
   const waferDelta = activeValue?.kind === 'value' && activeMedian != null ? activeValue.ms - activeMedian : undefined;

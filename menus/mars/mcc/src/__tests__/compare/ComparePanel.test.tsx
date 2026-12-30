@@ -791,6 +791,76 @@ it('keeps one copy when a new seed turns out to be another wafer of the same Lot
     .filter(item => item.textContent?.startsWith('W3'))).toHaveLength(1));
 });
 
+function chooseFirstLotAgain() {
+  act(() => plot()?.focus());
+  key(plot(), 'Home');
+  key(plot(), 'ArrowRight');
+  key(plot(), 'Enter');
+}
+
+it.each(['mode', 'step', 'bar', 'picker', 'add', 'remove'] as const)(
+  'retires the duplicate Lot notice on %s and lets a new duplicate selection show it again',
+  async action => {
+    const notice = '이미 넣은 Lot입니다.';
+    load(); await open(); await selected();
+    expect(host.textContent).not.toContain(notice);
+    chooseFirstLotAgain();
+    await wait(() => seen(notice));
+    switch (action) {
+      case 'mode': click('wafer 비교'); break;
+      case 'step': click('다음 Motion'); break;
+      case 'bar':
+        act(() => compare()?.focus());
+        key(compare(), 'ArrowRight'); key(compare(), 'Enter');
+        break;
+      case 'picker':
+        key(named('Motion 고르기'), 'Enter');
+        await wait(() => expect(named('W1')).toBeDefined());
+        act(() => named('W1')?.focus());
+        key(named('W1'), 'ArrowRight');
+        await wait(() => expect(named('PM 1번째 방문 · Purge 2번째 · 2초')).toBeDefined());
+        click('PM 1번째 방문 · Purge 2번째 · 2초');
+        break;
+      case 'add':
+        await chooseLastInTimeline(); await addLotFromTimeline();
+        break;
+      case 'remove':
+        await chooseLastInTimeline(); await addLotFromTimeline();
+        await wait(() => seen('Lot B가 3초 더 김'));
+        chooseFirstLotAgain();
+        await wait(() => seen(notice));
+        click('Lot B · L2 제거');
+        break;
+    }
+    await wait(() => expect(host.textContent).not.toContain(notice));
+    await chooseLastInTimeline();
+    chooseFirstLotAgain();
+    await wait(() => seen(notice));
+  },
+);
+
+it('keeps a retired duplicate Lot notice hidden after a summary refresh', async () => {
+  const notice = '이미 넣은 Lot입니다.';
+  let revision = 'v1';
+  const read = vi.fn<PlatformAdapter['menuQuery']>(req => req.endpoint === 'mcc.summary'
+    ? Promise.resolve(accepted([{ ...pm, moduleName: 'PM1', moduleType: 'PM', from, to,
+      version: revision, motion: 'Purge', started: 3, busyMs: 9000 }]))
+    : reply(req));
+  load(read, true); await open(); await selected();
+  chooseFirstLotAgain();
+  await wait(() => seen(notice));
+  click('wafer 비교');
+  await wait(() => expect(host.textContent).not.toContain(notice));
+  const before = read.mock.calls.filter(([req]) => req.endpoint === 'mcc.visitMotions').length;
+  revision = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => {
+    expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.visitMotions').length).toBeGreaterThan(before);
+    seen('W1 · 2초');
+    expect(host.textContent).not.toContain(notice);
+  });
+});
+
 it('keeps an unknown Lot as the clicked wafer only', async () => {
   recordCompareFrames();
   load(async req => {

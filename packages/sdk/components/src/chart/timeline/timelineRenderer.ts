@@ -116,7 +116,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let said = '';
   function sayFocus() { const text = focus ? state.describe(focus) : ''; if (text !== said) { said = text; state.onFocus(text); } }
   /** What the frame on screen was drawn from: hits, texts and heading boxes read it. */
-  type DrawnHeading = { id: string; top: number; bottom: number; whole: string; short: string };
+  type DrawnHeading = { id: string; top: number; bottom: number; whole: string; short: string; folded: boolean };
   let drawn: {
     layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
@@ -376,7 +376,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (notes?.size) {
       ctx.font = host.font(); ctx.textBaseline = 'middle';
       ctx.fillStyle = host.color(ROW_INK.note);
-      for (const { id, top } of drawnHeadings) {
+      for (const { id, top, folded } of drawnHeadings) {
+        if (folded) continue;
         const text = notes.get(id);
         if (text && ctx.measureText(text).width <= frame.plotWidth - 16) ctx.fillText(text, frame.gutter + 8, top - frame.scroll + Math.max(NAME_PITCH, rowHeight()) / 2);
       }
@@ -446,7 +447,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const heading = state.layout.rows[row]?.heading;
       return heading ? [{ row, top, heading, whole: state.layout.rows[row]?.label ?? '', short: state.nameOf(row) }] : [];
     });
-    drawnHeadings = found.map(({ top, heading, whole, short }) => ({ top, bottom: top + size, id: `group:${heading.groupId}`, whole, short }));
+    drawnHeadings = found.map(({ top, heading, whole, short }) => ({
+      top, bottom: top + size, id: `group:${heading.groupId}`, whole, short, folded: heading.folded,
+    }));
     const inSight = new Set(found.map(({ heading }) => heading.groupId));
     dropHeadings(groupId => inSight.has(groupId));
     if (!headingLayer.isConnected) spacer.prepend(headingLayer);

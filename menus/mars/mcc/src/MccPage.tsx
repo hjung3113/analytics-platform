@@ -137,6 +137,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
 }
 
 type BarSelection = { id: string; revision: string };
+type LotNotice = 'duplicate' | { kind: 'select' | 'add'; id: string; revision: string } | null;
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
 const statusTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/u, '').replace(/:00$/u, '');
@@ -191,8 +192,8 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang);
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
-  const [sameLot, setSameLot] = useState(false);
-  const [lastSource, setLastSource] = useState<string | null>(null);
+  const [lotNotice, setLotNotice] = useState<LotNotice>(null);
+  const retireLotNotice = () => setLotNotice(null);
   const [jump, setJump] = useState<{ id: string; start: number; trigger: HTMLElement } | null>(null);
   const currentJump = useRef<typeof jump>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
@@ -208,8 +209,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       setCompare(initialCompare());
       setAnchor(null);
       setRefused(false);
-      setSameLot(false);
-      setLastSource(null);
+      retireLotNotice();
     },
   });
   const compareOpen = panels.open.some(panel => panel.panel === 'compare');
@@ -259,6 +259,21 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const duplicate = inFirst || (!!compare.lots[0] && secondLot.all.some(visit => visit.visitId === compare.lots[0]));
   const comparisonLots = useMemo(() => duplicate ? [firstLot] : [firstLot, secondLot], [duplicate, firstLot, secondLot]);
   const denied = source.status === 'denied' || original.status === 'denied' || !!firstLot.denied || !!secondLot.denied;
+  const hasLot = (id: string) => compare.lots.includes(id) ||
+    comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id));
+  // Only the current action can receive an answer. A settled notice cannot be recomputed by a read.
+  if (lotNotice && (denied || refused)) retireLotNotice();
+  else if (lotNotice && lotNotice !== 'duplicate') {
+    const lotsLoading = firstLot.loading || secondLot.loading;
+    if (lotNotice.revision !== summary.revision) retireLotNotice();
+    else if (lotNotice.kind === 'add') {
+      if (lotNotice.id === secondSeed && duplicate) setLotNotice('duplicate');
+      else if (lotNotice.id !== secondSeed || !lotsLoading) retireLotNotice();
+    } else if (source.status === 'linked' && source.barId === lotNotice.id) {
+      if (hasLot(source.visit.visitId)) setLotNotice('duplicate');
+      else if (!lotsLoading) retireLotNotice();
+    } else if (source.status !== 'loading' && source.status !== 'choose') retireLotNotice();
+  }
   useEffect(() => {
     if (!compareOpen || !denied || refused) return;
     setCompare(initialCompare());
@@ -270,7 +285,6 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     setCompare(current => current.lots.length ? current : {
       ...current, lots: [linked.visit.visitId], chosen: { visitId: linked.visit.visitId, barId: linked.barId, lotSeed: linked.visit.visitId },
     });
-    setLastSource(linked.barId);
     setAnchor(null);
   }, [compareOpen, denied, refused, linked, anchor, setCompare]);
   useEffect(() => {
@@ -279,7 +293,6 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   useEffect(() => {
     if (!duplicate || !secondSeed || denied) return;
     setCompare(current => current.lots[1] === secondSeed ? withCompareLots(current, current.lots.slice(0, 1)) : current);
-    setSameLot(true);
   }, [duplicate, secondSeed, setCompare, denied]);
 
   const chartHome = useRef<HTMLDivElement>(null);
@@ -381,6 +394,8 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
           onSelectBar={id => {
             retireJump();
+            if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
+            else retireLotNotice();
             setSelected(id === null ? null : { id, revision: summary.revision });
           }}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
@@ -399,19 +414,22 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
           : !visits.read.requestReady ? <LoadingBlock /> : <Suspense fallback={<LoadingBlock />}>
               <ComparePanel state={compare} setState={setCompare} lots={comparisonLots} knownVisits={visits.visits?.visits ?? []}
                 source={anchor ? firstSource : source} opening={!!anchor && firstSource.status === 'loading'}
-                sameLot={sameLot || (source.status === 'linked' && source.barId !== lastSource &&
-                  comparisonLots.some(lot => lot.all.some(visit => visit.visitId === source.visit.visitId)))}
+                sameLot={lotNotice === 'duplicate'}
                 summary={summary} owner={owner} domain={domain} onReloadSummary={refresh}
-                onChoose={retireJump}
-                onRemoveLot={seed => setCompare(current => withCompareLots(current, current.lots.filter(id => id !== seed)))}
+                onChoose={() => { retireLotNotice(); retireJump(); }}
+                onCompareAction={retireLotNotice}
+                onRemoveLot={seed => {
+                  retireLotNotice();
+                  setCompare(current => withCompareLots(current, current.lots.filter(id => id !== seed)));
+                }}
                 onAdd={(id, barId) => {
                   setAnchor(null);
-                  if (compare.lots.includes(id) || comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id))) {
-                    setSameLot(true);
+                  if (hasLot(id)) {
+                    setLotNotice('duplicate');
                     return;
                   }
-                  setSameLot(false);
-                  setLastSource(barId ?? null);
+                  if (compare.lots.length) setLotNotice({ kind: 'add', id, revision: summary.revision });
+                  else retireLotNotice();
                   setCompare(current => {
                     if (current.lots.includes(id)) return current;
                     const next = withCompareLots(current, [...current.lots.slice(0, 1), id]);
@@ -422,6 +440,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                 }}
                 onJump={(bar, trigger) => {
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
+                  retireLotNotice();
                   const target = Math.max(bar.start, domain[0]);
                   panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
                   retireJump();
