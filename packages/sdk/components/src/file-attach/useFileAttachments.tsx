@@ -3,7 +3,7 @@ import {
   type FilePreviewRequest, type FilePreviewWindow, type RowReference, type RowReferenceRead, type Text, type UploadedFile,
 } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
-import { Button, useRowFocus } from '@ap/ui';
+import { Button, useRowRemoval } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FilePreview, type FilePreviewProps } from '../file-preview/FilePreview';
@@ -77,8 +77,8 @@ export function useFileAttachments({ linkFile, linkPending, admitLink, onLinked,
 }
 
 /** The chips are drawn where the caller puts them, which can be a component that renders later than the one that keeps the draft. */
-function CitationChips({ children }: { children: (removeControl: ReturnType<typeof useRowFocus>) => ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-1">{children(useRowFocus())}</div>;
+function CitationChips({ children }: { children: (rows: ReturnType<typeof useRowRemoval>) => ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-1">{children(useRowRemoval())}</div>;
 }
 
 /** Preview and citations belong to the rendered attachment region. */
@@ -121,14 +121,14 @@ export function useFileAttachmentPreview({
   else if (citationCheckPending && citations.length) submitBlockedReason = tx(attachmentMessages.referenceChecking);
   function composer(locked: boolean) {
     if (!citations.length) return null;
-    return <CitationChips>{removeControl => <>
+    return <CitationChips>{rows => <>
       {citations.map(({ file, reference }, index) => citationsHidden && file ? null : <span key={JSON.stringify(reference)} className="inline-flex min-w-0 items-center gap-1">
         {fileListRefused && file
           // The sheet name comes from the file, so it is withheld with the file name.
           ? <RowReferenceChip fileName={null} deleted={false} sheet={null} rowFrom={reference.rowFrom} rowTo={reference.rowTo} />
           : <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
               onOpen={() => { if (file) setOpen({ file, range: reference }); }} />}
-        <Button ref={removeControl} type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
+        <Button ref={rows.control(JSON.stringify(reference))} type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
           onClick={() => removeCitation(index)}>
           <X className="size-3.5" aria-hidden />
         </Button>

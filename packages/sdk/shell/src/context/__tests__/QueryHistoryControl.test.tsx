@@ -206,6 +206,7 @@ it('keeps the focus the person moved to another history row while one above it l
   act(() => first.focus());
   fireEvent.click(first);
   const third = screen.getByRole('button', { name: '3번째 조건 삭제' });
+  fireEvent.keyDown(first, { key: 'Tab' });
   act(() => third.focus());
   await act(async () => { release(); });
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
@@ -317,5 +318,33 @@ it('leads a history row with the declared drill steps only when the page opts in
     expect(plain).toHaveTextContent('설비 eq7 · 필터 x');
     expect(plain).not.toHaveTextContent('라인');
     expect(plain).not.toHaveTextContent('EQ7');
+  }
+});
+
+it('retires a pending removal when a restore closes its popover', async () => {
+  let answer!: () => void;
+  const store = mount();
+  vi.mocked(store.remove).mockImplementation(() => new Promise<void>(resolve => { answer = resolve; }));
+  const trigger = await openHistory(userEvent.setup());
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
+  const removeRow = screen.getByRole('button', { name: '1번째 조건 삭제' });
+  const add = vi.spyOn(document, 'addEventListener');
+  const remove = vi.spyOn(document, 'removeEventListener');
+  try {
+    // Restore awaits revalidation. Claim the removal while that check is outstanding.
+    await act(async () => {
+      restore.click();
+      removeRow.click();
+    });
+    await waitFor(() => expect(screen.queryByRole('list', { name: '최근 조회 조건' })).toBeNull());
+    const ownerListener = add.mock.calls.find(([name, , capture]) => name === 'pointerdown' && capture === true);
+    expect(ownerListener).toBeDefined();
+    expect(remove.mock.calls).toContainEqual(ownerListener);
+    vi.mocked(store.list).mockResolvedValue(entries.slice(1));
+    await act(async () => { answer(); });
+    expect(trigger).toHaveFocus();
+  } finally {
+    add.mockRestore();
+    remove.mockRestore();
   }
 });
