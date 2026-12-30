@@ -1,5 +1,0 @@
-| 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에 행 구간 이름 `rowStretches`, 범례 안내 `legendNote`, 막대 요약 표시 `showSelectionSummary`를 추가했습니다. 고른 막대에 구간 윤곽이 있으면 선택 윤곽을 바깥에 그립니다. | 행 ID마다 시작 순서로 구간과 이름을 넘길 수 있습니다. 다른 곳에서 고른 값을 표시한다면 막대 요약을 숨길 수 있습니다. `fill`은 높이가 정해진 세로 flex 영역에 두세요. |
-| 다음 릴리스 (#4922) | `@ap/components` | `TimelineView`는 그린 뒤에도 전체 시간을 `time: null`로 유지합니다. 높이 16px 미만인 행의 구간 윤곽은 1px 두께입니다. | `view.get()`과 `view.onMove`의 저장 시간이 `null`이면 전체 보기입니다. |
-| 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에 눈금선, 묶음 머리의 플롯 글, 행 이름 표시와 윤곽을 구성하는 `rowPresentation`을 추가했습니다. 행 간격은 공통이며 행에 속한 상태 무늬에도 적용합니다. 행에는 `spacer`, 값에는 `shortText`와 `annotation`을 줄 수 있습니다. | 값을 짧게 그릴 때에도 `text`에는 툴팁과 키보드에 쓰일 전체 값을 넘기세요. |
-| 다음 릴리스 (#4922) | `@ap/components` | `TimelinePaint.palette`의 `soft` 색은 같은 토큰을 카드 바탕과 섞어 플롯, 띠, 범례에 표시합니다. | 같은 계열의 옅은 색이 필요할 때 팔레트 항목에 `soft: true`를 지정하세요. |
-| 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에서 막대 안 글자와 행 양쪽의 두 줄 배치를 지원합니다. | `barLabels`에 색상표 순서로 글자를 넘기세요. `nameNotes`와 값의 `annotation`을 쓰면 넉넉한 행에서 16px 간격으로 줄을 맞춥니다. |

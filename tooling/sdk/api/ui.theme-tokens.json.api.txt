@@ -17,6 +17,7 @@ color.border-card
 color.border-chrome
 color.border-control
 color.border-default-fallback
+color.border-pane
 color.border-row
 color.border-selected
 color.border-strong
@@ -79,6 +80,7 @@ color.surface-card-elevated
 color.surface-detail
 color.surface-field-filled
 color.surface-list
+color.surface-pane-floor
 color.surface-popover
 color.surface-row-hover
 color.surface-row-selected
