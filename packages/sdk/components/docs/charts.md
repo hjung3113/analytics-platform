@@ -167,7 +167,7 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
 - `overview`를 켜면 전체 기간 띠에서 창을 옮기거나 양 끝을 조절할 수 있다. 창과 양 끝의 선은 실제 시각을 표시한다. 본 시간선과 다른 행 순서나 배치를 쓰려면 `overview={overviewRows}`에 `TimelineRows`를 넘긴다. [띠의 그림과 상태 표시](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)는 각 그림에 넘긴 행 배치를 따른다.
-- `timeMark`를 켜면 시간축에 눌렀다 놓거나 키보드를 써서 [시각 선](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#시각-선)을 놓을 수 있다. 글자를 끌어 옮기고 «지우기» 또는 Esc·Delete·Backspace로 지운다. 전체 기간 띠와 같은 보기를 따르는 시간 축 산점도에 선을 그림으로 잇는다.
+- `timeMark`를 켜면 시간축에 눌렀다 놓거나 키보드를 써서 [시각 선](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#시각-선)을 놓을 수 있다. 글자를 끌어 옮기고 «지우기» 또는 Esc·Delete·Backspace로 지운다. 시간선의 전체 기간 띠와 같은 보기를 따르는 시간 축 산점도에도 시각 선이 나타난다. 다른 시간선에 전달한 공유 보기가 새 시간선에 연결되면 기존 시간선과 그 띠는 확정된 시각을 자체 보기에 유지하고, 산점도는 전달받은 보기를 따른다.
 - 같은 `view`에 새 시간선을 연결하면 이전 시간선의 띠와 도구는 자체 보기를 조절한다. 연결한 산점도는 공유 보기를 따른다.
 - 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.

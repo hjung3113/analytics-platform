@@ -27,6 +27,7 @@ function scene() {
     const to = Math.min(state.time[1], domain[1]);
     return { ...state, time: from < to ? [from, to] : domain };
   };
+  let continued: TimelineViewStore | undefined;
   const attach = () => store.attach({
     apply: (next, by, run) => {
       if (!store.begin(run ?? 'move', by)) return;
@@ -35,6 +36,13 @@ function scene() {
     },
     revealBar: () => false, read: () => store.get(),
     effective: saved => fit(saved ?? store.get()), limits: () => ({ domain }),
+    continueOn(copy) {
+      continued = copy;
+      copy.attach({
+        apply: () => {}, revealBar: () => false, read: () => copy.get(),
+        effective: saved => fit(saved ?? copy.get()), limits: () => ({ domain }),
+      }, String(revision));
+    },
   }, String(revision));
   let owner = attach();
   store.onMove(move => changes.push(move));
@@ -48,6 +56,12 @@ function scene() {
     keyPeriod(time: Period) { owner.report(fit({ ...store.get(), time })); },
     revise() { owner.revise(String(++revision)); owner.settle(fit(store.get())); },
     attach() { owner = attach(); owner.keep(fit(store.get())); },
+    second() {
+      continued = undefined;
+      owner = attach();
+      owner.keep(fit(store.get()));
+      return continued as TimelineViewStore | undefined;
+    },
     undo() {
       const next = owner.back();
       if (next) store.set(next);
@@ -216,8 +230,15 @@ function play(commands: Command[]) {
           unregister(); mounted = false;
         }
         break;
+      case 'second': {
+        if (!mounted) break;
+        cancelLabel();
+        const first = real.second(), unmarked = baseline.second();
+        expect(first?.mark, op).toBe(mark);
+        expect(first?.get(), op).toEqual(unmarked?.get());
+        break;
+      }
       case 'return':
-      case 'second':
         cancelLabel();
         real.attach(); baseline.attach();
         if (!mounted) unregister = real.store.onEscape(escape);

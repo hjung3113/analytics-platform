@@ -7,6 +7,7 @@ import { timeWheelAction } from './input/chartActions';
 import { actionOf, chartKeymap, readChartKeys, type ChartKeymap } from './input/chartKeymap';
 import { createHeldKeys } from './input/heldKeys';
 import { alignedGrid, drawnTimes, PLOT_EPSILON, type AlignedGrid } from './scatterTimeAxis';
+import { markColumn, type MarkGeometry } from './timeline/timelineMark';
 import { SETTLED_MS, storeOf, type TimelineView } from './timeline/timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timeline/timelineWheel';
 
@@ -68,10 +69,14 @@ export function bindScatterTimeView(
   let markFrame: number | null = null;
   let drawn: ReturnType<typeof drawnTimes.get>;
   let grid: ReturnType<typeof chartGridRect>;
+  let ownRaster: MarkGeometry | undefined;
 
   function paintMark() {
-    const time = drawn?.time, mark = store.mark;
-    if (!markVisible || !grid || grid.width < 1 || grid.height <= 0 || !store.limits || !time || mark === null || mark < time[0] || mark > time[1] || time[1] <= time[0]) {
+    const time = drawn?.time, plot = store.plot;
+    const aligned = drawn?.aligned;
+    const raster = aligned && plot && aligned.width === plot.plotWidth ? plot.raster ?? ownRaster : ownRaster;
+    const column = time && raster ? markColumn(store.mark, time, raster) : null;
+    if (!markVisible || !grid || grid.height <= 0 || !store.limits || column === null || !raster) {
       if (line) line.style.visibility = 'hidden';
       return;
     }
@@ -79,13 +84,14 @@ export function bindScatterTimeView(
       line = dom.ownerDocument.createElement('div');
       line.dataset.scatterTimeMark = '';
       line.setAttribute('aria-hidden', 'true');
-      line.className = 'pointer-events-none absolute left-0 top-0 w-px bg-chart-selection-outline';
+      line.className = 'pointer-events-none absolute left-0 top-0 bg-chart-selection-outline';
       dom.append(line);
     }
-    const x = grid.x + Math.min(grid.width - 1, (mark - time[0]) / (time[1] - time[0]) * grid.width);
+    const x = grid.x + column / raster.ratio;
+    line.style.width = `${1 / raster.ratio}px`;
     line.style.transform = `translate(${x}px, ${grid.y}px)`;
     line.style.height = `${grid.height}px`;
-    line.style.visibility = 'visible';
+    line.style.visibility = 'inherit';
   }
 
   function afterDraw() {
@@ -93,6 +99,8 @@ export function bindScatterTimeView(
     if (drawn === picture) return;
     drawn = picture;
     grid = drawn?.time ? chartGridRect(instance) : undefined;
+    const ratio = instance.getDevicePixelRatio?.() ?? 1;
+    ownRaster = grid ? { ratio, columns: Math.floor(grid.width * ratio) } : undefined;
     paintMark();
   }
 

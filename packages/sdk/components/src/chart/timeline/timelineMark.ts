@@ -5,6 +5,12 @@ type MarkStep = 1 | 10 | 100 | 1_000;
 /** Device columns already chosen for the plot, and device columns per CSS px. */
 export type MarkGeometry = { columns: number; ratio: number };
 
+/** Projects a time onto the raster already chosen by the surface. */
+export function markColumn(time: number | null, [from, to]: Period, { columns }: Pick<MarkGeometry, 'columns'>): number | null {
+  if (time === null || time < from || time > to || to <= from || columns < 1) return null;
+  return Math.min(columns - 1, Math.floor((time - from) * columns / (to - from)));
+}
+
 const timePerPixel = ([from, to]: Period, { columns, ratio }: MarkGeometry) => (to - from) * ratio / columns;
 
 export function markStep(view: Period, geometry: MarkGeometry): MarkStep {

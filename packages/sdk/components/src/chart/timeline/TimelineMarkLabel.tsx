@@ -6,9 +6,9 @@ import { MARK_KEYS } from '../input/chartActions';
 import { holdPointer, type HeldHand } from '../input/heldHand';
 import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
 import { CHART_MESSAGES } from '../messages';
-import { plotColumn, timelineX, type TimelineFrame } from './timelineHost';
+import type { TimelineFrame } from './timelineHost';
 import { markKey } from './timelineKeys';
-import { dragMark, markStep, markText } from './timelineMark';
+import { dragMark, markColumn, markStep, markText } from './timelineMark';
 import type { createTimelineRenderer } from './timelineRenderer';
 import type { TimelineViewStore } from './timelineView';
 
@@ -22,10 +22,12 @@ export type TimelineMarkHandle = {
   clear: () => boolean;
 };
 
-export function TimelineMark({ ref, root, view, input }: {
+export function TimelineMark({ ref, root, view, domain, input, watchGroup }: {
   ref: Ref<TimelineMarkHandle>;
   root: RefObject<HTMLElement | null>;
   view: TimelineViewStore;
+  domain: readonly [number, number];
+  watchGroup: (node: HTMLElement | null) => void;
   input: () => ReturnType<typeof createTimelineRenderer>['mark'] | undefined;
 }) {
   const m = useMessages(CHART_MESSAGES);
@@ -39,40 +41,50 @@ export function TimelineMark({ ref, root, view, input }: {
   const raf = useRef<number | null>(null);
   const hand = useRef<HeldHand | undefined>(undefined);
 
+  const setGroup = useCallback((node: HTMLDivElement | null) => {
+    group.current = node;
+    watchGroup(node);
+  }, [watchGroup]);
+  const retire = useCallback((includeSlider: boolean) => {
+    const box = group.current, active = box?.ownerDocument.activeElement;
+    if (box?.contains(active ?? null) && (includeSlider || active !== label.current)) root.current?.focus({ preventScroll: true });
+  }, [root]);
+
   const paintMark = useCallback(() => {
     const ink = line.current, box = group.current, slider = label.current, wordsNode = text.current;
     if (!ink || !box || !slider || !wordsNode) return;
     const at = frame.current, raster = at?.raster;
     const value = view.mark;
-    const visible = Boolean(at && raster && value !== null && value >= at.view[0] && value <= at.view[1]);
-    ink.style.visibility = visible ? 'visible' : 'hidden';
-    box.dataset.marked = String(visible);
-    if (!at || !raster) return;
+    const column = at && raster ? markColumn(value, at.view, raster) : null;
+    if (column === null) retire(false);
+    ink.style.visibility = column === null ? 'hidden' : 'inherit';
+    box.dataset.marked = String(column !== null);
+    const words = value === null ? none : markText(value, at && raster?.columns ? markStep(at.view, { columns: raster.columns, ratio: at.ratio }) : 1_000);
+    const title = value === null ? '' : words;
+    if (slider.title !== title) slider.title = title;
+    if (!hand.current) {
+      slider.setAttribute('aria-valuemin', String(domain[0]));
+      slider.setAttribute('aria-valuemax', String(domain[1]));
+      slider.setAttribute('aria-valuenow', String(value ?? (domain[0] + (domain[1] - domain[0]) / 2)));
+      if (slider.getAttribute('aria-valuetext') !== words) slider.setAttribute('aria-valuetext', words);
+    }
+    if (!at || !raster?.columns) return;
     const { ratio } = at;
     const left = raster.origin / ratio, right = (raster.origin + raster.columns) / ratio;
-    const column = visible && value !== null
-      ? Math.min(raster.columns - 1, plotColumn(timelineX(at)(value), raster, ratio))
-      : Math.floor(raster.columns / 2);
-    const x = (raster.origin + column) / ratio;
+    const x = (raster.origin + (column ?? Math.floor(raster.columns / 2))) / ratio;
     const middle = x + 0.5 / ratio;
-    const labelLeft = Math.max(left, Math.min(right - LABEL_WIDTH, middle - LABEL_WIDTH / 2));
+    const clearOnRight = middle - left <= right - middle;
+    const labelLeft = Math.max(left + (clearOnRight ? 0 : BUTTON_WIDTH),
+      Math.min(right - LABEL_WIDTH - (clearOnRight ? BUTTON_WIDTH : 0), middle - LABEL_WIDTH / 2));
     box.style.transform = `translateX(${labelLeft}px)`;
     box.style.setProperty('--timeline-mark-pointer', `${middle - labelLeft}px`);
-    const clearLeft = labelLeft + LABEL_WIDTH + BUTTON_WIDTH <= right ? LABEL_WIDTH : -BUTTON_WIDTH;
+    const clearLeft = clearOnRight ? LABEL_WIDTH : -BUTTON_WIDTH;
     box.style.setProperty('--timeline-mark-clear', `${clearLeft}px`);
     ink.style.transform = `translateX(${x}px)`;
     ink.style.width = `${1 / ratio}px`;
-    const words = value === null ? none : markText(value, markStep(at.view, { columns: raster.columns, ratio }));
-    // The axis already names the date. Keep the full date in the slider's announced value.
     const clock = value === null ? '' : words.slice(words.lastIndexOf(' ') + 1);
     if (wordsNode.textContent !== clock) wordsNode.textContent = clock;
-    if (!hand.current) {
-      slider.setAttribute('aria-valuemin', String(at.view[0]));
-      slider.setAttribute('aria-valuemax', String(at.view[1]));
-      slider.setAttribute('aria-valuenow', String(Math.max(at.view[0], Math.min(at.view[1], value ?? (at.view[0] + at.view[1]) / 2))));
-      if (slider.getAttribute('aria-valuetext') !== words) slider.setAttribute('aria-valuetext', words);
-    }
-  }, [view, none]);
+  }, [view, none, domain, retire]);
 
   useImperativeHandle(ref, () => ({
     paint(next) {
@@ -89,22 +101,26 @@ export function TimelineMark({ ref, root, view, input }: {
       raf.current ??= requestAnimationFrame(() => { raf.current = null; paintMark(); });
     }
     const unsubscribe = view.subscribeMark(request);
-    request();
+    paintMark();
     return () => {
       unsubscribe();
-      hand.current?.cancel();
       if (raf.current !== null) { cancelAnimationFrame(raf.current); raf.current = null; }
     };
   }, [view, paintMark]);
+
+  useLayoutEffect(() => () => hand.current?.cancel(), [view]);
 
   function focused() {
     const box = group.current;
     return box?.contains(box.ownerDocument.activeElement) ?? false;
   }
   function clear() {
-    if (view.mark === null) return false;
-    if (focused()) root.current?.focus({ preventScroll: true });
-    input()?.set(null);
+    const owner = input();
+    if (!owner) return false;
+    owner.cancel();
+    if (owner.read() === null) return false;
+    retire(true);
+    owner.set(null);
     return true;
   }
 
@@ -159,16 +175,16 @@ export function TimelineMark({ ref, root, view, input }: {
   return <div className="pointer-events-none absolute inset-0 z-10">
     <div id={helpId} className="sr-only">{m('timelineMarkKeys')}</div>
     <div ref={line} data-timeline-mark-line aria-hidden className="invisible absolute inset-y-0 left-0 bg-chart-selection-outline" />
-    <div ref={group} data-marked="false" onKeyDown={keyDown} className="group/time-mark absolute left-0 top-2"
+    <div ref={setGroup} data-marked="false" onKeyDown={keyDown} className="group/time-mark absolute left-0 top-2"
       style={{ '--timeline-mark-label-width': `${LABEL_WIDTH}px` } as CSSProperties}>
       <div ref={label} role="slider" tabIndex={0} aria-label={m('timelineMark')} aria-valuetext={none}
         aria-describedby={helpId}
         onPointerDown={press} onBlur={byKeyboard}
         className="flex h-6 w-(--timeline-mark-label-width) select-none items-center justify-center rounded border border-transparent text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus-ring group-data-[by-hand=true]/time-mark:outline-none group-data-[marked=true]/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:cursor-ew-resize group-data-[marked=true]/time-mark:touch-none group-data-[marked=true]/time-mark:border-chart-selection-outline group-data-[marked=true]/time-mark:bg-surface-card">
-        <span ref={text} aria-hidden className="invisible group-data-[marked=true]/time-mark:visible" />
+        <span ref={text} aria-hidden className="invisible group-data-[marked=true]/time-mark:[visibility:inherit]" />
       </div>
-      <div aria-hidden className="invisible absolute left-(--timeline-mark-pointer) top-full -translate-x-1/2 border-x-4 border-t-4 border-x-transparent border-t-chart-selection-outline group-data-[marked=true]/time-mark:visible" />
-      <div className="invisible absolute left-(--timeline-mark-clear) top-1/2 flex w-8 -translate-y-1/2 justify-center group-data-[marked=true]/time-mark:group-hover/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:group-hover/time-mark:visible group-data-[marked=true]/time-mark:group-focus-within/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:group-focus-within/time-mark:visible">
+      <div aria-hidden className="invisible absolute left-(--timeline-mark-pointer) top-full -translate-x-1/2 border-x-4 border-t-4 border-x-transparent border-t-chart-selection-outline group-data-[marked=true]/time-mark:[visibility:inherit]" />
+      <div className="invisible absolute left-(--timeline-mark-clear) top-1/2 flex w-8 -translate-y-1/2 justify-center group-data-[marked=true]/time-mark:group-hover/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:group-hover/time-mark:[visibility:inherit] group-data-[marked=true]/time-mark:group-focus-within/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:group-focus-within/time-mark:[visibility:inherit]">
         <span className="inline-flex rounded bg-surface-card">
           <IconButton label={m('timelineMarkClear')} shortcut="Delete" aria-keyshortcuts="Delete Backspace Escape" onClick={clear}>
             <X className="size-3.5" aria-hidden />

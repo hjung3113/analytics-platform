@@ -201,11 +201,11 @@ it('keeps the strip mark with an offscreen plot mark and removes both on a new q
   const { axis, view, rerender } = setup({ overview: true });
   press(axis, 250);
   const strip = document.querySelector<HTMLElement>('[data-timeline-overview-mark]')!;
-  expect(strip.style.visibility).toBe('visible');
+  expect(strip.style.visibility).toBe('inherit');
   act(() => { view.set({ time: [150_000, 250_000] }); });
   flush();
   expect(line().style.visibility).toBe('hidden');
-  expect(strip.style.visibility).toBe('visible');
+  expect(strip.style.visibility).toBe('inherit');
   rerender(tree(view, { timeMark: true, overview: true, data: { ...data, revision: 'next' } }));
   flush();
   expect(view.mark).toBeNull();
@@ -309,7 +309,7 @@ it('restores the pre-drag mark when hidden and paints it again when reopened', (
   rerender(panel());
   fireEvent.resize(window);
   flush();
-  expect(line().style.visibility).toBe('visible');
+  expect(line().style.visibility).toBe('inherit');
   expect(line().style.transform).toBe('translateX(250px)');
 });
 
@@ -353,7 +353,7 @@ it('brings an out-of-view mark back to the nearer end before taking a step', () 
   act(() => slider().focus());
   key(slider(), 'ArrowRight');
   expect(view.mark).toBe(100_000);
-  expect(line().style.visibility).toBe('visible');
+  expect(line().style.visibility).toBe('inherit');
 });
 
 it.each(['Escape', 'pointercancel', 'vertical travel'])('does not mark or zoom after a cancelled axis press (%s)', reason => {
@@ -368,4 +368,134 @@ it.each(['Escape', 'pointercancel', 'vertical travel'])('does not mark or zoom a
   flush();
   expect(view.mark).toBe(74_000);
   expect(view.get()).toEqual(untouched);
+});
+
+it.each(['resize', 'domain', 'clear'])('retires a label hold on %s before late input', reason => {
+  const { axis, view, rerender } = setup();
+  press(axis, 250);
+  const knob = slider();
+  fireEvent.pointerDown(knob, point(250));
+  fireEvent.pointerMove(knob, point(350));
+  flush();
+  expect(view.mark).toBe(174_000);
+  if (reason === 'resize') {
+    width = 500;
+    fireEvent.resize(window);
+  } else if (reason === 'domain') {
+    rerender(tree(view, { timeMark: true, data: { ...data, domain: [0, 400_000] } }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '지우기' }));
+  }
+  flush();
+  fireEvent.pointerMove(knob, point(400));
+  fireEvent.pointerUp(knob, point(400));
+  flush();
+  expect(view.mark).toBe(reason === 'clear' ? null : 74_000);
+});
+
+it('dispatches Escape on the strip and consumes repeats after a focus transfer', () => {
+  const onSelectBar = vi.fn();
+  const { axis, view } = setup({ overview: true, onSelectBar });
+  press(axis, 250);
+  const strip = screen.getAllByRole('slider').find(node => node !== slider())!;
+  strip.focus();
+  key(strip, 'Escape');
+  expect(view.mark).toBeNull();
+  press(axis, 250);
+  press(screen.getByRole('img', { name: 'Timeline' }), 250);
+  slider().focus();
+  key(slider(), 'Escape');
+  expect(document.activeElement).toBe(region());
+  key(region(), 'Escape', { repeat: true });
+  expect(onSelectBar).toHaveBeenLastCalledWith('bar');
+});
+
+it('keeps the slider value in the domain and retires Clear when the mark leaves the plot', () => {
+  const { axis, view } = setup();
+  press(axis, 250);
+  const button = screen.getByRole('button', { name: '지우기' });
+  button.focus();
+  act(() => view.set({ time: [150_000, 250_000] }));
+  flush();
+  expect(document.activeElement).toBe(region());
+  expect(slider().getAttribute('aria-valuemin')).toBe('0');
+  expect(slider().getAttribute('aria-valuemax')).toBe('424000');
+  expect(slider().getAttribute('aria-valuenow')).toBe('74000');
+});
+
+it('fits the combined label and Clear at the narrow side transition and titles the clock', () => {
+  width = 328;
+  const { axis } = setup();
+  press(axis, 251);
+  const knob = slider(), box = knob.parentElement!;
+  const left = parseFloat(box.style.transform.slice('translateX('.length));
+  const buttonLeft = left + parseFloat(box.style.getPropertyValue('--timeline-mark-clear'));
+  expect(buttonLeft).toBeGreaterThanOrEqual(176);
+  expect(knob.title).toBe(knob.getAttribute('aria-valuetext'));
+});
+
+it.each(['query', 'other'])('carries the committed mark to the outgoing timeline on %s attachment', revision => {
+  const view = new TimelineViewStore();
+  const pair = (second = false) => <I18nProvider>
+    <Timeline ariaLabel="First" data={data} rows={rows} paint={paint} view={view} timeMark overview />
+    {second && <Timeline ariaLabel="Second" data={{ ...data, revision }} rows={rows} paint={paint} view={view} timeMark overview />}
+  </I18nProvider>;
+  const { rerender } = render(pair());
+  flush();
+  const first = screen.getByRole('region', { name: 'First' });
+  const axis = first.querySelector('canvas')!;
+  const knob = slider();
+  press(axis, 250);
+  fireEvent.pointerDown(knob, point(250));
+  fireEvent.pointerMove(knob, point(350));
+  flush();
+  rerender(pair(true));
+  flush();
+  const main = first.querySelector<HTMLElement>('[data-timeline-mark-line]')!;
+  const strip = first.querySelector<HTMLElement>('[data-timeline-overview-mark]')!;
+  expect(main.style.transform).toBe('translateX(250px)');
+  expect(strip.style.transform).toBe('translateX(74px)');
+  expect(view.mark).toBe(revision === 'query' ? 74_000 : null);
+  press(axis, 280);
+  expect(main.style.transform).toBe('translateX(280px)');
+  expect(strip.style.transform).toBe('translateX(104px)');
+  knob.focus();
+  act(() => { expect(escapeTimeline(view)).toBe(true); });
+  flush();
+  expect(main.style.visibility).toBe('hidden');
+  expect(strip.style.visibility).toBe('hidden');
+  expect(view.mark).toBe(revision === 'query' ? 74_000 : null);
+});
+
+it('dispatches a local Escape only to the timeline that received the key', () => {
+  const view = new TimelineViewStore();
+  const { rerender } = render(tree(view, { timeMark: true }));
+  flush();
+  press(region().querySelector('canvas')!, 250);
+  rerender(<I18nProvider>
+    <Timeline ariaLabel="Timeline" data={data} rows={rows} paint={paint} view={view} timeMark />
+    <Timeline ariaLabel="Second" data={data} rows={rows} paint={paint} view={view} timeMark />
+  </I18nProvider>);
+  flush();
+  const knob = region().querySelector('[role="slider"]')!;
+  fireEvent.pointerDown(knob, point(250));
+  fireEvent.pointerMove(knob, point(350));
+  flush();
+  const second = screen.getByRole('region', { name: 'Second' });
+  second.focus();
+  key(second, 'Escape');
+  expect(view.mark).toBeNull();
+  expect(line().style.transform).toBe('translateX(350px)');
+  fireEvent.pointerUp(knob, point(350, { buttons: 0 }));
+});
+
+it.each(['query', 'domain', 'option'])('restores focus when a %s change retires Clear', reason => {
+  const { axis, view, rerender } = setup();
+  press(axis, 250);
+  screen.getByRole('button', { name: '지우기' }).focus();
+  const next = reason === 'query' ? { ...data, revision: 'replacement' }
+    : reason === 'domain' ? { ...data, domain: [100_000, 424_000] as [number, number] } : data;
+  rerender(tree(view, { data: next, timeMark: reason !== 'option' }));
+  flush();
+  expect(document.activeElement).toBe(region());
 });

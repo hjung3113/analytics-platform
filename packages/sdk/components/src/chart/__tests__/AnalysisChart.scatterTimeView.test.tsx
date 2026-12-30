@@ -885,13 +885,13 @@ it('projects a mark into the scatter’s drawn period and retires it on query, d
   gridRead.mockClear();
 
   act(() => owner.setMark(T0 + HOUR));
-  await waitFor(() => expect(line()?.style.visibility).toBe('visible'));
-  expect(line()?.style.transform).toBe(`translate(${grid.x + grid.width / 6}px, ${grid.y}px)`);
+  await waitFor(() => expect(line()?.style.visibility).toBe('inherit'));
+  expect(line()?.style.transform).toBe(`translate(${grid.x + Math.floor(Math.floor(grid.width) / 6)}px, ${grid.y}px)`);
   expect(resize).not.toHaveBeenCalled();
   expect(option).not.toHaveBeenCalled();
   expect(gridRead).not.toHaveBeenCalled();
   act(() => owner.setMark(T0 + 6 * HOUR));
-  await waitFor(() => expect(line()?.style.transform).toBe(`translate(${grid.x + grid.width - 1}px, ${grid.y}px)`));
+  await waitFor(() => expect(line()?.style.transform).toBe(`translate(${grid.x + Math.floor(grid.width) - 1}px, ${grid.y}px)`));
 
   // The moving view has already left that time, but the scatter still shows all six hours.
   act(() => {
@@ -899,17 +899,17 @@ it('projects a mark into the scatter’s drawn period and retires it on query, d
     owner.report({ ...view.get(), time: [T0 + 2 * HOUR, T0 + 4 * HOUR] });
     owner.setMark(T0 + 0.5 * HOUR);
   });
-  await waitFor(() => expect(line()?.style.transform).toBe(`translate(${grid.x + grid.width / 12}px, ${grid.y}px)`));
+  await waitFor(() => expect(line()?.style.transform).toBe(`translate(${grid.x + Math.floor(Math.floor(grid.width) / 12)}px, ${grid.y}px)`));
   act(() => { owner.end('wheel'); });
   await waitFor(() => expect(line()?.style.visibility).toBe('hidden'));
 
   act(() => { owner.setMark(T0 + 3 * HOUR); });
-  await waitFor(() => expect(line()?.style.visibility).toBe('visible'));
+  await waitFor(() => expect(line()?.style.visibility).toBe('inherit'));
   act(() => { owner.revise('query changed'); });
   await waitFor(() => expect(line()?.style.visibility).toBe('hidden'));
 
   act(() => { owner.setMark(T0 + 3 * HOUR); });
-  await waitFor(() => expect(line()?.style.visibility).toBe('visible'));
+  await waitFor(() => expect(line()?.style.visibility).toBe('inherit'));
   act(() => owner.detach());
   await waitFor(() => expect(line()?.style.visibility).toBe('hidden'));
 
@@ -918,7 +918,7 @@ it('projects a mark into the scatter’s drawn period and retires it on query, d
     next.settle({ ...view.get(), time: [T0, T0 + 6 * HOUR] });
     next.setMark(T0 + 3 * HOUR);
   });
-  await waitFor(() => expect(line()?.style.visibility).toBe('visible'));
+  await waitFor(() => expect(line()?.style.visibility).toBe('inherit'));
   await user.click(screen.getByRole('button', { name: /표로 보기|Table/i }));
   expect(line()?.style.visibility).toBe('hidden');
 });
@@ -950,8 +950,8 @@ it('moves the timeline, strip and scatter together without a chart draw during t
   const strip = container.querySelector<HTMLElement>('[data-timeline-overview-mark]')!;
   const scatter = () => dom.querySelector<HTMLElement>('[data-scatter-time-mark]')!;
   fireEvent.keyDown(label, { key: 'ArrowRight', code: 'ArrowRight' });
-  await waitFor(() => expect(scatter()?.style.visibility).toBe('visible'));
-  expect([main, strip, scatter()].map(line => line.style.visibility)).toEqual(['visible', 'visible', 'visible']);
+  await waitFor(() => expect(scatter()?.style.visibility).toBe('inherit'));
+  expect([main, strip, scatter()].map(line => line.style.visibility)).toEqual(['inherit', 'inherit', 'inherit']);
   const originals = [main, strip, scatter()].map(line => line.style.transform);
   const options = vi.spyOn(instance, 'setOption');
   const resize = vi.spyOn(instance, 'resize');
@@ -965,9 +965,68 @@ it('moves the timeline, strip and scatter together without a chart draw during t
   expect(main.style.transform).toBe(`translateX(${plot.plotLeft + Math.floor(position)}px)`);
   expect(strip.style.transform).toBe(`translateX(${Math.floor(position)}px)`);
   const scatterX = parseFloat(scatter().style.transform.slice('translate('.length));
-  expect(scatterX).toBeCloseTo(plot.plotLeft + position);
+  expect(scatterX).toBeCloseTo(plot.plotLeft + Math.floor(position));
   expect(ops).toHaveLength(0);
   expect(options).not.toHaveBeenCalled();
   expect(resize).not.toHaveBeenCalled();
   fireEvent.pointerUp(label, { clientX: 515, clientY: 15, buttons: 0 });
+});
+
+it('retires a retained panel mark hold and projects a boundary mark at its painted raster on reveal', async () => {
+  vi.stubGlobal('devicePixelRatio', 1.25);
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(recordingContext([]));
+  vi.stubGlobal('ImageData', class {
+    readonly data: Uint8ClampedArray;
+    constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerId = 1;
+    readonly isPrimary = true;
+  });
+  state.width = 576;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, state.width, 240));
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => state.width);
+  const view = new TimelineViewStore();
+  const { data, rows, paint } = makeTimelineData();
+  const bounded: TimelineData = { ...data, domain: [T0, T0 + 1_200_000] };
+  const spec = makeSpec(view);
+  const scene = (visible: boolean) => <I18nProvider>
+    <WorkspacePanelVisibleContext.Provider value={visible}>
+      <div style={{ visibility: visible ? 'inherit' : 'hidden' }}>
+        <Timeline ariaLabel="Motions" timeMark overview data={bounded} rows={rows} paint={paint} view={view} height={180} />
+        <AnalysisChart chartId="retained-mark" title="Runs" unit="ms" spec={spec} />
+      </div>
+    </WorkspacePanelVisibleContext.Provider>
+  </I18nProvider>;
+  const { container, rerender } = render(scene(true));
+  await act(() => vi.dynamicImportSettled());
+  const label = screen.getByRole('slider', { name: '시각 선' });
+  await waitFor(() => expect(label.getAttribute('aria-valuemin')).toBe(String(T0)));
+  const axis = container.querySelector('canvas')!;
+  const findLines = () => Array.from(container.querySelectorAll<HTMLElement>(
+    '[data-timeline-mark-line], [data-timeline-overview-mark], [data-scatter-time-mark]',
+  ));
+  fireEvent.pointerDown(axis, { clientX: 205, clientY: 12, buttons: 1 });
+  fireEvent.pointerUp(axis, { clientX: 205, clientY: 12 });
+  await waitFor(() => expect(findLines().map(line => line.style.visibility)).toEqual(['inherit', 'inherit', 'inherit']));
+  expect(view.mark).toBe(T0 + 87_000);
+  fireEvent.pointerDown(label, { clientX: 205, clientY: 12, buttons: 1 });
+  fireEvent.pointerMove(label, { clientX: 245, clientY: 12, buttons: 1 });
+  expect(view.mark).toBe(T0 + 207_000);
+  rerender(scene(false));
+  await waitFor(() => expect(findLines().map(line => line.style.visibility)).toEqual(['hidden', 'hidden', 'hidden']));
+  fireEvent.pointerUp(label, { clientX: 275, clientY: 12 });
+  expect(view.mark).toBe(T0 + 87_000);
+  rerender(scene(true));
+  await waitFor(() => expect(findLines().map(line => line.style.visibility)).toEqual(['inherit', 'inherit', 'inherit']));
+  const check = (column: number, origin: number) => {
+    const [plot, strip, scatter] = findLines();
+    expect(plot!.style.transform).toBe(`translateX(${origin + column / 1.25}px)`);
+    expect(strip!.style.transform).toBe(`translateX(${column / 1.25}px)`);
+    expect(parseFloat(scatter!.style.transform.slice('translate('.length))).toBeCloseTo(origin + column / 1.25);
+    expect(findLines().map(line => line.style.width)).toEqual(['0.8px', '0.8px', '0.8px']);
+  };
+  check(36, 176);
+  fireEvent.keyDown(label, { key: 'End', code: 'End' });
+  await waitFor(() => check(499, 176));
 });

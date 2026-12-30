@@ -48,9 +48,10 @@ export type TimelinePlotBox = {
   /** The timeline's drawing area on screen (after its name gutter, without its vertical scrollbar). */
   plotLeft: number;
   plotWidth: number;
+  raster?: { columns: number; ratio: number };
 };
 /** What Escape ends in a mounted timeline; each returns whether there was something to end. */
-export type EscapeTarget = { endDrag: () => boolean; /** The chosen bar and the place of the keyboard, while the focus is in the timeline. */ endPlace: () => boolean; markFocused?: () => boolean; /** Clears the mark and returns focus when the label owned it. */ endMark?: () => boolean };
+export type EscapeTarget = { endDrag: () => boolean; /** The chosen bar and the place of the keyboard, while the focus is in the timeline. */ endPlace: () => boolean; markFocused?: () => boolean; focused?: () => boolean; /** Clears the mark and returns focus when the label owned it. */ endMark?: () => boolean };
 type ViewRange = TimelineViewState['time'];
 type ViewReport = { state: TimelineViewState; range: ViewRange };
 type Listener = (state: TimelineViewState) => void;
@@ -372,7 +373,7 @@ export class TimelineViewStore implements TimelineView {
   /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
   #leave(queryChanged = false) {
     if (!this.#attachment) return;
-    this.#hold?.finish(this.#hold.kind === 'mark' ? !queryChanged : queryChanged);
+    this.#hold?.finish(this.#hold.kind === 'mark' || queryChanged);
     const place = this.#attachment.target.leave?.();
     this.end();
     if (place) this.#place = place;
@@ -391,6 +392,7 @@ export class TimelineViewStore implements TimelineView {
         copy.#place = this.#place;
         copy.#revision = this.#revision;
         copy.#handHeight = this.#handHeight;
+        copy.#mark = this.#mark;
       }
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
@@ -450,7 +452,8 @@ export class TimelineViewStore implements TimelineView {
   #reportPlot(next: TimelinePlotBox | null): void {
     const last = this.#plot;
     if (last === null && next === null) return;
-    if (last && next && last.boxLeft === next.boxLeft && last.boxWidth === next.boxWidth && last.plotLeft === next.plotLeft && last.plotWidth === next.plotWidth) return;
+    if (last && next && last.boxLeft === next.boxLeft && last.boxWidth === next.boxWidth && last.plotLeft === next.plotLeft && last.plotWidth === next.plotWidth
+      && last.raster?.columns === next.raster?.columns && last.raster?.ratio === next.raster?.ratio) return;
     this.#plot = next;
     this.#notifyPlot(next);
   }
@@ -466,14 +469,14 @@ export class TimelineViewStore implements TimelineView {
     return () => { this.#escapes.delete(target); };
   }
   /** For a host that takes Escape before a timeline sees it: ends one thing, a drag before anything else. False when there was nothing to end. */
-  escape(): boolean {
-    const mounted = [...this.#escapes];
-    if (mounted.some(target => target.endDrag()) || this.cancelHold('mark')) return true;
+  escape(local?: EscapeTarget): boolean {
+    const mounted = local ? [local] : [...this.#escapes];
+    if (mounted.some(target => target.endDrag()) || (!local && this.cancelHold('mark'))) return true;
     const focused = mounted.find(target => target.markFocused?.());
-    if (this.#mark !== null && focused?.endMark?.()) return true;
+    if (focused?.endMark?.()) return true;
     if (mounted.some(target => target.endPlace())) return true;
-    // As with the chosen bar, a timeline without the focus leaves the key to what is around it.
-    return this.#mark !== null && mounted.some(target => target.endMark?.());
+    const own = mounted.find(target => target.focused?.());
+    return own ? own.endMark?.() ?? false : mounted.some(target => target.endMark?.());
   }
   /** What the last frame showed. */
   report(state: TimelineViewState, range = state.time ?? this.limits?.domain ?? null): void {
