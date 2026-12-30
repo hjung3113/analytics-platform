@@ -94,3 +94,7 @@ export type TimelinePaint = {
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;
 };
+
+/** The text and optional action shown inside a resting Timeline plot. */
+export type TimelinePlotNote = (shown: { time: readonly [number, number]; rowIds: readonly string[] }) =>
+  { text: string; action?: { label: string; onPress: () => void } } | null;

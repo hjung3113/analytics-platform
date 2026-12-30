@@ -88,25 +88,69 @@ export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows | nul
   return { status: 'ready', links, placement };
 }
 
-export function firstWaferInSight(
-  { rows, ordered }: WaferRows,
-  chunks: Iterable<{ chunk: TimelineChunk; placement: TimelinePlacement }>,
-  [from, to]: readonly [number, number],
-) {
-  const stay = ordered.findIndex(({ visit }) =>
-    visit.enteredState !== 'unknown' && visit.leftState !== 'unknown' &&
-    (visit.enteredAt === null || visit.enteredAt < to) && (visit.leftAt === null || visit.leftAt >= from));
-  let first = stay < 0 ? ordered.length : stay;
+export type PicturedWaferChunk = { chunk: TimelineChunk; placement: TimelinePlacement };
+type Interval = readonly [number, number];
+
+function* rowsWithBars(chunks: Iterable<PicturedWaferChunk>, [from, to]: Interval, includeEdges = false) {
   for (const { chunk, placement } of chunks) {
-    if (first === 0) break;
-    if (chunk.from >= to || chunk.to <= from || !('bar' in placement)) continue;
+    const outside = includeEdges ? chunk.from > to || chunk.to < from : chunk.from >= to || chunk.to <= from;
+    if (outside || !('bar' in placement)) continue;
     for (let i = 0; i < placement.row.length; i++) {
-      const row = atIndex(placement.row, i);
       const bar = atIndex(placement.bar, i);
-      if (row < first && atIndex(chunk.start, bar) < to && atIndex(chunk.end, bar) >= from) first = row;
+      const start = atIndex(chunk.start, bar);
+      if ((start < to || includeEdges && start === to) && atIndex(chunk.end, bar) >= from) yield atIndex(placement.row, i);
     }
   }
+}
+
+function firstWaferStay({ ordered }: WaferRows, [from, to]: Interval) {
+  return ordered.findIndex(({ visit }) =>
+    visit.enteredState !== 'unknown' && visit.leftState !== 'unknown' &&
+    (visit.enteredAt === null || visit.enteredAt < to) && (visit.leftAt === null || visit.leftAt >= from));
+}
+
+export function firstWaferInSight(model: WaferRows, chunks: Iterable<PicturedWaferChunk>, time: Interval) {
+  const { rows, ordered } = model;
+  const stay = firstWaferStay(model, time);
+  let first = stay < 0 ? ordered.length : stay;
+  if (first > 0) for (const row of rowsWithBars(chunks, time)) {
+    first = Math.min(first, row);
+    if (first === 0) break;
+  }
   return first < ordered.length ? atIndex(rows, first).id : null;
+}
+
+export function waferAway(
+  model: WaferRows, chunks: readonly PicturedWaferChunk[], time: Interval,
+  visibleRows: readonly string[], hasGap: boolean,
+): { kind: 'empty' } | { kind: 'above' | 'below' | 'none' | 'unknown'; rowId: string } | null {
+  if (!visibleRows.length || hasGap) return null;
+  const { rows, ordered } = model;
+  const visible = new Set(visibleRows);
+  // MCC supplies the placed chunks in time order. Every instant in the view must have a placement.
+  let readThrough = time[0];
+  for (const { chunk } of chunks) {
+    if (chunk.from > readThrough) break;
+    readThrough = Math.max(readThrough, chunk.to);
+  }
+  if (readThrough < time[1]) return null;
+
+  let first = rows.length;
+  // Timeline paints bars touching either edge; the basis switch still uses the query window.
+  for (const row of rowsWithBars(chunks, time, true)) {
+    if (visible.has(atIndex(rows, row).id)) return null;
+    first = Math.min(first, row);
+  }
+  if (first === rows.length) return { kind: 'empty' };
+  if (first < ordered.length) {
+    // The first and last IDs may be only partly visible. Count only the rows that are certain to fit.
+    const stay = firstWaferStay(model, time);
+    const target = stay >= 0 && stay < first && first - stay < visibleRows.length - 2 ? stay : first;
+    const start = rows.findIndex(({ id }) => id === visibleRows[0]);
+    return { kind: first < start ? 'above' : 'below', rowId: atIndex(rows, target).id };
+  }
+  const rowId = atIndex(rows, first).id;
+  return { kind: rowId === 'wafer-none' ? 'none' : 'unknown', rowId };
 }
 
 export function waferWords(result: WaferLinkState, index: number, visits: MccWaferVisits | null, lang: Language): string {

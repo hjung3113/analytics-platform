@@ -69,3 +69,43 @@ it.each(['waits', 'scroll', 'time', 'remount', 'basis'] as const)('handles the f
     act(() => mounted.unmount());
   }
 });
+
+it('keeps the note pending until the wafer start is applied or the person takes over', () => {
+  let topRowId: string | null = null;
+  const view: TimelineView = {
+    get: () => ({ topRowId, time: [80, 90], rowHeight: 24 }),
+    set: ({ topRowId: next }) => { topRowId = next ?? null; },
+    revealBar: () => false, subscribe: () => () => {}, onMove: () => () => {},
+  };
+  const noteReady = vi.fn();
+  function Probe({ ready }: { ready: boolean }) {
+    const cancel = useWaferStart(true, rows, placements, undefined, view, domain, ready, noteReady);
+    return <button onWheel={cancel}>Scroll</button>;
+  }
+  const host = document.createElement('div');
+  const mounted = createRoot(host);
+  try {
+    act(() => mounted.render(<Probe ready={false} />));
+    frame();
+    expect(noteReady).toHaveBeenLastCalledWith(true);
+    expect(topRowId).toBeNull();
+    act(() => mounted.render(<Probe ready />));
+    frame();
+    expect(topRowId).toBe(rows.rows[1]?.id);
+    expect(noteReady).toHaveBeenLastCalledWith(false);
+    act(() => mounted.unmount());
+    const reopened = createRoot(host);
+    try {
+      topRowId = null;
+      act(() => reopened.render(<Probe ready={false} />));
+      expect(noteReady).toHaveBeenLastCalledWith(true);
+      act(() => host.querySelector('button')?.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 })));
+      expect(noteReady).toHaveBeenLastCalledWith(false);
+      expect(topRowId).toBeNull();
+    } finally {
+      act(() => reopened.unmount());
+    }
+  } finally {
+    if (host.firstChild) act(() => mounted.unmount());
+  }
+});

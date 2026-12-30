@@ -38,6 +38,7 @@ export type ViewTarget = {
   limits: () => TimelineTimeLimits;
   /** Reads the row place to keep while this timeline is still attached. */
   leave?: () => { part: number; wanted: string | null };
+  activityChanged?: () => void;
   continueOn?: (view: TimelineViewStore) => void;
 };
 /** Where a mounted timeline sits on screen, for a scatter that shares its view to line up with it. Internal to the store, not on `TimelineView`. */
@@ -199,6 +200,10 @@ export class TimelineViewStore implements TimelineView {
   }
   get(): TimelineViewState { return this.#state; }
   get holding(): boolean { return this.#hold !== null; }
+  get inputActive(): boolean {
+    const kind = this.#run?.kind;
+    return this.holding || kind === 'wheel' || kind?.startsWith('key:') === true;
+  }
   set(next: Partial<TimelineViewState>, { by = 'code', run }: ViewSetOptions = {}): void {
     if (run === 'wheel' && this.#hold) return;
     if (this.#target) { this.#target.apply(next, by, run); return; }
@@ -226,6 +231,7 @@ export class TimelineViewStore implements TimelineView {
         const state = this.#read();
         run = { kind, by, before: this.#effective() };
         this.#run = run;
+        this.#target?.activityChanged?.();
         if (kind !== 'reveal') this.#notice('start', by, state);
       }
       if (kind === 'wheel') {
@@ -239,6 +245,7 @@ export class TimelineViewStore implements TimelineView {
       const run = this.#run;
       if (!run || (kind !== undefined && kind !== run.kind)) return;
       this.#run = null;
+      this.#target?.activityChanged?.();
       clearTimeout(run.timer);
       const state = this.#read();
       if (record && this.#isUndoable(run, () => this.#effective())) this.steps.record(run.before);
@@ -268,6 +275,7 @@ export class TimelineViewStore implements TimelineView {
       finish: (cancel: boolean) => this.during(() => {
         if (this.#hold !== hold) return;
         this.#hold = null;
+        this.#target?.activityChanged?.();
         release();
         if (started && cancel) {
           if (kind === 'overview') this.#followOverview = true;
@@ -279,6 +287,7 @@ export class TimelineViewStore implements TimelineView {
       }),
     };
     this.#hold = hold;
+    this.#target?.activityChanged?.();
     return hold;
   }
   cancelHold(kind?: HoldKind): boolean {

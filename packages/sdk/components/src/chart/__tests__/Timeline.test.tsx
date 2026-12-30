@@ -4622,3 +4622,146 @@ it('clears an open gutter title and retired row text on the next frame', () => {
   expect(plot).not.toHaveAttribute('title', name);
   expect(region().textContent).not.toContain(name);
 });
+
+describe('plot notes', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('supplies the displayed rows that touch the plot and uses the latest callback', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const plotNote = vi.fn(() => ({ text: 'First note' }));
+    const opts = { view, height: HEADER_HEIGHT + 25 };
+    const ui = shown({ ...opts, plotNote });
+    expect(plotNote).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1'] });
+    const status = screen.getByText('First note');
+    const replacement = vi.fn(() => ({ text: 'Next note' }));
+    ui.rerender(tree({ ...opts, height: HEADER_HEIGHT + 49, plotNote: replacement }));
+    flush();
+    act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+    flush();
+    expect(replacement).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1', 'r2'] });
+    expect(screen.getByText('Next note')).toBe(status);
+    expect(status).toHaveAttribute('role', 'status');
+  });
+
+  it('keeps the same status text when its callback is refreshed', () => {
+    const first = () => ({ text: 'Resting note' });
+    const refreshed = vi.fn(first);
+    const { rerender } = shown({ plotNote: first });
+    const status = screen.getByText('Resting note');
+    rerender(tree({ plotNote: refreshed }));
+    expect(status).toHaveTextContent('Resting note');
+    expect(refreshed).not.toHaveBeenCalled();
+    flush();
+    expect(refreshed).toHaveBeenCalledOnce();
+    expect(screen.getByText('Resting note')).toBe(status);
+  });
+
+  it.each(['release', 'Escape', 'cancel', 'blur'])('suspends the note during a brush until %s without rendering per frame', end => {
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    const renders = vi.fn();
+    render(<Profiler id="timeline" onRender={renders}>{tree({ plotNote, range: null })}</Profiler>);
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+    fireEvent.pointerDown(canvas(), { ...point(20), buttons: 1 });
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    plotNote.mockClear();
+    renders.mockClear();
+    for (const x of [40, 60, 80]) {
+      fireEvent.pointerMove(canvas(), { ...point(x), buttons: 1 });
+      flush();
+    }
+    expect(plotNote).not.toHaveBeenCalled();
+    expect(renders).not.toHaveBeenCalled();
+    if (end === 'Escape') fireEvent.keyDown(region(), { key: 'Escape', code: 'Escape' });
+    else if (end === 'blur') fireEvent.blur(window);
+    else if (end === 'cancel') fireEvent.pointerCancel(canvas(), point(80));
+    else fireEvent.pointerUp(canvas(), point(80));
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('waits out a continuing wheel run, including a turn at the time limit', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    shown({ plotNote });
+    expect(screen.getByText('Resting note')).toBeVisible();
+    fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: 90, clientX: GUTTER + 30 });
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    plotNote.mockClear();
+    act(() => { vi.advanceTimersByTime(WHEEL_REST_MS - 1); });
+    flush();
+    expect(plotNote).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('suspends the note as soon as a hand takes the overview window', () => {
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    shown({ overview: true, view, plotNote });
+    const strip = screen.getByRole('slider', { name: /^전체 기간/u });
+    const frame = strip.querySelector('[data-timeline-window]')!;
+    const hand = { pointerId: 7, clientX: 120, buttons: 1, button: 0 };
+    fireEvent.pointerDown(frame, hand);
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    expect(view.get().time).toEqual([100 * S, 200 * S]);
+    fireEvent.pointerCancel(frame, hand);
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('reports a folded group heading in place of its child rows', () => {
+    const plotNote = vi.fn(() => null);
+    shown({ plotNote, collapsedGroups: new Set(['g']), rows: {
+      ...rows,
+      rows: rows.rows.map((row, index) => index < 2 ? { ...row, group: 'g' } : row),
+      groups: [{ id: 'g', label: 'Group' }],
+    } });
+    expect(plotNote).toHaveBeenLastCalledWith({ time: data.domain, rowIds: ['group:g', 'r2'] });
+  });
+
+  it('moves to the last row in a two-row plot and undoes just the row move', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const scrollBox = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+      const onSelectBar = vi.fn();
+      shown({ view, height: HEADER_HEIGHT + 48, selectedBarId: 'a', onSelectBar,
+        plotNote: ({ rowIds }) => rowIds.includes('r2') ? null : {
+          text: 'Last row', action: { label: 'Go to last row', onPress: () => view.set({ topRowId: 'r2' }, { by: 'person' }) },
+        } });
+      const before = view.get();
+      const settle = () => {
+        flush();
+        act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+        flush();
+      };
+      fireEvent.click(screen.getByRole('button', { name: 'Go to last row' }));
+      settle();
+      expect(view.get()).toEqual({ ...before, topRowId: 'r1' });
+      expect(screen.queryByText('Last row')).toBeNull();
+      expect(onSelectBar).not.toHaveBeenCalled();
+      undo();
+      settle();
+      expect(view.get()).toEqual(before);
+      expect(screen.getByText('Last row')).toBeVisible();
+      expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      scrollBox.restore();
+    }
+  });
+
+  it('gives the plot focus before running the note action', () => {
+    const onPress = vi.fn(() => expect(region()).toHaveFocus());
+    shown({ plotNote: () => ({ text: 'Rows are elsewhere', action: { label: 'Go to row', onPress } }) });
+    const go = screen.getByRole('button', { name: 'Go to row' });
+    go.focus();
+    fireEvent.click(go);
+    expect(onPress).toHaveBeenCalledOnce();
+  });
+});

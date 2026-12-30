@@ -14,7 +14,7 @@ import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -23,7 +23,7 @@ import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPix
 import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
-import type { TimelineChunk, TimelineData, TimelinePaint } from '../timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlotNote } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
 export type OverviewEnvironment = {
@@ -68,6 +68,11 @@ const CHEVRON = { folded: 'm9 18 6-6-6-6', open: 'm6 9 6 6 6-6' };
 // eslint-disable-next-line shadcn/no-raw-colors -- Canvas resolves scoped theme tokens by name.
 const ROW_INK = { guide: 'border-subtle', note: 'text-secondary' } satisfies Record<string, ThemeColorToken>;
 
+export type ShownPlotNote = {
+  note: NonNullable<ReturnType<TimelinePlotNote>>;
+  left: number; width: number; height: number;
+};
+
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
@@ -99,6 +104,8 @@ export type TimelineState = {
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+  plotNote?: TimelinePlotNote;
+  onPlotNote?: (note: ShownPlotNote | null) => void;
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
   markPanelShown?: boolean;
   onMarkFrame?: (frame: TimelineFrame | null) => void;
@@ -823,6 +830,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function measurePlot() {
     owner?.reportPlot(readPlot());
   }
+  let inspected: { frame: TimelineFrame; state: TimelineState; rowHeight: number } | undefined;
+  let plotNoteShown = false;
+  function inspectPlot(frame: TimelineFrame | null) {
+    const source = state.plotNote;
+    if (!source || !frame || !drawn || frame.plotWidth <= 0 || frame.height <= 0 || host.dragging() || view.inputActive || host.moving()) {
+      inspected = undefined;
+      if (plotNoteShown) state.onPlotNote?.(null);
+      plotNoteShown = false;
+      return;
+    }
+    const last = inspected?.frame;
+    if (last && inspected?.state.plotNote === source && inspected.state.data === state.data &&
+        inspected.state.layout === state.layout && last.view[0] === frame.view[0] && last.view[1] === frame.view[1] &&
+        last.scroll === frame.scroll && last.gutter === frame.gutter && last.plotWidth === frame.plotWidth &&
+        last.height === frame.height && last.ratio === frame.ratio && inspected.rowHeight === drawn.frame.rowHeight) return;
+    inspected = { frame, state, rowHeight: drawn.frame.rowHeight };
+    const { first, last: end } = visibleRows(drawn.frame, drawn.layout.rows.length);
+    const note = source({ time: frame.view, rowIds: drawn.layout.rows.slice(first, end).map(row => row.id) });
+    if (note || plotNoteShown) state.onPlotNote?.(note && { note, left: frame.gutter, width: frame.plotWidth, height: frame.height });
+    plotNoteShown = note !== null;
+  }
   const host = createTimelineHost(elements, {
     gutter: NAME_GUTTER, pixelPlot: true, ground: GROUND, gestureOf: (event, part) => state.gestureOf(event, part), leastSpan: () => state.leastSpan,
     right: {
@@ -897,6 +925,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
+  if (state.plotNote) host.inspectWith(inspectPlot);
   function attach() {
     return view.attach({
       apply: (next, by, run) => {
@@ -907,7 +936,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           owner?.keep(read());
         });
       },
-      revealBar, read, effective,
+      revealBar, read, effective, activityChanged: host.inspectSoon,
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {
         const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
@@ -1089,6 +1118,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
       if (next.onOverviewDisplay) host.schedule();
     }
+    if (next.plotNote !== last.plotNote) {
+      if (!next.plotNote) inspectPlot(null);
+      host.inspectWith(next.plotNote ? inspectPlot : undefined);
+    } else if (next.plotNote && next.data !== last.data) host.inspectSoon();
     if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth(), host.plotGutter(), host.raster()?.columns);
     if (next.ticks !== last.ticks || next.formatTick !== last.formatTick || next.emptyTimes !== last.emptyTimes || rowsChanged) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);

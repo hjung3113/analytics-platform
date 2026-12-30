@@ -34,13 +34,13 @@ import type { TimelineFrame } from './timeline/timelineHost';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
-import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlotNote, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type ShownPlotNote, type TimelineState } from './timeline/timelineRenderer';
 import type { RowStretch } from './timeline/timelineStrip';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
@@ -107,6 +107,8 @@ export type TimelineProps = {
   formatTick?: (time: number) => string;
   /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
   rowValues?: RowValues;
+  /** An optional note for the visible time and displayed rows when the plot is at rest. */
+  plotNote?: TimelinePlotNote;
   /** Optional row gap, resting gutter labels, plot notes, and tick guides. All row maps use displayed row IDs. */
   rowPresentation?: TimelineState['rowPresentation'];
   /** Replaces the time span and automatic elapsed duration in text. Return an empty string to omit both. */
@@ -170,6 +172,7 @@ export function Timeline(props: TimelineProps) {
   const plotBox = useRef<HTMLDivElement>(null);
   const warnedFill = useRef(false);
   const [fittedHeight, setFittedHeight] = useState<number>();
+  const watchNoteAction = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   const [plot, setPlot] = useState<{ width: number; gutter: number; columns?: number }>();
   const setPlotSize = useCallback((width: number, gutter: number, columns?: number) => {
     setPlot(last => last?.width === width && last.gutter === gutter && last.columns === columns ? last : { width, gutter, columns });
@@ -208,6 +211,11 @@ export function Timeline(props: TimelineProps) {
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
   const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
   const attached = local?.of === view ? local.view : view;
+  const [shownNote, setShownNote] = useState<{ view: TimelineViewStore; revision: TimelineData['revision']; picture: ShownPlotNote } | null>(null);
+  const plotNote = shownNote?.view === view && shownNote.revision === data.revision ? shownNote.picture : null;
+  const publishPlotNote = useCallback((picture: ShownPlotNote | null) => {
+    setShownNote(picture && { view, revision: data.revision, picture });
+  }, [view, data.revision]);
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -309,6 +317,7 @@ export function Timeline(props: TimelineProps) {
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
+    plotNote: props.plotNote, onPlotNote: publishPlotNote,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onMarkFrame: props.timeMark ? paintMark : undefined,
     markPanelShown: props.timeMark ? panelVisible : undefined,
@@ -538,7 +547,21 @@ export function Timeline(props: TimelineProps) {
                   const hit = engine.current?.nameAt(event.clientX, event.clientY);
                   event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
                   showGutterName(event.currentTarget, hit?.name, hit?.drawn);
-                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" />
+                {props.plotNote && <div className={plotNote ? 'pointer-events-none absolute top-0 left-(--timeline-note-left) z-10 grid h-(--timeline-note-height) w-(--timeline-note-width) place-items-center overflow-clip' : 'sr-only'}
+                  style={plotNote ? {
+                    '--timeline-note-left': `${plotNote.left}px`, '--timeline-note-width': `${plotNote.width}px`, '--timeline-note-height': `${plotNote.height}px`,
+                  } as CSSProperties : undefined}>
+                  <div className={plotNote ? cn('flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-md border border-border-subtle bg-surface-sunken px-3 text-sm text-text-secondary', plotNote.height >= 50 ? 'py-2' : 'py-1') : undefined}>
+                    <span role="status">{plotNote?.note.text}</span>
+                    {plotNote?.note.action && <Button ref={watchNoteAction} type="button" size="toolbar" variant="outline" className="pointer-events-auto"
+                      onClick={() => {
+                        root.current?.focus({ preventScroll: true });
+                        plotNote.note.action?.onPress();
+                      }}>{plotNote.note.action.label}</Button>}
+                  </div>
+                </div>}
+              </div>
               <div className="pointer-events-none sticky top-0 h-0">
                 <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
               </div>
