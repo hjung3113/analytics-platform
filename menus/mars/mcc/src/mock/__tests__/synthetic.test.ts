@@ -4,6 +4,7 @@ import { splitMccChunks, type MccBarRow } from '../../endpoints';
 import { generateMccBars, MCC_MEASURING_EQUIPMENT, mccSyntheticModules } from '../index';
 import { summarizeMccBars } from '../summary';
 import { baseChunkVersion } from '../version';
+import { ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
 
 const ORDINARY = 'PHOTO0103';
 const DAY_FROM = wallClockEpochMs('2026-09-25T09:00:00')!;
@@ -39,7 +40,7 @@ function overlaps(bars: readonly MccBarRow[]): boolean {
 
 describe('MCC synthetic source', () => {
   it.each(['VTM1', 'VTM2', 'VTM3', 'VTM4'])('lets robot %s do one transfer at a time on ordinary equipment over 48 hours', robot => {
-    const transfers = transfersOf(ORDINARY, DAY_FROM, DAY_FROM + 48 * HOUR, robot);
+    const transfers = transfersOf(ORDINARY, ORDINARY_OBSERVED_THROUGH - 48 * HOUR, ORDINARY_OBSERVED_THROUGH, robot);
     expect(transfers.length).toBeGreaterThan(1_000);
     for (const transfer of transfers) {
       expect(transfer.end - transfer.start).toBeGreaterThanOrEqual(VISIBLE_MS);
@@ -50,6 +51,14 @@ describe('MCC synthetic source', () => {
     expect(transfers.some(transfer => transfer.fromId?.startsWith('LL') && transfer.toId?.startsWith('PM'))).toBe(true);
     expect(transfers.some(transfer => transfer.fromId?.startsWith('PM') && transfer.toId?.startsWith('LL'))).toBe(true);
     expect(new Set(transfers.map(transfer => transfer.end - transfer.start)).size).toBeGreaterThan(5);
+  });
+
+  it('reuses physical slots without replaying a previous answer', () => {
+    const end = DAY_FROM + 30 * 60_000;
+    const initial = generateMccBars(ORDINARY, DAY_FROM, end);
+    const { id, start } = initial.find(row => row.type === 'bar')!;
+    initial.find(row => row.id === id)!.start = start + 1;
+    expect(generateMccBars(ORDINARY, DAY_FROM, end).find(row => row.id === id)?.start).toBe(start);
   });
 
   it('keeps 300 to 400 thousand bars a day on the measuring equipment, with overlapping bars in one row', () => {
@@ -80,7 +89,8 @@ describe('MCC synthetic source', () => {
     const to = wallClockEpochMs('2026-09-25T04:00:00')!;
     const long = generateMccBars(equipment, from, to);
     const chunks = splitMccChunks(from, to);
-    for (const chunk of chunks) {
+    const offsetLotWindow = { fromMs: from + 8 * 60_000, toMs: from + 53 * 60_000 };
+    for (const chunk of [...chunks, offsetLotWindow]) {
       expect(generateMccBars(equipment, chunk.fromMs, chunk.toMs)).toEqual(long.filter(row => row.start < chunk.toMs && row.end >= chunk.fromMs));
     }
 
@@ -128,5 +138,38 @@ describe('MCC synthetic source', () => {
     const chamber = barsOf(ORDINARY, wallClockEpochMs('2026-09-26T00:30:00')!, wallClockEpochMs('2026-09-26T01:30:00')!);
     expect(chamber.some(row => row.type === 'gap' && row.moduleId === 'PM5'
       && row.start === wallClockEpochMs('2026-09-26T01:00:00') && row.end === wallClockEpochMs('2026-09-26T01:06:00'))).toBe(true);
+  });
+
+  it('lists every Module of the equipment in mcc.summary even when a Module has no bars in the period', () => {
+    const modulesWithIdle = new Map([
+      ...mccSyntheticModules,
+      ['PM9', { id: 'PM9', name: 'PM9', type: 'PM' }],
+    ]);
+    const summary = summarizeMccBars(
+      ORDINARY,
+      '2026-09-25T09:00:00',
+      '2026-09-25T09:30:00',
+      baseChunkVersion,
+      generateMccBars,
+      modulesWithIdle,
+    );
+    const pm9 = summary.find(row => row.moduleId === 'PM9');
+    expect(pm9).toBeDefined();
+    expect(pm9?.moduleName).toBe('PM9');
+    expect(pm9?.moduleType).toBe('PM');
+    expect(pm9?.motion).toBeNull();
+    expect(pm9?.started).toBe(0);
+    expect(pm9?.busyMs).toBe(0);
+    // Also when the entire period has zero bars at all: every module still appears with a module-only row and no empty-chunk marker mixes in.
+    const silentSummary = summarizeMccBars(
+      ORDINARY,
+      '2026-09-25T09:00:00',
+      '2026-09-25T09:30:00',
+      baseChunkVersion,
+      () => [],
+      modulesWithIdle,
+    );
+    expect(new Set(silentSummary.map(row => row.moduleId))).toEqual(new Set(modulesWithIdle.keys()));
+    expect(silentSummary.some(row => row.moduleId === null)).toBe(false);
   });
 });

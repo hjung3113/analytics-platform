@@ -89,6 +89,14 @@ export function summarizeMccBars(
     perChunk[chunkIdx]?.moduleOnlyIds.push(refId);
   }
 
+  // Also list every remaining Module of the equipment (even without a bar in the period) as a Module-only row,
+  // so Modules met outside the period (e.g. in mcc.visitMotions) still have a name and a type.
+  for (const id of modules.keys()) {
+    if (declaredModules.has(id)) continue;
+    declaredModules.add(id);
+    perChunk[0]?.moduleOnlyIds.push(id);
+  }
+
   // A Module can have no rows in an early chunk. Emit Module buckets in equipment order across the whole period.
   const byModule = new Map(Array.from(modules.keys(), id => [id, [] as MccSummaryRow[]]));
   const emptyRows: MccSummaryRow[] = [];

@@ -6,8 +6,8 @@ export function mccSeed(text: string): number {
   return hash;
 }
 
-/** Default deterministic version token for one chunk. */
-export function baseChunkVersion(equipmentId: string, from: string, to: string, generation = 1): string {
+/** The bar and wafer-link source generation for one chunk. */
+export function baseChunkVersion(equipmentId: string, from: string, to: string): string {
   const digest = mccSeed(`${equipmentId}|${from}|${to}`).toString(16).padStart(8, '0');
-  return `v${generation}-${digest}`;
+  return `v2-${digest}`;
 }
