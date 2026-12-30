@@ -11,6 +11,7 @@ import { mountAt } from '../../test-support';
 // Warm both real routes before test clocks start.
 import '../FeatureSurveyResults';
 import '../FeatureSurveyFollowUp';
+import '../FeatureSurveys';
 
 const surveyId = '99999999-9999-4999-8999-999999999998';
 const responseId = '77777777-7777-4777-8777-777777777778';
@@ -131,6 +132,89 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
+});
+
+describe('Survey management drawer focus return', () => {
+  afterEach(() => { document.getElementById('platform-main')?.remove(); });
+
+  it.each([
+    { name: 'list to card', start: '목록 보기', switches: ['카드 보기'] },
+    { name: 'card to list', start: '카드 보기', switches: ['목록 보기'] },
+    { name: 'there and back', start: '목록 보기', switches: ['카드 보기', '목록 보기'] },
+    { name: 'no switch', start: '목록 보기', switches: [] },
+    { name: 'filtered out', start: '목록 보기', switches: ['카드 보기'], filtered: true },
+    { name: 'focus moved outside', start: '목록 보기', switches: ['카드 보기'], focusMoved: true },
+  ])('returns focus on close after $name', async ({ start, switches, filtered, focusMoved }) => {
+    const otherSurveyId = '99999999-9999-4999-8999-999999999997';
+    vi.stubGlobal('localStorage', memoryStorage());
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      switch (path) {
+        case '/api/features/me':
+          return json({
+            actor: { id: 'a1', external_id: 'a1', email: 'a@example.test', display_name: 'Admin', role_level: 'admin' },
+            workspace_id: 'w1',
+          });
+        case '/api/features/me/permissions/check':
+          return json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
+        case '/api/features/actors':
+          return json({ actors: [] });
+        case '/api/features/managed-systems':
+          return json({ items: [], total: 0 });
+        case '/api/features/surveys':
+          return json([survey, { ...survey, id: otherSurveyId, display_id: 'SRV-98', title: '다른 설문' }]);
+        case `/api/features/surveys/${surveyId}`:
+          return json(survey);
+        default:
+          throw new Error(`Unexpected request ${path}`);
+      }
+    });
+    const user = userEvent.setup();
+    const rowId = `survey-row-${surveyId}`;
+    const { container } = mountAt('/flow/survey-management');
+    // Supply the same fallback destination as the shell around the menu harness.
+    const main = document.createElement('main');
+    main.id = 'platform-main';
+    main.tabIndex = -1;
+    main.scrollTo = vi.fn();
+    container.replaceWith(main);
+    main.append(container);
+    await screen.findByTestId(rowId, {}, LAZY_MOUNT_WAIT);
+    await user.click(screen.getByRole('button', { name: start }));
+    const opener = screen.getByTestId(rowId);
+    await user.click(opener);
+    const drawer = await screen.findByRole('dialog');
+    expect(getFocus()).toBe(surveyId);
+
+    for (const name of switches) {
+      await user.click(screen.getByRole('button', { name }));
+      expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(opener.isConnected).toBe(switches.length === 0);
+    const search = screen.getByRole('textbox', { name: '설문 검색' });
+    if (filtered) {
+      await user.type(search, '다른 설문');
+      expect(screen.queryByTestId(rowId)).toBeNull();
+      expect(screen.getByTestId(`survey-row-${otherSurveyId}`).isConnected).toBe(true);
+    }
+    const close = within(drawer).getByRole('button', { name: '상세 닫기' });
+    if (focusMoved) {
+      search.focus();
+      // The address may close the drawer while the user works in the list.
+      window.history.replaceState(null, '', '/flow/survey-management');
+      act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    } else {
+      close.focus();
+      await user.keyboard('{Enter}');
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(getFocus()).toBeNull();
+    // The drawer can defer restoration until the shell has uncovered its list.
+    await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, 0); }); });
+    const destination = focusMoved ? search : filtered ? main : screen.getByTestId(rowId);
+    expect(document.activeElement === destination, `Actual focus: ${document.activeElement?.tagName}`).toBe(true);
+  });
 });
 
 describe('FeatureSurvey bridge shared Outcome read state and denial barriers', () => {

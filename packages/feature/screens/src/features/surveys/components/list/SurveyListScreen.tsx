@@ -75,6 +75,7 @@ export function surveyListContextSearch(context: SurveyListContext): {
 export function SurveyListScreen({
   context,
   selectedId,
+  setSurveyRow,
   onSelect,
   onClose,
   onRemoveFilters,
@@ -85,6 +86,7 @@ export function SurveyListScreen({
 }: {
   context: SurveyListContext;
   selectedId: string | null;
+  setSurveyRow?: ((id: string, row: HTMLElement | null) => void) | undefined;
   onSelect: (id: string) => void;
   onClose: () => void;
   onRemoveFilters: (keys: readonly SurveyListFilterKey[]) => void;
@@ -132,6 +134,7 @@ export function SurveyListScreen({
             isLoading={query.isPending}
             error={query.error}
             selectedId={selectedId}
+            setSurveyRow={setSurveyRow}
             onSelect={onSelect}
             canCreate={scopeGate.canManage}
             {...(gate.permissionState !== undefined

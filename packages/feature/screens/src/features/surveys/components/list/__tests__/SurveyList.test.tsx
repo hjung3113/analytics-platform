@@ -257,6 +257,22 @@ describe('SurveyList type labels', () => {
 });
 
 describe('SurveyList table', () => {
+  it.each(['title', 'operator'] as const)('exposes the full long %s on its clipped text', (field) => {
+    const title = '여러 화면에서 반복하는 업무의 불편과 개선 우선순위를 확인하기 위한 예시 설문 제목';
+    const operator = '서비스 이용 흐름 개선을 담당하는 예시 운영 담당자 이름';
+    const value = field === 'title' ? title : operator;
+    render(<SurveyList
+      surveys={[{ ...survey, title, operator_actor_id: 'actor-2' }]}
+      isLoading={false}
+      error={null}
+      onSelect={vi.fn()}
+      actorNamesById={new Map([['actor-2', operator]])}
+    />);
+
+    const row = screen.getByRole('row', { name: new RegExp(value) });
+    expect(within(row).getByText(value)).toHaveAttribute('title', value);
+  });
+
   it('reads column names with the values and reads number, type and system in order', () => {
     render(<SurveyList
       surveys={[{ ...survey, operator_actor_id: 'actor-2' }]}
