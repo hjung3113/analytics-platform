@@ -215,7 +215,7 @@ print(sum(len(re.findall(r'^\s*(?:it|test)(?:\.[a-z]+)?\(',
 print(len(re.findall(r'^\s*test\(',
     ''.join(p.read_text() for p in sorted(Path('apps/platform-e2e/tests').glob('contract-*.spec.ts'))), re.M))) # 227
 PYCOUNT
-rg '^export function [A-Z]' packages/sdk/components/src/{chart/AnalysisChartFrame,drawer/AuditTimeline,state/DataTrustIndicator,drawer/DetailDrawer,chart/EChart,filters/PageFilterBar,table/PlatformDataTable,archetypes/PlatformPage,RadioGroup,state/StatCard,StateView,archetypes/ManagementLayout,archetypes/AnalysisLayout,archetypes/DrillLayout}.tsx
+rg '^export function [A-Z]' packages/sdk/components/src/{chart/AnalysisChartFrame,drawer/AuditTimeline,state/DataTrustIndicator,drawer/DetailDrawer,chart/EChart,filters/PageFilterBar,table/PlatformDataTable,archetypes/PlatformPage,RadioGroup,state/StatCard,StateView,state/StateMessage,archetypes/ManagementLayout,archetypes/AnalysisLayout,archetypes/DrillLayout}.tsx
 ```
 
 L02는 api 스냅샷의 공개 export에서 React 컴포넌트 38개를 확인했다(2026-11-02 다시 셈: ApprovalQueue·EmbeddedPane·GroupEditor·Inspector·PageKeyWarning·RecoverButton·SaveViewDialog·ShareTargetPicker·ViewManagement·ViewSelector·FloatingWindow 추가, Field 제거). 타입과 helper는 38개에 더하지 않는다. EChart의 token, 표의 sortAndPage/parsePageIndex/parseTableSort/encodeTableSort, copyText/useCopyLink도 갤러리에 노출한다(EChart의 strokeToken·baseTextStyle은 패키지 내부로 좁혀졌다). L03은 모든 shadcn 계열 개별 export 및 환경 helper를 실제 index.ts 기준으로 표시한다. L05 PlatformAdapter 메서드는 adapter.ts의 실제 전체 목록을 쓴다.

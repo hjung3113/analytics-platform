@@ -118,7 +118,8 @@ test('a failing command fails the run while siblings finish, blocks print on com
     ].join('\n'));
 
     await waitFor(() => existsSync(ready));
-    await waitFor(() => stdout.includes('FAIL_OUT') && stdout.includes('FAIL_ERR') && stdout.includes('FAST_OK'));
+    // The block header repeats the command text, so wait for whole output lines.
+    await waitFor(() => stdout.includes('\nFAIL_OUT\nFAIL_ERR\n') && stdout.includes('\nFAST_OK\n'));
     writeFileSync(go, 'go');
     const code = await closed;
 
@@ -165,7 +166,8 @@ test('a failed command diagnostic is already in the log while a sibling is still
 
     let sawDiagnostic = false;
     try {
-      await waitFor(() => stdout.includes('DIAG_OUT_5083') && stdout.includes('DIAG_ERR_5083') && stdout.includes('exit 7'), 15000);
+      // The block header repeats the command text, so wait for whole output lines.
+      await waitFor(() => stdout.includes('\nDIAG_OUT_5083\nDIAG_ERR_5083\n'), 15000);
       sawDiagnostic = true;
     } catch {
       sawDiagnostic = false;

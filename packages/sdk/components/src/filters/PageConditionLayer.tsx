@@ -3,7 +3,7 @@ import { RotateCw, ServerCrash, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useDownloadAhead } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
-import { LoadingBlock, StateMessage } from '../StateView';
+import { LoadingBlock, StateMessage } from '../state/StateMessage';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import type { PageConditionCategoriesProps } from './PageConditionCategories';
 import { pageConditionChunk } from './pageConditionChunk';

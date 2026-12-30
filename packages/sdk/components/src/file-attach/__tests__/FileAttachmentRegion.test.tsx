@@ -8,7 +8,7 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RichCommentComposer } from '../../activity/RichCommentComposer';
 import { DetailRegions } from '../../drawer/DetailRegions';
-import { LoadingBlock } from '../../StateView';
+import { LoadingBlock } from '../../state/StateMessage';
 import { FileAttachmentRegion } from '../FileAttachmentRegion';
 import { useFileAttachments, type FileCitationDraft, type FileAttachmentsOptions } from '../useFileAttachments';
 

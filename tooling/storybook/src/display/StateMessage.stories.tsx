@@ -12,7 +12,7 @@ const meta = {
   decorators: [Story => <div className="w-[480px]"><Story /></div>],
   parameters: {
     docs: {
-      subtitle: '@ap/components · packages/sdk/components/src/StateView.tsx',
+      subtitle: '@ap/components · packages/sdk/components/src/state/StateMessage.tsx',
       page: guidedPage(
         [['docs/contract/components.md', '성공한 조회가 0건이라는 사실만 확인되면'], ['docs/contract/components.md', '띠 또는 카드마다 원인을 해결하는 주 동작을 하나까지 둔다']],
         [['docs/contract/components.md', '`No Data` 하나로 합치지 않는다'], ['docs/contract/components.md', 'UI가 행 수만으로 원인을 추론하지 않는다']],

@@ -4,7 +4,7 @@ import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { Button, isFocusUnclaimed } from '@ap/ui';
-import { LoadingBlock, StateMessage } from '../StateView';
+import { LoadingBlock, StateMessage } from '../state/StateMessage';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
