@@ -1,2 +1,0 @@
-| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`의 행을 묶고 접을 수 있다. `TimelineRows.groups`를 주면 묶음마다 이름과 행 수, 접는 단추가 있는 머리 줄이 생긴다. 접으면 머리 줄에 모인 막대도 다른 행과 같은 규칙으로 줄을 나눈다. 접은 묶음은 `collapsedGroups`와 `onCollapsedGroupsChange`로 화면이 가질 수도 있다. | `groups`를 주지 않으면 그대로다. |
-| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`은 양쪽 경계에 닿는 막대를 최소 너비로 그린다. 방향키와 `revealBar`는 막대가 보기의 1/50보다 적게 보일 때만 시간을 옮긴다(짧은 막대는 전체가 보이지 않을 때). | 기존 호출을 그대로 쓴다. |
