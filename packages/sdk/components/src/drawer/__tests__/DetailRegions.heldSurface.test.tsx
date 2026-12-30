@@ -1063,7 +1063,10 @@ describe('DetailDrawer rendered from a hidden region (c, B4, B7)', () => {
     }
     const view = render(<Scene paused={false} />);
     const trigger = screen.getByRole('button', { name: 'Action' });
-    if (kind === 'focus-tooltip') act(() => trigger.focus());
+    if (kind === 'focus-tooltip') {
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      act(() => trigger.focus());
+    }
     expect(screen.getByRole('tooltip')).toHaveTextContent('Drawer tip');
     view.rerender(<Scene paused />);
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();

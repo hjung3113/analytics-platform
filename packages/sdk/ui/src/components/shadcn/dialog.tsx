@@ -1,6 +1,7 @@
 import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
 import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
+import { composePopupFocus } from '../../useFocusHome';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
 import { X } from 'lucide-react';
@@ -63,8 +64,8 @@ export const DialogContent = React.forwardRef<
         className,
       )}
       {...props}
+      {...composePopupFocus(props, { onCloseAutoFocus: returnFocus.onCloseAutoFocus })}
       onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
       onInteractOutside={(event) => {
         if (isToastTarget(event.target)) event.preventDefault();
         onInteractOutside?.(event);
@@ -117,8 +118,8 @@ export const DialogContentBare = React.forwardRef<
       ref={content}
       className={cn(dialogContentBareVariants({ variant }), className)}
       {...props}
+      {...composePopupFocus(props, { onCloseAutoFocus: returnFocus.onCloseAutoFocus })}
       onOpenAutoFocus={returnFocus.onOpenAutoFocus}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
     >
       {children}
     </DialogPrimitive.Content>
