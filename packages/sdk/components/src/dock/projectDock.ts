@@ -1,4 +1,4 @@
-import { DOCK_STRIP_HEIGHT } from './displayModel';
+import { DOCK_STRIP_HEIGHT, minAlong } from './displayModel';
 import { projectDockLayout } from './dockProjection';
 import type { DockPlace } from './dockTypes';
 import { dockGeometry, measureDock } from './layoutGeometry';
@@ -15,15 +15,22 @@ type ProjectedPlace = Pick<DockPlace, 'panelId' | 'visible' | 'lone'> & {
 export function projectDock(tree: DockNode, options: {
   box: DockSize;
   minPanelSize: DockSize;
+  /** The host can grow the whole dock with its cards and scroll them together. */
+  fitWidth?: boolean;
   panelIds?: readonly string[];
   narrow?: boolean;
   maximizedPanelId?: string | null;
   currentPanelId?: string;
-}): { tree: DockNode; visible: ReadonlySet<string>; places: ProjectedPlace[] } {
-  const { box, minPanelSize, panelIds, narrow, maximizedPanelId, currentPanelId } = options;
+}): { tree: DockNode; visible: ReadonlySet<string>; places: ProjectedPlace[]; width: number } {
+  const { box, minPanelSize, fitWidth, panelIds, narrow, maximizedPanelId, currentPanelId } = options;
   const { layout } = preparePercentDockLayout(tree);
   const projected = projectDockLayout(layout, { narrow, panelIds, maximizedPanelId, currentPanelId });
-  const { groups } = measureDock(dockGeometry(projected.layout, new Map(), minPanelSize), box, { scrolls: false });
+  const shownTree = encodeV1Tree(projected.tree);
+  // A column shares width; a row combines its track floors. Gaps are cut out of those tracks by the dock.
+  const width = fitWidth && projected.maximized === null && shownTree.type === 'branch'
+    ? Math.max(box.width, minAlong(shownTree, 'row', minPanelSize))
+    : box.width;
+  const { groups } = measureDock(dockGeometry(projected.layout, new Map(), minPanelSize), { ...box, width }, { scrolls: false });
   const places = groups.flatMap(({ group, box: measured }, index): ProjectedPlace[] => {
     const maximized = projected.maximized;
     const shown = maximized === null || group.panels.includes(maximized);
@@ -35,5 +42,5 @@ export function projectDock(tree: DockNode, options: {
     };
     return group.panels.map(panelId => ({ panelId, visible: projected.visible.has(panelId), lone, group: index, box: content }));
   });
-  return { tree: encodeV1Tree(projected.tree), visible: projected.visible, places };
+  return { tree: shownTree, visible: projected.visible, places, width };
 }
