@@ -17,7 +17,7 @@ import {
   generateOrdinaryWaferVisits,
 } from './ordinaryStory';
 import { summarizeMccBars, type MockModule } from './summary';
-import { allMccObservations, type MccObservationAccess } from './observations';
+import { namesModule } from './observations';
 import { baseChunkVersion, mccSeed } from './version';
 import {
   generatePoolLotVisits,
@@ -92,14 +92,19 @@ function addDenseTransfers(seed: number, from: number, to: number, add: AddBar):
 }
 
 /** Measuring equipment (`PHOTO0108`) bars, preserved row-for-row. */
-function generateMeasuringBars(equipment: string, from: number, to: number, maskTelemetry = true): MccBarRow[] {
+function generateMeasuringBars(
+  equipment: string, from: number, to: number, maskTelemetry = true, modules?: ReadonlySet<string>,
+): MccBarRow[] {
   if (from >= to) return [];
   const seed = mccSeed(equipment);
   const gaps = maskTelemetry ? missingTimes(from - 2 * MINUTE, to + 2 * MINUTE) : [];
-  const rows: MccBarRow[] = gaps.filter(gap => gap.start < to && gap.end >= from).map(gap => ({
+  const rows: MccBarRow[] = gaps.filter(gap => gap.start < to && gap.end >= from &&
+    (!modules || gap.moduleId === null || modules.has(gap.moduleId))).map(gap => ({
     ...gap, type: 'gap', id: null, motion: null, fromId: null, toId: null,
   }));
+  if (modules?.size === 0) return rows;
   const add: AddBar = (moduleId, motion, cycle, start, duration, fromId = null, toId = null) => {
+    if (modules && !namesModule({ moduleId, fromId, toId }, modules)) return;
     const end = start + duration;
     if (start >= to || end < from || gaps.some(gap =>
       (gap.moduleId === null || gap.moduleId === moduleId || gap.moduleId === fromId || gap.moduleId === toId) && start < gap.end && end > gap.start)) return;
@@ -130,121 +135,117 @@ function generateMeasuringBars(equipment: string, from: number, to: number, mask
 }
 
 /** Visits only cycles/slots that can touch `[from, to)`, using absolute numbers for identity and timing. */
-export function generateMccBars(equipment: string, from: number, to: number, access = allMccObservations): MccBarRow[] {
-  if (equipment !== MCC_MEASURING_EQUIPMENT) return generateOrdinaryBars(equipment, from, to, missingTimes, access);
-  const bars = generateMeasuringBars(equipment, from, to);
-  return access === allMccObservations ? bars : bars.filter(access.bar);
+export function generateMccBars(equipment: string, from: number, to: number): MccBarRow[] {
+  if (equipment !== MCC_MEASURING_EQUIPMENT) return generateOrdinaryBars(equipment, from, to, missingTimes);
+  return generateMeasuringBars(equipment, from, to);
 }
 
 export type { MccWaferSource } from './wafers';
 
 export const mccWaferSource: MccWaferSource = {
-  generateBars: generateMccBars,
+  generateBars: (equipment, from, to, modules) => modules === undefined
+    ? generateMccBars(equipment, from, to)
+    : generateMeasuringBars(equipment, from, to, true, modules),
   generateCompleteBars: (equipment, from, to) => generateMeasuringBars(equipment, from, to, false),
   lockCycleMs: LOCK_CYCLE,
   usesPool: equipment => equipment === MCC_MEASURING_EQUIPMENT,
 };
 
-export function generateMccWaferLinks(equipment: string, from: number, to: number, source: MccWaferSource, access = allMccObservations): MccWaferLinkRow[] {
+export function generateMccWaferLinks(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferLinkRow[] {
   return source.usesPool(equipment)
-    ? generatePoolWaferLinks(equipment, from, to, source, access)
-    : generateOrdinaryWaferLinks(equipment, from, to, missingTimes, access);
+    ? generatePoolWaferLinks(equipment, from, to, source)
+    : generateOrdinaryWaferLinks(equipment, from, to, missingTimes);
 }
 
-export function generateMccWaferVisits(equipment: string, from: number, to: number, source: MccWaferSource, access = allMccObservations): MccWaferVisitRow[] {
+export function generateMccWaferVisits(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferVisitRow[] {
   return source.usesPool(equipment)
-    ? generatePoolWaferVisits(equipment, from, to, source, access)
-    : generateOrdinaryWaferVisits(equipment, from, to, missingTimes, access);
+    ? generatePoolWaferVisits(equipment, from, to, source)
+    : generateOrdinaryWaferVisits(equipment, from, to);
 }
 
-export function generateMccLotVisits(equipment: string, visitId: string, source: MccWaferSource, access = allMccObservations): MccWaferVisitRow[] {
+export function generateMccLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] {
   return source.usesPool(equipment)
-    ? generatePoolLotVisits(equipment, visitId, source, access)
-    : generateOrdinaryLotVisits(equipment, visitId, access);
+    ? generatePoolLotVisits(equipment, visitId, source)
+    : generateOrdinaryLotVisits(equipment, visitId);
 }
 
-export function generateMccVisitMotions(equipment: string, visitIds: readonly string[], source: MccWaferSource, access = allMccObservations): MccVisitMotionRow[] {
+export function generateMccVisitMotions(equipment: string, visitIds: readonly string[], source: MccWaferSource): MccVisitMotionRow[] {
   return source.usesPool(equipment)
-    ? generatePoolVisitMotions(equipment, visitIds, source, access)
-    : generateOrdinaryVisitMotions(equipment, visitIds, missingTimes, access);
+    ? generatePoolVisitMotions(equipment, visitIds, source)
+    : generateOrdinaryVisitMotions(equipment, visitIds, missingTimes);
 }
 
-/** The default fixture shares the selected equipment's grants. Tests can give its observations separate grants. */
-export function createMccMock(access: MccObservationAccess = allMccObservations): readonly AnyMockEndpoint[] {
-  return [
-    defineMockEndpoint(mcc.summary, {
-      handle: ({ equipment, context }): readonly MccSummaryRow[] => {
-        const target = equipment[0];
-        if (!target || !context.from || !context.to) return [];
-        return summarizeMccBars(target.equipmentId, context.from, context.to, baseChunkVersion,
-          (id, from, to) => generateMccBars(id, from, to, access), mccSyntheticModules);
-      },
-      source: 'synthetic.mcc',
-    }),
-    defineMockEndpoint(mcc.bars, {
-      handle: ({ equipment, params }): readonly MccBarRow[] => {
-        const target = equipment[0];
-        if (!target) return [];
-        if (params.version !== baseChunkVersion(target.equipmentId, params.from, params.to)) {
-          throw new MockRequestError('chunk_version_changed');
-        }
-        const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
-        if (from === null || to === null || from >= to) {
-          throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
-        }
-        return generateMccBars(target.equipmentId, from, to, access);
-      },
-      source: 'synthetic.mcc',
-    }),
-    defineMockEndpoint(mcc.waferLinks, {
-      handle: ({ equipment, params }): readonly MccWaferLinkRow[] => {
-        const target = equipment[0];
-        if (!target) return [];
-        if (params.version !== baseChunkVersion(target.equipmentId, params.from, params.to)) {
-          throw new MockRequestError('chunk_version_changed');
-        }
-        const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
-        if (from === null || to === null || from >= to) {
-          throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
-        }
-        return generateMccWaferLinks(target.equipmentId, from, to, mccWaferSource, access);
-      },
-      source: 'synthetic.mcc',
-    }),
-    defineMockEndpoint(mcc.waferVisits, {
-      handle: ({ equipment, context }): readonly MccWaferVisitRow[] => {
-        const target = equipment[0];
-        if (!target || !context.from || !context.to) return [];
-        const from = wallClockEpochMs(context.from), to = wallClockEpochMs(context.to);
-        if (from === null || to === null || from >= to) return [];
-        return generateMccWaferVisits(target.equipmentId, from, to, mccWaferSource, access);
-      },
-      source: 'synthetic.mcc',
-    }),
-    defineMockEndpoint(mcc.lotVisits, {
-      validate: ({ params }) => {
-        if (typeof params.visitId !== 'string' || params.visitId.trim().length === 0) {
-          return 'visitId must be a non-blank string';
-        }
-        return null;
-      },
-      handle: ({ equipment, params }): readonly MccWaferVisitRow[] => {
-        const target = equipment[0];
-        if (!target) return [];
-        return generateMccLotVisits(target.equipmentId, params.visitId, mccWaferSource, access);
-      },
-      source: 'synthetic.mcc',
-    }),
-    defineMockEndpoint(mcc.visitMotions, {
-      validate: ({ params }) => mccVisitIdsProblem(params.visitIds),
-      handle: ({ equipment, params }): readonly MccVisitMotionRow[] => {
-        const target = equipment[0];
-        if (!target) return [];
-        return generateMccVisitMotions(target.equipmentId, params.visitIds, mccWaferSource, access);
-      },
-      source: 'synthetic.mcc',
-    }),
-  ];
-}
-
-export const mccMock = createMccMock();
+export const mccMock: readonly AnyMockEndpoint[] = [
+  defineMockEndpoint(mcc.summary, {
+    handle: ({ equipment, context }): readonly MccSummaryRow[] => {
+      const target = equipment[0];
+      if (!target || !context.from || !context.to) return [];
+      return summarizeMccBars(target.equipmentId, context.from, context.to, baseChunkVersion,
+        generateMccBars, mccSyntheticModules);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.bars, {
+    handle: ({ equipment, params }): readonly MccBarRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      if (params.version !== baseChunkVersion(target.equipmentId, params.from, params.to)) {
+        throw new MockRequestError('chunk_version_changed');
+      }
+      const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
+      if (from === null || to === null || from >= to) {
+        throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
+      }
+      return generateMccBars(target.equipmentId, from, to);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.waferLinks, {
+    handle: ({ equipment, params }): readonly MccWaferLinkRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      if (params.version !== baseChunkVersion(target.equipmentId, params.from, params.to)) {
+        throw new MockRequestError('chunk_version_changed');
+      }
+      const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
+      if (from === null || to === null || from >= to) {
+        throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
+      }
+      return generateMccWaferLinks(target.equipmentId, from, to, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.waferVisits, {
+    handle: ({ equipment, context }): readonly MccWaferVisitRow[] => {
+      const target = equipment[0];
+      if (!target || !context.from || !context.to) return [];
+      const from = wallClockEpochMs(context.from), to = wallClockEpochMs(context.to);
+      if (from === null || to === null || from >= to) return [];
+      return generateMccWaferVisits(target.equipmentId, from, to, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.lotVisits, {
+    validate: ({ params }) => {
+      if (typeof params.visitId !== 'string' || params.visitId.trim().length === 0) {
+        return 'visitId must be a non-blank string';
+      }
+      return null;
+    },
+    handle: ({ equipment, params }): readonly MccWaferVisitRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      return generateMccLotVisits(target.equipmentId, params.visitId, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.visitMotions, {
+    validate: ({ params }) => mccVisitIdsProblem(params.visitIds),
+    handle: ({ equipment, params }): readonly MccVisitMotionRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      return generateMccVisitMotions(target.equipmentId, params.visitIds, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+];

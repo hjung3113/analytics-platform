@@ -93,7 +93,7 @@ export type MccWaferLinkRow = {
 
 export const MCC_WAFER_LINKS_DICTIONARY = ['state', 'visitId'] as const;
 
-/** `known`: the source recorded the time; `outside`: already inside at the period start, or still inside at its end; `unknown`: neither is known. */
+/** `known`: the source recorded the time; `outside`: confirmed inside at the start or end of source observation; `unknown`: neither is known. */
 export type MccWaferVisitState = 'known' | 'outside' | 'unknown';
 
 export type MccWaferVisitRow = {
@@ -168,8 +168,8 @@ export const MCC_WAFER_VISITS_MAX_ROWS = 100_000;
  */
 export const MCC_LOT_VISITS_MAX_ROWS = 500;
 /**
- * Measured for 25 / 50 visits entering in the first half hour of the synthetic day:
- * PHOTO0103 268 / 536 rows; PHOTO0108 520 / 1,000 rows (72 KiB JSON / 12 KiB gzip at 50).
+ * Measured for 25 / 50 visits with a known entry in the first half hour of the synthetic day:
+ * PHOTO0103 276 / 535 rows; PHOTO0108 484 / 932 rows.
  * Shared uncertainty over longer spans also counts toward the 10,000-row limit.
  */
 export const MCC_VISIT_MOTIONS_MAX_ROWS = 10_000;

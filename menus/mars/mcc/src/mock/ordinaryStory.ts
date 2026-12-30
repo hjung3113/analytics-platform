@@ -14,8 +14,8 @@ import {
 } from '../endpoints';
 import { mccSeed } from './version';
 import {
-  allMccObservations, compareBars, compareVisits, indexVisitBars, publishLinks, publishLot, publishVisit, publishVisitMotions, visibleMotion,
-  type MccObservationAccess, type MotionObservation, type VisitObservation,
+  compareBars, compareVisits, indexVisitBars, namesModule, publishLinks, publishLot, publishVisit, publishVisitMotions,
+  type MotionObservation, type VisitObservation,
 } from './observations';
 
 const MINUTE = 60_000;
@@ -126,6 +126,7 @@ function simulateSlot(
   slot: number,
   needVisits: boolean,
   needMemberships: boolean,
+  visitCutoff = ORDINARY_OBSERVED_THROUGH,
 ): SimulatedSlot {
   const slotStart = slot * ORDINARY_LOT_SLOT_MS + lane.offsetMs;
   const slotSeed = seed ^ Math.imul(slot + 17, 0x27d4eb2d) ^ Math.imul(lane.index + 1, 0x165667b1);
@@ -143,7 +144,7 @@ function simulateSlot(
     bars.push(bar);
     if (needMemberships) memberships.push({ waferIndex, masked, waferCount });
   };
-  const visits: SimVisit[] = [];
+  const recordedVisits: SimVisit[] = [];
   let moveSeq = 0;
   let lockFreeAt = slotStart;
 
@@ -270,10 +271,10 @@ function simulateSlot(
         fromId: null, toId: null,
       }, NO_WAFER);
     }
-    if (!needVisits) continue;
+    if (!needVisits || enteredAt >= visitCutoff) continue;
     for (let w = first; w < first + count; w++) {
       const keySeed = mccSeed(`${equipment}|${lane.lock}|${slot}|${w}`);
-      visits.push({
+      recordedVisits.push({
         visitId: ordinaryVisitId(equipment, lane, slot, w),
         waferName: draw(keySeed, 1, 37) === 0 ? null : `WF-${hex(mccSeed(`${equipment}|${lane.lock}|${nameSlot}|${w}`), 6)}`,
         lotId: draw(keySeed, 2, 37) === 0 ? null : lotId,
@@ -285,7 +286,7 @@ function simulateSlot(
     }
   }
   const slotEnd = finalLockLot ? Math.max(ORDINARY_OBSERVED_THROUGH, lockFreeAt) : lockFreeAt;
-  return { slot, slotStart, slotEnd, bars, memberships, visits };
+  return { slot, slotStart, slotEnd, bars, memberships, visits: recordedVisits };
 }
 
 function ordinaryVisitId(equipment: string, lane: Lane, slot: number, wafer: number): string {
@@ -309,7 +310,10 @@ function usesBarSlotCache(from: number, to: number): boolean {
   return to - from <= MCC_CHUNK_MAX_MINUTES * MINUTE;
 }
 
-function* slotsTouching(equipment: string, from: number, to: number, needVisits: boolean, needMemberships: boolean, modules?: ReadonlySet<string>) {
+function* slotsTouching(
+  equipment: string, from: number, to: number, needVisits: boolean, needMemberships: boolean,
+  modules?: ReadonlySet<string>, visitCutoff?: number,
+) {
   const start = Math.max(from, OBSERVATION_START);
   const end = Math.min(to, ORDINARY_OBSERVED_THROUGH);
   if (start >= end) return;
@@ -320,7 +324,8 @@ function* slotsTouching(equipment: string, from: number, to: number, needVisits:
     const first = Math.floor((start - lane.offsetMs) / ORDINARY_LOT_SLOT_MS) - 1;
     const last = Math.floor((end - 1 - lane.offsetMs) / ORDINARY_LOT_SLOT_MS);
     for (let slot = first; slot <= last; slot++) {
-      const sim = reuseBarSlots ? readBarSlot(equipment, seed, lane, slot) : simulateSlot(equipment, seed, lane, slot, needVisits, needMemberships);
+      const sim = reuseBarSlots ? readBarSlot(equipment, seed, lane, slot)
+        : simulateSlot(equipment, seed, lane, slot, needVisits, needMemberships, visitCutoff);
       if (sim.slotEnd >= start && sim.slotStart < end) yield { lane, sim };
     }
   }
@@ -328,7 +333,7 @@ function* slotsTouching(equipment: string, from: number, to: number, needVisits:
 
 /** Complete, unmasked Lots starting in the requested period, for property checks. */
 export function* completeOrdinaryLots(equipment: string, from: number, to: number) {
-  for (const { lane, sim } of slotsTouching(equipment, from, to, true, true)) {
+  for (const { lane, sim } of slotsTouching(equipment, from, to, true, true, undefined, Infinity)) {
     if (sim.slotStart >= from) {
       const bars = sim.bars.map((bar, i) => ({ ...bar, ...sim.memberships[i]! }));
       yield { ...sim, bars, lock: lane.lock };
@@ -351,17 +356,14 @@ function slotMotion(equipment: string, lane: Lane, slot: number, bar: PhysicalBa
 
 function* slotFacts(
   equipment: string, lane: Lane, sim: SimulatedSlot, from: number, to: number, gaps: readonly OrdinaryGap[],
-  access: MccObservationAccess, sharedOnly = false,
+  modules?: ReadonlySet<string>,
 ): Iterable<MotionObservation> {
   for (let i = 0; i < sim.bars.length; i++) {
     const membership = sim.memberships[i]!;
-    if (sharedOnly && !membership.masked && access === allMccObservations) continue;
     const bar = sim.bars[i]!;
+    if (modules && (!membership.masked || !namesModule(bar, modules))) continue;
     if (!isObserved(bar, from, to, gaps)) continue;
-    const fact = slotMotion(equipment, lane, sim.slot, bar, membership);
-    if (!access.bar(fact.bar)) continue;
-    const visible = visibleMotion(fact, access);
-    if (!sharedOnly || visible.visitIds === null) yield visible;
+    yield slotMotion(equipment, lane, sim.slot, bar, membership);
   }
 }
 
@@ -373,65 +375,56 @@ function* gapsTouching(from: number, to: number, missingTimes: MissingTimesOf): 
 }
 
 function* ordinaryFacts(
-  equipment: string, from: number, to: number, missingTimes: MissingTimesOf, access: MccObservationAccess,
-  modules?: ReadonlySet<string>,
+  equipment: string, from: number, to: number, missingTimes: MissingTimesOf, modules?: ReadonlySet<string>,
 ): Iterable<MotionObservation> {
   if (from >= to || from >= ORDINARY_OBSERVED_THROUGH || to <= OBSERVATION_START) return;
   const start = Math.max(from, OBSERVATION_START);
   const end = Math.min(to, ORDINARY_OBSERVED_THROUGH);
-  const gaps = missingTimes(start - 2 * MINUTE, end + 2 * MINUTE);
   for (const bar of gapsTouching(start, end, missingTimes)) {
-    if (access.bar(bar)) yield { bar, visitIds: null };
+    if (!modules || namesModule(bar, modules)) yield { bar, visitIds: null };
   }
+  if (modules?.size === 0) return;
+  const gaps = missingTimes(start - 2 * MINUTE, end + 2 * MINUTE);
   for (const { lane, sim } of slotsTouching(equipment, from, to, false, true, modules)) {
-    yield* slotFacts(equipment, lane, sim, from, to, gaps, access, modules !== undefined);
+    yield* slotFacts(equipment, lane, sim, from, to, gaps, modules);
   }
 }
 
 export function generateOrdinaryBars(
-  equipment: string, from: number, to: number, missingTimes: MissingTimesOf, access = allMccObservations,
+  equipment: string, from: number, to: number, missingTimes: MissingTimesOf,
 ): MccBarRow[] {
   const start = Math.max(from, OBSERVATION_START);
   const end = Math.min(to, ORDINARY_OBSERVED_THROUGH);
   if (start >= end) return [];
-  const rows = [...gapsTouching(start, end, missingTimes)].filter(access.bar);
+  const rows = [...gapsTouching(start, end, missingTimes)];
   const gaps = missingTimes(start - 2 * MINUTE, end + 2 * MINUTE);
   const cached = usesBarSlotCache(from, to);
   for (const { sim } of slotsTouching(equipment, from, to, false, false)) {
     for (const bar of sim.bars) {
       if (!isObserved(bar, from, to, gaps)) continue;
-      const row = cached ? { ...bar } : bar;
-      if (access === allMccObservations || access.bar(row)) rows.push(row);
+      rows.push(cached ? { ...bar } : bar);
     }
   }
   return rows.sort(compareBars);
 }
 
 export function generateOrdinaryWaferLinks(
-  equipment: string, from: number, to: number, missingTimes: MissingTimesOf, access = allMccObservations,
+  equipment: string, from: number, to: number, missingTimes: MissingTimesOf,
 ): MccWaferLinkRow[] {
-  return publishLinks(ordinaryFacts(equipment, from, to, missingTimes, access));
+  return publishLinks(ordinaryFacts(equipment, from, to, missingTimes));
 }
 
-function visitRow(visit: SimVisit, access: MccObservationAccess): MccWaferVisitRow {
-  return publishVisit(visit, access, ORDINARY_OBSERVED_THROUGH);
+function visitRow(visit: SimVisit): MccWaferVisitRow {
+  return publishVisit(visit, ORDINARY_OBSERVED_THROUGH);
 }
 
 export function generateOrdinaryWaferVisits(
-  equipment: string, from: number, to: number, missingTimes: MissingTimesOf, access = allMccObservations,
+  equipment: string, from: number, to: number,
 ): MccWaferVisitRow[] {
   const rows: MccWaferVisitRow[] = [];
-  const links = access === allMccObservations ? null : new Set(
-    generateOrdinaryWaferLinks(equipment, from, to, missingTimes, access).map(link => link.visitId),
-  );
   for (const { sim } of slotsTouching(equipment, from, to, true, false)) {
     for (const visit of sim.visits) {
-      if (!access.visit(visit.visitId)) continue;
-      if (!access.boundary(visit.visitId, 'entry') || !access.boundary(visit.visitId, 'exit')) {
-        if (links?.has(visit.visitId)) rows.push(visitRow(visit, access));
-      } else if (visit.enteredAt < to && (visit.leftAt ?? ORDINARY_OBSERVED_THROUGH) >= from) {
-        rows.push(visitRow(visit, access));
-      }
+      if (visit.enteredAt < to && (visit.leftAt ?? ORDINARY_OBSERVED_THROUGH) >= from) rows.push(visitRow(visit));
     }
   }
   return rows.sort(compareVisits);
@@ -453,36 +446,38 @@ function parseOrdinaryVisitId(equipment: string, visitId: string) {
 }
 
 export function generateOrdinaryLotVisits(
-  equipment: string, visitId: string, access = allMccObservations,
+  equipment: string, visitId: string,
 ): MccWaferVisitRow[] {
   const parsed = parseOrdinaryVisitId(equipment, visitId);
-  if (!parsed || !access.visit(visitId)) return [];
+  if (!parsed) return [];
   const sim = simulateSlot(equipment, mccSeed(equipment), parsed.lane, parsed.slot, true, false);
-  // A wafer that enters after the end of observation has no recorded visit yet.
-  const recorded = sim.visits.filter(visit => visit.enteredAt < ORDINARY_OBSERVED_THROUGH && access.visit(visit.visitId));
-  return publishLot(recorded.map(visit => visitRow(visit, access)), visitId);
+  return publishLot(sim.visits.map(visitRow), visitId);
 }
 
 export function generateOrdinaryVisitMotions(
-  equipment: string, visitIds: readonly string[], missingTimes: MissingTimesOf, access = allMccObservations,
+  equipment: string, visitIds: readonly string[], missingTimes: MissingTimesOf,
 ): MccVisitMotionRow[] {
   const seed = mccSeed(equipment);
   const visits: VisitObservation[] = [];
-  const slots = new Map<string, { sim: SimulatedSlot; bars: Map<string, MccBarRow[]> }>();
+  const slots = new Map<string, { sim: SimulatedSlot; bars?: Map<string, MccBarRow[]> }>();
   for (const id of visitIds) {
     const parsed = parseOrdinaryVisitId(equipment, id);
-    if (!parsed || !access.visit(id)) continue;
+    if (!parsed) continue;
     const { lane, slot, wafer } = parsed;
     const key = `${lane.lock}:${slot}`;
     let observed = slots.get(key);
     if (!observed) {
-      const sim = simulateSlot(equipment, seed, lane, slot, true, true);
-      const gaps = missingTimes(sim.slotStart - 2 * MINUTE, sim.slotEnd + 2 * MINUTE);
-      const bars = indexVisitBars(slotFacts(equipment, lane, sim, sim.slotStart, sim.slotEnd, gaps, access));
-      observed = { sim, bars };
+      observed = { sim: simulateSlot(equipment, seed, lane, slot, true, true) };
       slots.set(key, observed);
     }
-    visits.push({ row: visitRow(observed.sim.visits[wafer]!, access), lock: lane.lock, bars: observed.bars.get(id) ?? [] });
+    const { sim } = observed;
+    const visit = sim.visits[wafer];
+    if (!visit) continue;
+    if (!observed.bars) {
+      const gaps = missingTimes(sim.slotStart - 2 * MINUTE, sim.slotEnd + 2 * MINUTE);
+      observed.bars = indexVisitBars(slotFacts(equipment, lane, sim, sim.slotStart, sim.slotEnd, gaps));
+    }
+    visits.push({ row: visitRow(visit), lock: lane.lock, bars: observed.bars.get(id) ?? [] });
   }
-  return publishVisitMotions(visits, (from, to, modules) => ordinaryFacts(equipment, from, to, missingTimes, access, modules));
+  return publishVisitMotions(visits, (from, to, modules) => ordinaryFacts(equipment, from, to, missingTimes, modules));
 }

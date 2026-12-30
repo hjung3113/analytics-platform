@@ -42,7 +42,6 @@ import { logModelsPeople, mockVfWaitingRows, recordMockRoundEvidenceRefs, setLif
 export { setConformanceDataFiles, setConformanceItemFilesToDelete, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
 export { setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads, setConformanceRoundArchives } from '@ap/menu-log-models/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
-export { createMccMock, generateMccVisitMotions, mccWaferSource } from '@ap/menu-mcc/mock';
 import { setTopviewMockSource } from '@ap/menu-topview/mock';
 import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';
 import { buildInventory, checkSampleWindowImport, eqvMockContext, eqvMockEquipmentOptions, eqvMockEvents } from '@ap/menu-topview/mock-data';

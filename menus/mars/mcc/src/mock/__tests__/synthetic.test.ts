@@ -53,14 +53,10 @@ describe('MCC synthetic source', () => {
     expect(new Set(transfers.map(transfer => transfer.end - transfer.start)).size).toBeGreaterThan(5);
   });
 
-  it('reuses physical slots without replaying a previous answer or its scope filter', () => {
+  it('reuses physical slots without replaying a previous answer', () => {
     const end = DAY_FROM + 30 * 60_000;
     const initial = generateMccBars(ORDINARY, DAY_FROM, end);
     const { id, start } = initial.find(row => row.type === 'bar')!;
-    const restricted = generateMccBars(ORDINARY, DAY_FROM, end, {
-      visit: () => true, boundary: () => true, bar: row => row.id !== id,
-    });
-    expect(restricted.some(row => row.id === id)).toBe(false);
     initial.find(row => row.id === id)!.start = start + 1;
     expect(generateMccBars(ORDINARY, DAY_FROM, end).find(row => row.id === id)?.start).toBe(start);
   });

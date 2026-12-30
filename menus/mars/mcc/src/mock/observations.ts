@@ -8,19 +8,6 @@ import {
   type MccWaferVisitRow,
 } from '../endpoints';
 
-/** The source applies grants separately to identity, boundary evidence, and each physical row. */
-export type MccObservationAccess = {
-  visit: (visitId: string) => boolean;
-  boundary: (visitId: string, side: 'entry' | 'exit') => boolean;
-  bar: (bar: MccBarRow) => boolean;
-};
-
-export const allMccObservations: MccObservationAccess = {
-  visit: () => true,
-  boundary: () => true,
-  bar: () => true,
-};
-
 export type VisitObservation = {
   row: MccWaferVisitRow;
   lock: string;
@@ -42,11 +29,10 @@ export const compareId = (a: string | null, b: string | null): number =>
 type BarOrder = Pick<MccBarRow, 'start' | 'id'>;
 export const compareBars = (a: BarOrder, b: BarOrder): number => a.start - b.start || compareId(a.id, b.id);
 
-export function publishVisit(visit: RecordedVisit, access: MccObservationAccess, observedThrough?: number): MccWaferVisitRow {
-  const entryKnown = !visit.enteredUnknown && access.boundary(visit.visitId, 'entry');
-  const exitVisible = access.boundary(visit.visitId, 'exit');
-  const outside = exitVisible && observedThrough !== undefined && (visit.leftAt === null || visit.leftAt > observedThrough);
-  const exitKnown = exitVisible && !outside && !visit.leftUnknown && visit.leftAt !== null;
+export function publishVisit(visit: RecordedVisit, observedThrough?: number): MccWaferVisitRow {
+  const entryKnown = !visit.enteredUnknown;
+  const outside = observedThrough !== undefined && (visit.leftAt === null || visit.leftAt > observedThrough);
+  const exitKnown = !outside && !visit.leftUnknown && visit.leftAt !== null;
   return {
     visitId: visit.visitId,
     waferName: visit.waferName,
@@ -83,10 +69,10 @@ export function publishLinks(facts: Iterable<MotionObservation>): MccWaferLinkRo
   return rows.sort((a, b) => compareId(a.barId, b.barId) || compareId(a.visitId, b.visitId));
 }
 
-export function visibleMotion(fact: MotionObservation, access: MccObservationAccess): MotionObservation {
-  if (access === allMccObservations || !fact.visitIds?.length) return fact;
-  const eligible = fact.visitIds.filter(access.visit);
-  return { bar: fact.bar, visitIds: eligible.length ? eligible : null };
+/** Equipment-wide rows and rows naming an eligible Module, including either end of a transfer. */
+export function namesModule(row: Pick<MccBarRow, 'moduleId' | 'fromId' | 'toId'>, modules: ReadonlySet<string>): boolean {
+  return row.moduleId === null || modules.has(row.moduleId) ||
+    (row.fromId !== null && modules.has(row.fromId)) || (row.toId !== null && modules.has(row.toId));
 }
 
 export function indexVisitBars(facts: Iterable<MotionObservation>, requested?: ReadonlySet<string>): Map<string, MccBarRow[]> {
@@ -103,7 +89,7 @@ export function indexVisitBars(facts: Iterable<MotionObservation>, requested?: R
   return byVisit;
 }
 
-/** Project only authorized observations. The shared scan retains at most one chunk and the capped answer. */
+/** Project one equipment's observations. The shared scan retains one chunk and the capped answer. */
 export function publishVisitMotions(
   visits: readonly VisitObservation[],
   readFacts: (from: number, to: number, modules: ReadonlySet<string>) => Iterable<MotionObservation>,
@@ -121,25 +107,30 @@ export function publishVisitMotions(
   for (const { row, lock, bars } of visits) {
     const { visitId, enteredAt, leftAt } = row;
     const first = bars[0];
-    let last: MccBarRow | undefined;
-    let previousMove: MccBarRow | undefined;
+    let lastModule = enteredAt === null ? null : lock;
+    let lastEnd = enteredAt ?? -Infinity;
     const hole = (start: number, end: number) => {
       if (start < end) append({ visitId, type: 'unknown', id: null, start, end, moduleId: null, motion: null, fromId: null, toId: null });
     };
-    if (enteredAt !== null && first && first.moduleId !== lock) hole(enteredAt, first.start);
+    const observe = (atStart: string | null, start: number, atEnd: string | null, end: number) => {
+      if (lastModule !== null && lastModule !== atStart) hole(lastEnd, start);
+      if (end >= lastEnd) {
+        lastModule = atEnd;
+        lastEnd = end;
+      }
+    };
     for (const bar of bars) {
       for (const module of [bar.moduleId, bar.fromId, bar.toId]) if (module !== null) modules.add(module);
       append({ ...bar, type: 'bar', visitId });
-      if (bar.fromId !== null) {
-        if (previousMove && previousMove.toId !== bar.fromId) hole(previousMove.end, bar.start);
-        previousMove = bar;
-      }
-      if (!last || last.end <= bar.end) last = bar;
+      observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
     }
-    if (leftAt !== null && last && last.moduleId !== lock) hole(last.end, leftAt);
-    if (!first && enteredAt !== null && leftAt !== null) hole(enteredAt, leftAt);
+    if (leftAt !== null) {
+      // With bounds alone the source has no Motion evidence anywhere in the visit.
+      if (!first && enteredAt !== null) hole(enteredAt, leftAt);
+      observe(lock, leftAt, lock, leftAt);
+    }
     from = Math.min(from, enteredAt ?? first?.start ?? Infinity);
-    to = Math.max(to, leftAt ?? last?.end ?? -Infinity);
+    to = Math.max(to, leftAt ?? (first ? lastEnd : -Infinity));
   }
 
   if (from < to) {
@@ -148,7 +139,7 @@ export function publishVisitMotions(
       for (const { bar, visitIds } of readFacts(start, end, modules)) {
         // Carried rows belong to the first window they touch.
         if (bar.start >= end || bar.end <= start || (start !== from && bar.start < start)) continue;
-        if (bar.moduleId !== null && ![bar.moduleId, bar.fromId, bar.toId].some(id => id !== null && modules.has(id))) continue;
+        if (!namesModule(bar, modules)) continue;
         if (bar.type !== 'bar') append({ ...bar, visitId: null });
         else if (visitIds === null) append({ ...bar, type: 'unlinked', visitId: null });
       }

@@ -333,7 +333,6 @@ describe('decodeMccVisitMotions', () => {
       { end: DAY_FROM + 23_000 },
       { moduleId: 'LL2' },
       { motion: 'Vent' },
-      { fromId: 'LL1', toId: 'PM1' },
     ] satisfies Partial<MccVisitMotionRow>[]).map(changes => ({
       label: `a different ${Object.keys(changes).join('/')} for the same physical bar`,
       requested: ['v1', 'v2'],
@@ -355,5 +354,15 @@ describe('decodeMccVisitMotions', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toMatch(pattern);
     if (secret) expect(error.message).not.toContain(secret);
+  });
+
+  it.each([['fromId', 'LL2'], ['toId', 'PM2']] as const)('refuses a different %s for the same physical transfer', (key, alternate) => {
+    const modules = { modules: [...summaryModules.modules, { id: alternate, name: alternate, type: alternate.slice(0, 2) }] };
+    const transfer = motionRow({ id: 'SECRET_BAR', moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM1' });
+    const other = { ...transfer, visitId: 'v2', [key]: alternate };
+    const error = refusal(() => decodeMccVisitMotions(motionsPacked([transfer, other]), ['v1', 'v2'], modules));
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toMatch(/conflict/i);
+    expect(error.message).not.toContain('SECRET_BAR');
   });
 });
