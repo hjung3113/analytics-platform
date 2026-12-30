@@ -1,4 +1,4 @@
-import { cn } from '@ap/ui';
+import { cn } from '../utils/cn.js';
 import type * as React from 'react';
 
 /**
@@ -12,17 +12,19 @@ export const FACT =
   'relative inline-block max-w-full pl-3 align-middle wrap-anywhere before:absolute before:left-1 before:top-[0.5lh] before:size-0.5 before:-translate-y-1/2 before:rounded-full before:bg-current';
 
 /** One fact. The space after it is where the line may break, and it keeps the facts apart when read out. */
-export function Fact({ children, className }: { children: React.ReactNode; className?: string }): React.ReactElement {
+export function Fact({
+  children, font = 'inherit', className,
+}: { children: React.ReactNode; font?: 'inherit' | 'mono'; className?: string }): React.ReactElement {
   return (
     <>
-      <span className={cn(FACT, className)}>{children}</span>{' '}
+      <span className={cn(FACT, font === 'mono' && 'font-mono', className)}>{children}</span>{' '}
     </>
   );
 }
 
 export function FactLine({ children, className }: { children: React.ReactNode; className?: string }): React.ReactElement {
   return (
-    <div className={cn(FACT_LINE_CLIP, className)}>
+    <div className={cn(FACT_LINE_CLIP, 'text-xs text-text-secondary', className)}>
       <div className={FACT_LINE_PULL}>{children}</div>
     </div>
   );
