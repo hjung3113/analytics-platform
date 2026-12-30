@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { isProgrammaticFocus } from '@ap/components';
-import type { useMainTabOptional } from '@ap/kernel/host';
+import { drawnPane, type Place, type useMainTabOptional } from '@ap/kernel/host';
 import { isFocusUnclaimed } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MAIN_PANE, paneElementId } from './sideSplit';
@@ -29,19 +29,22 @@ function focusedPane(working: string | null): string | null {
  * page, null at an address without a menu: every tab has cells of its own.
  */
 export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
-  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
+  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: Place; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
 }) {
   const sideFocus = mainTab?.sideFocus;
-  const page = useLatestRef({ drawn, working });
+  const page = useLatestRef({ drawn, working, first: mainTab?.first, sides: mainTab?.sides });
   const drawnRequest = useRef(mainTab?.focusRequest);
   useLayoutEffect(() => { drawnRequest.current = mainTab?.focusRequest; });
   useLayoutEffect(() => {
     if (!sideFocus) return;
-    const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
+    const paneAt = (place: Place) => drawnPane(place, page.current.first, id => page.current.sides?.some(side => side.id === id) ?? false);
+    const detach = sideFocus.attach({ focusedPane: (tab, orWorking) =>
+      page.current.drawn === tab ? focusedPane(orWorking ? paneAt(page.current.working) ?? null : null) : null });
     const onPress = ({ target }: Event) => {
       onPersonActs();
       const now = sideFocus.get();
-      if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
+      const pane = now?.focus === 'keep' ? paneAt(now.place) : undefined;
+      if (pane === undefined || !(target instanceof Node && document.getElementById(paneElementId(pane))?.contains(target))) sideFocus.end();
     };
     const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
     const onFocus = () => {

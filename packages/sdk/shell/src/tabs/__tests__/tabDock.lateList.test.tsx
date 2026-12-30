@@ -54,7 +54,7 @@ const backBeforeTheList = async (before: () => void | Promise<void> = () => { ac
 
 it('L40: the request waits for the list, and the first screen with the focus is then the one in front', async () => {
   await backBeforeTheList();
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   await act(async () => { answer(true); await held; });
   await waitFor(() => { expect(tabs()).toHaveLength(2); });
   await shell.settle();
@@ -203,7 +203,7 @@ it('P2: the screen that a person types in while the list is on its way stays in 
   await backBeforeTheList();
   fireEvent.pointerDown(note());
   fireEvent.keyDown(note(), { key: 'x' });
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   await listComes();
   expect([focusIn(), first().hidden, shell.main.focusRequest]).toEqual(['first', false, null]);
 });

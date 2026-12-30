@@ -51,7 +51,8 @@ const sideIdOf = (screen: `side:${string}`): string => screen.slice('side:'.leng
 /** `sides`: the side screens that change by id. Without an entry for its id, that side screen stays, whatever else moves. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
 /** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: () => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: (place?: Place) => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
+  firstMove?: ReadonlyMap<Place, Place | null>;
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -117,6 +118,8 @@ export function createNavigationGuard() {
       return true;
     }
     const { screen } = entry;
+    const remounted = screen === 'pane' ? undefined : move.firstMove?.get(screen);
+    if (remounted !== undefined) return remounted === null || entry.read().staysInTab !== true || move.loses?.(remounted) === true;
     const side = isSidePlace(screen) ? move.sides?.find(({ id }) => id === sideIdOf(screen)) : undefined;
     if (isSidePlace(screen) && !side) return false;
     // A side screen keeps every page key in its own query, so no key of it is hidden.

@@ -37,7 +37,7 @@ export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...i
  * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
  * needed. `sides` is `setKeyOf` of the side ids this report was made for, null before the list has reported. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
  */
-export type Arranged = { tab: string | null; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
+export type Arranged = { tab: string | null; first?: string; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;

@@ -5,7 +5,7 @@ import type { NavigationGuard } from './navigationGuard';
 import { dropStoredSelections } from '../saved-view/selection-storage';
 import type { OpenRecords } from '../saved-view/open-view';
 import type { createViewSlotStore } from '../saved-view/table-slots';
-import { routeKey, type Place } from './tab-stamp';
+import { readPlaceKey, recordPlace, routeKey, type Place } from './tab-stamp';
 
 export type { Place };
 
@@ -23,8 +23,8 @@ export type WorkLoses = (destination: PlaceDestination | null) => boolean;
 export type EntryPlace = { readonly screen: string; readonly scopeId: string | null; readonly destination: PlaceDestination };
 /** What an entry shows or will show: used by both asking (`loses`, `giveUp`) and ending (`arrive`). */
 export type TabEntry =
-  | { readonly kind: 'menu'; readonly tab: string; readonly main: EntryPlace; readonly sides: ReadonlyMap<Place, EntryPlace> }
-  | { readonly kind: 'short'; readonly tab: string; readonly main: string | null; readonly sides: ReadonlyMap<Place, EntryPlace> }
+  | { readonly kind: 'menu'; readonly tab: string; readonly id?: string; readonly first?: string | undefined; readonly main: EntryPlace; readonly sides: ReadonlyMap<Place, EntryPlace> }
+  | { readonly kind: 'short'; readonly tab: string; readonly first?: string | undefined; readonly main: string | null; readonly sides: ReadonlyMap<Place, EntryPlace> }
   | { readonly kind: 'share'; readonly tab: string }
   | { readonly kind: 'none'; readonly tab: string };
 /** A place of a live tab and the screen in it. */
@@ -74,7 +74,7 @@ const sameTabKey = (tab: string) => tab;
 /** undefined: another tab or no menu; null: this tab's entry does not name the place (or its short address is unread). */
 function targetAt(entry: TabEntry, at: RecordPlace): EntryPlace | string | null | undefined {
   if (entry.tab !== at.tab || entry.kind === 'none' || entry.kind === 'share') return undefined;
-  return at.place === 'main' ? entry.main : entry.sides.get(at.place) ?? null;
+  return at.place === recordPlace(entry.first) ? entry.main : entry.sides.get(at.place) ?? null;
 }
 const placeEnds = (entry: Extract<TabEntry, { kind: 'menu' }>, at: RecordPlace) => targetAt(entry, at) === null;
 const screenEnds = (entry: Extract<TabEntry, { kind: 'menu' }>, at: WorkPlace) => {
@@ -198,17 +198,18 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         const endsScreen = (at: WorkPlace) => ends(at) || entry !== undefined && screenEnds(entry, at);
         if (!closing) {
           works = works.filter(work => !endsScreen(work));
-          drafts.drop(tab => ends({ tab, place: 'main' }));
+          drafts.drop(key => { const [tab, place] = readPlaceKey(key); return ends({ tab, place }); });
         }
         recents.drop(ends);
         for (const [id, item] of displayMap) if (endsScreen(item)) displayMap.delete(id);
         for (const [mount, at] of displayOwners) if (endsScreen(at)) displayOwners.delete(mount);
-        // Saved-view records and slots participate only in the first screen today. A menu entry always names that place.
-        if (!main || !ids) return;
-        main.openRecords.end(tab => ids.has(tab), closing === true);
+        if (!main) return;
+        const storedEnds = (tab: string, place: Place) => ids?.has(tab) === true
+          || (entry !== undefined && tab === (entry.id ?? entry.tab) && ends({ tab: entry.tab, place }));
+        main.openRecords.end(key => storedEnds(...readPlaceKey(key)), closing === true);
         if (closing) return;
-        main.slots.dropTabs(tab => ends({ tab, place: 'main' }));
-        dropStoredSelections(main.userId, tab => ids.has(tab));
+        main.slots.dropTabs(key => { const [tab, place] = readPlaceKey(key); return ends({ tab, place }); }, entry !== undefined);
+        dropStoredSelections(main.userId, storedEnds);
       }
       const listed = listedTabs.get(main?.userId ?? '') ?? new Map<string, string>();
       listedTabs.set(main?.userId ?? '', listed);
@@ -353,7 +354,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (what !== 'made') return notes.has(`${place} ${what}`);
             const entry = shown;
             return isCurrent() && entry !== null
-              && works.some(work => work.place === place && sameScreen(targetAt(entry, work) ?? null, work) && isUnsaved(work));
+              && works.some(work => work.place === recordPlace(entry.first, place) && sameScreen(targetAt(entry, work) ?? null, work) && isUnsaved(work));
           },
           note(place: Place, what: TabNote, on: boolean) {
             const key = `${place} ${what}`;
@@ -379,8 +380,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           sync();
         },
         /** Whether arriving at `entry` would end or hurt unsaved work the person does not see (open or recently closed). Drawn work asks for itself (and a Scope change on a shown screen does not). */
-        loses: (entry: TabEntry): boolean => isCurrent()
-          && works.some(work => !work.drawn && !work.givenUp && isUnsaved(work) && wouldEnd(entry, work)),
+        loses: (entry: TabEntry, from?: Place): boolean => isCurrent()
+          && works.some(work => (from === undefined ? !work.drawn : work.place === from)
+            && !work.givenUp && isUnsaved(work) && wouldEnd(entry, work)),
         /** Marks the work that `entry` would end as given up after an agreed question, so it does not ask again (including at reload). */
         giveUp(entry: TabEntry) {
           if (!isCurrent()) return;

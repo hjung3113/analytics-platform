@@ -74,7 +74,7 @@ export function useSavedViewTableState(preferenceKey: string, options: {
     () => false,
   );
 
-  const place = mainSelectionKey(userId, menuId, tab.id);
+  const place = mainSelectionKey(userId, menuId, tab.id, tab.place);
   const openings = supported ? app?.internal.openRecords.openings ?? null : null;
   const opening = useOpening(openings, place, { scopeId: scopeId ?? null, revision: sessionGen });
   const personalReady = options.personalReady !== false;

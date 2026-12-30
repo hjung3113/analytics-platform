@@ -8,13 +8,13 @@ import { useSideFocus } from '../useSideFocus';
 
 type MainTab = ReturnType<typeof useMainTab>;
 type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
-const FOLLOWS = { tab: 't', pane: 'x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
+const FOLLOWS = { tab: 't', place: 'side:x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
 let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
 const end = vi.fn(), onPersonActs = vi.fn();
 const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
 function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
-  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest, sides: [{ id: 'x~2' }] } as unknown as MainTab, drawn, working: 'side:x~2', onPersonActs });
   return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });

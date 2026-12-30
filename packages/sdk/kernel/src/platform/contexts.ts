@@ -96,6 +96,9 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
+  first: () => string | undefined;
+  canCloseFirst: (id: string) => boolean;
+  closeFirst: (id: string, options?: Pick<CommitOptions, 'onWritten' | 'run'>) => boolean;
   /** The id of the live tab that is shown. */
   tab: () => string;
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */
@@ -127,7 +130,7 @@ export type MainTabs = {
 export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
-export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean; first?: string | undefined };
 export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
