@@ -51,3 +51,23 @@ it('keeps a nested mouse press on the inner dock edit channel', async () => {
   expect(onInnerEdit).toHaveBeenCalledWith({ kind: 'activate', panelId: 'a', user: true });
   expect(onOuterEdit).not.toHaveBeenCalled();
 });
+
+it.each(['click', 'pointercancel', 'window blur', 'Escape', 'dragstart'] as const)('in Firefox the click chooses the tab, once, and a press that ends another way does not: %s', async end => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  const onEdit = vi.fn<(edit: DockEdit) => void>();
+  render(<I18nProvider><DockLayoutBase panels={panels} layout={fitA} label="Dock" separatorLabel={label} onEdit={onEdit} /></I18nProvider>);
+  const tab = await screen.findByRole('tab', { name: 'b' });
+  const user = userEvent.setup();
+  await user.pointer({ keys: '[MouseLeft>]', target: tab });
+  if (end === 'pointercancel') fireEvent.pointerCancel(tab);
+  if (end === 'window blur') fireEvent.blur(window);
+  if (end === 'Escape') fireEvent.keyDown(tab, { key: 'Escape' });
+  if (end === 'dragstart') fireEvent.dragStart(tab);
+  await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); });
+  expect(onEdit).not.toHaveBeenCalled();
+  if (end === 'click') await user.pointer({ keys: '[/MouseLeft]', target: tab });
+  // No click of that press comes any more; one of an assistive technology chooses nothing, as before.
+  else fireEvent.click(tab);
+  expect(onEdit.mock.calls).toEqual(end === 'click' ? [[{ kind: 'activate', panelId: 'b', user: true }]] : []);
+  vi.restoreAllMocks();
+});

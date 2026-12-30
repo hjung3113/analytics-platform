@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../state/StateMessage';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
@@ -501,19 +501,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
-  /** A press whose choice of a tab waits a frame. Any later input, and a focus that arrives elsewhere, has it answered first, so it never comes after them. */
-  const waitingPress = useRef<{ answer: () => void; drop: () => void } | null>(null);
-  const cancelActivation = useCallback(() => { waitingPress.current?.drop(); }, []);
-  // Drawn at once: the input reads the tabs as that choice leaves them.
-  const answerPress = () => { const waiting = waitingPress.current; if (waiting) flushSync(waiting.answer); };
-  const deferActivation = (tab: HTMLElement, choose: () => void) => {
-    const drop = () => { cancelAnimationFrame(frame); stop(); waitingPress.current = null; };
-    const answer = () => { drop(); choose(); };
-    const frame = requestAnimationFrame(answer);
-    const stop = listenForFocusClaim(tab.ownerDocument, at => { if (!at.contains(tab) && !tab.contains(at)) answer(); });
-    waitingPress.current = { answer, drop };
-  };
-  useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
+  /** The tab whose click is to choose it: drawing at the press would end the drag that Firefox starts there. A press that ends as a drag or is taken away has no click. */
+  const chosenByClick = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => () => { chosenByClick.current = null; }, [props.layoutScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -521,9 +511,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     </div>;
   }
   return <div ref={container} role="region" aria-label={label} data-dock-layout data-dock-pointer-move={pointerMove ? '' : undefined} data-dock-narrow={narrow} className={rows && !narrow ? 'relative min-h-0 w-full min-w-0 overflow-clip' : 'relative h-full min-h-0 w-full min-w-0 overflow-hidden'}
-    onKeyDownCapture={event => { answerPress(); onKeyDownCapture(event); }} onKeyDown={onKeyDown}
+    onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}
     onContextMenu={event => {
-      answerPress();
       const tab = tabOf(event.target, container.current);
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
@@ -531,16 +520,19 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const root = event.currentTarget;
       const tab = dockTabChoice(event.target, root);
       if (tab) revealDockGroup(tab);
+      const pressed = chosenByClick.current;
+      chosenByClick.current = null;
+      // The press was the primary one; a click does not say so.
+      if (tab?.dataset.tabPanelId && tab === pressed && event.detail > 0 && canStartPointerPress({ button: event.button, isPrimary: true }, root)) activate(tab.dataset.tabPanelId);
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, root)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
-      cancelActivation();
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
-      answerPress();
+      chosenByClick.current = null;
       const root = event.currentTarget;
       const tab = dockTabChoice(event.target, root);
       const id = tab?.dataset.tabPanelId;
@@ -557,9 +549,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       });
       if (!activated) {
         if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
-          deferActivation(tab, () => {
-            if (tabOf(tab, root) && canStartPointerPress(event.nativeEvent, root)) activate(id);
-          });
+          chosenByClick.current = tab;
         } else activate(id);
       }
       if (claimed) {

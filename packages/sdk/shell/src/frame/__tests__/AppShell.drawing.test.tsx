@@ -1729,60 +1729,43 @@ it('a request that keeps the focus where it is does not take the screen being wo
   expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
 });
 
-describe('a press on a tab that Firefox answers a frame later', () => {
-  /** Presses the tab of s2, behind another tab. The frame that the choice waits for runs when the test says so. */
-  const pressed = async (tree = split(group(['p0', 's2'], 'p0'), group(['s1']))) => {
-    seed(tree, ['s1', 's2']);
-    const tab = await waitFor(() => { const at = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s2"]'); expect(at).toBeTruthy(); return at!; });
+describe('a tab that Firefox chooses at the click', () => {
+  const tabOf = (id: string) => dock()!.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`)!;
+  /** Two cells: s2 is behind the first screen and s3 behind s1. The focus is on s1. */
+  const twoCells = async () => {
+    seed(split(group(['p0', 's2'], 'p0'), group(['s1', 's3'], 's1')), ['s1', 's2', 's3']);
+    await waitFor(() => { expect(dock()?.querySelectorAll('[data-tab-panel-id]')).toHaveLength(4); });
     await waitFor(() => { expect(side('s1')).toBeVisible(); });
-    const note = await within(first()).findByRole('textbox', { name: 'a note' });
     act(() => { side('s1').focus(); });
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
-    const frames = new Map<number, FrameRequestCallback>();
-    let id = 0;
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(run => { frames.set(id += 1, run); return id; });
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(frame => { frames.delete(frame); });
-    await userEvent.pointer({ keys: '[MouseLeft>]', target: tab });
-    expect(tab).toHaveFocus();
-    expect(side('s2')).not.toBeVisible();
-    return { note, frame: () => act(async () => { const due = [...frames.values()]; frames.clear(); for (const run of due) run(0); }) };
   };
 
-  it('works in the screen of that tab', async () => {
-    const { frame } = await pressed();
-    await frame();
-    expect(side('s2')).toBeVisible();
-    expect(workedIn()).toEqual([['platform-side-s2'], 'platform-side-s2']);
+  it('keeps the choice in another cell, whatever makes the next one', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    await userEvent.click(tabOf('s3'));
+    expect([side('s2').hidden, side('s3').hidden]).toEqual([false, false]);
+    expect(workedIn()).toEqual([['platform-side-s3'], 'platform-side-s3']);
+    await userEvent.click(tabOf('p0'));
+    fireEvent.contextMenu(tabOf('s1'));
+    expect([first().hidden, side('s1').hidden]).toEqual([false, false]);
   });
 
-  it('comes before a later focus on another screen, also after a key on the tab there', async () => {
-    const { frame } = await pressed();
-    act(() => { side('s1').focus(); });
-    expect(side('s2')).toBeVisible();
-    const other = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="s1"]')!;
-    act(() => { other.focus(); });
-    fireEvent.keyDown(other, { key: 'Shift' });
-    await frame();
-    expect(other).toHaveFocus();
+  it('leaves a later press on a card, which moves no focus, the screen that is worked in', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    fireEvent.pointerDown(side('s1'));
+    await shell.settle();
+    expect(tabOf('s2')).toHaveFocus();
     expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
   });
 
-  it('comes before a later focus in the screen that it hides, and the one in front has the focus', async () => {
-    const { note, frame } = await pressed();
-    act(() => { note.focus(); });
-    await frame();
-    expect(side('s2')).toBeVisible();
-    await waitFor(() => { expect(side('s2')).toHaveFocus(); });
-    expect(workedIn()).toEqual([['platform-side-s2'], 'platform-side-s2']);
-  });
-
-  it('comes before a menu key on another tab', async () => {
-    const { frame } = await pressed();
-    const other = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
-    fireEvent.contextMenu(other);
-    await frame();
-    expect(first()).toBeVisible();
-    expect(first()).toHaveAttribute('data-working', 'true');
+  it('leaves a later focus the screen that is worked in', async () => {
+    await twoCells();
+    await userEvent.click(tabOf('s2'));
+    act(() => { side('s1').focus(); });
+    await shell.settle();
+    expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
   });
 });
 
