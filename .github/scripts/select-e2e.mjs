@@ -135,7 +135,7 @@ const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 const FULL_SHARDS = 8;
 const INTEGRATION_SHARDS = 2;
 // #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
-// CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
+// CI is slower per test than the weights (measured on one worker then; on two since #5083): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
 // shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the undercount
 // seen in the current suite (320 counted call sites against 329 tests for #3469). It does not cover a new loop that registers many tests at one
 // call site: such a spec still counts as its call sites.
