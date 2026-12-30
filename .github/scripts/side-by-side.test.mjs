@@ -157,6 +157,7 @@ test('a failed command diagnostic is already in the log while a sibling is still
   const child = spawn(process.execPath, [runner, '--max', '2'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: true,
+    env: { ...process.env, TMPDIR: dir }, // a killed runner leaves its output folder; it goes with this one
   });
   let stdout = '';
   child.stdout.on('data', (c) => { stdout += c; });

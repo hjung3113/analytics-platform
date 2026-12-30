@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from '@testing-library/react';
-import { EChart, preloadWorkspaceEngines, type EChartProps } from '@ap/components';
+import { EChart, type EChartProps } from '@ap/components';
 import { I18nProvider } from '@ap/kernel';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
@@ -23,10 +23,10 @@ vi.mock('echarts/core', async importOriginal => {
   };
 });
 
-// Load the shared chart chunk before the test's render and readiness wait.
-await Promise.all(preloadWorkspaceEngines());
+// The mount itself loads the chart chunk, with no preload, so a chart that never becomes ready fails here. A busy runner can take over 5 s to load it.
+const READY_MS = 45_000;
 
-it('verifies custom exit and return in installed SDK', async () => {
+it('verifies custom exit and return in installed SDK', { timeout: 60_000 }, async () => {
   echarts.use([SVGRenderer]);
   vi.useFakeTimers({ toFake: ['Date'] });
   let chart: Parameters<NonNullable<EChartProps['onReady']>>[0] | undefined;
@@ -56,7 +56,7 @@ it('verifies custom exit and return in installed SDK', async () => {
         }],
       },
     }} /></I18nProvider>);
-    await waitFor(() => expect(chart).toBeDefined());
+    await waitFor(() => expect(chart).toBeDefined(), { timeout: READY_MS });
     const instance = chart!;
     expect(instance.getOption()).toMatchObject({ useUTC: true, textStyle: { fontFamily: expect.any(String) } });
 
