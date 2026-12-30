@@ -506,12 +506,19 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   useLayoutEffect(() => () => { clickPress.current?.end(); }, [props.layoutScope, props.gestureScope]);
   const awaitClick = (tab: HTMLElement, view: Window) => {
     const listening = new AbortController();
-    const end = () => { listening.abort(); clickPress.current = null; };
+    let released: ReturnType<typeof setTimeout> | undefined;
+    const end = () => { clearTimeout(released); listening.abort(); clickPress.current = null; };
     const on = <K extends keyof WindowEventMap>(type: K, ends: (event: WindowEventMap[K]) => boolean) => {
       view.addEventListener(type, event => { if (ends(event)) end(); }, { capture: true, signal: listening.signal });
     };
     on('pointerdown', () => true);
     on('pointercancel', () => true);
+    // The release ends it. On the tab its click comes at once, before a timer can.
+    on('pointerup', event => {
+      if (!(event.target instanceof Node && tab.contains(event.target))) return true;
+      released = setTimeout(end, 0);
+      return false;
+    });
     on('dragstart', () => true);
     on('mousedown', event => event.button !== 0);
     on('keydown', event => event.key === 'Escape');
