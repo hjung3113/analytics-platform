@@ -1,1 +1,0 @@
-| 다음 릴리스 (#4934) | `@ap/components` | 열 묶음 조각 응답(`ColumnarRows`)을 시간선 배열과 창 기준 결측 구간으로 해독하는 순수 함수 `decodeTimelineChunk`와 타입(`TimelineChunkDecodeSpec`, `TimelineChunkGap`, `DecodedTimelineChunk`)을 추가했다. | 기존 동작 변화 없음. 조각 조회를 쓰는 메뉴가 `useProtectedChunks`의 `decode`에 연결해 사용한다. |
