@@ -719,13 +719,13 @@ it('shows exactly one query row, with its running status, through a press on the
   expect(document.querySelector('[data-context-chip-lane]')).not.toBeNull();
 });
 
-/** The capturing input listeners now on the document or window. React listens on its own root, so these belong to the press watch. */
+/** The capturing pointer listeners now on the document or window. React listens on its own root, so these belong to the press watch. A dock listens for keys there too. */
 function countPressListeners() {
   const watching = new Set<unknown>();
   for (const target of [document, window]) {
     const { addEventListener: add, removeEventListener: remove } = target;
     vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof add>) {
-      if (/^(pointer|key|contextmenu)/.test(args[0]) && args[2] === true) watching.add(args[1]);
+      if (/^(pointer|contextmenu)/.test(args[0]) && args[2] === true) watching.add(args[1]);
       add.apply(this, args);
     });
     vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<typeof remove>) {
