@@ -96,6 +96,17 @@ export const OVERVIEW_KEYS = {
   end: { earlier: ['Shift+Comma'], later: ['Shift+Period'] },
 } as const satisfies Record<string, { earlier: readonly string[]; later: readonly string[] }>;
 
+/** Fixed bindings scoped to the marked-time slider. */
+export const MARK_KEYS = {
+  earlier: ['ArrowLeft', 'ArrowDown'],
+  later: ['ArrowRight', 'ArrowUp'],
+  muchEarlier: ['Shift+ArrowLeft'],
+  muchLater: ['Shift+ArrowRight'],
+  first: ['Home'],
+  last: ['End'],
+  clear: ['Escape', 'Delete', 'Backspace'],
+} satisfies Record<string, readonly string[]>;
+
 /** The time component of a wheel action on a surface that has no row zoom. */
 export function timeWheelAction(action: string | null): 'time.zoom' | 'time.pan' | null {
   if (action === 'view.drag') return 'time.pan';
