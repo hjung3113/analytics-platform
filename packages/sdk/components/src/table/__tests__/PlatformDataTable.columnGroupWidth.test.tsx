@@ -80,8 +80,13 @@ describe('declared column group width (#2418 N2)', () => {
   });
   it('scales W with the large table size', async () => {
     localStorage.setItem('platform:table-size:width-user', 'large');
+    // Observe the width React assigns to this clip before jsdom rounds it in the CSSOM.
+    const width = vi.spyOn(Object.getPrototypeOf(document.createElement('div').style) as CSSStyleDeclaration, 'width', 'set');
     render(<Harness />); await ready();
-    expect(parseFloat(clip().style.width)).toBeCloseTo(369.230769, 5);
+    const style = clip().style;
+    expect(style.width).toBe('369.231px');
+    const assigned = width.mock.calls.filter((_, index) => width.mock.contexts[index] === style).at(-1)?.[0];
+    expect(parseFloat(assigned ?? '')).toBeCloseTo(369.230769, 5);
   });
   it('stretches narrow members proportionally and leaves no pan stop', async () => {
     render(<Harness columns={columns.map(c => c.columnGroup ? { ...c, size: c.id === 'a' ? 60 : 90 } : c)} />); await ready();

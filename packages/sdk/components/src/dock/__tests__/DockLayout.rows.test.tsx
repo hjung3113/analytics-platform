@@ -20,8 +20,6 @@ const observer = installResizeObserver();
 beforeAll(() => {
   observer.resize(900, 600);
   Element.prototype.setPointerCapture = vi.fn();
-  // jsdom has no PointerEvent: without one the pointer coordinates of a fired event are lost.
-  if (typeof window.PointerEvent === 'undefined') window.PointerEvent = class extends MouseEvent { pointerId = 1; } as unknown as typeof PointerEvent;
 });
 afterAll(() => { observer.restore(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -137,9 +135,7 @@ it.each([
   const dockedTab = screen.getByRole('tab', { name: '패널 a' });
   const enginePress = vi.fn();
   const outsidePress = vi.fn();
-  const press = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType });
-  // The jsdom PointerEvent shim inherits MouseEvent and ignores pointerType in its init data.
-  Object.defineProperty(press, 'pointerType', { value: pointerType });
+  const press = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType });
   dockedTab.addEventListener('pointerdown', enginePress, { once: true });
   document.addEventListener('pointerdown', outsidePress);
   try {
@@ -291,7 +287,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const surface = document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
     const surfaceHeight = () => Number.parseFloat(surface.style.height || surface.style.getPropertyValue('--dock-rows-box'));
     const box = (el: HTMLElement) => drawnBounds(el, 900, surfaceHeight());
-    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' });
     fireEvent.pointerDown(separator, at(100));
     fireEvent.pointerMove(separator, at(130));
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
@@ -320,7 +316,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const separator = screen.getAllByRole('separator')[0]!;
     const surface = document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
     const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
-    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' });
     fireEvent.pointerDown(separator, at(100));
     fireEvent.pointerMove(separator, at(160));
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
@@ -340,7 +336,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const { onHeightsChange, unmount } = mountRows(column([40, 60], group(['a']), group(['c'])));
     await ready();
     const separator = screen.getAllByRole('separator')[0]!;
-    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' });
     fireEvent.pointerDown(separator, at(100));
     fireEvent.pointerMove(separator, at(160));
     fireEvent.pointerUp(separator, at(160));
@@ -448,7 +444,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     expect(sashes).toHaveLength(1);
     const [inner] = sashes;
     expect(inner!.closest('[data-dock-panel="a"]')).toBeInTheDocument();
-    fireEvent.pointerDown(inner!, { button: 0, pointerId: 1, clientY: 200 });
+    fireEvent.pointerDown(inner!, { button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse', clientY: 200 });
     fireEvent.pointerMove(document, { pointerId: 1, clientY: 250 });
     fireEvent.pointerUp(document, { pointerId: 1, clientY: 250 });
     await waitFor(() => expect(onInnerLayout).toHaveBeenCalledOnce());
@@ -641,7 +637,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 800, height: 800 } as DOMRect);
       return { view, main };
     };
-    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' });
 
     it('scrolls the page while the pointer rests in the bottom 48px, the row keeps following it, and commits once on release', async () => {
       const onHeightsChange = vi.fn();
@@ -746,7 +742,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       await ready();
       const separator = screen.getAllByRole('separator')[0]!;
       fireEvent.pointerDown(separator, at(500));
-      fireEvent.lostPointerCapture(separator);
+      fireEvent.lostPointerCapture(separator, at(500));
       fireEvent.pointerMove(separator, at(795));
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(0);

@@ -146,12 +146,12 @@ it('rebuilds cached label widths when web fonts finish with the same data and ch
 });
 
 it('measures rows at the caption size of the actual chart element', async () => {
-  const element = document.createElement('div');
-  element.style.setProperty('--text-caption', '16px');
   const measure = vi.fn((text: string, font?: string) => text === 'PM1' && font?.includes('16px') ? 64 : 30);
   setChartTextMeasurer(measure);
   try {
     await mountDeclared(rowGroupsOf('설비'));
+    const element = screen.getByRole('img');
+    element.style.setProperty('--text-caption', '16px');
     act(() => plotProps?.onReady?.({ getDom: () => element, getWidth: () => 640 } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
     expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 16, width: 72 } });
   } finally {
@@ -160,11 +160,11 @@ it('measures rows at the caption size of the actual chart element', async () => 
 });
 
 it('remeasures rows when a new drawing uses a changed caption size on the same element', async () => {
-  const element = document.createElement('div');
-  element.style.setProperty('--text-caption', '12px');
   setChartTextMeasurer((text, font) => text === 'PM1' && font.includes('16px') ? 64 : 30);
   try {
     const panel = await mountDeclared(rowGroupsOf('설비'));
+    const element = screen.getByRole('img');
+    element.style.setProperty('--text-caption', '12px');
     act(() => plotProps?.onReady?.({ getDom: () => element, getWidth: () => 640 } as unknown as Parameters<NonNullable<EChartProps['onReady']>>[0]));
     expect(plotProps!.option.yAxis).toMatchObject({ axisLabel: { fontSize: 12 } });
 

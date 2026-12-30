@@ -171,6 +171,7 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 - 같은 `view`에 새 시간선을 연결하면 이전 시간선의 띠와 도구는 자체 보기를 조절한다. 연결한 산점도는 공유 보기를 따른다.
 - 패널 머리 통합, 높이 맞춤, 행 제어 자리와 전체 기간 띠는 [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)을 따른다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
+- `useTimelineView({ initial: { rowHeight: 40 }, timeOf: view })`는 `view`와 시간과 되돌리기 기록을 공유하고 각 보기의 행은 따로 유지한다. 처음 시간은 공유하는 원래 보기에 지정한다.
 - `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
 - 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 전체 기간 띠의 창을 끌 때는 움직이는 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.

@@ -247,19 +247,19 @@ function HideableDialogExtension() {
   </>;
 }
 
-it('keeps the editor visible when an owned dialog closes by becoming hidden', () => {
+it('keeps the editor visible when an owned dialog closes by becoming hidden', async () => {
+  const user = userEvent.setup();
   const update = renderExtensionPage(<HideableDialogExtension />, { workspace: false });
   openPageEditor();
   const opener = screen.getByRole('button', { name: '대화상자 열기' });
-  fireEvent.pointerDown(opener);
-  fireEvent.click(opener);
+  await user.click(opener);
   const dialog = screen.getByRole('dialog', { name: '숨길 수 있는 대화상자' });
   const hide = within(dialog).getByRole('button', { name: '숨기기' });
   expect(hide).toHaveFocus();
 
   update(true);
   expect(hide).toHaveFocus();
-  fireEvent.click(hide);
+  await user.click(hide);
   expect(dialog).not.toBeVisible();
   expect(opener).toBeVisible();
   expect(screen.queryByRole('dialog', { name: pageEditorName })).toBeNull();

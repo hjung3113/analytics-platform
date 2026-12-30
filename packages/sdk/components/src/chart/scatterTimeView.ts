@@ -193,7 +193,7 @@ export function bindScatterTimeView(
       const anchorTime = current[0] + (current[1] - current[0]) * ratio;
       next = zoomTimeRange(current, wheelZoomFactor(turn), ratio, limits.domain, limits.leastSpan, anchorTime);
     }
-    store.set({ time: next }, { by: 'person', run: 'wheel' });
+    store.setShown({ time: next }, { by: 'person', run: 'wheel' });
   }
 
   const unsubFrame = store.subscribe(() => { updateBehind(); }, { when: 'frame' });

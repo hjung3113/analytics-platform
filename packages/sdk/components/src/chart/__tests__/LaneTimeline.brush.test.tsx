@@ -61,8 +61,8 @@ it('a drag in brush mode picks the time range under the pointer, in either direc
   expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toContain('선택 구간: t50–t300');
   // The range is drawn on the overlay as the 2px selection outline across the plot.
   expect(context.strokeRect).toHaveBeenCalledWith(162, 1, 250, expect.any(Number));
-  fireEvent.pointerDown(canvas(), { clientX: 150, clientY: 12, pointerId: 2, button: 0 });
-  fireEvent.pointerUp(canvas(), { clientX: 150, clientY: 12, pointerId: 2 });
+  fireEvent.pointerDown(canvas(), { clientX: 150, clientY: 12, pointerId: 1, button: 0 });
+  fireEvent.pointerUp(canvas(), { clientX: 150, clientY: 12, pointerId: 1 });
   expect(onSelectedChange).not.toHaveBeenCalled();
   expect(onChange).toHaveBeenCalledTimes(1);
 });

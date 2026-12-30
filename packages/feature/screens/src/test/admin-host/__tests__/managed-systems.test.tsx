@@ -19,6 +19,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { readAdminList } from '../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../lib/api/types';
+import { createFeatureQueryClient } from '../../../lib/query/query-client';
 import { useManagedSystemsRequestsCount } from '../../../features/admin/managed-systems/useManagedSystemsRegistry';
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { ManagedSystemsAdminPage } from '../screens';
@@ -488,6 +489,136 @@ describe('/admin/managed-systems route', () => {
     await waitFor(() => {
       expect(screen.getByTestId('create-error')).toHaveTextContent('이미 사용 중인 식별자입니다.');
     });
+  });
+
+  test.each(['held', 'failed', 'cancelled'] as const)('disarms only the acknowledged slug while the registry reread is %s', async (readState) => {
+    installFetch({ permissionState: 'approved', managedSystems: [TABLEAU] });
+    const baseFetch = globalThis.fetch;
+    const reread = holdResponse();
+    const registrations: string[] = [];
+    const powerBi = { ...TABLEAU, id: 'ms-power-bi', slug: 'power-bi', name: 'Power BI' };
+    let refreshStarted = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/managed-systems' && init?.method === 'POST') {
+        const { slug } = JSON.parse(String(init.body)) as { slug: string };
+        const duplicate = registrations.includes(slug);
+        registrations.push(slug);
+        return duplicate
+          ? jsonResponse({ code: 'conflict.duplicate_slug', message: 'slug already in use' }, 409)
+          : jsonResponse({ ...powerBi, id: `ms-${slug}`, slug }, 201);
+      }
+      if (String(input) === '/managed-systems' && registrations.length > 0) {
+        refreshStarted = true;
+        await reread.promise;
+        if (readState === 'failed') {
+          return jsonResponse({ code: 'internal.unexpected', message: 'Registry unavailable' }, 503);
+        }
+        return jsonResponse({ items: [TABLEAU, powerBi], total: 2 });
+      }
+      return baseFetch(input, init);
+    });
+    const { router } = buildHarness({ initialPath: '/admin/managed-systems' });
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    async function openRegistration() {
+      fireEvent.click(await screen.findByTestId('ms-register-button'));
+      fireEvent.change(await screen.findByTestId('create-slug'), { target: { value: 'power-bi' } });
+      fireEvent.change(screen.getByTestId('create-name'), { target: { value: 'Power BI' } });
+    }
+
+    try {
+      await screen.findByTestId('managed-system-row-tableau');
+      await openRegistration();
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await waitFor(() => expect(refreshStarted).toBe(true));
+      expect(screen.queryByTestId('ms-register-dialog') === null).toBe(true);
+      if (readState === 'failed') {
+        await act(async () => reread.release());
+        await screen.findByTestId('ms-list-error');
+      }
+      if (readState === 'cancelled') {
+        await act(async () => client.cancelQueries({
+          queryKey: ['managed-systems', { includeArchived: false }],
+          exact: true,
+        }));
+      }
+      if (readState !== 'held') {
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+      }
+
+      await openRegistration();
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await act(async () => { await Promise.resolve(); });
+      expect(registrations).toEqual(['power-bi']);
+
+      fireEvent.change(screen.getByTestId('create-slug'), { target: { value: 'metabase' } });
+      fireEvent.change(screen.getByTestId('create-name'), { target: { value: 'Metabase' } });
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await waitFor(() => expect(registrations).toEqual(['power-bi', 'metabase']), {
+        onTimeout: (error) => error,
+        timeout: 2_000,
+      });
+    } finally {
+      await act(async () => reread.release());
+    }
+  });
+
+  test('blocks only the acknowledged slug before the first registry answer', async () => {
+    installFetch({ permissionState: 'approved', managedSystems: [] });
+    const baseFetch = globalThis.fetch;
+    const registry = holdResponse();
+    const registrations: string[] = [];
+    let reads = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/managed-systems') return baseFetch(input, init);
+      if (init?.method === 'POST') {
+        const { slug } = JSON.parse(String(init.body)) as { slug: string };
+        registrations.push(slug);
+        return jsonResponse({ ...TABLEAU, id: `ms-${slug}`, slug }, 201);
+      }
+      reads += 1;
+      await registry.promise;
+      return jsonResponse({ items: [], total: 0 });
+    });
+    const { router } = buildHarness({ initialPath: '/admin/managed-systems' });
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    async function openRegistration() {
+      fireEvent.click(await screen.findByTestId('ms-register-button'));
+      fireEvent.change(await screen.findByTestId('create-slug'), { target: { value: 'power-bi' } });
+      fireEvent.change(screen.getByTestId('create-name'), { target: { value: 'Power BI' } });
+    }
+
+    try {
+      await waitFor(() => expect(reads).toBe(1));
+      await openRegistration();
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await waitFor(() => expect(reads).toBe(2));
+      expect(screen.queryByTestId('ms-register-dialog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('managed-system-row-power-bi')).not.toBeInTheDocument();
+
+      await openRegistration();
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await act(async () => {});
+      expect(registrations).toEqual(['power-bi']);
+      expect(screen.getByTestId('create-submit')).toBeDisabled();
+
+      fireEvent.change(screen.getByTestId('create-slug'), { target: { value: 'metabase' } });
+      fireEvent.click(screen.getByTestId('create-submit'));
+      await waitFor(() => expect(registrations).toEqual(['power-bi', 'metabase']));
+    } finally {
+      await act(async () => registry.release());
+    }
   });
 
   test('C3: late stale re-read after closing with 버리기 does not reopen the edit dialog', async () => {

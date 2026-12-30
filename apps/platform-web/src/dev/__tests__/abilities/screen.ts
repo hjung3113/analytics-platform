@@ -1,7 +1,7 @@
 /** Reads and drives the mounted screen by what a user sees: names, text, tables, marks, layers and the address. */
 import { act, fireEvent } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import type { mockEchartsCanvas } from '@ap/components/testing/engines';
 import { atStart, goBack, settle, until } from './test-support';
 import type { Counts, Drawn, Facts, Mark, MarkName, Row, Sheet } from './subject';
@@ -12,6 +12,7 @@ export const BUTTONS = 'button,[role="button"]';
 const ITEMS = '[role="menuitem"],[role="menuitemradio"],[role="option"]';
 export const LAYERS = '[role="dialog"],[role="menu"],[role="alertdialog"]';
 const TABLES = 'table,[role="table"],[role="grid"]';
+const computedStyle = window.getComputedStyle.bind(window);
 const GONE = '[inert],[hidden],[style*="display: none"],[style*="visibility: hidden"],[class~="invisible"],[class~="hidden"]:not([class*=":"]),details:not([open]) > :not(summary)';
 /** The one rule for what is on the screen: neither the element nor anything around it is gone. Every read below goes through it. */
 const shown = (element: Element) => !element.closest(GONE);
@@ -277,9 +278,16 @@ export class Screen {
   async setDate(label: string, value: string) { fireEvent.change(this.get('input', label), { target: { value } }); await settle(); }
   /** Moves with Tab until `target` has the focus. */
   async tabTo(target: () => HTMLElement) {
-    // A control that is focused for the user but left out of the Tab order is not reached.
-    for (let stop = 0; stop < 80; stop++) { const wanted = target(); if (document.activeElement === wanted && wanted.tabIndex >= 0) return; await this.user.tab(); }
-    throw new Error(`Tab does not reach ${nameOf(target())}`);
+    // Tab and native focus must agree on hidden ancestors. Restore the cascade while
+    // tabbing so user-event also sees the browser's default styles.
+    await vi.mocked(window.getComputedStyle).withImplementation(computedStyle, async () => {
+      for (let stop = 0; stop < 80; stop++) {
+        const wanted = target();
+        if (document.activeElement === wanted && wanted.tabIndex >= 0) return;
+        await this.user.tab();
+      }
+      throw new Error(`Tab does not reach ${nameOf(target())}`);
+    });
   }
   async back() {
     await act(goBack);

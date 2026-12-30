@@ -167,19 +167,13 @@ describe('variant A toolbar', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return { width: this.hasAttribute('data-toolbar-row') ? width : this.hasAttribute('data-toolbar-control') ? 28 : 16, height: 28, x: 0, y: 0, top: 0, bottom: 28, left: 0, right: width, toJSON() {} };
     });
-    const computed = window.getComputedStyle.bind(window);
-    vi.spyOn(window, 'getComputedStyle').mockImplementation(element => {
-      const style = computed(element);
-      return new Proxy(style, { get: (target, key) => {
-        if (key === 'marginLeft' && element.classList.contains('ml-1')) return '4px';
-        if (element.hasAttribute('data-toolbar-row')) {
-          if (key === 'columnGap') return '4px';
-          if (key === 'paddingLeft' || key === 'paddingRight') return '8px';
-        }
-        return Reflect.get(target, key);
-      } });
-    });
-    const { container } = render(<ToolbarRow row={1} controls={['first', 'second', 'last'].map((id, index) => ({ id, group: index === 0 ? 0 : 1, control: <Button>{id}</Button>, overflow: id }))} />);
+    const { container } = render(<>
+      <style>{`
+        [data-toolbar-row] { column-gap: 4px; padding-inline: 8px; }
+        [data-toolbar-row] > .ml-1 { margin-left: 4px; }
+      `}</style>
+      <ToolbarRow row={1} controls={['first', 'second', 'last'].map((id, index) => ({ id, group: index === 0 ? 0 : 1, control: <Button>{id}</Button>, overflow: id }))} />
+    </>);
     const controls = [...container.querySelectorAll('[data-toolbar-control]')];
     expect(controls.map(control => control.getAttribute('data-toolbar-visible'))).toEqual(['true', 'true', 'true']);
     width = 111;
