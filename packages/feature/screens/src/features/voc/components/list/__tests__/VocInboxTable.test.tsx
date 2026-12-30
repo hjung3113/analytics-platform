@@ -65,6 +65,11 @@ afterEach(() => {
 });
 
 describe('VOC inbox list (#4765)', () => {
+  it('names the open button by the number when the saved title is blank', () => {
+    renderInbox([{ title: '   ' }]);
+    expect(within(dataRow()).getByRole('button', { name: 'VOC-001' })).toBeDefined();
+  });
+
   it.each([
     ['received', '접수됨', false], ['reviewing', '검토 중', false], ['assigned', '담당자 배정됨', false], ['progress', '처리 중', false],
     ['prep', '해결 준비 중', false], ['resolved', '해결됨', false], ['reopened', '다시 처리 중', true], ['closed', '종료됨', false],
