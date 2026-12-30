@@ -25,6 +25,7 @@ import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
 import * as React from 'react';
+import { isFindingFinished } from '../../finding-status';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
 import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 
@@ -185,9 +186,7 @@ export function useFindingDetailController(
     !canWrite ||
     !confirmed ||
     markNotActionableBusy ||
-    confirmed.status === 'not_actionable' ||
-    confirmed.status === 'converted' ||
-    confirmed.status === 'archived';
+    isFindingFinished(confirmed.status);
 
   return {
     sections: DETAIL_SECTIONS,

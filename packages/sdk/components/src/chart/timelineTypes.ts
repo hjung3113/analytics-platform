@@ -46,7 +46,7 @@ export type TimelineData = {
   chunks: readonly TimelineChunk[];
   /** Missing-data intervals drawn as hatched regions, optionally scoped to specific `rowIds`. */
   gaps?: readonly { from: number; to: number; rowIds?: readonly string[] }[];
-  /** Times whose chunk could not be read (epoch ms). A time without a chunk that is not in here is still loading. */
+  /** Times whose chunk could not be read (epoch ms), shared by all row bases. */
   failed?: readonly { from: number; to: number }[];
 };
 
@@ -70,7 +70,9 @@ export type TimelineRows = {
    * that will be created clashes with an original row id, the timeline warns once in development and draws ungrouped.
    */
   groups?: readonly { id: string; label: string }[];
-  /** Placement per chunk key; a missing key means that chunk is still loading. */
+  /** Times whose placement for these rows could not be read. Other row bases use their own failures. */
+  failed?: TimelineData['failed'];
+  /** Placement per chunk key; a missing key is loading unless that time is in the failures. */
   placements: ReadonlyMap<string, TimelinePlacement>;
 };
 

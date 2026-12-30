@@ -18,11 +18,7 @@ import { resolveActors } from '../../../lib/api/actors';
 import { useCheckQuery } from '../../../lib/query/use-read';
 import { findingRequestedTaskLinksOptions } from '../hooks/findingRequestedTaskLinksOptions';
 import { ApiError } from '../../../lib/api/types';
-import {
-  FINDING_CONFIDENCE_LABELS,
-  FINDING_SEVERITY_LABELS,
-  FINDING_STATUS_LABELS,
-} from '../../../lib/copy/enum-labels';
+import { FINDING_STATUS_LABELS } from '../../../lib/copy/enum-labels';
 import { FINDING_RESPONSIBILITY_COPY as OWNER_COPY } from '../../../lib/copy/finding-responsibility';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { LIST_SEARCH_EMPTY_LABEL, LIST_SEARCH_PLACEHOLDER } from '../../../lib/copy/list-search';
@@ -35,30 +31,23 @@ import {
   useScopedEmptyListPermission,
 } from '../../../lib/cross-system/useListDenial';
 import { formatCount } from '../../../lib/format/count';
-import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useOutsideRowClose } from '../../../lib/host/useOutsideRowClose';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { FindingDto } from '@ap/feature-shared';
-import { OutlineBadge } from '../../../ui/index';
-import { FindingStatusBadge } from '../components/FindingStatusBadge';
+import { FindingListLoadingRow, FindingListRow, FindingListTable } from '../components/FindingListTable';
 import {
   ActiveFilterBar,
-  personFallbackLabel,
-  type AvatarUser,
   Checkbox,
   ListShell,
-  ObjectRow,
   SearchInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  SkeletonRows,
-  UserAvatar,
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -558,9 +547,11 @@ function FindingsListBody({
 
       {filterBar}
       {isPending ? (
-        <div className="space-y-2 p-4" data-testid="finding-list-skeleton">
-          <SkeletonRows count={3} size="compact" />
-        </div>
+        <FindingListTable busy>
+          <FindingListLoadingRow />
+          <FindingListLoadingRow />
+          <FindingListLoadingRow />
+        </FindingListTable>
       ) : isReadDenied ? (
         <ScopedListDenialCard
           {...cardProps}
@@ -610,93 +601,21 @@ function FindingsListBody({
           />
         </div>
       ) : (
-        <div data-testid="finding-list">
-          {findings.map((finding) => {
-            const ownerName = finding.owner_actor_id ? actorsById.get(finding.owner_actor_id) : undefined;
-            return (
-              <FindingRow
-                key={finding.id}
-                finding={finding}
-                selected={selectedId === finding.id}
-                owner={ownerName ? { display_name: ownerName } : null}
-                ownerPending={actorsPending}
-                teamName={
-                  finding.owner_team_id ? (teamNamesById.get(finding.owner_team_id) ?? null) : null
-                }
-                onClick={() => onSelect(finding.id)}
-              />
-            );
-          })}
-        </div>
+        <FindingListTable>
+          {findings.map((finding) => (
+            <FindingListRow
+              key={finding.id}
+              finding={finding}
+              selected={selectedId === finding.id}
+              actorsById={actorsById}
+              actorsPending={actorsPending}
+              teamNamesById={teamNamesById}
+              onSelect={() => onSelect(finding.id)}
+            />
+          ))}
+        </FindingListTable>
       )}
     </section>
-  );
-}
-
-function FindingRow({
-  finding,
-  selected,
-  owner,
-  ownerPending,
-  teamName,
-  onClick,
-}: {
-  finding: FindingDto;
-  selected: boolean;
-  owner: AvatarUser | null;
-  ownerPending: boolean;
-  teamName: string | null;
-  onClick: () => void;
-}): React.ReactElement {
-  return (
-    <ObjectRow
-      id={finding.display_id}
-      title={finding.title}
-      selected={selected}
-      density="default"
-      severity={finding.severity}
-      onClick={onClick}
-      badges={<FindingStatusBadge status={finding.status} />}
-      meta={
-        <>
-          <span>{FINDING_SEVERITY_LABELS[finding.severity]}</span>
-          {finding.confidence !== null ? (
-            <>
-              {dot()}
-              <ConfidenceBadge displayId={finding.display_id} confidence={finding.confidence} />
-            </>
-          ) : null}
-          {dot()}
-          <span>근거 {finding.evidence_count}개</span>
-          {dot()}
-          <span>
-            {GLOSSARY.owner}:{' '}
-            {finding.owner_actor_id
-              ? personFallbackLabel({ id: finding.owner_actor_id, displayName: owner?.display_name, pending: ownerPending })
-              : finding.owner_team_id
-                ? (teamName ?? `${OWNER_COPY.team} · ${finding.owner_team_id.slice(0, 8)}`)
-                : GLOSSARY.unassigned}
-          </span>
-          {dot()}
-          <span><FeatureTimestamp at={finding.created_at} notation="list" /></span>
-        </>
-      }
-      trailing={finding.owner_actor_id ? <UserAvatar user={owner} size="sm" /> : null}
-    />
-  );
-}
-
-function ConfidenceBadge({
-  displayId,
-  confidence,
-}: {
-  displayId: string;
-  confidence: NonNullable<FindingDto['confidence']>;
-}): React.ReactElement {
-  return (
-    <OutlineBadge data-testid={`finding-confidence-badge-${displayId}`}>
-      신뢰도 · {FINDING_CONFIDENCE_LABELS[confidence]}
-    </OutlineBadge>
   );
 }
 
@@ -709,8 +628,4 @@ export function FindingEmptyDetail(): React.ReactElement {
       Finding을 선택하세요.
     </div>
   );
-}
-
-function dot() {
-  return <span className="h-1 w-1 rounded-full bg-text-muted/60" aria-hidden="true" />;
 }

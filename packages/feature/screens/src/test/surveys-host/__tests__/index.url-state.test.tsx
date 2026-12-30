@@ -110,6 +110,7 @@ interface FetchCase {
   requested: string[];
   failList?: boolean;
   namedLookups?: boolean;
+  archivedLookup?: boolean;
 }
 
 function installFetch(c: FetchCase): void {
@@ -130,6 +131,11 @@ function installFetch(c: FetchCase): void {
         : surveys;
       return jsonResponse(items);
     }
+    if (path.pathname === '/managed-systems' && c.archivedLookup && path.searchParams.get('include_archived') === 'true')
+      return jsonResponse({
+        items: [{ id: MS_1, name: '보관된 예시 시스템', archived_at: '2026-07-20T00:00:00.000Z' }],
+        total: 1,
+      });
     if (path.pathname === '/managed-systems')
       return jsonResponse({
         items: c.namedLookups ? [{ id: MS_1, name: 'Revenue Analytics' }] : [],
@@ -253,6 +259,13 @@ describe('/surveys URL state', () => {
     expect(router.state.location.search).toEqual({});
     // Rows still rendered → the closed-panel assertion is not vacuous.
     expect(screen.getByTestId(`survey-row-${S1_ID}`)).toBeInTheDocument();
+  });
+
+  test('names an archived system and distinguishes it from an unknown system in the same table', async () => {
+    renderUrlState({ requested: [], archivedLookup: true }, '/surveys');
+
+    expect(await screen.findByRole('cell', { name: /SRV-1 .*보관된 예시 시스템/ })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /SRV-2 .*알 수 없는 시스템/ })).toBeInTheDocument();
   });
 
   test('stale selected uuid not in the list is replaced away after load', async () => {

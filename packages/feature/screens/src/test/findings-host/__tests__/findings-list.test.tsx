@@ -53,39 +53,6 @@ vi.mock('@ap/ui', async () => {
         <aside data-testid="list-shell-detail-slot">{detailPanel}</aside>
       </div>
     ),
-    ObjectRow: ({
-      id,
-      title,
-      badges,
-      meta,
-      trailing,
-      severity,
-      selected,
-      onClick,
-    }: {
-      id?: string;
-      title: React.ReactNode;
-      badges?: React.ReactNode;
-      meta?: React.ReactNode;
-      trailing?: React.ReactNode;
-      severity?: string;
-      selected?: boolean;
-      onClick?: React.MouseEventHandler<HTMLButtonElement>;
-    }) => (
-      <button
-        type="button"
-        data-testid={`finding-row-${id}`}
-        data-selected={selected ? 'true' : 'false'}
-        onClick={onClick}
-      >
-        {severity ? <span data-token={`--severity-${severity}`} /> : null}
-        <span>{id}</span>
-        <span>{title}</span>
-        <span>{badges}</span>
-        <span>{meta}</span>
-        <span>{trailing}</span>
-      </button>
-    ),
     PermissionBlockedPanel: ({
       state,
       category,
@@ -104,26 +71,6 @@ vi.mock('@ap/ui', async () => {
       </div>
     ),
     Skeleton: (props: React.HTMLAttributes<HTMLDivElement>) => <div {...props} />,
-    UserAvatar: ({
-      user,
-      size,
-    }: {
-      user: { display_name: string };
-      size?: 'sm' | 'md' | 'lg';
-    }) => (
-      <span data-size={size} data-testid={`owner-avatar-${user.display_name}`}>
-        {user.display_name}
-      </span>
-    ),
-  };
-});
-vi.mock('../../../ui/index', async () => {
-  const actual = await vi.importActual<typeof import('../../../ui/index')>('../../../ui/index');
-  return {
-    ...actual,
-    OutlineBadge: ({ children, ...props }: { children: React.ReactNode }) => (
-      <span {...props}>{children}</span>
-    ),
   };
 });
 
@@ -316,7 +263,7 @@ describe('FindingsListPage', () => {
 
   it('renders the selected finding in the detail panel', async () => {
     await renderFindingsPage();
-    fireEvent.click(screen.getByTestId('finding-row-FND-101'));
+    fireEvent.click(screen.getByRole('button', { name: /^제목 결제 실패 반복 / }));
 
     // Selection is a router navigation now (?selected=…), which lands async.
     await waitFor(() =>
@@ -324,7 +271,7 @@ describe('FindingsListPage', () => {
         'finding:11111111-1111-1111-1111-111111111111',
       ),
     );
-    expect(screen.getByTestId('finding-row-FND-101')).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('finding-row-FND-101')).toHaveAttribute('aria-selected', 'true');
   });
 
   it.each([
@@ -447,14 +394,13 @@ describe('FindingsListPage', () => {
 
     const richRow = screen.getByTestId('finding-row-FND-101');
     expect(richRow.querySelector('[data-token="--severity-high"]')).toBeInTheDocument();
-    expect(screen.getByTestId('finding-confidence-badge-FND-101')).toHaveTextContent(
-      '신뢰도 · 중간',
-    );
-    expect(within(richRow).getByTestId('owner-avatar-박서연')).toHaveAttribute('data-size', 'sm');
+    expect(within(richRow).getByText('신뢰도 중간')).toBeInTheDocument();
+    expect(within(richRow).getByRole('cell', { name: '박서연' })).toBeInTheDocument();
+    expect(within(richRow).queryByText('박', { exact: true })).not.toBeInTheDocument();
 
     const nullConfidenceRow = screen.getByTestId('finding-row-FND-102');
     expect(nullConfidenceRow.querySelector('[data-token="--severity-medium"]')).toBeInTheDocument();
-    expect(screen.queryByTestId('finding-confidence-badge-FND-102')).not.toBeInTheDocument();
+    expect(within(nullConfidenceRow).getByText('신뢰도 없음')).toBeInTheDocument();
   });
 
   it.each(findingStatusSchema.options)(
@@ -464,8 +410,15 @@ describe('FindingsListPage', () => {
       const badge = within(row).getByTestId(`finding-status-badge-${status}`);
 
       expect(badge.textContent).toBe(FINDING_STATUS_LABELS[status]);
-      // rq17 Q66: the same lifecycle badge (tone dot) as the other workflow statuses.
-      expect(badge.querySelector(':scope > [data-token] > [aria-hidden="true"]')).not.toBeNull();
+      const dotClass = {
+        draft: 'border-status-internal-todo',
+        active: 'bg-status-internal-doing',
+        converted: 'bg-status-internal-done',
+        not_actionable: 'bg-accent-neutral',
+        archived: 'bg-accent-neutral',
+      }[status];
+      expect(badge.querySelector('[aria-hidden="true"]')).toHaveClass(dotClass);
+      expect(within(badge).getByText(FINDING_STATUS_LABELS[status])).toHaveClass('font-medium');
     },
   );
 
@@ -499,7 +452,7 @@ describe('FindingsListPage', () => {
       const row = await renderFindingRow({ owner_team_id: teamId });
 
       // Unresolved (resolve query pending): short-id fallback.
-      expect(row).toHaveTextContent(`팀 · ${teamId.slice(0, 8)}`);
+      expect(within(row).getByRole('cell', { name: `팀 · ${teamId.slice(0, 8)}` })).toBeInTheDocument();
 
       await act(async () => {
         resolveTeams?.(
@@ -513,7 +466,7 @@ describe('FindingsListPage', () => {
         );
       });
 
-      await waitFor(() => expect(row).toHaveTextContent('[seed] VOC owner team'));
+      expect(await within(row).findByRole('cell', { name: '팀 · [seed] VOC owner team' })).toBeInTheDocument();
       expect(row).not.toHaveTextContent(`팀 · ${teamId.slice(0, 8)}`);
     } finally {
       globalThis.fetch = originalFetch;
@@ -533,10 +486,8 @@ describe('FindingsListPage', () => {
     'renders Finding confidence %s with its shared label',
     async (confidence) => {
       const row = await renderFindingRow({ confidence });
-      const badge = within(row).getByTestId('finding-confidence-badge-FND-101');
-
-      expect(badge).toHaveTextContent(`신뢰도 · ${FINDING_CONFIDENCE_LABELS[confidence]}`);
-      expect(badge).not.toHaveTextContent(/Confidence/);
+      const fact = within(row).getByText(`신뢰도 ${FINDING_CONFIDENCE_LABELS[confidence]}`);
+      expect(fact.closest('[role="cell"]')).not.toHaveTextContent(/Confidence/);
     },
   );
 
