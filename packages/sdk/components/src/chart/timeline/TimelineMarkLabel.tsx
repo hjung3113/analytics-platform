@@ -108,6 +108,8 @@ export function TimelineMark({ ref, root, view, input }: {
     return true;
   }
 
+  function byKeyboard() { delete group.current?.dataset.byHand; }
+
   function press(event: PointerEvent<HTMLDivElement>) {
     const value = view.mark, at = frame.current, raster = at?.raster, owner = input();
     if (event.button !== 0 || event.isPrimary === false || value === null || !at || !raster || !owner) return;
@@ -136,10 +138,13 @@ export function TimelineMark({ ref, root, view, input }: {
     if (!active) { hold.finish(false); return; }
     hand.current = active;
     event.preventDefault();
+    // As on the strip, the ring is for the keyboard: a hand sees what it holds.
+    if (group.current) group.current.dataset.byHand = 'true';
     on.focus({ preventScroll: true });
   }
 
   function keyDown(event: KeyboardEvent<HTMLElement>) {
+    byKeyboard();
     const at = frame.current, raster = at?.raster;
     if (!at || !raster || event.key === 'Escape') return;
     if (event.target !== label.current && !MARK_KEYS.clear.includes(event.code)) return;
@@ -158,8 +163,8 @@ export function TimelineMark({ ref, root, view, input }: {
       style={{ '--timeline-mark-label-width': `${LABEL_WIDTH}px` } as CSSProperties}>
       <div ref={label} role="slider" tabIndex={0} aria-label={m('timelineMark')} aria-valuetext={none}
         aria-describedby={helpId}
-        onPointerDown={press}
-        className="flex h-6 w-(--timeline-mark-label-width) select-none items-center justify-center rounded border border-transparent text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus-ring group-data-[marked=true]/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:cursor-ew-resize group-data-[marked=true]/time-mark:touch-none group-data-[marked=true]/time-mark:border-chart-selection-outline group-data-[marked=true]/time-mark:bg-surface-card">
+        onPointerDown={press} onBlur={byKeyboard}
+        className="flex h-6 w-(--timeline-mark-label-width) select-none items-center justify-center rounded border border-transparent text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus-ring group-data-[by-hand=true]/time-mark:outline-none group-data-[marked=true]/time-mark:pointer-events-auto group-data-[marked=true]/time-mark:cursor-ew-resize group-data-[marked=true]/time-mark:touch-none group-data-[marked=true]/time-mark:border-chart-selection-outline group-data-[marked=true]/time-mark:bg-surface-card">
         <span ref={text} aria-hidden className="invisible group-data-[marked=true]/time-mark:visible" />
       </div>
       <div aria-hidden className="invisible absolute left-(--timeline-mark-pointer) top-full -translate-x-1/2 border-x-4 border-t-4 border-x-transparent border-t-chart-selection-outline group-data-[marked=true]/time-mark:visible" />

@@ -277,6 +277,20 @@ it('keeps bar choice, tooltip, range and context menu active at the time under t
   expect(onRangeChange).toHaveBeenLastCalledWith([69_000, 94_000]);
 });
 
+it('shows the focus ring for the keyboard and not for the hand that holds the label', () => {
+  setup();
+  press(document.querySelector('canvas[aria-hidden]')!, 300); flush();
+  const byHand = () => slider().parentElement!.dataset.byHand;
+  press(slider(), 300, 320); flush();
+  expect(document.activeElement).toBe(slider());
+  expect(byHand()).toBe('true');
+  key(slider(), 'ArrowRight'); flush();
+  expect(byHand()).toBeUndefined();
+  press(slider(), 300, 320); flush();
+  act(() => { slider().blur(); slider().focus(); });
+  expect(byHand()).toBeUndefined();
+});
+
 it('restores the pre-drag mark when hidden and paints it again when reopened', () => {
   const view = new TimelineViewStore();
   const panel = (hidden = false) => <div hidden={hidden}>{tree(view, { timeMark: true })}</div>;
