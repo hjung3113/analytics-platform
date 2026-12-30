@@ -1063,8 +1063,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (next.rowPresentation?.plotNotes !== last.rowPresentation?.plotNotes) named = '';
       host.schedule();
     }
-    if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes ||
-        next.describeBar !== last.describeBar || next.describeBarAsName !== last.describeBarAsName) host.schedule();
+    if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
+    if (drawn?.layout === next.layout && drawn.paint === next.paint &&
+        (next.describeBar !== drawn.describeBar || next.describeBarAsName !== drawn.describeBarAsName)) {
+      drawn.describe = next.describe;
+      drawn.describeBar = next.describeBar;
+      drawn.describeBarAsName = next.describeBarAsName;
+      host.refreshTooltip();
+    }
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.layout !== last.layout || timeBoundsChanged) {

@@ -4569,6 +4569,20 @@ it('keeps describing the same selected bar as its row placement changes', () => 
   expect(screen.getByRole('status').textContent).toBe('');
 });
 
+it('refreshes bar descriptions without touching the canvases', () => {
+  const { rerender } = shown({ describeBar: id => `old name ${id}` });
+  fireEvent.pointerMove(canvas(), point(60, 0));
+  flush();
+  expect(screen.getByRole('tooltip')).toHaveTextContent('old name b');
+  for (const description of ['old name', 'new name']) {
+    logs.forEach(ops => { ops.length = 0; });
+    rerender(tree({ describeBar: id => `${description} ${id}` }));
+    flush();
+    expect(screen.getByRole('tooltip')).toHaveTextContent(`${description} b`);
+    expect([...logs.values()].flat()).toHaveLength(0);
+  }
+});
+
 it('refreshes an open bar tooltip without resetting the keyboard place or folded group', () => {
   const view = new TimelineViewStore();
   const groupedRows = { ...rows, rows: rows.rows.map((row, i) => i === 1 ? { ...row, group: 'g' } : row),

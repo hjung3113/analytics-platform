@@ -55,6 +55,9 @@ export function useWaferRows(
     }
     return parts;
   }, [descriptors, rawParts]);
+  const versionChanged = useMemo(() => new Set(Array.from(linkParts)
+    .filter(([, part]) => part.status === 'failed' && part.response.message === 'chunk_version_changed')
+    .map(([key]) => key)), [linkParts]);
   const denied: ApiResponse<ColumnarRows> | undefined = visitDenial ??
     (linkRead.status === 'denied' ? linkRead.response : undefined);
   // Keep the descriptors of completed reads under the same identity. The kernel owns their results.
@@ -70,7 +73,8 @@ export function useWaferRows(
   const unavailable = denied ? 'denied' : visits.status === 'visits-failed' ? 'visits-failed' : 'loading';
   const join = useMemo(() => {
     const cache = new WeakMap<MccChunkPart, { part: LinkPart; result: WaferChunk | WaferLinkState }>();
-    return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined): WaferChunk | WaferLinkState => {
+    return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
+      if (changed) return { status: 'links-failed' };
       if (!answer || !part || part.status === 'reading' || part.status === 'waiting') return { status: unavailable };
       const entry = cache.get(bar);
       if (entry?.part === part) return entry.result;
@@ -90,13 +94,13 @@ export function useWaferRows(
       const bar = bars?.get(key);
       if (bar?.status !== 'ready') continue;
       const link = linkParts.get(key);
-      const result = join(bar, link);
+      const result = join(bar, link, versionChanged.has(key));
       chunks.set(key, result);
       if ('placement' in result) placements.set(key, result.placement);
       if (result.status === 'visits-failed' || result.status === 'links-failed' || result.status === 'missing-visit') {
         const { from, to } = bar.data.chunk;
         failures.push({ from, to });
-        if (result.status === 'missing-visit' || link?.status === 'failed' && link.response.message === 'chunk_version_changed') {
+        if (result.status === 'missing-visit' || versionChanged.has(key)) {
           needsSummary = true;
         } else if (result.status === 'links-failed') {
           lost.push(key);
@@ -104,15 +108,16 @@ export function useWaferRows(
       }
     }
     return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost };
-  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice]);
+  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.
     const reread: string[] = [];
     for (const key of keys) {
+      if (versionChanged.has(key)) continue;
       const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
-      if (part?.status === 'failed' && part.response.outcome !== 'too_large' && part.response.message !== 'chunk_version_changed') linkRead.retry(id);
+      if (part?.status === 'failed' && part.response.outcome !== 'too_large') linkRead.retry(id);
       else reread.push(key);
     }
     if (reread.length) setAttempts(current => {
@@ -125,7 +130,7 @@ export function useWaferRows(
     linkRead.retry();
     visits.read.retry();
   };
-  return { ...picture, model, denied, linkParts, retry, retryAccess };
+  return { ...picture, model, denied, linkParts, versionChanged, retry, retryAccess };
 }
 
 export function useWaferStart(

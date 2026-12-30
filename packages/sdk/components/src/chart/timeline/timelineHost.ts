@@ -380,14 +380,17 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       }
       return;
     }
-    const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
-    const hit = containsPlotPoint(next, x, y) ? hoverAt(x, y, next) : null;
+    recheckTooltip(next, hoverPoint, resized);
+  }
+  function recheckTooltip(frame: TimelineFrame, point: NonNullable<typeof hoverPoint>, resized = false) {
+    const bounds = canvas.getBoundingClientRect(), x = point.clientX - bounds.left, y = point.clientY - bounds.top;
+    const hit = containsPlotPoint(frame, x, y) ? hoverAt(x, y, frame) : null;
     if (!hit || hit.text === null) { dropHover(); return; }
     hoverOfFrame = hit.ofFrame;
     tooltip.hidden = false;
     const renewed = lastHover !== hit.text;
     if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
-    if (renewed || resized) placeTooltip(hoverPoint.clientX, hoverPoint.clientY);
+    if (renewed || resized) placeTooltip(point.clientX, point.clientY);
   }
   function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { gutter, plotWidth } = next, x = timelineX(next);
@@ -662,6 +665,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     /** The texts of the ticks are others: the rows stay as they are. */
     redrawAxis() { axisDirty = true; request(); },
     resize, openBox,
+    /** Description changes can reuse the current hit without repainting the plot. */
+    refreshTooltip() {
+      if (drawn && hoverOfFrame === 'recheck' && hoverPoint && !drag) recheckTooltip(drawn, hoverPoint);
+    },
     /** Whether the box could be seen when it was last looked at. */
     boxOpen: () => boxOpen,
     setView, inBounds, zoom, clearHover, closeTooltip, dropDrag, letDragGo,

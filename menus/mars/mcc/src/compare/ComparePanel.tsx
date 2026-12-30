@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search } from 'lucide-react';
 import { LoadingBlock, PanelOptions, SegmentedRadio, Timeline, useTimelineView, type PanelOption, type TimelineProps } from '@ap/components';
 import { formatDateTime, formatNumber } from '@ap/contracts';
@@ -46,6 +46,7 @@ type Props = {
   onAdd: (visitId: string, barId?: string) => void;
   onJump: (bar: JumpBar, trigger: HTMLButtonElement) => void;
   onReloadSummary: () => void;
+  accessNotice: ReactNode;
   summary: MccSummary;
   owner: string;
   domain: readonly [number, number];
@@ -67,7 +68,7 @@ const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
 const stayKey = ({ moduleType, visit }: Pick<ComparePlace, 'moduleType' | 'visit'>) => JSON.stringify([moduleType, visit]);
 
 export default function ComparePanel({
-  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, onJump, onReloadSummary, summary, owner, domain, opening,
+  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, onJump, onReloadSummary, accessNotice, summary, owner, domain, opening,
 }: Props) {
   const m = useMessages(MCC_COMPARE_MESSAGES);
   const mainText = useMessages(MCC_MESSAGES);
@@ -309,7 +310,7 @@ export default function ComparePanel({
   }, [align, layers.lanes, m, rows]);
 
   const denied = source.status === 'denied' || lots.some(lot => lot.denied);
-  if (denied) return <p role="alert" className="p-3 text-text-warning-label">{m('forbidden')}</p>;
+  if (denied) return accessNotice;
 
   const knownSource = source.status === 'linked';
   const addLotKey = state.lots.length === 0 ? 'addFirstLot' : state.lots.length === 1 ? 'addLot' : 'replaceLot';
@@ -473,8 +474,10 @@ export default function ComparePanel({
           {outside && <span className="ms-auto">{m('outside')}</span>}
         </div>}
       </div>
-      {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{m(sourceMessage[source.status])}
+      {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : m(sourceMessage[source.status])}
         {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
+        {source.status === 'version-changed' && <> <Button type="button" variant="link" size="toolbar"
+          onClick={onReloadSummary}>{mainText('refreshSummary')}</Button></>}
         {(source.status === 'none' || source.status === 'unknown') && <> · {m('chooseAnotherBar')}</>}
       </span>}
       {sameLot && <span>{m('sameLot')}</span>}
