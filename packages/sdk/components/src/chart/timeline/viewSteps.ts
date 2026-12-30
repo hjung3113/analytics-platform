@@ -38,8 +38,9 @@ export function stepFor<Owner>(
   kind: ViewRun,
   domain: Time = null,
   effectiveBefore = before,
+  trackTime = true,
 ): ViewStep<Owner> | undefined {
-  const time = timeChanged(effectiveBefore.time, now.time, domain);
+  const time = trackTime && timeChanged(effectiveBefore.time, now.time, domain);
   const trackTop = kind === 'move' || kind === 'reveal';
   if (!time && !rowsChanged(effectiveBefore, now, trackTop)) return;
   return {
@@ -57,7 +58,10 @@ export class ViewSteps<Owner> {
   #steps: ViewStep<Owner>[] = [];
 
   has(visible: (step: ViewStep<Owner>) => boolean) {
-    return this.#steps.some(visible);
+    for (let index = this.#steps.length - 1; index >= 0; index--) {
+      if (visible(itemAt(this.#steps, index))) return true;
+    }
+    return false;
   }
 
   record(step: ViewStep<Owner>) {

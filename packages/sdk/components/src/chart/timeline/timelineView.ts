@@ -25,7 +25,7 @@ export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
 type HoldKind = 'drag' | 'overview' | 'mark';
-type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
+type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; trackTime: boolean; timer?: ReturnType<typeof setTimeout> };
 export type ViewHold = { start: () => boolean; finish: (cancel: boolean) => void };
 /** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
 export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?: number };
@@ -249,38 +249,38 @@ export class TimelineViewStore implements TimelineView {
     if (run === 'wheel' && this.#hold) return;
     if (this.#target) { this.#target.apply(next, by, run); return; }
     const { time, ...rows } = next;
-    const mounted = time === undefined ? null : this.#time.mounted;
-    if (mounted && rows.rowHeight === undefined && rows.topRowId === undefined) {
+    const mounted = this.#time.mounted;
+    const localTime = mounted ? undefined : time;
+    if (mounted && time !== undefined) {
       mounted.set({ time }, { by, run });
-      return;
     }
-    (mounted ?? this).during(() => this.during(() => {
+    if (localTime === undefined && rows.rowHeight === undefined && rows.topRowId === undefined) return;
+    this.during(() => {
       this.#syncRows();
-      this.begin(run ?? 'move', by);
+      this.begin(run ?? 'move', by, localTime !== undefined);
       if (rows.topRowId !== undefined) this.#place = { part: 0, wanted: null };
-      // The mounted renderer applies the time and the caller records the act with its own rows.
-      mounted?.set({ time }, { run });
       const state = { ...this.get(), ...rows };
-      if (!mounted && time !== undefined) state.time = time;
+      if (localTime !== undefined) state.time = localTime;
       if (run === 'wheel' && typeof rows.rowHeight === 'number') state.rowHeight = handRowHeight(rows.rowHeight);
       this.report(state);
       if (!run) this.end('move');
-    }));
+    });
   }
-  begin(kind: ViewRun, by: MovedBy = 'person'): boolean {
+  begin(kind: ViewRun, by: MovedBy = 'person', trackTime = true): boolean {
     if (this.#hold && (kind === 'wheel' || kind === 'back' || kind.startsWith('key:'))) return false;
     this.cancelHold();
-    this.#begin(kind, by);
+    this.#begin(kind, by, trackTime);
     return true;
   }
-  #begin(kind: ViewRun, by: MovedBy = 'person'): void {
+  #begin(kind: ViewRun, by: MovedBy = 'person', trackTime = true): void {
     this.during(() => {
       let run = this.#run;
-      if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by) {
+      if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by || run.trackTime !== trackTime) {
         if (kind !== 'overview') this.#followOverview = false;
         this.end();
         const state = this.#read();
-        run = { kind, by, before: this.#effective() };
+        const before = by === 'person' && kind !== 'back' ? this.#effective() : state;
+        run = { kind, by, before, trackTime };
         this.#run = run;
         if (kind !== 'reveal') this.#notice('start', by, state);
       }
@@ -297,7 +297,7 @@ export class TimelineViewStore implements TimelineView {
       this.#run = null;
       clearTimeout(run.timer);
       const state = this.#read();
-      const step = record && this.#rowsAreCurrent() && this.#stepFor(run, this.#effective());
+      const step = record && this.#rowsAreCurrent() && this.#stepFor(run);
       if (step) this.#time.steps.record(step);
       if (run.kind !== 'reveal') this.#notice('end', run.by, state);
       this.refreshSteps();
@@ -366,20 +366,23 @@ export class TimelineViewStore implements TimelineView {
   #effective(saved?: TimelineViewState) {
     return this.#target?.effective(saved) ?? saved ?? this.get();
   }
-  #stepFor(run: Run, current: TimelineViewState) {
+  #stepFor(run: Run, current = () => this.#effective()) {
     if (run.by !== 'person' || run.kind === 'back') return;
-    return stepFor(this, run.before, current, run.kind, this.limits?.domain, this.#effective(run.before));
+    return stepFor(this, run.before, current(), run.kind, this.limits?.domain, this.#effective(run.before), run.trackTime);
   }
-  #timeToRestore(step: ViewStep<TimelineViewStore>, now: TimelineViewState): ViewRange | undefined {
-    if (step.time === undefined) return;
-    const time = this.#effective({ ...now, time: step.time }).time;
-    if (timeChanged(time, now.time, this.limits?.domain)) return time;
-  }
-  #rowsToRestore(step: ViewStep<TimelineViewStore>): ViewRows | undefined {
-    const rows = step.rows;
-    if (!rows) return;
-    const now = rows.owner.#effective();
-    if (rowsChanged(rows.owner.#effective({ ...now, ...rows.before }), now, true)) return rows.before;
+  #restore(step: ViewStep<TimelineViewStore>, current: () => TimelineViewState): Partial<TimelineViewState> | undefined {
+    const rows = step.rows?.owner === this ? step.rows.before : undefined;
+    if (step.time === undefined && !rows) return;
+    const now = current();
+    const saved = this.#effective({ ...now, ...rows, time: step.time === undefined ? now.time : step.time });
+    const time = step.time !== undefined && timeChanged(saved.time, now.time, this.limits?.domain);
+    const height = rows && saved.rowHeight !== now.rowHeight;
+    const top = rows && saved.topRowId !== now.topRowId;
+    if (time || height || top) return {
+      ...(time && { time: saved.time }),
+      ...(height && { rowHeight: saved.rowHeight }),
+      ...(top && { topRowId: rows.topRowId }),
+    };
   }
   #canGoBack(): boolean {
     const run = this.#rowsAreCurrent() ? this.#run : null;
@@ -387,33 +390,28 @@ export class TimelineViewStore implements TimelineView {
     let state: TimelineViewState | undefined;
     const current = () => state ??= this.#effective(draft ? run.before : undefined);
     // Undo can finish an open run first. A draft supplies its own step only when it is committed.
-    return Boolean(run && !draft && this.#stepFor(run, current())) ||
-      this.#time.steps.has(step => this.#timeToRestore(step, current()) !== undefined ||
-        (step.rows?.owner === this && rowsChanged(this.#effective({ ...current(), ...step.rows.before }), current(), true)));
+    return Boolean(run && !draft && this.#stepFor(run, current)) ||
+      this.#time.steps.has(step => this.#restore(step, current) !== undefined);
   }
   refreshSteps() { this.#time.changes.send(undefined); }
   back(): Partial<TimelineViewState> | undefined {
     if (this.#hold) return;
     this.#syncRows();
     this.end();
-    const now = this.#effective();
+    let now: TimelineViewState | undefined;
+    const current = () => now ??= this.#effective();
+    let next: Partial<TimelineViewState> | undefined;
     const before = this.#time.steps.back(saved => {
-      if (this.#timeToRestore(saved, now) !== undefined) return 'visible';
-      if (!this.#rowsToRestore(saved)) return 'unchanged';
-      return saved.rows?.owner === this ? 'visible' : 'hidden';
+      next = this.#restore(saved, current);
+      if (next) return 'visible';
+      const rows = saved.rows;
+      return rows && rows.owner !== this && rowsChanged(rows.before, rows.owner.get(), true) ? 'hidden' : 'unchanged';
     });
-    if (!before) { this.refreshSteps(); return; }
-    const next: Partial<TimelineViewState> = {};
-    const time = this.#timeToRestore(before, now);
-    if (time !== undefined) next.time = time;
-    if (before.rows) {
+    if (before?.rows && before.rows.owner !== this) {
       const { owner, before: rows } = before.rows;
-      if (owner === this) Object.assign(next, rows);
-      else {
-        owner.#syncRows();
-        owner.#keepRows(rows);
-        owner.#place = { part: 0, wanted: null };
-      }
+      owner.#syncRows();
+      owner.#keepRows(rows);
+      owner.#place = { part: 0, wanted: null };
     }
     this.refreshSteps();
     return next;

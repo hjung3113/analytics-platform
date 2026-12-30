@@ -300,7 +300,7 @@ it('centers 16 px wafer pairs on both sides and gives up the upper line first', 
 });
 
 function recordCompareFrames(width = 800) {
-  const labels = new Map<HTMLCanvasElement, { text: string; y: number }[]>();
+  const labels = new Map<HTMLCanvasElement, { text: string; x: number; y: number }[]>();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() =>
     DOMRect.fromRect({ width, height: 300 }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
@@ -309,9 +309,9 @@ function recordCompareFrames(width = 800) {
         if (method === 'measureText') return (value: string) => ({ width: value.length * 6 });
         if (method === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
         if (method === 'clearRect') return () => labels.set(this, []);
-        if (method === 'fillText') return (text: string, _x: number, y: number) => {
+        if (method === 'fillText') return (text: string, x: number, y: number) => {
           const entries = labels.get(this) ?? [];
-          entries.push({ text, y });
+          entries.push({ text, x, y });
           labels.set(this, entries);
         };
         return () => {};
@@ -323,6 +323,10 @@ function recordCompareFrames(width = 800) {
     clear: () => labels.clear(),
     timelineLabels: () => [...plot()?.querySelectorAll('canvas') ?? []].flatMap(canvas => labels.get(canvas) ?? []).map(({ text }) => text),
     labels: () => visible().map(({ text }) => text),
+    timeTicks: () => {
+      const axis = compare()?.querySelector('canvas');
+      return (axis ? labels.get(axis) ?? [] : []).filter(({ text }) => /^\d+(?:\.\d+)?초$/u.test(text));
+    },
     positions: (value: string) => visible().filter(({ text }) => text === value).map(({ y }) => y),
     pitch: () => compare()?.querySelector<HTMLElement>('.overflow-y-auto > .relative')?.style.height,
   };
@@ -1082,8 +1086,11 @@ it.each(['time only', 'time across a hidden height step'] as const)('undoes Lot 
     expect(frames.labels()).toContain('30초');
     expect(frames.pitch()).toBe('40px');
   });
+  const wholeTime = frames.timeTicks();
   zoom();
   await available(true);
+  await wait(() => expect(frames.timeTicks()).not.toEqual(wholeTime));
+  const lotZoom = frames.timeTicks();
   expect(frames.pitch()).toBe('40px');
   if (history !== 'time only') {
     act(() => {
@@ -1097,13 +1104,18 @@ it.each(['time only', 'time across a hidden height step'] as const)('undoes Lot 
   await wait(() => expect(frames.pitch()).toBe('80px'));
   await available(true);
   if (history !== 'time only') {
-    zoom(); back();
+    await wait(() => expect(frames.timeTicks()).toEqual(lotZoom));
+    zoom();
+    await wait(() => expect(frames.timeTicks()).not.toEqual(lotZoom));
+    back();
     await available(true);
+    await wait(() => expect(frames.timeTicks()).toEqual(lotZoom));
   }
   back();
   await available(false);
   await wait(() => {
     expect(frames.labels()).toContain('30초');
+    expect(frames.timeTicks()).toEqual(wholeTime);
     expect(frames.pitch()).toBe('80px');
   });
   click('Lot 비교');
@@ -1122,6 +1134,8 @@ it.each(['rows only', 'rows and time'] as const)('undoes a Lot step with %s in i
   const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
   const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
   await wait(() => expect(frames.pitch()).toBe('40px'));
+  await wait(() => expect(frames.timeTicks().map(({ text }) => text)).toContain('30초'));
+  const wholeTime = frames.timeTicks();
   if (parts === 'rows only') {
     act(() => {
       for (const event of ['keydown', 'keyup']) {
@@ -1137,7 +1151,14 @@ it.each(['rows only', 'rows and time'] as const)('undoes a Lot step with %s in i
   await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(40));
   click('wafer 비교');
   await available(parts === 'rows and time');
-  if (parts === 'rows and time') act(() => undo()?.click());
+  if (parts === 'rows and time') {
+    await wait(() => {
+      expect(frames.timeTicks().length).toBeGreaterThan(0);
+      expect(frames.timeTicks()).not.toEqual(wholeTime);
+    });
+    act(() => undo()?.click());
+    await wait(() => expect(frames.timeTicks()).toEqual(wholeTime));
+  }
   await wait(() => expect(frames.pitch()).toBe('80px'));
   click('Lot 비교');
   await available(parts === 'rows only');

@@ -1800,6 +1800,23 @@ describe('undoing the view', () => {
     expect(view.get()).toEqual(before);
   });
 
+  it.each([false, true])('keeps the partial top row when undoing a height wheel (after zoom: %s)', zoomFirst => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    if (zoomFirst) zoom();
+    scroll.scrollTop = 30; fireEvent.scroll(scroll); flush();
+    const before = view.get();
+    expect(before).toMatchObject({ topRowId: 'r1', rowHeight: 24 });
+    fireEvent.wheel(canvas(), { ctrlKey: true, shiftKey: true, deltaY: -100, clientX: 350, clientY: 0 });
+    flush();
+    expect(view.get().rowHeight).not.toBe(before.rowHeight);
+    expect(view.get().topRowId).toBe(before.topRowId);
+    back();
+    expect(view.get()).toEqual(before);
+    expect(scroll.scrollTop).toBeCloseTo(30);
+  });
+
   it('preserves native row scroll during a wheel zoom run', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -1834,9 +1851,12 @@ describe('undoing the view', () => {
     rerender(tree({ view, height: 24, rows: { ...rows, rows: [{ id: 'r0', label: 'Row 0' }, { id: 'new', label: 'New' }, { id: 'r2', label: 'Row 2' }] } }));
     const scroll = canvas().parentElement?.parentElement;
     if (!scroll) throw new Error('Missing scroll box');
+    const height = view.get().rowHeight;
+    if (typeof height !== 'number') throw new Error('Missing row height');
     scroll.scrollTop = 60; fireEvent.scroll(scroll); flush();
     back();
     expect(view.get()).toMatchObject({ rowHeight: 24, topRowId: 'r2' });
+    expect(scroll.scrollTop).toBeCloseTo(60 * 24 / height);
   });
 
   it('makes no step for scrolling or a vertical-only plot drag', () => {
@@ -1917,23 +1937,59 @@ describe('undoing the view', () => {
     const secondTime = [75 * S, 200 * S] as const;
     act(() => { lot.set({ time: secondTime }); }); flush();
     expect(wafer.get().time).toEqual(secondTime);
+    const axis = old.querySelector('canvas');
+    const axisLog = axis && logs.get(axis);
+    if (!axisLog) throw new Error('Missing earlier timeline axis');
+    const lastPaint = axisLog.map(([op]) => op).lastIndexOf('clearRect');
+    const ticks = axisLog.slice(lastPaint).filter(([op]) => op === 'fillText');
+    expect(ticks.length).toBeGreaterThan(0);
+    axisLog.length = 0;
     fireEvent.click(within(old).getByRole('button', { name: '확대' })); flush();
+    const zoomedTicks = axisLog.filter(([op]) => op === 'fillText');
+    expect(zoomedTicks.length).toBeGreaterThan(0);
+    expect(zoomedTicks).not.toEqual(ticks);
     expect(wafer.get().time).toEqual(secondTime);
     expect(lot.get()).toMatchObject({ time: secondTime, rowHeight: 10 });
     first.unmount();
   });
 
-  it('keeps a mixed set from a detached sharer in one step', () => {
+  it('undoes the time and rows of a detached mixed set on their own timelines', () => {
     const lot = new TimelineViewStore({ rowHeight: 10 });
     const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
-    shown({ view: lot });
+    const mounted = shown({ view: lot });
     act(() => { wafer.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
     expect(lot.get()).toMatchObject({ time: [50 * S, 250 * S], rowHeight: 10 });
     expect(wafer.get().rowHeight).toBe(32);
     back();
     expect(lot.get().time).toBeNull();
+    expect(wafer.get().rowHeight).toBe(32);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    mounted.rerender(tree({ view: wafer })); flush();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    back();
+    expect(wafer.get().time).toBeNull();
     expect(wafer.get().rowHeight).toBe(40);
     expect(wafer.steps.canGoBack()).toBe(false);
+  });
+
+  it('undoes the mounted zoom button before the detached wheel time', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore({ rowHeight: 10 });
+      const wafer = new TimelineViewStore({ rowHeight: 40 }, lot);
+      shown({ view: lot });
+      const wheelTime = [50 * S, 250 * S] as const;
+      act(() => { wafer.set({ time: wheelTime, rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      expect(lot.get().time).toEqual(wheelTime);
+      zoom();
+      expect(lot.get().time).not.toEqual(wheelTime);
+      act(() => { vi.advanceTimersByTime(150); });
+      back();
+      expect(lot.get().time).toEqual(wheelTime);
+      back();
+      expect(lot.get().time).toBeNull();
+      expect(wafer.get().rowHeight).toBe(32);
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps the partial top row on time-only undo', () => {

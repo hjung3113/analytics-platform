@@ -18,17 +18,30 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
     };
     const lot = new TimelineViewStore(initial[0]);
     const views = [lot, new TimelineViewStore(initial[1], lot)] as const;
+    const mount = (view: TimelineViewStore) =>
+      view.attach({
+        apply(next, by) {
+          view.begin('move', by);
+          view.keep({ ...view.get(), ...next });
+          view.end('move');
+        },
+        read: () => view.get(),
+        effective: (saved) => saved ?? view.get(),
+        revealBar: () => false,
+        limits: () => ({ domain: [-100, 500] }),
+      });
     let mode: Mode = 0,
       revision = 0;
     let time: TimelineViewState['time'] = null;
     let rows = [...initial] as [Rows, Rows];
     const history: Step[] = [];
     views[0].revision = views[1].revision = String(revision);
+    let mounted = mount(views[mode]);
     const other = (index: Mode): Mode => (index === 0 ? 1 : 0);
     const sameTime = (
       a: TimelineViewState['time'],
       b: TimelineViewState['time'],
-    ) => a?.[0] === b?.[0];
+    ) => a?.[0] === b?.[0] && a?.[1] === b?.[1];
     const sameRows = (a: Rows, b: Rows) =>
       a.rowHeight === b.rowHeight && a.topRowId === b.topRowId;
     const takesTime = (step: Step) =>
@@ -39,10 +52,12 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
       takesTime(step) || (step.mode === index && takesRows(step));
     for (let event = 0; event < 160; event++) {
       const view = views[mode];
-      const action = pick(12);
+      const action = pick(13);
       if (action === 0) {
+        mounted.detach();
         mode = other(mode);
         views[mode].revision = String(revision);
+        mounted = mount(views[mode]);
       } else if (action === 1) {
         views[mode].revision = String(++revision);
         time = null;
@@ -62,10 +77,11 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
           if (!takesRows(step)) history.splice(index, 1);
         }
       } else {
-        const by = action <= 7 ? 'person' : 'code';
-        const target = action === 11 ? other(mode) : mode;
+        const by = action <= 7 || action === 12 ? 'person' : 'code';
+        const target: Mode = action >= 11 ? other(mode) : mode;
         const start = pick(12) * 10;
-        const nextTime = start ? ([start, start + 100] as const) : null;
+        const span = 40 + pick(8) * 10;
+        const nextTime = start ? ([start, start + span] as const) : null;
         const nextRows = {
           rowHeight: 10 + pick(5) * 5,
           topRowId: ['a', 'b', null][pick(3)] ?? null,
@@ -73,13 +89,18 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
         const withTime = action !== 5 && action !== 8 && action !== 9;
         const withRows = action !== 4 && action !== 7 && action !== 11;
         if (by === 'person') {
-          const step: Step = { mode: target };
-          if (withTime && !sameTime(time, nextTime)) step.time = time;
-          if (withRows && !sameRows(rows[target], nextRows))
-            step.rows = rows[target];
-          if (step.time !== undefined || step.rows !== undefined)
-            history.push(step);
-          if (history.length > 30) history.shift();
+          const timeStep = withTime && !sameTime(time, nextTime) ? { time } : {};
+          const rowStep =
+            withRows && !sameRows(rows[target], nextRows)
+              ? { rows: rows[target] }
+              : {};
+          if (target !== mode && 'time' in timeStep)
+            history.push({ mode, ...timeStep });
+          const step =
+            target === mode ? { ...timeStep, ...rowStep } : rowStep;
+          if ('time' in step || 'rows' in step)
+            history.push({ mode: target, ...step });
+          if (history.length > 30) history.splice(0, history.length - 30);
         }
         views[target].set(
           { ...(withTime && { time: nextTime }), ...(withRows && nextRows) },
@@ -100,6 +121,7 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
         ).toBe(history.some((step) => available(step, index)));
       }
     }
+    mounted.detach();
   }
 });
 

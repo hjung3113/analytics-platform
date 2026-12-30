@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { stepFor, timeChanged, ViewSteps } from '../viewSteps';
-import type { TimelineViewState } from '../timelineView';
+import { TimelineViewStore, type TimelineViewState } from '../timelineView';
 
 const state = (left: number, span = 1000): TimelineViewState => ({
   time: [left, left + span],
@@ -11,9 +11,8 @@ function move(
   steps: ViewSteps<string>,
   before: TimelineViewState,
   after: TimelineViewState,
-  owner = 'lot',
 ) {
-  const step = stepFor(owner, before, after, 'wheel');
+  const step = stepFor('lot', before, after, 'wheel');
   if (step) steps.record(step);
 }
 
@@ -30,7 +29,7 @@ function back(steps: ViewSteps<string>, now: TimelineViewState) {
 it('drops the oldest steps above thirty', () => {
   const steps = new ViewSteps<string>();
   for (let left = 0; left < 32; left++)
-    move(steps, state(left), state(left + 1), left % 2 ? 'lot' : 'wafer');
+    move(steps, state(left), state(left + 1));
   for (let left = 32; left > 2; left--)
     expect(back(steps, state(left))).toEqual({
       time: [left - 1, left - 1 + 1000],
@@ -71,6 +70,47 @@ it('keeps hidden work while taking a visible step and dropping unchanged work', 
   expect(steps.back(() => 'visible')).toEqual(hidden);
   expect(steps.back(() => 'visible')).toBeUndefined();
 });
+
+it.each(['newest visible', 'hidden rows only'] as const)(
+  'projects only what Undo can use with thirty steps: %s',
+  (history) => {
+    const lot = new TimelineViewStore(state(0));
+    const wafer = new TimelineViewStore({}, lot);
+    for (let index = 0; index < 30; index++) {
+      if (history === 'hidden rows only') {
+        wafer.set({ rowHeight: 25 + index }, { by: 'person' });
+      } else {
+        lot.set({ time: state(index === 29 ? 2 : 0).time });
+        lot.set(
+          { time: state(1).time, ...(index === 29 && { rowHeight: 32 }) },
+          { by: 'person' },
+        );
+      }
+    }
+    lot.set({ time: state(0).time });
+    const effective = vi.fn((saved?: TimelineViewState) => saved ?? lot.get());
+    const target = lot.attach({
+      apply: () => {},
+      revealBar: () => false,
+      read: () => lot.get(),
+      effective,
+      limits: () => ({ domain: [-1000, 3000] }),
+    });
+    try {
+      const visible = history === 'newest visible';
+      expect(lot.steps.canGoBack()).toBe(visible);
+      expect(effective).toHaveBeenCalledTimes(visible ? 2 : 0);
+      effective.mockClear();
+      expect(lot.back()).toEqual(
+        visible ? { time: state(2).time, rowHeight: 24 } : undefined,
+      );
+      expect(effective).toHaveBeenCalledTimes(visible ? 2 : 0);
+      if (!visible) expect(wafer.steps.canGoBack()).toBe(true);
+    } finally {
+      target.detach();
+    }
+  },
+);
 
 it.each([
   ['wheel', { time: [0, 1000] }],
