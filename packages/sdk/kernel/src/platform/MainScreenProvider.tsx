@@ -5,7 +5,7 @@ import { historyOwner } from '../context/address-state-location';
 import { addressPath, addressStateReference } from '../context/address-state-reference';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
-import { hasPaneAddress, paneHref } from '../context/paneContext';
+import { canMountPaneScreen, hasPaneAddress, paneHref } from '../context/paneContext';
 import { addressStateId, ContractError, emptyGlobal, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type Pair, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
@@ -166,7 +166,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         const existing = mainAddress.sides(tabOwner);
         if (!location.readState || tab === mainAddress.shownTab(tabOwner) || current.kind !== 'menu'
           || places.length === 0 || existing.length + places.length > MAX_SIDE_SCREENS
-          || places.some(({ screen }) => !readPaneScreen(screen) || !hasPaneAddress(registry, screen) || !canOpen(screen.menuId))) return false;
+          || places.some(({ screen }) => !readPaneScreen(screen) || !canMountPaneScreen(registry, canOpen, screen))) return false;
         const occupied = new Set(existing.map(({ id }) => cellOf(id)));
         if (current.first !== undefined) occupied.add(cellOf(current.first));
         for (const { place } of places) if (place !== 'main') occupied.add(cellOf(place.slice('side:'.length)));
@@ -181,7 +181,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         });
         return commit(address.arrival.url, 'push', {
           sideEdit: { do: 'append', sides }, handover: { tab: keyOf(tab), places: handover }, via: null, run,
-          authority: () => isCurrentGeneration() && mainAddress.get() === address,
+          authority: () => mainAddress.isBoundTo(originProofs) && mainAddress.get() === address,
           onWritten: () => { if (isCurrentGeneration()) onWritten?.(sides.map(({ id }) => id)); },
         });
       },
@@ -222,7 +222,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         });
       },
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf, location, menuFor, registry, canOpen, firstKey, readVisitKey, entryOf]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf, location, menuFor, registry, canOpen, firstKey, readVisitKey, entryOf, originProofs]);
   const recentStore = useCallback(() => recents.of(recordPlace(mainAddress.first(tabOwner)), screenKey()), [recents, mainAddress, tabOwner, screenKey]);
   const draftStore = useCallback(() => drafts.of(firstKey()), [drafts, firstKey]);
   const draftView = useMemo(() => drafts.view(firstKey), [drafts, firstKey]);

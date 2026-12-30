@@ -9,6 +9,7 @@ import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSa
 
 import { AppContext } from '../contexts';
 import { screenName } from '../tab-memory';
+import { deliverPanels, receiptOf, type PanelReceipt } from '../../saved-view/panel-receipt';
 
 // What a live tab keeps of a screen while another tab is shown, and who is asked about it (#4523).
 const menu = (id: string, aliases?: readonly string[]) => ({
@@ -19,9 +20,10 @@ const menu = (id: string, aliases?: readonly string[]) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'first' })],
   groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [{ ...menu('first', ['/mars/old-first']), primary: true }, menu('second', ['/mars/old-second'])],
+  menus: [{ ...menu('first', ['/mars/old-first']), primary: true }, menu('second', ['/mars/old-second']),
+    { ...menu('main-only'), features: { ...menu('main-only').features, board: false } }],
 });
-const SUPPORTS = Object.fromEntries(['first', 'second'].map((menuId): [string, SavedViewSupport] => [menuId, { menuId, menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }]));
+const SUPPORTS = Object.fromEntries(['first', 'second', 'main-only'].map((menuId): [string, SavedViewSupport] => [menuId, { menuId, menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }]));
 const chart: MenuViewPanels = { version: 1, instances: [{ id: 'chart-1', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] };
 const beside = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '' });
 
@@ -76,10 +78,10 @@ function Outlet({ at }: { at: Place }) {
   const tab = useMainTabOptional()?.screenKey ?? '';
   return route ? <Page key={`${tab} ${route.menu.id}`} at={at} /> : null;
 }
-function Side() {
+function Side({ draw = true }: { draw?: boolean }) {
   tabs = useMainTabOptional()!;
-  if (!tabs.side) delete shown.side;
-  return <SideScreenProvider onLeave={() => {}}><Outlet at="side" /></SideScreenProvider>;
+  if (!tabs.side || !draw) delete shown.side;
+  return draw ? <SideScreenProvider onLeave={() => {}}><Outlet at="side" /></SideScreenProvider> : null;
 }
 function Leave() { leave = useLeaveRequest(); return null; }
 const HOPS = 8;
@@ -87,8 +89,8 @@ const HOPS = 8;
 const settle = (move: () => void) => act(async () => { move(); for (let i = 0; i < HOPS; i++) await new Promise(done => setTimeout(done, 0)); });
 const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 /** `shell` stands for the shell's screen key: another adapter is another screen, whose first render is all that reads what was left. */
-const screen = (session: Session, mainTabs = true, adapter = testAdapter({ session: () => session }), shell = '') => <StrictMode><I18nProvider>
-  <PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet key={shell} at="main" />{mainTabs && <Side />}</PlatformProvider>
+const screen = (session: Session, mainTabs = true, adapter = testAdapter({ session: () => session }), shell = '', drawSide = true) => <StrictMode><I18nProvider>
+  <PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs={mainTabs}><Leave /><Outlet key={shell} at="main" />{mainTabs && <Side draw={drawSide} />}</PlatformProvider>
 </I18nProvider></StrictMode>;
 const session = testSession(['platform:view']);
 let store = createFakeSavedViewStore();
@@ -858,23 +860,32 @@ it('puts the source places in order with fresh IDs in one push and keeps host wo
   expect(tabWorkForProbe!.read({ tab: source, place: 'side:original', screen: screenName('second', {}), scopeId: null })).toBeUndefined();
 });
 
-it.each(['run declined', 'browser dropped', 'shown tab', 'board', 'over limit', 'missing address'] as const)(
+it.each(['run declined', 'browser dropped', 'shown tab', 'board', 'over limit', 'missing address', 'main-only menu'] as const)(
   'leaves source work alone when the put is refused: %s', async refusal => {
-    await keptSource();
+    const sourceMenu = refusal === 'main-only menu' ? 'main-only' : 'first';
+    const showSource = () => settle(() => { tabs.activate('source', `/mars/${sourceMenu}?v=1`); });
+    if (refusal === 'main-only menu') {
+      await mount();
+      await showSource();
+      await settle(() => { shown.main!.make('source work'); });
+      await show('host');
+    } else await keptSource();
     if (refusal === 'board') await settle(() => { shown.main!.navigate('/board'); });
     const before = history.state;
+    const length = history.length;
     const push = refusal === 'browser dropped' ? vi.spyOn(history, 'pushState').mockImplementation(() => {}) : undefined;
     const onWritten = vi.fn();
     try {
       await settle(() => {
         const tab = refusal === 'shown tab' ? 'host' : 'source';
         const places = refusal === 'over limit' ? Array.from({ length: 8 }, () => sourcePlace())
-          : [sourcePlace(refusal === 'missing address' ? 'unknown' : 'first')];
+          : [sourcePlace(refusal === 'missing address' ? 'unknown' : sourceMenu)];
         expect(tabs.putBeside(tab, places, { onWritten, ...(refusal === 'run declined' && { run: () => false }) })).toBe(false);
       });
     } finally { push?.mockRestore(); }
     expect([onWritten.mock.calls, history.state, leave]).toEqual([[], before, null]);
-    await show('source');
+    expect(history.length).toBe(length);
+    await showSource();
     expect(shown.main!.made).toBe('source work');
   },
 );
@@ -991,6 +1002,64 @@ it.each(['before drawing', 'after drawing'] as const)('delivers a captured save 
   });
   if (when === 'after drawing') await settle(() => { expect(pending.send(answer)).toBe(true); });
   expect([view.getByTestId('side').textContent, sideSaveOpens]).toEqual(['saved', false]);
+});
+
+async function undrawnPut() {
+  receiptProbe = true;
+  const adapter = testAdapter({ session: () => session });
+  const view = render(screen(session, true, adapter, '', false));
+  await show('source');
+  await settle(() => { shown.main!.make('source work'); });
+  const at = { tab: tabs.screenKey, place: 'main' as const, screen: screenName('first', {}), scopeId: null };
+  const work = tabWorkForProbe!;
+  const pending = work.capture(at)!;
+  const { lifetime } = work.read(at) as ReceiptWork;
+  const receipt = () => receiptOf({ source: 'screen', graph: chart, read: { value: chart, lifetime, isCurrent: pending.live } })!;
+  const queue = (saved: PanelReceipt, viewId: string, received: (viewId: string) => void) => {
+    expect(deliverPanels(saved, { viewId }, {
+      slots: undefined,
+      unmovedHost: () => false,
+      work: (answer, deliver) => pending.send(answer, receive => deliver(() => {
+        received(viewId);
+        return receive();
+      })),
+    })).toBe(true);
+  };
+  await show('host');
+  expect(view.queryByTestId('side')).toBeNull();
+  return { view, receipt, queue, drawSide: () => view.rerender(screen(session, true, adapter)) };
+}
+
+it('takes only the newer save when it answers first and both answers wait for the put pane', async () => {
+  const { view, receipt, queue, drawSide } = await undrawnPut();
+  const older = receipt();
+  const newer = receipt();
+  const received = vi.fn();
+  await putSource();
+  queue(newer, 'newer', received);
+  queue(older, 'older', received);
+  expect(received).not.toHaveBeenCalled();
+  drawSide();
+  expect(received.mock.calls).toEqual([['newer']]);
+  expect(view.getByTestId('side').textContent).toBe('saved');
+});
+
+it('drops a queued save when Back ends the put before the pane ever draws', async () => {
+  const { view, receipt, queue, drawSide } = await undrawnPut();
+  const received = vi.fn();
+  const saved = receipt();
+  await putSource();
+  queue(saved, 'saved', received);
+  await settle(() => { history.back(); });
+  expect(leave).not.toBeNull();
+  await settle(() => { leave!.confirm(); });
+  expect([leave, tabs.sides.length]).toEqual([null, 0]);
+  await settle(() => { history.forward(); });
+  expect(tabs.sides).toHaveLength(1);
+  expect(view.queryByTestId('side')).toBeNull();
+  drawSide();
+  expect(received).not.toHaveBeenCalled();
+  expect(view.getByTestId('side').textContent).toBe('empty');
 });
 
 it('the in-flight overwrite finishes against the moved panel record', async () => {

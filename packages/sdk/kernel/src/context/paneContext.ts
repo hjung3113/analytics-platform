@@ -46,3 +46,13 @@ export function hasPaneAddress(registry: Registry, screen: PaneScreen): boolean 
   const matched = registry.matchRoute(path);
   return matched?.menu.id === menu.id && names.every(name => matched.params[name] === screen.params[name]);
 }
+
+/** A pane can show this address. An admitted menu can still show a permission denial. */
+export function admitPaneScreen(registry: Registry, screen: PaneScreen): boolean {
+  return hasPaneAddress(registry, screen) && registry.menuById(screen.menuId).features.board === true;
+}
+
+/** A pane can mount the menu itself, after both space-entry and menu permission checks. */
+export function canMountPaneScreen(registry: Registry, canOpen: (menuId: string) => boolean, screen: PaneScreen): boolean {
+  return admitPaneScreen(registry, screen) && canOpen(screen.menuId);
+}

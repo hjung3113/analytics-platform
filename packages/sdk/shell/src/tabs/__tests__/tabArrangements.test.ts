@@ -325,7 +325,7 @@ describe('one arrangement per set of screens (#4523)', () => {
   });
 
   describe('duplicate, close/reopen, and saved layouts (item 8)', () => {
-    const facts: MenuFacts = { startMenuId: 'home', rowOf: () => undefined, addressOf: s => `/${s.menuId}` };
+    const facts: MenuFacts = { startMenuId: 'home', rowOf: () => undefined, addressOf: s => `/${s.menuId}`, canMount: () => true };
     const hasMenu = () => true;
 
     it('copies arrangements on duplicate and keeps them across close and reopen (and reload)', () => {

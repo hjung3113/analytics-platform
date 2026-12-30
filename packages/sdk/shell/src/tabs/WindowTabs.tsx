@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
-import { paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
+import { canMountPaneScreen, paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { LoseFocusContext, MAIN_PANE } from '../frame/sideSplit';
@@ -131,7 +131,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     startMenuId: startMenu?.id,
     rowOf: id => { const menu = registry.has(id) ? registry.menuById(id) : null; return menu?.navHidden ? menu.parent : undefined; },
     addressOf: screen => (hasAddress(registry, screen) ? placeOf(paneHref(registry, screen)) : null),
-    canOpen,
+    canMount: screen => canMountPaneScreen(registry, canOpen, screen),
   };
   const moveFor = (action: TabAction) => planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
 
@@ -255,6 +255,6 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   if (!tabs || alone) return railHost && createPortal(<>{tabs && tabs.closed.length > 0 && list}{layoutsButton}</>, railHost);
   return <TabStrip ref={strip} sheets={sheets} entryId={shown.tab} onScreen={onScreen} names={names} marks={layouts.marks} flash={flash} text={text} list={list} hasClosed={tabs.closed.length > 0} layouts={layoutsButton}
     putReason={id => { const reason = planMove({ tabs, shown, last: null }, { do: 'put', id }, facts).putBlocked; return reason && text.putBlocked[reason]; }}
-    onPut={id => { actions.current.act({ do: 'put', id }); }}
+    onPut={id => { act({ do: 'put', id }); }}
     onShow={show} onClose={close} onDuplicate={id => { act({ do: 'duplicate', id, newId: newSheet('', new Set()).id }); }} onMove={(id, to) => { update(held => held && onTabs(held, board => moveSheet(board, id, to))); }} />;
 }

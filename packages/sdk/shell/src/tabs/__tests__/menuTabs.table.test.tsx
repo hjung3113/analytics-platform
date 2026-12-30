@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { app, cards, click, eachTabsApp, go, host, main, mount, open, row, search, settle, start, strip } from './test-support';
+import { app, cards, click, eachTabsApp, go, host, main, mount, open, publish, row, search, settle, start, strip } from './test-support';
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { nameOf, PUT_TABLE, STATES, TABLE, type Action, type Focus } from './tabTable';
 
@@ -142,6 +142,63 @@ it('leaves the source open when the browser drops the put write', async () => {
     expect(screen.queryByRole('button', { name: /^최근 닫은 탭/ })).toBeNull();
   } finally {
     drop.mockRestore();
+  }
+});
+
+it('explains why an otherwise usable tab cannot be put beside the current tab', async () => {
+  await start('/mars/main-only?v=1');
+  expect(screen.getByRole('textbox', { name: 'main-only note' })).toBeVisible();
+  await open('c');
+  const source = cards()[0].dataset.sheetId;
+  fireEvent.contextMenu(cards()[0]);
+  const item = await screen.findByRole('menuitem', { name: '지금 탭 옆에 놓기' });
+  expect(item).toHaveAttribute('aria-disabled', 'true');
+  expect(item).toHaveAccessibleDescription('이 탭에는 옆에 놓을 수 없는 화면이 있습니다.');
+  const before = position();
+  const push = vi.spyOn(history, 'pushState');
+  try {
+    await click(item);
+    expect(push).not.toHaveBeenCalled();
+    expect(position()).toBe(before);
+    expect(main.sides).toEqual([]);
+    expect(cards().some(card => card.dataset.sheetId === source)).toBe(true);
+    expect(item).toBeVisible();
+  } finally { push.mockRestore(); }
+});
+
+it.each(['session renewal', 'Back'] as const)('puts at selection so menu cleanup cannot write after %s', async change => {
+  await GIVEN['two tabs']();
+  await open('c');
+  const receiving = main.tab;
+  fireEvent.contextMenu(cards()[0]);
+  const item = await screen.findByRole('menuitem', { name: '지금 탭 옆에 놓기' });
+  const timers: (() => void)[] = [];
+  const setTimer = globalThis.setTimeout;
+  const delayClose = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    if (delay !== 0) return setTimer(callback, delay, ...args);
+    const timer = setTimer(() => {}, 0);
+    timers.push(() => { callback(...args); });
+    return timer;
+  });
+  try { fireEvent.click(item); } finally { delayClose.mockRestore(); }
+  try {
+    expect(timers.length).toBeGreaterThan(0);
+    const selected = [main.tab, main.sides.map(({ screen }) => screen.menuId)];
+    if (change === 'Back') {
+      await go(() => history.back());
+      expect(main.sides).toEqual([]);
+    } else {
+      const current = host.isCurrentGeneration;
+      publish();
+      expect(current()).toBe(false);
+    }
+    const accepted = [main.tab, position(), main.sides];
+    await act(async () => { timers.splice(0).forEach(run => { run(); }); });
+    expect([main.tab, position(), main.sides]).toEqual(accepted);
+    expect(selected).toEqual([receiving, ['a']]);
+    expect(main.tab).toBe(receiving);
+  } finally {
+    await act(async () => { timers.splice(0).forEach(run => { run(); }); });
   }
 });
 

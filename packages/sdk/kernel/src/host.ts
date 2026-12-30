@@ -29,7 +29,7 @@ export { drillHistorySummary, drillPlace, drillStepText } from './context/drillV
 export { useHasRecentScreens, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
-export { hasPaneAddress, paneHref, withPaneContext } from './context/paneContext';
+export { admitPaneScreen, canMountPaneScreen, hasPaneAddress, paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';
 export { captureApplied } from './saved-view/capture';
 export { createFirstSave, type FirstSave, type FirstSaveResult } from './saved-view/first-save';

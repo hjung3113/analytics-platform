@@ -25,9 +25,9 @@ export type TabAction =
   | { do: 'layout'; board: Board; id: string; newId: string };
 /**
  * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
- * that nobody sees, null where the app no longer has its menu.
+ * that nobody sees, null where the app no longer has its menu. `canMount` admits a concrete screen for a side pane.
  */
-export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null; canOpen?: (id: string) => boolean };
+export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null; canMount: (screen: PaneScreen) => boolean };
 
 /**
  * `here`: the shown tab goes to the menu, as in a shell without tabs. `open`: a new tab arrives at it. For both the write gives focus. `show`: a tab as it was
@@ -168,7 +168,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       if (shown.screens.length === 0) return { ...stay('caller'), putBlocked: 'noMenu' };
       const places = source.panes.flatMap(({ id, screen }, at) => screen ? [{ place: at === 0 ? recordPlace(source.first) : sidePlace(id), screen }] : []);
       if (shown.screens.length + places.length > MAX_SCREENS) return { ...stay('caller'), putBlocked: 'full' };
-      if (places.length === 0 || places.some(({ screen }) => facts.addressOf(screen) === null || facts.canOpen?.(screen.menuId) === false)) {
+      if (places.length === 0 || places.some(({ screen }) => !facts.canMount(screen))) {
         return { ...stay('caller'), putBlocked: 'unavailable' };
       }
       return { ...stay('caller'), write: { do: 'put', source: source.id, places, shown } };

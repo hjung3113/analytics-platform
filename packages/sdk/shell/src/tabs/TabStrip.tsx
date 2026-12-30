@@ -121,8 +121,9 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
         onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); if (isFocusUnclaimed()) tab?.focus(); picked.run(event, tab); }}>
         <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
+        {/* Put belongs to the receiving entry at selection. Menu cleanup only handles focus. */}
         {canOfferPut && <DropdownMenuItem aria-label={text.put} aria-disabled={putOff ? true : undefined} aria-describedby={putOff ? putReasonId : undefined}
-          onSelect={event => { if (putOff) event.preventDefault(); else picked.queue(() => { onPut(menuSheet.id); }); }}>
+          onSelect={event => { if (putOff) event.preventDefault(); else onPut(menuSheet.id); }}>
           <PanelRightOpen className="mr-2 size-3.5 shrink-0" aria-hidden />
           <span>{text.put}{putOff && <span id={putReasonId} className="block text-caption text-text-secondary">{putOff}</span>}</span>
         </DropdownMenuItem>}

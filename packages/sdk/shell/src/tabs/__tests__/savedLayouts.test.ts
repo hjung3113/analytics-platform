@@ -13,7 +13,7 @@ import { OPENING, RENAMING, SAVING, UNDOING, type Given } from './layoutTable';
 const PERSON = { userId: 'u1', prefix: 'Sheet' };
 const KEY = 'platform:board:v2:u1';
 const hasMenu = ({ menuId }: PaneScreen) => menuId !== 'lost';
-const facts: MenuFacts = { startMenuId: 'start', rowOf: () => undefined, addressOf: screen => (hasMenu(screen) ? `/${screen.menuId}${screen.query}` : null) };
+const facts: MenuFacts = { startMenuId: 'start', rowOf: () => undefined, addressOf: screen => (hasMenu(screen) ? `/${screen.menuId}${screen.query}` : null), canMount: hasMenu };
 
 const screenOf = (text: string): PaneScreen => { const [menuId, v] = text.split('.'); return { menuId, params: {}, query: v ? `?v=${v}` : '' }; };
 const textOf = ({ menuId, query }: PaneScreen) => menuId + query.replace('?v=', '.');

@@ -591,6 +591,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
 
   return {
     get,
+    isBoundTo: (proofs: OriginProofs) => environment?.originProofs === proofs && proofs.isCurrentGeneration(),
     preparePolicyRead({ location, addressState, addressPolicy, arrive }: Omit<AddressOptions, 'initialUrl'>) {
       if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
       const { url: raw, window } = splitWindow((addressState ? addressState.read(addressPolicy) : location.read()) ?? '', addressState !== undefined);
