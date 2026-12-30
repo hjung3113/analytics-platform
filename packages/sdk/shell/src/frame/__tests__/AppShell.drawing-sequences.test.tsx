@@ -1,6 +1,8 @@
 import { address, dock, drawingLog, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { expect, it, vi } from 'vitest';
 import * as shell from '../../tabs/__tests__/test-support';
 import { reloadApp } from '../reload';
@@ -352,6 +354,22 @@ it.each([['s1', 's2', 's1'], ['s2', 's1', 's2']])('a divider that goes with the 
   await act(async () => { shell.main.closeSide(closes); });
   await waitFor(() => expect(dock()).toBeNull());
   await waitFor(() => expect(side(stays)).toHaveFocus());
+});
+
+it('a popup of a side screen that goes with its button gives the focus to that screen', async () => {
+  let drop = () => {};
+  function Popup() {
+    const [shown, setShown] = useState(true);
+    drop = () => { setShown(false); };
+    return shown && createPortal(<button type="button">in the popup</button>, document.body);
+  }
+  shell.inPage.draw = name => name === 'b' && <Popup />;
+  seed(split(group(['p0']), group(['s1'])), addresses.group);
+  const inside = await screen.findByRole('button', { name: 'in the popup' });
+  expect(side('s1').contains(inside)).toBe(false);
+  act(() => { inside.focus(); });
+  await act(async () => { drop(); });
+  await waitFor(() => expect(side('s1')).toHaveFocus());
 });
 
 it('skips to the working card of a drawn dock', async () => {

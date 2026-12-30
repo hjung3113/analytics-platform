@@ -18,9 +18,9 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
  * the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
  * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onClose }: {
+export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onFocused, onClose }: {
   id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean | undefined; corner: Exclude<ReactNode, undefined>; className?: string; box?: { left: number; top: number; width: number; height: number };
-  onWork: (id: string) => void; onClose: (id: string) => void;
+  onWork: (id: string) => void; onFocused: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
   const { tx } = useI18n();
@@ -34,7 +34,7 @@ export function SideScreenCard({ id, screen, tab, hidden, working, corner, class
   return <section style={box ? {
     '--pane-left': `${box.left}px`, '--pane-top': `${box.top}px`, '--pane-width': `${box.width}px`, '--pane-height': `${box.height}px`,
   } as CSSProperties : undefined} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
-    onFocus={work} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
+    onFocus={() => { onFocused(id); work(); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <Button type="button" variant="ghost" size="icon-sm" aria-label={m('sideScreenClose')} title={m('sideScreenClose')} onClick={() => { onClose(id); }}
       className="absolute right-2 top-2 z-30"><X className="size-3.5" aria-hidden /></Button>
     <TransientOverlayScope active={!hidden}><div data-side-scroll={id} className="h-full overflow-y-auto">{seenIn === tab && (admitted

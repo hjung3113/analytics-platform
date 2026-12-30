@@ -192,22 +192,21 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   /** Where the control stands that has the focus, or had it last: the panes that are right for a focus lost there, best first, and only in this tab. */
   const place = useRef<Scope & { panes: readonly string[]; shows?: boolean }>({ owner, tab, panes: [] });
   const setPlace = (panes: readonly string[], shows = false) => { place.current = { owner, tab, panes, shows }; };
-  const placeOf = (at: Element) => {
-    if (at.closest('[data-pane-dock]')) return dock ? dock.part.panesAt(dock, at) : null;
-    const card = at.closest<HTMLElement>(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`);
-    return card ? [card.dataset.sideScreen ?? MAIN_PANE] : [];
+  // A card names itself right after this (`onCardFocus`), by an event that also reaches it from the popups and the drawer of its screen.
+  const onFocusClaim = (at: Element) => {
+    setPlace(!at.closest('[data-pane-dock]') ? [] : (dock && dock.part.panesAt(dock, at)) ?? place.current.panes);
   };
-  const onFocusClaim = (at: Element) => { setPlace(placeOf(at) ?? place.current.panes); };
+  const onCardFocus = (pane: string) => { setPlace([pane]); };
   /** The card for a focus that nobody nearer takes; null while the arrangement is not final. A review stands in the place of the first screen. */
   const chooseHeir = () => {
+    // A window open over the screens stands in front of all of them.
+    const over = [...document.querySelectorAll<HTMLElement>(OPEN_WINDOW)].at(-1);
+    if (over) return over;
     const places = covered ? ALONE : settled;
     if (!places || (!covered && !dockCommitted())) return null;
     const { panes, shows, ...scope } = place.current;
     const here = scope.owner === owner && scope.tab === tab;
     const card = document.getElementById(paneElementId(heirOf(places, here ? panes : [])));
-    // A window open over the screens stands in front of all of them.
-    const over = [...document.querySelectorAll<HTMLElement>(OPEN_WINDOW)].at(-1);
-    if (over) return over;
     if (card && here && shows) reveal(card);
     return card;
   };
@@ -248,7 +247,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, onFocusClaim: claimFocus, picture: exposed,
+    shown, onFocusClaim: claimFocus, onCardFocus, picture: exposed,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {
