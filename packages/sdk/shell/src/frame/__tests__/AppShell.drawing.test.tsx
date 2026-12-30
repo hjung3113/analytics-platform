@@ -3,7 +3,7 @@ import { Profiler, useContext, useLayoutEffect } from 'react';
 import { PlatformPageOneLineHead } from '@ap/components';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
 import * as shell from '../../tabs/__tests__/test-support';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
@@ -1729,20 +1729,85 @@ it('a request that keeps the focus where it is does not take the screen being wo
   expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
 });
 
-it.each([true, false])('a press on a tab that Firefox answers a frame later does not take the screen being worked in back from a later focus (focus moved: %s)', async moves => {
+describe('a press on a tab that Firefox answers a frame later', () => {
+  /** Presses the tab of s2, behind another tab. The frame that the choice waits for runs when the test says so. */
+  const pressed = async (tree = split(group(['p0', 's2'], 'p0'), group(['s1']))) => {
+    seed(tree, ['s1', 's2']);
+    const tab = await waitFor(() => { const at = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s2"]'); expect(at).toBeTruthy(); return at!; });
+    await waitFor(() => { expect(side('s1')).toBeVisible(); });
+    const note = await within(first()).findByRole('textbox', { name: 'a note' });
+    act(() => { side('s1').focus(); });
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(run => { frames.set(id += 1, run); return id; });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(frame => { frames.delete(frame); });
+    await userEvent.pointer({ keys: '[MouseLeft>]', target: tab });
+    expect(tab).toHaveFocus();
+    expect(side('s2')).not.toBeVisible();
+    return { note, frame: () => act(async () => { const due = [...frames.values()]; frames.clear(); for (const run of due) run(0); }) };
+  };
+
+  it('works in the screen of that tab', async () => {
+    const { frame } = await pressed();
+    await frame();
+    expect(side('s2')).toBeVisible();
+    expect(workedIn()).toEqual([['platform-side-s2'], 'platform-side-s2']);
+  });
+
+  it('comes before a later focus on another screen, also after a key on the tab there', async () => {
+    const { frame } = await pressed();
+    act(() => { side('s1').focus(); });
+    expect(side('s2')).toBeVisible();
+    const other = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="s1"]')!;
+    act(() => { other.focus(); });
+    fireEvent.keyDown(other, { key: 'Shift' });
+    await frame();
+    expect(other).toHaveFocus();
+    expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
+  });
+
+  it('comes before a later focus in the screen that it hides, and the one in front has the focus', async () => {
+    const { note, frame } = await pressed();
+    act(() => { note.focus(); });
+    await frame();
+    expect(side('s2')).toBeVisible();
+    await waitFor(() => { expect(side('s2')).toHaveFocus(); });
+    expect(workedIn()).toEqual([['platform-side-s2'], 'platform-side-s2']);
+  });
+
+  it('comes before a menu key on another tab', async () => {
+    const { frame } = await pressed();
+    const other = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+    fireEvent.contextMenu(other);
+    await frame();
+    expect(first()).toBeVisible();
+    expect(first()).toHaveAttribute('data-working', 'true');
+  });
+});
+
+it('the menu of a tab with no press before it works in the screen of that tab', async () => {
   seed(split(group(['p0', 's2'], 'p0'), group(['s1'])), ['s1', 's2']);
   const tab = await waitFor(() => { const at = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s2"]'); expect(at).toBeTruthy(); return at!; });
   await waitFor(() => { expect(side('s1')).toBeVisible(); });
-  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
-  // A focus on that same screen writes nothing new, and is the later one all the same.
   act(() => { side('s1').focus(); });
-  await userEvent.pointer({ keys: '[MouseLeft>]', target: tab });
-  expect(tab).toHaveFocus();
-  // The press waits for its frame.
-  expect(side('s2')).not.toBeVisible();
-  if (moves) act(() => { side('s1').focus(); });
-  await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
-  expect(side('s2')).toBeVisible();
-  const there = moves ? 'platform-side-s1' : 'platform-side-s2';
-  expect(workedIn()).toEqual([[there], there]);
+  fireEvent.contextMenu(tab);
+  await waitFor(() => { expect(side('s2')).toBeVisible(); });
+  expect(side('s2')).toHaveAttribute('data-working', 'true');
+});
+
+it('a request that keeps the focus on the tab of a screen leaves that screen in front as the area gets narrow', async () => {
+  seed(split(group(['s1']), group(['p0']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  act(() => { side('s1').focus(); });
+  const tab = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+  act(() => { tab.focus(); });
+  probe.holdList = true;
+  await act(async () => { shell.main.closeSide('s2'); });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
+  resize(500);
+  await act(async () => { probe.holdList = false; probe.releaseList!(); });
+  await waitFor(() => { expect(shell.main.focusRequest).toBeNull(); });
+  await shell.settle();
+  expect([first().hidden, side('s1').hidden]).toEqual([false, true]);
 });

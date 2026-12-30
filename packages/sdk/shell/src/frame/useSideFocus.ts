@@ -12,7 +12,7 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper
  * The pane that has the focus now, on its dock tab, on its card or inside; `working` when nothing on the page has it. Null on any other control, where a person
  * put it. `working` alone does not say it: a press on a control that takes no focus moves that and leaves the focus where it is.
  */
-function focusedPane(working: string | null): string | null {
+export function focusedPane(working: string | null): string | null {
   const at = document.activeElement;
   if (at === null || isFocusUnclaimed()) return working;
   const dockTab = at.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]');

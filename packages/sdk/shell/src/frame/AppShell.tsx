@@ -152,9 +152,6 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const first = recordPlace(mainTab?.first);
   const [working, setWorking] = useState<Place>(first);
   const tab = mainTab?.tab ?? null;
-  // How often a focus or a press has said which screen is worked in. What answers an older input later asks this first.
-  const worked = useRef(0);
-  const work = useCallback((place: Place) => { worked.current += 1; setWorking(place); }, []);
   const [workingOwner, setWorkingOwner] = useState({ owner: menuTabs.owner, tab });
   if (tab !== workingOwner.tab || menuTabs.owner !== workingOwner.owner) {
     setWorkingOwner({ owner: menuTabs.owner, tab });
@@ -212,7 +209,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     } });
   };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, firstCloseReason, onWork: work, worked,
+    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, firstCloseReason, onWork: setWorking,
     main: children, menuId: route?.menu.id, revision, reportDownload: reportShellError });
   useSideFocus({ mainTab, drawn, working });
   const { shown } = panes;
@@ -284,7 +281,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {panes.main(body => <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} style={mainBox ? {
           '--pane-left': `${mainBox.left}px`, '--pane-top': `${mainBox.top}px`, '--pane-width': `${mainBox.width}px`, '--pane-height': `${mainBox.height}px`,
         } as CSSProperties : undefined} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? panes.workingPane === MAIN_PANE : undefined}
-          onFocus={event => { panes.onFocus(event, MAIN_PANE); }} onPointerDownCapture={() => { work(first); }}
+          onFocus={event => { panes.onFocus(event, MAIN_PANE); }} onPointerDownCapture={() => { setWorking(first); }}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           {firstClose && <div data-first-close-home className="pointer-events-none sticky top-0 z-30 h-0 [&>button]:pointer-events-auto">
@@ -305,7 +302,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
           hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? panes.workingPane === id : undefined} corner={cornerOf(id)}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
-          onWork={pane => { work(sidePlace(pane)); }} onFocused={panes.onFocus} onClose={closePane} />)}
+          onWork={pane => setWorking(sidePlace(pane))} onFocused={panes.onFocus} onClose={closePane} />)}
         {/* Above the sticky page header (z-20) of the screen built below it. */}
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
           className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}

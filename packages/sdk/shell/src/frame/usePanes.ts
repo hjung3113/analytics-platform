@@ -7,6 +7,7 @@ import { useLatestRef } from '../latestRef';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, OPEN_WINDOW, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, revealPane, sideSplit } from './sideSplit';
+import { focusedPane } from './useSideFocus';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
 import { reloadApp } from './reload';
 
@@ -69,7 +70,7 @@ function answer(settled: PanePlaces, pane: string, request: Request, reveal: (ca
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  * All that is done to the focus for an address uses the places of the current drawing.
  */
-export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, firstCloseReason, onWork, worked, main, menuId, revision = 0, reportDownload }: {
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, firstCloseReason, onWork, main, menuId, revision = 0, reportDownload }: {
   main?: ReactNode; menuId?: string; revision?: number; reportDownload?: (error: unknown) => void;
   mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
   /** An approval review stands over the panes. */ covered: boolean;
@@ -79,7 +80,6 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   resize?: ((tab: string, side: string, share: number) => void) | null;
   arrange?: (tab: string, tree: LayoutNode) => void;
   onWork?: (place: Place) => void;
-  /** Counts what `onWork` was told. */ worked?: RefObject<number>;
   closePane?: (pane: string, onWritten?: () => void) => void;
   firstCloseReason?: string;
 }) {
@@ -299,8 +299,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {
     if (dockCommitted() && request && sideFocus?.get() === request && settled && requestedPane !== undefined && answer(settled, requestedPane, request, reveal) && (!differs || failure)) {
-      // One that only keeps the focus moves none, so it says nothing of the screen that is worked in.
-      if (request.focus === 'give') onWork?.(request.place);
+      // One that only keeps the focus moves none: where the focus is in another screen by now, that one is worked in.
+      if (request.focus === 'give' || focusedPane(requestedPane) === requestedPane) onWork?.(request.place);
       sideFocus.end(request);
     }
   });
@@ -344,7 +344,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
         onShown: () => { committed.current = dock; }, onClosed: setPlace,
         menus: [{ pane: MAIN_PANE, menuId }, ...(mainTab?.sides ?? []).map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))],
         onMaximized: liveDock?.onMaximized ?? ignoreLayoutWrite, onArrange: liveDock?.writeDock,
-        onWork: onWork ?? ignoreLayoutWrite, worked, onClose: liveDock?.closePane ?? ignoreLayoutWrite,
+        onWork: onWork ?? ignoreLayoutWrite, onClose: liveDock?.closePane ?? ignoreLayoutWrite,
       }),
     }),
   };

@@ -117,7 +117,7 @@ export function sizeButton({ layout, first }: Drawing & { first?: string }, chan
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, worked, onClose, onClosed, onShown }: {
+export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, onClose, onClosed, onShown }: {
   /** The tab this draws, for as long as it is mounted. */
   tab: string | null;
   drawing: Drawing;
@@ -129,7 +129,6 @@ export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, workin
   onMaximized: (cells: readonly string[] | null) => void;
   onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
   onWork: (place: Place) => void;
-  worked?: RefObject<number>;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
   /** Once Delete on a tab has closed its pane: the panes nearest to it. A question about the pane can have the focus then. */
@@ -146,9 +145,6 @@ export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, workin
   const ids = sheet ? sheet.panes.map(({ id }) => id) : drawing.ids.map(idOf);
   const requestedPane = requested === null ? undefined : drawnPane(requested, firstId, id => ids.includes(id));
   const placeOf = (id: string) => recordPlace(firstId, id === first ? 'main' : sidePlace(id));
-  // The dock can answer a press a frame later. A screen that got the focus since then stays the one that is worked in.
-  const before = useRef<number | undefined>(undefined);
-  const onInput = () => { before.current = worked?.current; };
   const arrange = (next: LayoutNode) => onArrange?.(sheet?.id ?? tab, next);
   // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
   const [copies] = useState(() => new Map<string, number>());
@@ -206,8 +202,7 @@ export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, workin
     if (document.activeElement === heir) onWork(placeOf(idOf(pane)));
   });
 
-  // A click with no press of its own is one of an assistive technology.
-  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} onPointerDownCapture={onInput} onKeyDownCapture={onInput} onClickCapture={event => { if (event.detail === 0) onInput(); }}
+  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden}
     style={drawing.layout.scrolls ? { '--pane-dock-width': `${drawing.layout.width}px` } as CSSProperties : undefined}
     className={cn('absolute inset-2', hidden && 'hidden', drawing.layout.scrolls && 'w-(--pane-dock-width)',
     // The floor shows between the groups, whose frames look like the cards.
@@ -221,7 +216,7 @@ export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, workin
     <DockLayout
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
-      onActivate={id => { arrange(activateInTree(tree, id)); if (before.current === worked?.current) onWork(placeOf(id)); }}
+      onActivate={id => { arrange(activateInTree(tree, id)); onWork(placeOf(id)); }}
       onPanelDelete={id => {
         const nearest = nearestTo(tree, id).map(placeOf);
         onClose(id === first ? MAIN_PANE : id, () => { closing.current = { record: placeOf(id), nearest }; onClosed(nearest); });
