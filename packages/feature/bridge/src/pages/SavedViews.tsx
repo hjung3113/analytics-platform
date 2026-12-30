@@ -1,9 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Bookmark, X } from 'lucide-react';
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
-import { useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { captureApiSession, fromConfirmed, useQueryReadResult, type Decided, mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
-import { Button, Input, useRowRemoval } from '@ap/ui';
+import { Button, Input, useFocusHome, useRowRemoval } from '@ap/ui';
 import { deleteViewOnce, useDeletedViews } from './deleted-views';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
@@ -26,12 +26,14 @@ export default function SavedViews() {
 
 function SavedViewsBody() {
   const m = useMessages(SAVED_VIEWS_MESSAGES);
+  const { t } = useI18n();
   const { route, page, registry, linkTo, navigate, toast } = usePlatform();
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const removal = useRowRemoval(inputRef);
+  const focusHome = useFocusHome<HTMLDivElement>();
   const query = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
-  const { data, isPending, isError, refetch } = query;
+  const { data, isPending, isError, isFetching, refetch } = query;
   const read = useQueryReadResult(query, { queryKey: QUERY_KEY });
   const deleted = useDeletedViews();
   const views = (data?.items ?? NO_VIEWS).filter(view => !deleted.has(view.id));
@@ -86,7 +88,7 @@ function SavedViewsBody() {
   };
 
   const showHint = views.length === 0 && saveRoute === null && !isPending;
-  return <div>
+  return <div {...focusHome}>
     {views.map(view => {
       const target = fromConfirmed({ read }, ({ read: confirmed }) => confirmed.items.find(item => item.id === view.id)?.id);
       return <div key={view.id} className="group flex items-center gap-1">
@@ -102,7 +104,13 @@ function SavedViewsBody() {
       </div>;
     })}
     {isPending && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loading')}</p>}
-    {isError && views.length === 0 && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loadError')}</p>}
+    {isError && (
+      <div className="px-3 py-1">
+        <p role="status" className="text-xs leading-4 text-text-muted">{m('loadError')}</p>
+        <Button type="button" variant="ghost" size="toolbar" aria-disabled={isFetching || undefined} aria-busy={isFetching || undefined}
+          onClick={() => { if (!isFetching) void refetch({ cancelRefetch: false }); }}>{t('retry')}</Button>
+      </div>
+    )}
     {showHint && !isError && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('hint')}</p>}
     {saveRoute !== null && <form className="mt-1 flex items-center gap-1 px-2" onSubmit={save}>
       <Input ref={inputRef} inputSize="toolbar" value={name} onChange={event => setName(event.target.value)} maxLength={120} required disabled={saving.isPending} aria-label={m('name')} placeholder={m('placeholder')}
