@@ -714,7 +714,7 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       const { main } = await mount(props);
       const sash = document.querySelector<HTMLElement>('[data-dock-row-separator]')!;
       main.scrollTop = 1000;
-      const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+      const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true });
       // Within 48px of the strip, and more than that below the cover.
       fireEvent.pointerDown(sash, at(300));
       fireEvent.pointerMove(sash, at(COVER + 60));

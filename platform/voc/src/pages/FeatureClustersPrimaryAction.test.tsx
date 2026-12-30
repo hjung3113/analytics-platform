@@ -1,5 +1,5 @@
 // #1291 B2 — the real Cluster list through the bridge: Cluster 생성 is drawn in the platform page head, once, for admin/developer only. (수신함 VOC 생성: see the report, U1 — the platform has no create destination for it.)
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { featureQueryClient } from '@ap/feature-bridge';
@@ -42,6 +42,113 @@ describe('Cluster 생성 through the bridge', () => {
     await expectHeadPrimaryAction({ container, locate: { testId: 'cluster-create-button' }, drawn: false, settled: () => settleFetch(request, '/api/features/me') });
   });
 });
+
+it.each(['list held', 'list answered'] as const)(
+  'keeps a created Cluster selected after the previous same-System denial (%s)',
+  async (listState) => {
+    const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    onTestFinished(() => {
+      if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    const system = '11111111-1111-4111-8111-111111111111';
+    const actor = '22222222-2222-4222-8222-222222222222';
+    const id = '33333333-3333-4333-8333-333333333333';
+    const at = '2026-07-10T00:00:00.000Z';
+    const cluster = {
+      id, workspace_id: system, primary_managed_system_id: system, created_by: actor,
+      display_id: 'VCL-001', title: 'Read title', summary: '',
+      status: 'draft', member_count: 0, members: [], linked_findings: [],
+      created_at: at, updated_at: at,
+    };
+    let granted = false;
+    let created = false;
+    let listRefreshStarted = false;
+    let detailStarted = false;
+    let releaseList!: () => void;
+    let releaseDetail!: () => void;
+    const listGate = new Promise<void>((resolve) => { releaseList = resolve; });
+    const detailGate = new Promise<void>((resolve) => { releaseDetail = resolve; });
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      const path = url.pathname.replace('/api/features', '');
+      if (path === '/me') {
+        return json({ actor: { id: actor, external_id: 'developer', email: 'developer@example.test', display_name: 'Developer', role_level: 'developer' }, workspace_id: system });
+      }
+      if (path === '/me/permissions/scope') {
+        const canSeeSystem = url.searchParams.get('capability') !== 'finding.read' || granted;
+        return json({ scope: { kind: 'scoped', managed_system_ids: canSeeSystem ? [system] : [] } });
+      }
+      if (path === '/me/permissions/check') {
+        return json({ state: granted ? 'approved' : 'blocked_non_requestable', decision: { allow: granted } });
+      }
+      if (path === '/managed-systems') {
+        return json({ items: [{
+          id: system, workspace_id: system, slug: 'test-system', name: 'Test System',
+          external_key: null, default_owner_actor_id: null, default_owner_team_id: null,
+          default_reviewer_actor_id: null, default_reviewer_team_id: null,
+          archived_at: null, archived_by_actor_id: null, created_at: at, updated_at: at,
+        }], total: 1 });
+      }
+      if (path === '/voc-clusters' && init?.method === 'POST') {
+        created = true;
+        return json({ ...cluster, title: 'Write answer title' });
+      }
+      if (path === '/voc-clusters') {
+        if (!created) return json({ items: [] });
+        listRefreshStarted = true;
+        await listGate;
+        return json({ items: [cluster] });
+      }
+      if (path === `/voc-clusters/${id}` && granted) {
+        detailStarted = true;
+        await detailGate;
+        return json(cluster);
+      }
+      return json({ items: [], total: 0 });
+    });
+    vi.stubGlobal('fetch', request);
+    mountAt(`${CLUSTERS}?managedSystem=${system}`);
+    await screen.findByText('반복 VOC 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요.', undefined, LAZY_MOUNT_WAIT);
+
+    try {
+      fireEvent.click(await screen.findByTestId('cluster-create-button', undefined, LAZY_MOUNT_WAIT));
+      fireEvent.change(await screen.findByTestId('cluster-title-input'), { target: { value: 'Submitted title' } });
+      const systems = screen.getByRole('combobox', { name: '시스템' });
+      await waitFor(() => expect(systems.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(systems);
+      fireEvent.click(await screen.findByRole('option', { name: 'Test System' }));
+
+      granted = true;
+      fireEvent.click(screen.getByTestId('create-cluster-submit'));
+      await waitFor(() => expect(listRefreshStarted).toBe(true));
+      if (listState === 'list answered') await act(async () => releaseList());
+
+      await waitFor(() => expect(screen.queryByTestId('create-cluster-submit') === null).toBe(true), {
+        onTimeout: (error) => error,
+      });
+      expect(new URLSearchParams(window.location.search).get('focus')).toBe(id);
+      await waitFor(() => expect(detailStarted).toBe(true));
+      expect(screen.queryByText('Write answer title') === null).toBe(true);
+      expect(screen.queryByText('Submitted title') === null).toBe(true);
+
+      await act(async () => releaseDetail());
+      const aside = await screen.findByRole('complementary', { name: '상세 패널' });
+      expect(await within(aside).findByText('Read title')).toBeTruthy();
+
+      await act(async () => releaseList());
+      const list = await screen.findByTestId('cluster-list');
+      expect(await within(list).findByText('Read title')).toBeTruthy();
+      expect(new URLSearchParams(window.location.search).get('focus')).toBe(id);
+    } finally {
+      await act(async () => {
+        releaseList();
+        releaseDetail();
+      });
+    }
+  },
+);
 
 const createScenarios = ['denied source', 'cached arrival denial', 'confirmed tab', 'invalid response'] as const;
 it.each(createScenarios)('handles cross-System 반복 VOC creation with %s', async (scenario) => {

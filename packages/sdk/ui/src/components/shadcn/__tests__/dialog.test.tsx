@@ -44,10 +44,9 @@ describe('DialogContent toast interactions (#1030)', () => {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-      fireEvent.pointerDown(
-        target === 'toast' ? screen.getByText('실행 취소') : screen.getByTestId('plain-outside'),
-        { pointerType: 'mouse', button: 0 },
-      );
+      const clicked = target === 'toast' ? screen.getByText('실행 취소') : screen.getByTestId('plain-outside');
+      fireEvent.pointerDown(clicked, { pointerType: 'mouse', button: 0 });
+      fireEvent.click(clicked);
       if (target === 'toast') {
         expect(onOpenChange).not.toHaveBeenCalled();
         expect(screen.getByRole('dialog')).toBeInTheDocument();

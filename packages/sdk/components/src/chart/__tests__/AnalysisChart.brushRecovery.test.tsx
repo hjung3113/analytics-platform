@@ -34,7 +34,6 @@ const spec: ChartSpec = {
 };
 
 it('keeps the Back-restored mark on the recovery press and clears it on a fresh empty Brush', async () => {
-  vi.stubGlobal('PointerEvent', MouseEvent);
   echarts.setPlatformAPI({ measureText: text => ({ width: text.length * 7 }) });
   const registry = createRegistry({
     spaces: [testSpace()],
@@ -73,7 +72,7 @@ it('keeps the Back-restored mark on the recovery press and clears it on a fresh 
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
     // React captures pointerdown before zrender receives the matching mousedown.
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY, pointerId: 1 });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
   fireEvent.click(screen.getByRole('button', { name: 'Sort' }));
@@ -102,7 +101,6 @@ const heatmapSpec: HeatmapSpec = {
 };
 
 it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell labels on a heatmap after mid-drag URL invalidation', async () => {
-  vi.stubGlobal('PointerEvent', MouseEvent);
   echarts.setPlatformAPI({ measureText: text => ({ width: text.length * 7 }) });
   const registry = createRegistry({
     spaces: [testSpace()],
@@ -133,7 +131,7 @@ it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell label
   const button = screen.getByRole('button', { name: '구간 선택' });
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY, pointerId: 1 });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
 

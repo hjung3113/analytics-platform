@@ -300,7 +300,7 @@ it('centers 16 px wafer pairs on both sides and gives up the upper line first', 
 });
 
 function recordCompareFrames(width = 800) {
-  const labels = new Map<HTMLCanvasElement, { text: string; y: number }[]>();
+  const labels = new Map<HTMLCanvasElement, { text: string; x: number; y: number }[]>();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() =>
     DOMRect.fromRect({ width, height: 300 }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
@@ -309,9 +309,9 @@ function recordCompareFrames(width = 800) {
         if (method === 'measureText') return (value: string) => ({ width: value.length * 6 });
         if (method === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
         if (method === 'clearRect') return () => labels.set(this, []);
-        if (method === 'fillText') return (text: string, _x: number, y: number) => {
+        if (method === 'fillText') return (text: string, x: number, y: number) => {
           const entries = labels.get(this) ?? [];
-          entries.push({ text, y });
+          entries.push({ text, x, y });
           labels.set(this, entries);
         };
         return () => {};
@@ -323,6 +323,10 @@ function recordCompareFrames(width = 800) {
     clear: () => labels.clear(),
     timelineLabels: () => [...plot()?.querySelectorAll('canvas') ?? []].flatMap(canvas => labels.get(canvas) ?? []).map(({ text }) => text),
     labels: () => visible().map(({ text }) => text),
+    timeTicks: () => {
+      const axis = compare()?.querySelector('canvas');
+      return (axis ? labels.get(axis) ?? [] : []).filter(({ text }) => /^\d+(?:\.\d+)?초$/u.test(text));
+    },
     positions: (value: string) => visible().filter(({ text }) => text === value).map(({ y }) => y),
     pitch: () => compare()?.querySelector<HTMLElement>('.overflow-y-auto > .relative')?.style.height,
   };
@@ -1070,6 +1074,183 @@ it.each(['arrives', 'moved', 'missing', 'cleared', 'closed'])('waits to jump to 
     else expect(status?.includes(event === 'arrives' ? 'Motion Vent' : 'Motion Purge'), status ?? '').toBe(true);
   });
 });
+
+it.each(['time only', 'time across a hidden height step'] as const)('undoes Lot %s from wafer', async history => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  const zoom = () => key(compare(), '=', 'Equal');
+  const back = () => act(() => undo()?.click());
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.pitch()).toBe('40px');
+  });
+  const wholeTime = frames.timeTicks();
+  zoom();
+  await available(true);
+  await wait(() => expect(frames.timeTicks()).not.toEqual(wholeTime));
+  const lotZoom = frames.timeTicks();
+  expect(frames.pitch()).toBe('40px');
+  if (history !== 'time only') {
+    act(() => {
+      for (const event of ['keydown', 'keyup']) {
+        compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+      }
+    });
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(46));
+  }
+  click('wafer 비교');
+  await wait(() => expect(frames.pitch()).toBe('80px'));
+  await available(true);
+  if (history !== 'time only') {
+    await wait(() => expect(frames.timeTicks()).toEqual(lotZoom));
+    zoom();
+    await wait(() => expect(frames.timeTicks()).not.toEqual(lotZoom));
+    back();
+    await available(true);
+    await wait(() => expect(frames.timeTicks()).toEqual(lotZoom));
+  }
+  back();
+  await available(false);
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.timeTicks()).toEqual(wholeTime);
+    expect(frames.pitch()).toBe('80px');
+  });
+  click('Lot 비교');
+  await available(history !== 'time only');
+  if (history !== 'time only') back();
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.pitch()).toBe('40px');
+  });
+  await available(false);
+});
+
+it.each(['rows only', 'rows and time'] as const)('undoes a Lot step with %s in its owning mode', async parts => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  await wait(() => expect(frames.pitch()).toBe('40px'));
+  await wait(() => expect(frames.timeTicks().map(({ text }) => text)).toContain('30초'));
+  const wholeTime = frames.timeTicks();
+  if (parts === 'rows only') {
+    act(() => {
+      for (const event of ['keydown', 'keyup']) {
+        compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+      }
+    });
+  } else {
+    key(compare(), 'ArrowRight');
+    key(compare(), 'Enter');
+    key(compare(), 'Enter');
+  }
+  await available(true);
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(40));
+  click('wafer 비교');
+  await available(parts === 'rows and time');
+  if (parts === 'rows and time') {
+    await wait(() => {
+      expect(frames.timeTicks().length).toBeGreaterThan(0);
+      expect(frames.timeTicks()).not.toEqual(wholeTime);
+    });
+    act(() => undo()?.click());
+    await wait(() => expect(frames.timeTicks()).toEqual(wholeTime));
+  }
+  await wait(() => expect(frames.pitch()).toBe('80px'));
+  click('Lot 비교');
+  await available(parts === 'rows only');
+  if (parts === 'rows only') act(() => undo()?.click());
+  await wait(() => {
+    expect(frames.pitch()).toBe('40px');
+    expect(frames.labels()).toContain('30초');
+  });
+});
+
+it.each(['rows only', 'rows and time', 'excluded saved wafer'] as const)(
+  'restores the Lot top row after switching modes with %s', async parts => {
+    const frames = recordCompareFrames();
+    const lot = Array.from({ length: 36 }, (_, index) => index < 2 ? visits[index]! : {
+      ...visits[0]!, visitId: `extra-${index}`, waferName: `W${String(index + 10).padStart(2, '0')}`,
+    });
+    load(async req => req.endpoint === 'mcc.lotVisits'
+      ? accepted(packColumnarRows(lot, { dictionary: MCC_WAFER_VISITS_DICTIONARY }))
+      : reply(req));
+    await open(); await selected();
+    const scroll = () => compare()?.querySelector<HTMLElement>('.overflow-y-auto');
+    const moveTop = (offset: number) => act(() => {
+      const box = scroll();
+      if (!box) throw new Error('Missing Lot scroll box');
+      box.scrollTop = offset;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    const undo = () => compare()?.querySelector<HTMLButtonElement>('[aria-label="보기 되돌리기"]');
+    const enabled = (value: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!value)));
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(300));
+    const pitch = frames.pitch();
+    // The Lot heading and its spacer precede W1, then W2.
+    moveTop(20);
+    await wait(() => expect(scroll()?.scrollTop).toBe(20));
+    if (parts === 'rows only') {
+      act(() => {
+        for (const event of ['keydown', 'keyup']) {
+          compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+        }
+      });
+    } else {
+      key(compare(), 'ArrowRight');
+      key(compare(), 'Enter');
+      key(compare(), 'Enter');
+    }
+    await enabled(true);
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(parseFloat(pitch ?? '')));
+    const stride = parseFloat(frames.pitch() ?? '') / parseFloat(pitch ?? '') * 10;
+    moveTop(3 * stride);
+    await wait(() => expect(scroll()?.scrollTop).toBe(3 * stride));
+    click('wafer 비교');
+    await enabled(parts !== 'rows only');
+    if (parts === 'excluded saved wafer') {
+      click('W1 제거');
+      await wait(() => {
+        expect(named('W1 제거')).toBeUndefined();
+        expect(named('W2 제거')).toBeDefined();
+      });
+    }
+    if (parts !== 'rows only') act(() => undo()?.click());
+    click('Lot 비교');
+    await enabled(parts === 'rows only');
+    if (parts === 'rows only') act(() => undo()?.click());
+    // Excluding W1 moves W2 into the first wafer slot. Otherwise that slot is still W1.
+    await wait(() => expect(scroll()?.scrollTop).toBe(20));
+  },
+);
+
+it('keeps the shared zoom and its step when the summary is read again', async () => {
+  const frames = recordCompareFrames();
+  let version = 'v1';
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => req.endpoint === 'mcc.summary'
+    ? accepted([{ ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 3, busyMs: 9000 }])
+    : reply(req));
+  load(read, true); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  click('wafer 비교');
+  key(compare(), '=', 'Equal');
+  await available(true);
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.visitMotions')).toHaveLength(2));
+  await selected();
+  await available(true);
+  click('Lot 비교');
+  await available(true);
+  act(() => undo()?.click());
+  await available(false);
+  await wait(() => expect(frames.labels()).toContain('30초'));
+});
+
 
 it('retires a waiting jump on wafer rows without moving focus or time', async () => {
   const end = '2026-09-25T10:10:00';

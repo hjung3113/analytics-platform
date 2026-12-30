@@ -109,7 +109,9 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     if (action === 'stay') await userEvent.setup().click(stay());
     if (action === 'Escape') await userEvent.setup().keyboard('{Escape}');
     if (action === 'overlay') {
-      fireEvent.pointerDown(document.querySelector('.fixed.inset-0[data-state="open"]')!, { button: 0 });
+      const overlay = document.querySelector('.fixed.inset-0[data-state="open"]')!;
+      fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' });
+      fireEvent.click(overlay);
     }
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(window.location.href).toContain('/mars/draft?v=1');
@@ -206,7 +208,11 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     expect(stay()).toHaveFocus();
     if (action === 'stay') await user.click(stay());
     if (action === 'Escape') await user.keyboard('{Escape}');
-    if (action === 'overlay') fireEvent.pointerDown(document.querySelector('.bg-scrim-modal[data-state="open"]')!, { button: 0 });
+    if (action === 'overlay') {
+      const overlay = document.querySelector('.bg-scrim-modal[data-state="open"]')!;
+      fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' });
+      fireEvent.click(overlay);
+    }
     await waitFor(() => expect(input).toHaveFocus());
     expect(input).toHaveValue('대상');
     expect(input).toHaveAttribute('aria-activedescendant', active);

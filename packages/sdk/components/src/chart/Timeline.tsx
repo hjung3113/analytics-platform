@@ -148,16 +148,18 @@ const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"],
 /** A row name inside its padding. */
 const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 
-function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineViewStore }) {
+function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineView }) {
   const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  const { steps } = storeOf(view);
+  const subscribeUndo = useCallback((changed: () => void) => storeOf(view).steps.subscribe(changed), [view]);
+  const canGoBack = useSyncExternalStore(subscribeUndo, steps.canGoBack, steps.canGoBack);
   return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
 }
 
 type PublishPlotNote = (picture: ShownPlotNote | null) => void;
 
 function TimelinePlotNoteView({ view, revision, root, publish }: {
-  view: TimelineViewStore; revision: TimelineData['revision']; root: RefObject<HTMLElement | null>; publish: Ref<PublishPlotNote>;
+  view: TimelineView; revision: TimelineData['revision']; root: RefObject<HTMLElement | null>; publish: Ref<PublishPlotNote>;
 }) {
   // A scope can recur. Keep a separate identity for each visit to it.
   const scope = useMemo(() => ({ view, revision }), [view, revision]);
@@ -270,9 +272,10 @@ export function Timeline(props: TimelineProps) {
   }, [props.fill, data.revision]);
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
-  const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
-  const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
+  const ownView = useTimelineView(), view = props.view ?? ownView, store = storeOf(view);
+  const [local, setLocal] = useState<{ of: TimelineView; view: TimelineViewStore }>();
   const attached = local?.of === view ? local.view : view;
+  const attachedStore = storeOf(attached);
   let publishPlotNote: PublishPlotNote | null = null;
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -379,7 +382,7 @@ export function Timeline(props: TimelineProps) {
     onMarkFrame: props.timeMark ? paintMark : undefined,
     markPanelShown: props.timeMark ? panelVisible : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
-    onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
+    onViewChange: next => setLocal(next === store ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
       count: gutterCount(heading),
       toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
@@ -420,7 +423,7 @@ export function Timeline(props: TimelineProps) {
   function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
     const { rowHeight } = attached.get();
-    engine.current?.setRowHeight(rowHeight === 'all' ? attached.handHeight : 'all');
+    engine.current?.setRowHeight(rowHeight === 'all' ? attachedStore.handHeight : 'all');
   }
   // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
   function endDrag(): boolean {
@@ -449,10 +452,10 @@ export function Timeline(props: TimelineProps) {
       endMark: () => mark.current?.clear() ?? false,
     } : target;
     escapeTarget.current = registered;
-    const off = view.onEscape(registered);
-    const offAttached = attached !== view && props.timeMark ? attached.onEscape(registered) : undefined;
+    const off = store.onEscape(registered);
+    const offAttached = attachedStore !== store && props.timeMark ? attachedStore.onEscape(registered) : undefined;
     return () => { escapeTarget.current = undefined; off(); offAttached?.(); };
-  }, [view, attached, props.timeMark]);
+  }, [store, attachedStore, props.timeMark]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
@@ -460,7 +463,7 @@ export function Timeline(props: TimelineProps) {
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
     if (key === 'Escape' && (onPlot || onMarkStop)) {
       const handled = props.timeMark
-        ? event.repeat ? escapeHandled.current : attached.escape(escapeTarget.current)
+        ? event.repeat ? escapeHandled.current : attachedStore.escape(escapeTarget.current)
         : endDrag() || endPlace();
       if (!event.repeat) escapeHandled.current = Boolean(props.timeMark && handled);
       if (handled) { event.preventDefault(); event.stopPropagation(); }
@@ -498,7 +501,7 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
-    if (props.timeMark && attached.holding) return;
+    if (props.timeMark && attachedStore.holding) return;
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
@@ -591,7 +594,7 @@ export function Timeline(props: TimelineProps) {
         {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
           <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
             {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
-            {props.timeMark && <TimelineMark ref={mark} root={root} view={attached} domain={data.domain} input={markInput} watchGroup={watchMark} />}
+            {props.timeMark && <TimelineMark ref={mark} root={root} view={attachedStore} domain={data.domain} input={markInput} watchGroup={watchMark} />}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
             <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
@@ -615,7 +618,7 @@ export function Timeline(props: TimelineProps) {
             </div>
           </div>
         </div>}
-        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={attached}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={attachedStore}
           timeMark={props.timeMark} input={overviewInput} display={overviewDisplay} watchSlider={watchSlider}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={plot?.gutter ?? NAME_GUTTER} plotWidth={plot?.width} columns={plot?.columns} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}

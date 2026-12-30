@@ -1,5 +1,5 @@
 import { COMMENT_BODY_MAX, type RowReference } from '@ap/contracts';
-import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
+import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, useDetailReading, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { richContentPlainText, isFocusUnclaimed } from '@ap/ui';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -9,8 +9,12 @@ import { issueText } from '../../messages';
 
 type Result = Awaited<ReturnType<ReturnType<LifecycleApi['useAction']>['run']>>;
 
-function rememberCommentFocus(node: HTMLDivElement | null, refreshFocus: RefObject<HTMLElement | null>) {
-  if (node?.matches(':focus-within')) refreshFocus.current = node.closest<HTMLElement>('[role="dialog"]');
+type CommentFocus = { drawer: HTMLElement; source: Element };
+
+function rememberCommentFocus(node: HTMLDivElement | null, refreshFocus: RefObject<CommentFocus | null>) {
+  const source = node?.ownerDocument.activeElement;
+  const drawer = node?.closest<HTMLElement>('[role="dialog"]');
+  if (drawer && source && node?.contains(source)) refreshFocus.current = { drawer, source };
 }
 
 /** A definite refusal: a refused body is worded by the SDK (`useCommentFieldErrorText`); the other answers are this menu's. */
@@ -135,23 +139,25 @@ export function IssueComposer({ issueId, comments, references, referenceChips, s
   // The drawer a send left focus on, until the editor takes it back after the re-read the send causes. A ref of this
   // composer: the drawer keeps it mounted behind that re-read's loading (SDK `regions.reading`), with the props it had,
   // so the answer reaches it once the activity shows again.
-  const refreshFocus = useRef<HTMLElement | null>(null);
+  const refreshFocus = useRef<CommentFocus | null>(null);
+  const reading = useDetailReading();
   const send = comments.state(issueId);
   const pending = comments.busy;
   let result: Result | undefined;
   if (send?.status === 'answered' || send?.status === 'unconfirmed') result = send.result;
   else if (send?.status === 'sending') result = send.previous?.result;
   useLayoutEffect(() => {
-    const drawer = refreshFocus.current;
+    const focus = refreshFocus.current;
     const node = root.current;
-    if (!drawer || !node || pending) return;
+    if (!focus || !node || pending || reading) return;
     if (result?.outcome !== 'ok') {
       refreshFocus.current = null;
       return;
     }
     const restore = () => {
-      // The drawer parks focus on itself when the protected region is hidden.
-      if (document.activeElement !== drawer && !isFocusUnclaimed()) {
+      // The send can finish before the drawer has parked focus from its source.
+      const doc = node.ownerDocument;
+      if (doc.activeElement !== focus.drawer && doc.activeElement !== focus.source && !isFocusUnclaimed(doc)) {
         refreshFocus.current = null;
         observer.disconnect();
         return;
@@ -166,7 +172,7 @@ export function IssueComposer({ issueId, comments, references, referenceChips, s
     observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
     restore();
     return () => observer.disconnect();
-  }, [pending, result]);
+  }, [pending, reading, result]);
 
   // A send re-reads the protected detail, and the drawer hides the activity behind the loading meanwhile. Record the intent
   // before a send or a replay leaves: it turns the editor read-only first, so by the time the region hides, focus has left it.

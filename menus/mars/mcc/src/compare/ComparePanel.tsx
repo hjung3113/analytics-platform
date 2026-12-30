@@ -77,8 +77,8 @@ export default function ComparePanel({
   const { align, count, chosen, minMax, mode, out, sort } = state;
   const elapsedLot = useTimelineView({ initial: { rowHeight: 10 } });
   const alignedLot = useTimelineView({ initial: { rowHeight: 10 } });
-  const elapsedWafer = useTimelineView({ initial: { rowHeight: 40 } });
-  const alignedWafer = useTimelineView({ initial: { rowHeight: 40 } });
+  const elapsedWafer = useTimelineView({ initial: { rowHeight: 40 }, timeOf: elapsedLot });
+  const alignedWafer = useTimelineView({ initial: { rowHeight: 40 }, timeOf: alignedLot });
   const views = { elapsed: { lot: elapsedLot, wafer: elapsedWafer }, aligned: { lot: alignedLot, wafer: alignedWafer } };
   const axisViews = views[align ? 'aligned' : 'elapsed'];
   const view = axisViews[mode];
@@ -201,9 +201,6 @@ export default function ComparePanel({
   };
   const changeMode = (next: CompareState['mode']) => {
     if (next === mode) return;
-    for (const pair of [views.elapsed, views.aligned]) {
-      pair[next].set({ time: pair[mode].get().time });
-    }
     field('mode', next);
   };
   const changeAxis = (next: boolean) => {

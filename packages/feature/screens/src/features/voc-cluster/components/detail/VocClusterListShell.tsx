@@ -9,6 +9,7 @@ import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCar
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
 import { useVocClusterList } from '../../hooks/useVocClusterList';
 import { useMeBridge } from '../../../../lib/api/me';
+import { isPermissionDenied } from '../../../../lib/api/types';
 import {
   fetchCapabilityScopeViaClient,
   permissionScopeKey,
@@ -74,7 +75,7 @@ function useClusterEmptyListPermission({
   systemId: string | undefined;
   actorContext: string | undefined;
   empty: boolean;
-}): ScopedEmptyListPermission & { retry?: () => void } {
+}): ScopedEmptyListPermission & { retry?: () => void; scopeAnswer?: object | undefined } {
   const enabled = empty && systemId !== undefined;
   const scopeQuery = useQuery({
     queryKey: clusterListScopeKey(actorContext),
@@ -126,12 +127,13 @@ function useClusterEmptyListPermission({
   if (!excluded) return { state: 'allowed' };
 
   // The effective scope determines denial. The point check supplies requestability.
-  if (requestPermission.state === 'blocked') return requestPermission;
+  if (requestPermission.state === 'blocked') return { ...requestPermission, scopeAnswer: scopeQuery.data };
   const block = requestPermission.state === 'checking' || requestPermission.state === 'error'
     ? requestPermission.lastBlocked
     : undefined;
   return {
     ...(block ?? { state: 'blocked', roleRequired: false, request: null }),
+    scopeAnswer: scopeQuery.data,
     ...(requestPermission.state === 'error' ? { retry: requestPermission.retry } : {}),
   };
 }
@@ -168,6 +170,7 @@ class SuggestionDenialFocus extends React.Component<SuggestionDenialFocusProps> 
 
 export function VocClusterListShell({
   selectedId,
+  keepsCreatedSelection,
   onSelect,
   toolbarActions,
   primaryAction,
@@ -180,6 +183,7 @@ export function VocClusterListShell({
   leave,
 }: {
   selectedId: string | null;
+  keepsCreatedSelection?: (list: object | undefined, scope: object | undefined) => boolean;
   onSelect: (id: string) => void;
   toolbarActions?: React.ReactNode;
   /**
@@ -219,12 +223,14 @@ export function VocClusterListShell({
     empty: listQuery.data !== undefined && !listQuery.isPlaceholderData && clusters.length === 0,
   });
   const scopedBlocked = scopedPermission.state === 'blocked';
+  const keepsSelection = scopedBlocked && !isPermissionDenied(listQuery.error) &&
+    keepsCreatedSelection?.(listQuery.data, scopedPermission.scopeAnswer) === true;
   const { denied, deniedRef, permissionError, request } = useListDenial({
     error: listQuery.error,
     forbidden: 'permission',
     scopedPermission,
     managedSystemId,
-    drawer: { selectedId, close: () => onCloseDetail({ reconcile: true }) },
+    drawer: { selectedId, preserveSelection: keepsSelection, close: () => onCloseDetail({ reconcile: true }) },
   });
   const checkingScope = scopedPermission.state === 'checking';
   const scopeUnverified = checkingScope || scopedPermission.state === 'error';
@@ -281,7 +287,7 @@ export function VocClusterListShell({
   const selectedInList =
     selectedId !== null && clusters.some((cluster) => cluster.id === selectedId);
   const selectedAbsentFromList =
-    !pauseClusterSelection && listUsable && selectedId !== null && !selectedInList;
+    !pauseClusterSelection && (listUsable || keepsSelection) && selectedId !== null && !selectedInList;
   const selectedDetailQuery = useVocClusterDetail(selectedAbsentFromList ? selectedId : null);
   const selectedVisibleInList =
     selectedId !== null && visibleClusters.some((cluster) => cluster.id === selectedId);
@@ -355,7 +361,7 @@ export function VocClusterListShell({
           selectedDetailQuery.confirmed.primary_managed_system_id === managedSystemId) &&
         matchesActiveTab(selectedDetailQuery.confirmed)));
   const showClusterDetail =
-    !denied && !scopeUnverified && !suggestionTabActive &&
+    (!denied || keepsSelection) && !scopeUnverified && !suggestionTabActive &&
     (selectedVisibleInList || resolvedAbsentDetailIsVisible);
 
   const primaryActionTarget = useHostPrimaryActionTarget();
