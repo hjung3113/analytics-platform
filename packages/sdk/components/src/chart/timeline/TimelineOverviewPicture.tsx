@@ -22,11 +22,12 @@ const marker = {
   gap: 'bottom-[calc(100%+4px)] bg-text-secondary',
 } as const;
 
-export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, height, environment, statusId, times, gapName, unavailable, onUnavailable }: {
+export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, columns, height, environment, statusId, times, gapName, unavailable, onUnavailable }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   width: number;
+  columns?: number;
   height: number;
   environment: OverviewEnvironment;
   statusId: string;
@@ -40,7 +41,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
   const { t } = useI18n();
   const m = useMessages(CHART_MESSAGES);
   const { ratio } = environment;
-  const backingWidth = Math.round(width * ratio), backingHeight = Math.round(height * ratio);
+  const backingWidth = columns ?? Math.round(width * ratio), backingHeight = Math.round(height * ratio);
   const count = Math.min(backingHeight, rows.rows.length);
   const [from, to] = data.domain;
   const basis = useMemo(() => ({ data, rows, paint, size: { height: backingHeight, ratio } }), [data, rows, paint, backingHeight, ratio]);

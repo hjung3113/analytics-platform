@@ -162,7 +162,10 @@ export function Timeline(props: TimelineProps) {
   const plotBox = useRef<HTMLDivElement>(null);
   const warnedFill = useRef(false);
   const [fittedHeight, setFittedHeight] = useState<number>();
-  const [plotWidth, setPlotWidth] = useState<number>();
+  const [plot, setPlot] = useState<{ width: number; gutter: number; columns?: number }>();
+  const setPlotSize = useCallback((width: number, gutter: number, columns?: number) => {
+    setPlot(last => last?.width === width && last.gutter === gutter && last.columns === columns ? last : { width, gutter, columns });
+  }, []);
   const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
   const [overviewUnavailable, setOverviewUnavailable] = useState(false);
   const overviewInput = useCallback(() => engine.current?.overview, []);
@@ -277,7 +280,7 @@ export function Timeline(props: TimelineProps) {
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     barLabels: props.barLabels, barLabelFont,
-    onPlotWidth: props.overview ? setPlotWidth : undefined,
+    onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
@@ -460,7 +463,7 @@ export function Timeline(props: TimelineProps) {
       <div className={cn('min-w-[352px]', props.fill && 'flex min-h-0 flex-1 flex-col')}>
         {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
           <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
-            {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
+            {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
             <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
@@ -471,9 +474,8 @@ export function Timeline(props: TimelineProps) {
                 onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
                 onPointerMove={event => {
                   engine.current?.pointRow(event.clientX, event.clientY);
-                  const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
-                  const hit = inNames ? engine.current?.nameAt(event.clientY, event.clientX) : null;
-                  event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
+                  const hit = engine.current?.nameAt(event.clientX, event.clientY);
+                  event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
                   showGutterName(event.currentTarget, hit?.name, hit?.drawn);
                 }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
               <div className="pointer-events-none sticky top-0 h-0">
@@ -486,7 +488,7 @@ export function Timeline(props: TimelineProps) {
         {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={view}
           input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
-          gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
+          gutter={plot?.gutter ?? NAME_GUTTER} plotWidth={plot?.width} columns={plot?.columns} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
           gapName={props.gapName} leastSpan={props.leastSpan} />}
       </div>
     </div>

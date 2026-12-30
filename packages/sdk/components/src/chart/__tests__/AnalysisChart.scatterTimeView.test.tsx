@@ -314,6 +314,18 @@ it('aligns plot to the timeline drawing area when left and width match within 1 
   expect(aligned.option.right).toBe(11);
   expect(aligned.rect.width).toBeCloseTo(612, 0);
 
+  const resize = vi.spyOn(instance, 'resize');
+  act(() => {
+    attachment.reportPlot({ boxLeft: 101, boxWidth: 800, plotLeft: 277 + 1e-12, plotWidth: 612 });
+  });
+  expect(resize).not.toHaveBeenCalled();
+  act(() => {
+    attachment.reportPlot({ boxLeft: 101, boxWidth: 800, plotLeft: 277, plotWidth: 611.75 });
+  });
+  expect(resize).toHaveBeenCalledTimes(1);
+  expect(liveGrid(instance).rect.width).toBe(611.75);
+  resize.mockRestore();
+
   // Move the scatter panel horizontally without resizing (left=420, width still 800) and announce via dock geometry commit.
   mockBox(dom, { left: 420, width: 800 });
   act(() => { commitDockPanelGeometry([panel]); });
@@ -495,7 +507,8 @@ it('lines up on the first frame and holds the pointer time on the first wheel tu
     await act(async () => { rerender(<Pair showTimeline />); });
 
     // On the very first frame (before any settle wait): exact domain [T0, T0 + 6h], aligned grid, no fade.
-    expect(view.get().time).toEqual([T0, T0 + 6 * HOUR]);
+    expect(view.get().time).toBeNull();
+    expect(view.movingTime).toEqual([T0, T0 + 6 * HOUR]);
     expect(liveAxis(instance, 'xAxis')).toEqual([T0, T0 + 6 * HOUR]);
     const aligned = liveGrid(instance);
     expect(aligned.option.containLabel).toBe(false);

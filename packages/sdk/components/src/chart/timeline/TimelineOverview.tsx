@@ -26,7 +26,7 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, formatTimes, named, gapName, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, columns, formatTick, formatTimes, named, gapName, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
@@ -39,6 +39,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   watchSlider: (node: HTMLElement | null) => void;
   gutter: number;
   plotWidth?: number;
+  columns?: number;
   formatTick?: (time: number) => string;
   formatTimes?: (from: number, to: number) => string;
   named?: NamedTicks;
@@ -126,11 +127,10 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
     const grip = edge === 'start' || edge === 'end' ? edge : 'window';
     const onFrame = edge || element?.closest('[data-timeline-window]');
     const timeAt = (clientX: number) => {
-      const box = on.getBoundingClientRect(), trackWidth = box.width || width;
-      const offset = clientX - box.left;
+      const offset = clientX - on.getBoundingClientRect().left;
       if (offset <= 0) return from;
-      if (offset >= trackWidth) return to;
-      return from + offset * (span / trackWidth);
+      if (offset >= width) return to;
+      return from + offset * (span / width);
     };
     const before = owner.time(), start = timeAt(x);
     const base = onFrame ? before : moveOverviewRange(before, start - (before[0] + before[1]) / 2, 'window', domain);
@@ -211,7 +211,7 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
           '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties : undefined}
         onPointerDown={press}>
         {drawn && !formatTimes && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
-        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
+        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={width} columns={columns} height={OVERVIEW_HEIGHT} environment={environment}
           statusId={pictureStatus} times={times} gapName={gapName} unavailable={unavailable} onUnavailable={onUnavailable} />
         {enabled && <>
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"

@@ -2295,20 +2295,38 @@ it('shows the visible duration in the overview and keeps only nonzero endpoint s
   expect(overview.textContent).toContain('화면 1분 36초');
 });
 
-it('uses the same measured width as the plot after a scrollbar appears or goes away', () => {
-  const { rerender } = shown({ overview: true });
-  const plot = screen.getByRole('img', { name: 'Bars' });
+it.each([1, 1.1, 1.25, 1.6])('lines up the overview, axis and linked plot when scrollbars change at DPR %s', dpr => {
+  vi.stubGlobal('devicePixelRatio', dpr);
+  const view = new TimelineViewStore();
+  const { rerender } = shown({ overview: true, view, selectedBarId: 'a' });
+  const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' });
   const scroller = plot.closest<HTMLElement>('.overflow-y-auto');
   const spacer = scroller?.lastElementChild;
   if (!scroller || !(spacer instanceof HTMLElement)) throw new Error('Missing timeline scroller');
   Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () =>
     Number.parseFloat(spacer.style.height) > Number.parseFloat(scroller.style.height) ? 589 : 600 });
-  const band = screen.getByRole('slider', { name: /^전체 기간/u }).querySelector<HTMLElement>('.bg-surface-sunken');
+  const axis = scroller.previousElementSibling as HTMLCanvasElement;
+  const overlay = plot.nextElementSibling as HTMLCanvasElement;
+  vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20, 0, 600, 360));
+  vi.spyOn(plot, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20, 0,
+    Number.parseFloat(plot.style.width), Number.parseFloat(plot.style.height)));
+  const slider = screen.getByRole('slider', { name: /^전체 기간/u });
+  const band = slider.querySelector<HTMLElement>('.bg-surface-sunken');
+  const origin = Math.round(GUTTER * dpr), gutter = origin / dpr;
   for (const [height, width] of [[360, 600], [100, 589], [360, 600]] as const) {
-    rerender(tree({ overview: true, height }));
-    flush();
-    expect(plot).toHaveStyle({ width: `${width}px` });
-    expect(band?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe(`${width - GUTTER}px`);
+    rerender(tree({ overview: true, height, view, selectedBarId: 'a' }));
+    fireEvent(window, new Event('resize')); flush();
+    const columns = Math.floor(width * dpr), plotWidth = (columns - origin) / dpr;
+    expect(plot).toHaveStyle({ width: `${columns / dpr}px` });
+    expect(axis).toHaveStyle({ width: plot.style.width });
+    expect(overlay).toHaveStyle({ width: plot.style.width, height: plot.style.height });
+    expect(axis.width).toBe(columns);
+    expect(overlay.width).toBe(columns);
+    expect(overlay.height).toBe(plot.height);
+    expect(view.plot).toEqual({ boxLeft: 20, boxWidth: 600, plotLeft: 20 + gutter, plotWidth });
+    expect(slider.style.getPropertyValue('--timeline-gutter')).toBe(`${gutter}px`);
+    expect(band?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe(`${plotWidth}px`);
+    expect(slider.querySelector('canvas')?.width).toBe(columns - origin);
   }
 });
 

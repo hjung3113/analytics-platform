@@ -1,6 +1,7 @@
 import type { ScatterSpec, TimeScatterSpec } from './AnalysisChart';
 import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { MINUTE_MS } from './chartTimeLabels';
+import type { TimelinePlotBox } from './timeline/timelineView';
 import { timelineTicks } from './timeline/timelineTicks';
 
 /** The last and, below zero, the first ms that is a date. */
@@ -15,25 +16,24 @@ export const FIRST_WIDTH = 480;
 /** Alignment tolerance in CSS px between the scatter box and the timeline outer box. */
 const ALIGN_TOLERANCE_PX = 1;
 
-export type AlignedGrid = { left: number; right: number };
-type PlotPlace = { boxLeft: number; boxWidth: number; plotLeft: number; plotWidth: number };
+// Insets are differences between DOM coordinates and can vary by a few floating-point bits.
+export const PLOT_EPSILON = 1e-9;
+export type AlignedGrid = { left: number; right: number; width: number };
 /** Declared on the `axisLabel` of a scatter that follows a view: every pass of the engine asks for the period and the place. */
 export type FitTime = {
   time: () => readonly [number, number] | null;
-  place: () => PlotPlace | null;
+  place: () => TimelinePlotBox | null;
   grid: { left: number; right: number; containLabel: boolean };
 };
 /** What the last pass drew, by the element of the chart. */
 export const drawnTimes = new WeakMap<object, { time: readonly [number, number] | null; aligned: AlignedGrid | null }>();
 
-export function alignedGrid(dom: HTMLElement, plot: PlotPlace | null): AlignedGrid | null {
+export function alignedGrid(dom: HTMLElement, plot: TimelinePlotBox | null): AlignedGrid | null {
   if (!plot || !dom.isConnected) return null;
   const box = dom.getBoundingClientRect();
   if (box.width <= 0 || Math.abs(box.left - plot.boxLeft) > ALIGN_TOLERANCE_PX || Math.abs(box.width - plot.boxWidth) > ALIGN_TOLERANCE_PX) return null;
-  return {
-    left: Math.max(0, Math.round(plot.plotLeft - box.left)),
-    right: Math.max(0, Math.round(box.left + box.width - plot.plotLeft - plot.plotWidth)),
-  };
+  const left = plot.plotLeft - box.left;
+  return { left, right: box.width - left - plot.plotWidth, width: plot.plotWidth };
 }
 
 /** The drawn time range of a scatter: the given `range` when valid, otherwise all of the given times with 5 % padding. */

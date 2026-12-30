@@ -1,11 +1,11 @@
-import { inPlot, timelineX, type TimelineFrame } from './timelineHost';
+import { inPlot, plotEnd, timelineX, type TimelineFrame } from './timelineHost';
 import type { RowStretches } from './timelineStrip';
 
 export function drawRowStretches(
   ctx: CanvasRenderingContext2D, frame: TimelineFrame, rowHeight: number, band: number, spans: RowStretches,
   font: string, text: string, line: string,
 ) {
-  const { gutter, plotWidth, scroll, height } = frame;
+  const { gutter, scroll, height } = frame, edge = plotEnd(frame);
   const x = timelineX(frame);
   inPlot(ctx, frame, () => {
     ctx.font = font;
@@ -20,7 +20,7 @@ export function drawRowStretches(
       let occupied = gutter;
       for (const span of spans.get(row) ?? []) {
         const left = Math.max(gutter, x(span.from));
-        const right = Math.min(gutter + plotWidth, x(span.to));
+        const right = Math.min(edge, x(span.to));
         if (!Number.isFinite(left) || !Number.isFinite(right) || right - left < 4) continue;
         ctx.beginPath();
         ctx.moveTo(left, y);

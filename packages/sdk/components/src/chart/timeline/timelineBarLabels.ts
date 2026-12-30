@@ -12,10 +12,9 @@ export function timelineBarLabelPainter() {
     restyle() { measured.clear(); styled = undefined; },
     draw(
       ctx: CanvasRenderingContext2D, strip: Strip, names: readonly (string | undefined)[], origin: number,
-      pixels: Uint32Array, nextFont: string, color: (name: ThemeColorToken) => string,
+      palette: Strip['paint']['palette'], pixels: Uint32Array, nextFont: string, color: (name: ThemeColorToken) => string,
     ) {
-      const { frame: { dpr, height, rowHeight }, width, bands, owners, pixels: fills, paint: { palette } } = strip;
-      if (rowHeight < NAME_PITCH || !names.some(Boolean)) return;
+      const { frame: { dpr, height }, width, bands, owners, pixels: fills } = strip;
       if (font !== nextFont) { font = nextFont; measured.clear(); }
       if (styled?.palette !== palette || styled.pixels !== pixels) {
         const channels = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);

@@ -1,7 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
 import { NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
-import type { TimelineFrame, TimelineHover } from './timelineHost';
+import { plotEnd, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { rowBox, type StripFrame } from './timelineStrip';
 
 type Cell = {
@@ -40,7 +40,6 @@ type Row = { id: string; heading?: unknown };
 type Label = { row: number; top: number };
 export type DenseRowLabel = { row: number; center: number; anchor: number };
 type Ink = { color: (name: ThemeColorToken) => string; font: () => string };
-const columnStart = ({ gutter, plotWidth }: TimelineFrame) => gutter + plotWidth;
 
 /** Fit the active rows into text-height slots outside the headings, retaining row order for the leaders. */
 export function denseRowLabels(
@@ -71,7 +70,7 @@ export function denseRowAt(labels: readonly DenseRowLabel[], y: number) {
   return labels.find(({ center }) => y >= center - NAME_PITCH / 2 && y < center + NAME_PITCH / 2)?.row;
 }
 
-export function rowAtPixel(y: number, { scroll, ratio }: TimelineFrame, high: number) {
+export function rowAtPixel(y: number, { scroll, dpr: ratio, rowHeight: high }: Pick<StripFrame, 'scroll' | 'dpr' | 'rowHeight'>) {
   // Use the rounded painted edge, including device pixels whose center falls on that edge.
   const pixel = Math.floor(y * ratio);
   const row = Math.floor(((pixel + 0.5) / ratio + scroll) / high);
@@ -118,13 +117,13 @@ export function createRowValueColumn() {
   return {
     header(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, ink: Ink, dense: boolean) {
       const inset = dense ? SIDE_PADDING : TEXT_INSET;
-      label(ctx, values.name, columnStart(frame) + inset, 14, COLUMN_WIDTH - inset - SIDE_PADDING, ink);
+      label(ctx, values.name, plotEnd(frame) + inset, 14, COLUMN_WIDTH - inset - SIDE_PADDING, ink);
     },
     draw(ctx: CanvasRenderingContext2D, frame: TimelineFrame, values: RowValues, rows: readonly Row[], strip: StripFrame,
       labels: readonly Label[], ink: Ink, { dense, paired }: { dense: boolean; paired: boolean }) {
       drawn = { frame, values, rows, strip };
       const high = strip.rowHeight;
-      const x = columnStart(frame), { scroll, height, ratio } = frame;
+      const x = plotEnd(frame), { scroll, height, ratio } = frame;
       const barWidth = dense ? DENSE_BAR_WIDTH : COLUMN_WIDTH;
       const inset = dense ? SIDE_PADDING : TEXT_INSET;
       const snap = (at: number) => Math.round(at * ratio) / ratio;
@@ -188,7 +187,7 @@ export function createRowValueColumn() {
     },
     drawActive(ctx: CanvasRenderingContext2D, frame: TimelineFrame, labels: readonly DenseRowLabel[], ink: Ink, nameAt: (row: number) => string, selected?: number) {
       active = labels;
-      const x = columnStart(frame), gutterLabelWidth = frame.gutter;
+      const x = plotEnd(frame), gutterLabelWidth = frame.gutter;
       ctx.save();
       const selection = selected === undefined ? undefined : drawn?.rows[selected];
       const share = selection && drawn?.values.of.get(selection.id)?.share;
@@ -211,9 +210,9 @@ export function createRowValueColumn() {
     clearActive() { active = []; },
     activeNameAt(y: number) { return denseRowAt(active, y); },
     hover(x: number, y: number): TimelineHover {
-      if (!drawn || x < columnStart(drawn.frame) || x >= drawn.frame.width || y < 0 || y >= drawn.frame.height) return { text: null, ofFrame: false };
-      const { frame, rows, strip, values } = drawn;
-      const row = rowAtPixel(y, frame, strip.rowHeight);
+      if (!drawn || x < plotEnd(drawn.frame) || x >= drawn.frame.width || y < 0 || y >= drawn.frame.height) return { text: null, ofFrame: false };
+      const { rows, strip, values } = drawn;
+      const row = rowAtPixel(y, strip);
       const id = rows[row]?.id, text = id === undefined ? '' : rowValueText(values, id);
       return { text: text || null, ofFrame: text ? 'recheck' : false };
     },
