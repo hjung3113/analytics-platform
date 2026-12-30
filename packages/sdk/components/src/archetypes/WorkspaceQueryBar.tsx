@@ -103,13 +103,16 @@ function ClearChip({ item, watch }: { item: Chip; watch: (node: HTMLElement | nu
     className={cn('grid size-6 shrink-0 place-items-center rounded-xs hover:bg-surface-row-hover', FOCUS)}><X className="size-3" aria-hidden /></button>;
 }
 
+type ChipFit = { count: number; short: readonly number[] };
+const sameChipFit = (a: ChipFit, b: ChipFit) => a.count === b.count && a.short.length === b.short.length && a.short.every((item, index) => item === b.short[index]);
+
 /** Read the real chip widths and reserve the correct width for the eventual +n count. */
 function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number, changed: boolean) => void) {
   const lane = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(count);
-  const committedFit = useRef(fit);
-  useLayoutEffect(() => { committedFit.current = fit; }, [fit]);
+  const [fit, setFit] = useState<ChipFit>({ count, short: [] });
+  const committedFit = useRef(fit.count);
+  useLayoutEffect(() => { committedFit.current = fit.count; }, [fit.count]);
   useLayoutEffect(() => {
     const container = lane.current;
     const measure = probe.current;
@@ -118,16 +121,39 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
       const nodes = Array.from(measure.children);
       const width = container.getBoundingClientRect().width;
       const gap = parseFloat(getComputedStyle(measure).columnGap) || 0;
+      const shortNodes = new Map<number, Element>();
+      for (const node of nodes.slice(count)) {
+        const shortIndex = node.getAttribute('data-context-chip-short');
+        if (shortIndex !== null) shortNodes.set(Number(shortIndex), node);
+      }
       let used = 0;
       let visible = 0;
+      const short: number[] = [];
       for (const [index, node] of nodes.slice(0, count).entries()) {
-        used += node.getBoundingClientRect().width + (index > 0 ? gap : 0);
+        const lead = index > 0 ? gap : 0;
+        const full = node.getBoundingClientRect().width;
         const remaining = count - index - 1;
         const more = remaining > 0 ? itemAt(nodes, count + String(remaining).length - 1).getBoundingClientRect().width + gap : 0;
-        if (used + more <= width) visible = index + 1;
+        if (used + lead + full + more <= width) {
+          used += lead + full;
+          visible = index + 1;
+          continue;
+        }
+        const shortNode = shortNodes.get(index);
+        if (shortNode) {
+          const narrow = shortNode.getBoundingClientRect().width;
+          if (used + lead + narrow + more <= width) {
+            used += lead + narrow;
+            visible = index + 1;
+            short.push(index);
+            continue;
+          }
+        }
+        used += lead + full;
       }
+      const next: ChipFit = { count: visible, short };
       beforeFit(visible, visible !== committedFit.current);
-      setFit(visible);
+      setFit(current => sameChipFit(current, next) ? current : next);
     };
     update();
     if (typeof ResizeObserver === 'undefined') {
@@ -139,7 +165,7 @@ function useChipFit(count: number, keys: string, beforeFit: (expectedFit: number
     for (const node of measure.children) observer.observe(node);
     return () => observer.disconnect();
   }, [beforeFit, count, keys]);
-  return { lane, probe, measuredFit: fit };
+  return { lane, probe, measuredFit: fit.count, shortChips: fit.short };
 }
 
 function focusFirstButton(within: Element | null | undefined) {
@@ -347,7 +373,8 @@ function ContextLine(props: LineProps & {
     if (next) next.focus({ preventScroll: true });
     else focusLineFallback();
   });
-  const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
+  const { lane, probe, measuredFit, shortChips } = useChipFit(chips.length, JSON.stringify(chips.map(item => [chipKey(item), item.shortValue !== undefined])), beforeFit);
+  const shortSet = new Set(shortChips);
   const watchChips = props.chips?.watch;
   const setLane = useCallback((node: HTMLDivElement | null) => {
     lane.current = node;
@@ -468,14 +495,17 @@ function ContextLine(props: LineProps & {
             {chips.map(item => <span key={chipKey(item)} className={chipClass(item)}><ChipText item={item} />{item.onClear && <span className="size-6 shrink-0" />}</span>)}
             {Array.from({ length: overflowDigits }, (_, index) =>
               <span key={index} className={overflowClass}>+{'0'.repeat(index + 1)}</span>)}
+            {chips.map((item, index) => item.shortValue !== undefined &&
+              <div key={`short:${chipKey(item)}`} data-context-chip-short={index} className={chipClass(item)}><ChipText item={{ ...item, value: item.shortValue }} />{item.onClear && <span className="size-6 shrink-0" />}</div>)}
           </div>
         </div>
         <div ref={visibleChips} className={cn(LANE, 'absolute inset-0')}>
-          {chips.slice(0, fit).map(item => {
+          {chips.slice(0, fit).map((item, index) => {
             const key = chipKey(item);
             const label = `${item.label} ${item.value}`;
+            const shown = shortSet.has(index) && item.shortValue !== undefined ? { ...item, value: item.shortValue } : item;
             const queryChip = item.tone === 'query';
-            if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={item} /></span>;
+            if (!queryChip && !hasPageEditor) return <span key={key} role="group" aria-label={label} title={label} className={chipClass(item)}><ChipText item={shown} /></span>;
             const open = <button key={key} ref={visibleChip} data-context-chip type="button" className={item.onClear ? cn('min-w-0 truncate rounded-xs', FOCUS) : chipClass(item)} title={item.title ?? label}
               aria-label={!queryChip && pageState ? `${label} · ${pageState}` : label}
               aria-haspopup={!queryChip && pageEditor.inline ? false : 'dialog'} aria-expanded={queryChip ? queryExpanded : pageEditor.shown}
@@ -484,7 +514,7 @@ function ContextLine(props: LineProps & {
                 if (!queryChip) pageEditor.toggle(event.currentTarget);
                 else if (props.liveEditor) live.toggle(event.currentTarget);
                 else props.onQueryChip(event);
-              }}><ChipText item={item} /></button>;
+              }}><ChipText item={shown} /></button>;
             if (!item.onClear) return open;
             return <span key={key} className={chipClass(item)}>{open}
               <ClearChip item={item} watch={watchClear} />

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import { scanBuildOutput } from './sdk-kit-check.mjs';
+import { scanBuildOutput } from './build-output-scan.mjs';
 import { assertComplete, kernelCopyMismatches, NEGATIVES, NEGATIVE_IDS, manifestFailures, runNegativeTable, removeStoreDependency } from './sdk-consumer-negatives.mjs';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'out-of-repo-assembly', 'negatives');

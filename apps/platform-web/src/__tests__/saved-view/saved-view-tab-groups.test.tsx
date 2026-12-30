@@ -12,6 +12,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 
 // Real HW Time raw table across two live tabs (#4826).
+// `settle` waits until every call is answered, so the mock's delay is only waiting. A test of a waiting state holds the reply itself.
+vi.stubEnv('VITE_MOCK_LATENCY', '0');
 await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 vi.mock('@ap/app-host', async original => {
   const appHost = await original<typeof import('@ap/app-host')>();

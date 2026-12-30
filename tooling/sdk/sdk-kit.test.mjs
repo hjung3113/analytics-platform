@@ -6,8 +6,9 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { addSecondMenu, ALLOWED_ORIGINS, kitTestFailures, scanBuildOutput } from './sdk-kit-check.mjs';
-import { assertNoPlatformSource, listFiles, platformSourceHashes } from './sdk-kit.mjs';
+import { ALLOWED_ORIGINS, listFiles, scanBuildOutput } from './build-output-scan.mjs';
+import { addSecondMenu, kitTestFailures } from './sdk-kit-check.mjs';
+import { assertNoPlatformSource, platformSourceHashes } from './sdk-kit.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const KIT_FIXTURE = join(repoRoot, 'tooling', 'sdk', 'fixtures', 'out-of-repo-assembly', 'kit');

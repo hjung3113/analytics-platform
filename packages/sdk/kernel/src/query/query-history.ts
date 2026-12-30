@@ -5,7 +5,8 @@ import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import type { Derive } from '../stable-derivation';
 import type { DraftStore, DraftInputs, DraftValues } from './draft-state';
 
-export type QueryHistoryRow = { id: string; lastAppliedAt: number; count: number } & (
+/** `key` tells the stored rows apart, also two with one `id`, and stays with its row while the list is read again, checked or reordered. It says nothing of the condition. */
+export type QueryHistoryRow = { key: string; id: string; lastAppliedAt: number; count: number } & (
   { status: 'ready'; candidate: { global: GlobalContext; page: Pair[] } } |
   { status: 'loading' | 'unavailable'; reason: 'checking' | 'invalid' | 'permission' }
 );
@@ -24,16 +25,33 @@ export function useQueryHistory(): QueryHistory { return useHostPlatform().query
 const changes = new WeakMap<QueryHistoryStore, Set<(key: QueryHistoryKey) => void>>();
 export function historyChanged(port: QueryHistoryStore, key: QueryHistoryKey) { changes.get(port)?.forEach(listener => listener(key)); }
 type Tag = { port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
-type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly QueryHistoryEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; checking: boolean };
+type HeldEntry = QueryHistoryEntry & { key: string };
+type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; checking: boolean };
+/** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
+let issued = 0;
 export function createHistoryState() {
   let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], rows: [], opened: false, checking: false };
   const listeners = new Set<() => void>();
   let owners = 0;
+  let held = new Map<string, string>();
   return {
     active: () => owners > 0,
     retain() { owners++; return () => { owners--; if (!owners) state = { ...state, tag: null }; }; },
     get: () => state,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    /** Gives every entry the key it had in the last list, or a new one. A stored row is its id and its query together (Kernel §11.2). */
+    hold(entries: readonly QueryHistoryEntry[]): HeldEntry[] {
+      const next = new Map<string, string>();
+      const list = entries.map(entry => {
+        let row = JSON.stringify([entry.id, entry.query]);
+        while (next.has(row)) row += '+'; // A damaged store may hold one row twice.
+        const key = held.get(row) ?? String(++issued);
+        next.set(row, key);
+        return { ...entry, key };
+      });
+      held = next;
+      return list;
+    },
     put(next: HistorySnapshot) { state = next; listeners.forEach(listener => listener()); },
   };
 }
@@ -67,7 +85,7 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
     return normalized;
   } catch { return null; }
 }
-function base(entry: Pick<QueryHistoryEntry, 'id' | 'lastAppliedAt' | 'count'>) { return { id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
+function base(entry: Pick<HeldEntry, 'key' | 'id' | 'lastAppliedAt' | 'count'>) { return { key: entry.key, id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
 export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
@@ -80,7 +98,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   // The history actions depend on the stable draft inputs (#824).
   const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
   const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
-  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly QueryHistoryEntry[]): Promise<QueryHistoryRow[]> => {
+  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly HeldEntry[]): Promise<QueryHistoryRow[]> => {
     if (!entries.length) return [];
     const candidates = entries.map(entry => candidate(input, entry, normalize));
     if (!authorizedScope()) return entries.map(entry => ({ ...base(entry), status: input.scope.status === 'validating' ? 'loading' : 'unavailable', reason: input.scope.status === 'validating' ? 'checking' : 'permission' }));
@@ -120,19 +138,23 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
-    const token = { ...history.get(), status: 'loading' as const, rows: [], raw: [] };
+    // The same owner reads its list again: the rows stay, unchecked, so only the row that was removed leaves. A new owner starts empty (`refresh`).
+    const view = history.get();
+    const token = { ...view, status: 'loading' as const, rows: view.rows.map((row): QueryHistoryRow => ({ ...base(row), status: 'loading', reason: 'checking' })), raw: [] };
     history.put(token);
+    let reading: HistorySnapshot = token;
     void Promise.resolve().then(() => store.list(key)).then(async entries => {
       if (!historyCurrent() || history.get() !== token) return;
-      const raw = [...entries].sort(compareQueryHistory).slice(0, 10);
+      const raw = history.hold([...entries].sort(compareQueryHistory).slice(0, 10));
       const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
       const pending = { ...token, status: 'ready' as const, raw, rows: checking, checking: true };
       history.put(pending);
+      reading = pending;
       // Revisit checks only the newest; opening checks every displayed entry in one batch.
       const rows = await validate(pending.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
       if (!historyCurrent() || history.get() !== pending) return;
       history.put({ ...pending, rows: [...rows, ...checking.slice(rows.length)], checking: false });
-    }).catch(fail);
+    }).catch(() => { if (history.get() === reading) fail(); }); // An older read that fails leaves the newer list alone.
   });
   function refresh() {
     if (!enabled) return;

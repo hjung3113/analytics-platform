@@ -6,8 +6,9 @@ import { NO_FEATURES, contextCapabilities, carrySetId, groupId, spaceId } from '
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, useToastsForTest } from '@ap/kernel/testing';
 import { featureApi, setFeatureApi } from '../feature-api';
-import { featureQueryClient } from '../feature/session';
+import { featureQueryClient, retireFeatureSession } from '../feature/session';
 import { inboxRoute, triageRoute } from '../feature/voc-routes';
+import { resetDeletedViewsForTests } from '../pages/deleted-views';
 import { savedViewsSlot } from '../saved-views';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,19 +65,40 @@ function Toasts() {
   return <ul data-testid="toasts">{toasts.map(toast => <li key={toast.id} data-tone={toast.tone}>{toast.text}</li>)}</ul>;
 }
 
-async function mount(url: string) {
+const signedIn = () => testSession(['platform:view', 'features:access'], { user: { id: 'admin', name: 'admin', title: { ko: 'admin', en: 'admin' } } });
+/** One host for the lists of a case, with a way to start its next session generation. */
+function oneHost() {
+  let session = signedIn();
+  const listeners = new Set<() => void>();
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  return { adapter, renew: () => { session = signedIn(); listeners.forEach(listener => listener()); } };
+}
+async function mount(url: string, adapter = oneHost().adapter) {
   window.history.replaceState(null, '', url);
-  const session = testSession(['platform:view', 'features:access'], { user: { id: 'admin', name: 'admin', title: { ko: 'admin', en: 'admin' } } });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><Body /><Toasts /><Nav /></PlatformProvider></I18nProvider>);
+    root!.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Body /><Toasts /><Nav /></PlatformProvider></I18nProvider>);
   });
   // The first mount in a run loads the lazy list chunk (a cold import of the feature modules).
   for (let i = 0; featureApi() !== null && getGate === null && host.textContent!.includes('불러오는 중…') && i < 60; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
+const listState = () => featureQueryClient.getQueryState(['saved-views', 'voc'])!;
+/** Starts another read of the list, as a save or a returning window does, and holds its answer. */
+async function holdNextRead(): Promise<{ answer: () => Promise<void> }> {
+  let open!: () => void;
+  getGate = new Promise<void>(resolve => { open = resolve; });
+  await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+  expect(listState().fetchStatus).toBe('fetching');
+  const { dataUpdateCount } = listState();
+  return { answer: async () => {
+    await act(async () => { open(); });
+    await settle();
+    expect(listState()).toMatchObject({ fetchStatus: 'idle', dataUpdateCount: dataUpdateCount + 1 });
+  } };
+}
 const applyButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[title="${name}"]`)!;
 const input = () => host!.querySelector<HTMLInputElement>('input[aria-label="저장된 보기 이름"]');
 const toasts = () => [...host!.querySelectorAll('[data-testid="toasts"] li')].map(li => [li.getAttribute('data-tone'), li.textContent]);
@@ -96,6 +118,7 @@ beforeAll(async () => { await import('../pages/SavedViews'); }, 60_000);
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   featureQueryClient.clear();
+  resetDeletedViewsForTests();
   deleteGates.clear();
   rows = []; posted = []; calls = []; failPost = null; failDelete = false; deleteGate = null; getGate = null; unauthorized = false;
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
@@ -339,8 +362,9 @@ describe('session states', () => {
 });
 
 describe('delete and focus recovery', () => {
+  const removeButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`);
   const del = async (name: string) => {
-    await act(async () => { host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`)!.click(); });
+    await act(async () => { removeButton(name)!.click(); });
     await settle();
   };
   const three = () => [row(A, 'A', { view: 'inbox' }), row(B, 'B', { view: 'inbox' }), row(C, 'C', { view: 'inbox' })];
@@ -350,7 +374,7 @@ describe('delete and focus recovery', () => {
     await mount('/flow/dashboard');
     await settle();
     await del('B');
-    expect(document.activeElement).toBe(applyButton('C'));
+    expect(document.activeElement).toBe(removeButton('C'));
   });
 
   it('focuses the previous row when the last one is deleted', async () => {
@@ -358,7 +382,7 @@ describe('delete and focus recovery', () => {
     await mount('/flow/dashboard');
     await settle();
     await del('C');
-    expect(document.activeElement).toBe(applyButton('B'));
+    expect(document.activeElement).toBe(removeButton('B'));
   });
 
   it('focuses the save input when the last row is deleted on 수신함', async () => {
@@ -398,18 +422,16 @@ describe('delete and focus recovery', () => {
     expect(document.activeElement).toBe(input());
   });
 
-  it('drops an armed recovery when the route changes before the list refetch lands', async () => {
+  it('keeps the focus the person moved on another route while the list is read again after a delete', async () => {
     rows = three();
     await mount('/flow/inbox');
     await settle();
-    let release!: () => void;
-    getGate = new Promise<void>(resolve => { release = resolve; });
     await act(async () => { host!.querySelector<HTMLButtonElement>('button[aria-label="저장된 보기 B 삭제"]')!.click(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    await settle();
+    const read = await holdNextRead();
     await act(async () => { go('/flow/triage'); });
     input()!.focus();
-    await act(async () => { release(); });
-    await settle();
+    await read.answer();
     expect(applyButton('B')).toBeNull();
     expect(document.activeElement).toBe(input());
   });
@@ -420,10 +442,228 @@ describe('delete and focus recovery', () => {
     deleteGate = new Promise<void>(resolve => { release = resolve; });
     await mount('/flow/dashboard');
     await settle();
-    await act(async () => { host!.querySelector<HTMLButtonElement>('button[aria-label="저장된 보기 B 삭제"]')!.click(); });
+    await act(async () => { removeButton('B')!.click(); });
     await act(async () => { release(); });
     await settle();
-    expect(document.activeElement).toBe(applyButton('C'));
+    expect(document.activeElement).toBe(removeButton('C'));
+  });
+
+  it('sends one delete for one view however often its button is pressed, and again after a failure', async () => {
+    rows = three();
+    failDelete = true;
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    await mount('/flow/dashboard');
+    await settle();
+    const deletes = () => calls.filter(call => call.startsWith('DELETE')).length;
+    await act(async () => { removeButton('B')!.click(); removeButton('B')!.click(); });
+    expect(deletes()).toBe(1);
+    await act(async () => { release(); });
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    expect(deletes()).toBe(2);
+  });
+
+  it('sends no second delete from a list that was closed and opened before the answer', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    act(() => { root!.unmount(); });
+    host!.remove();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    expect(calls.filter(call => call.startsWith('DELETE'))).toHaveLength(1);
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete answered in the next session replaces the read under way there, whose answer lands once', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    // The new generation reads its list again while the earlier delete is still unanswered.
+    let answerRead!: () => void;
+    getGate = new Promise<void>(resolve => { answerRead = resolve; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    const before = { reads: calls.filter(call => call.startsWith('GET')).length, writes: listState().dataUpdateCount };
+    expect(listState().fetchStatus).toBe('fetching');
+    await act(async () => { release(); });
+    await settle();
+    expect({ reads: calls.filter(call => call.startsWith('GET')).length, writes: listState().dataUpdateCount }).toEqual({ ...before, reads: before.reads + 1 });
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(listState().dataUpdateCount).toBe(before.writes + 1);
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a view deleted before the session changed leaves a list the next session had already read', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    expect(applyButton('B')).not.toBeNull();
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete answered in the next session shows there what was deleted elsewhere (ADR-0071 decision 5)', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    const reads = () => calls.filter(call => call.startsWith('GET')).length;
+    const before = reads();
+    expect(listState()).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+    expect(applyButton('C')).not.toBeNull();
+    rows = rows.filter(view => view.id !== C);
+    await act(async () => { release(); });
+    await settle();
+    expect(reads()).toBe(before + 1);
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('C')).toBeNull();
+  });
+
+  it('a deleted view stays away and the focus on its neighbour when the read after the delete fails', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(null, { status: 204 }));
+    vi.mocked(fetch).mockImplementationOnce(async () => json({ code: 'internal.error', message: 'x' }, 500));
+    const pressed = removeButton('B')!;
+    pressed.focus();
+    await act(async () => { pressed.click(); });
+    await settle();
+    expect(listState().status).toBe('error');
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('A')).not.toBeNull();
+    expect(document.activeElement).toBe(removeButton('C'));
+  });
+
+  it('can apply a retained view after a failed read and can delete it once confirmed again', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    vi.mocked(fetch).mockImplementationOnce(async () => json({ code: 'internal.error', message: 'x' }, 500));
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    await settle();
+    const deletes = () => calls.filter(call => call.startsWith('DELETE '));
+    await del('B');
+    expect(deletes()).toHaveLength(0);
+    expect(removeButton('B')!.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { applyButton('B').click(); });
+    expect(window.location.pathname).toBe('/flow/inbox');
+
+    await (await holdNextRead()).answer();
+    await del('B');
+    expect(deletes()).toHaveLength(1);
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete replaces a read that began before it, and shows what was deleted elsewhere', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    const early = json({ items: three() });
+    let answerRead!: () => void;
+    const held = new Promise<void>(resolve => { answerRead = resolve; });
+    vi.mocked(fetch).mockImplementationOnce(async () => { await held; return early; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    rows = rows.filter(view => view.id !== C);
+    await act(async () => { removeButton('B')!.click(); });
+    await settle();
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('C')).toBeNull();
+  });
+
+  it('a delete also shows what was deleted elsewhere since the list was read', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    rows = rows.filter(view => view.id !== C);
+    await act(async () => { removeButton('B')!.click(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('C')).toBeNull();
+  });
+
+  it('a read from before the delete does not bring the view back', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    const early = json({ items: three() });
+    let answerRead!: () => void;
+    const held = new Promise<void>(resolve => { answerRead = resolve; });
+    vi.mocked(fetch).mockImplementationOnce(async () => { await held; return early; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    await act(async () => { removeButton('B')!.click(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete answered after the session ended leaves the emptied cache empty', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { retireFeatureSession(adapter); });
+    await settle();
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+    await act(async () => { release(); });
+    await settle();
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  it('keeps focus the user moved to another row in the same list while delete is in flight', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    await mount('/flow/dashboard');
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    const other = applyButton('A')!;
+    other.focus();
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+    expect(document.activeElement).toBe(other);
   });
 });
 
@@ -496,16 +736,15 @@ it.each([[C, B], [B, C]])('concurrent deletes settling %s then %s focus the surv
     }
   });
   expect(calls.filter(call => call.startsWith('DELETE ')).map(call => call.split('/').at(-1))).toEqual([C, B]);
-  // Both deletions fulfil before the two list snapshots land, matching the original regression.
-  let releaseRead!: () => void;
-  getGate = new Promise<void>(resolve => { releaseRead = resolve; });
-  const originalRows = [...rows];
+  // Each answer takes its own row away, so no row stays that can no longer be deleted.
   await act(async () => { releases.get(first)?.(); releases.get(second)?.(); });
-  await act(async () => { featureQueryClient.setQueryData(['saved-views', 'voc'], { items: originalRows.filter(view => view.id !== first) }); });
   await settle();
-  expect(document.activeElement).toBe(applyButton('A'));
-  await act(async () => { releaseRead(); }); await settle();
-  expect(document.activeElement).toBe(applyButton('A'));
+  const removeButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`);
+  expect(document.activeElement).toBe(removeButton('A'));
+  expect(applyButton('B')).toBeNull();
+  expect(applyButton('C')).toBeNull();
+  await (await holdNextRead()).answer();
+  expect(document.activeElement).toBe(removeButton('A'));
   expect(applyButton('B')).toBeNull();
   expect(applyButton('C')).toBeNull();
 });

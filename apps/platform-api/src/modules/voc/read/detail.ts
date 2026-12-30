@@ -101,6 +101,7 @@ function buildFullDetailEnvelope(args: {
     triage_state: row.triageState as VocDetailEnvelope['triage_state'],
     source_context: row.sourceContext as VocDetailEnvelope['source_context'],
     trace_id: row.traceId,
+    screen_context: row.screenContext ?? null,
     ...(errorReport !== undefined ? { error_report: errorReport } : {}),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),

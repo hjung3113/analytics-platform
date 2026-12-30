@@ -219,7 +219,8 @@ the mock IdP before it removes and reloads the three release tags. It starts a f
 builds and pulls disabled. The check requires `GET /health/ready` to return 200 and then removes its project and volumes.
 Before that start, the workflow runs `node scripts/release/web-image-output-check.mjs platform-release-web:<tag>`: the web
 image's static files must hold no source map and no origin outside the allowed lists (the start kit's list plus the
-web image's own, each origin with its reason in the script).
+web image's own, each origin with its reason in the script). A pull request that can change the app bundle gets the same scan
+on its fresh build output (`--dir apps/platform-web/dist`), so a new origin fails before the merge.
 
 The same workflow rehearses an image-only rollback. It installs the previous stable release, upgrades with `upgrade.sh`,
 then starts the previous backend and edge on the upgraded database, then runs `upgrade.sh` again. All four stages must return

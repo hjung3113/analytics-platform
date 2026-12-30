@@ -1,110 +1,231 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { formatDurationMs } from '../canvasChartTable';
-import { elementTextFont, measureChartText, useChartFontGeneration } from '../chartTextMeasure';
+import { createTextWidths, elementTextFont, useChartFontGeneration } from '../chartTextMeasure';
+import { holdKey, holdPointer } from '../input/heldHand';
 import { CHART_MESSAGES } from '../messages';
-import type { TimelineData } from '../timelineTypes';
+import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
+import { RANGE_BRUSH_DRAG_THRESHOLD } from '../useRangeBrush';
+import { TimelineOverviewPicture } from './TimelineOverviewPicture';
+import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
-import { exactTime, timelineTicks } from './timelineTicks';
+import { overviewArrow, overviewKeyLabels } from './timelineKeys';
+import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
+import { exactTime, timelineTicks, timelineTickWidth } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
-import type { TimelineView } from './timelineView';
+import type { TimelineViewStore } from './timelineView';
+import { panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
-const backgrounds = {
-  gap: 'surface-hatched',
-  failed: 'border border-dashed border-text-muted bg-surface-sunken',
-  loading: 'border border-dotted border-chart-remainder bg-surface-sunken',
-} as const;
-
-export const TIMELINE_OVERVIEW_END_INSET = 'pe-2';
+export const TIMELINE_OVERVIEW_END_INSET = 'pe-4';
 const shortTime = (time: number) => exactTime(time).replace(/:00$/u, '');
-const TICK_PITCH = 160;
 const LABEL_GAP = 12;
-// The diagonal hatch repeats roughly every 11px along the time axis.
-const STATUS_MIN_WIDTH = '12px';
+/** Height of the picture; the time marks above it add their own line. */
+const OVERVIEW_HEIGHT = 64;
+const KEY_STEP = 0.25;
+const OUTSIDE_WINDOW_OPACITY = 0.15;
 
-function Band({ left, width, className, status = false }: { left: number; width: number; className: string; status?: boolean }) {
-  return <span className={`absolute left-[var(--timeline-band-left,var(--timeline-start))] w-[var(--timeline-band-width,var(--timeline-span))] ${className}`}
-    style={{
-      '--timeline-start': `${left}%`,
-      '--timeline-span': `${width}%`,
-      '--timeline-band-left': status ? `max(0px, min(var(--timeline-start), calc(100% - ${STATUS_MIN_WIDTH})))` : undefined,
-      '--timeline-band-width': status ? `min(100%, max(${STATUS_MIN_WIDTH}, var(--timeline-span)))` : undefined,
-    } as CSSProperties} />;
-}
+type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-/** Full-domain coverage remains legible even while the viewport is zoomed into one chunk. */
-export function TimelineOverview({ domain, chunks, empty, view, gutter, plotWidth, formatTick }: Pick<TimelineData, 'domain' | 'chunks'> & {
-  empty: readonly EmptyTime[];
-  view: TimelineView;
+export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+  data: TimelineData;
+  rows: TimelineRows;
+  paint: TimelinePaint;
+  view: TimelineViewStore;
+  input: () => OverviewInput | undefined;
+  display: OverviewDisplay;
+  times: readonly EmptyTime[];
+  unavailable: boolean;
+  onUnavailable: (unavailable: boolean) => void;
+  watchSlider: (node: HTMLElement | null) => void;
   gutter: number;
   plotWidth?: number;
   formatTick?: (time: number) => string;
+  leastSpan?: number;
 }) {
+  const { domain } = data, [from, to] = domain;
+  const { environment, frame } = display;
+  const painted = useSyncExternalStore(frame.subscribe, frame.read);
+  // React can commit new props before the renderer receives them.
+  const drawn = display.view === view && painted?.revision === data.revision
+    && painted.domain[0] === from && painted.domain[1] === to && painted.leastSpan === leastSpan ? painted : undefined;
+  const enabled = drawn !== undefined;
   const { lang } = useI18n();
   const m = useMessages(CHART_MESSAGES);
-  const current = useSyncExternalStore(
-    useCallback(change => view.subscribe(change, { when: 'frame' }), [view]),
-    () => view.get().time,
-    () => view.get().time,
-  ) ?? domain;
-  const [from, to] = domain;
+  const hint = useId();
+  const pictureStatus = useId();
+  const slider = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
+  const setSlider = useCallback((node: HTMLDivElement | null) => {
+    slider.current = node;
+    watchSlider(node);
+  }, [watchSlider]);
+  const [held, setHeld] = useState<{ time: readonly [number, number]; grip: OverviewGrip } | null>(null);
+  const [pointerFocus, setPointerFocus] = useState(false);
+  const width = plotWidth ?? 0;
+  const span = to - from || 1;
+  const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
   const overviewTime = formatTick ?? shortTime;
-  const startText = overviewTime(from), endText = overviewTime(to);
+  const startText = useMemo(() => overviewTime(from), [overviewTime, from]);
+  const endText = useMemo(() => overviewTime(to), [overviewTime, to]);
+  const tickWidth = plotWidth === undefined ? 0 : timelineTickWidth(plotWidth);
+  const labels = useMemo(() => tickWidth && to > from
+    ? timelineTicks([from, to], tickWidth, formatTick).filter(({ time }) => time > from && time < to)
+    : [], [from, to, tickWidth, formatTick]);
   const labelLine = useRef<HTMLDivElement>(null);
-  const [ticks, setTicks] = useState<readonly AxisTick[]>([]);
+  const [textWidths] = useState(createTextWidths);
+  const [measured, setMeasured] = useState<{ start: number; end: number; labels: readonly (AxisTick & { half: number })[] }>();
   const fontGeneration = useChartFontGeneration({ enabled: plotWidth !== undefined });
   useLayoutEffect(() => {
     const line = labelLine.current;
-    if (!line || plotWidth === undefined || to <= from) return;
+    if (!line || !tickWidth || to <= from) { setMeasured(undefined); return; }
     const font = elementTextFont(line);
-    const measure = (text: string) => measureChartText(text, font);
-    let occupied = measure(startText) + LABEL_GAP;
-    const limit = plotWidth - measure(endText) - LABEL_GAP;
-    const placed = timelineTicks([from, to], plotWidth, formatTick, TICK_PITCH).filter(({ time, text }) => {
-      if (time <= from || time >= to) return false;
-      const center = (time - from) / (to - from) * plotWidth, half = measure(text) / 2;
+    const measure = textWidths.pass();
+    setMeasured({ start: measure(startText, font), end: measure(endText, font),
+      labels: labels.map(tick => ({ ...tick, half: measure(tick.text, font) / 2 })) });
+  }, [labels, startText, endText, textWidths, tickWidth, from, to, fontGeneration, environment, lang]);
+  const ticks = useMemo(() => {
+    if (!measured) return [];
+    let occupied = measured.start + LABEL_GAP;
+    const limit = width - measured.end - LABEL_GAP;
+    return measured.labels.filter(({ time, half }) => {
+      const center = (time - from) / span * width;
       if (center - half < occupied || center + half > limit) return false;
       occupied = center + half + LABEL_GAP;
       return true;
     });
-    setTicks(placed);
-  }, [from, to, startText, endText, plotWidth, formatTick, fontGeneration]);
-  const length = m('timelineVisibleDuration', { duration: formatDurationMs(current[1] - current[0], lang) });
-  const position = useCallback((start: number, end: number) => {
-    const fraction = (time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / Math.max(1, to - from);
-    return { left: fraction(start), width: fraction(end) - fraction(start) };
-  }, [from, to]);
-  const segments = useMemo(() => {
-    const covered: { from: number; to: number }[] = [];
-    for (const chunk of chunks) {
-      if (!chunk.start.length) continue;
-      const last = covered.at(-1);
-      if (last?.to === chunk.from) last.to = chunk.to;
-      else covered.push({ from: chunk.from, to: chunk.to });
+  }, [measured, width, from, span]);
+  const duration = (time: readonly [number, number]) => m('timelineVisibleDuration', { duration: formatDurationMs(time[1] - time[0], lang) });
+  const position = useCallback((time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / span, [from, to, span]);
+  useLayoutEffect(() => {
+    const on = slider.current;
+    if (!on || !enabled) return;
+    function wheel(event: WheelEvent) {
+      const owner = input();
+      if (!owner) return;
+      const action = owner.wheelAction(event), turn = wheelTurn(event, true);
+      if (!turn || !width || !action) return;
+      event.preventDefault();
+      const time = owner.time();
+      const anchor = event.clientX ? Math.max(0, Math.min(1, (event.clientX - (track.current?.getBoundingClientRect().left ?? 0)) / width)) : 0.5;
+      owner.wheel(action === 'time.pan' ? panTimeRange(time, turn, width)
+        : zoomTimeRange(time, wheelZoomFactor(turn), anchor, domain, minimum));
     }
-    return <>
-      {covered.map(part =>
-        <Band key={part.from} className="inset-y-1 bg-chart-remainder" {...position(part.from, part.to)} />)}
-      {empty.map((part, index) => {
-        const band = position(part.from, part.to);
-        return band.width > 0 && <Band key={index} status className={`inset-y-1 ${backgrounds[part.kind]}`} {...band} />;
-      })}
-    </>;
-  }, [chunks, empty, position]);
+    on.addEventListener('wheel', wheel, { passive: false });
+    return () => on.removeEventListener('wheel', wheel);
+  }, [domain, width, minimum, input, enabled]);
 
-  return <div role="img" aria-label={`${m('timelineOverview')} · ${startText} – ${endText} · ${overviewTime(current[0])} – ${overviewTime(current[1])} · ${length}`}
-    className={`relative shrink-0 border-t border-border-subtle py-1 ps-(--timeline-gutter) ${TIMELINE_OVERVIEW_END_INSET}`}
-    style={{ '--timeline-gutter': `${gutter}px` } as CSSProperties}>
-    <div aria-hidden className="absolute bottom-1 start-2 flex h-5 items-center text-text-secondary">{length}</div>
-    <div aria-hidden className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
-      <div ref={labelLine} className="relative flex justify-between gap-2 text-text-secondary">
+  function press(event: PointerEvent<HTMLDivElement>) {
+    const owner = input();
+    if (!enabled || !owner || event.button !== 0 || event.isPrimary === false || !width || to <= from) return;
+    const { clientX: x, target, currentTarget: on } = event;
+    const element = target instanceof Element ? target : null;
+    const edge = element?.closest<HTMLElement>('[data-timeline-edge]')?.dataset.timelineEdge;
+    const grip = edge === 'start' || edge === 'end' ? edge : 'window';
+    const onFrame = edge || element?.closest('[data-timeline-window]');
+    const timeAt = (clientX: number) => {
+      const box = on.getBoundingClientRect(), trackWidth = box.width || width;
+      const offset = clientX - box.left;
+      if (offset <= 0) return from;
+      if (offset >= trackWidth) return to;
+      return from + offset * (span / trackWidth);
+    };
+    const before = owner.time(), start = timeAt(x);
+    const base = onFrame ? before : moveOverviewRange(before, start - (before[0] + before[1]) / 2, 'window', domain);
+    const anchor = grip === 'start' ? base[0] : grip === 'end' ? base[1] : Math.min(base[1], Math.max(base[0], start));
+    let moved = !onFrame;
+    let hold: ReturnType<OverviewInput['take']>;
+    const hand = holdPointer(on, event.nativeEvent, move, up => {
+      if (up) move(up);
+      hold?.finish(!up);
+    });
+    if (!hand) return;
+    hold = owner.take(() => { hand.cancel(); setHeld(null); });
+    if (!hold) { hand.cancel(); return; }
+    function move(next: globalThis.PointerEvent) {
+      if (!moved && Math.abs(next.clientX - x) <= RANGE_BRUSH_DRAG_THRESHOLD) return;
+      moved = true;
+      hold?.move(moveOverviewRange(base, timeAt(next.clientX) - anchor, grip, domain, minimum));
+    }
+    setHeld({ time: before, grip });
+    setPointerFocus(true);
+    slider.current?.focus({ preventScroll: true });
+    event.preventDefault();
+    if (!onFrame) hold.move(base);
+  }
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!enabled) { event.stopPropagation(); return; }
+    const owner = input();
+    if (event.defaultPrevented || !overviewArrow(event.nativeEvent) || !width || !owner) return;
+    event.preventDefault();
+    let hold: ReturnType<OverviewInput['take']>;
+    const hand = holdKey(event.currentTarget, event.nativeEvent, adjust, up => hold?.finish(!up));
+    if (!hand) return;
+    hold = owner.take(hand.cancel);
+    if (!hold) { hand.cancel(); return; }
+    function adjust(key: globalThis.KeyboardEvent) {
+      const arrow = overviewArrow(key);
+      if (!arrow || !owner) return;
+      const time = owner.time();
+      const delta = Math.max(1, (time[1] - time[0]) * KEY_STEP) * arrow.direction;
+      hold?.move(moveOverviewRange(time, delta, arrow.grip, domain, minimum));
+      key.preventDefault();
+    }
+    setPointerFocus(false);
+    adjust(event.nativeEvent);
+  }
+
+  const left = drawn ? position(drawn.time[0]) * width / 100 : 0;
+  const right = drawn ? position(drawn.time[1]) * width / 100 : 0;
+  const center = (left + right) / 2, startZoneEnd = Math.min(left + 8, center - 6), endZoneStart = Math.max(right - 8, center + 6);
+  const grips = [
+    { edge: 'start', from: Math.min(left - 8, center - 16), to: startZoneEnd, pill: Math.min(left, center - 8) },
+    { edge: 'end', from: endZoneStart, to: Math.max(right + 8, center + 16), pill: Math.max(right, center + 8) },
+  ] as const;
+  const spoken = drawn && (held?.time ?? drawn.spoken);
+  const spokenFrom = spoken?.[0], spokenTo = spoken?.[1];
+  const spokenTimes = useMemo(() => spokenFrom === undefined || spokenTo === undefined
+    ? undefined : `${overviewTime(spokenFrom)} – ${overviewTime(spokenTo)}`, [overviewTime, spokenFrom, spokenTo]);
+  return <div ref={setSlider} role={enabled ? 'slider' : 'group'} tabIndex={enabled ? 0 : -1} aria-disabled={!enabled || undefined}
+    aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`} aria-describedby={enabled ? `${hint} ${pictureStatus}` : pictureStatus}
+    aria-valuemin={spoken ? from : undefined} aria-valuemax={spoken ? Math.max(from, to - (spoken[1] - spoken[0])) : undefined} aria-valuenow={spoken?.[0]}
+    aria-valuetext={spoken && `${spokenTimes} · ${duration(spoken)}`}
+    data-pointer-focus={pointerFocus || undefined}
+    onKeyDown={keyDown} onBlur={() => setPointerFocus(false)}
+    className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}
+    style={{ '--timeline-gutter': `${gutter}px`, '--timeline-overview-height': `${OVERVIEW_HEIGHT}px` } as CSSProperties}>
+    <div id={hint} className="sr-only">{m('timelineOverviewKeys', { ...overviewKeyLabels(lang), strip: m('timelineOverview') })}</div>
+    <div className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
+      {/* The gap holds the marks of short missing, failed and loading times, clear of the labels. */}
+      <div ref={labelLine} aria-hidden className="relative mb-1.5 flex shrink-0 justify-between gap-2 text-text-secondary">
         <span className="truncate" title={startText}>{startText}</span><span className="truncate" title={endText}>{endText}</span>
         {ticks.map(({ time, text }) => <span key={time} className="absolute left-(--timeline-tick) -translate-x-1/2 whitespace-nowrap"
-          style={{ '--timeline-tick': `${position(time, time).left}%` } as CSSProperties}>{text}</span>)}
+          style={{ '--timeline-tick': `${position(time)}%` } as CSSProperties}>{text}</span>)}
       </div>
-      <div className="relative h-5 bg-surface-sunken">
-        {segments}
-        <Band className="inset-y-0 min-w-px rounded border-2 border-chart-selection-outline" {...position(...current)} />
+      <div ref={track} data-timeline-track data-grip={enabled ? held?.grip : undefined}
+        className={`relative h-(--timeline-overview-height) touch-pan-y select-none bg-surface-sunken ${enabled ? 'cursor-crosshair data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize' : ''}`}
+        style={enabled ? { '--timeline-window-left': `${left}px`,
+          '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties : undefined}
+        onPointerDown={press}>
+        {drawn && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
+        <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
+          statusId={pictureStatus} times={times} unavailable={unavailable} onUnavailable={onUnavailable} />
+        {enabled && <>
+          <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
+            style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
+            <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />
+            <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken" />
+          </div>
+          <div data-timeline-frame aria-hidden className="pointer-events-none absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) border-y border-chart-selection-outline outline-0 outline-offset-0 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2">
+            <div className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-chart-selection-outline" />
+            <div className="absolute inset-y-0 left-full w-px -translate-x-1/2 bg-chart-selection-outline" />
+          </div>
+          <div data-timeline-window className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-grab active:cursor-grabbing"
+            style={{ '--timeline-zone-left': `${startZoneEnd}px`, '--timeline-zone-width': `${endZoneStart - startZoneEnd}px` } as CSSProperties} />
+          {grips.map(zone => <div key={zone.edge} data-timeline-edge={zone.edge}
+            className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-ew-resize"
+            style={{ '--timeline-zone-left': `${zone.from}px`, '--timeline-zone-width': `${zone.to - zone.from}px`, '--timeline-pill-left': `${zone.pill - zone.from}px` } as CSSProperties}>
+            <div className="pointer-events-none absolute top-1/2 left-(--timeline-pill-left) h-4 w-1 -translate-1/2 rounded-full bg-chart-selection-outline" />
+          </div>)}
+        </>}
       </div>
     </div>
   </div>;

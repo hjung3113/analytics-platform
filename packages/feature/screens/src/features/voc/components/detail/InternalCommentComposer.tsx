@@ -51,6 +51,7 @@ import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachme
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { InternalCommentToolbar } from './rich-toolbars/InternalCommentToolbar';
+import { useComposerHold } from './useComposerHold';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -67,6 +68,8 @@ export interface InternalCommentComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Reports that the surface must stay shown (`useComposerHold`). Must be stable (a state setter). */
+  onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
 }
@@ -83,6 +86,7 @@ export function InternalCommentComposer({
   onCommentAdded,
   guardedByParent = false,
   onExtraDirtyChange,
+  onHeldChange,
   discardGeneration = 0,
 }: InternalCommentComposerProps): React.ReactElement {
   const queryClient = useQueryClient();
@@ -118,12 +122,14 @@ export function InternalCommentComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = React.useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
+  const [failedAttachments, setFailedAttachments] = React.useState(0);
   // #354: bumped on submit success so the dropzone drops only the rows the server
   // has now linked to the added comment.
   const [attachmentReset, setAttachmentReset] = React.useState<{ token: number; serverIds: readonly string[] }>({
     token: 0,
     serverIds: [],
   });
+  const submitInFlightRef = React.useRef(false);
   const sentAttachmentIdsRef = React.useRef<readonly string[]>([]);
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
@@ -190,6 +196,7 @@ export function InternalCommentComposer({
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: (_data, vars) => {
+      submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
@@ -205,6 +212,8 @@ export function InternalCommentComposer({
       onCommentAdded?.();
     },
     onError: (error, vars) => {
+      submitInFlightRef.current = false;
+      draftRevision.markFailed(error, vars?.idempotencyKey);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -214,11 +223,14 @@ export function InternalCommentComposer({
     },
   });
 
+  useComposerHold(draftRevision, mutation.isPending, failedAttachments, onHeldChange);
+
   function handleSubmit() {
     if (
       !draftDoc ||
       draftRevision.isConflictLocked ||
       mutation.isPending ||
+      submitInFlightRef.current ||
       attachmentsUploading ||
       editorUpload.isUploading
     ) {
@@ -231,6 +243,7 @@ export function InternalCommentComposer({
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
+    submitInFlightRef.current = true;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
@@ -309,6 +322,7 @@ export function InternalCommentComposer({
         testId="internal-comment-attachment-dropzone"
         onChange={handleAttachmentIdsChange}
         onUploadingChange={handleAttachmentsUploadingChange}
+        onErrorCountChange={setFailedAttachments}
         resetToken={attachmentReset.token}
         resetServerIds={attachmentReset.serverIds}
         discardToken={attachmentDiscardToken}

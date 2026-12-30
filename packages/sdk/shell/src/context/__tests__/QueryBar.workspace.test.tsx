@@ -1,7 +1,7 @@
 import { StrictMode, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type MenuView } from '@ap/contracts';
 import { I18nProvider, PlatformLink, PlatformProvider, createRegistry, usePlatform, useQueryDraft } from '@ap/kernel';
@@ -93,7 +93,7 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   fireEvent.click(screen.getByRole('link', { name: 'Configuration' }));
   const popover = await screen.findByRole('dialog', { name: '조회 조건' });
   expect(within(popover).getByLabelText('시작일')).toHaveValue('2026-09-25');
-  expect(within(popover).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
+  expect(within(popover).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
   await userEvent.tab();
   expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveFocus();
@@ -102,7 +102,7 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   fireEvent.click(screen.getByRole('link', { name: 'Home' }));
   fireEvent.click(await screen.findByRole('link', { name: 'Configuration' }));
   const reopened = await screen.findByRole('dialog', { name: '조회 조건' });
-  expect(within(reopened).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
+  expect(within(reopened).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
 });
 
@@ -193,7 +193,7 @@ it('folds measured overflow and lists the full accessible chip labels', async ()
   const more = screen.getByRole('button', { name: '+3' });
   await userEvent.click(more);
   const list = await screen.findByRole('dialog', { name: /조건/ });
-  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+  expect(within(list).getByRole('group', { name: '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '집계 시간' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -540,7 +540,7 @@ it('uses the full Apply period width in the chip and probe and folds it whole wh
   mount();
   const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
   const probe = lane.querySelector('[data-context-chip-measure]')!;
-  const periodValue = '2026-09-25 → 2026-09-27 (2일)';
+  const periodValue = '2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
   const periodLabel = `기간 ${periodValue}`;
   const periodChip = within(lane).getByRole('button', { name: periodLabel });
   expect(periodChip).toHaveTextContent(periodLabel);
@@ -1122,4 +1122,104 @@ it('yields delayed close autofocus when focus moves elsewhere after the workspac
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('shows the short period chip when full does not fit, keeps full title/name and focus, and is stable across 1px borders (#5059)', async () => {
+  const fullValue = '2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
+  const shortValue = '09-25 09:00 ~ 09-26 09:00';
+  const fullLabel = `기간 ${fullValue}`;
+  const shortLabel = `기간 ${shortValue}`;
+  const measure = mockMeasuredLane(290, text => {
+    if (text.startsWith('+')) return 30;
+    if (text.includes('2026-')) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  mount();
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  const chip = within(lane).getByRole('button', { name: fullLabel });
+  expect(chip).toHaveTextContent(fullLabel);
+  expect(chip).toHaveAttribute('title', fullLabel);
+  expect(chip).toHaveAccessibleName(fullLabel);
+
+  chip.focus();
+  const expectAt = (width: number, state: 'full' | 'short' | 'folded') => {
+    measure.resize(lane, width);
+    if (state === 'folded') {
+      expect(within(lane).queryByRole('button', { name: fullLabel })).toBeNull();
+      expect(within(lane).getByRole('button', { name: '+3' })).toBeVisible();
+    } else {
+      const current = within(lane).getByRole('button', { name: fullLabel });
+      expect(current).toHaveTextContent(state === 'full' ? fullLabel : shortLabel);
+      expect(current).toHaveAttribute('title', fullLabel);
+      expect(current).toHaveAccessibleName(fullLabel);
+    }
+  };
+
+  expectAt(289, 'short');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+  expectAt(290, 'full');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+  expectAt(289, 'short');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+
+  expectAt(190, 'short');
+  expectAt(189, 'folded');
+  await userEvent.click(within(lane).getByRole('button', { name: '+3' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(within(list).getByRole('group', { name: fullLabel })).toHaveTextContent(fullValue);
+  await userEvent.keyboard('{Escape}');
+
+  expectAt(190, 'short');
+  expectAt(289, 'short');
+  expectAt(290, 'full');
+});
+
+it('folds another-year Apply period into +n instead of shortening it (#5059)', () => {
+  mockMeasuredLane(250, text => {
+    if (text.startsWith('+')) return 30;
+    if (text.includes('2025-')) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, query: { mode: 'apply' as const }, pageType: 'analysis' as const, pageKeys: ['grain'], features };
+  const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus: [menu] });
+  window.history.replaceState(null, '', '/?from=2025-09-25T09:00:00&to=2025-09-26T09:00:00');
+  localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'true');
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
+    <PlatformPage layout="fill" contextExtension={<Parameters />} queryBarExtension={{ pageSummary: summary, appliedPageSummary: summary }} queryResult={done}><Workspace /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  expect(within(lane).queryByRole('button', { name: /^기간 / })).toBeNull();
+  expect(within(lane).getByRole('button', { name: '+2' })).toBeVisible();
+});
+
+it.each([
+  ['of the server year', '2025', '2025-12-31T00:00:00', true],
+  ['of the browser year', '2026', '2025-12-31T00:00:00', false],
+  ['without a server time', '2025', null, false],
+  ['of the browser year without a server time', '2026', null, false],
+] as const)('takes the current year of an Apply period from the server, not from the browser: a period %s (#5059)', (_case, year, reference, short) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T00:00:00') });
+  onTestFinished(() => { vi.useRealTimers(); });
+  mockMeasuredLane(250, text => {
+    if (text.startsWith('+')) return 30;
+    if (/20\d\d-/.test(text)) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, query: { mode: 'apply' as const }, pageType: 'analysis' as const, pageKeys: ['grain'], features };
+  const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus: [menu] });
+  window.history.replaceState(null, '', `/?from=${year}-09-25T09:00:00&to=${year}-09-26T09:00:00`);
+  localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'true');
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, defaultRangeTo: () => reference })} slots={{ contextBar: <GlobalContextBar /> }}>
+    <PlatformPage layout="fill" contextExtension={<Parameters />} queryBarExtension={{ pageSummary: summary, appliedPageSummary: summary }} queryResult={done}><Workspace /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  expect(within(lane).queryByRole('button', { name: /^기간 / })?.textContent ?? null).toBe(short ? '기간 09-25 09:00 ~ 09-26 09:00' : null);
 });

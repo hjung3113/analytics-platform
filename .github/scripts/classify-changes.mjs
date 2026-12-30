@@ -69,7 +69,7 @@ export function sdkChanged({ event, files }) {
 // input, so a new tree is built until it is ruled out here.
 const NOT_SHIPPED = /\.md$|(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$|(?:^|\/)(?:vitest|eslint)\.[\w.]+$/;
 const OUTSIDE_BUNDLE = /^(?:\.agents|\.planning|\.github|docs|ops|site|tooling|apps\/(?!platform-web\/)[^/]+)\//;
-const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$)/;
+const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$|ops\/platform-api\/scripts\/release\/web-image-output-check\.mjs$|tooling\/sdk\/build-output-scan\.mjs$)/;
 export const isBundleInput = (file) => !NOT_SHIPPED.test(file) && (!OUTSIDE_BUNDLE.test(file) || BUNDLE_STEP_FILES.test(file));
 
 /** 'false' only for a pull request with a known, non-empty diff that changes no input of the real bundle; anything else builds it. */
@@ -442,7 +442,7 @@ function selfTest() {
   const bundle = (event, files) => bundleChanged({ event, files });
   for (const f of ['menus/mars/hw-time/src/a.tsx', 'platform/home/src/a.ts', 'packages/sdk/kernel/src/a.ts', 'packages/feature/screens/src/a.css', 'apps/platform-web/index.html',
     'apps/platform-web/scripts/start-graph.ts', 'apps/platform-web/vite.config.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.nvmrc', 'patches/x.patch', 'tooling/tsconfig/base.json',
-    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
+    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'ops/platform-api/scripts/release/web-image-output-check.mjs', 'tooling/sdk/build-output-scan.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
   for (const f of ['docs/a.md', '.agents/skills/x/run.sh', 'menus/mars/hw-time/CHANGELOG.md', 'packages/sdk/ui/README.md', 'packages/sdk/kernel/src/__tests__/a.ts', 'platform/home/src/a.test.tsx',
     'packages/sdk/ui/src/a.stories.tsx', 'menus/mars/hw-time/vitest.config.ts', 'packages/sdk/ui/vitest.setup.ts', 'menus/mars/hw-time/eslint.config.js', 'apps/platform-api/src/a.ts', 'apps/platform-e2e/tests/a.spec.ts', 'ops/platform-api/paths.mjs', 'site/index.html', 'tooling/storybook/src/a.ts',
     'tooling/eslint/src/prefix.js', 'tooling/scripts/check-lazy-chunks.mjs', '.github/workflows/pages.yml', '.planning/a.json']) check(`bundle: pr ${f} → false`, bundle('pull_request', [f]), F);

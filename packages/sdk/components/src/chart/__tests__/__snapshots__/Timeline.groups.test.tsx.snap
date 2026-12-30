@@ -15,7 +15,7 @@ exports[`without groups > draws, names and lists as it always did, a row keeping
     null,
     null,
   ],
-  "contexts": 8,
+  "contexts": 7,
   "names": "<div class="absolute left-0 truncate px-2 text-text-secondary" style="width: 176px; line-height: 24px; height: 24px; top: 0px;"><span class="sr-only">PM1</span><span class="before:content-[attr(data-painted-text)]" aria-hidden="true" data-painted-text=""></span></div><div class="absolute left-0 truncate px-2 text-text-secondary" style="width: 176px; line-height: 24px; height: 24px; top: 24px;"><span class="sr-only">PM2</span><span class="before:content-[attr(data-painted-text)]" aria-hidden="true" data-painted-text=""></span></div><div class="absolute left-0 truncate px-2 text-text-secondary" style="width: 176px; line-height: 24px; height: 24px; top: 48px;"><span class="sr-only">LL1</span><span class="before:content-[attr(data-painted-text)]" aria-hidden="true" data-painted-text=""></span></div><div class="absolute left-0 truncate px-2 text-text-secondary" style="width: 176px; line-height: 24px; height: 24px; top: 72px;"><span class="sr-only">LL2</span><span class="before:content-[attr(data-painted-text)]" aria-hidden="true" data-painted-text=""></span></div><div class="absolute left-0 truncate px-2 text-text-secondary" style="width: 176px; line-height: 24px; height: 24px; top: 96px;"><span class="sr-only">VTM1</span><span class="before:content-[attr(data-painted-text)]" aria-hidden="true" data-painted-text=""></span></div>",
   "rows": [
     "setTransform 1 0 0 1 0 0",

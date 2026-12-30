@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
-import { formatDateTime, formatNumber, isAnswered, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
+import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
   declaredWorkspace, tabs, usePageKeyRules, useTimelineView, type TimelineView,
@@ -190,13 +190,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const describeWindow = ({ from, to }: { from: number; to: number }) => m('chunkPeriod', statusTimes(from, to));
   const [firstGap] = layers.gaps;
   const moreGaps = m('moreGaps', { count: formatNumber(layers.gaps.length - 1, lang) });
-  const seconds = Math.round((periodHours(period) ?? 0) * 3_600);
-  const span = [
-    [Math.floor(seconds / 3_600), 'hours'],
-    [Math.floor(seconds / 60) % 60, 'minutes'],
-    [seconds % 60, 'seconds'],
-  ] as const;
-  const duration = span.flatMap(([n, unit]) => n ? [m(unit, { count: formatNumber(n, lang) })] : []).join(' ');
+  const duration = formatPeriodLength(period, lang) ?? '';
   const status = <div role="status" className="mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
     <span>{m('period', { ...statusTimes(period.fromMs, period.toMs), duration })}</span>
     <span>{m(count === 1 ? 'oneMotion' : 'count', { count: formatNumber(count, lang) })}</span>
@@ -238,7 +232,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
           onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
-          fill overview showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
+          fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}
