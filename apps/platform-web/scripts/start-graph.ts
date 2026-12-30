@@ -16,6 +16,12 @@ export const START_BUDGET_GZIP_KB = 456;
 /** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
 export const START_TEXT_LIMIT_KB = 4;
 
+/**
+ * What draws a query's result (`StateView.tsx` and the files only it brings), and the words of the components. Nearly every page needs it and the
+ * start does not (#5106). The build keeps it in one file: over HTTP/1.1 a page would wait longer for the thirteen small files it splits into.
+ */
+export const isQueryRead = (id: string): boolean => /\/packages\/sdk\/components\/src\/(StateView\.tsx|messages\.ts|archetypes\/(AnalysisSectionContext\.tsx|headerYield\.ts)|chart\/chartHeights\.ts|dock\/(DockChartHead\.tsx|panelGeometry\.ts)|filters\/(OutcomeScope|QueryBarStatus)\.tsx|filters\/paneRouteKey\.ts|state\/((QueryPanel|OutcomeActions|RecoverButton|QueryRefreshNotice|DataTrustIndicator)\.tsx|(outcomeRecovery|outcomePresentation|emptyCause|trustFormat|useElementSize|usePanelSeconds)\.ts)|workspace\/WorkspaceQueryHeads\.tsx)$/.test(id.replaceAll('\\', '/'));
+
 const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => boolean }[] = [
   // Menus live at menus/<system>/<group>/ and platform/<feature>/ (#4648).
   { label: 'menu message table', test: id => /\/(menus\/[^/]+|platform)\/[^/]+\/src\/messages\.ts$/.test(id) },
@@ -29,7 +35,7 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   // The shell reads a few contexts of the page frame (`pageHost.ts`); the frame itself loads with the first page. New files of the folder too.
   { label: 'page frame', test: id => /\/packages\/sdk\/components\/src\/archetypes\/(?!(pageHost|headerYield)\.ts$|(HeaderOverflowItem|Panel|AnalysisSectionContext)\.tsx$)/.test(id) },
   // The shell draws only the small parts of `state/StateMessage.tsx`; the query reads and the words of the components load with the pages (#5106).
-  { label: 'query reads', test: id => /\/packages\/sdk\/components\/src\/(StateView\.tsx|messages\.ts|state\/QueryPanel\.tsx)$/.test(id) },
+  { label: 'query reads', test: isQueryRead },
   { label: 'chart drawing', test: id => /\/packages\/sdk\/components\/src\/chart\/chartMarks\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },

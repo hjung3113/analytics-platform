@@ -117,6 +117,7 @@ describe('findStartOffenders (#4380)', () => {
     ['query reads', '/repo/packages/sdk/components/src/StateView.tsx'],
     ['query reads', '/repo/packages/sdk/components/src/messages.ts'],
     ['query reads', 'C:\\repo\\packages\\sdk\\components\\src\\state\\QueryPanel.tsx'],
+    ['query reads', '/repo/packages/sdk/components/src/state/DataTrustIndicator.tsx'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
