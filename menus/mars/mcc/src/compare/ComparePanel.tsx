@@ -61,6 +61,7 @@ const viewOptions: PanelOption[] = [
   { id: 'minMax', pageKey: 'minMax', kind: 'toggle', label: labels.minMax, on: labels.on, off: labels.off },
 ];
 const steps = { prevMotion: ChevronLeft, nextMotion: ChevronRight, prevWafer: ChevronUp, nextWafer: ChevronDown };
+const navigationAndModifierKeys = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock']);
 const groupId = (seed: string) => `pass:${seed}`;
 const sortFor = (mode: CompareState['mode']) => mode === 'lot' ? 'route' : 'entry';
 const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
@@ -370,7 +371,9 @@ export default function ComparePanel({
   const primaryResult = [leadResult, waferResult].filter(Boolean).join(' · ');
   const trailingResult = [entryNote, chosenExtreme, ...extremes.map(extreme => extreme.text)].filter(Boolean).join(' · ');
   const fullResult = [primaryResult, trailingResult].filter(Boolean).join(' · ');
-  return <div className="@container flex h-full min-h-0 flex-col" onClickCapture={onCompareAction} {...focusHome}>
+  return <div className="@container flex h-full min-h-0 flex-col" onClickCapture={onCompareAction} onKeyDownCapture={event => {
+    if (!navigationAndModifierKeys.has(event.key)) onCompareAction();
+  }} {...focusHome}>
     <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2 @max-[1100px]:flex-wrap @max-[1100px]:overflow-visible">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
         options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
@@ -383,7 +386,7 @@ export default function ComparePanel({
         : 'ms-auto flex min-w-0 items-center gap-1 overflow-x-auto @max-[1100px]:ms-0 @max-[1100px]:basis-full'}>
         {mode === 'wafer' && <>
           {visible.slice(0, 2).map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
-            type="button" size="toolbar" variant="outline" className="min-w-0 shrink @max-[1100px]:max-w-full"
+            type="button" size="toolbar" variant="outline" className="max-w-full shrink-0"
             aria-label={m('remove', { name: label })} title={label} aria-description={missing ? m('readMissing') : undefined}
             onClick={() => onChip(compareTimelineRowId(id), () => setWaferIncluded(id, false))}>
             <span className="truncate">{label}{missing && <> · {m('readMissing')}</>}</span> ×
@@ -401,7 +404,7 @@ export default function ComparePanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </>}
-        {cards.filter(({ lot }) => mode === 'lot' || lot.loading).map(({ seed, label, rows: lotRows, lot }) => <Button
+        {cards.filter(({ lot }) => mode === 'lot' || lot.loading || lot.limited || lot.failed || lot.empty).map(({ seed, label, rows: lotRows, lot }) => <Button
           key={seed} data-compare-chip={seed} type="button" size="toolbar" variant="outline"
           className={mode === 'lot' ? 'min-w-0 shrink @max-[1100px]:max-w-full' : 'shrink-0'}
           aria-label={m('remove', { name: label })} aria-description={lot.loading ? m('loading') : undefined}
@@ -509,7 +512,7 @@ export default function ComparePanel({
           {layers.omitted > 0 && <> · {m('omittedBars', { count: layers.omitted })}</>}
         </>}
         onSelectBar={id => {
-          // Timeline also selects bars directly from the keyboard.
+          // Timeline selects on pointerup, which can run before or without a panel click.
           onCompareAction();
           choose(id === null ? null : readCompareTimelineId(id));
         }}

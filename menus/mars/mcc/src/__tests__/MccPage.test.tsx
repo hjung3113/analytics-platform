@@ -929,13 +929,22 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
   press(action === 'replace source' ? 'Lot B 바꾸기' : action === 'remove peer' ? 'Lot A · A 제거' : 'Lot B · B 제거');
   const expectedPending = finding();
+  const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]');
+  const view = () => ['aria-valuenow', 'aria-valuemax'].map(name => overview()?.getAttribute(name));
+  const loading = () => !!overview()?.querySelector('[data-timeline-status="loading"]');
+  await wait(() => expect(loading()).toBe(true));
+  const before = view();
+  expect(before.every(value => value != null)).toBe(true);
   await act(async () => finish?.());
+  await wait(() => expect(loading()).toBe(false));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
   const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
   if (action === 'remove peer') {
     await wait(() => expect(selection()).toContain('Motion Vent'));
   } else {
-    await wait(() => expect(selection()).toContain('Motion Purge'));
+    expect(selection()).toContain('Motion Purge');
     expect(selection()).not.toContain('Motion Vent');
+    expect(view()).toEqual(before);
   }
   expect(finding()).toBe(false);
   expect(expectedPending).toBe(action === 'remove peer');
