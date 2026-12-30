@@ -1789,6 +1789,317 @@ describe('undoing the view', () => {
     expect(view.get()).toEqual(codeEnd.state);
   });
 
+  it.each(['height step after zoom', 'code changes rows after zoom'] as const)('undoes time independently with %s', order => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const before = view.get();
+    if (order === 'code changes rows after zoom') fireEvent.click(tool('행 높게'));
+    zoom();
+    const zoomed = view.get();
+    if (order === 'height step after zoom') {
+      fireEvent.click(tool('행 높게'));
+      expect(view.get().rowHeight).not.toEqual(zoomed.rowHeight);
+      back();
+      expect(view.get()).toEqual(zoomed);
+      act(() => { view.set({ topRowId: 'r1' }); });
+    } else {
+      act(() => { view.set({ rowHeight: 32, topRowId: 'r1' }); });
+    }
+    const current = view.get();
+    expect(current.topRowId).toBe('r1');
+    back();
+    expect(view.get()).toEqual({ ...current, time: before.time });
+  });
+
+  it('restores the row height and top together after scrolling', () => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const before = view.get(), scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    fireEvent.click(tool('행 높게'));
+    scroll.scrollTop = 32; fireEvent.scroll(scroll); flush();
+    expect(view.get().topRowId).toBe('r1');
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it.each([false, true])('keeps the partial top row when undoing a height wheel (after zoom: %s)', zoomFirst => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    if (zoomFirst) zoom();
+    scroll.scrollTop = 30; fireEvent.scroll(scroll); flush();
+    const before = view.get();
+    expect(before).toMatchObject({ topRowId: 'r1', rowHeight: 24 });
+    fireEvent.wheel(canvas(), { ctrlKey: true, shiftKey: true, deltaY: -100, clientX: 350, clientY: 0 });
+    flush();
+    expect(view.get().rowHeight).not.toBe(before.rowHeight);
+    expect(view.get().topRowId).toBe(before.topRowId);
+    back();
+    expect(view.get()).toEqual(before);
+    expect(scroll.scrollTop).toBeCloseTo(30);
+  });
+
+  it('preserves native row scroll during a wheel zoom run', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(); shown({ view, height: 24 });
+      const before = view.get(), scroll = canvas().parentElement?.parentElement;
+      if (!scroll) throw new Error('Missing scroll box');
+      wheel();
+      scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(view.get().topRowId).toBe('r1');
+      back();
+      expect(view.get()).toEqual({ ...before, topRowId: 'r1' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('skips a time step already restored by code', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    zoom();
+    const first = view.get();
+    zoom();
+    act(() => { view.set({ time: first.time }); });
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    back();
+    expect(view.get().time).toBeNull();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('undoes height and keeps its current vertical place when the saved row disappears', () => {
+    const view = new TimelineViewStore({ topRowId: 'r1' });
+    const { rerender } = shown({ view, height: 24 });
+    fireEvent.click(tool('행 높게'));
+    rerender(tree({ view, height: 24, rows: { ...rows, rows: [{ id: 'r0', label: 'Row 0' }, { id: 'new', label: 'New' }, { id: 'r2', label: 'Row 2' }] } }));
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    const height = view.get().rowHeight;
+    if (typeof height !== 'number') throw new Error('Missing row height');
+    scroll.scrollTop = 60; fireEvent.scroll(scroll); flush();
+    back();
+    expect(view.get()).toMatchObject({ rowHeight: 24, topRowId: 'r2' });
+    expect(scroll.scrollTop).toBeCloseTo(60 * 24 / height);
+  });
+
+  it('makes no step for scrolling or a vertical-only plot drag', () => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+    const down = { ...point(100), buttons: 1, shiftKey: true };
+    fireEvent.pointerDown(canvas(), down);
+    fireEvent.pointerMove(canvas(), { ...down, clientY: 55 });
+    fireEvent.pointerUp(canvas(), { ...down, clientY: 55, buttons: 0 });
+    expect(view.get().time).toBeNull();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('restores both parts after a both.zoom wheel run', () => {
+    const view = new TimelineViewStore(); shown({ view, gestureOf: event => event.type === 'wheel' ? 'both.zoom' : undefined });
+    const before = view.get();
+    wheel(); flush();
+    expect(view.get().time).not.toEqual(before.time);
+    expect(view.get().rowHeight).not.toEqual(before.rowHeight);
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it('clamps a saved time to the smaller domain of the same query', () => {
+    const view = new TimelineViewStore({ time: [20 * S, 300 * S] });
+    const { rerender } = shown({ view });
+    act(() => { view.set({ time: [80 * S, 130 * S] }, { by: 'person' }); });
+    rerender(tree({ view, data: { ...data, domain: [0, 250 * S] } }));
+    back();
+    expect(view.movingTime).toEqual([0, 250 * S]);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the original wheel range through a temporary domain shrink', () => {
+    const time = [20 * S, 300 * S] as const;
+    const view = new TimelineViewStore({ time });
+    const { rerender } = shown({ view });
+    wheel();
+    rerender(tree({ view, data: { ...data, domain: [0, 250 * S] } }));
+    act(() => { view.set({ time: [80 * S, 130 * S] }, { by: 'person', run: 'wheel' }); });
+    act(() => { view.end('wheel'); });
+    rerender(tree({ view }));
+    back();
+    expect(view.movingTime).toEqual(time);
+  });
+
+  it.each(['immediate undo', 'zoom then rest'] as const)('keeps a wheel started before either sharing timeline mounts: %s', follow => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const time = [50 * S, 250 * S] as const;
+      lot.set({ time }, { by: 'person', run: 'wheel' });
+      shown({ view: wafer });
+      if (follow === 'immediate undo') {
+        expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+      } else {
+        zoom();
+        act(() => { vi.advanceTimersByTime(150); });
+        back();
+        expect(wafer.get().time).toEqual(time);
+      }
+      back();
+      expect(wafer.get().time).toBeNull();
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps time and height turns in one wheel before mounting', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      view.onMove(moves);
+      view.set({ time: [50 * S, 250 * S] }, { by: 'person', run: 'wheel' });
+      view.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' });
+      shown({ view });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+      back();
+      expect(view.get()).toMatchObject({ time: null, rowHeight: 24 });
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('never ends a hidden rows wheel with the replacement query state', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const app = shown({ view: lot }), moves = vi.fn();
+      wafer.onMove(moves);
+      act(() => { wafer.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      app.rerender(tree({ view: lot, data: { ...data, revision: 'new query' } }));
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(wafer.get().rowHeight).toBe(24);
+      expect(moves.mock.calls.filter(([move]) => move.phase === 'end')).toEqual([]);
+      expect(moves).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['gone', 'present', 'already at the top'] as const)('resolves the saved top row after a hidden undo when %s', saved => {
+    const lot = new TimelineViewStore({ rowHeight: 24, topRowId: 'r1' });
+    const wafer = lot.share();
+    const app = shown({ view: lot, height: 24 });
+    const scroll = () => {
+      const box = canvas().parentElement?.parentElement;
+      if (!box) throw new Error('Missing scroll box');
+      return box;
+    };
+    expect(lot.get().topRowId).toBe('r1');
+    act(() => { lot.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
+    scroll().scrollTop = saved === 'already at the top' ? 40 : 72;
+    fireEvent.scroll(scroll()); flush();
+    expect(lot.get().topRowId).toBe(saved === 'already at the top' ? 'r1' : 'r2');
+    app.rerender(tree({ view: wafer, height: 24 })); flush();
+    back();
+    expect(lot.get().rowHeight).toBe(24);
+    const remaining = saved === 'gone'
+      ? { placements: new Map(), rows: [...rows.rows.filter(row => row.id !== 'r1'), { id: 'r3', label: 'Row 3' }] }
+      : rows;
+    app.rerender(tree({ view: lot, height: 24, rows: remaining })); flush();
+    expect(lot.get().topRowId).toBe(saved === 'gone' ? 'r2' : 'r1');
+    expect(scroll().scrollTop).toBeCloseTo(saved === 'present' ? 24 : 30);
+  });
+
+  it.each(['wheel', 'drag'] as const)('finishes a %s once when switching sharing views', gesture => {
+    const lot = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const wafer = lot.share({ rowHeight: 40 });
+    const first = shown({ view: lot }), moves = vi.fn();
+    lot.onMove(moves);
+    if (gesture === 'wheel') {
+      lot.set({ time: [120 * S, 180 * S] }, { by: 'person', run: 'wheel' });
+    } else {
+      const down = { ...point(212), shiftKey: true, buttons: 1 };
+      fireEvent.pointerDown(canvas(), down);
+      fireEvent.pointerMove(canvas(), { ...down, clientX: down.clientX - 42 });
+    }
+    first.unmount();
+    shown({ view: wafer });
+    expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+    back();
+    expect(wafer.get()).toMatchObject({ time: [100 * S, 200 * S], rowHeight: 40 });
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('cancels a draft with Escape on a sharing timeline with time marks', () => {
+    const time = [100 * S, 200 * S] as const;
+    const lot = new TimelineViewStore({ time }), wafer = lot.share();
+    shown({ view: wafer, timeMark: true });
+    const down = { ...point(212), shiftKey: true, buttons: 1 };
+    fireEvent.pointerDown(canvas(), down);
+    fireEvent.pointerMove(canvas(), { ...down, clientX: down.clientX - 42 });
+    expect(wafer.get().time).not.toEqual(time);
+    expect(fireEvent.keyDown(region(), { key: 'Escape', code: 'Escape' })).toBe(false);
+    expect(wafer.get().time).toEqual(time);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('routes time from the detached sharer and gives an earlier mounted timeline its own view', () => {
+    const lot = new TimelineViewStore({ rowHeight: 10 });
+    const wafer = lot.share({ rowHeight: 40 });
+    const first = shown({ view: lot });
+    const old = region();
+    const firstTime = [50 * S, 250 * S] as const;
+    act(() => { wafer.set({ time: firstTime }); }); flush();
+    expect(lot.get().time).toEqual(firstTime);
+    shown({ view: wafer, ariaLabel: 'Wafer' });
+    const secondTime = [75 * S, 200 * S] as const;
+    act(() => { lot.set({ time: secondTime }); }); flush();
+    expect(wafer.get().time).toEqual(secondTime);
+    const axis = old.querySelector('canvas');
+    const axisLog = axis && logs.get(axis);
+    if (!axisLog) throw new Error('Missing earlier timeline axis');
+    const lastPaint = axisLog.map(([op]) => op).lastIndexOf('clearRect');
+    const ticks = axisLog.slice(lastPaint).filter(([op]) => op === 'fillText');
+    expect(ticks.length).toBeGreaterThan(0);
+    axisLog.length = 0;
+    fireEvent.click(within(old).getByRole('button', { name: '확대' })); flush();
+    const zoomedTicks = axisLog.filter(([op]) => op === 'fillText');
+    expect(zoomedTicks.length).toBeGreaterThan(0);
+    expect(zoomedTicks).not.toEqual(ticks);
+    expect(wafer.get().time).toEqual(secondTime);
+    expect(lot.get()).toMatchObject({ time: secondTime, rowHeight: 10 });
+    first.unmount();
+  });
+
+  it('undoes the time of a detached mixed set and remembers its rows', () => {
+    const lot = new TimelineViewStore({ rowHeight: 10 });
+    const wafer = lot.share({ rowHeight: 40 });
+    const mounted = shown({ view: lot });
+    act(() => { wafer.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
+    expect(lot.get()).toMatchObject({ time: [50 * S, 250 * S], rowHeight: 10 });
+    expect(wafer.get().rowHeight).toBe(32);
+    back();
+    expect(lot.get().time).toBeNull();
+    expect(wafer.get().rowHeight).toBe(32);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    mounted.rerender(tree({ view: wafer })); flush();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    expect(wafer.get()).toMatchObject({ time: null, rowHeight: 32 });
+  });
+
+  it('undoes the mounted zoom button before the detached wheel time', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore({ rowHeight: 10 });
+      const wafer = lot.share({ rowHeight: 40 });
+      shown({ view: lot });
+      const wheelTime = [50 * S, 250 * S] as const;
+      act(() => { wafer.set({ time: wheelTime, rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      expect(lot.get().time).toEqual(wheelTime);
+      zoom();
+      expect(lot.get().time).not.toEqual(wheelTime);
+      act(() => { vi.advanceTimersByTime(150); });
+      back();
+      expect(lot.get().time).toEqual(wheelTime);
+      back();
+      expect(lot.get().time).toBeNull();
+      expect(wafer.get().rowHeight).toBe(32);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps the partial top row on time-only undo', () => {
     const view = new TimelineViewStore(); shown({ view, height: 65 });
     const scroll = canvas().parentElement?.parentElement;
@@ -1958,15 +2269,15 @@ it.each([
   }
 });
 
-it('restores the top row of a step after a plain scroll, with no extra step from the scroll', () => {
+it('keeps the scrolled top row on time undo, with no extra step from the scroll', () => {
   const view = new TimelineViewStore(); shown({ view, height: 65 });
   const scroll = canvas().parentElement?.parentElement;
   if (!scroll) throw new Error('Missing scroll box');
   scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
   fireEvent.click(zoomTool('확대'));
   scroll.scrollTop = 0; fireEvent.scroll(scroll); flush();
-  undo(); expect(view.get().topRowId).toBe('r1');
-  expect(scroll.scrollTop).toBe(24);
+  undo(); expect(view.get().topRowId).toBe('r0');
+  expect(scroll.scrollTop).toBe(0);
   expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
 });
 
@@ -2253,8 +2564,9 @@ it('keeps code moves out of the undo history', () => {
   const zoomed = view.get();
   act(() => { view.revealBar('c'); });
   expect(view.get()).not.toEqual(zoomed);
+  const revealed = view.get();
   undo();
-  expect(view.get().time).toEqual([5 * S, 75 * S]);
+  expect(view.get()).toEqual({ ...revealed, time: [5 * S, 75 * S] });
 });
 
 it('can fill the panel, put a control at the row names and show the full time without a bar-table action', () => {

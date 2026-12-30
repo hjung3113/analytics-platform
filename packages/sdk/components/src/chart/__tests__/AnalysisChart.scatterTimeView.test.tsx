@@ -395,7 +395,7 @@ it('keeps all points in table and CSV even when timeView shows a narrower period
   expect(csv).toContain('p2');
 });
 
-it('aligns automatically with a mounted Timeline sharing the same view, including its 176 px gutter and vertical scrollbar', async () => {
+it.each(['same handle', 'other handle'] as const)('aligns with a mounted Timeline using the %s and follows its time', async pairing => {
   vi.stubGlobal('ImageData', class {
     data: Uint8ClampedArray;
     constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
@@ -414,10 +414,11 @@ it('aligns automatically with a mounted Timeline sharing the same view, includin
 
   const { data, rows, paint } = makeTimelineData();
   const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 5 * HOUR] });
+  const timeView = pairing === 'other handle' ? view.share() : view;
   const { container } = render(
     <I18nProvider>
       <Timeline ariaLabel="Motions" data={data} rows={rows} paint={paint} view={view} height={180} />
-      <AnalysisChart chartId="tv-mounted-tl" title="Runs" unit="ms" spec={makeSpec(view)} />
+      <AnalysisChart chartId="tv-mounted-tl" title="Runs" unit="ms" spec={makeSpec(timeView)} />
     </I18nProvider>,
   );
   await act(() => vi.dynamicImportSettled());
@@ -442,6 +443,9 @@ it('aligns automatically with a mounted Timeline sharing the same view, includin
   expect(aligned.option.right).toBe(15);
   expect(aligned.rect.width).toBeCloseTo(609, 0);
   expect(liveAxis(instance, 'xAxis')).toEqual([T0 + HOUR, T0 + 5 * HOUR]);
+  const narrowed: [number, number] = [T0 + 2 * HOUR, T0 + 3 * HOUR];
+  act(() => { view.set({ time: narrowed }); });
+  await waitFor(() => expect(liveAxis(instance, 'xAxis')).toEqual(narrowed));
 });
 
 it('does not expose plot reporting on the public TimelineView type', () => {

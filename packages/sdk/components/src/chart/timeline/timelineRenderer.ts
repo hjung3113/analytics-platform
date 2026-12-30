@@ -24,7 +24,7 @@ import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
 import type { TimelineChunk, TimelineData, TimelinePaint } from '../timelineTypes';
-import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
+import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type MovedBy, type TimelineView, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
 export type OverviewEnvironment = {
   ratio: number;
@@ -108,10 +108,10 @@ export type TimelineState = {
 };
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
-export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, initialView: TimelineViewStore) {
-  let view = initialView;
+export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, initialView: TimelineView) {
+  let handle = initialView, view = storeOf(handle);
   let state = first; const { root, scroll, spacer, canvas } = elements;
-  let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
+  let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? handle.get() : view.initialFor(handle);
   /** How far, in rows, the top of the view stands under the top of its row. */
   let topPart = 0, wanted: string | null = null;
   let focus: BarPlace | null = null;
@@ -636,6 +636,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const row = saved === null ? 0 : rowNumber(saved) ?? (shown.topRowId === null ? 0 : rowNumber(shown.topRowId) ?? 0);
     return (row + part) * high;
   }
+  function topForUndo(saved: string | null | undefined): string | null | undefined {
+    if (saved === undefined) return;
+    const row = saved === null ? 0 : rowNumber(saved);
+    const id = row === undefined ? undefined : state.layout.rows[row]?.id;
+    const present = wanted === null ? shown.topRowId : effective().topRowId;
+    const top = present === null ? 0 : rowNumber(present);
+    if (id !== undefined && row !== top) return saved === null ? null : id;
+  }
   /** A folded alias is a place for the top row, but it ends a request for a child. */
   function wantedRow() {
     const row = wanted === null ? undefined : rowNumber(wanted);
@@ -911,10 +919,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {
         const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
-        return seen ? { part: 0, wanted: null } : { part: topPart, wanted };
+        return { part: topPart, wanted: seen ? null : wanted, wasVisible: seen };
       },
       continueOn: copy => {
-        view = copy;
+        handle = view = copy;
         owner = attach();
         owner.reportPlot(readPlot());
         state.onViewChange?.(copy);
@@ -923,14 +931,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           state.onOverviewDisplay?.(overviewDisplay);
         }
       },
-    }, state.data.revision);
+    }, state.data.revision, handle);
   }
   view.during(() => {
     const attachment = attach();
     ({ part: topPart, wanted } = view.place);
     // Replacement may have finished a gesture. Start from what it left, after the revision has been chosen.
-    shown = view.get();
+    shown = handle.get();
     if (wantedRow() === undefined) wanted = null;
+    const undoTop = topForUndo(view.takeUndoTop());
+    if (undoTop !== undefined) { wanted = null; setTop(undoTop, 0); }
     host.restart(shown.time);
     owner = attachment;
     owner.settle(read(), readPlot());
@@ -1128,7 +1138,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         const next = owner?.back();
         if (!next) return false;
         move('person', () => {
-          if (typeof next.topRowId === 'string' && rowNumber(next.topRowId) === undefined) delete next.topRowId;
+          const topRowId = topForUndo(next.topRowId);
+          if (topRowId === undefined) delete next.topRowId;
+          else next.topRowId = topRowId;
           if (offset === null && wanted !== null && next.topRowId === undefined) {
             // Resolve the request before clearing it, so a time-only undo opens on the same row.
             const high = rowHeight(), top = boundedOffset(placeOffset(), high, 'request') / high;
