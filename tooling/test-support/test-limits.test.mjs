@@ -9,7 +9,7 @@
 //    matching the `DOCS_ONLY` regex in `classify-changes.mjs` (Markdown and paths under `.agents/`).
 //    `node --test` has a flag of the same name; a Node test that needs a limit sets `timeout` in the test.
 // 4. A config that picks its projects from the environment is read in that environment too: `apps/platform-api` with a
-//    test database (`clone`, `serial`).
+//    test database (`clone`, `shared`, `serial`).
 // 5. Fixtures prove 2 and 3 catch: no config; no spread; a project with its own limit; a project extending another file's
 //    limit; a script naming a nested config; any mention of the flag. A plain spread, a directory project and a glob pass.
 import assert from 'node:assert/strict';
@@ -240,7 +240,7 @@ test('the projects platform-api runs only with a test database have the limit to
     delete process.env.TEST_DB_NO_RESET;
     delete process.env.TEST_DB_RESET_TARGET;
     const { limits } = await resolvedLimits(path.join(repoRoot, 'apps/platform-api'));
-    assert.deepEqual(limits.map(([project]) => project).sort(), ['clone', 'serial']);
+    assert.deepEqual(limits.map(([project]) => project).sort(), ['clone', 'serial', 'shared']);
     for (const [project, timeout] of limits) assert.ok(timeout >= FLOOR_MS, `${project}: testTimeout=${timeout} ms`);
   } finally {
     for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];

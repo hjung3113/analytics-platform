@@ -121,6 +121,15 @@ export async function cloneEnv(env: NodeJS.ProcessEnv, database: string): Promis
  * (more than half) skip the cost. One that connects anyway fails on `UNCLONED_SLOT`, a database nobody creates.
  */
 export const usesTestDb = (path: string, source: string): boolean => path.includes('.integration.test.') || source.includes('DATABASE_URL');
+
+/**
+ * Whether a test file may run in a worker whose modules other files already loaded. Importing the modules again for each file
+ * took a third of the CI time, so a file gets its own copy only when its source names something that outlives it in a shared
+ * worker: a replaced module, a changed clock or global, `process.env`, or the test database. A mention is enough.
+ */
+export const sharesModules = (path: string, source: string): boolean =>
+  !usesTestDb(path, source) && !/\b(?:mock|doMock|hoisted|resetModules|stubEnv|stubGlobal|useFakeTimers)\b|process\.env|globalThis|createRequire/.test(source);
+
 export const UNCLONED_SLOT = 'none';
 
 /** `slot` is VITEST_POOL_ID: 1 to the worker count, never held by two running files at once. */

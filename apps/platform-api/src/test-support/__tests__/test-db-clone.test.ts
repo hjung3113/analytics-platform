@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { authorizeCloneAccess, cloneEnv, cloneName, usesTestDb } from '../test-db-clone.js';
+import { authorizeCloneAccess, cloneEnv, cloneName, sharesModules, usesTestDb } from '../test-db-clone.js';
 
 const SECRET = 'synthetic-password-value';
 const ENV = {
@@ -27,6 +27,19 @@ describe('test database clones (#4451)', () => {
     ['src/a.test.ts', 'expect(1).toBe(1)', false],
   ])('gives %s a clone only when it can reach the database (source: "%s")', (path, source, expected) => {
     expect(usesTestDb(path, source)).toBe(expected);
+  });
+
+  it.each([
+    ['a module mock', 'src/a.test.ts', "vi.mock('./module')", false],
+    ['a hoisted value', 'src/a.test.ts', 'vi.hoisted(() => ({}))', false],
+    ['a runtime mock', 'src/a.test.ts', "vi.doMock('./module')", false],
+    ['a module reset', 'src/a.test.ts', 'vi.resetModules()', false],
+    ['a fake clock', 'src/a.test.ts', 'vi.useFakeTimers()', false],
+    ['the environment', 'src/a.test.ts', "process.env.SOME_SETTING = 'yes'", false],
+    ['a database suite', 'src/a.integration.test.ts', '', false],
+    ['nothing that outlives it', 'src/a.test.ts', 'expect(1).toBe(1)', true],
+  ] as const)('decides whether a file with %s shares modules', (_name, path, source, expected) => {
+    expect(sharesModules(path, source)).toBe(expected);
   });
 
   it('changes only the database of both URLs and of the grant', async () => {

@@ -1,7 +1,10 @@
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { configDefaults, defineConfig } from 'vitest/config';
 import { testLimits } from '../../tooling/test-support/test-limits.mjs';
 
-import { clonesTestDb } from './src/test-support/test-db-clone.js';
+import { clonesTestDb, sharesModules } from './src/test-support/test-db-clone.js';
 
 // Any one of the database variables can enable an integration suite (some gate on DATABASE_URL_MIGRATE alone), so any
 // one of them counts as a database run. Without them every integration suite skips and files run in parallel (#1871).
@@ -28,6 +31,19 @@ const serialFiles = [
   'src/modules/log-rules/__tests__/coverage.integration.test.ts',
   'src/modules/menu-dispatch/connectors/sql/__tests__/mssql-debug.test.ts',
 ];
+// Files that leave nothing behind share each worker's loaded modules. Read once per config load: a watch run started before a
+// file began to mock a module needs a restart.
+const sharedFiles = globSync(include, { cwd: import.meta.dirname }).filter(
+  (file) => !serialFiles.includes(file) && sharesModules(file, readFileSync(join(import.meta.dirname, file), 'utf8')),
+);
+const ownModules = (name: string, exclude: string[], maxWorkers?: number) => ({
+  test: { name, include, exclude: [...configDefaults.exclude, ...sharedFiles, ...exclude], maxWorkers },
+});
+// A group of its own, or a worker that switches between projects starts again and loads its modules anew.
+const shared = (maxWorkers?: number) => ({
+  test: { name: 'shared', include: sharedFiles, isolate: false, maxWorkers, sequence: { groupOrder: 2 } },
+});
+const cloneWorkers = callerCap > 0 ? callerCap : 1;
 
 // Watch entry points (`pnpm test:watch`, the Vitest IDE extension and UI) rerun without calling a global setup
 // again once it is loaded, so every test file also passes `suite-gate.ts` before it executes on any run or rerun
@@ -46,20 +62,14 @@ export default defineConfig({
       ? {
           // Projects inherit the options above. `include` is set per project only, because inherited arrays are joined.
           projects: [
-            {
-              test: {
-                name: 'clone',
-                include,
-                exclude: [...configDefaults.exclude, ...serialFiles],
-                maxWorkers: callerCap > 0 ? callerCap : 1,
-              },
-            },
+            ownModules('clone', serialFiles, cloneWorkers),
+            shared(cloneWorkers),
             // Vitest requires a group of its own for a different worker count.
             { test: { name: 'serial', include: serialFiles, maxWorkers: 1, sequence: { groupOrder: 1 } } },
           ],
         }
       : {
-          include,
+          projects: databaseEnv ? [ownModules('isolated', [], 1), shared(1)] : [ownModules('isolated', []), shared()],
           // Suites that share one Postgres delete each other's `core.sessions` rows when files run in parallel, so
           // without clones a database means a single-file-at-a-time pool.
           fileParallelism: !databaseEnv,

@@ -102,15 +102,19 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-// The real platform config, so a wiring regression in it (a dropped globalSetup or per-file gate, a changed
-// include) is caught here; only the test location and the database-boundary mocks are added.
+// Use the real global setup and per-file gate with an isolated project that includes the synthetic probe.
 function writeConfig(projectEnv?: Record<string, string>): void {
   writeFileSync(
     join(dir, 'vitest.config.ts'),
     `import real from ${JSON.stringify(join(backendRoot, 'vitest.config.ts'))};
 export default {
   ...real,
-  test: { ...real.test, dir: ${JSON.stringify(dir)}, include: ['**/*.case.ts'], env: ${JSON.stringify(projectEnv ?? {})} },
+  test: {
+    ...real.test,
+    dir: ${JSON.stringify(dir)},
+    env: ${JSON.stringify(projectEnv ?? {})},
+    projects: [{ test: { ...real.test.projects[0].test, include: ['**/*.case.ts'] } }],
+  },
   plugins: [
     {
       name: 'test-db-reset-bootstrap-mocks',
