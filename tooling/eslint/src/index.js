@@ -21,6 +21,7 @@ import noDirectQueryHook from './no-direct-query-hook.js';
 import imeEnterGuard from './ime-enter-guard.js';
 import formFieldAction from './form-field-action.js';
 import noRawFocusBody from './no-raw-focus-body.js';
+import noRawFocusIn from './no-raw-focusin.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
@@ -364,6 +365,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'no-direct-locale-format': noDirectLocaleFormat,
           'no-raw-focus-body': noRawFocusBody,
           'no-direct-query-hook': noDirectQueryHook,
+          'no-raw-focusin': noRawFocusIn,
         },
       },
     },
@@ -507,6 +509,12 @@ const directQueryHook = ({ allowlistFile, ignores = [] } = {}) => ({
   },
 });
 
+const focusClaim = (sources = {}) => ({
+  files: ['**/*.{ts,tsx}'],
+  ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
+  rules: { 'ap/no-raw-focusin': 'error' },
+});
+
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
   BUILD_OUTPUT,
@@ -603,6 +611,7 @@ export const kernel = [
   layerConfig({ restriction: { allow: ['contracts'], denyReact: false, mockAllowed: false } }),
   LANG_COPY,
   NON_NULL,
+  focusClaim(),
   directLocaleFormat({ 'src/notation/time.ts': 'the Kernel time notation itself (English month names in UTC).' }),
   switchExhaustiveness,
 ];
@@ -645,6 +654,7 @@ export const components = [
   LANG_COPY,
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim(),
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),
@@ -670,6 +680,10 @@ export const shell = [
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim({
+    'src/frame/useSideFocus.ts': 'Stage 2 migrates the shell request listener with the last holder.',
+    'src/settings/SettingsWindowHost.tsx': 'Stage 2 owns shell focus listeners.',
+  }),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
@@ -687,6 +701,7 @@ export const appHost = [
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
   focusUnclaimed(),
+  focusClaim(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -737,6 +752,7 @@ const HOST_MODULE_RESTRICTION = {
 export const hostModule = [
   // The module keeps its own package scope, so relative imports are checked against its nearest package root.
   layerConfig({ restriction: HOST_MODULE_RESTRICTION, extraRules: { 'ap/no-relative-package-escape': ['error', { anyPackageName: true }] } }),
+  focusClaim(),
 ];
 
 /**
@@ -774,6 +790,7 @@ export const eqvUi = [
   designSystem({ eqvComponents: true }),
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim(),
   switchExhaustiveness,
 ];
 
@@ -801,6 +818,7 @@ const menuPreset = (restriction) => [
   designSystem(),
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim(),
   directLocaleFormat(),
   MENU_NON_NULL,
 ];
@@ -855,6 +873,7 @@ export const featureBridgePreset = [
   },
   designSystem(),
   focusUnclaimed(),
+  focusClaim(),
   directLocaleFormat(),
   directQueryHook({ allowlistFile: 'direct-query-hook-allowlist.txt' }),
   NON_NULL,
@@ -902,6 +921,7 @@ export const app = [
   designSystem(),
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -923,6 +943,7 @@ export const storybook = [
   designSystem(),
   IME_ENTER_GUARD,
   focusUnclaimed(),
+  focusClaim(),
   switchExhaustiveness,
 ];
 
@@ -939,7 +960,7 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
   // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction, 'no-direct-query-hook': noDirectQueryHook } } },
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'no-raw-focusin': noRawFocusIn, 'form-field-action': formFieldAction, 'no-direct-query-hook': noDirectQueryHook } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -988,7 +1009,7 @@ export const featureScreensPreset = [...featureUi({
   rules: {
     'ap/no-browser-random-uuid': ['error'],
   },
-}, IME_ENTER_GUARD, focusUnclaimed(), directLocaleFormat({
+}, IME_ENTER_GUARD, focusUnclaimed(), focusClaim(), directLocaleFormat({
   'src/lib/format/datetime.ts': "the screens' own Asia/Seoul formatter for hosts without the Kernel notation (standalone fallback).",
 }), directQueryHook({
   allowlistFile: 'src/lib/query/direct-query-hook-allowlist.txt',

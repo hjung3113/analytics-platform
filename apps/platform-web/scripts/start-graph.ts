@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Plugin, Rollup } from 'vite';
 
@@ -8,13 +9,19 @@ import type { Plugin, Rollup } from 'vite';
  */
 
 /**
- * The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. CI's Linux x64
- * reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64, so set the budget at least 2 KB above a reading taken there.
+ * The start may not exceed this, gzip, in whole KB. Never raise it. The room below it is for the changes to come (#5106); when it runs low, the
+ * build's group table names the group that grew. CI's Linux x64 reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64.
  */
 export const START_BUDGET_GZIP_KB = 456;
 
 /** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
 export const START_TEXT_LIMIT_KB = 4;
+
+/**
+ * What draws a query's result (`StateView.tsx` and the files only it brings), and the words of the components. Nearly every page needs it and the
+ * start does not (#5106). The build keeps it in one file: over HTTP/1.1 a page would wait longer for the thirteen small files it splits into.
+ */
+export const isQueryRead = (id: string): boolean => /\/packages\/sdk\/components\/src\/(StateView\.tsx|messages\.ts|archetypes\/(AnalysisSectionContext\.tsx|headerYield\.ts)|chart\/chartHeights\.ts|dock\/(DockChartHead\.tsx|panelGeometry\.ts)|filters\/(OutcomeScope|QueryBarStatus)\.tsx|filters\/paneRouteKey\.ts|state\/((QueryPanel|OutcomeActions|RecoverButton|QueryRefreshNotice|DataTrustIndicator)\.tsx|(outcomeRecovery|outcomePresentation|emptyCause|trustFormat|useElementSize|usePanelSeconds)\.ts)|workspace\/WorkspaceQueryHeads\.tsx)$/.test(id.replaceAll('\\', '/'));
 
 const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => boolean }[] = [
   // Menus live at menus/<system>/<group>/ and platform/<feature>/ (#4648).
@@ -28,6 +35,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock|workspace\/panels)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
   // The shell reads a few contexts of the page frame (`pageHost.ts`); the frame itself loads with the first page. New files of the folder too.
   { label: 'page frame', test: id => /\/packages\/sdk\/components\/src\/archetypes\/(?!(pageHost|headerYield)\.ts$|(HeaderOverflowItem|Panel|AnalysisSectionContext)\.tsx$)/.test(id) },
+  // The shell draws only the small parts of `state/StateMessage.tsx`; the query reads and the words of the components load with the pages (#5106).
+  { label: 'query reads', test: isQueryRead },
   { label: 'chart drawing', test: id => /\/packages\/sdk\/components\/src\/chart\/chartMarks\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
@@ -92,6 +101,51 @@ export function startGraph(bundle: Record<string, Rollup.OutputChunk | Rollup.Ou
   };
 }
 
+/**
+ * The start by group when it was last cut (#5106), in KB before minifying: that size is the same on every machine. The build prints each
+ * group beside it, so a start that grows again names its group. Take the new numbers from the build's table when a cut lands.
+ */
+const GROUPS_AT_LAST_CUT_KB: Record<string, number> = {
+  npm: 981.6,
+  'packages/sdk/kernel': 719.4,
+  'packages/sdk/shell': 248.7,
+  menus: 157.1,
+  'packages/sdk/ui': 96.6,
+  'packages/sdk/contracts': 92,
+  'packages/host/http-adapter': 59,
+  'apps/platform-web': 52.4,
+  'packages/sdk/components': 50.8,
+  platform: 48.8,
+  'packages/feature/screens': 47.8,
+  'packages/feature/bridge': 31.2,
+  'packages/host/app-host': 10.6,
+  'packages/feature/shared': 10.3,
+  other: 6.2,
+};
+
+const REPOSITORY = `${resolve(import.meta.dirname, '../../..')}/`;
+
+/** The package a module belongs to. Only the path below the repository counts. Menus, platform features and npm packages are one group each. */
+function startGroup(id: string, repository: string): string {
+  const [path, root] = [id, repository].map(text => text.replaceAll('\\', '/')) as [string, string];
+  const local = path.startsWith(root) ? path.slice(root.length) : path;
+  if (/(^|\/)node_modules\//.test(local)) return 'npm';
+  return /^(packages\/[^/]+\/[^/]+|apps\/[^/]+|menus|platform)\//.exec(local)?.[1] ?? 'other';
+}
+
+/** One line for each group, largest first, with its change since the last cut. */
+export function startGroupTable(modules: StartModule[], before: Record<string, number> = GROUPS_AT_LAST_CUT_KB, repository = REPOSITORY): string[] {
+  const bytes = new Map(Object.keys(before).map(group => [group, 0]));
+  for (const module of modules) {
+    const group = startGroup(module.id, repository);
+    bytes.set(group, (bytes.get(group) ?? 0) + module.renderedBytes);
+  }
+  return [...bytes].sort(([, a], [, b]) => b - a).map(([group, size]) => {
+    const change = (size / 1024 - (before[group] ?? 0)).toFixed(1).replace('-0.0', '0.0');
+    return `  ${group}: ${kb(size)} KB (${change.startsWith('-') ? '' : '+'}${change})`;
+  });
+}
+
 const kb = (bytes: number) => (bytes / 1024).toFixed(1);
 
 /** What keeps this start out of the rules: the budget it exceeds, and each forbidden module with its rule. */
@@ -118,6 +172,10 @@ export function startGraphGuard(): Plugin {
     writeBundle(_options, bundle) {
       const graph = startGraph(bundle as Record<string, Rollup.OutputChunk | Rollup.OutputAsset>);
       const { overBudget, modules } = findStartOffenders(graph);
+      this.info([
+        `the start is ${kb(graph.gzipBytes)} KB gzip of ${START_BUDGET_GZIP_KB} KB allowed. By group, before minifying (change since the last cut):`,
+        ...startGroupTable(graph.modules),
+      ].join('\n'));
       if (overBudget.length === 0 && modules.length === 0) return;
       // Rollup prefixes the plugin name, so the message starts after it.
       const lines = [

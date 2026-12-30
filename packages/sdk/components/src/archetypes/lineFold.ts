@@ -78,7 +78,7 @@ export function useLineFold({ row, parts, content, enabled, menu, keepsOwnFocus 
       if (folded === state.folded) return;
       asked = true;
       const active = document.activeElement;
-      if (active instanceof HTMLElement && !isFocusUnclaimed() && !keepsOwnFocus(active)) focused.current = active;
+      if (active instanceof HTMLElement && !isFocusUnclaimed() && node.contains(active) && !keepsOwnFocus(active)) focused.current = active;
       setState({ key, folded });
     };
     measure.current();

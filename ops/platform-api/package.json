@@ -8,6 +8,7 @@
   },
   "scripts": {
     "lint": "node scripts/lint-root.mjs",
+    "test": "unset NODE_OPTIONS && node --test --test-concurrency=\"$(node -p 'os.availableParallelism()')\" scripts/backup/backup.test.mjs scripts/backup/maintenance-lock.test.mjs scripts/backup/restore.test.mjs scripts/backup/upgrade-data-settings-stops.test.mjs scripts/backup/upgrade-data-settings.test.mjs scripts/backup/upgrade-data-volume-moves.test.mjs scripts/backup/upgrade-data-volumes.test.mjs scripts/backup/upgrade-installed-images.test.mjs scripts/backup/upgrade-ordering.test.mjs scripts/backup/upgrade-pins-edge.test.mjs scripts/backup/upgrade-pins.test.mjs scripts/backup/upgrade-stopped-backend.test.mjs",
     "format": "node scripts/lint-tools.mjs biome-format",
     "check:boundaries": "node ../../tooling/architecture/check-boundaries.mjs",
     "gate:db-migration-drift": "node scripts/gates/db-migration-drift-gate.mjs",

@@ -1256,6 +1256,17 @@ rows.push(
   { file: 'packages/sdk/ui/src/focusHome.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
 );
 
+const RAW_FOCUSIN = 'ap/no-raw-focusin';
+rows.push(
+  { file: 'packages/sdk/components/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN, token: 'listenForFocusClaim()' },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export function bind(node: Element) { const doc = node.ownerDocument; doc.addEventListener('focusin', () => {}); }`, rule: RAW_FOCUSIN },
+  { file: 'packages/sdk/components/src/x.ts', code: `export function bind(doc: Document) { doc.addEventListener('focusin', () => {}); }`, rule: RAW_FOCUSIN },
+  { file: 'packages/sdk/components/src/x.ts', code: `export function bind(node: Element) { node.addEventListener('focusin', () => {}); }`, rule: '' },
+  { file: 'packages/sdk/ui/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/useSideFocus.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/components/src/drawer/DetailDrawer.tsx', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN },
+);
+
 describe('boundary + contract fixtures', () => {
   it.each(rows)('$# $file $code', async ({ file, code, rule, token }) => {
     const messages = await lint(file, code);

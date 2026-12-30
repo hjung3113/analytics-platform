@@ -89,7 +89,8 @@ export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type 
 export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
-export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
+export { OutcomeView, QueryView, useOutcomeLabel } from './StateView';
+export { LoadingBlock, StateMessage } from './state/StateMessage';
 export type { QueryPanelOptions } from './state/QueryPanel';
 
 export { ManagementLayout, type ManagementLayoutProps } from './archetypes/ManagementLayout';

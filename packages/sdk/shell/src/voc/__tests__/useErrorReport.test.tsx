@@ -99,6 +99,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+// The drawer reads its chips on the first open and React keeps them: load them once, so no test depends on an earlier one.
+let chipsLoaded = false;
+beforeEach(async () => {
+  if (chipsLoaded) return;
+  mount(slotWith());
+  railOpen();
+  await screen.findByRole('region', { name: '첨부할 화면 정보' });
+  chipsLoaded = true;
+  cleanup();
+  seen.length = 0;
+});
+
 describe('useErrorReport status', () => {
   it.each<[string, () => PlatformSlots, string]>([
     ['available: a slot that declares nothing', () => slotWith(), 'available'],

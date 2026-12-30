@@ -3,7 +3,7 @@ import { RotateCw, ServerCrash } from 'lucide-react';
 import type { EChartsCoreOption, ECharts } from 'echarts/core';
 import { useI18n } from '@ap/kernel';
 import { Button, Skeleton, cn } from '@ap/ui';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { chartChunk } from './engineChunk';
 import { CHART_HEIGHTS } from './chartMarks';

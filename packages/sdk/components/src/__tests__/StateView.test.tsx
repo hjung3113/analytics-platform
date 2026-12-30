@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
-import { QueryView, StateMessage, useOutcomeLabel } from '../StateView';
+import { QueryView, useOutcomeLabel } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { InWorkspacePanelProvider } from '../workspace/panelContext';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../filters/QueryBarStatus';

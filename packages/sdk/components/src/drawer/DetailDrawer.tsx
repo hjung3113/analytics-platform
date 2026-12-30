@@ -7,11 +7,11 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, isFocusUnclaimed } from '@ap/ui';
+import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, canTakeFocus, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DRAWER_MESSAGES } from './messages';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { itemAt } from '../itemAt';
 import { DetailPartsContext, DrawerRegions, usePageHold, type DetailDrawerRegions } from './DetailRegions';
 import { HeldScrollContext, ScrollOwner } from '../heldScroll';
@@ -64,11 +64,6 @@ function focusInitialClose(button: HTMLButtonElement) {
   button.setAttribute('data-detail-initial-focus', '');
   button.focus({ preventScroll: true });
   button.removeAttribute('data-detail-initial-focus');
-}
-
-/** Whether an element can hold focus now: attached, not the body, and not hidden, inert or disabled. */
-function canHoldFocus(element: HTMLElement | null): element is HTMLElement {
-  return !!element?.isConnected && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
 }
 
 /** §13: URL-controlled detail content rendered into the shell-owned docked slot. */
@@ -158,6 +153,8 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
   // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
+  // The element inside that has focus now, as React tells it, so also in a dialog the panel opened, which the panel's element does not contain.
+  const insideTarget = useRef<Element | null>(null);
   // A press in a dialog the panel opened reaches the document first, as an outside one; React then tells the panel, which takes the record back.
   const insideBeforePress = useRef(false);
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
@@ -211,15 +208,15 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     const restoreFocus = () => {
       if (returnFocusLatest.current?.()) return;
       for (const target of [opener, returnFocusRef?.current ?? null]) {
-        if (!canHoldFocus(target)) continue;
+        if (!canTakeFocus(target)) continue;
         target.focus({ preventScroll: true });
         if (document.activeElement === target) return;
       }
-      if (canHoldFocus(destination.close)) {
+      if (canTakeFocus(destination.close)) {
         focusInitialClose(destination.close);
         if (document.activeElement === destination.close) return;
       }
-      const fallback = canHoldFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, place, canHoldFocus);
+      const fallback = canTakeFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, place, canTakeFocus);
       fallback?.focus({ preventScroll: true });
     };
     const closeButton = close.current;
@@ -245,7 +242,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         queueMicrotask(() => {
           // eslint-disable-next-line react-hooks/exhaustive-deps -- the list as it stands after this commit takes the focus, not a mount-time copy
           const list = listFocusRef.current;
-          if (focusInside.current && isFocusUnclaimed() && canHoldFocus(list)) list.focus({ preventScroll: true });
+          if (focusInside.current && isFocusUnclaimed() && canTakeFocus(list)) list.focus({ preventScroll: true });
         });
         return;
       }
@@ -289,18 +286,19 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       movingTo.current = null;
     };
     // Focus that lands outside after a loss (a removed control, `blur`) had no `relatedTarget` to say so. A dialog the panel
-    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it.
-    const onFocusIn = (e: FocusEvent) => {
-      if (panel.current?.contains(e.target as Node) || isFocusUnclaimed()) return;
+    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it. A press
+    // or key claims a held focus where it is, without a focus event: only there `insideTarget` says whose it is.
+    const onClaim = (target: Element, held: boolean) => {
+      if (panel.current?.contains(target) || (held && target === insideTarget.current)) return;
       focusInside.current = false;
       movingTo.current = null;
     };
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('focusin', onFocusIn, true);
+    const stopListening = listenForFocusClaim(document, onClaim);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       // After the hand-over to the list, which the cleanup above queued in this same commit.
-      queueMicrotask(() => { document.removeEventListener('focusin', onFocusIn, true); });
+      queueMicrotask(stopListening);
     };
   }, []);
   useLayoutEffect(() => {
@@ -314,7 +312,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       // destination can still hold it, so a child dropped on blur (an inline tooltip, the control itself as an editor
       // closing) is no loss to recover from; acting here would cancel the move and loop Tab. A destination that
       // cannot hold focus is a real loss.
-      if (canHoldFocus(movingTo.current)) return;
+      if (canTakeFocus(movingTo.current)) return;
       movingTo.current = null;
       const target = panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? panel.current;
       target?.focus({ preventScroll: true });
@@ -346,9 +344,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
-    onFocus={() => { focusInside.current = true; movingTo.current = null; }}
+    onFocus={e => { focusInside.current = true; insideTarget.current = e.target; movingTo.current = null; }}
     onPointerDownCapture={() => { focusInside.current = insideBeforePress.current; movingTo.current = null; }}
     onBlur={e => {
+      insideTarget.current = null;
       const to = e.relatedTarget as Node | null;
       if (to && !panel.current?.contains(to)) focusInside.current = false;
       movingTo.current = to instanceof HTMLElement ? to : null;

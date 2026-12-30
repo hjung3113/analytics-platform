@@ -30,7 +30,7 @@ export { readLocalStorage, writeLocalStorage } from './utils/storage';
 export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost } from './DetailPanelSlot';
 export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
-export { isFocusUnclaimed } from './focusHome';
+export { canTakeFocus, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from './focusHome';
 export { useFocusHome } from './useFocusHome';
 export { useRowRemoval } from './useRowRemoval';
 

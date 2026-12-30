@@ -1,7 +1,7 @@
 import { ChartNoAxesColumn } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 
 /**
  * The plot area of a chart whose engine cannot start (no canvas 2d context, no ResizeObserver, engine `init` throws): jsdom, a start
