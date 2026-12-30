@@ -31,7 +31,7 @@ export type Projection = { screens: readonly PaneScreen[]; share: number; tree?:
 /** The tab was opened from the saved sheet `sheet`, or saved as it; `seen` is what that sheet held then. At most one open tab is linked to a sheet. */
 export type LayoutLink = { tab: string; sheet: string; seen: Projection };
 /** The tab the entry shows and its screens, the first one first, with optional ids of the side screens. Empty at an address of no menu, such as a share link. */
-export type ShownTab = { tab: string; screens: readonly PaneScreen[]; sideIds?: readonly string[] };
+export type ShownTab = { tab: string; screens: readonly PaneScreen[]; sideIds?: readonly string[]; first?: string };
 
 /** The most tabs a person may open. A tab that an entry shows is kept beyond it: it is on screen. */
 export const MAX_LIVE_TABS = MAX_SHEETS;
@@ -136,19 +136,21 @@ function projectTree(tree: LayoutNode, firstId: string, sideIds: readonly string
 }
 
 /** The sheet showing `screens`, itself when it does already. Without ids the side screens are the ones shown before, in their order. */
-function withScreens(board: Board, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[]): Board {
+function withScreens(board: Board, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[], first?: string): Board {
   const shown = screens.slice(0, MAX_SCREENS);
   const found = board.sheets.find(sheet => sheet.id === id);
   if (!found) return board;
-  let current = found;
-  const givenIds = rawSideIds ?? sideIdsOf(found), idFor = sideIdsOver();
+  const { first: _previous, ...other } = found;
+  let current = found.first === first ? found : { ...other, ...(first !== undefined && { first }) };
+  if (current !== found) board = { ...board, sheets: board.sheets.map(sheet => sheet === found ? current : sheet) };
+  const givenIds = rawSideIds ?? sideIdsOf(found), idFor = sideIdsOver(first === undefined ? [] : [first]);
   const sideIds = shown.slice(1).map((_, i) => idFor(givenIds[i]));
   // The entry names the side screens and knows no pane of the first one, which can have been a side screen of a saved layout: its id gives way, also where it is remembered.
   const given = found.panes[0].id;
   if (sideIds.some(sideId => cellOf(sideId) === cellOf(given))) {
     const remembered = found.arrangements ?? [];
     const to = sideIdsOver([...sideIds, ...[found.tree, ...remembered].flatMap(tree => groupsOf(tree).flatMap(({ panes }) => panes))])('first');
-    current = renamePane(found, given, to);
+    current = renamePane(current, given, to);
     if (found.arrangements) current = { ...current, arrangements: remembered.map(tree => renameInTree(tree, given, to)) };
     board = { ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? current : sheet)) };
   }
@@ -319,17 +321,17 @@ const sameSheets = (a: Board, b: Board) => a.activeSheetId === b.activeSheetId &
  * The list once the entry shows `shown`: its tab is the active one with those screens. A closed tab comes back to its place, an unknown one
  * goes to the end. An address of no menu changes nothing: which tab is shown there is the entry's to say, not the list's.
  */
-export function showTab(tabs: LiveTabs, { tab, screens, sideIds }: ShownTab): LiveTabs {
+export function showTab(tabs: LiveTabs, { tab, screens, sideIds, first }: ShownTab): LiveTabs {
   if (screens.length === 0) return tabs;
   const { board } = tabs;
   if (board.sheets.some(sheet => sheet.id === tab)) {
-    const next = withScreens(setActiveSheet(board, tab), tab, screens, sideIds);
+    const next = withScreens(setActiveSheet(board, tab), tab, screens, sideIds, first);
     return sameSheets(next, board) ? tabs : { ...tabs, board: next };
   }
   const back = returnTab(tabs, tab);
   const { sheets } = back.board;
   const open = back === tabs ? [...sheets, blankTab(tab)] : sheets;
-  return { ...back, board: withScreens({ ...board, v: boardVersionFor(open), activeSheetId: tab, sheets: open }, tab, screens, sideIds) };
+  return { ...back, board: withScreens({ ...board, v: boardVersionFor(open), activeSheetId: tab, sheets: open }, tab, screens, sideIds, first) };
 }
 
 /** A closed tab put back in its place without showing it; the same list for an id that is not closed. It has no layout any more that another open tab has by now. */

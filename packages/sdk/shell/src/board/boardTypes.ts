@@ -29,7 +29,7 @@ export type LayoutNode =
 /** `gridMemory` keeps the grid renderer's `Arrangement` of every layout (non-default entries only), including the current one. */
 export type GridMemory = Partial<Record<BoardLayout, Arrangement>>;
 /** `arrangements` (live tabs only): remembered layout trees of other screen sets, latest left last; omitted when empty and never stored on saved board sheets. */
-export type Sheet = { id: string; name: string; panes: PaneSlot[]; selectedPaneId: string; tree: LayoutNode; gridMemory?: GridMemory; arrangements?: LayoutNode[] };
+export type Sheet = { id: string; name: string; panes: PaneSlot[]; selectedPaneId: string; tree: LayoutNode; gridMemory?: GridMemory; arrangements?: LayoutNode[]; first?: string };
 /** `v` is 3 only while some sheet holds more than `MAX_PANES` panes (`boardVersionFor`); a board a build can read is stamped with the version it was stored under. */
 export type Board = { v: 2 | 3; activeSheetId: string; sheets: Sheet[] };
 

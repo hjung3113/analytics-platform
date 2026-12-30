@@ -31,6 +31,18 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs).toEqual(closed);
   });
 
+  it('keeps the promoted first id on both open and recently closed sheets after reload', () => {
+    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const tab = 'b';
+    const promoted = showTab(two(), { tab, screens: [side], first: 'side' });
+    act(() => { result.current.update(() => promoted); });
+    const reloaded = reload().result;
+    expect(reloaded.current.tabs?.board.sheets.find(sheet => sheet.id === tab)?.first).toBe('side');
+    const closed = closeTab(promoted, tab)!.tabs;
+    act(() => { reloaded.current.update(() => closed); });
+    expect(reload().result.current.tabs?.closed[0]?.sheet.first).toBe('side');
+  });
+
   it('keeps its own list in each window, and out of the saved board', () => {
     const board = updateBoardSession('u1', '시트', () => ({ ...freshBoard('시트') })).board;
     const saved = localStorage.getItem('platform:board:v2:u1');

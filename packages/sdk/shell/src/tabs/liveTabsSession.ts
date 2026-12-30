@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import { readPaneScreen } from '@ap/kernel/host';
+import { readFirst, readPaneScreen } from '@ap/kernel/host';
 import { groupsOf } from '../board/boardDockTree';
 import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type LayoutNode, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
@@ -57,7 +57,8 @@ function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   if (!next) return null;
   const stored = isRecord(raw) && Array.isArray(raw.arrangements) ? raw.arrangements : [];
   const arrangements = parseArrangements(next === sheet ? stored : [...stored, sheet.tree], next);
-  return arrangements ? { ...next, arrangements } : next;
+  const first = isRecord(raw) ? readFirst(raw.first, next.panes.slice(1).map(({ id }) => id)) : undefined;
+  return first === undefined && !arrangements ? next : { ...next, ...(arrangements && { arrangements }), ...(first !== undefined && { first }) };
 }
 
 function parseProjectionTree(node: unknown, count: number, seen: Set<number>, depth = 0): ProjectionTree | null {

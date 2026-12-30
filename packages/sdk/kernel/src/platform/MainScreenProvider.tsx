@@ -5,6 +5,7 @@ import { historyOwner } from '../context/address-state-location';
 import { addressPath, addressStateReference } from '../context/address-state-reference';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
+import { hasPaneAddress, paneHref } from '../context/paneContext';
 import { addressStateId, ContractError, emptyGlobal, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type Pair, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
@@ -24,7 +25,7 @@ import { readArrival, type MainCommitOptions, type OriginAddress } from './main-
 import type { PaneScreen } from './PaneProviders';
 import { narrowedGlobal } from '../query/condition-preset';
 import { screenName, type EntryPlace, type Place, type TabEntry } from './tab-memory';
-import { newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
+import { newSideId, normalizeSides, placeKey, readFirst, recordPlace, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
@@ -92,19 +93,20 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (stamp?.owner === tabOwner.id) {
       for (const { id, screen } of stamp.side) sides.set(sidePlace(id), paneOf(screen));
     }
+    const first = mainAddress.first(tabOwner, { stamp });
     const pending = pendingAddressFor(url);
     if (pending !== null) {
       const route = matchRoute(pending.path);
-      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, sides };
+      return { kind: 'short', tab, first, main: route ? screenName(route.menu.id, route.params) : null, sides };
     }
     const q = url.indexOf('?');
     const path = q === -1 ? url : url.slice(0, q);
     if (path.startsWith(`${SHARE_PATH}/`)) return { kind: 'share', tab };
     const route = matchRoute(path);
     if (!route) return { kind: 'none', tab };
-    return { kind: 'menu', tab, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), sides };
+    return { kind: 'menu', tab, id: stamp?.owner === tabOwner.id ? stamp.tab : mainAddress.shownTab(tabOwner), first, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), sides };
   }, [mainAddress, tabOwner, paneOf, placeOf, pendingAddressFor, matchRoute]);
-  const losesWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => mainTabs && tabMemory.loses(entryOf(url, stamp, hidden)), [mainTabs, entryOf, tabMemory]);
+  const losesWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[], place?: Place) => mainTabs && tabMemory.loses(entryOf(url, stamp, hidden), place), [mainTabs, entryOf, tabMemory]);
   const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp, hidden)); }, [mainTabs, entryOf, tabMemory]);
   const keepsTabWork = useCallback((url: string, stamp: TabStamp | undefined): 'all' | 'main' | undefined => {
     if (!mainTabs) return undefined;
@@ -112,7 +114,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (target.kind === 'none') return 'all';
     if (target.kind === 'short') {
       const current = entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp, mainAddress.get().arrival.hidden);
-      if (current.kind === 'menu' && current.tab === target.tab && current.main.screen === target.main) return 'main';
+      if (current.kind === 'menu' && current.tab === target.tab && current.first === target.first && current.main.screen === target.main) return 'main';
     }
     return undefined;
   }, [mainTabs, entryOf, mainAddress]);
@@ -130,6 +132,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
+  const firstKey = useCallback((entry?: Address) => placeKey(screenKey(entry), recordPlace(mainTabs ? mainAddress.first(tabOwner, entry) : undefined)), [mainTabs, mainAddress, screenKey, tabOwner]);
   const sideOpenings = useRef(0);
   // The accepted entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
@@ -142,12 +145,32 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
+    const firstHref = (id: string) => {
+      if (!location.readState || !menuFor(mainAddress.get().arrival.url)) return null;
+      const target = mainAddress.sides(tabOwner).find(item => item.id === id)?.screen;
+      return target && hasPaneAddress(registry, target) && canOpen(target.menuId) ? paneHref(registry, target) : null;
+    };
     return {
-      subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
+      subscribe: mainAddress.subscribe,
+      first: () => mainAddress.first(tabOwner),
+      canCloseFirst: id => firstHref(id) !== null,
+      closeFirst: (id, { onWritten, run } = {}) => {
+        const href = firstHref(id);
+        if (href === null) return false;
+        const key = firstKey();
+        const visit = readVisitKey();
+        return commit(href, 'push', { promote: id, via: null, guard: true, onWritten, run,
+          authority: () => isCurrentGeneration() && firstKey() === key && readVisitKey() === visit && firstHref(id) === href });
+      },
+      screenKey: () => screenKey(),
       tab: () => mainAddress.shownTab(tabOwner),
       several: () => mainAddress.hasSeveral(tabOwner),
       setSeveral: several => { if (isCurrentGeneration()) mainAddress.setSeveral(tabOwner, several); },
-      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side: normalizeSides(side) }, guard: true, onWritten }),
+      activate: (tab, href, side = [], { replace, onWritten, first: given } = {}) => {
+        const first = readFirst(given, side.map((item, index) => ('screen' in item ? item.id : undefined) ?? (index === 0 ? 'side' : undefined)));
+        const stamp = { owner: tabOwner.id, tab, ...(first !== undefined && { first }), side: normalizeSides(side, first) };
+        return commit(href, replace ? 'replace' : 'push', { tab: stamp, guard: true, onWritten });
+      },
       open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => {
         const { next, restoreHidden, onWritten: remember } = departBy.current(href);
         return commit(next, 'push', { tab: { owner: tabOwner.id, tab, side: normalizeSides(side) }, arrives: true, focus, via, restoreHidden, onWritten: () => { remember?.(); onWritten?.(); } });
@@ -176,18 +199,18 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         });
       },
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf]);
-  const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
-  const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
-  const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf, location, menuFor, registry, canOpen, firstKey, readVisitKey]);
+  const recentStore = useCallback(() => recents.of(recordPlace(mainAddress.first(tabOwner)), screenKey()), [recents, mainAddress, tabOwner, screenKey]);
+  const draftStore = useCallback(() => drafts.of(firstKey()), [drafts, firstKey]);
+  const draftView = useMemo(() => drafts.view(firstKey), [drafts, firstKey]);
   const runtime = useScreenRuntime(app, draftView);
   const definition = useMemo(() => ({
     inputs: [addressInput, { get: guard.getSnapshot, subscribe: guard.subscribe },
       { get: readPick, subscribe: subscribePick }, ...runtime.inputs] as const,
     derive: (values: MainValues, previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) =>
-      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, recentStore, screenKey },
+      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, recentStore, firstKey },
         values, runtime, previous, event, dispatch, committedEntry, chart, published),
-  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, recentStore, screenKey,
+  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, readAddress, readVisitKey, openPick, draftStore, recentStore, firstKey,
     addressInput, guard, readPick, subscribePick, runtime]);
   const source = useScreenSubscription(definition);
   useInsertionEffect(() => { departBy.current = href => source.readDerived().state.departBy(href); }, [source]);
@@ -259,7 +282,7 @@ type MainInputs = {
   draftStore: () => DraftStore;
   recentStore: () => RecentScreensStore;
   /** The key of the tab an entry shows, the current one by default. */
-  screenKey: (entry?: Address) => string;
+  firstKey: (entry?: Address) => string;
 };
 type Address = ReturnType<ReturnType<typeof useMainAddress>[1]['get']>;
 type Runtime = ReturnType<typeof useScreenRuntime>;
@@ -273,8 +296,8 @@ type MainScreenState = ScreenPublication & {
 };
 
 /** A writer belongs to the tab it was drawn for: kept past that tab, or outrun by a host `run` that shows another, it reads and writes nothing. */
-function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: MainInputs, tab: string): Pick<ScreenSource, 'go' | 'readAddress' | 'setSettingsOpen'> & Pick<MainInputs, 'commit'> {
-  const isShown = () => screenKey() === tab;
+function writersOfTab({ commit, firstKey, readAddress, app, mainAddress }: MainInputs, instance: string): Pick<ScreenSource, 'go' | 'readAddress' | 'setSettingsOpen'> & Pick<MainInputs, 'commit'> {
+  const isShown = () => firstKey() === instance;
   const { isCurrentGeneration } = app.pub;
   const write: MainInputs['commit'] = (next, how, options = {}) =>
     commit(next, how, { ...options, authority: () => (options.authority ?? isCurrentGeneration)() && isShown() });
@@ -297,7 +320,7 @@ function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: Main
 
 function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisit], ...values]: MainValues, runtime: Runtime,
   previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null): MainScreenState {
-  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, readVisitKey, openPick, draftStore, recentStore, screenKey } = inputs;
+  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, readVisitKey, openPick, draftStore, recentStore, firstKey } = inputs;
   const { arrival, traversed } = address;
   const { registry, location, isCurrentGeneration, canOpen, accessibleSpaces, menusInSpace, user, shareSnapshotStore: store } = app.pub;
   const { addressState, addressPolicy, spaceIdMigrations, queryEngine, guard, mainNavigation: pageNavigation, rememberScope } = app.internal;
@@ -306,7 +329,7 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
   const { url, hidden } = arrival;
   const userId = user.id;
   const { cells, derive, retain } = nextDerivation(previous?.cells);
-  const { commit, go, readAddress, setSettingsOpen } = derive('writers', [inputs.commit, inputs.readAddress, screenKey, screenKey(address)], () => writersOfTab(inputs, screenKey(address)));
+  const { commit, go, readAddress, setSettingsOpen } = derive('writers', [inputs.commit, inputs.readAddress, firstKey, firstKey(address)], () => writersOfTab(inputs, firstKey(address)));
   const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const mintCarry = derive<NonNullable<ScreenSource['mintCarry']>>('mintCarry', [originProofs, arrival], () => (href, carried, scopeId) =>
     originProofs.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried));

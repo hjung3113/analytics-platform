@@ -46,8 +46,8 @@ const conditionsOf = (query: string) => {
   }
 };
 /** The tab and its screens with their whole conditions; null at an address of no menu. */
-const keyOf = ({ tab, screens }: ShownTab) => (screens.length === 0 ? null
-  : JSON.stringify([tab, ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
+const keyOf = ({ tab, first, screens }: ShownTab) => (screens.length === 0 ? null
+  : JSON.stringify([tab, ...(first === undefined ? [] : [first]), ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
 
 /** Calls `onGesture` for what the person scrolls `element` with, whether it moves or not: a wheel, a finger, a scroll key, its own scrollbar. */
 function onScrollGesture(element: HTMLElement, onGesture: () => void): () => void {

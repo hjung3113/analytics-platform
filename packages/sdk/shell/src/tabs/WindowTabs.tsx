@@ -166,7 +166,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       case 'show': {
         const { sheet, replace } = write;
         const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
-        main.activate(sheet.id, hrefOf(sheet), sides, { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
       case 'none': land(shown.tab);

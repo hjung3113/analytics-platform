@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4523) | `@ap/kernel`, `@ap/shell` | 탭의 첫 화면 닫기를 위한 [Kernel 계약](../../../docs/contract/kernel/06-05-tab-work.md#탭에-남는-작업)을 추가했다. | 호스트는 `useMainTab().canCloseFirst(id)`와 `closeFirst(id)`를 쓴다. 첫 화면의 마운트 키는 `useFirstScreenKey()`로 읽는다. 메뉴가 할 일은 없다. |

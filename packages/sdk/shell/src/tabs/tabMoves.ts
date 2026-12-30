@@ -131,7 +131,7 @@ const showing = (sheet: Sheet, { replace, list = same }: { replace?: boolean; li
     const next = list(held);
     if (!next) return next;
     const sideIds = sideIdsOf(sheet);
-    return showTab(next, sideIds.length > 0 ? { tab: sheet.id, screens: screensOf(sheet), sideIds } : { tab: sheet.id, screens: screensOf(sheet) });
+    return showTab(next, { tab: sheet.id, screens: screensOf(sheet), ...(sideIds.length > 0 && { sideIds }), ...(sheet.first !== undefined && { first: sheet.first }) });
   },
   focus: 'tab',
 });
@@ -151,7 +151,8 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const sheet = tabOf(now, action.id);
       if (!sheet) return stay('tab');
       if (full) return { ...stay('caller'), full: true };
-      const copy = { ...sheet, id: action.newId };
+      const { first: _first, ...rest } = sheet;
+      const copy = { ...rest, id: action.newId };
       return showing(copy, { list: held => {
         if (!held) return held;
         const sheets = [...held.board.sheets, copy];
