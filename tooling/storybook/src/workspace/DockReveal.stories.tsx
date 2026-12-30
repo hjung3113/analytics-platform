@@ -37,7 +37,7 @@ const meta = {
   decorators: [workspacePage],
   parameters: { docs: {
     subtitle: '@ap/components · packages/sdk/components/src/visibleArea.ts',
-    page: guidedPage([['docs/contract/layout.md', '이미 보이는 컨트롤은 그대로 두고']]),
+    page: guidedPage([['docs/contract/layout.md', '이미 보이면 옮기지 않는다']]),
   } },
   args: { area: 760, line: 340, pane: 1320, boxes: 0, standalone: false },
   render: args => <Sample {...args} />,
