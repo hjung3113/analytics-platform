@@ -424,9 +424,10 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                 source={anchor ? firstSource : source} opening={!!anchor && firstSource.status === 'loading'}
                 sameLot={lotNotice === 'duplicate'}
                 summary={summary} owner={owner} domain={domain} onReloadSummary={refresh}
-                onChoose={retireJump}
+                onChoose={() => { retireLotNotice(); retireJump(); }}
                 onCompareAction={retireLotNotice}
                 onRemoveLot={seed => {
+                  retireLotNotice();
                   setCompare(current => withCompareLots(current, current.lots.filter(id => id !== seed)));
                 }}
                 onAdd={(id, barId) => {
@@ -448,6 +449,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                 onJump={(bar, trigger) => {
                   if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
+                  retireLotNotice();
                   const target = Math.max(bar.start, domain[0]);
                   panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
                   retireJump();

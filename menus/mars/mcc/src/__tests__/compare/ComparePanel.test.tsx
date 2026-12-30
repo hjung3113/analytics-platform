@@ -1272,9 +1272,9 @@ it('keeps a limited Lot named and removable while the other Lot stays usable in 
     ? Promise.resolve({ ...accepted(null), outcome: 'too_large' as const }) : reply(req));
   await open(); await selected(); click('wafer 비교');
   await chooseLastInTimeline(); await addLotFromTimeline();
-  const limited = '이 Lot에 비교할 기록이 너무 많습니다.';
+  const limited = 'Lot B · L2에 비교할 기록이 너무 많습니다.';
   await wait(() => {
-    seen(limited);
+    expect([...host.querySelectorAll('[role="status"]')].some(status => status.textContent === limited)).toBe(true);
     expect(named('Lot B · L2 제거')?.textContent).toBe('Lot B · L2 ×');
     seen('W1 · 2초');
   });
@@ -1284,11 +1284,24 @@ it('keeps a limited Lot named and removable while the other Lot stays usable in 
   await wait(() => expect(host.textContent?.includes(limited)).toBe(false));
 });
 
+it('names the empty Lot in its status and keeps its remove action', async () => {
+  load(req => req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third'
+    ? Promise.resolve({ ...accepted(null), outcome: 'empty' as const }) : reply(req));
+  await open(); await selected(); click('wafer 비교');
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const status = 'Lot B · L2에서 읽을 wafer가 없습니다.';
+  await wait(() => {
+    expect([...host.querySelectorAll('[role="status"]')].some(node => node.textContent === status)).toBe(true);
+    expect(named('Lot B · L2 제거')?.textContent).toContain('0');
+    seen('W1 · 2초');
+  });
+  click('Lot B · L2 제거');
+  expect(host.textContent).not.toContain(status);
+});
+
 it('lets Enter in the Lot search show a new duplicate notice', async () => {
   load(); await open(); await selected(); click('wafer 비교');
   const notice = '이미 넣은 Lot입니다.';
-  chooseFirstLotAgain();
-  await wait(() => seen(notice));
   click('wafer 이름으로 Lot 찾기');
   const searchTrigger = () => document.querySelector<HTMLButtonElement>('button[role="combobox"]');
   await wait(() => expect(!!searchTrigger()).toBe(true));
@@ -1307,25 +1320,20 @@ it('lets Enter in the Lot search show a new duplicate notice', async () => {
   await wait(() => seen(notice));
 });
 
-it.each(['Tab', 'Shift', 'Control', 'Alt', 'Meta'])('keeps the duplicate notice on %s', async input => {
-  load(); await open(); await selected();
-  chooseFirstLotAgain();
-  const notice = '이미 넣은 Lot입니다.';
-  await wait(() => seen(notice));
-  const lotRadio = named('Lot 비교');
-  act(() => lotRadio?.focus());
-  key(lotRadio, input);
-  seen(notice);
-});
+const noticeActions = [
+  ['mode Home', 'ends'], ['time Home', 'ends'], ['count Home', 'ends'],
+  ['sort', 'ends'], ['options', 'ends'], ['wafer inclusion', 'ends'], ['jump', 'ends'],
+  ['zoom', 'ends'], ['pan', 'ends'], ['row height', 'ends'], ['undo', 'ends'],
+  ['table', 'stays'], ['fold', 'stays'], ['Tab', 'stays'],
+  ['held Enter', 'stays'], ['composition', 'stays'], ['row scroll', 'stays'],
+] as const;
 
-it.each([
-  'table', 'fold', 'zoom', 'pan', 'mode Home', 'time Home', 'count Home',
-  'pending table', 'pending fold', 'pending zoom', 'pending pan', 'pending mode Home', 'pending time Home', 'pending count Home',
-] as const)(
-  'retires a duplicate Lot action on comparison %s',
-  async action => {
+it.each(noticeActions.flatMap(([action, result]) => (['shown', 'pending'] as const)
+  .map(stage => [action, result, stage] as const)))(
+  'comparison %s: duplicate notice %s when %s',
+  async (action, result, stage) => {
     const notice = '이미 넣은 Lot입니다.';
-    const pending = action.startsWith('pending');
+    const pending = stage === 'pending';
     let finish: (() => void) | undefined;
     const frames = recordCompareFrames();
     load(req => {
@@ -1339,11 +1347,12 @@ it.each([
       return reply(req);
     });
     await open(); await selected();
-    const radio: readonly [string, string] | null = action.endsWith('mode Home') ? ['Lot 비교', 'wafer 비교'] :
-      action.endsWith('time Home') ? ['시작 맞춤', '경과 시간'] :
-      action.endsWith('count Home') ? ['모두 합계', '같은 순번만'] : null;
-    if (radio && !action.endsWith('mode Home')) click(radio[0]);
-    if (action.endsWith('pan')) key(compare(), '=', 'Equal');
+    const radio: readonly [string, string] | null = action === 'mode Home' ? ['Lot 비교', 'wafer 비교'] :
+      action === 'time Home' ? ['시작 맞춤', '경과 시간'] :
+      action === 'count Home' ? ['모두 합계', '같은 순번만'] : null;
+    if (radio && action !== 'mode Home') click(radio[0]);
+    if (action === 'pan' || action === 'undo') key(compare(), '=', 'Equal');
+    if (action === 'wafer inclusion') click('wafer 비교');
     if (pending) {
       await chooseLastInTimeline(); await addLotFromTimeline();
       await wait(() => expect(!!finish).toBe(true));
@@ -1358,20 +1367,74 @@ it.each([
       act(() => current?.focus());
       key(current, 'Home');
       expect(named(radio[1])?.getAttribute('aria-checked')).toBe('true');
-    } else if (action.endsWith('table')) {
+    } else if (action === 'sort') {
+      const sort = named('정렬: 경로별');
+      act(() => sort?.focus());
+      key(sort, 'Enter');
+      await wait(() => expect(!!named('고른 Motion이 긴 순')).toBe(true));
+      click('고른 Motion이 긴 순');
+      await wait(() => expect(!!named('정렬: 고른 Motion이 긴 순')).toBe(true));
+    } else if (action === 'options') {
+      const options = host.querySelector<HTMLElement>('[data-compare-controls] [data-panel-options="folded"] button');
+      act(() => options?.focus());
+      key(options, 'Enter');
+      await wait(() => expect(named('최소·최대: 끔')?.getAttribute('aria-checked')).toBe('false'));
+      click('최소·최대: 끔');
+      await wait(() => expect(options?.getAttribute('aria-expanded')).toBe('false'));
+      key(options, 'Enter');
+      await wait(() => expect(named('최소·최대: 켬')?.getAttribute('aria-checked')).toBe('true'));
+      key(named('최소·최대: 켬'), 'Escape');
+    } else if (action === 'wafer inclusion') {
+      click('W2 제거');
+      await wait(() => expect(!!named('W2 제거')).toBe(false));
+    } else if (action === 'jump') {
+      click('시간선에서 보기');
+      await wait(() => expect(document.activeElement).toBe(plot()));
+    } else if (action === 'table') {
       act(() => host.querySelector<HTMLButtonElement>('button:not([disabled])[aria-label="표로 보기"]')?.click());
       await wait(() => expect(!!compare()?.querySelector('table')).toBe(true));
-    } else if (action.endsWith('fold')) {
+    } else if (action === 'fold') {
       const heading = [...compare()!.querySelectorAll<HTMLButtonElement>('button[aria-expanded="true"]')]
         .find(button => button.getAttribute('aria-label')?.includes('L1'));
       expect(!!heading).toBe(true);
       act(() => heading?.click());
       await wait(() => expect(heading?.getAttribute('aria-expanded')).toBe('false'));
+    } else if (action === 'Tab') {
+      const plot = compare();
+      act(() => plot?.focus());
+      key(plot, 'Tab');
+      act(() => named('Lot 비교')?.focus());
+      expect(document.activeElement).toBe(named('Lot 비교'));
+    } else if (action === 'held Enter' || action === 'composition') {
+      const panel = host.querySelector('[data-compare-controls]')?.parentElement;
+      expect(!!panel).toBe(true);
+      if (action === 'held Enter') {
+        act(() => panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true })));
+      } else {
+        act(() => compare()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
+      }
+    } else if (action === 'row scroll') {
+      const wheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+      const canvas = compare()?.querySelector('canvas[role="img"]');
+      expect(!!canvas).toBe(true);
+      act(() => canvas?.dispatchEvent(wheel));
+      expect(wheel.defaultPrevented).toBe(false);
+    } else if (action === 'row height') {
+      await wait(() => expect(frames.pitch()).toBe('40px'));
+      act(() => {
+        compare()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+        compare()?.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+      });
+      await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(46));
     } else {
       const ticks = () => frames.axisLabels().filter(text => /^\d+(?:\.\d+)?초$/u.test(text));
       await wait(() => expect(ticks().length).toBeGreaterThan(1));
       const before = ticks();
-      if (action.endsWith('zoom')) {
+      if (action === 'undo') {
+        const undo = compare()?.querySelector<HTMLButtonElement>('button[aria-label*="되돌리기"]');
+        expect(undo?.getAttribute('aria-disabled')).not.toBe('true');
+        act(() => undo?.click());
+      } else if (action === 'zoom') {
         key(compare(), '=', 'Equal');
       } else {
         const wheel = new WheelEvent('wheel', { shiftKey: true, deltaY: 100, bubbles: true, cancelable: true });
@@ -1389,7 +1452,8 @@ it.each([
       await act(async () => finish?.());
       await wait(() => expect(addedLot()).toBe(false));
     }
-    await wait(() => expect(host.textContent?.includes(notice)).toBe(false));
+    await wait(() => expect(host.textContent?.includes(notice)).toBe(result === 'stays'));
+    if (result === 'stays') return;
     await chooseLastInTimeline();
     chooseFirstLotAgain();
     await wait(() => seen(notice));

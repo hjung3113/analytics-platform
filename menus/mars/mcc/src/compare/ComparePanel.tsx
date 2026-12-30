@@ -61,7 +61,6 @@ const viewOptions: PanelOption[] = [
   { id: 'minMax', pageKey: 'minMax', kind: 'toggle', label: labels.minMax, on: labels.on, off: labels.off },
 ];
 const steps = { prevMotion: ChevronLeft, nextMotion: ChevronRight, prevWafer: ChevronUp, nextWafer: ChevronDown };
-const navigationAndModifierKeys = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock']);
 const groupId = (seed: string) => `pass:${seed}`;
 const sortFor = (mode: CompareState['mode']) => mode === 'lot' ? 'route' : 'entry';
 const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
@@ -196,6 +195,7 @@ export default function ComparePanel({
   }, [cards, out]);
 
   const field = <K extends keyof CompareState>(name: K, value: CompareState[K]) => {
+    onCompareAction();
     setState(current => ({ ...current, [name]: value }));
   };
   const changeMode = (next: CompareState['mode']) => {
@@ -338,6 +338,7 @@ export default function ComparePanel({
   const outside = selectedBar && (selectedBar.end < domain[0] || selectedBar.start >= domain[1]);
   const firstOnly = rows.some(row => row.row) && !rows.some(row => row.row?.originIsEntry);
   const setWaferIncluded = (id: string, included: boolean) => {
+    onCompareAction();
     setState(current => {
       const next = new Set(current.out);
       if (included) next.delete(id);
@@ -371,9 +372,7 @@ export default function ComparePanel({
   const primaryResult = [leadResult, waferResult].filter(Boolean).join(' · ');
   const trailingResult = [entryNote, chosenExtreme, ...extremes.map(extreme => extreme.text)].filter(Boolean).join(' · ');
   const fullResult = [primaryResult, trailingResult].filter(Boolean).join(' · ');
-  return <div className="@container flex h-full min-h-0 flex-col" onClickCapture={onCompareAction} onKeyDownCapture={event => {
-    if (!navigationAndModifierKeys.has(event.key)) onCompareAction();
-  }} {...focusHome}>
+  return <div className="@container flex h-full min-h-0 flex-col" {...focusHome}>
     <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2 @max-[1100px]:flex-wrap @max-[1100px]:overflow-visible">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
         options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
@@ -383,7 +382,13 @@ export default function ComparePanel({
       <PanelOptions options={viewOptions} values={{ minMax }} onChange={(_, value) => field('minMax', value === true)} collapsed />
       <div ref={chips} className={mode === 'lot'
         ? 'ms-auto flex min-w-0 items-center gap-1 @max-[1100px]:ms-0 @max-[1100px]:max-w-full @max-[1100px]:flex-wrap'
-        : 'ms-auto flex min-w-0 items-center gap-1 overflow-x-auto @max-[1100px]:ms-0 @max-[1100px]:basis-full'}>
+        : 'ms-auto flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none px-1.5 py-1 scroll-px-1.5 @max-[1100px]:ms-0 @max-[1100px]:basis-full'}
+        onFocus={event => {
+          const { currentTarget, target } = event;
+          if (mode === 'wafer' && currentTarget.contains(target) && target.matches(':focus-visible')) {
+            target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+          }
+        }}>
         {mode === 'wafer' && <>
           {visible.slice(0, 2).map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
             type="button" size="toolbar" variant="outline" className="max-w-full shrink-0"
@@ -489,8 +494,8 @@ export default function ComparePanel({
       </span>}
       {sameLot && <span>{m('sameLot')}</span>}
       {cards.map(({ seed, label, lot }) => (lot.failed || lot.limited || lot.empty || lot.all.length > lot.visits.length) && <div key={seed}>
-        {lot.empty && <span role="status">{m('lotEmpty')}</span>}
-        {lot.limited && <span role="status">{m('lotLimited')}</span>}
+        {lot.empty && <span role="status">{m('lotEmpty', { lot: label })}</span>}
+        {lot.limited && <span role="status">{m('lotLimited', { lot: label })}</span>}
         {lot.failed && <span role="alert">{m('lotFailed', { lot: label })} <Button type="button" size="toolbar"
           variant="link" onClick={lot.needsSummary ? onReloadSummary : lot.failed}>
           {lot.needsSummary ? mainText('refreshSummary') : m('retry')}
@@ -511,11 +516,7 @@ export default function ComparePanel({
           {layers.outOfOrder.size > 0 && <> · {m('otherOrder', { count: layers.outOfOrder.size })}</>}
           {layers.omitted > 0 && <> · {m('omittedBars', { count: layers.omitted })}</>}
         </>}
-        onSelectBar={id => {
-          // Timeline selects on pointerup, which can run before or without a panel click.
-          onCompareAction();
-          choose(id === null ? null : readCompareTimelineId(id));
-        }}
+        onSelectBar={id => choose(id === null ? null : readCompareTimelineId(id))}
         formatTick={seconds} formatTimes={align ? () => '' : (from, to) => `${seconds(from)} – ${seconds(to)}`}
         ticks={ticks} rowHeader={!align && m(firstOnly ? 'fromFirst' : 'fromEntry')}
         describeBar={id => {
