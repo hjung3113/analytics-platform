@@ -124,8 +124,7 @@ export function StatusBadgeFrame({
         APPEARANCE_CLASS[appearance],
         textClassName ?? (plain ? undefined : toneStyle?.label),
         tintClass,
-        // The selected surface can be darker than the built-in themes when someone imports an accent.
-        tintClass && 'in-data-selected:text-text-primary',
+        tintClass && 'row-tinted-label',
         className,
       )}
       {...(tintStyle !== undefined ? { style: tintStyle } : {})}

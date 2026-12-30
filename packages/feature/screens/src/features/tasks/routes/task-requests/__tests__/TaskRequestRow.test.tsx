@@ -14,7 +14,7 @@ it.each([
   render(<TaskRequestBadge status={status} />);
   const badge = screen.getByText(TASK_REQUEST_STATUS_LABELS[status]);
   expect(badge).toHaveClass(fill, text);
-  if (text !== 'text-text-primary') expect(badge).toHaveClass('in-data-selected:text-text-primary');
+  if (text !== 'text-text-primary') expect(badge).toHaveClass('row-tinted-label');
 });
 
 const REQUEST: TaskRequestDto = {

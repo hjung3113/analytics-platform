@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -232,17 +232,102 @@ describe('ListTable', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it('requires a pressable row to render its title in an always-visible column', () => {
+  it('keeps the ref attached to the mounted opener when row props change', () => {
+    const snapshots: (HTMLElement | null)[] = [];
+    const ref = (element: HTMLElement | null) => { snapshots.push(element); };
+    const table = (selected: boolean) => (
+      <ListTable label="Items" columns={columns} openColumn="name" gridClassName={grid}>
+        <ListTableRow ref={ref} onSelect={() => {}} selected={selected}>
+          <ListTableCell column="name">Maple</ListTableCell>
+        </ListTableRow>
+      </ListTable>
+    );
+    const { rerender } = render(table(false));
+    const opener = screen.getByRole('button', { name: 'Maple' });
+    expect(snapshots.length).toBe(1);
+    expect(snapshots[0] === opener).toBe(true);
+    rerender(table(true));
+    expect(snapshots.length).toBe(1);
+    expect(snapshots[0] === opener).toBe(true);
+  });
+
+  it('updates the ref when the title remounts independently of its row', () => {
+    const ref = React.createRef<HTMLElement>();
+    function Title() {
+      const [version, replace] = React.useReducer((value: number) => value + 1, 0);
+      return (
+        <>
+          <ListTableCell key={version} column="name">Maple</ListTableCell>
+          <button type="button" onClick={replace}>Replace title</button>
+        </>
+      );
+    }
+    const { unmount } = render(
+      <React.StrictMode>
+        <ListTable label="Items" columns={columns} openColumn="name" gridClassName={grid}>
+          <ListTableRow ref={ref} onSelect={() => {}}><Title /></ListTableRow>
+        </ListTable>
+      </React.StrictMode>,
+    );
+    const original = screen.getByRole('button', { name: 'Maple' });
+    expect(ref.current === original).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace title' }));
+    const replacement = screen.getByRole('button', { name: 'Maple' });
+    expect(replacement === original).toBe(false);
+    expect(ref.current === replacement).toBe(true);
+    unmount();
+    expect(ref.current === null).toBe(true);
+  });
+
+  it('leaves the ref empty while the title suspends and attaches it when ready', async () => {
+    const ref = React.createRef<HTMLElement>();
+    let resolve!: (value: string) => void;
+    const promise = new Promise<string>((fulfilled) => { resolve = fulfilled; });
+    function Title() {
+      return <ListTableCell column="name">{React.use(promise)}</ListTableCell>;
+    }
+    await act(async () => {
+      render(
+        <ListTable label="Items" columns={columns} openColumn="name" gridClassName={grid}>
+          <ListTableRow ref={ref} onSelect={() => {}}>
+            <React.Suspense fallback={<span>Loading title</span>}><Title /></React.Suspense>
+          </ListTableRow>
+        </ListTable>,
+      );
+    });
+    expect(screen.getByText('Loading title')).toBeInTheDocument();
+    expect(ref.current === null).toBe(true);
+    await act(async () => { resolve('Maple'); });
+    expect(ref.current === screen.getByRole('button', { name: 'Maple' })).toBe(true);
+  });
+
+  it('opens once per Enter press on its opener', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <ListTable label="Items" columns={columns} openColumn="name" gridClassName={grid}>
+        <ListTableRow onSelect={onSelect}><ListTableCell column="name">Maple</ListTableCell></ListTableRow>
+      </ListTable>,
+    );
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Maple' })).toHaveFocus();
+    await user.keyboard('{Enter>3/}');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires openColumn on the table and an always-visible title column', () => {
     const visible = [{ id: 'name', label: 'Name' }];
     const responsive = [{ id: 'name', label: 'Name', columnAt: '2xl' }] as const;
     expect(() => render(
       <ListTable label="Items" columns={responsive} openColumn="name" gridClassName={grid}>{null}</ListTable>,
     )).toThrow(/visible at every width/);
     expect(() => render(
-      <ListTable label="Items" columns={visible} openColumn="name" gridClassName={grid}>
+      <ListTable label="Items" columns={visible} gridClassName={grid}>
         <ListTableRow onSelect={() => {}}><span>Maple</span></ListTableRow>
       </ListTable>,
-    )).toThrow(/render an openColumn cell/);
+    )).toThrow(/require an openColumn on the table/);
     expect(() => render(
       <ListTable label="Items" columns={visible} openColumn="name" gridClassName={grid}>
         <ListTableRow onSelect={() => {}}>

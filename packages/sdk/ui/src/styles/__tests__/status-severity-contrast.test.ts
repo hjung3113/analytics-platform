@@ -105,11 +105,18 @@ describe('#4765 tinted badge contrast (WCAG AA)', () => {
     expect(checkTheme(ownTheme)).toMatchObject({ ok: true });
   });
 
-  it('keeps the reporter preparation label readable on the rounded amber canvas tint', () => {
-    const tint = resolveRgb(defaults, '--status-reporter-prep');
-    const canvas = resolveRgb(defaults, '--surface-canvas');
-    const painted = blend(tint, canvas, 0.14).map(Math.round) as [number, number, number];
-    expect(contrastRatio(resolveRgb(defaults, '--text-secondary'), painted)).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+  it.each([
+    { label: 'Dashboard permission request', tint: '--accent-warn', color: '--text-warning-label', surfaces: ['card', 'row-hover'] },
+    { label: 'Integration information queue', tint: '--accent-info', color: '--text-info-label', surfaces: ['card'] },
+  ])('keeps the $label label readable on its 10% tint', ({ tint, color, surfaces }) => {
+    for (const { name, props } of badgeThemes) {
+      for (const surface of surfaces) {
+        const painted = blend(resolveRgb(props, tint), resolveRgb(props, `--surface-${surface}`), 0.10)
+          .map(Math.round) as [number, number, number];
+        expect.soft(contrastRatio(resolveRgb(props, color), painted), `${name} ${surface}`)
+          .toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    }
   });
 
   it.each(['success', 'warning', 'danger', 'muted', 'internal-todo', 'internal-doing', 'internal-done'] as const)(
@@ -121,7 +128,7 @@ describe('#4765 tinted badge contrast (WCAG AA)', () => {
       ));
       for (const badge of getAllByText('Example')) {
         const [text] = [...badge.classList].filter((part) => /^text-(text|status)-/.test(part));
-        const selectedText = [...badge.classList].find((part) => part.startsWith('in-data-selected:text-'));
+        const followsRow = badge.classList.contains('row-tinted-label');
         const tint = badge.style.getPropertyValue('--status-badge-tint') || badge.className;
         const rgbTint = tint.match(/rgb\(var\((--[\w-]+)\)\s*\/\s*(0\.12)\)/);
         const utilityTint = tint.match(/\bbg-(status-[\w-]+)\/12\b/);
@@ -130,8 +137,8 @@ describe('#4765 tinted badge contrast (WCAG AA)', () => {
 
         for (const { name, props } of badgeThemes) {
           for (const surface of ['card', 'canvas', 'row-hover', 'row-selected', 'detail']) {
-            const color = surface === 'row-selected' && selectedText !== undefined
-              ? selectedText.slice('in-data-selected:'.length)
+            const color = surface === 'row-selected' && followsRow
+              ? 'text-text-primary'
               : text;
             const fill = blend(resolveRgb(props, tintToken), resolveRgb(props, `--surface-${surface}`), 0.12)
               .map(Math.round) as [number, number, number];

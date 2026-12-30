@@ -118,7 +118,7 @@ describe('StatusBadgeFrame plain appearance (#4765)', () => {
 
   it.each(Object.entries(FILLED) as [keyof typeof FILLED, string][])('keeps the %s geometry and fill with a selected-row text override', (appearance, base) => {
     const { getByText } = render(<StatusBadgeFrame appearance={appearance} tone="danger" dot>x</StatusBadgeFrame>);
-    expect(getByText('x').className).toBe(`${base} text-text-danger-label bg-(--status-badge-tint) in-data-selected:text-text-primary`);
+    expect(getByText('x').className).toBe(`${base} text-text-danger-label bg-(--status-badge-tint) row-tinted-label`);
   });
 
   it.each([

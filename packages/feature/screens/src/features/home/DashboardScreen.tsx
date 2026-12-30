@@ -361,7 +361,7 @@ function OpenRequestsPanel({
                   </span>
                   <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-text-muted">
                     {request.status === 'needs_more_info' ? (
-                      <span className="shrink-0 rounded bg-accent-warn/10 px-1.5 py-0.5 text-caption font-medium text-accent-warn">
+                      <span className="shrink-0 rounded bg-accent-warn/10 px-1.5 py-0.5 text-caption font-medium text-text-warning-label">
                         {permissionRequestStatusLabel[request.status]}
                       </span>
                     ) : (

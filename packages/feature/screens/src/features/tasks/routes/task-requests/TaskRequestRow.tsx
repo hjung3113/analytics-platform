@@ -9,10 +9,10 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { shortId } from '../../../../lib/identity';
 
 const STATUS_CLASS: Record<TaskRequestStatus, string> = {
-  pending_review: 'border-accent-warn/30 bg-accent-warn/10 text-text-warning-label in-data-selected:text-text-primary',
+  pending_review: 'border-accent-warn/30 bg-accent-warn/10 text-text-warning-label row-tinted-label',
   needs_more_evidence: 'border-accent-info/30 bg-accent-info/10 text-text-primary',
-  approved: 'border-accent-success/30 bg-accent-success/10 text-text-success-label in-data-selected:text-text-primary',
-  rejected: 'border-accent-danger/30 bg-accent-danger/10 text-text-danger-label in-data-selected:text-text-primary',
+  approved: 'border-accent-success/30 bg-accent-success/10 text-text-success-label row-tinted-label',
+  rejected: 'border-accent-danger/30 bg-accent-danger/10 text-text-danger-label row-tinted-label',
   converted: 'border-border-subtle bg-surface-raised text-text-muted',
 };
 

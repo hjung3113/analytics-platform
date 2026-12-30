@@ -51,7 +51,7 @@ function reporterStatusNeedsAttention(status: ReporterFacingStatusEnum): boolean
  * Pill badge (`rounded-full`) for reporter-facing VOC status.
  *
  * Visual contract (per `.review/title-reference.png`):
- *   - a soft tinted pill background — `--status-reporter-<status>` at ~18 % opacity
+ *   - a soft tinted pill background — `--status-reporter-<status>` at 14% opacity
  *     so the pill is unambiguously a pill, not naked muted text;
  *   - a leading 6 px solid dot in the same token, so the status is scannable
  *     before reading the label;

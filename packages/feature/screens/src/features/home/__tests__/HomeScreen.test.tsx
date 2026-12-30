@@ -642,6 +642,7 @@ describe('HomeScreen route content', () => {
     expect(requests.queryByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).not.toBeInTheDocument();
     expect(requests.getByText('검토 중')).toBeInTheDocument();
     expect(requests.getByText('추가 정보 필요')).toBeInTheDocument();
+    expect(requests.getByText('추가 정보 필요')).toHaveClass('bg-accent-warn/10', 'text-text-warning-label');
     const dates = requests.getAllByText(`list:${createdAt}`);
     expect(dates).toHaveLength(2);
     for (const date of dates) expect(date).toHaveAttribute('datetime', createdAt);

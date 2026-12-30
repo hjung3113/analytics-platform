@@ -162,6 +162,8 @@ v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styl
 
 목록에서 평범한 상태는 점과 글자로 보인다. 바탕을 칠한 배지는 «다시 처리 중», «담당자 없음»처럼 살펴야 할 것에만 쓴다. 번호, 시스템, 시각 같은 평범한 사실은 글자로 적는다.
 
+작은 배지 글자는 실제 화면의 표면(hover 포함) 위에 배지 틴트를 합성한 색과 4.5:1 이상 대비를 확보한다. 목록 안에서는 가장 가까운 목록 행이 배경과 배지의 선택 글자색을 정한다.
+
 `Badge`의 `secondary`는 `bg-surface-sunken` 바탕과 `border-border-subtle` 테두리를 쓴다. Hover는 `hover:bg-surface-sunken/80`으로 표시한다.
 
 `SeverityIndicator` 미지정 표시는 막대 폭에 맞춘 `min-w-4` 안에 가운데 정렬한 줄표(—)다. `text-sm`, `leading-tight`, `text-text-secondary`를 쓴다.

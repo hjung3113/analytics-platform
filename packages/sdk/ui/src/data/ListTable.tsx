@@ -70,7 +70,7 @@ interface ListTableProps {
   /** Pass the loading row group's name while loading. */
   busyLabel?: string | undefined;
   columns: readonly ListTableColumn[];
-  /** Title column for rows with onSelect. Its cells must be visible at every width. */
+  /** Title column for rows with onSelect. Each title cell must be visible at every width and contain plain, non-empty title text without controls or headings. Neither the cell nor its column placement may set CSS positioning. */
   openColumn?: string;
   /** Complete grid track utilities, including any named container variants. */
   gridClassName: string;
@@ -152,23 +152,23 @@ export const ListTableRow = React.forwardRef<HTMLElement, ListTableRowProps>(fun
 }, ref) {
   const { id: tableId, columns, columnIndex, openColumn, grid, rowBox } = useTableLayout();
   const id = React.useId();
-  const rowRef = React.useRef<HTMLDivElement>(null);
   const openerRef = React.useRef<HTMLButtonElement>(null);
   const setOpener = React.useCallback((button: HTMLButtonElement | null) => {
-    if (button !== null && openerRef.current !== null) {
+    if (button === null) return;
+    if (openerRef.current !== null) {
       throw new Error('ListTable rows can render only one openColumn cell.');
     }
     openerRef.current = button;
-  }, []);
+    const cleanup = typeof ref === 'function' ? (ref as React.RefCallback<HTMLElement>)(button) : undefined;
+    if (ref && typeof ref !== 'function') ref.current = button;
+    return () => {
+      openerRef.current = null;
+      if (typeof cleanup === 'function') cleanup();
+      else if (typeof ref === 'function') ref(null);
+      else if (ref) ref.current = null;
+    };
+  }, [ref]);
   const pressable = onSelect !== undefined;
-  React.useImperativeHandle<HTMLElement | null, HTMLElement | null>(ref, () =>
-    pressable ? openerRef.current : rowRef.current,
-  );
-  React.useLayoutEffect(() => {
-    if (pressable && openerRef.current === null) {
-      throw new Error('ListTable rows with onSelect must render an openColumn cell.');
-    }
-  });
   if (pressable && openColumn === undefined) {
     throw new Error('ListTable rows with onSelect require an openColumn on the table.');
   }
@@ -190,7 +190,7 @@ export const ListTableRow = React.forwardRef<HTMLElement, ListTableRowProps>(fun
   return (
     <RowContext.Provider value={opener ? { id, opener } : { id }}>
       <div
-        ref={rowRef}
+        ref={pressable ? undefined : ref as React.Ref<HTMLDivElement>}
         role="row"
         aria-labelledby={labelledBy || undefined}
         aria-selected={pressable ? selected : undefined}
@@ -290,6 +290,7 @@ export function ListTableCell({ column, layout = 'column', textSize = 'inherit',
             type="button"
             aria-labelledby={titleId}
             className="pointer-events-none absolute inset-x-0 top-0 -bottom-px focus-visible:-outline-offset-2"
+            onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
             onClick={(event) => { if (!event.defaultPrevented) opener.open(); }}
           />
         </>
