@@ -1,7 +1,7 @@
 import type { FileAttachBatchDecision, FileAttachBatchDropZoneOptions, FileAttachBatchReceipt, FileAttachStagedBatch } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, type Text, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
-import { Button, isFocusUnclaimed, useFocusHome, useRowFocus } from '@ap/ui';
+import { Button, isFocusUnclaimed, useFocusHome, useRowRemoval } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
@@ -176,7 +176,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const home = useFocusHome<HTMLDivElement>();
   const upload = home.ref;
   const listRef = useRef<HTMLUListElement>(null);
-  const removeFocus = useRowFocus(listRef);
+  const removal = useRowRemoval(listRef);
   const restoreFocus = useRef(false);
   const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
     ...batch.lookup(id), id, name: batch.label(index),
@@ -214,7 +214,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         <ul ref={listRef} aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
           {displayedRows.map(({ id, name, size, selectedName }) =>
             <WorkspaceFileRow key={id} id={id} name={name} displayName={selectedName} size={size}
-              action={<Button ref={removeFocus} type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
+              action={<Button ref={removal.control(id)} type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
                 // Marked, not disabled, while the remaining logs are checked again: a disabled button could not take the focus of the removed row.
                 disabled={locked} aria-disabled={batch.checking || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={event => {
                   if (batch.checking) return;

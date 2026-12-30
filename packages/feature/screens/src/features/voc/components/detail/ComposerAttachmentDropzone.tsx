@@ -18,7 +18,7 @@
 // composer POST body (widened from legacy `attachments: AttachmentRef[]` —
 // schema is reconciled in C7b).
 
-import { cn, useRowFocus } from '@ap/ui';
+import { cn, useRowRemoval } from '@ap/ui';
 import { Check, Paperclip, X } from 'lucide-react';
 import * as React from 'react';
 
@@ -90,7 +90,7 @@ export function ComposerAttachmentDropzone({
     removeRow,
   } = queue;
   const addButtonRef = React.useRef<HTMLButtonElement>(null);
-  const removeFocus = useRowFocus(addButtonRef);
+  const removal = useRowRemoval(addButtonRef);
 
   return (
     <div data-testid={testId} className="flex flex-col gap-1.5 px-3 pb-2">
@@ -131,7 +131,7 @@ export function ComposerAttachmentDropzone({
       {rows.length > 0 && (
         <ul className="mt-1 flex flex-col gap-1" data-testid={`${testId}-rows`}>
           {rows.map((row) => (
-            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} removeButtonRef={removeFocus} />
+            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} removeButtonRef={removal.control(row.rowId)} />
           ))}
         </ul>
       )}

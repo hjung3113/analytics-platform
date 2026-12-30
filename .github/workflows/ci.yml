@@ -241,47 +241,54 @@ jobs:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-static-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-static-
+      # #5083: independent guard checks run side by side (longest first) via side-by-side.mjs.
+      # `late-timers-setup.test.mjs` (reads untracked package.json via git ls-files --others, which races with
+      # `test-limits.test.mjs`'s in-repo temp dir) and `perf/*.test.mjs` (wall-clock timing assertions and short
+      # worker deadlines) stay in sequence after the pool.
       - name: Guard unified root task graphs
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
-          node .github/scripts/check-platform-turbo-scope.mjs
-          node .github/scripts/check-platform-turbo-scope.mjs --self-test
+          node .github/scripts/side-by-side.mjs <<'EOF'
+          # #4451: paired fault replay, the proof a test-removal PR runs.
+          node --test tooling/scripts/test-faults.test.mjs
           # #2029, #4306: cached test and typecheck tasks must hash the external files they consume.
           node .github/scripts/check-turbo-cross-reads.mjs
-          node .github/scripts/check-turbo-cross-reads.mjs --self-test
+          node --test tooling/scripts/test-proof.test.mjs
+          node --test tooling/scripts/test-count.test.mjs
+          # #4451: the `vmForks` jsdom project (file assignment, missing Node globals, process guard).
+          node --test tooling/test-support/vm-project-setup.test.mjs
           node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs .github/scripts/pages-site.test.mjs .github/scripts/passed-tasks.test.mjs
-          node --test apps/platform-e2e/contract-reporter.test.ts
-          # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
-          node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'
+          # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
+          node --test tooling/test-support/node-project-setup.test.mjs
+          # #3747: fix hotspots for reviewers (unit test only; release-close.sh regenerates the file at slice close).
+          node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
           # #1884: the scripts that decide which gates run are tested here too (node builtins and bash only, seconds).
-          node .github/scripts/classify-changes.mjs --self-test
           node .github/scripts/pr-guard.mjs --self-test
+          node .github/scripts/check-platform-turbo-scope.mjs
+          # #5053: every workspace package running Vitest resolves a testTimeout >= 15 s (`tooling/test-support/test-limits.mjs`) in every project, on every config its scripts reach, and no tracked text file but the check itself and documents mentions the command-line test-limit flag.
+          node --test tooling/test-support/test-limits.test.mjs
+          node .github/scripts/classify-changes.mjs --self-test
+          node --test .github/scripts/side-by-side.test.mjs
           node .github/scripts/select-e2e.mjs --self-test
-          node .github/scripts/e2e-shard.mjs --self-test
+          # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
+          node --test tooling/scripts/quality-report.test.mjs
+          node .github/scripts/check-turbo-cross-reads.mjs --self-test
+          # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
+          node --test tooling/scripts/show-and-pick.test.mjs
+          node --test apps/platform-e2e/contract-reporter.test.ts
           node .github/scripts/last-green-main-sha.mjs --self-test
+          node --test apps/platform-e2e/tests-kit/*.test.mjs
+          bash .github/scripts/require-success.sh --self-test
+          node .github/scripts/check-platform-turbo-scope.mjs --self-test
+          node .github/scripts/e2e-shard.mjs --self-test
           node .github/scripts/ci-run-metrics.mjs --self-test
           node .github/scripts/ci-failure-summary.mjs --self-test
           bash .github/scripts/e2e-verdict.sh --self-test
-          bash .github/scripts/require-success.sh --self-test
-          node --test apps/platform-e2e/tests-kit/*.test.mjs
-          # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
-          node --test tooling/scripts/quality-report.test.mjs
-          node --test tooling/scripts/test-proof.test.mjs
-          # #4451: paired fault replay, the proof a test-removal PR runs.
-          node --test tooling/scripts/test-faults.test.mjs
-          node --test tooling/scripts/test-count.test.mjs
-          # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
-          node --test tooling/scripts/show-and-pick.test.mjs
-          # #3747: fix hotspots for reviewers (unit test only; release-close.sh regenerates the file at slice close).
-          node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
-          # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
-          node --test tooling/test-support/node-project-setup.test.mjs
-          # #4451: the `vmForks` jsdom project (file assignment, missing Node globals, process guard).
-          node --test tooling/test-support/vm-project-setup.test.mjs
+          EOF
           # #4716: the wait for late 0 ms timers at the end of a jsdom test file, and which packages have it.
           node --test tooling/test-support/late-timers-setup.test.mjs
-          # #5053: every workspace package running Vitest resolves a testTimeout >= 15 s (`tooling/test-support/test-limits.mjs`) in every project, on every config its scripts reach, and no tracked text file but the check itself and documents mentions the command-line test-limit flag.
-          node --test tooling/test-support/test-limits.test.mjs
+          # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
+          node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
@@ -295,14 +302,21 @@ jobs:
           else
             node tooling/scripts/test-count.mjs --event "$EVENT_NAME"
           fi
-      # #4464: self-tests of the boundary, ownership and generator checks (need the install). The gate step above runs check-gate.test.mjs.
-      - name: Server boundary fixtures
-        if: ${{ env.DOCS_ONLY != 'true' && env.ARCH_SELF_TESTS != 'false' }}
-        run: |
-          node tooling/architecture/check-boundaries.test.mjs
-          node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs
-      - run: pnpm lint
+      # #4464, #5083: runs after the guard step so in-repo test-support temp dirs are gone. Lint writes only gitignored
+      # `dist/` (`@ap/contracts`, `@ap/contract-schemas`) and `.turbo/`; boundary fixtures are read-only on the repo and
+      # ignore gitignored paths, so they run side by side with lint when ARCH_SELF_TESTS is not false.
+      - name: Lint and server boundary fixtures
         if: ${{ env.DOCS_ONLY != 'true' }}
+        run: |
+          if [ "${ARCH_SELF_TESTS:-true}" != false ]; then
+            node .github/scripts/side-by-side.mjs <<'EOF'
+          pnpm lint
+          node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs
+          node tooling/architecture/check-boundaries.test.mjs
+          EOF
+          else
+            pnpm lint
+          fi
       # A PR that changes SDK code may add no runtime import cycle to it. The gate of the `static-report` job alone, which main keeps; the exit codes mean the same.
       - name: SDK runtime import cycles
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}
