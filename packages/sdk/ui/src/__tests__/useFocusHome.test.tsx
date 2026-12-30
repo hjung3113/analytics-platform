@@ -34,6 +34,44 @@ it('adds no document listeners when a surface itself has focus and is the only h
   }
 });
 
+it.each(['during the next focus event', 'after removing the focused home without blur'])(
+  'watches the newly focused control when the last holder registers %s', async registration => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const doc = frame.contentDocument!;
+    const home = doc.body.appendChild(doc.createElement('div'));
+    const control = doc.body.appendChild(doc.createElement('button'));
+    const fallback = doc.body.appendChild(doc.createElement('button'));
+    const choose = vi.fn(() => fallback);
+    home.tabIndex = -1;
+    home.addEventListener('focusin', event => registerFocusHome(home, home, event));
+    let stop: (() => void) | undefined;
+    const register = () => { stop = setLastFocusHolder(choose, doc); };
+    try {
+      home.focus();
+      expect(doc.activeElement === home).toBe(true);
+      if (registration === 'during the next focus event') {
+        await Promise.resolve();
+        control.addEventListener('focusin', register, { once: true });
+        control.focus();
+      } else {
+        home.remove();
+        control.focus();
+        register();
+      }
+      await settle();
+      expect(doc.activeElement === control).toBe(true);
+      expect(choose).not.toHaveBeenCalled();
+      control.remove();
+      await settle();
+      expect(choose).toHaveBeenCalledOnce();
+      expect(doc.activeElement === fallback).toBe(true);
+    } finally {
+      stop?.();
+      frame.remove();
+    }
+  },
+);
+
 it.each(['only home', 'area leaves during the wait', 'last holder unregisters during the wait', 'last holder is replaced during the wait'])(
   'reads no active element after the page closes with a popup return owed (%s)', async scenario => {
     const frame = document.body.appendChild(document.createElement('iframe'));

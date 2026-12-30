@@ -87,9 +87,19 @@ function createFocusHome(doc: Document) {
     task = undefined;
     sync();
   }
-  function syncLastHolder() {
-    if (watch && (!loss || !watch.target.isConnected) && !hasTaker(watch)) end();
-    else sync();
+  function syncWatch() {
+    const current = watch;
+    if (current && !hasTaker(current)) {
+      if (loss) {
+        if (!current.target.isConnected) { end(); return; }
+      } else {
+        // The outer homes of the same focus event can still register.
+        queueMicrotask(() => {
+          if (watch === current && !loss && !hasTaker(current)) end();
+        });
+      }
+    }
+    sync();
   }
   function claim(target: Element, held: boolean) {
     for (const listener of [...claims]) {
@@ -107,12 +117,8 @@ function createFocusHome(doc: Document) {
     // Returning to the window can report the focus that the document retained.
     if (loss && watch?.target === target && !watch.departure) return;
     end();
-    const arrival: Watch = { target, event, homes: [], fallback: lastHolder };
-    watch = arrival;
-    sync();
-    queueMicrotask(() => {
-      if (watch === arrival && !arrival.homes.length && !arrival.fallback) end();
-    });
+    watch = { target, event, homes: [], fallback: lastHolder };
+    syncWatch();
     claim(target, false);
   }
   function onPress() {
@@ -121,8 +127,8 @@ function createFocusHome(doc: Document) {
     if (loss) {
       end();
       if (target && current?.target === target) {
-        if (current.homes.length || lastHolder) watch = { target, homes: current.homes, fallback: lastHolder };
-        sync();
+        watch = { target, homes: current.homes, fallback: lastHolder };
+        syncWatch();
       }
       claim(target ?? doc.body, !!target && current?.target === target);
     } else if (current && (current.departure || !current.target.isConnected) && target !== current.target) {
@@ -259,7 +265,7 @@ function createFocusHome(doc: Document) {
         watch = { target, event, homes: [], fallback: lastHolder };
       }
       if (!watch.homes.some(entry => entry.element === home.element)) watch.homes.push(home);
-      sync();
+      syncWatch();
       const arrival = watch;
       if (!target.isConnected) queueMicrotask(() => { if (watch === arrival) settle(); });
     },
@@ -272,23 +278,26 @@ function createFocusHome(doc: Document) {
         if (index === -1) return;
         leaving.homes.splice(index, 1);
         settle(true);
-        sync();
+        syncWatch();
       });
     },
     blur,
     setLastHolder(choose: () => HTMLElement | null) {
       const registration = { choose };
       const target = active();
-      if (loss && (!watch || watch.target === loss.candidate)) end();
+      if ((loss && (!watch || watch.target === loss.candidate))
+        || (target && watch && (watch.target !== target || watch.departure))) end();
       lastHolder = registration;
-      if (target && !watch) watch = { target, homes: [], fallback: registration };
-      else if (watch && watch.target === target && !watch.departure) watch.fallback = registration;
-      syncLastHolder();
+      if (target) {
+        watch ??= { target, homes: [], fallback: registration };
+        watch.fallback = registration;
+      }
+      syncWatch();
       return () => {
         if (lastHolder !== registration) return;
         lastHolder = null;
         if (loss && (!watch || watch.target === loss.candidate)) end();
-        else syncLastHolder();
+        else syncWatch();
       };
     },
     layoutSettled() { queueMicrotask(() => settle(false, true)); },

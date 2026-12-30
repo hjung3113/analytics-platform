@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { setLastFocusHolder } from '@ap/ui';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
@@ -511,8 +512,10 @@ function watchListeners() {
       }) as never),
     ];
   });
+  const live = () => entries.filter(entry => !entry.signal?.aborted);
   return {
-    left: () => entries.filter(entry => !entry.signal?.aborted).map(entry => entry.type),
+    identities: () => new Set(live().map(entry => entry.listener)),
+    left: (except?: ReadonlySet<unknown>) => live().filter(entry => !except?.has(entry.listener)).map(entry => entry.type),
     stop: () => { for (const spy of spies) spy.mockRestore(); },
   };
 }
@@ -531,14 +534,24 @@ it.each([
   // What a page adds once for all its charts.
   await mount(vertical);
   cleanup();
-  const listeners = watchListeners();
   // The focus that left with an open popover is settled once the document reports the removal, in a microtask.
   const removed = () => Promise.resolve();
+  await removed();
+  // Identify the document's shared focus listeners by registering a holder with no chart mounted.
+  const control = document.body.appendChild(document.createElement('button'));
+  control.focus();
+  const listeners = watchListeners();
   try {
+    const unregister = setLastFocusHolder(() => null);
+    const focusListeners = listeners.identities();
+    unregister();
+    control.remove();
+
     // What the page that stays keeps for itself, without a drag. A page that closes keeps nothing.
     close(await mount(vertical));
     await removed();
     const own = listeners.left().sort();
+    const ownWithoutFocus = listeners.left(focusListeners).sort();
     if (!screen.queryByLabelText('elsewhere')) expect(own).toEqual([]);
     cleanup();
     await removed();
@@ -554,6 +567,7 @@ it.each([
     close(chart);
     expect(chart.chart.isDisposed()).toBe(true);
     expect(applied, 'a closing engine takes no option').not.toHaveBeenCalled();
+    expect(listeners.left(focusListeners).sort(), 'chart listeners are gone at close').toEqual(ownWithoutFocus);
     await removed();
     expect(listeners.left().sort()).toEqual(own);
   } finally {
