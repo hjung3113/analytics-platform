@@ -6,7 +6,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import { testLimits } from '../../tooling/test-support/test-limits.mjs';
 import tailwindcss from '@tailwindcss/vite';
 import { ASSEMBLY_SPECIFIER, prodGraphGuard } from './scripts/prod-graph.ts';
-import { startGraphGuard } from './scripts/start-graph.ts';
+import { isQueryRead, startGraphGuard } from './scripts/start-graph.ts';
 import { realDevProxy } from './scripts/real-dev-proxy.ts';
 import { chooseAssembly, e2eAppUse, legacyAddressExpression, MOCK_MODES, type AssemblyChoice } from './scripts/assembly-choice.ts';
 import { wholeAbilityRun } from './scripts/ability-run.ts';
@@ -82,6 +82,17 @@ async function loadWp8GrantsMockPlugin(): Promise<Plugin> {
   return module.wp8GrantsMockPlugin();
 }
 
+/**
+ * Two files are named (#5106); every other module is still split by who uses it. A group turns off Rolldown's merging of small files into the
+ * start, so the start is a group too. It takes no dependencies along: they would bring back modules that tree shaking leaves out of it.
+ */
+const START_AND_QUERY_READS = {
+  groups: [
+    { name: 'start', tags: ['$initial' as const], priority: 1, includeDependenciesRecursively: false },
+    { name: 'query-reads', test: isQueryRead },
+  ],
+};
+
 export default defineConfig(async ({ mode, command, isPreview = false }) => {
   const choice = chooseAssembly({ mode, command, isPreview, env: process.env });
   const e2eUse = e2eAppUse({ mode, command, isPreview, env: process.env });
@@ -106,7 +117,8 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     optimizeDeps: { exclude: ['zod'], include: ['echarts/core', 'echarts/charts', 'echarts/components', 'echarts/features', 'echarts/renderers'].map(entry => `@ap/components > ${entry}`) },
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },
     server: choice.kind === 'real-dev' ? { proxy: realDevProxy(BACKEND_ORIGIN) } : undefined,
-    build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild && { input: E2E_PAGES }) } },
+    // The contract suite's build has several entries, and one start file would run them all.
+    build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild ? { input: E2E_PAGES } : { output: { codeSplitting: START_AND_QUERY_READS } }) } },
     test: { ...testLimits, environment: 'jsdom', setupFiles: ['../../tooling/test-support/late-timers-setup.mjs', './src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
   };
 });
