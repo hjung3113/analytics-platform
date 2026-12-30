@@ -58,13 +58,13 @@ export const previousAt = (sheet: Sheet, index: number): PaneScreen | null => sh
 const mapSlot = (sheet: Sheet, index: number, change: (slot: PaneSlot) => PaneSlot): Sheet =>
   (index < 0 || index >= sheet.panes.length ? sheet : { ...sheet, panes: sheet.panes.map((p, i) => (i === index ? change(p) : p)) });
 
-/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. */
-function cleanTree(node: unknown, ids: ReadonlySet<string>, seen: Set<string>): LayoutNode | null {
-  if (!isRecord(node)) return null;
+/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. `ids` are the panes there are; null takes any, and `seen` then tells them. `maxDepth` bounds recursion for remembered trees without changing sheet/board reads. */
+export function cleanTree(node: unknown, ids: ReadonlySet<string> | null, seen: Set<string>, maxDepth = Infinity): LayoutNode | null {
+  if (maxDepth < 0 || !isRecord(node)) return null;
   if (node.type === 'group') {
     if (!Array.isArray(node.panes) || node.panes.length === 0 || typeof node.active !== 'string' || !node.panes.includes(node.active)) return null;
     for (const id of node.panes) {
-      if (typeof id !== 'string' || !ids.has(id) || seen.has(id)) return null;
+      if (typeof id !== 'string' || id === '' || (ids && !ids.has(id)) || seen.has(id)) return null;
       seen.add(id);
     }
     return { type: 'group', panes: [...node.panes as string[]], active: node.active };
@@ -73,21 +73,21 @@ function cleanTree(node: unknown, ids: ReadonlySet<string>, seen: Set<string>): 
     || !isRatioVector(node.sizes, node.children.length)) return null;
   const children: LayoutNode[] = [];
   for (const child of node.children) {
-    const clean = cleanTree(child, ids, seen);
+    const clean = cleanTree(child, ids, seen, maxDepth - 1);
     if (!clean) return null;
     children.push(clean);
   }
   return { type: 'branch', dir: node.dir, sizes: [...node.sizes], children };
 }
 
-function parseSlots(value: unknown, cap: number, readPane: (value: unknown, side: boolean) => ReturnType<typeof parsePane>): PaneSlot[] | null {
+function parseSlots(value: unknown, cap: number, readPane: typeof parsePane): PaneSlot[] | null {
   if (!Array.isArray(value) || value.length < 1 || value.length > cap) return null;
   const ids = new Set<string>();
   const slots: PaneSlot[] = [];
   for (const item of value) {
     if (!isRecord(item) || typeof item.id !== 'string' || item.id.length === 0 || ids.has(item.id)) return null;
-    const screen = readPane(item.screen, slots.length > 0);
-    const previous = readPane(item.previous, false);
+    const screen = readPane(item.screen);
+    const previous = readPane(item.previous);
     if (screen === undefined || previous === undefined) return null;
     ids.add(item.id);
     slots.push({ id: item.id, screen, previous });
@@ -95,7 +95,7 @@ function parseSlots(value: unknown, cap: number, readPane: (value: unknown, side
   return slots;
 }
 
-export function parseSheet(item: unknown, cap: number, readPane: Parameters<typeof parseSlots>[2] = parsePane): Sheet | null {
+export function parseSheet(item: unknown, cap: number, readPane = parsePane): Sheet | null {
   if (!isRecord(item) || typeof item.id !== 'string' || item.id.length === 0 || typeof item.name !== 'string') return null;
   const panes = parseSlots(item.panes, cap, readPane);
   if (!panes || typeof item.selectedPaneId !== 'string' || !panes.some(p => p.id === item.selectedPaneId)) return null;

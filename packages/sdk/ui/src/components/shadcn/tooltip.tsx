@@ -1,16 +1,44 @@
+import { shouldOpenNameTagOnFocus, trackNameTagFocus } from '../nameTagFocus';
 import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
+import { TOOLTIP_SURFACE } from '../tooltipSurface';
 import * as React from 'react';
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
+/**
+ * Radix closes every open tooltip on this document event and sends it when an open is requested, even with no content to show.
+ * Here only a notice marked `SHOWN`, sent when content appears, gets through. A string, so two copies of this module accept each other's.
+ */
+const OPEN_EVENT = 'tooltip.open';
+const SHOWN = 'shown';
+let openEventGuardInstalled = false;
+function installOpenEventGuard() {
+  if (openEventGuardInstalled || typeof window === 'undefined') return;
+  openEventGuardInstalled = true;
+  window.addEventListener(OPEN_EVENT, event => { if ((event as CustomEvent).detail !== SHOWN) event.stopPropagation(); }, true);
+}
+
 export const TooltipProvider = TooltipPrimitive.Provider;
-export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
+const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
+/** True from a request whose notice was stopped until the content sends it, the tooltip closes or the pointer leaves. */
+const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
+export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
+  const owed = React.useRef(false);
+  React.useLayoutEffect(installOpenEventGuard, []);
+  return (
+    <NoticeOwed.Provider value={owed}>
+      <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
+    </NoticeOwed.Provider>
+  );
+};
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
->(({ onBlur, onPointerLeave, ...props }, ref) => {
+>(({ onBlur, onFocus, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
+  const owed = React.useContext(NoticeOwed);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
     flushDroppedClose
       ? (event: E) => {
@@ -22,12 +50,29 @@ export const TooltipTrigger = React.forwardRef<
     <TooltipPrimitive.Trigger
       ref={ref}
       {...props}
+      onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
+      onPointerMove={event => { installOpenEventGuard(); onPointerMove?.(event); }}
       onBlur={withFlush(onBlur)}
-      onPointerLeave={withFlush(onPointerLeave)}
+      onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     />
   );
 });
 TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
+
+type ShownContentProps = React.ComponentPropsWithoutRef<'div'> & { asChild: boolean; 'data-state'?: string };
+/** The content element itself. Radix hands it `data-state`, and its own listener is added after this layout effect. */
+const ShownContent = React.forwardRef<HTMLDivElement, ShownContentProps>(({ asChild, ...props }, ref) => {
+  const owed = React.useContext(NoticeOwed);
+  const shown = props['data-state'] !== 'closed';
+  React.useLayoutEffect(() => {
+    if (!shown || !owed.current) return;
+    owed.current = false;
+    document.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: SHOWN }));
+  }, [shown, owed]);
+  const Comp = asChild ? Slot : 'div';
+  return <Comp ref={ref} {...props} />;
+});
+ShownContent.displayName = 'ShownContent';
 
 interface TooltipContentProps
   extends React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> {
@@ -39,7 +84,7 @@ interface TooltipContentProps
 export const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   TooltipContentProps
->(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, ...props }, ref) => {
+>(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, asChild = false, children, ...props }, ref) => {
   const visible = useOverlayVisible('tooltip');
   if (!visible) return null;
   const content = (
@@ -48,13 +93,16 @@ export const TooltipContent = React.forwardRef<
     sideOffset={sideOffset}
     collisionPadding={collisionPadding}
     className={cn(
-      'z-50 overflow-hidden rounded-md border border-border-subtle bg-surface-popover px-3 py-1.5 text-sm text-text-primary shadow-md',
+      TOOLTIP_SURFACE,
       TOOLTIP_CONTENT_MOTION,
       size === 'sm' && 'text-xs',
       className,
     )}
     {...props}
-  />
+    asChild
+  >
+    <ShownContent asChild={asChild}><Slottable>{children}</Slottable></ShownContent>
+  </TooltipPrimitive.Content>
   );
   return portal ? <TooltipPrimitive.Portal>{content}</TooltipPrimitive.Portal> : content;
 });
@@ -75,8 +123,12 @@ export interface FocusTooltipProps {
   describedBy?: string;
 }
 
+function trackNameTagTrigger(node: HTMLElement | null) {
+  if (node) trackNameTagFocus(node.ownerDocument);
+}
+
 /**
- * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`) only, and closes on blur.
+ * A tooltip that opens when a navigation key moves keyboard focus to the control, and closes on blur.
  * Hover uses the native `title`, not a Radix tooltip: a tooltip open by pointer would hold the document
  * Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
  */
@@ -88,8 +140,8 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
   }, [visible]);
   return <TooltipProvider delayDuration={0}>
     <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={title} aria-describedby={describedBy}
-        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
+      <TooltipTrigger asChild ref={trackNameTagTrigger} title={title} aria-describedby={describedBy}
+        onFocus={event => setOpen(shouldOpenNameTagOnFocus(event.currentTarget))}
         onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
       <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);

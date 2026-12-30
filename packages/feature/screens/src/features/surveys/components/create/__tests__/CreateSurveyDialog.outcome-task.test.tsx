@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ getQueryCache: () => ({ find: () => undefined, findAll: () => [] }) }),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === 'managed-systems') {
       return {
@@ -30,6 +31,24 @@ vi.mock('@tanstack/react-query', () => ({
     if (queryKey[0] === 'permission-scope') {
       return { data: { scope: { kind: 'all' } }, isFetching: false, isError: false };
     }
+    if (queryKey[0] === 'task') {
+      const matched = queryKey[1] === mocks.taskId;
+      return {
+        data: matched
+          ? {
+              id: mocks.taskId,
+              display_id: 'TASK-2540',
+              title: '결과 변화 확인',
+              primary_managed_system_id: mocks.systemA,
+            }
+          : undefined,
+        isLoading: false,
+        isFetching: false,
+        isSuccess: matched,
+        isError: false,
+        isPlaceholderData: false,
+      };
+    }
     if (queryKey[0] === 'tasks') {
       return {
         data: {
@@ -42,8 +61,8 @@ vi.mock('@tanstack/react-query', () => ({
             },
           ],
         },
-        isLoading: false,
-        isFetching: false,
+        fetchStatus: 'idle',
+        isSuccess: true,
         isError: false,
       };
     }

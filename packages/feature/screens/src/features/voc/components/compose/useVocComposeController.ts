@@ -313,7 +313,11 @@ export function useVocComposeController({
     : [];
 
   // `contextBlock` is read when the form is submitted, so a chip removed after typing leaves the typed values alone.
+  const canSubmit = msQuery.isSuccess && msOptions.some((option) => option.id === selectedMs) &&
+    !selectedDenied && (!areaId || (aaQuery.isSuccess && aaOptions.some((option) => option.id === areaId)));
+
   function handleSubmit(body: CreateVocRequest): void {
+    if (!canSubmit) return;
     const { doc, ids: editorIds } = normalizeAttachmentRefs(body.description_rich_content);
     const mergedIds = mergeAttachmentIds(editorIds, attachmentIds);
     if (mergedIds.length > MAX_ATTACHMENT_IDS_PER_PARENT) {
@@ -345,6 +349,7 @@ export function useVocComposeController({
     msOptions,
     aaOptions,
     selectedDenied,
+    canSubmit,
     showCreateDenied,
     hasDeniedOption,
     isSubmitting: mutation.isPending,

@@ -1,3 +1,5 @@
+import type { Decided } from '../../../../lib/query/use-read';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // Create a Finding from a VOC Cluster. Local form (not the cross-system
 // CreateFindingModal): this flow is VOC-cluster origin and has its own
 // analytics-free severity picker. Its mutation invalidates the Findings list
@@ -47,10 +49,16 @@ const UNTITLED_VOC = '제목 없음';
 
 export function CreateFindingFromClusterModal({
   open,
+  writeTarget,
+  failure,
   cluster,
+  confirmedMembers,
   onClose,
 }: {
   open: boolean;
+  writeTarget: Decided<string> | undefined;
+  failure?: RereadFailure | null;
+  confirmedMembers?: VocClusterDto['members'];
   cluster: Pick<VocClusterDto, 'id' | 'title' | 'summary' | 'members'>;
   onClose: () => void;
 }): React.ReactElement {
@@ -105,13 +113,14 @@ export function CreateFindingFromClusterModal({
   }
 
   function handleSubmit(values: CreateFindingRequest) {
+    if (!writeTarget) return;
     const selectedIds = new Set(selectedEvidenceVocIds);
-    const evidenceVocIds = members
+    const evidenceVocIds = (confirmedMembers ?? EMPTY_CLUSTER_MEMBERS)
       .filter((member) => selectedIds.has(member.voc_id))
       .map((member) => member.voc_id);
     mutation.mutate(
       {
-        clusterId: cluster.id,
+        cluster: writeTarget,
         body: { ...values, evidence_voc_ids: evidenceVocIds },
       },
       {
@@ -160,7 +169,7 @@ export function CreateFindingFromClusterModal({
     active: open,
     modal: true,
     onClose: closeAndReset,
-    onSubmit: () => form.handleSubmit(handleSubmit)(),
+    onSubmit: () => writeTarget ? form.handleSubmit(handleSubmit)() : undefined,
   });
 
   return (
@@ -297,6 +306,7 @@ export function CreateFindingFromClusterModal({
           </div>
         </form>
 
+        {failure && <ReadAgainButton failure={failure} />}
         <DialogFooter spacing="compact">
           <Button
             type="button"
@@ -310,7 +320,7 @@ export function CreateFindingFromClusterModal({
           <Button
             type="submit"
             form="create-finding-from-cluster-form"
-            disabled={isSubmitting}
+            disabled={!writeTarget || isSubmitting}
             data-testid="create-finding-from-cluster-submit"
           >
             Finding 생성

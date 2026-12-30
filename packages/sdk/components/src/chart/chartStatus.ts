@@ -7,6 +7,9 @@ import { chartTextLineHeight, measureChartText, measureChartTextLines, type Char
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
+import { chartColorContrast } from './chartColorContrast';
+
+export { chartColorContrast } from './chartColorContrast';
 
 /** Consumer-given judgement. The chart never derives a status from a value or a scale. */
 export type ChartStatus = {
@@ -31,16 +34,6 @@ export const statusGlyph = (status: ChartStatus) => usableMarker(status.marker) 
 const STATUS_TOKENS = { danger: 'chart-status-critical', warning: 'chart-status-warn', neutral: 'chart-no-data-pattern' } as const satisfies Record<ChartStatus['tone'], ThemeColorToken>;
 export const statusColorToken = (status: ChartStatus) => STATUS_TOKENS[status.tone];
 export const statusColor = (status: ChartStatus) => token(statusColorToken(status));
-export const chartColorContrast = (a: string, b: string) => {
-  const luminance = (rgb: string) => {
-    const channels = rgb.match(/[\d.]+/g)?.slice(0, 3).map(Number);
-    if (!channels || channels.length !== 3) return null;
-    const scaled = channels.map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-    return itemAt(scaled, 0) * 0.2126 + itemAt(scaled, 1) * 0.7152 + itemAt(scaled, 2) * 0.0722;
-  };
-  const x = luminance(a); const y = luminance(b);
-  return x === null || y === null ? 0 : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-};
 type NeutralColors = { surface: string; foreground: string };
 
 function statusNeutrals(): NeutralColors {

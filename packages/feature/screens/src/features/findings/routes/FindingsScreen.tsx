@@ -15,7 +15,8 @@ import {
   validateFindingsSearch,
 } from './findings-search';
 import { resolveActors } from '../../../lib/api/actors';
-import { fetchEntityLinksBySource } from '../../../lib/api/entity-links';
+import { useCheckQuery } from '../../../lib/query/use-read';
+import { findingRequestedTaskLinksOptions } from '../hooks/findingRequestedTaskLinksOptions';
 import { ApiError } from '../../../lib/api/types';
 import {
   FINDING_CONFIDENCE_LABELS,
@@ -241,13 +242,12 @@ function FindingsListShell({
   });
   const total = listQuery.data?.pages[0]?.page?.total;
   const selectedQuery = useFindingDetail(selectedId);
-  const selectedLinks = useQuery({
-    queryKey: ['entity-links', 'finding', selectedId, 'requested_task'],
-    queryFn: ({ signal }) => fetchEntityLinksBySource('finding', selectedId as string, { signal }),
+  const selectedLinks = useCheckQuery({
+    ...findingRequestedTaskLinksOptions(selectedId),
     enabled:
       execution === 'none' &&
       selectedId !== null &&
-      selectedQuery.isSuccess &&
+      selectedQuery.confirmed !== undefined &&
       !findings.some((item) => item.id === selectedId),
   });
   const checkUnfiltered =
@@ -316,7 +316,7 @@ function FindingsListShell({
       onSelectionReconciled({ guard: false });
       return;
     }
-    const item = selectedQuery.data;
+    const item = selectedQuery.shown;
     if (item === undefined) return;
     const outsideSystem = managedSystemId !== undefined && item.primary_managed_system_id !== managedSystemId;
     const filteredOut =
@@ -332,7 +332,7 @@ function FindingsListShell({
             : item.analytics_area_id !== analyticsAreaId)) ||
         (execution === 'none' &&
           (item.status !== 'active' ||
-            selectedLinks.data?.items.some(
+            (selectedLinks.confirmed?.items.some(
               (link) =>
                 link.source_type === 'finding' &&
                 // This read is source-scoped; restricted stubs omit endpoint IDs.
@@ -340,7 +340,7 @@ function FindingsListShell({
                 (link.target_type === 'task_request' || link.target_type === 'task') &&
                 link.relation_type === 'requested_task' &&
                 link.status === 'active',
-            ))));
+            )))));
     settleSelection(
       outsideSystem || filteredOut
         ? { system: outsideSystem, filter: JSON.stringify([assignment, status, analyticsAreaId, execution]) }
@@ -351,9 +351,9 @@ function FindingsListShell({
     listQuery.isFetching,
     scopeVerified,
     selectedId,
-    selectedQuery.data,
+    selectedQuery.shown,
     selectedQuery.error,
-    selectedLinks.data,
+    selectedLinks.confirmed,
     managedSystemId,
     analyticsAreaId,
     status,

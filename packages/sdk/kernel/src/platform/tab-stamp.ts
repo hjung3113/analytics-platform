@@ -14,17 +14,11 @@ const TAB_STATE_VERSION = 1;
 /** One place of a live tab: `'main'` or `'side:<id>'`. Used as the key everywhere. */
 export type Place = 'main' | `side:${string}`;
 export const sidePlace = (id: string): Place => `side:${id}`;
-/** The record named by a side screen, or its own place. */
-export function resolvePlace(tab: string, side: string | null, screen?: Pick<PaneScreen, 'home'>): { tab: string; place: Place } {
-  const home = screen?.home;
-  const id = home ? home.side : side;
-  return { tab: home?.tab ?? tab, place: id === null ? 'main' : sidePlace(id) };
-}
 /** One side screen in memory, with its tab-local id. The flat optional `id` exists only in the history entry. */
 export type SideScreen = { id: string; screen: PaneScreen };
 /** One side screen that changed between two entries. */
 export type SideChange = { id: string; from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
-/** A side screen passed to tab commands: a bare screen or one that already names its id. */
+/** A side screen passed to tab commands: a bare screen or one that already names its id. Pass ids read from `sides`; one of your own has no `~`, which separates its cell (`cellOf`). */
 export type SideScreenInput = PaneScreen | { id?: string; screen: PaneScreen };
 /** One change to the list of side screens, carried as data and applied at each write preparation. */
 export type SideEdit =
@@ -33,7 +27,32 @@ export type SideEdit =
   | { do: 'open'; id: string; over: string | null; screen: PaneScreen };
 
 /** `step` names the first screen's step the entry shows: entries with the same one differ only beside it. Absent, the entry is a step of its own. */
-export type TabStamp = { owner: string; tab: string; side: readonly SideScreen[]; step?: string };
+export type TabStamp = { owner: string; tab: string; side: readonly SideScreen[]; step?: string; first?: string };
+
+/** Resolves a drawn place to the place that owns its records. */
+export const recordPlace = (first: string | undefined, drawn: Place = 'main'): Place =>
+  drawn === 'main' && first !== undefined ? sidePlace(first) : drawn;
+
+/** Resolves a record against an entry. The first card has the empty drawing ID. */
+export function drawnPane(place: Place, first: string | undefined, hasSide: (id: string) => boolean, hasMain = true): string | undefined {
+  if (place === recordPlace(first)) return hasMain ? '' : undefined;
+  if (place === 'main') return undefined;
+  const id = place.slice('side:'.length);
+  return hasSide(id) ? id : undefined;
+}
+
+export const placeKey = (tab: string, place: Place): string =>
+  place === 'main' ? (tab.startsWith('[') ? JSON.stringify([tab]) : tab) : JSON.stringify([tab, place]);
+export function readPlaceKey(key: string): [string, Place] {
+  if (!key.startsWith('[')) return [key, 'main'];
+  try {
+    const parts: unknown = JSON.parse(key);
+    if (Array.isArray(parts) && parts.length === 1 && typeof parts[0] === 'string') return [parts[0], 'main'];
+    if (Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string'
+      && typeof parts[1] === 'string' && parts[1].startsWith('side:')) return [parts[0], parts[1] as Place];
+  } catch { /* A legacy tab key is a bare string. */ }
+  return [key, 'main'];
+}
 
 /** The first screen's step an entry shows; `stamp` is what it means now (`seenTab`) and says it in a host with tabs, `over` in one without. Undefined for an entry without a step or a position. */
 export const stepOf = ({ seg, idx, stamp, over }: { seg: string | null; idx: number | null; stamp?: TabStamp; over?: ScreenOver }): string | undefined =>
@@ -43,28 +62,33 @@ export const newStep = () => `e${Math.random().toString(36).slice(2, 10)}`;
 /** Random non-empty id for a side screen opened beside another. */
 export const newSideId = () => `s${Math.random().toString(36).slice(2, 10)}`;
 
-function freeSideId(taken: ReadonlySet<string>): string {
-  if (!taken.has('side')) return 'side';
-  for (let i = 2; ; i++) {
-    const name = `side-${i}`;
-    if (!taken.has(name)) return name;
-  }
+/**
+ * The cell a side screen stands in: the part of its id before the first `~`, or all of an id without one. A screen opened over another gets a new id in the same
+ * cell, so its records are its own while its place, focus and size are the ones that were there. A list never holds one cell twice.
+ */
+export const cellOf = (id: string): string => id.split('~', 1)[0] ?? id;
+
+/** Gives one side screen of a list after another its id: the given one, or a free one where that is missing or its cell is taken, also by one of `others`. */
+export function sideIdsOver(others: readonly string[] = []): (given: unknown) => string {
+  const cells = new Set(others.map(cellOf));
+  return given => {
+    let id = typeof given === 'string' && given !== '' && !cells.has(cellOf(given)) ? given : 'side';
+    for (let i = 2; cells.has(cellOf(id)); i += 1) id = `side-${i}`;
+    cells.add(cellOf(id));
+    return id;
+  };
 }
 
-function takeSideId(raw: unknown, taken: Set<string>): string {
-  const id = typeof raw === 'string' && raw !== '' && !taken.has(raw) ? raw : freeSideId(taken);
-  taken.add(id);
-  return id;
+/** Gives every item in a whole side-screen list an id in a cell of its own. */
+export function normalizeSides(items: readonly SideScreenInput[], first?: string): SideScreen[] {
+  const idFor = sideIdsOver(first === undefined ? [] : [first]);
+  return items.map(item => ('screen' in item ? { id: idFor(item.id), screen: item.screen } : { id: idFor(undefined), screen: item }));
 }
 
-/** Gives every item in a whole side-screen list a unique non-empty id. */
-export function normalizeSides(items: readonly SideScreenInput[]): SideScreen[] {
-  const taken = new Set<string>();
-  return items.map(item => {
-    const rawId = 'screen' in item ? item.id : undefined;
-    const screen = 'screen' in item ? item.screen : item;
-    return { id: takeSideId(rawId, taken), screen };
-  });
+/** An explicit collision, including the first side's legacy shorthand, drops only the optional field. */
+export function readFirst(first: unknown, ids: readonly unknown[]): string | undefined {
+  return typeof first === 'string' && first !== '' && !ids.some(id => id === first || (typeof id === 'string' && cellOf(id) === cellOf(first)))
+    ? first : undefined;
 }
 
 const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) && typeof value.menuId === 'string'
@@ -72,25 +96,18 @@ const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) &&
   && isRecord(value.params) && Object.values(value.params).every(param => typeof param === 'string');
 
 /** A malformed optional field is discarded without losing the screen. */
-function readScreen({ carried, home, ...stored }: PaneScreen, keepHome: boolean): PaneScreen {
-  const screen: PaneScreen = { ...stored, query: enterPane(stored.query) };
+function readScreen({ carried, menuId, params, query }: PaneScreen): PaneScreen {
+  const screen: PaneScreen = { menuId, params, query: enterPane(query) };
   const before = isRecord(carried) && isRecord(carried.before) ? carried.before : null;
   const isEnd = (end: unknown): end is string | null => end === null || typeof end === 'string';
   if (isRecord(carried) && typeof carried.menuId === 'string' && before && isEnd(before.from) && isEnd(before.to)) {
     screen.carried = { menuId: carried.menuId, before: { from: before.from, to: before.to } };
   }
-  if (keepHome && isRecord(home) && typeof home.tab === 'string' && home.tab !== ''
-    && (home.side === null || (typeof home.side === 'string' && home.side !== ''))) {
-    screen.home = { tab: home.tab, side: home.side };
-  }
   return screen;
 }
 
-/** A stored screen without a live tab's record address. */
-export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, false) : undefined);
-
-/** A side screen from the window's own live tab list. */
-export const readLiveSideScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, true) : undefined);
+/** A stored screen. Unknown fields are ignored. */
+export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value) : undefined);
 
 const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
 /** `next` as a write to `shown`: a carried period stays one until a write changes the period. */
@@ -106,12 +123,11 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   // The copy turns a hole into undefined, which `every` would skip.
   const side: unknown[] = [...field.side];
   if (!side.every(isSideScreen)) return;
-  const taken = new Set<string>();
-  const normalized: SideScreen[] = side.map(item => {
-    const { id: rawId, ...rawScreen } = item as PaneScreen & { id?: unknown };
-    return { id: takeSideId(rawId, taken), screen: readScreen(rawScreen, true) };
-  });
-  return { owner: field.owner, tab: field.tab, side: normalized, ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
+  const ids = side.map((item, index) => (item as { id?: unknown }).id ?? (index === 0 ? 'side' : undefined));
+  const first = readFirst(field.first, ids);
+  const idFor = sideIdsOver(first === undefined ? [] : [first]);
+  const normalized: SideScreen[] = side.map((item, index) => ({ id: idFor(ids[index]), screen: readScreen(item) }));
+  return { owner: field.owner, tab: field.tab, side: normalized, ...(first !== undefined && { first }), ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
 }
 
 /** `state` with the stamp set; without a stamp, `state` as given. */
@@ -124,16 +140,14 @@ export function withTabStamp(state: unknown, stamp: TabStamp | undefined): unkno
 const withEnteredQuery = (screen: PaneScreen): PaneScreen => ({ ...screen, query: enterPane(screen.query) });
 
 /** Applies one side-screen edit to the live list. Refuses `edit` and `close` when the named id is gone; `open` over a gone id appends at the end. */
-export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): SideScreen[] | 'refused' {
+export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit, first?: string): SideScreen[] | 'refused' {
   switch (edit.do) {
     case 'edit': {
       const index = sides.findIndex(item => item.id === edit.id);
       const shown = sides[index]?.screen;
       if (!shown) return 'refused';
       const next = [...sides];
-      const { home: _home, ...screen } = edit.screen;
-      const edited = withEnteredQuery(screen);
-      next[index] = { id: edit.id, screen: shown.home && routeKey(edited) === routeKey(shown) ? { ...edited, home: shown.home } : edited };
+      next[index] = { id: edit.id, screen: withEnteredQuery(edit.screen) };
       return next;
     }
     case 'close': {
@@ -142,18 +156,20 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
       return sides.filter((_, i) => i !== index);
     }
     case 'open': {
-      const { home: _home, ...opened } = edit.screen;
-      const screen = withEnteredQuery(opened);
+      const screen = withEnteredQuery(edit.screen);
       if (edit.over !== null) {
         const index = sides.findIndex(item => item.id === edit.over);
-        if (index !== -1) {
+        const before = sides[index];
+        if (before) {
           const next = [...sides];
-          next[index] = { id: edit.over, screen };
+          next[index] = { id: routeKey(before.screen) === routeKey(screen) ? edit.over : `${cellOf(edit.over)}~${edit.id}`, screen };
           return next;
         }
       }
-      const taken = new Set(sides.map(item => item.id));
-      const id = edit.id !== '' && !taken.has(edit.id) ? edit.id : freeSideId(taken);
+      // The only side screen always stands in one cell, so one that is opened again after a close is where the earlier one was.
+      const occupied = [...(first === undefined ? [] : [first]), ...sides.map(item => item.id)];
+      const preferred = sides.length === 0 ? `side~${edit.id}` : edit.id;
+      const id = sideIdsOver(occupied)(sides.length === 0 && first !== undefined && cellOf(first) === 'side' ? edit.id : preferred);
       return [...sides, { id, screen }];
     }
   }
@@ -161,7 +177,7 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
 
 /** Which menu at which path values, whatever its conditions. */
 export const routeKey = ({ menuId, params }: PaneScreen) => JSON.stringify([menuId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))]);
-const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried, screen.home && [screen.home.tab, screen.home.side]]);
+const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried]);
 const sameSideItem = (a: SideScreen, b: SideScreen) => itemKey(a) === itemKey(b);
 const sideKey = (side: readonly SideScreen[]) => JSON.stringify(side.map(itemKey));
 /** Reuses held items with the same id and equal content; reuses the array when every item is kept in the same order. */
@@ -177,6 +193,18 @@ export function reuseSides(next: readonly SideScreen[], held: readonly SideScree
 /** The screen drawn beside the first one. A stamp holds a list; one is drawn (#4523). */
 export const besideOf = (stamp: TabStamp | undefined): PaneScreen | null => stamp?.side[0]?.screen ?? null;
 export const sameSide = (a: readonly SideScreen[], b: readonly SideScreen[]) => sideKey(a) === sideKey(b);
+export const sameTabPlaces = (a?: TabStamp, b?: TabStamp) => a?.first === b?.first && sameSide(a?.side ?? [], b?.side ?? []);
+/** The drawn screens remounted when the first record place changes, and the ones whose records survive. */
+export function firstMove(from?: TabStamp, to?: TabStamp): ReadonlyMap<Place, Place | null> | undefined {
+  if (!from || !to || from.tab !== to.tab || from.first === to.first) return;
+  const first = recordPlace(from.first);
+  const moves = new Map<Place, Place | null>([['main', to.side.some(item => sidePlace(item.id) === first) ? first : null]]);
+  if (to.first !== undefined && from.side.some(item => item.id === to.first)) {
+    const promoted = sidePlace(to.first);
+    moves.set(promoted, promoted);
+  }
+  return moves;
+}
 /** Side screens that changed between two entries, by id. A reorder of the same ids produces no change. */
 export function sidesChange(from: TabStamp | undefined, to: TabStamp | undefined): SideChange[] | undefined {
   if (!from || !to) return undefined;

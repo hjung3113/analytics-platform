@@ -45,10 +45,8 @@ export default function FeatureTaskRequests() {
       </div>
     </article>;
     // One drawer lifetime spans the queue's post-decision advance.
-    const retry = list?.retryDetail;
     return <FeatureDetailDrawer
-      parts={{ ...parts, id: parts.displayId, title: parts.objectTitle ?? parts.title, headerActions: undefined,
-        body: <>{retry && detailError(retry)}{parts.body}</> }}
+      parts={{ ...parts, id: parts.displayId, title: parts.objectTitle ?? parts.title, headerActions: undefined }}
       fullPageHref={linkTo('task-requests', { page: { ...queuePage, focus: parts.requestId, detailPage: DETAIL_PAGE } })}
       copyPage={{ focus: parts.requestId }}
       onClose={parts.requestClose} isInList={list?.isInList} listFocusRef={list?.focusRef} />;

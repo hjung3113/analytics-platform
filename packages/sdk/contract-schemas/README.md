@@ -11,6 +11,7 @@
 | `./saved-view-policy` | 저장된 뷰 규칙(같은 방식) |
 | `./app-relative-path` | 앱 상대 경로 규칙(같은 방식) |
 | `./data-file-policy` | `data-file` 올리기의 확장자·기록 MIME·내용 판정 규칙(같은 방식) |
+| `./columnar` | 조각 요청 확인, 줄을 열로 바꾸기, 열 응답 확인(같은 방식) |
 
 - **산출물:** `schemas/*.json`(JSON Schema)과 `endpoints.json`(메뉴 엔드포인트 선언 사본)입니다. `pnpm sdk:schemas`가 둘과 `@ap/contracts`의 어휘 목록을 `contract-schemas-<버전>.tgz`로 묶습니다. 이 패키지 자체는 설치 가능한 tarball로 배포하지 않습니다.
 - **의존 방향:** 스키마 코드는 `zod`만 import합니다. 다른 `@ap/*`와 React는 lint가 막습니다.

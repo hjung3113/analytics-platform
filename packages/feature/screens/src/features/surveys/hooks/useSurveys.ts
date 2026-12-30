@@ -3,20 +3,23 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
-import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
+import { settleRefused, withdrawsRecord } from '../../../lib/query/refused-read';
+import type { ListSurveysQuery } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
+  type EntityLinkDto,
   type MySurveyResponsesResponse,
   type SurveyDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
+  entityLinkDtoSchema,
   listSurveysResponseSchema,
   mySurveyResponsesResponseSchema,
   surveyCopySourceResponseSchema,
   surveyCopySourcesResponseSchema,
   surveyDetailDtoSchema,
+  surveyDraftDetailDtoSchema,
   surveyDtoSchema,
   surveyRespondentFormDtoSchema,
   surveyResponseSubmittedDtoSchema,
@@ -24,26 +27,47 @@ import {
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
 import {
+  type QueryClient,
+  onlineManager,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
+import { z } from 'zod';
 import {
   type SurveyRead,
+  type SurveyReadDenial,
   hasCurrentSurveyReadDenial,
+  nextSurveyReadOrder,
+  recordSurveyReadDenialError,
   surveyResultsReadDenialKeys,
   unwrapSurveyRead,
   useSurveyReadDenial,
   useTrackedSurveyRead,
 } from '../policy/resultsReadDenial';
-import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
+import type { CreateSurveyInput, DraftSaveInput, Survey } from '../types';
+
+const surveyNonDraftDetailDtoSchema = surveyDetailDtoSchema.extend({
+  status: z.enum(['open', 'closed']),
+  outcome_task_link: entityLinkDtoSchema.nullable().optional(),
+});
+
+const surveyDetailWithOutcomeLinkSchema = z.discriminatedUnion('status', [
+  surveyDraftDetailDtoSchema,
+  surveyNonDraftDetailDtoSchema,
+]);
+
+export type SurveyDetailWithOutcomeLink = SurveyDetailDto & {
+  outcome_task_link?: EntityLinkDto | null | undefined;
+};
 
 export const surveyKeys = {
   list: ['surveys'] as const,
   listScoped: (managedSystemId: string) => ['surveys', { managedSystemId }] as const,
   detail: (id: string) => ['surveys', id] as const,
+  write: (id: string) => ['surveys', id, 'write'] as const,
   results: (id: string) => ['surveys', id, 'results'] as const,
   answerable: ['surveys', 'participation', 'answerable'] as const,
   myResponses: ['surveys', 'participation', 'history'] as const,
@@ -116,7 +140,6 @@ export function useSurveyRespondentForm(surveyId: string) {
       ).data,
     enabled: Boolean(surveyId),
     retry: false,
-    behavior: withdrawOnRefusal<SurveyRespondentFormDto>(),
   });
 }
 
@@ -195,9 +218,60 @@ export function useSurveyResults(id: string, enabled = true) {
   }));
 }
 
+async function readSurveyDetail(id: string, signal: AbortSignal): Promise<SurveyDetailWithOutcomeLink> {
+  return (await apiRequest<SurveyDetailWithOutcomeLink>(
+    'GET',
+    apiPath`/surveys/${id}`,
+    surveyDetailWithOutcomeLinkSchema,
+    { signal },
+  )).data;
+}
+
+/** A builder confirmation has its own transport lifetime. The detail cache only receives its answer. */
+export async function confirmSurveyWrite(
+  client: QueryClient,
+  id: string,
+  signal: AbortSignal,
+): Promise<SurveyDetailWithOutcomeLink> {
+  const queryKey = surveyKeys.detail(id);
+  const readStartedAt = nextSurveyReadOrder();
+  let data: SurveyDetailWithOutcomeLink;
+  try {
+    if (!onlineManager.isOnline()) throw new Error('Offline');
+    data = await readSurveyDetail(id, signal);
+  } catch (error) {
+    if (!signal.aborted && withdrawsRecord(error)) {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query) settleRefused(query, error);
+      recordSurveyReadDenialError(client, id, error);
+    }
+    throw error;
+  }
+  signal.throwIfAborted();
+
+  const query = client.getQueryCache().find<SurveyRead<SurveyDetailWithOutcomeLink>>({ queryKey, exact: true });
+  const current = query?.state.data;
+  const denial = client.getQueryData<SurveyReadDenial>(surveyKeys.resultsReadDenial(id));
+  if (!current || hasCurrentSurveyReadDenial(denial, readStartedAt) || withdrawsRecord(query?.state.error)) {
+    // A result already in flight cannot restore a withdrawn shared answer.
+    return data;
+  }
+  const version = Date.parse(data.updated_at);
+  const currentVersion = Date.parse(current.data.updated_at);
+  if (
+    currentVersion < version ||
+    (currentVersion === version && current.readStartedAt < readStartedAt)
+  ) {
+    // The shared fetch may have captured its response before this one completed.
+    void client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData<SurveyRead<SurveyDetailWithOutcomeLink>>(queryKey, { data, readStartedAt });
+  }
+  return data;
+}
+
 export function useSurvey(id: string) {
   const denial = useSurveyReadDenial(id);
-  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailDto>) => {
+  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailWithOutcomeLink>) => {
     if (
       data.result_availability !== undefined &&
       hasCurrentSurveyReadDenial(denial, readStartedAt)
@@ -208,110 +282,127 @@ export function useSurvey(id: string) {
   }, [denial]);
   return useTrackedSurveyRead(id, {
     queryKey: surveyKeys.detail(id),
-    queryFn: async ({ signal }) =>
-      (await apiRequest<SurveyDetailDto>(
-        'GET',
-        apiPath`/surveys/${id}`,
-        withRequestedId(surveyDetailDtoSchema, id),
-        { signal },
-      )).data,
+    queryFn: ({ signal }) => readSurveyDetail(id, signal),
     enabled: Boolean(id),
     retry: false,
-    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailDto>>(),
     select,
   });
 }
 
 export function useCreateSurvey() {
   const queryClient = useQueryClient();
-  const attempt = useRef<{ serialized: string; key: string } | null>(null);
+  const key = useRef<string | null>(null);
   const mutation = useMutation<Survey, ApiError, CreateSurveyInput>({
+    networkMode: 'always',
     mutationFn: async (body) => {
-      const serialized = JSON.stringify(body);
-      if (attempt.current?.serialized !== serialized) {
-        attempt.current = { serialized, key: mintIdempotencyKey() };
-      }
+      key.current ??= mintIdempotencyKey();
       return (
         await apiRequest('POST', '/surveys', surveyDtoSchema, {
           body,
-          idempotencyKey: attempt.current.key,
+          idempotencyKey: key.current,
         })
       ).data;
     },
     onSuccess: () => {
-      attempt.current = null;
+      key.current = null;
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
       void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
     },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
+    },
   });
   const resetMutation = mutation.reset;
-  const reset = useCallback(() => {
-    attempt.current = null;
+  const clearError = useCallback(() => {
     resetMutation();
   }, [resetMutation]);
-  return { ...mutation, reset };
+  const reset = useCallback(() => {
+    key.current = null;
+    resetMutation();
+  }, [resetMutation]);
+  return { ...mutation, clearError, reset };
 }
-type SurveyQuestionResponse = { id: string };
+export const SURVEY_WRITE_TIMEOUT_MS = 30_000;
 
-function useSurveyStatusMutation(surveyId: string, target: 'open' | 'close') {
+function createWriteTimeout(timeoutMs = SURVEY_WRITE_TIMEOUT_MS): {
+  signal: AbortSignal;
+  clear: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+  };
+}
+
+function invalidateSurveyWriteDependencies(queryClient: QueryClient, surveyId: string): void {
+  void queryClient.invalidateQueries({
+    queryKey: surveyKeys.list,
+    // This detail is read by the attempt that owns the write. Related observers keep their usual refresh.
+    predicate: ({ queryKey }) => queryKey.length !== 2 || queryKey[1] !== surveyId,
+  });
+  void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+}
+
+export function useSaveSurveyDraft(surveyId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<undefined, ApiError, { body: DraftSaveInput; ifMatch: string }>({
+    mutationKey: surveyKeys.write(surveyId),
+    networkMode: 'always',
+    mutationFn: async ({ body, ifMatch }) => {
+      const { signal, clear } = createWriteTimeout();
+      try {
+        await apiRequest(
+          'PUT',
+          apiPath`/surveys/${surveyId}/draft`,
+          withRequestedId(surveyDraftDetailDtoSchema, surveyId),
+          { body, ifMatch, signal },
+        );
+        return undefined;
+      } finally {
+        clear();
+        invalidateSurveyWriteDependencies(queryClient, surveyId);
+      }
+    },
+  });
+}
+
+export function useOpenSurvey(surveyId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<undefined, ApiError, { ifMatch?: string } | undefined>({
+    mutationKey: surveyKeys.write(surveyId),
+    networkMode: 'always',
+    mutationFn: async (vars) => {
+      const { signal, clear } = createWriteTimeout();
+      try {
+        await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/open`, {
+          ...(vars?.ifMatch ? { ifMatch: vars.ifMatch } : {}),
+          signal,
+        });
+        return undefined;
+      } finally {
+        clear();
+        invalidateSurveyWriteDependencies(queryClient, surveyId);
+      }
+    },
+  });
+}
+
+export function useCloseSurvey(surveyId: string) {
   const queryClient = useQueryClient();
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- react-query's `void` variables type makes mutate() take no argument; `undefined` would force mutate(undefined) at every call site (the former Biome rule allowed void call-site type arguments)
   return useMutation<Survey, ApiError, void>({
     mutationFn: async () =>
-      (await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/${segment(target)}`)).data,
+      (await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/${segment('close')}`)).data,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
       void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
     },
   });
-}
-
-export const useOpenSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'open');
-export const useCloseSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'close');
-
-export function useSurveyQuestionMutations(surveyId: string) {
-  const queryClient = useQueryClient();
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
-    void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
-  };
-  const create = useMutation({
-    mutationFn: async ({ body, idempotencyKey }: { body: QuestionInput; idempotencyKey: string }) =>
-      (await apiClient<SurveyQuestionResponse>('POST', apiPath`/surveys/${surveyId}/questions`, { body, idempotencyKey }))
-        .data,
-    onSuccess: invalidate,
-  });
-  const update = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: QuestionInput }) =>
-      (
-        await apiClient<SurveyQuestionResponse>('PATCH', apiPath`/surveys/${surveyId}/questions/${id}`, {
-          body,
-        })
-      ).data,
-    onSuccess: invalidate,
-  });
-  const remove = useMutation({
-    mutationFn: async (id: string) =>
-      (await apiClient<SurveyQuestionResponse>('DELETE', apiPath`/surveys/${surveyId}/questions/${id}`))
-        .data,
-    onSuccess: invalidate,
-  });
-  const updateSurvey = useMutation({
-    mutationFn: async (body: SurveyPatchInput) =>
-      (await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}`, { body })).data,
-    onSuccess: invalidate,
-  });
-  const reorder = useMutation({
-    mutationFn: async (questionIds: string[]) =>
-      (
-        await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}/questions/reorder`, {
-          body: { question_ids: questionIds },
-        })
-      ).data,
-    onSuccess: invalidate,
-  });
-  return { create, update, remove, updateSurvey, reorder };
 }
 
 export function useSurveyTemplates(system: string, enabled: boolean) {

@@ -9,6 +9,9 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { surveyResultsReadDenialKeys } from './resultsReadDenialDefaults';
+
+export { registerSurveyQueryDefaults, surveyResultsReadDenialKeys } from './resultsReadDenialDefaults';
 
 // Order starts and denials even when TanStack records them in the same millisecond.
 let readOrder = 0;
@@ -154,18 +157,6 @@ export function publishSurveyReadDisagreement(queryClient: QueryClient, surveyId
 
 export function publishSurveyPersonalLoss(queryClient: QueryClient, surveyId: string, attemptStartedAt: number): void {
   publishSurveyReadMarker(queryClient, surveyId, { personalLossAt: attemptStartedAt });
-}
-
-/** Per-Survey marker keys; the marker carries no response data. */
-export const surveyResultsReadDenialKeys = {
-  prefix: ['surveys', 'results-read-denial'] as const,
-  bySurvey: (surveyId: string) => ['surveys', 'results-read-denial', surveyId] as const,
-};
-
-export function registerSurveyQueryDefaults(queryClient: QueryClient): void {
-  queryClient.setQueryDefaults(surveyResultsReadDenialKeys.prefix, {
-    gcTime: Number.POSITIVE_INFINITY,
-  });
 }
 
 type ReadError = Pick<SurveyReadQuery<unknown>, 'error' | 'errorUpdatedAt'>;

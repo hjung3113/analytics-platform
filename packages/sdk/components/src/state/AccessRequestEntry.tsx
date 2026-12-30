@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Re
 import type { IdSet, PermissionRequestTarget } from '@ap/contracts';
 import { PlatformLink, useI18n, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
 import { useHostPlatformSelector, useHostPlatformSelectorOptional } from '@ap/kernel/host';
-import { Button, StatusBadge } from '@ap/ui';
+import { Button, StatusBadge, isFocusUnclaimed } from '@ap/ui';
 import { pageFallbackTarget } from './pageFocus';
 import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequestState';
 
@@ -72,7 +72,7 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
     // The dialog's close autofocus returns to the opener only while it is still in the page; a pending replacement is gone,
     // so settle on the surviving status action once that autofocus has run (two timers: it is scheduled the same way).
     if (!next) later(() => {
-      if (!isFocusLost()) return;
+      if (!isFocusUnclaimed()) return;
       const target = holder.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)') ?? pageFallbackTarget(anchor.current);
       target?.focus({ preventScroll: true });
     });
@@ -83,12 +83,12 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
     return () => {
       // Owned only while focus is really the entry's: on its action, or in its open (portaled) dialog. An open dialog alone is
       // not ownership: focus the user moved elsewhere stays where it is.
-      const inDialog = openRef.current && (dialogFocus.current || isFocusLost());
+      const inDialog = openRef.current && (dialogFocus.current || isFocusUnclaimed());
       if (!element?.contains(document.activeElement) && !inDialog) return;
       // Resolved now: the entry is detached by the time the deferred focus runs.
       const target = pageFallbackTarget(marker ?? element);
       target?.focus({ preventScroll: true });
-      if (inDialog) later(() => { if (isFocusLost()) target?.focus({ preventScroll: true }); });
+      if (inDialog) later(() => { if (isFocusUnclaimed()) target?.focus({ preventScroll: true }); });
     };
   }, []);
   const { Pending, Dialog } = slot;
@@ -102,7 +102,6 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
 /** What a place needs to word its message by the read: the sentence while the read checks or after it failed. */
 export type AccessRequestEntryRead = { readMessage: string | undefined };
 
-const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
 // After the dialog's own close autofocus, which Radix schedules in a timer from its unmount.
 const later = (run: () => void) => { setTimeout(() => setTimeout(run)); };
 

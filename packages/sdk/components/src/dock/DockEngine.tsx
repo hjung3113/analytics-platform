@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { cn } from '@ap/ui';
+import { cn, listenForFocusClaim } from '@ap/ui';
 import { flushSync } from 'react-dom';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -12,7 +12,7 @@ import { DockSeparators } from './DockSeparators';
 import { DockSurface } from './DockSurface';
 import { useOutsidePlaces } from './outsideContent';
 import { PanelHost } from './PanelHost';
-import { RetainedPanel } from './RetainedPanel';
+import { RetainedPanels } from './RetainedPanel';
 import { DOCK_SURFACE_CLASS } from './dockPresentation';
 import { dockTabById, DOCK_MOVE_POSITIONS, movableDockTab, ownedDockElements, type MoveEdit } from './dockMoveGeometry';
 import { topLevelRows } from './displayModel';
@@ -85,6 +85,7 @@ export default function DockEngine(props: DockEngineProps) {
   const m = useMessages(DOCK_MESSAGES);
   const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
+  const parking = useRef<HTMLDivElement>(null);
   const size = useRef<{ width: number; height: number } | null>(null);
   const wasMaximized = useRef<string | null>(maximizedPanelId);
   const shownReveal = useRef<DockEngineProps['reveal']>(null);
@@ -105,11 +106,10 @@ export default function DockEngine(props: DockEngineProps) {
     const element = surface.current;
     if (focusedGroup === undefined || !element) return;
     // A disabled control drops focus to the body without leaving the group; clear once focus lands outside.
-    const onFocusIn = (event: FocusEvent) => {
-      if (!ownsDockFocus(event.target, containerRef.current)) setFocusedGroup(undefined);
+    const onFocusIn = (target: Element) => {
+      if (!ownsDockFocus(target, containerRef.current)) setFocusedGroup(undefined);
     };
-    element.ownerDocument.addEventListener('focusin', onFocusIn, true);
-    return () => { element.ownerDocument.removeEventListener('focusin', onFocusIn, true); };
+    return listenForFocusClaim(element.ownerDocument, onFocusIn);
   }, [focusedGroup, containerRef]);
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
@@ -117,6 +117,10 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry, floating?.peekEdge),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, floating?.peekEdge, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
+  const { floatingGroups, floatingSlots } = useMemo(() => {
+    const floatingGroups = groups.filter(entry => entry.float);
+    return { floatingGroups, floatingSlots: floatingGroups.map(entry => entry.key) };
+  }, [groups]);
   useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -164,9 +168,26 @@ export default function DockEngine(props: DockEngineProps) {
     () => (rows ? JSON.stringify([topLevelRows(layout).map(panelOrder), rows.heights, rows.minimums]) : ''),
     [layout, rows],
   );
-  useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
+  // A peek has no float drag or resize handles; closing it on an outside press must not cancel a floating drag that press started.
+  const peekId = floating?.peekId;
+  const draggableFloats = useMemo(
+    () => (floating?.panels ?? []).filter(panel => panel.panelId !== peekId),
+    [floating?.panels, peekId],
+  );
+  const floatGeneration = useMemo(
+    () => JSON.stringify([
+      drawing,
+      minPanelSize,
+      panels.filter(({ id }) => id !== peekId).map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]),
+      draggableFloats,
+    ]),
+    [drawing, minPanelSize, panels, peekId, draggableFloats],
+  );
+  useDockFloat(surface, props.readOnly || !draggableFloats.length, layoutScope, props.gestureScope, floatGeneration, panelMap, minPanelSize, edit);
+  // A host that renders the cards owns the edit of the layout it offered at the press.
+  const gestureEdit = outside ? onEdit : edit;
   const commitDrop = (drop: MoveEdit) => {
-    flushSync(() => edit(drop));
+    flushSync(() => gestureEdit(drop));
     const [panelId] = drop.panels;
     const root = containerRef.current;
     if (panelId && root) {
@@ -179,7 +200,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { pressSash, pressRow } = useDockSash({
     root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
-    enabled: movable, visible, onEdit: edit,
+    enabled: movable, visible, onEdit: gestureEdit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope, gestureScope: props.gestureScope }),
@@ -225,7 +246,7 @@ export default function DockEngine(props: DockEngineProps) {
   }, [pressPointerMove, press, containerRef]);
   const renderGroup = (entry: (typeof groups)[number]) => <DockGroup key={entry.key} entry={entry} title={title} source={source} a11y={tabA11y}
         focused={focusedGroup === entry.key} movable={movable} floatMovable={!props.readOnly} pointerMove={pointerMove !== undefined}
-        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined} bottomInset={rows?.bottomInset}
+        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined} bottomInset={rows?.bottomInset} bottomPeekMaxHeight={rows?.bottomPeekMaxHeight}
         chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
         activate={props.onTabSelect}
         register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId} contentId={outside?.elementId}
@@ -274,6 +295,14 @@ export default function DockEngine(props: DockEngineProps) {
     const tab = targetId && dockTabById(root, targetId);
     if (tab) revealDockGroup(tab);
   };
+  const bodies = new Map<string, { slot: string; body: ReactNode; groupHidden?: boolean }>();
+  if (!outside) for (const panel of panels) {
+    const owner = owners.get(panel.id);
+    if (!owner) continue;
+    bodies.set(panel.id, { slot: owner.key, groupHidden: owner.hidden, body: <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)}
+      mergeChartHead={mergeChartHead} geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
+      fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} /> });
+  }
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
       className={`${DOCK_SURFACE_CLASS} ${rows ? 'h-(--dock-rows-box)' : 'h-full'} w-full`}
@@ -283,27 +312,16 @@ export default function DockEngine(props: DockEngineProps) {
         if (!ownsDockFocus(event.target, containerRef.current)) return;
         setFocusedGroup(event.target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
       }}
-      onKeyUp={event => {
-        if (event.key !== 'Tab' || !ownsDockFocus(event.target, containerRef.current)) return;
-        if (event.target instanceof HTMLElement) revealDockGroup(event.target);
-      }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;
         // Disabling the focused control fires focusout with no target after the commit; keep the group active.
         if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
         setFocusedGroup(undefined);
       }}>
+      {!outside && <div ref={parking} data-dock-parking aria-hidden="true" />}
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
-      {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
-      {!outside && panels.map(panel => {
-        const owner = owners.get(panel.id);
-        if (owner === undefined) return null;
-        return <RetainedPanel key={panel.id} slot={() => slots.current.get(owner.key)}>
-          <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)} mergeChartHead={mergeChartHead}
-            geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
-            fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} />
-        </RetainedPanel>;
-      })}
+      {!!floatingGroups.length && <div data-dock-floats>{floatingGroups.map(renderGroup)}</div>}
+      {!outside && <RetainedPanels floatingSlots={floatingSlots} parking={parking} slot={key => slots.current.get(key)} panels={bodies} />}
       <div ref={native.preview} data-dock-native-target hidden />
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below style={rows.bottomInset ? { '--dock-drop-bottom': `${rows.bottomInset}px` } as CSSProperties : undefined}

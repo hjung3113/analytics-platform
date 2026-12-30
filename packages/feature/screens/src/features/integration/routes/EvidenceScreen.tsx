@@ -1,6 +1,7 @@
 import { PermissionDeniedCard } from '../../../components/PermissionDeniedCard';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { rereadFailure, RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
 import { useMeBridge } from '../../../lib/api/me';
 import { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from '../../../lib/copy/enum-labels';
@@ -11,6 +12,7 @@ import { useIsArchivedSystem } from '../../../lib/cross-system/useIsArchivedSyst
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { EvidenceInventoryItem, ListEvidenceInventoryResponse } from '@ap/feature-shared';
 import {
   Button,
@@ -19,7 +21,7 @@ import {
   SearchInput,
   Skeleton,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
@@ -73,7 +75,7 @@ export function EvidenceScreen({ capability = 'finding.read', renderDetail }: Ev
   const { search, write } = useHostSearchWriter('/integration/evidence', validateEvidenceSearch);
   const me = useMeBridge();
   const context = JSON.stringify([search.managedSystem, search.source, search.q]);
-  if (!me.isSuccess || me.isError)
+  if (!me.data || withdrawsRecord(me.error))
     return (
       <ListShell
         list={
@@ -85,13 +87,14 @@ export function EvidenceScreen({ capability = 'finding.read', renderDetail }: Ev
         }
       />
     );
-  const viewer = `${me.data.workspace_id}:${me.data.actor.id}:${me.data.actor.role_level}:${me.dataUpdatedAt}`;
+  const viewer = `${me.data.workspace_id}:${me.data.actor.id}:${me.data.actor.role_level}`;
   return (
     <EvidenceSession
       key={`${viewer}:${context}`}
       search={search}
       write={write}
       viewer={viewer}
+      sessionFailure={rereadFailure(me)}
       capability={capability}
       renderDetail={renderDetail}
     />
@@ -102,26 +105,20 @@ function EvidenceSession({
   search,
   write,
   viewer,
+  sessionFailure,
   capability,
   renderDetail,
 }: {
   search: Search;
   write: (update: (previous: Search) => Search, options?: { replace?: boolean }) => void;
   viewer: string;
+  sessionFailure: RereadFailure | null;
   capability: string;
   renderDetail: EvidenceScreenProps['renderDetail'];
 }) {
   const [draft, setDraft] = useState(search.q ?? '');
-  const [refresh, setRefresh] = useState(0);
   const [manualRefresh, setManualRefresh] = useState(false);
-  const [pages, setPages] = useState<{
-    refresh: number;
-    root: string;
-    entries: Map<
-      string,
-      { response: ListEvidenceInventoryResponse; items: EvidenceInventoryItem[] }
-    >;
-  }>({ refresh, root: search.cursor ?? '', entries: new Map() });
+  const [paging, setPaging] = useState({ root: search.cursor, cursor: search.cursor });
   const [withdrawn, setWithdrawn] = useState(
     new Map<string, { item: EvidenceInventoryItem | 'gone'; updatedAt: number }>(),
   );
@@ -129,24 +126,20 @@ function EvidenceSession({
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
   const searchRef = useRef<HTMLDivElement>(null);
-  const list = useQuery({
+  const list = useInfiniteQuery({
     queryKey: [
-      ...evidenceInventoryQueryKey(),
-      viewer,
-      refresh,
-      'list',
-      search.managedSystem,
-      search.source,
-      search.q,
-      search.cursor,
+      ...evidenceInventoryQueryKey(), viewer, 'list',
+      search.managedSystem, search.source, search.q, paging.root,
     ],
-    queryFn: ({ signal }) =>
+    initialPageParam: paging.root,
+    getNextPageParam: (page: ListEvidenceInventoryResponse) => page.page.has_more ? page.page.cursor : undefined,
+    queryFn: ({ pageParam, signal }): Promise<ListEvidenceInventoryResponse> =>
       fetchEvidenceInventory(
         {
           ...(search.managedSystem ? { managedSystem: search.managedSystem } : {}),
           ...(search.source ? { source: search.source } : {}),
           ...(search.q ? { q: search.q } : {}),
-          ...(search.cursor !== undefined ? { cursor: search.cursor } : {}),
+          ...(pageParam !== undefined ? { cursor: pageParam } : {}),
         },
         signal,
       ),
@@ -154,11 +147,24 @@ function EvidenceSession({
     gcTime: 0,
     staleTime: 0,
   });
+  const pageIndex = list.data?.pageParams.indexOf(search.cursor) ?? -1;
+  const nextCursor = list.data?.pages.at(-1)?.page.cursor;
+  const advancing = pageIndex < 0 && nextCursor !== undefined && search.cursor === nextCursor;
+  const listFailed = list.isError && (!list.isFetchNextPageError || advancing);
+  if (paging.cursor !== search.cursor) {
+    setPaging({
+      cursor: search.cursor,
+      root: pageIndex >= 0 || advancing ? paging.root : search.cursor,
+    });
+  }
+  const { fetchNextPage } = list;
+  useEffect(() => {
+    if (advancing) void fetchNextPage({ cancelRefetch: false });
+  }, [advancing, fetchNextPage, search.cursor]);
   const detail = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
       viewer,
-      refresh,
       'detail',
       search.managedSystem,
       search.source,
@@ -172,26 +178,6 @@ function EvidenceSession({
     gcTime: 0,
     staleTime: 0,
   });
-  const [wasFetching, setWasFetching] = useState(false);
-  if (wasFetching !== list.isFetching) {
-    setWasFetching(list.isFetching);
-    if (list.isFetching && list.data && !manualRefresh)
-      setPages({ refresh, root: search.cursor ?? '', entries: new Map() });
-  }
-  const pageKey = search.cursor ?? '';
-  // Keep successful earlier pages for a load-more retry. No previous session/scope
-  // state survives the keyed session, and failed reauthorization hides all content.
-  if (pages.refresh !== refresh && !manualRefresh)
-    setPages({ refresh, root: pageKey, entries: new Map() });
-  else if (
-    list.isSuccess &&
-    !list.isFetching &&
-    pages.entries.get(pageKey)?.response !== list.data
-  ) {
-    const entries = pages.refresh === refresh ? new Map(pages.entries) : new Map();
-    entries.set(pageKey, { response: list.data, items: list.data.items });
-    setPages({ refresh, root: pages.refresh === refresh ? pages.root : pageKey, entries });
-  }
   // Withdrawal outlives selection and page responses, but resets with this keyed
   // session/scope. Only a newer successful detail read may restore available text.
   if (search.selected && !detail.isFetching) {
@@ -216,7 +202,7 @@ function EvidenceSession({
     const error = list.error;
     const fields = error instanceof ApiError ? error.detail?.fields : undefined;
     if (
-      pages.entries.size === 0 &&
+      list.data === undefined &&
       search.cursor !== undefined &&
       error instanceof ApiError &&
       error.status === 422 &&
@@ -231,7 +217,7 @@ function EvidenceSession({
     ) {
       write((previous) => ({ ...previous, cursor: undefined }), { replace: true });
     }
-  }, [list.error, write, pages.entries.size, search.cursor]);
+  }, [list.error, list.data, write, search.cursor]);
   useEffect(() => {
     if (manualRefresh && !list.isPending && !list.isFetching && !detail.isFetching)
       setManualRefresh(false);
@@ -242,7 +228,7 @@ function EvidenceSession({
   const scopedPermission = useScopedEmptyListPermission({
     capability,
     managedSystemId: listSystemId(search.managedSystem),
-    empty: list.isSuccess && list.data.items.length === 0,
+    empty: list.isSuccess && list.data.pages.every(page => page.items.length === 0),
     recheckPolicy: 'hold-request',
   });
   const { denied: listBlocked, cardProps, keptSystemId } = useListDenial({
@@ -260,38 +246,18 @@ function EvidenceSession({
     rows.current.clear();
     origin.current = null;
   }, [blocked]);
-  const visiblePages: {
-    response: ListEvidenceInventoryResponse;
-    items: EvidenceInventoryItem[];
-  }[] = [];
-  const visited = new Set<string>();
-  // Keep the loaded chain's root as load more advances the URL; a loaded first
-  // page takes precedence. The root shares the existing page-cache lifetime.
-  let cursor: string | undefined = pages.entries.has('') ? '' : pages.root;
-  while (cursor !== undefined && !visited.has(cursor)) {
-    const page = pages.entries.get(cursor);
-    if (!page) break;
-    visited.add(cursor);
-    visiblePages.push(page);
-    if (cursor === pageKey) break;
-    cursor = page.response.page.cursor;
-  }
-  const lastPage = visiblePages.at(-1)?.response.page;
-  const items =
-    blocked || (pages.refresh !== refresh && !manualRefresh)
-      ? []
-      : [
-          ...new Map(
-            visiblePages
-              .flatMap((page) =>
-                page.items.flatMap((item) => {
-                  const replacement = withdrawn.get(item.id)?.item;
-                  return replacement === 'gone' ? [] : [replacement ?? item];
-                }),
-              )
-              .map((item) => [item.id, item]),
-          ).values(),
-        ];
+  const visiblePages = list.data?.pages.slice(0, pageIndex < 0 ? undefined : pageIndex + 1) ?? [];
+  const lastPage = visiblePages.at(-1)?.page;
+  const items = blocked ? [] : [
+    ...new Map(visiblePages.flatMap(page => page.items.flatMap(item => {
+      const replacement = withdrawn.get(item.id)?.item;
+      return replacement === 'gone' ? [] : [replacement ?? item];
+    })).map(item => [item.id, item])).values(),
+  ];
+  const retryList = () => {
+    if (list.isFetchNextPageError && advancing) void fetchNextPage();
+    else void list.refetch();
+  };
   const filtered = Boolean(search.source || search.q);
   function changeFilter(next: Search) {
     write(() => ({ ...next, cursor: undefined }));
@@ -308,7 +274,7 @@ function EvidenceSession({
     (row ?? searchRef.current?.querySelector<HTMLInputElement>('input'))?.focus();
     origin.current = null;
   }, [search.selected]);
-  const safeDetail = !blocked && !detail.isFetching && !detail.isError ? detail.data : undefined;
+  const safeDetail = !blocked ? detail.data : undefined;
   return (
     <>
       <ListShell
@@ -337,7 +303,7 @@ function EvidenceSession({
                   }
                   action={
                     <fieldset disabled={blocked} className="flex items-center gap-2">
-                      <div ref={searchRef}>
+                      <div ref={searchRef} tabIndex={-1}>
                         <SearchInput
                           placeholder={COPY.search}
                           value={draft}
@@ -356,7 +322,8 @@ function EvidenceSession({
                         disabled={manualRefresh}
                         onClick={() => {
                           setManualRefresh(true);
-                          setRefresh((value) => value + 1);
+                          retryList();
+                          if (search.selected) void detail.refetch();
                         }}
                       >
                         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -365,12 +332,15 @@ function EvidenceSession({
                     </fieldset>
                   }
                 />
+                {sessionFailure && (
+                  <RereadFailedNotice failure={sessionFailure} detailRef={searchRef} framed />
+                )}
                 <p className="border-b border-border-subtle px-5 py-3 text-xs text-text-muted">
                   {COPY.description}
                 </p>
               </>
             )}
-            {!blocked && search.cursor && !pages.entries.has('') && items.length > 0 && (
+            {!blocked && search.cursor && paging.root !== undefined && items.length > 0 && (
               <div className="px-5 py-2">
                 <Button
                   variant="subtle"
@@ -407,11 +377,11 @@ function EvidenceSession({
                 title={COPY.error}
                 action={{ label: COPY.retry, onClick: scopedPermission.retry }}
               />
-            ) : list.isError && items.length === 0 ? (
+            ) : listFailed && items.length === 0 ? (
               <ListStateMessage
                 variant="error"
                 title={COPY.error}
-                action={{ label: COPY.retry, onClick: () => void list.refetch() }}
+                action={{ label: COPY.retry, onClick: retryList }}
               />
             ) : items.length === 0 ? (
               filtered && search.source && search.q ? (
@@ -476,7 +446,7 @@ function EvidenceSession({
                     key={item.id}
                     item={item.id === search.selected && safeDetail ? safeDetail : item}
                     loading={
-                      !manualRefresh &&
+                      !manualRefresh && !safeDetail &&
                       item.id === search.selected &&
                       (detail.isPending || detail.isFetching || detail.isError)
                     }
@@ -492,15 +462,15 @@ function EvidenceSession({
                   />
                 ))
             )}
-            {!blocked && items.length > 0 && list.isError && (
+            {!blocked && items.length > 0 && listFailed && (
               <ListStateMessage
                 variant="error"
                 title={COPY.moreError}
-                action={{ label: COPY.retry, onClick: () => void list.refetch() }}
+                action={{ label: COPY.retry, onClick: retryList }}
               />
             )}
             {!blocked && scopedPermission.state !== 'checking' && scopedPermission.state !== 'error'
-              && items.length > 0 && !list.isError && lastPage?.has_more && (
+              && items.length > 0 && !listFailed && lastPage?.has_more && (
               <div className="p-4">
                 <Button
                   variant="subtle"
@@ -519,7 +489,7 @@ function EvidenceSession({
         ? renderDetail(
             buildEvidencePanelParts({
               item: safeDetail,
-              loading: !blocked && (detail.isPending || detail.isFetching),
+              loading: !blocked && !safeDetail && (detail.isPending || detail.isFetching),
               error: blocked ? (list.error ?? detail.error) : detail.error,
               mismatch: Boolean(safeDetail && !matches(safeDetail, search)),
               onClose: close,

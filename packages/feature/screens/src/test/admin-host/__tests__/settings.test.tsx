@@ -40,6 +40,11 @@ function installFetch(options: {
   permissionSelfApproval?: 'allowed' | 'forbidden';
   onPatch?: (body: unknown) => void;
 }) {
+  let currentSettings = {
+    ...resolvedSettings,
+    permission_self_approval:
+      options.permissionSelfApproval ?? resolvedSettings.permission_self_approval,
+  };
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url.includes('/me/permissions/check')) {
@@ -55,11 +60,7 @@ function installFetch(options: {
     if (url === '/workspace/settings' && (!init?.method || init.method === 'GET')) {
       return jsonResponse(
         options.settingsStatus === undefined || options.settingsStatus === 200
-          ? {
-              ...resolvedSettings,
-              permission_self_approval:
-                options.permissionSelfApproval ?? resolvedSettings.permission_self_approval,
-            }
+          ? currentSettings
           : { code: 'internal.unexpected', message: 'nope' },
         options.settingsStatus ?? 200,
       );
@@ -67,12 +68,11 @@ function installFetch(options: {
     if (url === '/workspace/settings' && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body));
       options.onPatch?.(body);
-      return jsonResponse(
-        options.patchStatus === undefined || options.patchStatus === 200
-          ? { ...resolvedSettings, ...body }
-          : { code: 'internal.unexpected', message: 'nope' },
-        options.patchStatus ?? 200,
-      );
+      if (options.patchStatus === undefined || options.patchStatus === 200) {
+        currentSettings = { ...currentSettings, ...body };
+        return jsonResponse(currentSettings, 200);
+      }
+      return jsonResponse({ code: 'internal.unexpected', message: 'nope' }, options.patchStatus);
     }
     return jsonResponse({ code: 'internal.unexpected', message: 'not mocked' }, 500);
   }) as typeof globalThis.fetch;

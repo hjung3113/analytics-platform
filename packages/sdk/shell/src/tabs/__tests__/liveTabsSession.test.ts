@@ -31,6 +31,34 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs).toEqual(closed);
   });
 
+  it('keeps the promoted first id on both open and recently closed sheets after reload', () => {
+    const { result } = renderHook(() => useLiveTabs(OWNER));
+    const tab = 'b';
+    const promoted = showTab(two(), { tab, screens: [side], first: 'side' });
+    act(() => { result.current.update(() => promoted); });
+    const reloaded = reload().result;
+    expect(reloaded.current.tabs?.board.sheets.find(sheet => sheet.id === tab)?.first).toBe('side');
+    const closed = closeTab(promoted, tab)!.tabs;
+    act(() => { reloaded.current.update(() => closed); });
+    expect(reload().result.current.tabs?.closed[0]?.sheet.first).toBe('side');
+  });
+
+  it.each(['missing original', 'mismatched first'])('drops unreadable promotion fields (%s)', kind => {
+    const tab = 'b';
+    const listed = two();
+    const promoted = showTab(listed, { tab, screens: [side], first: 'side' });
+    const sheet = promoted.board.sheets.find(one => one.id === tab)!;
+    const { first, originalPane, ...plain } = sheet;
+    const malformed = kind === 'missing original' ? { ...plain, first } : { ...plain, first: 'other', originalPane };
+    const board = { ...promoted.board, sheets: promoted.board.sheets.map(one => one.id === tab ? malformed : one) };
+    sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, board, closed: [] }));
+    const restored = reload().result.current.tabs?.board.sheets.find(one => one.id === tab);
+    expect(restored?.first).toBeUndefined();
+    expect(restored?.originalPane).toBeUndefined();
+    expect(restored?.panes).toEqual(plain.panes);
+    expect(restored?.tree).toEqual(plain.tree);
+  });
+
   it('keeps its own list in each window, and out of the saved board', () => {
     const board = updateBoardSession('u1', '시트', () => ({ ...freshBoard('시트') })).board;
     const saved = localStorage.getItem('platform:board:v2:u1');
@@ -89,13 +117,19 @@ describe('the live tabs of a window (#4523)', () => {
     it.each([
       ['three screens', 3, 2],
       ['eight screens', 8, 3],
-    ] as const)('keeps a tab of %s across a reload, and keeps an empty side pane in a three-pane sheet', (_label, count, v) => {
+    ] as const)('keeps a tab of %s across a reload, and turns the empty side panes of a legacy three-pane sheet into remembered arrangements', (_label, count, v) => {
       const sheet = wide('w', count);
       const saved = { board: { ...list.board, v, sheets: [...list.board.sheets, sheet] }, closed: [] };
       expect(stored(saved)?.board.sheets.find(({ id }) => id === 'w')).toEqual(sheet);
       if (count === 3) {
         const onlyFirst = { ...sheet, panes: sheet.panes.map((p, i) => (i === 0 ? p : { ...p, screen: null })) };
-        expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, onlyFirst] }, closed: [] })?.board.sheets.find(({ id }) => id === 'w')).toEqual(onlyFirst);
+        expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, onlyFirst] }, closed: [] })?.board.sheets.find(({ id }) => id === 'w')).toEqual({
+          ...sheet,
+          panes: [sheet.panes[0]],
+          tree: { type: 'group', panes: ['p1'], active: 'p1' },
+          // The whole old tree is kept once, and subsets are projected from it on demand.
+          arrangements: [sheet.tree],
+        });
       }
     });
 
@@ -168,7 +202,7 @@ describe('the live tabs of a window (#4523)', () => {
   });
 });
 
-it('restores a side screen home in the tab list and strips it from previous screens', () => {
+it('reads a tab list from a development build without restoring its record pointers', () => {
   const hosted = { ...side, home: { tab: 'origin-list', side: null } };
   const current = startTabs(null, { tab: 'host-list', screens: [screen('host-list'), hosted] });
   const sheet = current.board.sheets[0]!;
@@ -176,6 +210,7 @@ it('restores a side screen home in the tab list and strips it from previous scre
   const { result } = renderHook(() => useLiveTabs(OWNER));
   act(() => { result.current.update(() => ({ ...current, board: { ...current.board, sheets: [{ ...sheet, panes }] } })); });
   const restored = reload().result.current.tabs?.board.sheets[0]?.panes[1];
-  expect(restored).toMatchObject({ screen: hosted, previous: side });
+  expect(restored).toMatchObject({ screen: side, previous: side });
+  expect(restored?.screen).not.toHaveProperty('home');
   expect(restored?.previous).not.toHaveProperty('home');
 });

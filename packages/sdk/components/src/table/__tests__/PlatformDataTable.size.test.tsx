@@ -42,9 +42,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); restoreGeometry(); });
 
-function Harness({ user = adapter, rowAction }: { user?: typeof adapter; rowAction?: (row: Row, context: { compact: boolean }) => ReactNode } = {}) {
+function Harness({ user = adapter, rowAction, rowSize }: { user?: typeof adapter; rowAction?: (row: Row, context: { compact: boolean }) => ReactNode; rowSize?: 'dense' } = {}) {
   return <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={user} registry={registry}>
-    <PlatformDataTable<Row> title="설비 목록" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={load} filterKey="f" preferenceKey="size-test" pageSize={25} height={300} rowAction={rowAction}
+    <PlatformDataTable<Row> title="설비 목록" ariaLabel="table" columns={columns} getRowId={r => r.id} loadPage={load} filterKey="f" preferenceKey="size-test" pageSize={25} height={300} rowAction={rowAction} {...(rowSize ? { rowSize } : {})}
       export={{ rows: async () => ({ outcome: 'ok', assessments: [], trust: null, correlationId: 'c', data }) }} />
   </PlatformProvider></I18nProvider>;
 }
@@ -102,6 +102,19 @@ describe('PlatformDataTable table size (1217d)', () => {
     expect(cell('line').className).not.toContain(':h-6');
     expect(cell('line').className).not.toContain('[&_.t-mono]:');
     expect(header('qty').style.fontSize).toBe('');
+  });
+
+  it.each([['small', '24px'], ['normal', '28px'], ['large', '36px']] as const)('rowSize="dense" lowers the baseline the %s step starts from (#4922)', async (size, row) => {
+    localStorage.setItem(LOCAL_KEY, size);
+    render(<Harness rowSize="dense" />);
+    await screen.findByText(/1\/1/);
+    expect(section().style.getPropertyValue('--ap-table-row-h')).toBe(row);
+    for (const node of [cell('line'), header('line')]) {
+      expect(node).toHaveClass('min-h-(--ap-table-row-h)', 'px-3', 'py-0');
+      expect(node).not.toHaveClass('px-4');
+    }
+    expect(cell('line').className.includes(':h-6')).toBe(size !== 'large');
+    expect(cell('line')).toHaveClass('t-body');
   });
 
   it.each(['small', 'normal', 'large'] as const)('%s keeps every checkbox 14×14 (size-3.5) in the header and the rows', async size => {

@@ -8,7 +8,7 @@ import { useReadOnlyPreviewTabs, useTabDisplay, type TabDisplay } from '@ap/kern
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
-import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
+import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabInPlace, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import { RESIZE_END } from '../dock/panelGeometry';
@@ -39,11 +39,12 @@ import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { enterScope, type LayoutHandover } from './layoutHandover';
 import { applyCompactFronts, carryCompactFronts, compactFrontsOf, compactStateOf, nextCompactChosen, survivingCompactChosen, type CompactArrangement, type CompactEdit, type CompactFronts } from './compactEdit';
+import { WorkspacePrimaryStrip } from './WorkspacePrimaryStrip';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec } from './state/types';
-import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
+import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT, ROW_MIN_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
-import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
+import { alignUnderChrome, claimRowPlacement, claimScrollPadding, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './state/types';
 export type { PanelWorkspaceStorage } from './state/storage';
@@ -280,6 +281,12 @@ export type PanelWorkspaceProps = {
    * them all. A panel saved on an edge that is not enabled is in the hidden list and keeps that edge. Below 692px strips and floating are off.
    */
   edges?: PanelEdge[];
+  /**
+   * Stays under the page's sticky head once no more than its own height of the primary panel's group is left below that head, in Stack only and never
+   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page; where that is more than half of the visible height, or leaves no room for a peek above the bottom chips, there is no strip. The menu owns what it draws and the state of it, which must live above the
+   * workspace: the content is mounted only while the strip shows, and has no vertical scroll area of its own. `label` names the region.
+   */
+  primaryStrip?: { label: Text; height: number; render: () => ReactNode };
 };
 
 const DEFAULT_COMPACT_BELOW = 900;
@@ -300,6 +307,8 @@ const PEEK_TOP = 48;
 /** Body fallback for fill-height content, plus the workspace's single panel header. */
 const PEEK_BODY_FLOOR = 200;
 const PEEK_HEADER_HEIGHT = 42;
+/** px: the least a bottom peek keeps between the strip and the bottom chips: its header and some body. */
+const PEEK_LEAST = PEEK_HEADER_HEIGHT + 48;
 const bottomRowOf = (workspace: HTMLElement | null) => workspace?.querySelector<HTMLElement>(':scope > [data-workspace-edge-row="bottom"]') ?? null;
 /** px the bottom chips take from the height of the workspace, with the gap above them; 0 without them. Reads layout. */
 const bottomRowRoom = (workspace: HTMLElement | null) => {
@@ -320,14 +329,21 @@ const panelRemove = (id: string, primaryId: string, panel: PanelWorkspacePanel |
 const validViewport = (viewport: Viewport | null, { canMeasure, visible }: { canMeasure: boolean; visible: number | null }): Viewport | null =>
   canMeasure && viewport !== null && viewport.visible === visible ? viewport : null;
 
+/** px a strip may be high: as much as the least height of a row, so it never outgrows a workspace. */
+const isStripHeight = (height: number) => Number.isFinite(height) && height >= 1 && height <= ROW_MIN_HEIGHT;
+
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
   const { panels, awayPanels, presets, initialPreset, compactPreset, stackPreset, persistKey } = props;
   const hasCompactLayout = props.compactLayout !== undefined;
+  const stripHeight = props.primaryStrip?.height;
   const signature = JSON.stringify([panels.map(panel => [panel.id, panel.primary === true]), awayPanels, presets.map(preset => preset.id),
-    initialPreset, compactPreset, hasCompactLayout, stackPreset, persistKey]);
+    initialPreset, compactPreset, hasCompactLayout, stackPreset, persistKey, String(stripHeight)]);
+  /** StrictMode runs the effect twice for one mount. */
+  const checked = useRef<string | null>(null);
   useEffect(() => {
-    if (process.env.NODE_ENV === 'production') return;
+    if (process.env.NODE_ENV === 'production' || checked.current === signature) return;
+    checked.current = signature;
     const problems: string[] = [];
     if (panels.filter(panel => panel.primary).length !== 1) problems.push('exactly one panel must be primary (the first is used)');
     if (!WORKSPACE_ID.test(persistKey)) problems.push(`persistKey "${persistKey}" must match ${String(WORKSPACE_ID)}`);
@@ -340,6 +356,7 @@ function useDevChecks(props: PanelWorkspaceProps) {
     if (compactPreset !== undefined && !presets.some(preset => preset.id === compactPreset)) problems.push(`compactPreset "${compactPreset}" is not a preset`);
     if (compactPreset !== undefined && hasCompactLayout) problems.push('choose either compactPreset or compactLayout');
     if (stackPreset !== undefined && !presets.some(preset => preset.id === stackPreset)) problems.push(`stackPreset "${stackPreset}" is not a preset`);
+    if (stripHeight !== undefined && !isStripHeight(stripHeight)) problems.push(`primaryStrip height ${stripHeight} must be between 1 and ${ROW_MIN_HEIGHT} (no strip is shown)`);
     if (problems.length > 0) console.error(`[PanelWorkspace] ${problems.join('; ')}`);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` serialises exactly the inputs read above, so the check re-runs only when they change, not on every new array identity
   }, [signature]);
@@ -400,7 +417,7 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, primaryStrip, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const tabDisplay = useTabDisplay<CompactFronts>(`compact-front:${persistKey}`);
   const densePage = useCompactPageDensity();
@@ -1142,6 +1159,9 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return alignment;
   };
 
+  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes, and with bottom chips also room for a peek.
+  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible
+    && (bottomRoom === 0 || clearRow - primaryStrip.height >= PEEK_LEAST) ? primaryStrip.height : 0;
   const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, maxRow) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
@@ -1157,19 +1177,25 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       heights, minimums, maximum: clearRow,
       dropBelowLabel: m('workspaceDropBelow'),
       bottomInset: bottomRoom,
+      bottomPeekMaxHeight: Math.max(0, clearRow - stripHeight),
       maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, clearRow - maximizeChrome) : undefined,
     };
   }
 
-  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome. The CSS variable is defined below the scroll container, so px it is.
+  const cancelPrimaryFocus = useRef<(() => void) | null>(null);
+  const focusPrimaryInPlace = useCallback(() => {
+    cancelPrimaryFocus.current?.();
+    cancelPrimaryFocus.current = focusTabInPlace(() => root.current, () => [live.current.primaryId, live.current.maximizedId ?? live.current.primaryId]);
+  }, []);
+  // Passive: the strip's own clean-up may still ask for the focus while the workspace unmounts.
+  useEffect(() => () => { cancelPrimaryFocus.current?.(); }, []);
+  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome; the strip claims its own, and one that comes or goes has this claim look for the container again. The CSS variable is defined below the scroll container, so px it is.
   useLayoutEffect(() => {
     const element = root.current;
     const container = element && stackActive ? scrollContainerOf(element) : null;
     if (!element || !container) return;
-    const previous = container.style.scrollPaddingTop;
-    container.style.scrollPaddingTop = `${stickyChromeHeight(element.closest('[data-platform-page]'))}px`;
-    return () => { container.style.scrollPaddingTop = previous; };
-  }, [stackActive, visible]);
+    return claimScrollPadding(container, stickyChromeHeight(element.closest('[data-platform-page]')));
+  }, [stackActive, visible, stripHeight]);
 
   // Maximize in stack mode (D7): the box is the visible height under the toolbar and above the bottom chips, and the workspace top goes under the sticky chrome; restoring returns the scroll position.
   const hasRows = rows !== undefined;
@@ -1394,7 +1420,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
         hiddenIds={hiddenListIds} peekId={activePeek?.panelId} edgeOf={edgeOf} />
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
       {edgeSlot.host ? createPortal(topEdges, edgeSlot.host) : topEdges}
-      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1')}>
+      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1', stripHeight > 0 && 'relative')}>
         <div className={cn('grid min-w-0', hasRight ? 'grid-cols-[var(--workspace-free-start)_minmax(0,1fr)_var(--workspace-free-end)]' : 'grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1')}
           style={{ '--workspace-free-start': `${railPx('left')}px`, '--workspace-free-end': hasRight ? `${railPx('right')}px` : undefined } as CSSProperties}>
           {strip('left')}
@@ -1426,6 +1452,8 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
           </div>
           {strip('right')}
         </div>
+        {primaryStrip && stripHeight > 0 && stackActive && maximizedId === null && <WorkspacePrimaryStrip root={root} primaryId={primaryId}
+          label={tx(primaryStrip.label)} height={stripHeight} render={primaryStrip.render} onFocusLost={focusPrimaryInPlace} />}
       </div>
       {/* Never in the drill path row: that row is above the panels. */}
       {strip('bottom')}

@@ -3,6 +3,7 @@
 import { S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type ReactElement, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ const networkError: Answer = () => {
 };
 const approved: Answer = () => json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
 const notApproved: Answer = () => json({ state: 'blocked_non_requestable', decision: { allow: false } });
-const draft: Answer = () => json({ ...S1, id: DRAFT_ID, status: 'draft' });
+const draft: Answer = () => json({ ...S1, id: DRAFT_ID, status: 'draft', outcome_task_link: null });
 
 const PASSING: [string, Answer][] = [
   ['503', failWith(503)],
@@ -87,6 +88,7 @@ beforeEach(() => {
   title = null;
   meAnswer = null;
   client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } });
+  retireRefusedAnswers(client);
   installSurveysFetch();
   const base = globalThis.fetch;
   answers = { check: approved, survey: draft, me: networkError };
@@ -98,7 +100,14 @@ beforeEach(() => {
     if (url.pathname === '/me' && meAnswer !== null) return meAnswer();
     if (url.pathname === `/surveys/${DRAFT_ID}`) return answers.survey();
     if (url.pathname === `/surveys/${OTHER_ID}`) {
-      return json({ ...S1, id: OTHER_ID, status: 'draft', title: '다른 설문', primary_managed_system_id: OTHER_MS });
+      return json({
+        ...S1,
+        id: OTHER_ID,
+        status: 'draft',
+        title: '다른 설문',
+        primary_managed_system_id: OTHER_MS,
+        outcome_task_link: null,
+      });
     }
     return base(input, init);
   }));
@@ -195,17 +204,15 @@ describe('a read that is refused', () => {
     expect(document.body.textContent).not.toContain(TYPED);
   });
 
-  // Every screen shares the session read: the gate closes on its refusal, and the others keep the identity.
-  it.each([403, 404])('%s on /me leaves the identity in the cache', async (status) => {
+  it.each([403, 404])('%s on /me withdraws the shared identity through a later outage', async (status) => {
     await openWithDraft();
-    const session = client.getQueryData(KEYS.me);
-    expect(session).toBeDefined();
+    expect(client.getQueryData(KEYS.me)).toBeDefined();
     await reread('me', failWith(status));
     await waitFor(expectWithdrawn);
-    expect(client.getQueryData(KEYS.me)).toBe(session);
+    expect(client.getQueryData(KEYS.me)).toBeUndefined();
     await reread('me', failWith(503));
     expectWithdrawn();
-    expect(client.getQueryData(KEYS.me)).toBe(session);
+    expect(client.getQueryData(KEYS.me)).toBeUndefined();
   });
 
   it('a first /me that is refused shows the missing permission through a later 503, and an answer opens the editor', async () => {

@@ -21,7 +21,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { CHART_MESSAGES } from './messages';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useRangeBrush } from './useRangeBrush';
-import { LoadingBlock, StateMessage } from '../StateView';
+import { LoadingBlock, StateMessage } from '../state/StateMessage';
 import { ChartTrustFooter } from './analysisChartFrameParts';
 import { chartToolVariant } from './chartChrome';
 import { ChartExportMenu, ChartTableToggle } from './ChartInteractionToolbar';

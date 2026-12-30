@@ -309,7 +309,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   /** Ctrl/⌘+C belongs to the table only with a selection, focus in the table section, and nothing native to copy. */
   function shortcutApplies(target: EventTarget | null): boolean {
     if (input.withholding || !canExport || input.allSelection || selectedIds.length === 0 || overlayOpen.columns || overlayOpen.export) return false;
-    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [data-radix-popper-content-wrapper]')) return false;
+    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')) return false;
     if (target instanceof HTMLElement && target.isContentEditable) return false;
     return !(window.getSelection()?.toString());
   }

@@ -4,6 +4,7 @@ import { useI18n } from '@ap/kernel';
 import { BOARD_PATH, type HostPlatform, type PaneScreen } from '@ap/kernel/host';
 import {
   Button, DialogFooter, Label, RadioGroup, RadioGroupItem,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { MAX_SHEETS, openScreenInNewSheet, samePane, setPane, type Board } from './boardModel';
 import { matchesCopySource, screenCopySource, type CopySource } from './boardCopySource';
@@ -40,9 +41,9 @@ export default function OpenInBoardDialog({ platform, getCurrentPlatform, onClos
     const group = destinations.current;
     const dialog = group?.closest('[role="dialog"]');
     if (!group || !dialog) return;
-    const { activeElement, body } = group.ownerDocument;
+    const { activeElement } = group.ownerDocument;
     // Handoff after the loading controls disappear. Leave focus on any control that survived the handoff.
-    if (activeElement === dialog || activeElement === body) {
+    if (activeElement === dialog || isFocusUnclaimed(group.ownerDocument)) {
       group.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled)')?.focus({ preventScroll: true });
     }
   }, []);

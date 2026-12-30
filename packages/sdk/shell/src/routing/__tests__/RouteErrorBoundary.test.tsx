@@ -65,7 +65,7 @@ describe('RouteErrorBoundary approved B report entry', () => {
     const user = userEvent.setup();
     const report = entry();
     await user.click(report);
-    expect(within(drawer()).getByRole('button', { name: `추적 번호: ${TRACE} 제거` })).toBeVisible();
+    expect(await within(drawer()).findByRole('button', { name: `추적 번호: ${TRACE} 제거` })).toBeVisible();
     await user.click(within(drawer()).getByRole('button', { name: '닫기' }));
     expect(report).toHaveFocus();
   });

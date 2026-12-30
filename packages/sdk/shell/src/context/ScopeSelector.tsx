@@ -6,7 +6,7 @@ import { useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
-import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
+import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, isFocusUnclaimed } from '@ap/ui';
 
 function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
   scopeSelectorEvents.add(event.nativeEvent);
@@ -150,7 +150,7 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
   useLayoutEffect(() => {
     if (shown.read === 'error' || !retryFocus.current) return;
     retryFocus.current = false;
-    if (document.activeElement === null || document.activeElement === document.body) requestRow.current?.focus();
+    if (isFocusUnclaimed()) requestRow.current?.focus();
   }, [shown.read, shown.pending]);
   // An admin who may grant the site to themself also gets the console's prefilled grant form (#3764), whatever the request's own state.
   const grantRow = shown.grantHref === undefined ? null : <DropdownMenuItem data-access-request="grant" onSelect={() => { if (shown.grantHref !== undefined) onStatus(shown.grantHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">

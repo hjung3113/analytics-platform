@@ -10,7 +10,7 @@ export type { ChartBounds, ChartBoundLabels } from './chart/chartBounds';
 export type { ChartStatus, ChartRowGroups } from './chart';
 export { orderRows, type OrderableRow, type RowOrderOptions, type RowOrderResult, type RowOrderSort } from './chart/rowOrder';
 export type { CategoryTopN } from './chart/categoryTopN';
-export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
+export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type TimeScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
 export type { HeatmapSpec, HeatmapCell, HeatmapCategory } from './chart/heatmapOption';
 export type { SankeyItem, SankeyPath, SankeyPlace, SankeySelection, SankeySpec, SankeySteppedTotal, SankeyTotal, SankeyVisit } from './chart/sankeySpec';
 export { resolveChartConfig, type ChartConfigProblem, type ChartConfigRow, type ChartFieldMeta, type ResolveChartConfigResult, type ResolvedChartFrame } from './chart/resolveChartConfig';
@@ -80,6 +80,8 @@ export { toXlsx, type ExportHeaders } from './table/tableExport';
 export { downloadBlob } from './table/download';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';
+export { HeaderOverflowItem } from './archetypes/HeaderOverflowItem';
+export { PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, useHeaderOverflowDialog, type HeaderOverflowDialogControl } from './archetypes/pageHost';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { DeferredStatusChangeControl, StatusChangeControl, type DeferredStatusChangeControlProps, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
@@ -87,7 +89,8 @@ export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type 
 export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
-export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
+export { OutcomeView, QueryView, useOutcomeLabel } from './StateView';
+export { LoadingBlock, StateMessage } from './state/StateMessage';
 export type { QueryPanelOptions } from './state/QueryPanel';
 
 export { ManagementLayout, type ManagementLayoutProps } from './archetypes/ManagementLayout';
@@ -106,6 +109,7 @@ export { PanelRecipeBack, PanelRecipeFrame } from './panel-recipe/PanelRecipeBac
 export { changedPanelOptions, PANEL_OPTIONS_COLLAPSE_BELOW, PanelOptionChips, PanelOptions, usePanelOptions, type PanelOption, type PanelOptionChipsProps, type PanelOptionChoice, type PanelOptionsProps, type PanelOptionValues } from './workspace/PanelOptions';
 export { PanelAddMenu, usePinnedPanels, type AnalysisPanelAddition, type AnalysisPanelDraft, type PanelAddItem, type PanelAddMenuProps } from './workspace/PanelAdd';
 export { usePanelPreview } from './workspace/panelPreview';
+export { useRestingValue } from './workspace/useRestingValue';
 export { EmbeddedPane, useWorkspacePanelRemove, type WorkspacePanelRemove } from './workspace/panelContext';
 export { AnalysisLayout, type AnalysisLayoutProps, type AnalysisSection } from './archetypes/AnalysisLayout';
 export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillRecentScreen, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
@@ -119,9 +123,13 @@ export { QueryBarExtensionContext, QueryBarExtensionsProvider, useQueryBarExtens
 export { OrderedIntervalTrack } from './chart/OrderedIntervalTrack';
 export { ORDERED_TRACK_RESPONSE_LIMIT, type OrderedIntervalTrackProps, type OrderedTrackLane, type OrderedTrackState, type OrderedTrackItem, type OrderedTrackMarker, type OrderedTrackStatus, type OrderedTrackLoadState } from './chart/orderedIntervalTypes';
 export type { ChartExportActionsPolicy } from './chart/ChartImageCopyButton';
+export { Timeline, type TimelineProps } from './chart/Timeline';
+export type { ScreenGestureOf, TimelineGesture, TimelinePart } from './chart/timeline/timelineGestures';
+export { useTimelineView, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
 export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
 export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
+export { decodeTimelineChunk, type TimelineChunkDecodeSpec, type TimelineChunkGap, type DecodedTimelineChunk } from './chart/decodeTimelineChunk';
 export { useRangeBrush, RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange, type RangeBrush, type RangeBrushOptions, type RangeBrushKey } from './chart/useRangeBrush';
 export { findSequenceMatches, findRepeatedSequences, sequenceSteps, itemsInRange, SEQUENCE_MAX_LENGTH, type SequenceLane, type SequenceMatch, type SequenceMatchOptions, type RepeatedSequence, type RepeatedSequenceOptions } from './chart/sequenceMatch';
 export { Inspector, type InspectorProps, type InspectorSection } from './inspector/Inspector';
@@ -167,3 +175,4 @@ export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchR
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
+export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type FocusEvent } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 
 const AREA = 'data-focus-keeper';
 const isOff = (control: Element) => control.matches(':disabled');
@@ -16,7 +17,7 @@ export function useFocusKeeper(busy: boolean, next: (area: HTMLElement, control:
     if (!held.current) return;
     const { area, control, inner } = held.current, active = document.activeElement;
     // Some browsers leave focus on a control that is switched off, others drop it to the body.
-    if (active && active !== document.body && active !== control) { held.current = null; return; }
+    if (!isFocusUnclaimed() && active !== control) { held.current = null; return; }
     if (inner?.isConnected) return;
     if (control.isConnected) {
       if (!isOff(control)) { if (active !== control) control.focus(); return; }

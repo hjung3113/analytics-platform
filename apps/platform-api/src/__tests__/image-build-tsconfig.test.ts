@@ -15,7 +15,7 @@ const APP = path.resolve(__dirname, '../..');
 const REPO_ROOT = path.resolve(APP, '../..');
 const BUILD = 'apps/platform-api/tsconfig.json exclude';
 const TESTS = 'apps/platform-api/tsconfig.platform-tests.json include';
-// The two cases below parse every `src` file with the compiler: about 3 s alone, past vitest's 5 s default on a busy CI runner.
+// The two cases below parse every `src` file with the compiler: about 3 s alone, past the 5 s Vitest default these cases were written against on a busy CI runner.
 const WHOLE_SOURCE_SCAN_MS = 30_000;
 
 type Sources = { buildExclude: readonly string[]; testsInclude: readonly string[]; files: ReadonlyMap<string, string> };

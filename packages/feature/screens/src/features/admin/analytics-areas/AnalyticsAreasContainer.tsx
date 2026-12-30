@@ -1,3 +1,5 @@
+import { rereadFailure } from '../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { PickerOption } from '../../../ui/index';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -53,13 +55,20 @@ export function AnalyticsAreasBody({
   const msQuery = useManagedSystemsList(includeArchived);
   const aaQuery = useAnalyticsAreasList(managedSystemId, includeArchived);
 
-  const systems = useMemo(() => msQuery.data?.items ?? [], [msQuery.data]);
+  const confirmedEditTarget = editTarget && aaQuery.confirmed !== undefined
+    ? aaQuery.confirmed.items.find(area => area.id === editTarget.id)
+    : undefined;
+  const editReadFailure = rereadFailure(aaQuery);
+  const registerReadFailure = rereadFailure(msQuery);
+  if (editTarget && withdrawsRecord(aaQuery.error)) setEditTarget(null);
+
+  const systems = useMemo(() => msQuery.shown?.items ?? [], [msQuery.shown]);
   const renderedSystems = useMemo(
     () => (managedSystemId ? systems.filter((system) => system.id === managedSystemId) : systems),
     [managedSystemId, systems],
   );
   const armFocusFallback = useRestoreFocusAfterRefetch(aaQuery.isFetching || msQuery.isFetching);
-  const areas = useMemo(() => aaQuery.data?.items ?? [], [aaQuery.data]);
+  const areas = useMemo(() => aaQuery.shown?.items ?? [], [aaQuery.shown]);
   // The open detail is derived from the URL `selected` + the loaded list.
   const detail = useMemo(
     () => (selectedId === undefined ? null : (areas.find((a) => a.id === selectedId) ?? null)),
@@ -87,11 +96,11 @@ export function AnalyticsAreasBody({
   // list has loaded, replace-drop it so Back is not trapped in the invalid URL.
   // While loading the selection is kept.
   useEffect(() => {
-    if (!aaQuery.isSuccess) return;
+    if (aaQuery.confirmed === undefined) return;
     if (selectedId !== undefined && !areas.some((a) => a.id === selectedId)) {
       write(({ selected: _selected, ...rest }) => rest, { replace: true });
     }
-  }, [aaQuery.isSuccess, areas, selectedId, write]);
+  }, [aaQuery.confirmed, areas, selectedId, write]);
 
   const areasByMs = useMemo(() => groupAreasByMs(areas, includeArchived), [areas, includeArchived]);
   const renderedAreaCount = useMemo(
@@ -124,13 +133,18 @@ export function AnalyticsAreasBody({
         guardrailTitle={guardrailTitle}
         guardrailBody={guardrailBody}
         actions={actions}
-        pending={aaQuery.isPending || msQuery.isPending}
-        areasIsError={aaQuery.isError}
-        areasError={aaQuery.error}
+        pending={!(aaQuery.failed || aaQuery.rereadFailed) && !(msQuery.failed || msQuery.rereadFailed) && (aaQuery.isPending || msQuery.isPending)}
+        catalogReady={aaQuery.shown !== undefined && msQuery.shown !== undefined}
+        catalogError={msQuery.error ?? aaQuery.error}
+        onRetryCatalog={() => {
+          if (msQuery.failed || msQuery.rereadFailed) void msQuery.refetch();
+          if (aaQuery.failed || aaQuery.rereadFailed) void aaQuery.refetch();
+        }}
+        canAddArea={msQuery.confirmed !== undefined && aaQuery.confirmed !== undefined}
         systems={systems}
         renderedSystems={renderedSystems}
         areasByMs={areasByMs}
-        resolved={resolveQuery.data}
+        resolved={resolveQuery.shown}
         renderedAreaCount={renderedAreaCount}
         onRowClick={(a, trigger) => selectArea(a.id, trigger)}
         onAddArea={(msId) => setRegisterCtx({ open: true, msId })}
@@ -140,6 +154,8 @@ export function AnalyticsAreasBody({
       <RegisterDialog
         ctx={registerCtx}
         msOptions={msOptions}
+        canWrite={msQuery.confirmed !== undefined}
+        readFailure={registerReadFailure}
         onOpenChange={(open) => setRegisterCtx({ open, msId: open ? registerCtx.msId : null })}
         onSaved={async () => {
           setRegisterCtx({ open: false, msId: null });
@@ -152,10 +168,12 @@ export function AnalyticsAreasBody({
             buildAnalyticsAreaDetailParts({
               area: detail,
               ms: msById.get(detail.managed_system_id) ?? null,
-              resolved: resolveQuery.data,
+              resolved: resolveQuery.shown,
               ...(titleInHeader ? { titleInHeader } : {}),
               onClose: requestCloseDetail,
+              canEdit: aaQuery.confirmed !== undefined,
               onEdit: (area) => {
+                if (aaQuery.confirmed === undefined) return;
                 closeDetail();
                 setEditTarget(area);
               },
@@ -167,11 +185,13 @@ export function AnalyticsAreasBody({
         <AnalyticsAreaSlideOver
           area={detail}
           ms={detail ? (msById.get(detail.managed_system_id) ?? null) : null}
-          resolved={resolveQuery.data}
+          resolved={resolveQuery.shown}
           onOpenChange={(open) => {
             if (!open) closeDetail();
           }}
+          canEdit={aaQuery.confirmed !== undefined}
           onEdit={(area) => {
+            if (aaQuery.confirmed === undefined) return;
             closeDetail();
             setEditTarget(area);
           }}
@@ -179,7 +199,9 @@ export function AnalyticsAreasBody({
       ) : null}
 
       <EditDialog
-        target={editTarget}
+        target={confirmedEditTarget ?? editTarget}
+        canWrite={confirmedEditTarget !== undefined}
+        readFailure={editReadFailure}
         onOpenChange={(open) => {
           if (!open) setEditTarget(null);
         }}

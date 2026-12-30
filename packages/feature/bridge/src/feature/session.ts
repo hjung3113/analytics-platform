@@ -9,7 +9,7 @@ import { featureApi, type FeatureApi } from '../feature-api';
 export const featureQueryClient = createFeatureQueryClient();
 
 type Generation = { adapter: PlatformAdapter; revision: number; userId: string | null };
-type Ready = Generation & { epoch: number };
+type Ready = Generation & { epoch: number; roleVersion: number };
 
 /** The generation the cache was last cleared for. Written only inside the layout effect below, never during render. */
 let lastReady: Ready | null = null;
@@ -22,6 +22,31 @@ const subscribeRetired = (listener: () => void): (() => void) => {
   return () => { retiredListeners.delete(listener); };
 };
 const readRetired = (): number | null => retiredEpoch;
+
+// The first confirmed /me names the role. Only a different confirmed role replaces the generation.
+let role: string | undefined;
+let roleVersion = 0;
+const roleListeners = new Set<() => void>();
+const subscribeRole = (listener: () => void): (() => void) => {
+  roleListeners.add(listener);
+  return () => { roleListeners.delete(listener); };
+};
+const readRoleVersion = () => roleVersion;
+
+featureQueryClient.getQueryCache().subscribe((event) => {
+  if (lastReady === null || lastReady.epoch === retiredEpoch || lastReady.roleVersion !== roleVersion ||
+      event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
+      event.query.meta?.sessionIdentity !== true) return;
+  const answer = event.query.state.data as { actor?: { role_level?: string } } | undefined;
+  const nextRole = answer?.actor?.role_level;
+  if (nextRole === undefined || nextRole === role) return;
+  const previousRole = role;
+  role = nextRole;
+  if (previousRole === undefined) return;
+  snapshotSessionDrafts(lastReady.userId);
+  roleVersion += 1;
+  for (const listener of [...roleListeners]) listener();
+});
 
 /**
  * Whether nothing may be sent any more; both transports ask at each send. The host's answer is the only one where it gives one: it changes with the
@@ -86,7 +111,7 @@ export function unauthorizedReporter(api: { onSessionLost: () => void }, identit
 
 /** Test-only: forget the module's session state so cases do not share one epoch. */
 export function resetFeatureSessionForTests(): void {
-  lastReady = null; retiredEpoch = null; active = null;
+  lastReady = null; retiredEpoch = null; active = null; role = undefined; roleVersion = 0;
   setMountedHostNotice(null);
   for (const listener of [...retiredListeners]) listener();
 }
@@ -105,7 +130,7 @@ export function notifyFeature(toast: HostPlatform['toast'], { tone, message, des
 
 /**
  * The one gate for everything that reads feature: the page, the bell popover and the unread badges (ADR-0071 decision 5). `ready` only for
- * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` once that session is over, for every
+ * the current (adapter, revision, user, role version) generation, after the cache was cleared for it; `retired` once that session is over, for every
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {
@@ -124,13 +149,16 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
   const api = featureApi();
   const [ready, setReady] = useState<Ready | null>(null);
   const retired = useSyncExternalStore(subscribeRetired, readRetired);
+  const version = useSyncExternalStore(subscribeRole, readRoleVersion);
 
   useLayoutEffect(() => {
     if (api === null) return;
     const current: Generation = { adapter, revision, userId };
-    if (lastReady === null || !sameGeneration(lastReady, current)) {
+    const hostChanged = lastReady === null || !sameGeneration(lastReady, current);
+    if (hostChanged || lastReady?.roleVersion !== version) {
+      if (hostChanged) role = undefined;
       featureQueryClient.clear();
-      lastReady = { ...current, epoch: (lastReady?.epoch ?? 0) + 1 };
+      lastReady = { ...current, epoch: (lastReady?.epoch ?? 0) + 1, roleVersion: version };
       // A new generation binds kept form drafts to this user; another user's drafts and expired ones are deleted unread (#1887).
       beginSessionDraftOwner(userId);
     }
@@ -139,7 +167,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
     const { onSessionLost } = api;
     const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
-      if (lastReady?.epoch !== epoch) return;
+      if (lastReady?.epoch !== epoch || roleVersion !== version) return;
       if (!assemblyRetires) retireFeatureSession(adapter);
       api.onSessionLost();
     };
@@ -149,17 +177,17 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       actorId: userId,
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
-      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
+      isSessionCurrent: () => lastReady === ready && roleVersion === version && retiredEpoch !== epoch && isCurrentGeneration(),
       isSessionOver: () => isSessionOver(api),
-      // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
-      isSuperseded: () => lastReady !== ready,
+      // A confirmed role change retires reads immediately. A late save still reaches its caller.
+      isSuperseded: () => lastReady !== ready || roleVersion !== version,
     });
     setMountedHostNotice(notice => notifyFeature(toast, notice));
     setReady(ready);
-  }, [api, adapter, revision, userId, isCurrentGeneration, toast]);
+  }, [api, adapter, revision, userId, isCurrentGeneration, toast, version]);
 
   if (api === null) return { status: 'no-api' };
-  if (ready === null || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };
+  if (ready === null || ready.roleVersion !== version || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };
   if (ready.epoch === retired) return { status: 'retired' };
   return { status: 'ready', epoch: ready.epoch };
 }

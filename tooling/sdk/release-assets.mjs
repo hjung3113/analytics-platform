@@ -16,7 +16,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 
 import { BUNDLE_PACKAGES, parseSums } from './sdk-bundle-check.mjs';
-import { KIT_PREFIX, listFiles, sha256File } from './sdk-kit.mjs';
+import { listFiles } from './build-output-scan.mjs';
+import { KIT_PREFIX, sha256File } from './sdk-kit.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const FULL_SHA = /^[0-9a-f]{40}$/;

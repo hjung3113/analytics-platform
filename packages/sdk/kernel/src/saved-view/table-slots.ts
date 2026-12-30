@@ -202,7 +202,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     inUse: () => listeners.size > 0 || [...fields.values()].some(keys => keys.size > 0),
   };
 }
-/** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
+/** Whose slots: one first screen of a menu in a Scope, keyed by its live-tab instance (ADR-0190). */
 export const slotScreenKey = (menuId: string | undefined, scopeId: string | null | undefined, tab: string, field?: string): string =>
   JSON.stringify([menuId, scopeId, ...(field || tab ? [field ?? null] : []), ...(tab ? [tab] : [])]);
 export function createViewSlotStore(generation?: string | object) {
@@ -213,11 +213,11 @@ export function createViewSlotStore(generation?: string | object) {
     if (!slots) { slots = createScreenSlots(endedEdits); screens.set(key, slots); }
     return slots;
   },
-  /** Drops the slots of screens whose tab (as `useTabKey` says) is not in `tabs`: nothing opens it again. A drawn screen keeps its own. */
-  keepTabs(tabs: ReadonlySet<string>) {
+  /** A retired place is detached from lookup. Its outgoing drawing retains the same slots object until it unmounts. */
+  dropTabs(ends: (instance: string) => boolean, retirePlace = false) {
     for (const [key, slots] of screens) {
       const { 3: tab = '' } = JSON.parse(key) as readonly (string | null | undefined)[];
-      if (!tabs.has(tab ?? '') && !slots.inUse()) screens.delete(key);
+      if (ends(tab ?? '') && (retirePlace || !slots.inUse())) screens.delete(key);
     }
   } };
 }

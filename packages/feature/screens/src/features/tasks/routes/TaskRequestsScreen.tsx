@@ -23,6 +23,7 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
+  isFocusUnclaimed,
   personFallbackLabel,
   useListMotion,
 } from '@ap/ui';
@@ -35,7 +36,7 @@ import {
   type TaskRequestPanelParts,
   buildTaskRequestPanelParts,
 } from './task-requests/TaskRequestPanelParts';
-import { type NameMaps, TaskRequestRow } from './task-requests/TaskRequestRow';
+import { TaskRequestRow } from './task-requests/TaskRequestRow';
 import { applyTaskRequestVocSource, taskRequestReadStateKey, useTaskRequestReadStates } from './task-requests/taskRequestReadState';
 import { type TaskRequestTab, useTaskRequestsQueue } from './task-requests/useTaskRequestsQueue';
 
@@ -64,7 +65,6 @@ export interface TaskRequestsScreenProps {
   renderDetail: (parts: TaskRequestPanelParts, list: {
     isInList: boolean | undefined;
     focusRef: RefObject<HTMLDivElement | null>;
-    retryDetail: (() => void) | null;
   }) => ReactNode;
   /** The host's drawer header already shows the request title; the panel body omits its own (#1168 C-1). */
   titleInHeader?: boolean;
@@ -94,7 +94,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   };
   const [handoff, setHandoff] = useState<{
     item: TaskRequestDto;
-    names: NameMaps;
     context: string;
     result: TaskRequestDto;
     originParam: string | null;
@@ -104,6 +103,10 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     setHandoff(null);
   }, []);
   const listRef = useRef<HTMLDivElement>(null);
+  const loadMoreButtonRef = useRef<HTMLButtonElement>(null);
+  const queueRetryButton = useCallback(() =>
+    listRef.current?.querySelector<HTMLButtonElement>('[data-testid="list-state-message"][data-variant="error"] button') ?? null,
+  []);
   const denialCard = useRef<HTMLDivElement>(null);
   const replaceSelection = useCallback(
     (id: string | null, replace: boolean) => {
@@ -124,7 +127,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     onSelectionChange: replaceSelection,
     autoSelect,
     keepMissingSelection: renderMissingDetail !== undefined,
-    decisionDialogOpen,
     ...(detailOnly ? { detailOnly } : {}),
   });
   useDenialFocusReturn(!detailOnly && !queue.isLoading && queue.permissionDeniedError !== null, denialCard);
@@ -170,9 +172,10 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   ]);
   const readStates = useTaskRequestReadStates();
   const handoffRead = handoff ? readStates?.[taskRequestReadStateKey(handoff.item.id)] : undefined;
-  if (handoff && handoffRead?.denied) setHandoff(null);
+  const queueLost = !detailOnly && (queue.queueReadRefused || (queue.hasError && !queue.hasReadAnswer));
+  if (handoff && (handoffRead?.denied || (queueLost && !queue.permissionDeniedError))) setHandoff(null);
   const retainedPanel =
-    !queue.permissionDeniedError &&
+    !queueLost &&
     !queue.detachedReadDenied &&
     !handoffRead?.denied &&
     handoff?.context === context &&
@@ -187,8 +190,8 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
       if (heading) {
         heading.tabIndex = -1;
         heading.focus();
-        clearHandoff();
       }
+      clearHandoff();
     });
     return () => cancelAnimationFrame(frame);
   }, [queue.permissionDeniedError, handoff, clearHandoff]);
@@ -202,7 +205,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   const previousItem = openedInQueue?.id === queue.selectedId && openedInQueue.managedSystem === managedSystem
     ? openedInQueue : null;
   let opened = previousItem;
-  if (!queueLabel || detailOnly || queue.permissionDeniedError) opened = null;
+  if (!queueLabel || detailOnly || queueLost) opened = null;
   else if (queue.detachedReadDenied) {
     // Keep evidence of queue membership so settled exclusion can close the
     // drawer after recovery. The denied record can no longer be a fallback.
@@ -229,6 +232,13 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   );
   const panelItem = handoffItem ?? queue.selected ?? opened?.item ?? null;
   const recentlyApproved = panelItem !== null && queue.recentlyApprovedRequestId === panelItem.id;
+  useEffect(() => {
+    if (!recentlyApproved || !queue.hasError || queue.permissionDeniedError) return;
+    const frame = requestAnimationFrame(() => {
+      if (isFocusUnclaimed()) queueRetryButton()?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [recentlyApproved, queue.hasError, queue.permissionDeniedError, queueRetryButton]);
   // Auto-close a drawer opened from this queue after a settled exclusion. A
   // just-approved request stays selected for conversion after leaving its tab,
   // and an open decision dialog holds the drawer until the user closes it.
@@ -251,7 +261,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     ) {
       setHandoff({
         item: result.status === 'approved' ? result : queue.selected,
-        names: queue.names,
         context,
         result,
         originParam: selectedParam ?? null,
@@ -263,6 +272,8 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   const completedFocusTarget = (result: TaskRequestDto) => {
     if (!retainedPanel || retainedPanel.result !== result) return null;
     if (result.status === 'approved') {
+      if (queue.hasError) return queueRetryButton();
+      if (queue.loadMoreError) return loadMoreButtonRef.current;
       return document.querySelector<HTMLElement>('[data-testid="task-request-convert-action"]');
     }
     if (queue.hasError || queue.isLoading) return null;
@@ -332,7 +343,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     : !detailOnly &&
         queue.hasError &&
         !retainedPanel &&
-        !(decisionDialogOpen && !queue.queueReadRefused) &&
+        queue.queueReadRefused &&
         isInList !== false &&
         (queue.permissionDeniedError !== null || !recentlyApproved)
       ? null
@@ -340,14 +351,20 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
           ? renderDetail(
               buildTaskRequestPanelParts({
                 item: panelItem,
-                names: retainedPanel?.names ?? queue.names,
+                names: queue.names,
                 currentActorId: queue.currentActorId,
-                currentRole: queue.currentRole,
+                currentRole: queue.confirmedRole,
                 // #2530: decisions only for a row of the shown list. The post-decision handoff keeps its own item.
                 outsideList:
                   !recentlyApproved &&
                   retainedPanel === null &&
-                  (!selectedInQueue || (detailOnly === true && queue.hasError)),
+                  (!selectedInQueue || queue.hasError || queue.retrySelectedDetail !== null),
+                readReady: queue.confirmedSelected?.id === panelItem.id &&
+                  queue.confirmedSelected.status === panelItem.status && (detailOnly || !queue.hasError) &&
+                  (selectedInQueue || recentlyApproved || detailOnly === true),
+                confirmedItem: queue.confirmedSelected,
+                approvalHandoff: recentlyApproved && !queue.hasError,
+                detailRetry: queue.retrySelectedDetail,
                 ...(titleInHeader ? { titleInHeader } : {}),
                 recentlyApproved,
                 hasNextRequest: queue.hasNextRequest,
@@ -381,9 +398,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
               {
                 isInList,
                 focusRef: listRef,
-                retryDetail: !selectedInQueue && panelItem.id === queue.selectedId
-                  ? queue.retrySelectedDetail
-                  : null,
               },
             )
           : null;
@@ -480,14 +494,17 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     reason={PERMISSION_BLOCKED_REASONS.taskRequestQueue}
                   />
                 </ListDenialFocus>
-              ) : queue.hasError ? (
+              ) : null}
+              {queue.hasError && !queue.isLoading && !queue.permissionDeniedError && (
                 <ListStateMessage
                   variant="error"
                   title="Task 요청 목록을 불러오지 못했습니다"
                   body="잠시 후 다시 시도하세요."
                   action={{ label: '다시 시도', onClick: queue.refetch }}
                 />
-              ) : (
+              )}
+              {!queue.isLoading && !queue.permissionDeniedError && !queue.queueReadRefused &&
+                (!queue.hasError || queue.shown.length > 0) && (
                 <div
                   key={JSON.stringify([context, phase])}
                   ref={listMotion}
@@ -498,7 +515,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                       key={item.id}
                       item={item}
                       selected={queue.selected?.id === item.id}
-                      names={retainedPanel?.names ?? queue.names}
+                      names={queue.names}
                       onSelect={(id) => {
                         clearHandoff();
                         queue.setSelectedId(id);
@@ -510,12 +527,13 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     />
                   ))}
                   <ListLoadMore
+                    buttonRef={loadMoreButtonRef}
                     hasMore={queue.hasMore}
                     loadingMore={queue.loadingMore}
                     failed={queue.loadMoreError}
                     onLoadMore={queue.loadMore}
                   />
-                  {queue.shown.length === 0 &&
+                  {!queue.hasError && queue.shown.length === 0 &&
                     !queue.hasMore &&
                     (!retainedPanel || queue.queueSettled) &&
                     (isReviewFilteredEmpty ? (

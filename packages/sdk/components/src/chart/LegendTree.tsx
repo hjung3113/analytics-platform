@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, CornerDownRight, Eye } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, Checkbox, cn } from '@ap/ui';
+import { Button, Checkbox, cn, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { readColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { CHART_MESSAGES } from './messages';
 
@@ -162,23 +162,22 @@ export function LegendTree(props: LegendTreeProps) {
   }, [model.duplicate, expanded, controlled]);
 
   useEffect(() => {
-    const onFocus = (event: FocusEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) ownsFocus.current = false;
+    const onFocus = (target: Element) => {
+      if (!root.current?.contains(target)) ownsFocus.current = false;
       // Focus that moved anywhere else (a removal fires no focusin) means the head button no longer owns it.
-      if (!(event.target instanceof HTMLElement && event.target.hasAttribute('data-legend-show-all'))) showAllFocused.current = false;
+      if (!(target instanceof HTMLElement && target.hasAttribute('data-legend-show-all'))) showAllFocused.current = false;
     };
-    document.addEventListener('focusin', onFocus);
-    return () => document.removeEventListener('focusin', onFocus);
+    return listenForFocusClaim(document, onFocus);
   }, []);
 
   useLayoutEffect(() => {
     // Removal sends focus to body without a reliable blur event; recover only the tree's own lost control.
     if (ownsFocus.current && focused.current && !focused.current.isConnected
-      && (document.activeElement === document.body || root.current?.contains(document.activeElement))) {
+      && (isFocusUnclaimed() || root.current?.contains(document.activeElement))) {
       (active ? rows.current.get(active.key) : root.current)?.focus();
     }
     // The head button unmounts once a leaf is visible; hand its focus to the active row, but only if it still held it.
-    if (showAllFocused.current && !allOff && document.activeElement === document.body) {
+    if (showAllFocused.current && !allOff && isFocusUnclaimed()) {
       (active ? rows.current.get(active.key) : root.current)?.focus();
     }
     if (!allOff) showAllFocused.current = false;

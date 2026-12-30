@@ -16,10 +16,10 @@ export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrival
 export { useConfirmedPreference, useToldPreferenceFailures, type ToldPreferenceFailures } from './platform/preferenceContext';
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
-export { useMainTab, useMainTabOptional, useTabKey, useTabNote } from './platform/useMainTab';
+export { useMainTab, useMainTabOptional, useFirstScreenKey, useTabKey, useTabNote } from './platform/useMainTab';
 export { useTabDisplay, type TabDisplay } from './platform/useTabDisplay';
 export type { TabNote } from './platform/tab-memory';
-export { readLiveSideScreen, readPaneScreen } from './platform/tab-stamp';
+export { cellOf, drawnPane, readFirst, readPaneScreen, recordPlace, sideIdsOver, sidePlace, type Place } from './platform/tab-stamp';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
@@ -29,7 +29,7 @@ export { drillHistorySummary, drillPlace, drillStepText } from './context/drillV
 export { useHasRecentScreens, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
-export { paneHref, withPaneContext } from './context/paneContext';
+export { hasPaneAddress, paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';
 export { captureApplied } from './saved-view/capture';
 export { createFirstSave, type FirstSave, type FirstSaveResult } from './saved-view/first-save';

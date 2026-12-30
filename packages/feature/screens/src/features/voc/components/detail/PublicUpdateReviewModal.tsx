@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../../lib/query/use-read';
 import {
   usePublicUpdateReviewCandidates,
   useResolvePublicUpdateReviewCandidate,
@@ -59,6 +60,9 @@ export function PublicUpdateReviewModal({
   const [dismissalReason, setDismissalReason] = useState('');
   const reviewCandidates = candidates.data?.items ?? [];
 
+  const target = fromConfirmed({ candidates }, ({ candidates: confirmed }) =>
+    confirmed.items.find((item) => item.id === candidateId)?.id);
+
   const resetForm = () => {
     setCandidateId('');
     setStatus('');
@@ -66,15 +70,16 @@ export function PublicUpdateReviewModal({
     setDismissalReason('');
   };
 
+  const items = candidates.data?.items;
+  const chosenIsListed = open && items?.some((item) => item.id === candidateId) === true;
+  // The draft belongs to this opening and the chosen candidate. A re-read that still lists the candidate keeps it.
   useEffect(() => {
-    setCandidateId('');
+    if (chosenIsListed) return;
+    setCandidateId(open ? (items?.[0]?.id ?? '') : '');
     setStatus('');
     setMessage('');
     setDismissalReason('');
-    if (open) {
-      setCandidateId(candidates.data?.items[0]?.id ?? '');
-    }
-  }, [open, candidates.data?.items]);
+  }, [open, items, chosenIsListed]);
 
   const close = () => {
     if (!resolve.isPending) {
@@ -96,19 +101,18 @@ export function PublicUpdateReviewModal({
     onRouteDiscard: close,
   });
   const apply = () => {
-    if (!candidateId || !status || !message.trim()) return;
+    if (!target || !status || !message.trim()) return;
     resolve.mutate(
       {
-        action: 'apply',
-        candidate_id: candidateId,
-        public_update: {
+        target,
+        body: { action: 'apply', public_update: {
           skip_public_update: false,
           body_rich_content: {
             type: 'doc',
             content: [{ type: 'paragraph', content: [{ type: 'text', text: message.trim() }] }],
           },
           next_reporter_facing_status: status,
-        },
+        } },
       },
       {
         onSuccess: () => {
@@ -122,9 +126,9 @@ export function PublicUpdateReviewModal({
     );
   };
   const dismiss = () => {
-    if (!candidateId || !dismissalReason.trim()) return;
+    if (!target || !dismissalReason.trim()) return;
     resolve.mutate(
-      { action: 'dismiss', candidate_id: candidateId, dismissal_reason: dismissalReason.trim() },
+      { target, body: { action: 'dismiss', dismissal_reason: dismissalReason.trim() } },
       {
         onSuccess: () => {
           surface.markSaved();
@@ -175,7 +179,7 @@ export function PublicUpdateReviewModal({
         ) : reviewCandidates.length === 0 ? (
           <p className="text-sm text-text-muted">검토할 후보가 없습니다.</p>
         ) : (
-          <div className="grid gap-3">
+          <fieldset disabled={resolve.isPending} className="grid min-w-0 gap-3">
             <div className="text-sm">
               <label htmlFor="public-update-candidate">후보</label>
               <Select value={candidateId} onValueChange={setCandidateId}>
@@ -238,19 +242,19 @@ export function PublicUpdateReviewModal({
                 />
               )}
             </FormField>
-          </div>
+          </fieldset>
         )}
         <DialogFooter>
           <Button
             variant="outline"
             onClick={dismiss}
-            disabled={!dismissalReason.trim() || resolve.isPending}
+            disabled={!target || !dismissalReason.trim() || resolve.isPending}
           >
             {GLOSSARY.dismiss}
           </Button>
           <Button
             onClick={apply}
-            disabled={!candidateId || !status || !message.trim() || resolve.isPending}
+            disabled={!target || !status || !message.trim() || resolve.isPending}
           >
             {GLOSSARY.applyPublicUpdate}
           </Button>

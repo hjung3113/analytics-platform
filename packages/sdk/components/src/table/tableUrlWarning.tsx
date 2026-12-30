@@ -5,7 +5,7 @@ import { encodeFilterParams } from '@ap/contracts';
 import { encodeTableSort, parsePageIndex, parseTableSort, type TableUrlState } from './PlatformDataTable';
 import { filterProblemCause, readTableFilters, type TableFilterOption, type TableFilterRead } from './tableFilterUrl';
 import { TABLE_MESSAGES } from './messages';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { RecoverButton } from '../state/RecoverButton';
 
 /** What is wrong in the address: `sortPage` (default), `filter` (only a condition) or `both`; names the warning's title. */

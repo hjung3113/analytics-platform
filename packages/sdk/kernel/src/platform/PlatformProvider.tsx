@@ -179,11 +179,12 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const revisions = useMemo(() => counterStore(adapter), [adapter]);
   const revision = useSyncExternalStore(revisions.subscribe, revisions.get);
   // Created together: the store hears the engine from its first bump (a descendant's mount effect may bump before any Provider effect).
-  const [{ refreshEpochs, queryClient, registerIsolatedReadClient }] = useState(() => {
-    const queryClient = createQueryClient();
+  const [{ refreshEpochs, queryClient, hierarchyRefresh, registerIsolatedReadClient }] = useState(() => {
+    const hierarchyRefresh = createHierarchyRefresh();
+    const queryClient = createQueryClient(undefined, hierarchyRefresh.accept);
     const isolatedClients = new Set<ReturnType<typeof createQueryClient>>();
     return {
-      queryClient,
+      queryClient, hierarchyRefresh,
       refreshEpochs: createRefreshEpochs(ids => {
         invalidateEndpoints(queryClient, ids);
         for (const client of isolatedClients) invalidateEndpoints(client, ids);
@@ -286,7 +287,6 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
     preferences.start();
     return () => preferences.stop();
   }, [preferences]);
-  const [hierarchyRefresh] = useState(createHierarchyRefresh);
   const wasHidden = useRef(false);
   const preferenceState = usePreferenceState(preferences, ['lastScope']);
   // Another tab of the account may have changed a list since this tab's snapshot (#2033): coming back to the tab re-reads the server once,
@@ -345,7 +345,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(() => createTabMemory(guard));
   const tabGeneration = useMemo(() => ({ user: `${epoch}:${userId}`, session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
-  const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
+  const tabMemory = useMemo(() => tabMemories.of(tabGeneration, { userId, openRecords, slots: savedViewSlots }), [tabMemories, tabGeneration, userId, openRecords, savedViewSlots]);
   useInsertionEffect(() => { tabMemories.serve(savedViews); }, [tabMemories, savedViews]);
   useLayoutEffect(() => tabMemories.attach(), [tabMemories, tabGeneration]);
   useLayoutEffect(() => { tabMemories.reconcile(); }, [tabMemories, savedViews]);

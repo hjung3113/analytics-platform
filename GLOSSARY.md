@@ -431,6 +431,10 @@ Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐
 **Wafer**:
 Lot에 속하고 Carrier에 담기는 낱장 웨이퍼. 공정 실행 시간은 Wafer 실행 한 건 단위로 기록된다.
 
+**설비 방문** (`visitId`):
+Wafer 한 장이 설비에 한 번 들어와서 나갈 때까지. 같은 Wafer가 다시 들어오면 다른 설비 방문이다. 그 안에서 Module 하나에 머문 동안은 **Module 체류**라고 한다([MCC 메뉴 명세](menus/mars/mcc/docs/mcc.md#wafer-연결의-뜻)).
+_Avoid_: 방문만 단독으로 — 화면 방문(`ScreenVisit`)과 섞인다.
+
 **Layer** (Process Layer):
 한 PPID 안에서 L1 Process가 나올 때마다 순서대로 증가하는 공정 층. PostProcess 같은 다른 L1은 Layer를 올리지 않는다(#2496 소유자 결정). 한 Layer에서는 Recipe 하나가 실행된다고 보지만 아직 확인하지 않았다(#2694).
 _Avoid_: 레이어 — 화면 겹침 층(«페이지 조건 레이어»)과 섞인다. 공정 층은 라틴 문자 Layer로 쓴다.
@@ -603,7 +607,7 @@ _Avoid_: 세션 토큰, API 토큰
 site·room 데이터 읽기 부여를 운반하는 capability. 메뉴 권한이 아니며 플랫폼 부여 표에 site 또는 site_room 종류로 저장한다. Admin도 이 부여가 있어야 데이터를 본다([ADR-0154](docs/adr/0154-site-and-room-grants-are-platform-owned.md)).
 
 **선언 capability (Declared capability)** (`ext.<모듈>.<동작>`):
-배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 선언 capability는 workspace 범위로만 신청·부여되며 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md)).
+배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 기본은 `workspace` 범위로 신청·부여되며 `grantScope: 'site_room'`을 고르면 Site·공정 단위로 부여한다(메뉴는 열지 못함). 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, `workspace`, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md), [ADR-0192](docs/adr/0192-site-room-grant-scope-for-capabilities.md)).
 _Avoid_: 커스텀 권한, 사내 capability
 
 **Scope 카탈로그 (Scope catalog)** (`scopeCatalog`):
@@ -723,6 +727,10 @@ _Avoid_: 업무 시스템이라 부르지 않는다 — MARS가 업무 시스템
 VOC를 처음 쓰는 동작은 `등록`이고, 등록한 사람은 `신고자`(Reporter)다. 신고자에게 보이는 담당자의 글은 `담당자 답변`이라 하며 VOC의 Public Update다. 그 글을 신고자에게 보이게 올리는 동작은 `답변 공개`다(소유자 2026-11-08; «게시»·«발행»이 아니다). 신고자가 다시 쓰는 글은 `신고자 답글`(Reporter Reply)이다.
 _Avoid_: 접수 — 등록과 같은 동작을 다른 말로 부르지 않는다.
 
+**화면 정보** (`screen_context`):
+VOC를 등록할 때 신고자 브라우저가 보낸 화면 이름·조건 항목·출처를 뺀 경로(`screen_context`, [ADR-0045](docs/adr/0045-feedbackops-entry-link-mapping-and-scope.md#개정-2026-12-28-4694-새-voc의-화면-정보는-따로-저장한다)). 등록할 때 한 번만 저장하며 신고자와 해당 VOC 열람 권한이 있는 담당자에게만 보인다. 신고자 브라우저가 보낸 값이므로 검증된 근거가 아니며, 경로를 열 때는 여는 사람의 권한으로 다시 판단한다.
+_Avoid_: `source_context` — `source_context`는 직접 사용·대리 등록 같은 VOC 유입 경로 열거값이다.
+
 ### 분석 조건과 분석 보드
 
 **분석 Context**:
@@ -832,6 +840,12 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 
 **기준선** / **기준 띠** (`referenceMarks`):
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).
+
+**차트 조작 목록** (조작 목록, en `Chart action list`):
+차트의 휠·끌기·키 조작과 기본 키 묶음(`Ctrl 묶음`·`글자 묶음`), 입력 거부·충돌·핀치 규칙을 한곳에 선언한 내부 목록. `Timeline`은 개인 설정 키 `chartKeys`에서 묶음과 개별 변경을 읽는다. 개인 설정 창의 «차트 조작» 항목이 이 목록을 보이고 바꾸며, 아직 꺼 두었다([Chart §16 (16)](docs/contract/chart/16-16-chart-actions-and-keys.md#차트-조작-목록과-단축키-decided), [ADR-0098](docs/adr/0098-adapter-preferences-people-notices-ports.md)).
+
+**보기 되돌리기** (en `Undo view`):
+시간선에서 사람이 확대하거나 옮기기 전의 시간, 행 높이, 맨 위 행을 한 걸음 되살리는 조작. 단축키와 분석 선택 되돌리기에 키가 전달되는 조건은 [시간선의 고정 조작](docs/contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)을 따른다.
 
 **패널 좁히기**:
 한 패널이 메뉴 Context 안에서 적용하는 추가 범위 제한. 같은 메뉴의 다른 패널은 각자의 범위를 유지한다([Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
@@ -964,6 +978,13 @@ _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈�
 **패널 빌려주기** (`MenuMeta.lentPanels`, `PanelBinding`):
 받는 메뉴가 자신의 입력을 연결해 원본 메뉴에 선언된 패널을 재사용하는 방식. 원본의 데이터 접근 권한과 받는 메뉴에 적용된 조회 조건을 함께 따른다([ADR-0171](docs/adr/0171-registered-panel-lending.md)).
 
+**시각 선**:
+분석용 시간선에서 사용자가 고른 한 시각을 나타내는 세로선. 한 보기에 하나를 두며, 같은 보기를 따르는 전체 기간 띠와 시간 축 산점도에도 이어진다. [Chart §16.8](docs/contract/chart/16-08-timeline-view-and-hits.md#시각-선).
+
+**행 구성** (`TimelineRows`, `collapsedGroups`):
+분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)). 데이터를 거르지 않는다. 행의 기준은 메뉴가 정한다(예: [MCC 시간선 분석 설계](docs/design/mcc-timeline-analysis.md)).
+_Avoid_: 행 그룹 — 서버가 표의 행을 묶고 소계를 주는 기능이다(ADR-0104). 묶음(단독) — 작업 영역의 묶음과 섞이면 «행 묶음»이라 쓴다.
+
 **묶음**:
 작업 영역에서 패널 여러 개가 한 자리를 탭으로 나누어 쓰는 단위. 한 번에 패널 하나만 보이고 묶음 위 띠의 탭으로 바꾼다. 화면 문구는 `<제목> 묶음으로 옮기기`다(예: `요약 묶음으로 옮기기`, 보드는 `칸 3 묶음으로 옮기기`).
 _Avoid_: 그룹 — 메뉴 그룹(Registry `GroupId`)·설비 그룹과 섞인다. 코드(dockview)의 group은 이 묶음이다. 사이드바의 한 묶음은 묶음이 아니라 메뉴 그룹이다.
@@ -993,6 +1014,14 @@ _Avoid_: 패널 배치 — 작업 영역 안에서 패널을 놓은 모양이고
 **줄**:
 `아래로 쌓기`에서 작업 영역 맨 위 단계의 가로 한 층. 한 줄에 패널이 나란히 여럿 있을 수 있고 줄이 높이의 단위다. `아래 새 줄로 옮기기`가 새 줄을 만든다: 패널이 `preferredHeight`를 선언했으면 그 높이로, 아니면 360px로 시작한다.
 _Avoid_: 행 — 표 행·보드 격자의 행과 섞인다.
+
+**위에 붙는 띠**:
+`아래로 쌓기`에서 기본 패널의 묶음이 띠 높이만큼만 남았을 때부터 페이지 머리 바로 아래에 붙어 있는 한 줄. 내용은 메뉴가 그리고 자리·나타나는 때·이름은 플랫폼이 맡는다(`primaryStrip`). 줄 높이와 스크롤 위치를 바꾸지 않고 작업 영역과 함께 사라진다([06 §13](docs/contract/components/13-27-panelworkspace-primary-strip.md)).
+_Avoid_: 새 줄 띠 — «여기에 놓으면 아래에 새 줄»은 끄는 동안만 나오는 놓을 자리다. 칩 줄 — 가장자리로 접은 패널을 모은 줄이다.
+
+**쉬는 패널** (`useRestingValue`):
+작업 영역에서 보이는 영역 밖으로 그 높이의 4분의 1보다 멀리 벗어났거나 뒤 탭이라, 메뉴가 `useRestingValue`로 받은 값을 마지막으로 깨어 있을 때의 것으로 두는 패널. 마운트된 채라 스크롤·입력·선택·조회는 그대로이고, 다시 가까워지면 놓친 값마다가 아니라 최신 값을 한 번에 받는다. 미뤄지는 것은 그 값이 바뀌어 시작되는 계산이다([06 §13](docs/contract/components/13-28-panelworkspace-resting-panels.md)).
+_Avoid_: 최소화 — 분석 보드 화면 전체를 숨긴 상태다. 가려진 화면 — 다른 화면이 덮은 상태다. 숨긴 패널 — 사람이 배치에서 뺀 패널이다.
 
 **프리셋**:
 메뉴가 미리 선언한 작업 영역 배치. 도구줄에서 고르고, `기본 배치`는 지금 프리셋의 처음 모양으로 되돌린다. 배치를 되돌리는 말은 `기본 배치`, 조건을 비우는 말은 `초기화`다. 사이클타임 상세는 `기본`(balanced)·`집중`(focus)·`세로`(column) 세 가지다.

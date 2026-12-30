@@ -3,6 +3,8 @@ import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, DecisionReasonField, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, type Tone,
+  isFocusUnclaimed,
+  listenForFocusClaim,
 } from '@ap/ui';
 import { useDetailReading } from '../drawer/DetailRegions';
 import { STATUS_CHANGE_MESSAGES } from './messages';
@@ -129,8 +131,8 @@ const CLOSED: State = { panel: null, locked: false, focus: null };
 const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
 
 function isParkedFocus(control: HTMLElement): boolean {
-  const { activeElement, body } = control.ownerDocument;
-  return activeElement === body || activeElement === control.closest('[role="dialog"]');
+  const { activeElement } = control.ownerDocument;
+  return isFocusUnclaimed(control.ownerDocument) || activeElement === control.closest('[role="dialog"]');
 }
 
 /** Values belong to the selection (choosing another target clears them), so a chosen target is the panel's input. */
@@ -315,8 +317,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
     };
     trackFocus();
     // Remember a move even if that control later loses focus.
-    control.ownerDocument.addEventListener('focusin', trackFocus, true);
-    return () => control.ownerDocument.removeEventListener('focusin', trackFocus, true);
+    return listenForFocusClaim(control.ownerDocument, trackFocus);
   }, [reading]);
 
   useLayoutEffect(() => {
@@ -345,8 +346,8 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
       return;
     }
 
-    const { activeElement, body } = control.ownerDocument;
-    const dropped = activeElement === body;
+    const { activeElement } = control.ownerDocument;
+    const dropped = isFocusUnclaimed(control.ownerDocument);
     if (!dropped && !control.contains(activeElement)) return;
     if (!form) (triggerRef.current ?? statusRef.current)?.focus();
     else if (settledFeedback.target !== undefined || invalid) invalidTarget?.focus();

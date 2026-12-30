@@ -98,7 +98,7 @@ describe('<VocComposeScreen> session-expiry draft (#1887)', () => {
     postStatus = 201;
     const { seam } = mount();
     await waitFor(() => expect(screen.getByRole('textbox', { name: /제목/ })).toHaveValue('차트가 비어 있습니다'));
-    expect(seam.notify).toHaveBeenCalledWith({ tone: 'info', message: '세션이 만료되어 작성 중이던 내용을 복원했습니다' });
+    expect(seam.notify).toHaveBeenCalledWith({ tone: 'info', message: '작성 중이던 내용을 복원했습니다' });
     expect(draftKeys()).toEqual([]);
     await submit();
     await waitFor(() => expect(posts).toHaveLength(2));

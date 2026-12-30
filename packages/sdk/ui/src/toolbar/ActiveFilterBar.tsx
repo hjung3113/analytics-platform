@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../components/Button.js';
 import {
@@ -8,6 +8,8 @@ import {
   TooltipTrigger,
 } from '../components/shadcn/tooltip.js';
 import { cn } from '../utils/cn.js';
+import { isFocusUnclaimed } from '../focusHome';
+import { useRowRemoval } from '../useRowRemoval';
 
 export interface ActiveFilterBarProps {
   messages?: Partial<{ label: string; remove: (label: string) => string; reset: string }>;
@@ -20,9 +22,9 @@ export interface ActiveFilterBarProps {
 
 export function ActiveFilterBar({ items, onClearAll, className, messages, returnFocusRef }: ActiveFilterBarProps) {
   const bar = useRef<HTMLFieldSetElement>(null);
-  const clear = useRef<HTMLButtonElement>(null);
-  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
-  const pending = useRef<{ key: string | null; nextKey?: string | undefined; fallback: HTMLElement | null; trigger: HTMLElement } | null>(null);
+  // Where the focus goes when an answer that comes later empties the bar, found while the bar still stands.
+  const emptied = useRef<HTMLElement | null>(null);
+  const removal = useRowRemoval(emptied);
   const findFallback = () => {
     if (!bar.current) return null;
     const candidates = [...document.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')];
@@ -30,31 +32,15 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
       && !element.closest('[hidden], [inert], [aria-hidden="true"]') && !!bar.current
       && !!(element.compareDocumentPosition(bar.current) & Node.DOCUMENT_POSITION_FOLLOWING)).at(-1) ?? null;
   };
-  const handoffFocus = (
-    trigger: HTMLButtonElement,
-    action: () => void,
-    key: string | null,
-    nextKey?: string,
-  ) => {
+  const handoffFocus = (trigger: HTMLButtonElement, action: () => void) => {
     const focused = document.activeElement === trigger;
-    const isFinal = key === null || items.length === 1;
     const fallback = focused ? findFallback() : null;
-    pending.current = focused && !isFinal ? { key, nextKey, fallback, trigger } : null;
     action();
-    if (!focused || !isFinal) return;
-    if (document.activeElement !== document.body && document.activeElement !== trigger) return;
+    if (!focused) return;
+    if (!isFocusUnclaimed() && document.activeElement !== trigger) return;
     const target = returnFocusRef?.current ?? fallback;
     if (target?.isConnected) target.focus();
   };
-  useLayoutEffect(() => {
-    const move = pending.current;
-    if (!move || (move.key === null ? items.length > 0 : items.some(item => item.key === move.key))) return;
-    pending.current = null;
-    if (document.activeElement !== document.body && document.activeElement !== move.trigger) return;
-    const target = items.length === 0 ? returnFocusRef?.current ?? move.fallback
-      : (move.nextKey ? removeButtons.current.get(move.nextKey) : null) ?? clear.current;
-    if (target?.isConnected) target.focus();
-  }, [items, returnFocusRef]);
   if (items.length === 0) return null;
   return (
     <TooltipProvider>
@@ -63,7 +49,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
         aria-label={messages?.label ?? '적용된 필터'}
         className={cn('flex flex-wrap items-center gap-2 text-xs', className)}
       >
-        {items.map(({ key, label, onRemove }, index) => (
+        {items.map(({ key, label, onRemove }) => (
           <span
             key={key}
             className="inline-flex items-center gap-1 rounded-md bg-accent-primary/10 pl-2 text-accent-primary-label"
@@ -77,8 +63,12 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
                   size="icon-xs"
                   className="text-current hover:bg-accent-primary/10"
                   aria-label={messages?.remove?.(label) ?? `${label} 필터 제거`}
-                  ref={element => { if (element) removeButtons.current.set(key, element); else removeButtons.current.delete(key); }}
-                  onClick={event => handoffFocus(event.currentTarget, onRemove, key, items[index + 1]?.key)}
+                  ref={removal.control(key)}
+                  onClick={event => {
+                    if (items.length === 1) { handoffFocus(event.currentTarget, onRemove); return; }
+                    emptied.current = returnFocusRef?.current ?? findFallback();
+                    onRemove();
+                  }}
                 >
                   <X className="size-3" aria-hidden="true" />
                 </Button>
@@ -89,8 +79,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
         ))}
         <button
           type="button"
-          ref={clear}
-          onClick={event => handoffFocus(event.currentTarget, onClearAll, null)}
+          onClick={event => handoffFocus(event.currentTarget, onClearAll)}
           className="rounded-sm text-xs text-accent-primary hover:underline focus-visible:outline focus-visible:outline-focus-ring"
         >
           {messages?.reset ?? '필터 초기화'}

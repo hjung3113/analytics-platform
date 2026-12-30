@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import {
   Outlet,
@@ -8,16 +8,18 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { permissionGrantOptionsKey } from '../../../../lib/api/permission-admin';
+import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
 import { parseWith } from '../../../../test/parse-with';
-import { permissionGrantsListQuery } from '../useRevokePermission';
+import { type GrantListItem, permissionGrantsListQuery, useBatchRevokePermission } from '../useRevokePermission';
 import {
   directPermissionGrantSchema,
   directPermissionGrantBatchSchema,
@@ -292,6 +294,8 @@ function installApi(
   let grantListCalls = 0;
   let adminAllowed = true;
   const listFailures: { grants?: Error; denies?: Error } = {};
+  let grantOptionsFailure: Error | undefined;
+  let grantOptionsFailureActorId: string | undefined;
   let directGrantCalls = 0;
   let resolveGrants: (() => void) | undefined;
   let resolveDenies: (() => void) | undefined;
@@ -324,6 +328,10 @@ function installApi(
   useMeMock.mockReturnValue({ data: { actor: { id: SELF_ACTOR_ID } } });
   useWorkspaceSettingsMock.mockReturnValue({ data: undefined });
   let nextAdminCheck: Promise<void> | undefined;
+  let nextGrantOptionsWait: Promise<void> | undefined;
+  const grantOptionsOverrides: Record<string, ReturnType<typeof grantOptionsFor>> = {
+    ...(options.grantOptionsByActor ?? {}),
+  };
   apiRequestMock.mockReset();
   apiRequestMock.mockImplementation(
     async (
@@ -376,8 +384,16 @@ function installApi(
       if (method === 'GET' && path.startsWith('/permissions/grant-options?')) {
         const actorId = new URLSearchParams(path.slice(path.indexOf('?') + 1)).get('actor_id');
         if (!actorId) throw new Error('Grant options request did not include actor_id');
+        const nextWait = nextGrantOptionsWait;
+        if (nextWait) {
+          nextGrantOptionsWait = undefined;
+          await nextWait;
+        }
         if (options.deferGrantOptionsFor?.includes(actorId)) await grantOptionsWaiter;
-        const grantOptions = options.grantOptionsByActor?.[actorId] ?? grantOptionsFor(actorId);
+        if (grantOptionsFailure && (grantOptionsFailureActorId === undefined || grantOptionsFailureActorId === actorId)) {
+          throw grantOptionsFailure;
+        }
+        const grantOptions = grantOptionsOverrides[actorId] ?? grantOptionsFor(actorId);
         return { data: await parseWith(parser, permissionGrantOptionsSchema.parse(grantOptions)) };
       }
 
@@ -470,6 +486,18 @@ function installApi(
     failList(kind: 'grants' | 'denies', error: Error | undefined) {
       if (error) listFailures[kind] = error;
       else delete listFailures[kind];
+    },
+    failGrantOptions(error: Error | undefined, actorId?: string) {
+      grantOptionsFailure = error;
+      grantOptionsFailureActorId = error ? actorId : undefined;
+    },
+    holdNextGrantOptions() {
+      let release!: () => void;
+      nextGrantOptionsWait = new Promise<void>((resolve) => { release = resolve; });
+      return release;
+    },
+    setGrantOptions(actorId: string, grantOptions: ReturnType<typeof grantOptionsFor>) {
+      grantOptionsOverrides[actorId] = grantOptions;
     },
     releaseLists() {
       resolveGrants?.();
@@ -796,6 +824,57 @@ describe('/admin/permissions/grants screen', () => {
       );
     },
   );
+
+  test.each(['grants', 'denies'] as const)('closes %s actions during a failed list read and keeps the reason', async (tab) => {
+    installApi();
+    const id = tab === 'grants' ? GRANT_ID : DENY_ID;
+    const key = tab === 'grants' ? permissionGrantsListKey : permissionDeniesListKey;
+    const { queryClient } = renderScreen(`/admin/permissions/grants?selected=${id}${tab === 'denies' ? '&tab=denies' : ''}`);
+    const panel = await screen.findByTestId('permission-grants-detail-panel');
+    const reason = within(panel).getByRole('textbox');
+    fireEvent.change(reason, { target: { value: 'Draft reason' } });
+    const submit = within(panel).getByTestId('permission-grants-submit');
+    expect(submit).toBeEnabled();
+
+    const original = apiRequestMock.getMockImplementation();
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === `/permissions/${tab}`) {
+        throw new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' });
+      }
+      return original?.(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(reason).toHaveValue('Draft reason');
+
+    if (!original) throw new Error('Expected the installed API mock');
+    apiRequestMock.mockImplementation(original);
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  test('batch revoke does not send a decision from a failed list read', async () => {
+    installApi();
+    const { queryClient } = renderScreen();
+    await screen.findByTestId('permission-grants-detail-panel');
+    const { result } = renderHook(() => useBatchRevokePermission(vi.fn(), 2000), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+    expect(result.current.canSend(GRANT_ID)).toBeNull();
+    const request = result.current.prepare(GRANT_ID, 'Batch reason');
+    const original = apiRequestMock.getMockImplementation();
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === '/permissions/grants') {
+        throw new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' });
+      }
+      return original?.(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }));
+    expect(result.current.canSend(GRANT_ID)).not.toBeNull();
+    const answer = await result.current.send(request, { signal: new AbortController().signal, confirmingUnknown: false });
+    expect(answer.kind).toBe('refused');
+    expect(apiRequestMock.mock.calls.some(([method, path]) => method === 'POST' && path.includes('/revoke'))).toBe(false);
+  });
 
   test('keeps counts unknown while loading and shows them after both lists succeed', async () => {
     const api = installApi({ deferLists: true });
@@ -1309,10 +1388,11 @@ describe('/admin/permissions/grants screen', () => {
   test('blocks lifting your own deny when workspace policy forbids it', async () => {
     installApi();
     useMeMock.mockReturnValue({ data: { actor: { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } } });
-    useWorkspaceSettingsMock.mockReturnValue({
-      data: { permission_self_approval: 'forbidden', survey_anonymity_threshold: 5 },
-    });
-    renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const settings = { permission_self_approval: 'forbidden', survey_anonymity_threshold: 5 };
+    useWorkspaceSettingsMock.mockReturnValue({ data: settings });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['workspace-settings'], settings);
+    renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`, queryClient);
 
     const detail = await screen.findByTestId('permission-grants-detail-panel');
     const submit = within(detail).getByRole('button', { name: '차단 해제' });
@@ -1600,10 +1680,10 @@ describe('/admin/permissions/grants screen', () => {
     );
   });
 
-  test('does not restore a returned grant after revoking it from a stale list', async () => {
+  test('waits for the grant to appear in a successful list read before revoking it', async () => {
     const api = installApi({ initialGrants: [], deferGrantRefetch: true });
     const user = userEvent.setup();
-    const { router } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const { router, queryClient } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
 
     const dialog = await openDirectGrantDialogWithUser(user);
     await selectDirectGrantTargetAndScopeWithUser(user);
@@ -1627,6 +1707,26 @@ describe('/admin/permissions/grants screen', () => {
     const detail = await screen.findByTestId('permission-grants-detail-panel');
     expect(within(detail).getByText('Finding 관리')).toBeInTheDocument();
     await user.type(within(detail).getByLabelText('사유 · 필수'), '중복 부여를 취소합니다.');
+    const revoke = within(detail).getByTestId('permission-grants-submit');
+    expect(revoke).toBeDisabled();
+
+    await act(async () => api.releaseGrantRefetch());
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: permissionGrantsListKey })).toBe(0));
+    expect(revoke).toBeDisabled();
+
+    const original = apiRequestMock.getMockImplementation();
+    if (!original) throw new Error('Expected the installed API mock');
+    const returnedGrant = queryClient.getQueryData<GrantListItem[]>(permissionGrantsListKey)?.[0];
+    if (!returnedGrant) throw new Error('Expected the displayed provisional grant');
+    const { awaitingListRead: _awaitingListRead, ...confirmed } = returnedGrant;
+    apiRequestMock.mockImplementation(async (...args) => {
+      if (args[0] === 'GET' && args[1] === '/permissions/grants') return { data: { items: [confirmed] } };
+      return original(...args);
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }));
+    await waitFor(() => expect(revoke).toBeEnabled());
+    apiRequestMock.mockImplementation(original);
+
     await user.click(within(detail).getByRole('button', { name: '권한 취소' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '권한 취소' }));
     await waitFor(() =>
@@ -1645,8 +1745,6 @@ describe('/admin/permissions/grants screen', () => {
         }),
       ).not.toBeInTheDocument(),
     );
-    await act(async () => api.releaseGrantRefetch());
-
     await waitFor(() => expect(router.state.location.search).not.toHaveProperty('selected'));
     await waitFor(() =>
       expect(
@@ -2852,6 +2950,8 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     vi.useFakeTimers({ toFake: ['Date'], now: PINNED_NOW });
   });
   afterEach(() => {
+    onlineManager.setOnline(true);
+    focusManager.setFocused(true);
     vi.useRealTimers();
   });
 
@@ -2870,6 +2970,82 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     expect(posted(api)).toBe(false);
   });
 
+  test.each(['offered', 'removed'] as const)('opens a declared Site·process link once and waits for its first catalog (%s)', async (outcome) => {
+    const capability = 'ext.sample.edit';
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, {
+      candidates: [{ ...DEFAULT_GRANT_CANDIDATE, capability, managed_system_id: null, scope_kinds: ['site', 'site_room'] }],
+    }) } });
+    let release!: () => void;
+    const catalogWait = new Promise<void>(resolve => { release = resolve; });
+    const respond = apiRequestMock.getMockImplementation();
+    if (!respond) throw new Error('API response fixture was not installed');
+    const path = `/permission-requests/scope-candidates?capability=${capability}`;
+    const catalog = vi.fn(async () => {
+      await catalogWait;
+      return { sites: [{
+        site: outcome === 'offered' ? 'S1' : 'S2', label: '', siteGranted: false, rooms: [{ room: 'R1', granted: false }],
+      }] };
+    });
+    apiRequestMock.mockImplementation(async (method, url, parser, options) => {
+      if (url === path) return { data: await parseWith(parser, await catalog()) };
+      if (url === '/me/permissions/declared-capabilities') {
+        return { data: await parseWith(parser, { items: [{ id: capability, display_name: '샘플 편집', sensitive: false, requestable: true, grant_scope: 'site_room' }] }) };
+      }
+      return respond(method, url, parser, options);
+    });
+    const { router } = renderScreen(`/admin/permissions/grants?grantCapability=${capability}&grantSite=S1&grantRoom=R1`);
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    const form = within(dialog);
+    expect(await form.findByRole('radio', { name: /샘플 편집/ })).toBeChecked();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(catalog).toHaveBeenCalledTimes(1);
+    const submit = form.getByTestId('direct-grant-submit');
+    const footer = form.getByTestId('direct-grant-selected');
+    const reason = form.getByLabelText('사유 · 필수');
+    if (outcome === 'removed') {
+      for (const field of [reason, form.getByLabelText('정책 근거 · 필수'), form.getByLabelText('동료 검토자 부재 사유 · 필수')]) {
+        fireEvent.change(field, { target: { value: '검토를 마쳤습니다.' } });
+      }
+    }
+    const loading = 'Site·공정 후보를 불러오는 중입니다.';
+    expect(form.getByText(loading, { exact: true })).toBeVisible();
+    expect(footer).toHaveTextContent(`샘플 편집 (ext.sample.edit) · ${loading}`);
+    expect(submit).toHaveAccessibleDescription(footer.textContent ?? '');
+    expect(submit).toBeDisabled();
+    await act(async () => { fireEvent.click(submit); });
+    expect(posted(api)).toBe(false);
+    await act(async () => { release(); });
+    const site = await form.findByRole('combobox', { name: 'Site' });
+    if (outcome === 'offered') {
+      expect(site).toHaveTextContent('S1');
+      expect(form.getByRole('combobox', { name: '공정' })).toHaveTextContent('R1');
+      await userEvent.setup().keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+      expect(grantKeys(router)).toEqual([]);
+      expect(catalog).toHaveBeenCalledTimes(1);
+    } else {
+      expect(site).toHaveTextContent('Site 선택');
+      expect(footer).toHaveTextContent('샘플 편집 (ext.sample.edit) · Site와 공정을 선택하세요.');
+      expect(submit).toHaveAccessibleDescription(footer.textContent ?? '');
+      expect(submit).toBeDisabled();
+      expect(reason).toHaveValue('검토를 마쳤습니다.');
+      await act(async () => { fireEvent.click(submit); });
+    }
+    expect(posted(api)).toBe(false);
+  });
+
+  test('explains a Site link for a declared workspace-wide right using the grant options', async () => {
+    const capability = 'ext.sample.note';
+    const api = installApi({ grantOptionsByActor: { [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, {
+      candidates: [{ ...DEFAULT_GRANT_CANDIDATE, capability, managed_system_id: null }],
+    }) } });
+    const { router } = renderScreen(`/admin/permissions/grants?grantCapability=${capability}&grantSite=S1`);
+    expect(await screen.findByText(/본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다/)).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
   test.each([
     ['a target the reader cannot be granted', `grantCapability=voc.triage&grantSystem=${MANAGED_SYSTEM_ID}`, 'allowed', /본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다/],
     ['a workspace that forbids self approval', `grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`, 'forbidden', /자기 승인을 허용하지 않아/],
@@ -2883,6 +3059,563 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     await waitFor(() => expect(grantKeys(router)).toEqual([]));
     expect(posted(api)).toBe(false);
   });
+
+  test.each([
+    {
+      name: 'cached allowed, then fresh forbidden',
+      cached: 'allowed' as const,
+      invalidated: false,
+      fresh: 'forbidden' as const,
+      outcome: 'notice' as const,
+    },
+    {
+      name: 'cached allowed and invalidated, then fresh allowed',
+      cached: 'allowed' as const,
+      invalidated: true,
+      fresh: 'allowed' as const,
+      outcome: 'open' as const,
+    },
+    {
+      name: 'cached forbidden, then fresh allowed',
+      cached: 'forbidden' as const,
+      invalidated: false,
+      fresh: 'allowed' as const,
+      outcome: 'open' as const,
+    },
+  ])('waits for the options read to finish with a warm cache ($name)', async ({ cached, invalidated, fresh, outcome }) => {
+    const api = installApi({
+      deferGrantOptionsFor: [SELF_ACTOR_ID],
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: fresh, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const optionsKey = permissionGrantOptionsKey(SELF_ACTOR_ID);
+    queryClient.setQueryData(
+      optionsKey,
+      grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: cached, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+    );
+    if (invalidated) {
+      await queryClient.invalidateQueries({ queryKey: optionsKey, refetchType: 'none' });
+    }
+
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    await waitFor(() =>
+      expect(api.requests.some((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`)).toBe(true),
+    );
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(screen.queryByText(/자기 승인을 허용하지 않아/)).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+    api.releaseGrantOptions();
+
+    if (outcome === 'open') {
+      const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+      expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    } else {
+      expect(await screen.findByText(/자기 승인을 허용하지 않아/)).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    }
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    ['cached forbidden', 'forbidden' as const],
+    ['cached allowed', 'allowed' as const],
+  ])('keeps the target while offline with %s and opens once the resumed read ends', async (_label, cached) => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(
+      permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey,
+      { state: 'approved', decision: { allow: true } },
+    );
+    queryClient.setQueryData(
+      permissionGrantOptionsKey(SELF_ACTOR_ID),
+      grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: cached, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+    );
+
+    onlineManager.setOnline(false);
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(permissionGrantOptionsKey(SELF_ACTOR_ID))?.fetchStatus).toBe('paused'),
+    );
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(screen.queryByText(/자기 승인을 허용하지 않아/)).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    ['cold cache', false],
+    ['warm cache', true],
+  ] as const)('keeps the target and offers retry when the options read fails (%s)', async (_label, warm) => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    api.failGrantOptions(new Error('grant options failed'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    if (warm) {
+      queryClient.setQueryData(
+        permissionGrantOptionsKey(SELF_ACTOR_ID),
+        grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      );
+    }
+
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+    const statusRegion = notice.closest('[role="status"]');
+    expect(statusRegion).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+    api.failGrantOptions(undefined);
+    fireEvent.click(within(statusRegion as HTMLElement).getByRole('button', { name: '다시 확인' }));
+
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(screen.queryByText(/부여할 수 있는 권한을 확인하지 못해/)).toBeNull();
+    expect(posted(api)).toBe(false);
+  });
+
+  test('keeps a manual draft untouched and clears grant keys when a failed prefill read later recovers', async () => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        [RECIPIENT_ID]: grantOptionsFor(RECIPIENT_ID, { candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    api.failGrantOptions(new Error('grant options failed'), SELF_ACTOR_ID);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.mount();
+    try {
+      const { router } = renderScreen(
+        `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+        queryClient,
+      );
+
+      await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+      const dialog = await openDirectGrantDialog();
+      await selectDirectGrantTargetAndScope('Actor One', /Finding 관리.*Payments/);
+      fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), {
+        target: { value: '수동으로 입력한 부여 사유' },
+      });
+
+      await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+      api.failGrantOptions(undefined);
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await act(() => queryClient.refetchQueries({ queryKey: permissionGrantOptionsKey(SELF_ACTOR_ID) }));
+
+      expect(within(dialog).getByRole('combobox', { name: '대상자' })).toHaveTextContent('Actor One');
+      expect(within(dialog).getByLabelText('사유 · 필수')).toHaveValue('수동으로 입력한 부여 사유');
+      expect(grantKeys(router)).toEqual([]);
+    } finally {
+      queryClient.unmount();
+    }
+  });
+
+  test('keeps a manual draft untouched and does not reopen a second form when a held first prefill read finishes', async () => {
+    const api = installApi({
+      deferGrantOptionsFor: [SELF_ACTOR_ID],
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        [RECIPIENT_ID]: grantOptionsFor(RECIPIENT_ID, { candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+    );
+
+    await waitFor(() =>
+      expect(api.requests.some((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`)).toBe(true),
+    );
+
+    const dialog = await openDirectGrantDialog();
+    await selectDirectGrantTargetAndScope('Actor One', /Finding 관리.*Payments/);
+    fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), {
+      target: { value: '열어 둔 수동 초안' },
+    });
+
+    await act(async () => api.releaseGrantOptions());
+
+    expect(within(dialog).getByRole('combobox', { name: '대상자' })).toHaveTextContent('Actor One');
+    expect(within(dialog).getByLabelText('사유 · 필수')).toHaveValue('열어 둔 수동 초안');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+    const [firstCancelButton] = within(dialog).getAllByRole('button', { name: '취소' });
+    expect(firstCancelButton).toBeDefined();
+    if (firstCancelButton) fireEvent.click(firstCancelButton);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+  });
+
+  test('hides Retry and sends no new grant-options request when admin access is lost after a failed read', async () => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    api.failGrantOptions(new Error('grant options failed'));
+    const { queryClient } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+    );
+
+    const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+    const statusRegion = notice.closest('[role="status"]') as HTMLElement;
+    expect(within(statusRegion).getByRole('button', { name: '다시 확인' })).toBeInTheDocument();
+
+    const optionsRequestsBefore = api.requests.filter(
+      (request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`,
+    ).length;
+
+    api.setAdminAllowed(false);
+    api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => queryClient.refetchQueries({ queryKey: WORKSPACE_ADMIN_CHECK_KEY }));
+    await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    expect(screen.queryByRole('button', { name: '다시 확인' })).toBeNull();
+    const optionsRequestsAfter = api.requests.filter(
+      (request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`,
+    ).length;
+    expect(optionsRequestsAfter).toBe(optionsRequestsBefore);
+  });
+
+  test.each([
+    ['cold cache', false],
+    ['warm cache', true],
+  ] as const)(
+    'deduplicates repeated Retry presses, keeps focus on Retry while busy, and hands off focus to Close then Grant permission (%s)',
+    async (_label, warm) => {
+      const api = installApi({
+        grantOptionsByActor: {
+          [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        },
+      });
+      api.failGrantOptions(new Error('grant options failed'));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      if (warm) {
+        queryClient.setQueryData(
+          permissionGrantOptionsKey(SELF_ACTOR_ID),
+          grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        );
+      }
+
+      renderScreen(
+        `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+        queryClient,
+      );
+
+      const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+      expect(notice.textContent).toContain('다시 확인');
+      const statusRegion = notice.closest('[role="status"]') as HTMLElement;
+      const retryButton = within(statusRegion).getByRole('button', { name: '다시 확인' });
+
+      const optionsRequestsBefore = api.requests.filter(
+        (request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`,
+      ).length;
+
+      api.failGrantOptions(undefined);
+      api.setGrantOptions(
+        SELF_ACTOR_ID,
+        grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'forbidden', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      );
+      const releaseRetry = api.holdNextGrantOptions();
+
+      retryButton.focus();
+      expect(document.activeElement).toBe(retryButton);
+      fireEvent.click(retryButton);
+      fireEvent.click(retryButton);
+
+      await waitFor(() => expect(retryButton).toHaveAttribute('aria-busy', 'true'));
+      expect(retryButton).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(retryButton);
+
+      const optionsRequestsDuring = api.requests.filter(
+        (request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`,
+      ).length;
+      expect(optionsRequestsDuring).toBe(optionsRequestsBefore + 1);
+      expect(document.activeElement).toBe(retryButton);
+
+      act(() => releaseRetry());
+
+      await screen.findByText(/자기 승인을 허용하지 않아/);
+      expect(within(statusRegion).queryByRole('button', { name: '다시 확인' })).toBeNull();
+      const closeButton = within(statusRegion).getByRole('button', { name: '닫기' });
+      expect(document.activeElement).toBe(closeButton);
+
+      fireEvent.click(closeButton);
+      await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '권한 부여' }));
+    },
+  );
+
+  test('opens the read follow-up form and clears a pending prefill target', async () => {
+    const api = installApi({
+      initialGrants: [],
+      grantOptionsByActor: {
+        [RECIPIENT_ID]: grantOptionsFor(RECIPIENT_ID, {
+          candidates: [
+            triagePrerequisiteCandidate('missing'),
+            readGrantCandidate({ state: 'available' }),
+          ],
+        }),
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, {
+          selfPolicy: 'allowed',
+          candidates: [DEFAULT_GRANT_CANDIDATE],
+        }),
+      },
+    });
+    const { router } = renderScreen();
+    const dialog = await openDirectGrantDialog();
+    await selectDirectGrantTargetAndScope('Actor One', /VOC 분류.*Payments/);
+    fireEvent.change(within(dialog).getByLabelText('사유 · 필수'), {
+      target: { value: 'VOC 분류 권한을 부여합니다.' },
+    });
+    fireEvent.click(within(dialog).getByTestId('direct-grant-submit'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+
+    api.failGrantOptions(new Error('grant options failed'));
+    await act(() =>
+      router.navigate({
+        to: '/admin/permissions/grants',
+        search: (prev: Record<string, unknown>) => ({
+          ...prev,
+          grantCapability: 'finding.manage',
+          grantSystem: MANAGED_SYSTEM_ID,
+        }),
+      }),
+    );
+
+    await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+
+    fireEvent.click(screen.getByRole('button', { name: 'VOC 조회 권한도 부여' }));
+    const followUp = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(within(followUp).getByRole('combobox', { name: '대상자' })).toHaveTextContent('Actor One');
+    expect(within(followUp).getByRole('checkbox', { name: /VOC 조회.*Payments/ })).toBeChecked();
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(screen.queryByText(/부여할 수 있는 권한을 확인하지 못해/)).toBeNull();
+  });
+
+  test.each([
+    { push: 'tab' as const, ending: 'retry' as const },
+    { push: 'tab' as const, ending: 'close' as const },
+    { push: 'row' as const, ending: 'retry' as const },
+    { push: 'row' as const, ending: 'close' as const },
+  ])('does not replay a consumed prefill on Back after a failed read, $push push, and $ending', async ({ push, ending }) => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    api.failGrantOptions(new Error('grant options failed'));
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+    );
+
+    const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+    const statusRegion = notice.closest('[role="status"]') as HTMLElement;
+
+    if (push === 'tab') {
+      fireEvent.mouseDown(screen.getByRole('tab', { name: /^차단/ }));
+      await waitFor(() => expect(router.state.location.search.tab).toBe('denies'));
+    } else {
+      fireEvent.click(await screen.findByRole('button', { name: /Actor Two · 관리자 권한/ }));
+      await waitFor(() => expect(router.state.location.search.selected).toBe(SECOND_GRANT_ID));
+    }
+
+    api.failGrantOptions(undefined);
+    if (ending === 'retry') {
+      fireEvent.click(within(statusRegion).getByRole('button', { name: '다시 확인' }));
+      const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+      const [cancelButton] = within(dialog).getAllByRole('button', { name: '취소' });
+      expect(cancelButton).toBeDefined();
+      if (cancelButton) fireEvent.click(cancelButton);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+    } else {
+      fireEvent.click(within(statusRegion).getByRole('button', { name: '닫기' }));
+      await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    }
+
+    const optionsBeforeBack = api.requests.filter(
+      (request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`,
+    ).length;
+
+    await act(async () => router.history.back());
+    if (push === 'tab') {
+      await waitFor(() => expect(router.state.location.search.tab).toBeUndefined());
+    } else {
+      await waitFor(() => expect(router.state.location.search.selected).not.toBe(SECOND_GRANT_ID));
+    }
+
+    expect(grantKeys(router)).toEqual([]);
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(
+      api.requests.filter((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`).length,
+    ).toBe(optionsBeforeBack);
+  });
+
+  test.each(['tab', 'row'] as const)(
+    'does not replay a prefill on Back after a held first read and a %s push',
+    async (push) => {
+      const api = installApi({
+        deferGrantOptionsFor: [SELF_ACTOR_ID],
+        grantOptionsByActor: {
+          [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        },
+      });
+      const { router } = renderScreen(
+        `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      );
+
+      await waitFor(() =>
+        expect(api.requests.some((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`)).toBe(true),
+      );
+
+      if (push === 'tab') {
+        fireEvent.mouseDown(screen.getByRole('tab', { name: /^차단/ }));
+        await waitFor(() => expect(router.state.location.search.tab).toBe('denies'));
+      } else {
+        fireEvent.click(await screen.findByRole('button', { name: /Actor Two · 관리자 권한/ }));
+        await waitFor(() => expect(router.state.location.search.selected).toBe(SECOND_GRANT_ID));
+      }
+
+      await act(async () => api.releaseGrantOptions());
+      const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+      const [cancelButton] = within(dialog).getAllByRole('button', { name: '취소' });
+      expect(cancelButton).toBeDefined();
+      if (cancelButton) fireEvent.click(cancelButton);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+
+      await act(async () => router.history.back());
+      if (push === 'tab') {
+        await waitFor(() => expect(router.state.location.search.tab).toBeUndefined());
+      } else {
+        await waitFor(() => expect(router.state.location.search.selected).not.toBe(SECOND_GRANT_ID));
+      }
+
+      expect(grantKeys(router)).toEqual([]);
+      expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+    },
+  );
+
+  test('removes grant keys from the address on arrival while the options read is still held', async () => {
+    const api = installApi({
+      deferGrantOptionsFor: [SELF_ACTOR_ID],
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+    );
+
+    await waitFor(() =>
+      expect(api.requests.some((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`)).toBe(true),
+    );
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+
+    await act(async () => api.releaseGrantOptions());
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('opens the form again when the same direct-grant link is followed a second time', async () => {
+    installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+    );
+
+    const firstDialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    const [cancelButton] = within(firstDialog).getAllByRole('button', { name: '취소' });
+    expect(cancelButton).toBeDefined();
+    if (cancelButton) fireEvent.click(cancelButton);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
+
+    await act(() =>
+      router.navigate({
+        to: '/admin/permissions/grants',
+        search: { grantCapability: 'finding.manage', grantSystem: MANAGED_SYSTEM_ID },
+      }),
+    );
+
+    const secondDialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(secondDialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+  });
+
+  test.each(['retry', 'close'] as const)(
+    'removes the notice and moves focus to the active tab when admin access is lost with focus on %s',
+    async (focused) => {
+      const api = installApi({
+        grantOptionsByActor: {
+          [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+        },
+      });
+      api.failGrantOptions(new Error('grant options failed'));
+      const { queryClient } = renderScreen(
+        `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      );
+
+      const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+      const statusRegion = notice.closest('[role="status"]') as HTMLElement;
+      const control = within(statusRegion).getByRole('button', {
+        name: focused === 'retry' ? '다시 확인' : '닫기',
+      });
+      control.focus();
+      expect(document.activeElement).toBe(control);
+
+      api.setAdminAllowed(false);
+      api.failList('grants', new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+      await act(() => queryClient.refetchQueries({ queryKey: WORKSPACE_ADMIN_CHECK_KEY }));
+      await act(() => queryClient.refetchQueries({ queryKey: permissionGrantsListKey }));
+
+      await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+      const activeTabButton = screen.getByRole('tab', { name: /권한/ });
+      await waitFor(() => expect(document.activeElement).toBe(activeTabButton));
+      expect(document.activeElement).not.toBe(document.body);
+    },
+  );
 });
 
 test.each([

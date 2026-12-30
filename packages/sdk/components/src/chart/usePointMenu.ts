@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { drillDestinationOf, drillScopeOf } from '../state/pageFocus';
 import { useContextState } from './useContextState';
 
@@ -42,7 +43,7 @@ export function usePointMenu(url: string, owner: string) {
     if (closed.url !== currentUrl.current && !closed.stay) {
       // Modal focus trapping can intercept PlatformPage's layout-effect focus before close.
       // Complete that handoff after the scope is released; never restore the old opener.
-      if (!active || active === document.body || contentRef.current?.contains(active)) {
+      if (isFocusUnclaimed() || contentRef.current?.contains(active)) {
         const destination = drillDestinationOf(drillScopeOf(closed.opener) ?? document);
         destination?.focus({ preventScroll: true });
       }
@@ -50,7 +51,7 @@ export function usePointMenu(url: string, owner: string) {
     }
     if (!closed.opener?.isConnected) return;
     // A consumer action may have already focused its destination or opened another surface.
-    if (active && active !== document.body && active !== closed.opener && !contentRef.current?.contains(active)) return;
+    if (!isFocusUnclaimed() && active !== closed.opener && !contentRef.current?.contains(active)) return;
     closed.opener.focus({ preventScroll: true });
   };
 

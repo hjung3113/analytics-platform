@@ -5,8 +5,8 @@ import { paneElementId } from '../../frame/sideSplit';
 import { PaneSizeButton } from '../../frame/TabDock';
 
 /** A page draws the button in its title row and in the row of its conditions (`PlatformPage`), each time as another element: `rows` says in which there is one. */
-const page = (...rows: string[]) => <I18nProvider><div id={paneElementId('p1')}>
-  {rows.map(row => <div key={row}><PaneSizeButton pane="p1" on={false} onMaximized={vi.fn()} /></div>)}
+const page = (...rows: string[]) => <I18nProvider><div id={paneElementId('p1')} data-side-screen="p1">
+  {rows.map(row => <div key={row}><PaneSizeButton place="side:p1" on={false} onMaximized={vi.fn()} /></div>)}
 </div><input aria-label="note" /></I18nProvider>;
 const draw = async (one: () => void) => { await act(async () => { one(); await Promise.resolve(); }); };
 afterEach(cleanup);

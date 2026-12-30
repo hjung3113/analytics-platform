@@ -1,6 +1,7 @@
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
-import { Button, Input } from '@ap/ui';
+import { Button, Input, useRowRemoval } from '@ap/ui';
 import { Plus, Trash2 } from 'lucide-react';
+import { useRef } from 'react';
 import type { SurveyQuestion } from '../../types';
 import { createClientId } from './lib/createClientId';
 import { MAX, MIN } from './lib/optionValidation';
@@ -8,28 +9,36 @@ import { MAX, MIN } from './lib/optionValidation';
 export function OptionsEditor({
   question,
   editable,
+  showsText,
+  locked = false,
   showValidationErrors,
   branchTriggerOptionKeys,
   onChange,
 }: {
   question: SurveyQuestion;
   editable: boolean;
+  showsText?: boolean;
+  locked?: boolean;
   showValidationErrors: boolean;
   branchTriggerOptionKeys: string[];
   onChange: (patch: Partial<SurveyQuestion>) => void;
 }) {
+  const textEditable = showsText ?? editable;
+  const textLocked = locked || !editable;
   const options = question.options ?? [];
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const removal = useRowRemoval(addButtonRef, question.id);
   const branchTriggerKeys = new Set(branchTriggerOptionKeys);
   const branchNoticeId = `survey-branch-option-reset-${question.id}`;
 
   const addOption = () => {
-    if (!editable || options.length >= MAX) return;
+    if (!editable || locked || options.length >= MAX) return;
     const key = createClientId('option-');
     onChange({ options: [...options, { key, label: '' }] });
   };
 
   const removeOption = (optionKey: string) => {
-    if (!editable || options.length <= MIN) return;
+    if (!editable || locked || options.length <= MIN) return;
     onChange({ options: options.filter((option) => option.key !== optionKey) });
   };
 
@@ -54,7 +63,8 @@ export function OptionsEditor({
                 {...(hasEmptyLabel ? { 'aria-describedby': errorId } : {})}
                 placeholder={SURVEY_BUILDER_COPY.optionLabel(index + 1)}
                 value={option.label}
-                disabled={!editable}
+                disabled={!textEditable}
+                readOnly={textLocked}
                 onChange={(event) =>
                   onChange({
                     options: options.map((item, current) =>
@@ -71,12 +81,13 @@ export function OptionsEditor({
             </div>
             <div className="flex h-10 items-center">
               <Button
+                ref={removal.control(option.key)}
                 type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={SURVEY_BUILDER_COPY.optionDeleteLabel(index + 1)}
                 {...(isBranchTrigger ? { 'aria-describedby': branchNoticeId } : {})}
-                disabled={!editable || options.length <= MIN}
+                disabled={!editable || locked || options.length <= MIN}
                 onClick={() => removeOption(option.key)}
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -86,10 +97,11 @@ export function OptionsEditor({
         );
       })}
       <Button
+        ref={addButtonRef}
         type="button"
         variant="outline"
         size="sm"
-        disabled={!editable || options.length >= MAX}
+        disabled={!editable || locked || options.length >= MAX}
         onClick={addOption}
       >
         <Plus className="h-4 w-4" aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { RereadFailedNotice, rereadFailure, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // SurveyDetailParts — the Survey detail as the parts a host frames itself (`DetailParts`).
 // States: loading skeleton → not-found → permission-blocked → error → full detail.
 // `SurveyDetail` (the standalone aside) frames the same pieces; the platform bridge draws the parts in its own drawer.
@@ -24,7 +25,7 @@ import type { Survey } from '../../types';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
-import { SurveyOutcomeTaskSection } from './SurveyOutcomeTaskSection';
+import { SurveyOutcomeTaskSection } from '../SurveyOutcomeTaskSection';
 
 export type SurveyDetailView =
   | { kind: 'loading' }
@@ -85,6 +86,7 @@ function surveyAvailabilityCopy(
 export function surveyDetailPieces({
   survey,
   canManage,
+  failure,
   canLink,
   absoluteHref,
   notifySuccess,
@@ -95,6 +97,7 @@ export function surveyDetailPieces({
 }: {
   survey: Survey & Pick<SurveyDetailDto, 'result_availability'>;
   canManage: boolean;
+  failure?: RereadFailure | undefined;
   canLink: (to: string) => boolean;
   absoluteHref?: (to: string) => string | null;
   notifySuccess?: (message: string) => void;
@@ -176,6 +179,9 @@ export function surveyDetailPieces({
         <SurveyOutcomeTaskSection
           surveyId={survey.id}
           managedSystemId={survey.primary_managed_system_id}
+          {...(survey.status === 'draft' && survey.outcome_task_link !== undefined
+            ? { outcomeTaskLink: survey.outcome_task_link }
+            : {})}
         />
       ) : null}
       <section className="mt-6 px-5">
@@ -253,13 +259,15 @@ export function surveyDetailPieces({
       open={closing.open}
       target="close"
       isPending={closing.mutation.isPending}
+      confirmDisabled={!canManage || survey.status !== 'open'}
+      {...(failure ? { rereadFailure: failure } : {})}
       error={closing.mutation.error}
       onClose={() => closing.setOpen(false)}
-      onConfirm={() =>
-        closing.mutation.mutate(undefined, {
-          onSuccess: () => closing.setOpen(false),
-        })
-      }
+      onConfirm={() => {
+        if (canManage && survey.status === 'open') {
+          closing.mutation.mutate(undefined, { onSuccess: () => closing.setOpen(false) });
+        }
+      }}
     />
   );
   return { badges, operatorLine, intro, sections, dialog, builderAction };
@@ -331,8 +339,11 @@ export function useSurveyDetailParts({
   onClose,
 }: UseSurveyDetailPartsArgs): SurveyDetailParts {
   const { canLink, absoluteHref, notifySuccess, notifyError } = useHostSeam();
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useSurvey(surveyId);
-  const gate = useSurveyManageGate(data?.primary_managed_system_id);
+  const read = useSurvey(surveyId);
+  const { data, isLoading, isError, isSuccess, isFetching, error } = read;
+  const gate = useSurveyManageGate(data?.primary_managed_system_id, read);
+  const detailRef = React.useRef<HTMLDivElement>(null);
+  const failure = gate.failure ?? (data ? rereadFailure(read) ?? undefined : undefined);
   const { managedSystemNamesById, actorNamesById } = useSurveyDetailNames();
   const closing = useSurveyClosing(surveyId);
   useHostTitle(
@@ -379,7 +390,7 @@ export function useSurveyDetailParts({
   }
 
   // Also without an error: a first read that waits for the network (`paused`) has no answer yet, which says nothing about the Survey.
-  if (isError || !data) {
+  if (!data) {
     return frame(
       { kind: 'error' },
       <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
@@ -391,7 +402,8 @@ export function useSurveyDetailParts({
   // 3. Full detail. Independent of the document-title release above: a refetch must not blank the drawer's title.
   const pieces = surveyDetailPieces({
     survey: data,
-    canManage: gate.canManage,
+    canManage: isSuccess && gate.canManage && !gate.failure,
+    failure,
     canLink,
     ...(absoluteHref ? { absoluteHref } : {}),
     notifySuccess,
@@ -416,7 +428,8 @@ export function useSurveyDetailParts({
     ...(pieces.builderAction !== undefined ? { headerActions: pieces.builderAction } : {}),
     view: { kind: 'full', survey: data },
     body: (
-      <div className="h-full overflow-y-auto">
+      <div className="h-full overflow-y-auto" ref={detailRef} tabIndex={-1}>
+        {failure && <RereadFailedNotice failure={failure} detailRef={detailRef} />}
         {pieces.intro}
         {pieces.sections}
         {pieces.dialog}

@@ -31,6 +31,8 @@ export const vocCreatedDetailSchema = z.object({
   analytics_area_id: uuid().nullable(),
   reporter_id: uuid(),
   source_context: sourceContextSchema,
+  // Presence flag only (#4694); never store screen_context content in audit.
+  has_screen_context: z.boolean().optional(),
 });
 
 export type VocCreatedDetail = z.infer<typeof vocCreatedDetailSchema>;

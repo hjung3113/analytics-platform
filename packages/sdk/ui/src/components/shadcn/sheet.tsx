@@ -1,4 +1,6 @@
 import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
+import { composePopupFocus } from '../../useFocusHome';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
 import { X } from 'lucide-react';
@@ -51,15 +53,16 @@ export const SheetContent = React.forwardRef<
     ref,
   ) => {
     const visible = useOverlayVisible('modal');
+    const content = useDialogKeepsFocus(ref);
     const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus, 'modal');
     return visible ? (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
-        ref={ref}
+        ref={content}
         className={cn(sheetVariants({ side }), SHEET_CONTENT_MOTION[side ?? 'right'], className)}
         {...props}
-        onCloseAutoFocus={onCloseAutoFocus}
+        {...composePopupFocus(props, { onCloseAutoFocus })}
         onInteractOutside={(event) => {
           if (isToastTarget(event.target)) event.preventDefault();
           onInteractOutside?.(event);

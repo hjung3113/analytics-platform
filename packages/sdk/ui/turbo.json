@@ -4,6 +4,7 @@
   "tasks": {
     "test": {
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/**/*.{ts,tsx,css,mjs,js}",
         "$TURBO_ROOT$/menus/**/*.{ts,tsx,css,mjs,js}",
@@ -14,6 +15,8 @@
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/vm-project-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/vm-process-guard.mjs",
         "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"
       ]
     }

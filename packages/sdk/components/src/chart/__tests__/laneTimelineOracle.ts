@@ -98,15 +98,23 @@ export function oldPaintRects(ctx: CanvasRenderingContext2D, rects: OldRect[], p
   }
   ctx.restore();
 }
-/** Independent LOD expectation: per lane, depth and pixel column the old rect with the largest coverage (full precision), ties to the highest input index. */
+/** Independent LOD expectation: per lane, depth and pixel column the rect with the largest real (clipped, un-widened, un-shifted) coverage, then drawn coverage, then highest input index. */
 export type Winner = { lane: number; depth: number; column: number; rect: OldRect };
-export function oldWinners(rects: OldRect[], columns: number): Winner[] {
-  const best = new Map<string, { cover: number; rect: OldRect; lane: number; depth: number; column: number }>();
+export function oldWinners(rects: OldRect[], columns: number, view: [number, number], width: number): Winner[] {
+  const plotWidth = Math.max(1, width - GUTTER);
+  const span = view[1] - view[0];
+  const best = new Map<string, { realCover: number; cover: number; rect: OldRect; lane: number; depth: number; column: number }>();
   for (const rect of rects) {
     const depth = rect.segment.depth ?? 0;
+    const rx0 = GUTTER + Math.max(0, (rect.segment.start - view[0]) / span * plotWidth);
+    const rx1 = GUTTER + Math.min(plotWidth, (rect.segment.end - view[0]) / span * plotWidth);
     for (let c = Math.max(0, Math.floor(rect.x)); c < Math.min(columns, Math.ceil(rect.x + rect.width)); c++) {
-      const cover = Math.min(rect.x + rect.width, c + 1) - Math.max(rect.x, c); const key = `${rect.laneIndex}|${depth}|${c}`; const now = best.get(key);
-      if (!now || cover > now.cover || (cover === now.cover && rect.index > now.rect.index)) best.set(key, { cover, rect, lane: rect.laneIndex, depth, column: c });
+      const realCover = Math.max(0, Math.min(rx1, c + 1) - Math.max(rx0, c));
+      const cover = Math.min(rect.x + rect.width, c + 1) - Math.max(rect.x, c);
+      const key = `${rect.laneIndex}|${depth}|${c}`; const now = best.get(key);
+      if (!now || realCover > now.realCover || (realCover === now.realCover && (cover > now.cover || (cover === now.cover && rect.index > now.rect.index)))) {
+        best.set(key, { realCover, cover, rect, lane: rect.laneIndex, depth, column: c });
+      }
     }
   }
   return [...best.values()].map(({ lane, depth, column, rect }) => ({ lane, depth, column, rect }));

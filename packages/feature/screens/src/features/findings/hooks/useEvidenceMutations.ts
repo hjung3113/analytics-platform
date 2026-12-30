@@ -1,5 +1,5 @@
 import { apiPath } from '../../../lib/api/path';
-import { apiClient, apiRequest } from '../../../lib/api/client';
+import { apiClient, apiRequest, captureApiSession } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { EVIDENCE_INVENTORY_QUERY_KEY } from '../../../lib/query/evidence-inventory-key';
 import { invalidateRecovery } from '../../../lib/query/recovery';
@@ -27,30 +27,26 @@ export function useAddEvidenceHighlightMutation(
 ): UseMutationResult<EvidenceHighlightDto, ApiError, AddEvidenceHighlightRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation<EvidenceHighlightDto, ApiError, AddEvidenceHighlightRequest>({
     mutationFn: async (body) => {
       const res = await apiClient<EvidenceHighlightDto>(
         'POST',
         apiPath`/findings/${findingId}/evidence-highlights`,
-        { body, idempotencyKey },
+        { body, idempotencyKey, isSessionCurrent },
       );
       return res.data;
     },
     onSuccess: (data) => {
+      if (!isSessionCurrent()) return;
+      onSuccess?.(data);
       void invalidateRecovery(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
       void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({
-        queryKey: ['finding', findingId, 'evidence-highlights'],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['entity-links', 'finding', findingId, 'evidence_of'],
-      });
       void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
-      onSuccess?.(data);
     },
-    ...(onError ? { onError } : {}),
+    onError: error => { if (isSessionCurrent()) onError?.(error); },
   });
 }
 
@@ -73,36 +69,33 @@ export function useLinkEvidenceMutation(
 ): UseMutationResult<LinkEvidenceResponse, ApiError, LinkEvidenceRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation<LinkEvidenceResponse, ApiError, LinkEvidenceRequest>({
     mutationFn: async (body) => {
       const res = await apiClient<LinkEvidenceResponse>(
         'POST',
         apiPath`/findings/${findingId}/link-evidence`,
-        { body, idempotencyKey },
+        { body, idempotencyKey, isSessionCurrent },
       );
       return res.data;
     },
     onSuccess: (data) => {
+      if (!isSessionCurrent()) return;
+      onSuccess?.(data);
       void invalidateRecovery(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
       void queryClient.invalidateQueries({ queryKey: ['findings'] });
-      void queryClient.invalidateQueries({
-        queryKey: ['finding', findingId, 'evidence-highlights'],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['entity-links', 'finding', findingId, 'evidence_of'],
-      });
       void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
-      onSuccess?.(data);
     },
-    ...(onError ? { onError } : {}),
+    onError: error => { if (isSessionCurrent()) onError?.(error); },
   });
 }
 
 // Metadata-only attachment; the authorized highlight query supplies content.
-export function useAttachSurveyEvidenceMutation(findingId: string) {
+export function useAttachSurveyEvidenceMutation(findingId: string, onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const isSessionCurrent = captureApiSession();
   return useMutation({
     mutationFn: async ({
       body,
@@ -116,19 +109,17 @@ export function useAttachSurveyEvidenceMutation(findingId: string) {
           {
             body: attachSurveyEvidenceRequestSchema.parse(body),
             idempotencyKey,
+            isSessionCurrent,
           },
         )
       ).data,
-    onSuccess: async () => {
+    onSuccess: () => {
+      if (!isSessionCurrent()) return;
+      onSuccess?.();
       void invalidateRecovery(queryClient);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['finding', findingId], refetchType: 'all' }),
-        queryClient.invalidateQueries({ queryKey: ['findings'], refetchType: 'all' }),
-        queryClient.invalidateQueries({
-          queryKey: EVIDENCE_INVENTORY_QUERY_KEY,
-          refetchType: 'all',
-        }),
-      ]);
+      void queryClient.invalidateQueries({ queryKey: ['finding', findingId], refetchType: 'all' });
+      void queryClient.invalidateQueries({ queryKey: ['findings'], refetchType: 'all' });
+      void queryClient.invalidateQueries({ queryKey: EVIDENCE_INVENTORY_QUERY_KEY, refetchType: 'all' });
     },
   });
 }

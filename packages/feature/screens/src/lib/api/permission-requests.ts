@@ -19,14 +19,14 @@ import {
 } from '@ap/feature-shared';
 
 import { apiRequest } from './client';
-import { apiPath, withRequestedId } from './path';
+import { apiPath } from './path';
 
 export type { MinePermissionRequestRow };
 export { fetchPermissionRequestsMine, permissionRequestsMineAllKey, permissionRequestsMineKey } from './permission-requests-mine';
 
 export interface CreatePermissionRequestBody {
   requested_capability: string;
-  /** Site/room targets (ADR-0154): `scope.read` only; omitted = a Managed System request. */
+  /** Site/room targets (ADR-0154): `scope.read` or a declared capability granted per Site; omitted = a Managed System request. */
   requested_scope_kind?: 'site' | 'site_room';
   requested_scope_site?: string;
   requested_scope_room?: string;
@@ -77,7 +77,7 @@ export async function fetchPermissionRequestOwnerDetail(id: string, signal?: Abo
     await apiRequest(
       'GET',
       apiPath`/permission-requests/${id}`,
-      withRequestedId(permissionRequestOwnerDetailSchema, id),
+      permissionRequestOwnerDetailSchema,
       signal ? { signal } : {},
     )
   ).data;

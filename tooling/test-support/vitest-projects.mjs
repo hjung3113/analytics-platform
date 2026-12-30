@@ -22,7 +22,7 @@ const VM_PROJECT_SETUP = fileURLToPath(new URL('./vm-project-setup.mjs', import.
 const REPO_ROOT = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 
 /** The packages that may set `jsdomVm`. The self-test scans the source of these and of their workspace dependencies for globals the VM project lacks. */
-export const VM_PACKAGES = ['packages/sdk/components', 'packages/feature/screens'];
+export const VM_PACKAGES = ['packages/sdk/ui', 'packages/sdk/components', 'packages/feature/screens'];
 
 // Literal copy of pinned Vitest 5.1.2 `configDefaults.exclude` (this helper lives outside any package and cannot
 // import `vitest/config`). Self-tested against the installed `vitest/config` in `node-project-setup.test.mjs`.

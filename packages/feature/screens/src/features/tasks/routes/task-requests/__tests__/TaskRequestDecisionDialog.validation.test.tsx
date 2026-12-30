@@ -76,7 +76,8 @@ it('keeps reject enabled without an opening error and shows and focuses the requ
 
 function DecisionHarness({ item }: { item: TaskRequestDto }) {
   const decision = useTaskRequestDecision({
-    item,
+    readReady: true,
+     item,
     currentActorId: '60000000-0000-0000-0000-000000000006',
     currentRole: 'admin',
   });
@@ -177,6 +178,40 @@ describe('TaskRequestDecisionDialog 422 status invalid_transition refusal', () =
       expect(screen.getByRole('alert')).toHaveTextContent(TASK_REQUEST_COPY.decisionAlreadyHandled);
     },
   );
+
+  it.each([
+    ['moves focus to cancel', false],
+    ['leaves focus where the person moved it', true],
+  ] as const)('%s when a decision sent with Ctrl+Enter from the reason field is refused for its status', async (_name, moved) => {
+    const user = userEvent.setup();
+    let refuse = () => {};
+    api.rejectTaskRequest.mockReturnValue(new Promise((_resolve, reject) => {
+      refuse = () => reject(new ApiError(422, {
+        code: 'validation.failed',
+        message: 'invalid task request status transition',
+        detail: { fields: [{ path: ['status'], code: 'invalid_transition' }] },
+      }));
+    }));
+    render(
+      <HostSeamProvider value={hostSeam}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <DecisionHarness item={request} />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'open-reject' }));
+    const reason = screen.getByRole('textbox', { name: '반려 사유' });
+    await user.type(reason, '작성한 결정 사유');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => expect(reason).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveFocus());
+    const close = screen.getByRole('button', { name: '닫기' });
+    if (moved) close.focus();
+    refuse();
+    await waitFor(() => expect(reason).toBeEnabled());
+    expect(screen.getByRole('button', { name: '반려' })).toBeDisabled();
+    await waitFor(() => expect(moved ? close : screen.getByTestId('task-request-decision-cancel')).toHaveFocus());
+  });
 
   it('focuses the reason field and allows retry on a non-status 422 validation error', async () => {
     const user = userEvent.setup();

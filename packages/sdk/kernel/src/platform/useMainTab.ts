@@ -3,13 +3,15 @@ import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWri
 import { usePlace } from './hooks';
 import type { PaneScreen } from './PaneProviders';
 import type { TabNote } from './tab-memory';
-import type { SideScreen } from './tab-stamp';
+import { placeKey, recordPlace, type Place, type SideScreen } from './tab-stamp';
 
 const NO_SIDES: readonly SideScreen[] = [];
 const noSubscribe = () => () => {};
 const noTab = () => '';
+const noFirst = () => undefined;
 const noSide = () => null;
 const noSides = () => NO_SIDES;
+const noRequest = () => null;
 const noOpenings = () => 0;
 const notSeveral = () => false;
 export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
@@ -25,14 +27,26 @@ export function useTabKey(): string {
   return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
 }
 
-const NO_TAB = { key: '', id: '' };
-/** For what a main screen keeps per live tab: `key` as `useTabKey` says it, and `id`, which stays the same after a reload. Both are empty in a pane and in a host without `mainTabs`. */
-export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
+export function useFirstSideId(): string | undefined {
   const tabs = useContext(MainTabContext);
-  const key = useTabKey();
+  const read = tabs?.first ?? noFirst;
+  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
+}
+
+/** The mount key of the drawn first screen. A promoted side has its own key within the tab. */
+export function useFirstScreenKey(): string {
+  return placeKey(useTabKey(), recordPlace(useFirstSideId()));
+}
+
+const NO_TAB = { key: '', id: '', tab: '', place: 'main' as const, recordId: '' };
+/** First-screen identity for records, with both the document's tab key and the stable tab id used in storage. */
+export function useMainTabIdentity(paneId: string | null): { key: string; id: string; tab: string; place: Place; recordId: string } {
+  const tabs = useContext(MainTabContext);
+  const tab = useTabKey();
+  const place = recordPlace(useFirstSideId());
   const readId = tabs?.tab ?? noTab;
   const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, readId, readId);
-  return paneId === null ? { key, id } : NO_TAB;
+  return paneId === null ? { key: placeKey(tab, place), id, tab, place, recordId: placeKey(id, place) } : NO_TAB;
 }
 
 /**
@@ -44,15 +58,27 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
  * changes what is beside it and `navigate` its address. Only at an address without a menu, such as the board, `activate` takes it too and
  * brings its screens back.
+ * An id that a host makes itself for `activate` or `open` has no `~`: the part before it names the cell the screen stands in (`cellOf`).
+ * When restoring a tab, pass the ids from its `sides`: an accepted menu entry ends the tab's side places whose ids it omits. The guard asks
+ * first when the move would discard unsaved work.
+ * `first` is the optional promoted side id. Pass it to `activate` to restore the tab. `canCloseFirst` checks whether a side may take over,
+ * and `closeFirst` asks to do it as one Back step. False while waiting for confirmation or if the write was refused.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
  * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
  * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
- * the person there; a `replace` write, an edit in the side screen and Back leave it.
+ * the person there; a `replace` write, an edit in the side screen and Back leave it. `focusRequest` is the screen
+ * that is to be shown now. Its `focus` is `give` for one that was opened, or that Back, Forward or a link put in the cell that had the focus, and `keep`
+ * for one that stays there with the focus while the screens beside it change. An accepted address sets it, and so does `sideFocus.ask(pane)` for a screen that
+ * is there already. The host brings it to the front, gives it the focus only for `give`, and calls `sideFocus.end(request)` once it is seen; it also
+ * calls `end` where the person goes on. `sideFocus.attach` takes what tells the pane that has the focus, until the host's page is hidden or gone.
  * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again. `holdTabs` tells the tabs of the
  * list, open and closed: what the person made in a tab (`useTabWork`) stays while it is one of them, and a reload asks for the open ones.
+ * A tab told before and now in neither ends at once, also while its board is shown. The one that shows a menu
+ * stays for that call, since the list can be a step behind: the next one names it.
+ * A tab that was never told is not ended.
  * `unsavedWork.read(place, what)` says it of the first screen of the shown tab or the one beside it: `made`, whether it holds such work that a
  * reload would lose, or what the screen tells with `useTabNote`.
  * Read it through `useSyncExternalStore` with its `subscribe`: no other part of this value changes with it.
@@ -78,9 +104,11 @@ export function useTabNote(what: TabNote, on: boolean): void {
 export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
+  const first = useFirstSideId();
   const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
   const sides = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sides ?? noSides);
   const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
+  const focusRequest = useSyncExternalStore(tabs?.sideFocus.subscribe ?? noSubscribe, tabs?.sideFocus.get ?? noRequest);
   const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => {
@@ -96,5 +124,5 @@ export function useMainTabOptional() {
     if (!tabs) return false;
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide, closeSide };
+  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
 }

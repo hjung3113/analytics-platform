@@ -1,8 +1,9 @@
 import { ApiError } from '../../../../../lib/api/types';
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { type HostLinkProps, HostSeamProvider } from '../../../../../lib/host/host-seam';
-import type { VocListItem } from '@ap/feature-shared';
+import type { EvidenceHighlightDto, VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,7 @@ const evidenceMutation = vi.hoisted(() => ({
   mutate: vi.fn(),
   reset: vi.fn(),
   onError: vi.fn(),
+  onSuccess: vi.fn(),
   isPending: false,
 }));
 
@@ -21,6 +23,7 @@ vi.mock('../../../hooks/useEvidenceMutations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../hooks/useEvidenceMutations')>()),
   useAddEvidenceHighlightMutation: (args: UseAddEvidenceHighlightArgs) => {
     evidenceMutation.onError.mockImplementation((error) => args.onError?.(error as ApiError));
+    evidenceMutation.onSuccess.mockImplementation((data: EvidenceHighlightDto) => args.onSuccess?.(data));
     return evidenceMutation;
   },
 }));
@@ -87,7 +90,7 @@ describe('AddEvidenceModal source kind options', () => {
   it('labels every evidence source kind from the shared copy map', async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <AddEvidenceModal
+        <AddEvidenceModal canSubmit
           findingId="10000000-0000-0000-0000-000000000001"
           managedSystemId="30000000-0000-0000-0000-000000000003"
           open
@@ -110,7 +113,7 @@ describe('AddEvidenceModal source kind options', () => {
       const user = userEvent.setup();
       render(
         <QueryClientProvider client={new QueryClient()}>
-          <AddEvidenceModal
+          <AddEvidenceModal canSubmit
             findingId="10000000-0000-0000-0000-000000000001"
             managedSystemId="30000000-0000-0000-0000-000000000003"
             open
@@ -139,7 +142,7 @@ describe('AddEvidenceModal source kind options', () => {
     installVocList();
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <AddEvidenceModal
+        <AddEvidenceModal canSubmit
           findingId="10000000-0000-0000-0000-000000000001"
           managedSystemId="30000000-0000-0000-0000-000000000003"
           open
@@ -176,7 +179,7 @@ describe('AddEvidenceModal source kind options', () => {
     installVocList();
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <AddEvidenceModal
+        <AddEvidenceModal canSubmit
           findingId="10000000-0000-0000-0000-000000000001"
           managedSystemId="30000000-0000-0000-0000-000000000003"
           open
@@ -201,11 +204,53 @@ describe('AddEvidenceModal source kind options', () => {
       expect.any(Object),
     );
   });
+
+  it.each([503, 403])('holds the Evidence draft and blocks a send after a VOC candidate reread returns %s', async (status) => {
+    const user = userEvent.setup();
+    const client = createFeatureQueryClient();
+    let failure = 200;
+    vi.stubGlobal('fetch', vi.fn(async () => failure === 200
+      ? Response.json({ items: [VOC], page: { has_more: false } })
+      : Response.json({ code: 'internal.unexpected' }, { status: failure })));
+    render(
+      <QueryClientProvider client={client}>
+        <AddEvidenceModal canSubmit
+          findingId="10000000-0000-0000-0000-000000000001"
+          managedSystemId={VOC.primary_managed_system_id}
+          open
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('evidence-source-type-select'));
+    fireEvent.click(await screen.findByRole('option', { name: 'VOC' }));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'VOC 선택' }));
+    await user.click(await screen.findByRole('option', { name: 'VOC-12 · 로그인 오류' }));
+    const draft = screen.getByTestId('evidence-quote-input');
+    const submit = screen.getByTestId('add-evidence-submit');
+    await user.type(draft, '보존할 초안');
+    failure = status;
+    const key = ['findings', 'voc-source-picker'];
+    await act(() => client.invalidateQueries({ queryKey: key }));
+    if (status === 503) await waitFor(() => expect(submit).toBeDisabled());
+    else await waitFor(() => expect(screen.getByRole('combobox', { name: 'VOC 선택' })).not.toHaveTextContent('VOC-12'));
+    await user.click(submit);
+    expect(evidenceMutation.mutate).not.toHaveBeenCalled();
+    expect(draft).toHaveValue('보존할 초안');
+    failure = 200;
+    await act(() => client.invalidateQueries({ queryKey: key }));
+    if (status === 403) {
+      fireEvent.click(screen.getByRole('combobox', { name: 'VOC 선택' }));
+      await user.click(await screen.findByRole('option', { name: 'VOC-12 · 로그인 오류' }));
+    }
+    await user.click(submit);
+    expect(evidenceMutation.mutate).toHaveBeenCalledWith(expect.objectContaining({ source_id: VOC_ID }), expect.anything());
+  });
   it('keeps manual note submission on the existing generic evidence command', async () => {
     const user = userEvent.setup();
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <AddEvidenceModal
+        <AddEvidenceModal canSubmit
           findingId="10000000-0000-0000-0000-000000000001"
           managedSystemId="30000000-0000-0000-0000-000000000003"
           open
@@ -240,8 +285,10 @@ describe('AddEvidenceModal source kind options', () => {
       notifySuccess: vi.fn(),
     };
     evidenceMutation.mutate.mockImplementationOnce((_values, options) => {
-      if (outcome === 'success') options.onSuccess();
-      else {
+      if (outcome === 'success') {
+        evidenceMutation.onSuccess();
+        options.onSuccess();
+      } else {
         evidenceMutation.onError(
           new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
         );
@@ -251,7 +298,7 @@ describe('AddEvidenceModal source kind options', () => {
     render(
       <HostSeamProvider value={seam}>
         <QueryClientProvider client={new QueryClient()}>
-          <AddEvidenceModal
+          <AddEvidenceModal canSubmit
             findingId="10000000-0000-0000-0000-000000000001"
             managedSystemId="30000000-0000-0000-0000-000000000003"
             open

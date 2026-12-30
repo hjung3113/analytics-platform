@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, ServerCrash } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
-import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope } from '@ap/ui';
+import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { ScreenLoading } from '../frame/ScreenLoading';
 import { ScreenPartBody } from '../frame/screenPart';
 import { useSessionKey } from '../frame/sessionKey';
@@ -41,6 +41,20 @@ export function SettingsWindowFallback({ children }: { children: ReactNode }) {
 export function SettingsWindowHost({ children }: { children: ReactNode }) {
   const { settingsOpen, setSettingsOpen } = useHostPlatformSelector(({ settingsOpen, setSettingsOpen }) => ({ settingsOpen, setSettingsOpen }), 'shallow');
   const covered = useRef<HTMLDivElement>(null);
+  const open = useRef(settingsOpen);
+  useLayoutEffect(() => { open.current = settingsOpen; }, [settingsOpen]);
+  useEffect(() => {
+    // An Escape pressed in the window does one thing, however long it is held, also when that thing closed the window. This listener stays for as long
+    // as the host, so it is ahead of every layer on `document` and of a drag that starts later on `window`, and ends the repeats for all of them.
+    let pressedHere = false;
+    const stopHeld = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (!event.repeat) pressedHere = open.current;
+      else if (pressedHere || open.current) event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', stopHeld, true);
+    return () => window.removeEventListener('keydown', stopHeld, true);
+  }, []);
   return <HostAbove value>
     <div ref={covered} className={settingsOpen ? 'contents *:isolate' : 'contents'}><TransientOverlayScope active={!settingsOpen} keepModals>{children}</TransientOverlayScope></div>
     {settingsOpen && <WindowFrame covered={covered} onClose={() => setSettingsOpen(false)} />}
@@ -48,7 +62,7 @@ export function SettingsWindowHost({ children }: { children: ReactNode }) {
 }
 
 /** Radix learns from a listener on `document` that an arrow key is down, and selects the radio button it moves to only then. */
-const movesInRadioGroup = ({ key, target }: KeyboardEvent) => key.startsWith('Arrow') && target instanceof Element && target.closest('[role="radiogroup"]') !== null;
+const movesInRadioGroup = ({ key, target }: ReactKeyboardEvent) => key.startsWith('Arrow') && target instanceof Element && target.closest('[role="radiogroup"]') !== null;
 
 /** The frame is here and not in the lazy part, so the window takes the focus at once and a failed download still has its way back. */
 function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement | null>; onClose: () => void }) {
@@ -80,7 +94,7 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
         if (!opener) return;
         event.preventDefault();
         // A screen that opened instead may have taken the focus already.
-        if (document.activeElement === null || document.activeElement === document.body) opener.focus();
+        if (isFocusUnclaimed()) opener.focus();
       }}
       onEscapeKeyDown={event => {
         // This key is used up here: the covered screen closes its own drawer on Escape. `onKeyDown` below is too late when the window is gone by then.

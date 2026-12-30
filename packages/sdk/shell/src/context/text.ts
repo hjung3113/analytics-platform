@@ -96,7 +96,7 @@ export const CONDITION_MESSAGES = {
   historyButton: { ko: '최근 조건', en: 'Recent conditions' },
   historyDialogLabel: { ko: '최근 조건', en: 'Recent conditions' },
   historyRestoresNote: { ko: '조건만 복원합니다. 적용을 눌러야 조회합니다.', en: 'Restores conditions only. Apply to run the query.' },
-  historyUnavailable: { ko: '최근 조건을 사용할 수 없습니다.', en: 'Recent conditions unavailable.' },
+  historyUnavailable: { ko: '최근 조건을 불러오거나 바꾸지 못했습니다.', en: 'Could not load or change recent conditions.' },
   historyChecking: { ko: '확인 중', en: 'Checking' },
   historyListLabel: { ko: '최근 조회 조건', en: 'Recent query conditions' },
   historyRowUnavailable: { ko: '현재 사용할 수 없음', en: 'Currently unavailable' },

@@ -9,7 +9,7 @@ import { acceptsRoundReturn, isLegacyRoundView, projectRoundAddress } from '../r
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { IssueAttachmentOwner } from './issue/IssueAttachmentOwner';
 import { useIssueComments } from './issue/IssueComposer';
@@ -238,7 +238,7 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
   // follows the browser's :focus-visible heuristic (keyboard use), never a forced style.
   const replaced = useContext(ReplacedScreen);
   useLayoutEffect(() => {
-    if (!replaced || document.activeElement !== document.body) return;
+    if (!replaced || !isFocusUnclaimed()) return;
     const heading = frame.current?.querySelector('h1');
     if (!heading) return;
     heading.dispatchEvent(new Event('pointerdown', { bubbles: true }));

@@ -170,7 +170,7 @@ describe('useFormDraftAcrossExpiry', () => {
     const second = render(<Form />);
     expect((second.getByLabelText('text') as HTMLInputElement).value).toBe('kept text');
     expect(draftKeys()).toEqual([]);
-    expect(noticeMessages('info')).toEqual(['세션이 만료되어 작성 중이던 내용을 복원했습니다']);
+    expect(noticeMessages('info')).toEqual(['작성 중이던 내용을 복원했습니다']);
   });
 
   it('a submit that succeeds after a sibling 401 snapshot leaves no restorable draft for the same user', () => {

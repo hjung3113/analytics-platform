@@ -172,10 +172,14 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           });
         }
         const capability = request.requestedCapability as CapabilityName;
-        if (action === 'deny' && capability === 'scope.read') {
-          throw new HttpError('validation.failed', 'scope.read denies are unsupported', { fields: [{ path: ['requested_capability'], code: 'custom' }] });
-        }
         const scope = requestScope(request);
+        if (action === 'deny' && (capability === 'scope.read' || scope.kind !== 'managed_system' || capabilities.meta(capability).grantScope === 'site_room')) {
+          throw new HttpError(
+            'validation.failed',
+            capability === 'scope.read' ? 'scope.read denies are unsupported' : 'site or site_room request denies are unsupported',
+            { fields: [{ path: ['requested_capability'], code: 'custom' }] },
+          );
+        }
         const grantedScope = { kind: body.granted_scope_kind ?? scope.kind,
           site: body.granted_scope_site === undefined ? scope.site : body.granted_scope_site,
           room: body.granted_scope_room === undefined ? scope.room : body.granted_scope_room };
@@ -309,7 +313,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           }
         }
 
-        if (action === 'approve' && scope.kind === 'managed_system') {
+        if (action === 'approve' && capability !== 'scope.read') {
           // Judge the requested scope, even if approval narrows it: lift its deny before approval.
           await assertNoOverlappingDeny(tx, actor.workspace_id, request.requesterActorId, capability, request.requestedManagedSystemId);
         }

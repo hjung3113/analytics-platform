@@ -21,6 +21,7 @@ export async function lockManagedSystem(
   tx: Tx,
   workspaceId: string,
   managedSystemId: string,
+  strength: 'update' | 'no key update' = 'update',
 ): Promise<LockedManagedSystem | null> {
   const rows = await tx.execute<{
     id: string;
@@ -40,7 +41,7 @@ export async function lockManagedSystem(
     from ${managedSystems}
     where id = ${managedSystemId}
       and workspace_id = ${workspaceId}
-    for update
+    for ${sql.raw(strength)}
   `);
   const row = rows.rows[0];
   return row

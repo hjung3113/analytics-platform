@@ -9,7 +9,7 @@ import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '
 import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useAfterPress, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, useScreenPlace, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone, PlatformPageHeadInLine } from '@ap/components';
-import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost, isFocusUnclaimed } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { CONDITION_MESSAGES } from './text';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
@@ -76,7 +76,7 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
-  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }), 'shallow');
+  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore, defaultRangeTo } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore, defaultRangeTo }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore, defaultRangeTo }), 'shallow');
   const isApplying = useHostPlatformSelector(isQueryApplying);
   const readPlatform = useReadHostPlatform();
   const shareArrival = useHostPlatformSelector(platform => platform.arrivalNotice?.kind === 'share');
@@ -107,7 +107,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useLayoutEffect(() => {
     const lost = lostDisclosure.current;
     lostDisclosure.current = null;
-    if (!lost || lost.isConnected || document.activeElement !== document.body) return;
+    if (!lost || lost.isConnected || !isFocusUnclaimed()) return;
     disclosure.current?.focus({ preventScroll: true });
   });
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);
@@ -148,7 +148,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const shouldReturnCloseFocus = () => {
     if (!activeBar.current || !collapsed.current) return false;
     const active = document.activeElement;
-    return !active || active === document.body || active === document.documentElement || !active.isConnected;
+    return isFocusUnclaimed() || active === document.documentElement || !active?.isConnected;
   };
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const [popoverSurface, setPopoverSurface] = useState<HTMLDivElement | null>(null);
@@ -239,7 +239,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useLayoutEffect(() => {
     const previous = focusedApply.current;
     if (!expanded && previous) {
-      if (document.activeElement === document.body || document.activeElement === previous) disclosure.current?.focus();
+      if (isFocusUnclaimed() || document.activeElement === previous) disclosure.current?.focus();
       focusedApply.current = null;
     }
   }, [expanded, seenApply]);
@@ -253,7 +253,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     setChoice(open);
     if (!board) collapsePreference.toggle(!open);
     if (!open) {
-      if (!workspace) disclosure.current?.focus();
+      if (!workspace && !board) disclosure.current?.focus();
       else if (inline) focusQueryHandle();
     }
   };
@@ -511,13 +511,15 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
     const preset = appliedPreset?.presets.find(item => item.id === appliedPreset.id);
     const outsideApplied = new Set(appliedPreset ? presetOutsideAxes(global, appliedPreset).map(axis => `condition:${axis}`) : []);
-    const queryChips = querySummaryItems(global, { lang, axes: equipmentAxes, context: cap })
+    const currentYear = defaultRangeTo?.slice(0, 4);
+    const queryChips = querySummaryItems(global, { lang, axes: equipmentAxes, context: cap, currentYear })
       .filter(item => !outsideApplied.has(item.key))
       .map(carriedChip)
       .map(item => {
-        if (item.capability === 'unsupported') return { ...item, value: `${item.value} · ${t('notUsed')}` };
-        if (item.capability === 'reference') return { ...item, value: `${item.value} · ${t('referenceOnly')}` };
-        return item;
+        const shortValue = item.onClear ? undefined : item.shortValue;
+        const suffix = item.capability === 'unsupported' ? ` · ${t('notUsed')}` : item.capability === 'reference' ? ` · ${t('referenceOnly')}` : '';
+        if (suffix) return { ...item, value: `${item.value}${suffix}`, shortValue: shortValue !== undefined ? `${shortValue}${suffix}` : undefined };
+        return shortValue === item.shortValue ? item : { ...item, shortValue };
       });
     const chips = preset && appliedPreset
       ? [...queryChips, { key: appliedPreset.key, label: m('queryConditionSet'), value: preset.label[lang] }]

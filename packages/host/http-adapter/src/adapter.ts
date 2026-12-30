@@ -37,7 +37,7 @@ import type {
 } from '@ap/contracts';
 import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, LOG_ARCHIVE_MAX_ENTRIES, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type LogArchiveEntry, type MenuAction } from '@ap/contracts';
 import { answer, shape, type Guard } from './answers.js';
-import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
+import { envelopeCall, menuQueryCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
 
@@ -108,7 +108,7 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     },
 
     getEntity: (ref: EntityRef, signal) => envelope({ method: 'POST', path: `${PLATFORM}/entity`, body: ref }, signal),
-    menuQuery: (req, signal) => envelope({ method: 'POST', path: '/api/v1/menu-query', body: req, headers: declared }, signal),
+    menuQuery: (req, signal) => menuQueryCall(context, { method: 'POST', path: '/api/v1/menu-query', body: req, headers: declared }, { signal }),
     menuAction: (req, signal) => actionCall(context, { method: 'POST', path: '/api/v1/menu-action', body: req, headers: declared }, req, signal),
 
     usageSummary(range: UsageRange, signal): Promise<ApiResponse<UsageSummary>> {

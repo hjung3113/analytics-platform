@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../test/confirmed-fixture';
 // Unsent text of the Finding and Task forms (#4801): closing the form or leaving the page asks first, and nothing else does.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -53,11 +54,11 @@ const forms: Record<string, { draw: (owned: Owned) => React.ReactElement; field:
     field: '요약', initial: '', submit: 'Finding 생성', closes: ['취소', '닫기'], navigates: true,
   },
   'Finding from a cluster': {
-    draw: owned => <CreateFindingFromClusterModal cluster={cluster} {...owned} />,
+    draw: owned => <CreateFindingFromClusterModal cluster={cluster} writeTarget={confirmedFixture(cluster.id)} {...owned} />,
     field: '요약', initial: '묶음 요약', submit: 'Finding 생성', closes: ['취소', '닫기'], navigates: true,
   },
   'evidence': {
-    draw: owned => <AddEvidenceModal findingId={ID} managedSystemId={SYSTEM} {...owned} />,
+    draw: owned => <AddEvidenceModal canSubmit findingId={ID} managedSystemId={SYSTEM} {...owned} />,
     field: '인용 / 요약', initial: '', submit: '추가', closes: ['취소', '닫기'],
   },
   'Task request draft': {

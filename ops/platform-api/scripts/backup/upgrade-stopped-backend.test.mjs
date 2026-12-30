@@ -3,10 +3,10 @@ import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import {
+  BACKUP_RUNBOOK,
   HEADING,
   MIGRATE_RUN,
   OLD_PINS,
-  OPS,
   STOPPED,
   assertStoppedBlock,
   pinned,
@@ -193,7 +193,7 @@ PATH="\${PATH#*:}" exec docker "$@"
       assert.equal(backup.pins, OLD_PINS);
     });
     test('the runbook has the heading that the pointer line names', () => {
-      const runbook = readFileSync(join(OPS, 'docs/release/backup-restore-upgrade.md'), 'utf8');
+      const runbook = readFileSync(BACKUP_RUNBOOK, 'utf8');
       assert.ok(runbook.includes(`\n### ${HEADING}\n`));
     });
     test('the check for start commands sees one whose paths are shell-escaped', () => {

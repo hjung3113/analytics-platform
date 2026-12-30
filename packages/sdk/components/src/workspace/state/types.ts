@@ -1,8 +1,11 @@
 import type { Slot } from '../../dock/engine/edit';
+import type { DrawnPx, StoredPx } from '../../dock/engine/rowLimit';
 import type { Box, CornerAlignment } from '../../dock/engine/shell';
-import type { Edge, Layout } from '../../dock/engine/tree';
+import type { Edge, FreeNode, Layout, StackRow } from '../../dock/engine/tree';
 
 export type { Edge, Layout, StackRow } from '../../dock/engine/tree';
+export type DrawnRow = { node: StackRow['node']; px?: DrawnPx };
+export type DrawnLayout = { mode: 'fit'; root: FreeNode } | { mode: 'stack'; rows: DrawnRow[] };
 
 export type { Box, CornerAlignment } from '../../dock/engine/shell';
 export type Fraction = { w: number; of: number };
@@ -34,7 +37,7 @@ export type WorkspaceState = {
   maximized?: { panelId: string; restore: { openEdges: Edge[] } };
   memory?: PlacementMemory;
   sharedRows?: Record<string, SharedRowMemory>;
-  preferredSeen?: Record<string, number>;
+  preferredSeen?: Record<string, StoredPx>;
   hiddenLayout?: { base: Layout; hidden: string[] };
   otherMode?: OtherMode;
   /** Every place of a workspace with steps, kept while the screen holds other panels (`wholeLayout.ts`). It has the mode of `layout`. */
@@ -59,7 +62,7 @@ export type PlacementMemory = {
 
 export type SharedRowMemory = {
   share?: Fraction;
-  height?: number;
+  height?: StoredPx;
   widths?: Record<string, number>;
 };
 
@@ -92,8 +95,8 @@ export type WorkspaceSpec = {
     returnTo?: 'slot';
   };
   rowMinimum?: (node: import('../../dock/engine/tree').FreeNode) => number;
-  rowPreferred?: (node: import('../../dock/engine/tree').FreeNode) => number | undefined;
-  preferredHeights?: ReadonlyMap<string, number>;
+  rowPreferred?: (node: FreeNode) => StoredPx | undefined;
+  preferredHeights?: ReadonlyMap<string, StoredPx>;
   preserveStackRowHeight?: ReadonlySet<string>;
 };
 
@@ -118,7 +121,7 @@ export type Command =
   | { type: 'float' | 'moveFloat'; panelId: string; box: Box }
   | { type: 'move' | 'split'; panelId: string; target: import('../../dock/engine/edit').Target; added?: true }
   | { type: 'engineEdit'; edit: import('../../dock/dockTypes').DockEdit }
-  | { type: 'resizeRow'; index: number; px: number }
+  | { type: 'resizeRow'; index: number; px: StoredPx }
   | { type: 'preset'; id: string }
   | { type: 'mode'; mode: Layout['mode'] }
   | { type: 'resizeEdge'; edge: Edge; px: number }

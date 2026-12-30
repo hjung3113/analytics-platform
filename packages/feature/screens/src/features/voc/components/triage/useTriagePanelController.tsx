@@ -3,7 +3,7 @@ import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyti
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { normalizeVocId } from '../../../../lib/cross-system/vocQueryKeys';
 import { useHostNotice } from '../../../../lib/host/host-seam';
-import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { isFinalAnswer } from '../../../../lib/query/refused-read';
 import type { FindingSeverity, VocDetailEnvelope, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
@@ -88,7 +88,6 @@ export function useTriagePanelController({
     queryKey: ['voc', normalizeVocId(voc.id), 'owner-candidates'] as const,
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<VocOwnerCandidates>(),
   });
   const actors = ownerCandidatesQuery.data?.actors;
   // Ref for the scrollable body — used by DetailPanelSectionNav to observe anchors

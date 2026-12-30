@@ -13,6 +13,7 @@ import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import { parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import type { QueryDraft, QueryMissing } from './query-draft';
 import type { ScopeState } from '../platform/platform';
+import type { ScreenVisit } from '../platform/visit';
 import type { HostPlatform } from '../platform/types';
 import { QUERY_TARGET_LABEL } from '../i18n';
 import { shallowEqual } from '../stable';
@@ -41,18 +42,19 @@ export type DraftStore = ReturnType<typeof createDraftStore>;
  * screen's writers; a `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
  */
 export function createTabDrafts() {
-  const stores = new Map<string, DraftStore>();
+  const stores = new Map<string, { store: DraftStore; release: () => void }>();
   const drafts = new Set<() => void>();
   const histories = new Set<() => void>();
   const of = (tab: string): DraftStore => {
-    let store = stores.get(tab);
-    if (!store) {
-      store = createDraftStore();
-      stores.set(tab, store);
-      store.subscribe(() => { for (const listener of drafts) listener(); });
-      store.history.subscribe(() => { for (const listener of histories) listener(); });
+    let held = stores.get(tab);
+    if (!held) {
+      const store = createDraftStore();
+      const stopDraft = store.subscribe(() => { for (const listener of drafts) listener(); });
+      const stopHistory = store.history.subscribe(() => { for (const listener of histories) listener(); });
+      held = { store, release: () => { stopDraft(); stopHistory(); } };
+      stores.set(tab, held);
     }
-    return store;
+    return held.store;
   };
   const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
   const view = (current: () => string): DraftStore => ({
@@ -65,13 +67,21 @@ export function createTabDrafts() {
       retain: () => of(current()).history.retain(),
       get: () => of(current()).history.get(),
       put: next => of(current()).history.put(next),
+      hold: entries => of(current()).history.hold(entries),
       subscribe: listener => listen(histories, listener),
     },
   });
-  return { of, view };
+  return { of, view, drop(ends: (tab: string) => boolean) {
+    for (const [tab, held] of stores) {
+      if (!ends(tab)) continue;
+      held.release();
+      stores.delete(tab);
+    }
+  } };
 }
 
 export type DraftInputs = {
+  visit: ScreenVisit;
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
@@ -227,11 +237,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
       const event = pending.record;
       void Promise.resolve().then(async () => {
         if (input.adapter.session() !== input.session) return;
-        await event.port.record(event.key, event.entry);
-        historyChanged(event.port, event.key);
-      }).catch(() => {
-        const view = store.history.get();
-        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
+        try { await event.port.record(event.key, event.entry); historyChanged(event.port, event.key); } catch { historyState.refused(); }
       });
     }
   }

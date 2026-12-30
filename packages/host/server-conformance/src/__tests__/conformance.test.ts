@@ -118,7 +118,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   };
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
-  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|theme|columns:[A-Za-z0-9_.-]{1,100})$/;
+  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|theme|chartKeys|columns:[A-Za-z0-9_.-]{1,100})$/;
   type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;
@@ -608,6 +608,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
       if ((identity && !breaks.has('prefs-identity')) || (overlap && !breaks.has('prefs-overlap')) || keys.some(k => !PREF_KEY.test(k))) return err('invalid patch');
       if (keys.includes('motion') && breaks.has('prefs-motion-rejected')) return err('invalid patch');
       if (keys.includes('theme') && breaks.has('prefs-theme-rejected')) return err('invalid patch');
+      if (keys.includes('chartKeys') && breaks.has('prefs-chart-keys-rejected')) return err('invalid patch');
       if (breaks.has('prefs-motion-dropped')) delete set.motion;
       if (set.theme) {
         const { version, from, chart } = set.theme as { version: number; from: string; chart: Record<string, string> };
@@ -1331,6 +1332,7 @@ describe('server conformance kit (#145)', () => {
   it.each([
     ['prefs-motion-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-theme-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-chart-keys-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-theme-chart-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-theme-chart-changed', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-motion-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],

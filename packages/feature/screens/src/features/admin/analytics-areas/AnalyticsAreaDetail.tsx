@@ -38,6 +38,7 @@ type AnalyticsAreaDetailInput = {
 type AnalyticsAreaDetailPartsInput = AnalyticsAreaDetailInput & {
   onClose: () => void;
   onEdit: (area: AnalyticsAreaDto) => void;
+  canEdit?: boolean;
   /** The host's drawer already shows the area name; the body omits its title block (#1168 C-1). */
   titleInHeader?: boolean;
 };
@@ -49,6 +50,7 @@ export function buildAnalyticsAreaDetailParts({
   resolved,
   onClose,
   onEdit,
+  canEdit = true,
   titleInHeader,
 }: AnalyticsAreaDetailPartsInput): ClosableDetailParts {
   const heading = analyticsAreaHeading(area);
@@ -59,6 +61,7 @@ export function buildAnalyticsAreaDetailParts({
       <Button
         variant="subtle"
         size="sm"
+        disabled={!canEdit}
         onClick={() => onEdit(area)}
         aria-label={`${area.name} 수정`}
         data-testid="aa-edit-button"
@@ -90,11 +93,13 @@ export function AnalyticsAreaSlideOver({
   resolved,
   onOpenChange,
   onEdit,
+  canEdit = true,
 }: {
   area: AnalyticsAreaDto | null;
   ms: ManagedSystemDto | null;
   resolved: ResolveActorsResponse | undefined;
   onOpenChange: (open: boolean) => void;
+  canEdit?: boolean;
   onEdit: (area: AnalyticsAreaDto) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -139,6 +144,7 @@ export function AnalyticsAreaSlideOver({
           <Button
             variant="secondary"
             className="w-full"
+            disabled={!canEdit}
             onClick={() => {
               editingRef.current = true;
               onEdit(area);

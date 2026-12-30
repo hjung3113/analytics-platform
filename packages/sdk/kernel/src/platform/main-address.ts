@@ -14,7 +14,8 @@ import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigation
 import type { OriginRecord } from './return-origin';
 import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
-import { besideOf, readTabStamp, reuseSides, sameSide, sidesChange, stepOf, withTabStamp, type SideScreen, type TabStamp } from './tab-stamp';
+import { besideOf, cellOf, firstMove, readTabStamp, reuseSides, sameTabPlaces, sidesChange, stepOf, withTabStamp, type Place, type SideScreen, type TabStamp } from './tab-stamp';
+import { createSideFocus } from './side-focus';
 import type { HostPlatform } from './types';
 import { readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
 
@@ -36,7 +37,9 @@ export type Arrival = ReadArrival & {
 export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp; window?: boolean; over?: ScreenOver; paired?: boolean };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
-const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
+const dialogSelector = (filter = '') => `dialog[open], [role="dialog"]${filter}, [role="alertdialog"]${filter}`;
+const focusStopsUndo = `${editableTarget}, ${dialogSelector()}`;
+const openOverlay = `${dialogSelector(':not([aria-modal="false"]):not([data-state="closed"])')}, [role="menu"][data-state="open"], [role="listbox"][data-state="open"]`;
 // `data-floating-window` marks a shown floating frame (window or fill), title bar included. The frame's mode attribute name is a
 // lazy-chunk marker (tooling/scripts/check-lazy-chunks.mjs), so this start-up module must not spell it.
 const boardOrWindow = '[data-pane-id], [data-board-host], [data-floating-window]';
@@ -49,7 +52,7 @@ function isAnalysisUndo(event: KeyboardEvent) {
     || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return false;
   const focused = document.activeElement;
   if ((event.target instanceof Element && event.target.closest(boardOrWindow)) || focused?.closest(boardOrWindow)) return false;
-  if (focused instanceof HTMLElement && (focused.isContentEditable || focused.closest(`${editableTarget}, [role="dialog"], dialog[open]`))) return false;
+  if (focused?.closest(focusStopsUndo) || (focused instanceof HTMLElement && focused.isContentEditable)) return false;
   return !Array.from(document.querySelectorAll(openOverlay)).some(node => !node.closest('[hidden], [aria-hidden="true"]'));
 }
 
@@ -73,7 +76,7 @@ type AddressEnvironment = WriteEnvironment & {
   settlePick: (pick: MainCommitOptions['myMenuPick'], keeps: boolean) => void;
   dropPick: () => void;
   /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
-  losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => boolean;
+  losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[], place?: Place) => boolean;
   /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
   keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
   /** Marks kept work that an agreed move would end as given up before the move runs. */
@@ -102,6 +105,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   let reporter: ((error: unknown) => string) | undefined;
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
+  const sideFocus = createSideFocus();
   const get = () => entry;
   /** `for`: the address a tab was picked for, by a render that need not come to the screen. `keepTab` settles it. */
   const homes = new Map<string, { tab: string; for: string | null }>();
@@ -148,6 +152,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const screenKey = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => (stamp?.owner === owner.id && stamp.tab !== homeTab(owner) ? stamp.tab : '');
   /** The live tab drawn for `owner`. */
   const shownTab = (owner: TabOwner) => (entry.stamp?.owner === owner.id ? entry.stamp.tab : homeTab(owner));
+  const first = (owner: TabOwner, { stamp }: Pick<MainAddressEntry, 'stamp'> = entry) => stamp?.owner === owner.id ? stamp.first : undefined;
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
   /** Every side screen of the shown entry for `owner`; another person's entry has none. */
@@ -173,6 +178,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
+  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({
+    owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined,
+    firstId: first(owner), firstRoute: entry.arrival.url.split('?')[0] ?? '', sides: sides(owner),
+  });
   function announce() {
     for (const listener of listeners) listener();
   }
@@ -181,9 +190,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, focus }: { scroll?: boolean; giveUp?: boolean; opened?: string; focus?: Focus } = {}) {
     if (plan.move.kind === 'traversal') {
-      requestFocus(env.pageNavigation, plan.move.focus);
+      focus = plan.move.focus;
       publishVia('history', env);
       env.guard.dropRequest();
     } else if (plan.move.kind === 'stamp') {
@@ -208,6 +217,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'stamp': break;
     }
     keepTab();
+    // Before `announce`, so the page still has the screens of the address before. The owner is asked anew: a session can have ended by now.
+    const owner = ownerNow();
+    const paneFocus = env.tabOwner && sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
+    if (focus) requestFocus(env.pageNavigation, focus, paneFocus?.follows === true);
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -277,9 +290,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
+  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus, followsPane: boolean) {
     switch (focus.kind) {
-      case 'advance': navigation.advance(focus.url, focus.focus); break;
+      case 'advance': navigation.advance(focus.url, followsPane ? undefined : focus.focus); break;
       case 'materialize': navigation.materialize(focus.url); break;
       case 'activate': navigation.activate(focus.url); break;
       case 'redirect': navigation.redirect(focus.url); break;
@@ -292,7 +305,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const sideOnly = options.sideEdit !== undefined || options.settings !== undefined;
     const readUrl = () => readEntry(location).url ?? '';
     /** A pending focus request is the first screen's, so a write beside or over it never takes it away. */
-    const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite'): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
+    const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite', onSame?: () => void): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report, onSame });
     /** The writer's screen is still shown. */
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? readUrl() : '');
@@ -308,11 +321,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const { url, tabChanged, guarded } = asked;
     const rawSides = sidesChange(from.stamp, asked.stamp);
     const sides = rawSides && options.opens ? rawSides.map(item => ({ ...item, opens: true })) : rawSides;
-    const loses = () => env.losesWork?.(url, asked.stamp, asked.hidden) === true;
+    const loses = (place?: Place) => env.losesWork?.(url, asked.stamp, asked.hidden, place) === true;
+    const moved = firstMove(from.stamp, asked.stamp);
     const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
     const shownUrl = readEntry(location).url;
-    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }) };
-    if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
+    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }), ...(moved && { firstMove: moved }) };
+    if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize', undefined, options.onSame);
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
 
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
@@ -347,10 +361,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   /** The menu that takes the place of the screen that asks. */
-  function destination(change: AddressChange, raw: string, env: AddressEnvironment) {
+  function destination(change: AddressChange, raw: string, next: TabStamp | undefined, env: AddressEnvironment) {
     if (env.guard.asksSideOnly(change)) {
       const id = env.guard.firstSideBlocker(change);
-      const target = id === null ? undefined : change.sides?.find(item => item.id === id)?.to;
+      // The guard protects the old id, and its question names the menu that comes to its cell.
+      const target = id === null ? undefined : next?.side.find(item => cellOf(item.id) === cellOf(id))?.screen;
       return env.registry.menus.find(({ id: menuId }) => menuId === target?.menuId)?.label ?? null;
     }
     return env.menuFor(raw)?.label ?? null;
@@ -364,6 +379,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'refused':
         if (plan.cancelFocus) pageNavigation.cancel();
         if (plan.report) report(plan.report, 'until-layout');
+        plan.onSame?.();
         return false;
       case 'held':
         if (!guard.pending()) {
@@ -371,7 +387,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
-          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
+          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
@@ -398,15 +414,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return false;
         }
         holdWritten(location, call, written);
-        if (plan.focus) {
-          guard.dropRequest(); // changing the accepted address retires a pending request (F3)
-          requestFocus(pageNavigation, plan.focus);
-        }
+        if (plan.focus) guard.dropRequest(); // changing the accepted address retires a pending request (F3)
         applyMemos(plan.memos, env.originProofs);
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll, giveUp: plan.giveUp });
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened, focus: plan.focus });
         plan.onWritten?.();
         return true;
       }
@@ -426,7 +439,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const call = planWindowMove(from, reached, arrived, state);
           if (call) correct(location, call, 'SettingsWindowHistoryError'); else holdStamp(state, window, true);
           countMove('another');
-          accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp' } }, env);
+          accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp', by: 'history' } }, env);
           return false;
         }
         // Reached another way, the entry behind may show anything by now: this window closes in place (ADR-0191).
@@ -454,7 +467,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           report('NavGuardHistoryError');
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
-        guard.request({ change, destination: destination(change, raw, env), via: 'history', isCurrent: authority, proceed: () => {
+        guard.request({ change, destination: destination(change, raw, tab, env), via: 'history', isCurrent: authority, proceed: () => {
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
@@ -512,7 +525,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const stamp = seenTab(readTabStamp(state));
         const hiddenKeys = env.hiddenKeysFor(url);
         const arrived = readArrival(url, state, hiddenKeys);
-        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: () => env.losesWork?.(arrived.url, stamp, arrived.hidden) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
+        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: (place?: Place) => env.losesWork?.(arrived.url, stamp, arrived.hidden, place) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }
@@ -544,7 +557,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const held = memos.stampAt(seg, idx - 1);
         const behind = held && { stamp: seenTab(held.stamp), over: held.over };
         // Whether one Back step gives just this is asked of what the entry behind holds now.
-        if (!before || (behind && stepOf({ seg, idx: idx - 1, ...behind }) === before.step && sameSide(behind.stamp?.side ?? [], stamp?.side ?? []))) return { kind: 'undo', event: operation.event };
+        if (!before || (behind && stepOf({ seg, idx: idx - 1, ...behind }) === before.step && sameTabPlaces(behind.stamp, stamp))) return { kind: 'undo', event: operation.event };
         // It would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
         operation.event.preventDefault();
         return decide({ kind: 'write', request: { next: before.url, how: 'push', options: {
@@ -597,6 +610,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         },
       };
     },
+    sideFocus,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -609,6 +623,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       if (environment && environment.tabOwner?.id !== env.tabOwner?.id) entry = { ...entry, paired: false };
       environment = env;
       keepTab();
+      if (env.tabOwner) sideFocus.bind(sidesNow(env.tabOwner, env));
     },
     reportWith(next: (error: unknown) => string) {
       reporter = next;
@@ -617,6 +632,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     publishVia,
     screenKey,
     shownTab,
+    first,
     hasSeveral,
     setSeveral(owner: TabOwner, next: boolean) {
       if (hasSeveral(owner) === next) return;

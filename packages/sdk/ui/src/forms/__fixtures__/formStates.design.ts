@@ -90,7 +90,7 @@ export const formStates = {
     related(rich('RichEditor.a11y', 'names the editable textbox from ariaLabel and marks it multiline'),
       'The editable textbox exposes its accessible name and multiline semantics.')),
   'rich-editor-long-document': state('RichEditor', 'Long paragraphs and tokens stay inside the editor.',
-    related(rich('long-token-wrap', 'ships the code block and editor rules through the SDK stylesheet recipe, the editor one outside every layer'),
+    related(rich('long-token-wrap.isolated', 'ships the code block and editor rules through the SDK stylesheet recipe, the editor one outside every layer'),
       'The stylesheet recipe includes the editor and code block wrapping rules.')),
   'attach-button-keyboard-focus': state('AttachButton', 'Tab focuses the attachment button.',
     related(rich('AttachButton', 'renders with the attach icon and aria-label "첨부 파일 추가"'),

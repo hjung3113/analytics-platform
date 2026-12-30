@@ -1,4 +1,5 @@
 import type { PageNavigation, useScreenPlace } from '@ap/kernel/host';
+import { isFocusUnclaimed } from '@ap/ui';
 
 export const PANE_ROOT_SELECTOR = '[data-pane-id]';
 
@@ -76,10 +77,15 @@ export function capturePageFocusReturn(opener: HTMLElement, source: HTMLElement 
     return doc.activeElement === target;
   };
   return (replacement?: () => boolean) => {
-    if (doc.activeElement !== doc.body) return;
+    if (!isFocusUnclaimed(doc)) return;
     if (focus(opener) || replacement?.()) return;
     focus(fallback);
   };
+}
+
+/** For the `onCloseAutoFocus` of a menu whose items may open a screen: the menu gives the focus back only when nothing else has taken it. */
+export function keepMovedFocus(event: Event) {
+  if (!isFocusUnclaimed()) event.preventDefault();
 }
 
 // ReturnLink calls this after its synchronous Kernel navigation, before the destination commits.

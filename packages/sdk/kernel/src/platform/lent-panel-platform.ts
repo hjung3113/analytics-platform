@@ -75,7 +75,7 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
       setDraftGlobal: noWrite, setDraftPage: noWrite, apply: noWrite, revert: noWrite, reset: noWrite,
     },
     queryHistory: {
-      status: 'disabled', entries: [], restore: async () => false, remove: async () => {}, clear: async () => {}, open: noWrite,
+      status: 'disabled', entries: [], restore: async () => false, remove: async () => {}, clear: async () => {}, open: () => noWrite,
     },
   };
 }

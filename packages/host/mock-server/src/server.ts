@@ -2,7 +2,7 @@
  * Mock request validation + response envelope (docs/06 §19): exclusive `outcome` plus declared `assessments[]`.
  * Every page query goes through `serve()` so Scope/room grants are re-validated per request (§6.2).
  */
-import { MENU_ID_PATTERN, missingRequiredContext, parseDateTime, periodHours, readQueryRecovery, shift, type AnyEndpointSpec, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
+import { MENU_ID_PATTERN, missingRequiredContext, packColumnarRows, parseDateTime, periodHours, readQueryRecovery, shift, type AnyEndpointSpec, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type ColumnsSpec, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
 import { EQUIPMENT, SITES, TIME_DOMAIN_ASSERTIONS, activeWorld, type Equipment, type RoleId, type TimeDomainAssertion } from './world';
 
 export function requiredContextProblem(
@@ -162,6 +162,8 @@ export type ServeOptions<T> = {
    * page), so a selection narrowed by ids passes. A non-array under a declared cap is a declaration misuse.
    */
   maxRows?: number;
+  /** Columnar wire packing applied after the row-cap judgment. */
+  columns?: ColumnsSpec;
   /** @internal Engine-only; menu handlers declare maxFixedEquipment on their endpoint. */
   maxFixedEquipment?: number;
   /** @internal The declaration's `limits.maxEquipment`: the named Selection and the resolved equipment must both be within it. */
@@ -190,7 +192,7 @@ export type ServeOptions<T> = {
   /** `role` is the request's pinned session actor, for sources keyed by who asks (my VOCs). */
   compute: (ctx: { equipment: Equipment[]; role: RoleId; can: (permission: string) => boolean }) => T | Promise<T>;
   isEmpty?: (data: T) => boolean;
-  /** @internal Replaces an `isEmpty` answer the seed gave; never the empty or malformed scenario's (MP-03). */
+  /** @internal Replaces an empty answer the seed gave (`isEmpty`, or zero rows for a `columns` endpoint); never the empty or malformed scenario's (MP-03). */
   probeSample?: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
@@ -336,7 +338,12 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
   const explicitEmptySet = [o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0);
   if (endpointOutcome === 'empty') {
-    return { ...base, outcome: 'empty', assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment) };
+    return {
+      ...base,
+      outcome: 'empty',
+      ...(o.columns !== undefined && !explicitEmptySet ? { data: packColumnarRows([], o.columns) as T } : {}),
+      assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment),
+    };
   }
   const { maxFixedEquipment } = o;
   const selectedCount = o.global.selection?.length ?? 0;
@@ -405,7 +412,8 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const seeded = s === 'malformed' ? ({} as T) : await o.compute({ equipment, role: requestRole, can });
   o.signal?.throwIfAborted();
   // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
-  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && o.isEmpty?.(seeded) === true
+  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty')
+    && (o.columns !== undefined ? Array.isArray(seeded) && seeded.length === 0 : o.isEmpty?.(seeded) === true)
     ? o.probeSample({ equipment, role: requestRole })
     : seeded;
   // The empty scenario is a successful zero: a page result whose handler ignores equipment must not keep its rows or total (#1175 UX-1).
@@ -417,10 +425,19 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     if (!Array.isArray(data)) return { ...base, outcome: 'error', message: 'endpoint declares limits.maxRows but the handler did not return an array' };
     if (data.length > o.maxRows) return { ...base, outcome: 'too_large', message: `Result has ${data.length} rows, over the declared maxRows ${o.maxRows}` };
   }
-  const empty = (mart && s === 'empty')
-    || (s !== 'malformed' && o.isEmpty?.(data) === true);
+  let wireData: T = data;
+  let columnarEmpty: boolean | undefined;
+  if (o.columns !== undefined && s !== 'malformed') {
+    const rowsToPack = mart && s === 'empty' ? [] : data;
+    if (!Array.isArray(rowsToPack)) return { ...base, outcome: 'error', message: 'unavailable' };
+    const packed = packColumnarRows(rowsToPack, o.columns);
+    if (packed === null) return { ...base, outcome: 'error', message: 'unavailable' };
+    wireData = packed as T;
+    columnarEmpty = packed.count === 0;
+  }
+  const empty = columnarEmpty ?? ((mart && s === 'empty') || (s !== 'malformed' && o.isEmpty?.(data) === true));
   if (mart && o.responseMetadata) {
-    const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
+    const envelope = { correlationId, data: wireData, outcome: empty ? 'empty' : 'ok' } as const;
     const kinds = [...new Set(o.kinds)];
     if (s === 'malformed') return { ...envelope, trust: null, assessments: kinds.map(unknownAssessment) };
     const { trust, assessments: evidence } = o.responseMetadata(data);
@@ -438,7 +455,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;
   return finish({
     correlationId,
-    data,
+    data: wireData,
     empty,
     scenario: mart ? s : 'normal',
     mart,

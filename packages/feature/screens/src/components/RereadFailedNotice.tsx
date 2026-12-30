@@ -1,4 +1,6 @@
 import { Button, Callout } from '@ap/ui';
+import type { UseQueryResult } from '@tanstack/react-query';
+import type { ReadResult } from '../lib/query/use-read';
 import { TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 import { useFocusHandOver } from './useFocusHandOver';
@@ -11,13 +13,40 @@ export interface RereadFailure {
   onRetry: () => void;
 }
 
+export type RereadNoticeCopy = { message: string; retry: string };
+
+export type RereadQuery =
+  | Pick<ReadResult<unknown, unknown>, 'shown' | 'failed' | 'rereadFailed' | 'isFetching' | 'errorUpdateCount' | 'refetch' | 'error'>
+  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
+    Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>);
+
+/** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
+export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
+  // Exclude paging errors (next/previous page): when data is present, TanStack Query sets `isRefetchError` to false
+  // only for directional page fetches, keeping whole re-read failures and data-less secondary read failures included.
+  const failed = reads.filter((read) =>
+    'shown' in read ? read.failed || read.rereadFailed :
+      read.isError && (read.data === undefined || read.isRefetchError !== false),
+  );
+  if (failed.length === 0) return null;
+  return {
+    count: reads.reduce((sum, read) => sum + (read.errorUpdateCount ?? 0), 0),
+    retrying: failed.some((read) => read.isFetching),
+    onRetry: () => {
+      for (const read of failed) void read.refetch();
+    },
+  };
+}
+
 /** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, asks once, and hands focus back if it unmounts while focused. */
 export function ReadAgainButton({
   failure: { retrying, onRetry },
+  label = '다시 시도',
   returnFocus,
   ref,
 }: {
   failure: RereadFailure;
+  label?: string;
   /** Where focus moves if this button unmounts while focused; defaults to the nearest focusable frame (`[tabindex="-1"]`). */
   returnFocus?: React.RefObject<HTMLElement | null>;
   ref?: React.Ref<HTMLButtonElement>;
@@ -46,7 +75,7 @@ export function ReadAgainButton({
         if (!retrying) onRetry();
       }}
     >
-      다시 시도
+      {label}
     </Button>
   );
 }
@@ -65,11 +94,13 @@ export function RereadFailedNotice({
   detailRef,
   surface = 'card',
   framed = false,
+  copy,
 }: {
   failure: RereadFailure;
   detailRef: React.RefObject<HTMLElement | null>;
   surface?: 'card' | 'canvas';
   framed?: boolean;
+  copy?: RereadNoticeCopy | undefined;
 }): React.ReactElement {
   return (
     <div
@@ -87,11 +118,11 @@ export function RereadFailedNotice({
         action={
           // The button is taller than a line of text: it reaches into the padding, so its middle is that of the first line.
           <div className="-my-1.5 flex">
-            <ReadAgainButton failure={failure} returnFocus={detailRef} />
+            <ReadAgainButton failure={failure} returnFocus={detailRef} {...(copy ? { label: copy.retry } : {})} />
           </div>
         }
       >
-        <span key={failure.count} className="break-keep">최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
+        <span key={failure.count} className="break-keep">{copy?.message ?? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'}</span>
       </Callout>
     </div>
   );

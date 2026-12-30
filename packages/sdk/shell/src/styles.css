@@ -1,2 +1,9 @@
 /* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
 @source "./";
+
+@utility scrollbar-pane-floor {
+  @apply scrollbar-panel;
+  /* The shared scrollbar thumb matches the pane floor. */
+  scrollbar-color: rgb(var(--border-control)) transparent;
+  & > * { scrollbar-color: auto; }
+}

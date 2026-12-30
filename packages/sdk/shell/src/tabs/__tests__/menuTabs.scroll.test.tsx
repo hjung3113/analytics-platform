@@ -227,10 +227,11 @@ describe('a place belongs to the whole conditions of the screens', () => {
     const { tab } = main;
     await navigate(`/mars/b?${left}`);
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: `?${left}` }); });
+    const { id, screen: sideScreen } = main.sides[0]!;
     scroll(200, SIDE);
     scroll(300);
     await click(cards()[0]);
-    await act(async () => { main.activate(tab, `/mars/b?${first}`, [{ menuId: 'c', params: {}, query: `?${side}` }]); });
+    await act(async () => { main.activate(tab, `/mars/b?${first}`, [{ id, screen: { ...sideScreen, query: `?${side}` } }]); });
     expect([top(), top(SIDE)]).toEqual([offset, offset && 200]);
   });
 });

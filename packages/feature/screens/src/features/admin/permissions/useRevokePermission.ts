@@ -13,6 +13,7 @@ import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
 import { BATCH_WRITE_UNCONFIRMED_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
@@ -28,6 +29,13 @@ export const permissionDeniesListKey = ['permission-denies', 'admin'] as const;
  * merges them into its next accepted result once, whichever screen starts that read.
  */
 const returnedGrantsKey = ['permission-grants-returned'] as const;
+
+export type GrantListItem = PermissionGrantAdminItem & { awaitingListRead?: true };
+
+/** The carry is displayable until the list catches up. The server list alone confirms a grant. */
+export function awaitingGrantListRead(item: PermissionGrantAdminItem): GrantListItem {
+  return { ...item, awaitingListRead: true };
+}
 
 type ReturnedGrants = { boundary: object; items: PermissionGrantAdminItem[] };
 
@@ -60,7 +68,7 @@ export function permissionGrantsListQuery(client: QueryClient) {
   return queryOptions({
     queryKey: permissionGrantsListKey,
     queryFn: ({ signal }) =>
-      readAdminList<PermissionGrantAdminItem[]>(
+      readAdminList<GrantListItem[]>(
         client,
         permissionGrantsListKey,
         () => fetchPermissionGrants(signal),
@@ -72,7 +80,7 @@ export function permissionGrantsListQuery(client: QueryClient) {
               (item.expires_at === null || Date.parse(item.expires_at) > Date.now()),
           );
           client.removeQueries({ queryKey: returnedGrantsKey, exact: true });
-          return [...missing, ...items];
+          return [...missing.map(awaitingGrantListRead), ...items];
         } },
       ),
     retry: false,
@@ -96,7 +104,11 @@ class RevokeSendRefused extends CancelledError {
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
-  { feedback = 'toast' }: { feedback?: 'toast' | 'inline' } = {},
+  { feedback = 'toast', waitsForConnection = false }: {
+    feedback?: 'toast' | 'inline';
+    /** Only for a caller whose `beforeSend` checks again: the write can go out after its screen has changed or closed. */
+    waitsForConnection?: boolean;
+  } = {},
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -104,6 +116,7 @@ export function useRevokePermission(
   const copy = PERMISSION_GRANTS_COPY[lang];
 
   return useMutation({
+    networkMode: waitsForConnection ? 'online' : 'always',
     mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
       revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),
@@ -125,6 +138,7 @@ export function useRevokePermission(
         queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
         queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+        queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
       ]);
     },
@@ -142,6 +156,7 @@ export function useRevokePermission(
           queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
           queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
           queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+          queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         ]);
       }
     },
@@ -157,14 +172,17 @@ type BatchRevokeRequest = {
 
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
   const client = useQueryClient();
-  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
+  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline', waitsForConnection: true });
   const lang = useHostLang();
   const copy = PERMISSION_BATCH_REVOKE_COPY[lang];
 
   function canSend(id: string): string | null {
     if (!canReadAdminLists(client)) return copy.denied;
-    const active = client.getQueryData<PermissionGrantAdminItem[]>(permissionGrantsListKey)?.find(grant => grant.id === id);
+    const list = client.getQueryState<GrantListItem[]>(permissionGrantsListKey);
+    if (list?.status !== 'success') return PERMISSION_GRANTS_COPY[lang].confirmList;
+    const active = list.data?.find(grant => grant.id === id);
     if (!active) return 'gone';
+    if (active.awaitingListRead) return PERMISSION_GRANTS_COPY[lang].confirmList;
     if (active.expires_at !== null && Date.parse(active.expires_at) <= Date.now()) return copy.inactive;
     return null;
   }
@@ -181,6 +199,8 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       : { kind: 'refused', message } as const;
     if (!reason || reason.length > reasonMaxLength) return blocked(copy.reasonInvalid);
     if (!canWrite()) return blocked(copy.denied);
+    const refusal = confirmingUnknown ? null : canSend(id);
+    if (refusal !== null) return refusal === 'gone' ? { kind: 'gone' } as const : blocked(refusal);
     let sent = false;
     try {
       await revoke.mutateAsync({

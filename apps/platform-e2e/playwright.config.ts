@@ -52,7 +52,7 @@ export default defineConfig({
 });
 
 /**
- * One server per mode, all serving one development build of the app (`AP_E2E_BUILD`, apps/platform-web/vite.config.ts) through
+ * One server per mode, all serving one development build of the app with production React (`AP_E2E_BUILD`, apps/platform-web/vite.config.ts) through
  * `vite preview`, so a page load asks for tens of files, not the dev server's ~1,500. Playwright starts the servers one after
  * another, so the first one builds. `E2E_DEV_SERVER=1` serves the sources from dev servers instead, for editing the app while
  * running specs.

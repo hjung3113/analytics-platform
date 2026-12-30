@@ -19,7 +19,7 @@ import {
   type SurveyResponseSubmission,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
-import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useFormSurface } from '@ap/ui';
+import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useFocusHome, useFormSurface } from '@ap/ui';
 import * as React from 'react';
 import {
   useAnswerableSurveys,
@@ -39,21 +39,25 @@ type Variant = 'page' | 'embedded';
 const MANAGEMENT_PATH = '/surveys';
 
 /** `page` draws the standalone frame; `embedded` leaves frame, scroll and the page heading to the platform host. */
+/** `home`: the props of `useFocusHome`, on the part that stays while the content changes. */
 function Frame({
   variant,
   layout,
+  home,
   children,
-}: { variant: Variant; layout: 'wide' | 'centered'; children: React.ReactNode }) {
+}: { variant: Variant; layout: 'wide' | 'centered'; home?: ReturnType<typeof useFocusHome<HTMLDivElement>>; children: React.ReactNode }) {
   if (variant === 'embedded')
     return (
-      <div className={layout === 'wide' ? 'max-w-none' : 'flex min-h-full justify-center'}>
+      <div className={layout === 'wide' ? 'max-w-none' : 'flex min-h-full justify-center outline-hidden'} {...home}>
         {children}
       </div>
     );
   return layout === 'wide' ? (
     <PageShell contentClassName="max-w-none">{children}</PageShell>
   ) : (
-    <PageShell contentClassName="flex min-h-full justify-center">{children}</PageShell>
+    <PageShell contentClassName="flex min-h-full justify-center">
+      {home ? <div className="flex min-w-0 flex-1 justify-center outline-hidden" {...home}>{children}</div> : children}
+    </PageShell>
   );
 }
 
@@ -392,6 +396,8 @@ export function RespondSurveyScreen({
   const payloadToken = JSON.stringify(builtSubmission.body);
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
   const pageRef = React.useRef<HTMLElement>(null);
+  // The survey ended or was answered elsewhere: the next read takes the form away and leaves a notice. The frame stays.
+  const home = useFocusHome<HTMLDivElement>();
 
   // A refused read takes the form out of the cache: the written answers and the errors told about them go with it.
   if (form.isError && !form.data) {
@@ -441,14 +447,14 @@ export function RespondSurveyScreen({
   // A submitted response outlives the form query: a later refetch answers 409 already-submitted.
   if (submit.isSuccess) {
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <SubmitSuccess Heading={Heading} />
       </Frame>
     );
   }
   if (form.isPending && !unread) {
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <section
           aria-label={SURVEY_PARTICIPATION_COPY.loading}
           aria-live="polite"
@@ -469,15 +475,14 @@ export function RespondSurveyScreen({
         form.error.code === 'conflict.survey_response_already_submitted')
     ) {
       return (
-        <RespondentPageMessage
-          variant={variant}
-          message={errorMapper(form.error.envelope).message}
-        />
+        <Frame variant={variant} layout="centered" home={home}>
+          <RespondentPageMessage message={errorMapper(form.error.envelope).message} />
+        </Frame>
       );
     }
     if (form.error instanceof ApiError && form.error.status === 404) {
       return (
-        <Frame variant={variant} layout="centered">
+        <Frame variant={variant} layout="centered" home={home}>
           <div className="w-full max-w-xl pt-10">
             <EmptyState
               title={SURVEY_PARTICIPATION_COPY.notFoundTitle}
@@ -488,7 +493,7 @@ export function RespondSurveyScreen({
       );
     }
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <div className="w-full max-w-xl pt-10">
           {withdrawsRecord(form.error) ? (
             <ListStateMessage
@@ -520,7 +525,7 @@ export function RespondSurveyScreen({
   const failure = rereadFailure(form);
 
   return (
-    <Frame variant={variant} layout="centered">
+    <Frame variant={variant} layout="centered" home={home}>
       <Landmark
         variant={variant}
         className="w-full max-w-xl py-8"
@@ -616,19 +621,17 @@ export function RespondSurveyScreen({
   );
 }
 
-function RespondentPageMessage({ message, variant }: { message: string; variant: Variant }) {
+function RespondentPageMessage({ message }: { message: string }) {
   return (
-    <Frame variant={variant} layout="centered">
-      <section className="w-full max-w-xl pt-16 text-center" role="alert">
-        <p className="text-sm text-text-primary">{message}</p>
-        <HostLink
-          to="/surveys/participate"
-          className="mt-5 inline-flex text-sm font-medium text-accent-primary underline"
-        >
-          {SURVEY_PARTICIPATION_COPY.backToParticipation}
-        </HostLink>
-      </section>
-    </Frame>
+    <section className="w-full max-w-xl pt-16 text-center" role="alert">
+      <p className="text-sm text-text-primary">{message}</p>
+      <HostLink
+        to="/surveys/participate"
+        className="mt-5 inline-flex text-sm font-medium text-accent-primary underline"
+      >
+        {SURVEY_PARTICIPATION_COPY.backToParticipation}
+      </HostLink>
+    </section>
   );
 }
 

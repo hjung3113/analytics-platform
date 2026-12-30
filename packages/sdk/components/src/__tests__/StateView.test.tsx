@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
-import { QueryView, StateMessage, useOutcomeLabel } from '../StateView';
+import { QueryView, useOutcomeLabel } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { InWorkspacePanelProvider } from '../workspace/panelContext';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../filters/QueryBarStatus';
@@ -144,16 +145,16 @@ it('renders idle with localized missing reasons and without loading or outcome c
   const query: QueryState<unknown> = { status: 'idle', response: null, refetch: vi.fn(), missing: [{ key: 'time', label: { ko: '기간', en: 'Period' } }], completedAt: null };
   render(<I18nProvider><QueryView query={query}>{() => <span>result</span>}</QueryView></I18nProvider>);
   expect(screen.getByRole('status')).toHaveTextContent('아직 조회하지 않았습니다');
-  expect(screen.getByRole('listitem')).toHaveTextContent('기간을 선택하세요');
+  expect(screen.getByRole('listitem')).toHaveTextContent('기간이 필요합니다');
   expect(screen.queryByText('불러오는 중')).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('renders the roomNames missing item as 공정 with the object particle', () => {
-  const query: QueryState<unknown> = { status: 'idle', response: null, refetch: vi.fn(), missing: [{ key: 'roomNames', label: { ko: '공정', en: 'Process' } }], completedAt: null };
-  render(<I18nProvider><QueryView query={query}>{() => <span>result</span>}</QueryView></I18nProvider>);
-  expect(screen.getByRole('listitem')).toHaveTextContent('공정을 선택하세요');
-});
+  it('renders the roomNames missing item as 공정 with the subject particle', () => {
+    const query: QueryState<unknown> = { status: 'idle', response: null, refetch: vi.fn(), missing: [{ key: 'roomNames', label: { ko: '공정', en: 'Process' } }], completedAt: null };
+    render(<I18nProvider><QueryView query={query}>{() => <span>result</span>}</QueryView></I18nProvider>);
+    expect(screen.getByRole('listitem')).toHaveTextContent('공정이 필요합니다');
+  });
 
 describe('QueryView inside a workspace panel', () => {
   const ok = (): QueryState<string> => ({ response: { outcome: 'ok', data: 'x', assessments: [], trust: null, correlationId: 'c' }, refetch: vi.fn(), missing: [], completedAt: null, status: 'done' });
@@ -224,7 +225,7 @@ describe('QueryView idle beside the query bar (#1170)', () => {
   });
   it('keeps the list when no bar reports', () => {
     render(<I18nProvider><QueryView query={idle(['time'])}>{() => <span>result</span>}</QueryView></I18nProvider>);
-    expect(screen.getByRole('listitem')).toHaveTextContent('기간을 선택하세요');
+    expect(screen.getByRole('listitem')).toHaveTextContent('기간이 필요합니다');
   });
 });
 

@@ -1,6 +1,7 @@
-// Menu change fragments: `<menu package>/changes/<issue>.md` holds `bump: patch|minor` and `- ` lines. A menu PR adds only that file;
-// the release-docs PR folds them (`pnpm menu:changelog --release --date YYYY-MM-DD`): one version bump per menu by the highest bump, one
-// CHANGELOG section, fragments deleted. Two PRs on one menu then never pick the same next version (#3113). Node built-ins only.
+// Menu change fragments: `<menu package>/changes/<issue>.md` (or `<issue>-<name>.md` for a second PR of the same issue, because two PRs
+// that edit one file conflict) holds `bump: patch|minor` and `- ` lines. A menu PR adds only that file; the release-docs PR folds them
+// (`pnpm menu:changelog --release --date YYYY-MM-DD`): one version bump per menu by the highest bump, one CHANGELOG section, fragments
+// deleted. Two PRs on one menu then never pick the same next version (#3113). Node built-ins only.
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,8 +113,7 @@ function menuPlans(root) {
   return parsedMenus(root).map((menu) => {
     const bump = menu.files.some((file) => file.bump === 'minor') ? 'minor' : 'patch';
     const version = rewriteVersion(readFileSync(join(menu.dir, 'package.json'), 'utf8'), bump);
-    const bullets = menu.files.flatMap((file) => file.bullets.map((text) => ({ issue: file.issue, text })))
-      .sort((a, b) => a.issue - b.issue).map(({ issue, text }) => `- (#${issue}) ${text}`);
+    const bullets = menu.files.flatMap((file) => file.bullets.map((text) => `- (#${file.issue}) ${text}`));
     const logPath = join(menu.dir, 'CHANGELOG.md');
     if (!existsSync(logPath)) throw new Error(`${menu.rel}/CHANGELOG.md: missing CHANGELOG`);
     return { menu, files: menu.files, from: version.from, to: version.to, bullets, pkg: version.text, changelog: readFileSync(logPath, 'utf8') };

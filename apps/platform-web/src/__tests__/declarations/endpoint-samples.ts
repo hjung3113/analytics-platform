@@ -6,8 +6,14 @@ const EXPLORER_SET = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b
 const ONBOARDING_G1 = 'b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6';
 const ONBOARDING_MAPPING = 'sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e';
 const slowFilter = { tail: 'p95', granularity: 'hour', bucket: null, bin: null };
+const MCC_CONTEXT = { from: SAMPLE_CONTEXT.from, to: '2026-09-25T09:30:00', selection: [SAMPLE_EQUIPMENT] };
 /** One request per endpoint that the granted actor (engineer at MEM) runs successfully. Endpoints with no params default to `{}`. */
 export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
+  // Version published by the synthetic summary for this equipment and 30-minute sample.
+  'mcc.bars': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v2-eb9e5d60' },
+  'mcc.waferLinks': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v2-eb9e5d60' },
+  'mcc.lotVisits': { visitId: 'PHOTO0103:LL1:S663084:W0' },
+  'mcc.visitMotions': { visitIds: ['PHOTO0103:LL1:S663084:W0'] },
   // Configuration reads: Context-resolved equipment (roomNames: ['PHOTO']), including an export below its declared cap.
   'configuration.history': { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] },
   'configuration.lending': { itemId: 'cfg-000000' },
@@ -151,6 +157,7 @@ export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
 const EQV_CONTEXT = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
 
 export function sampleContext(endpoint: string) {
+  if (endpoint.startsWith('mcc.')) return MCC_CONTEXT;
   if (endpoint.startsWith('hwTime.') || endpoint.startsWith('configuration.') || endpoint.startsWith('analytics.cycle.')) return { roomNames: ['PHOTO'] };
   if (endpoint.startsWith('eqv.topview-')) return EQV_CONTEXT;
   return undefined;

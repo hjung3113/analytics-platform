@@ -4,9 +4,17 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronRight, Circle } from 'lucide-react';
 import { cn } from '../../utils/cn.js';
 import { POPPER_CONTENT_MOTION } from '../../utils/motion.js';
+import { composePopupFocus } from '../../useFocusHome';
+import { isFocusUnclaimed } from '../../focusHome';
 
 // Disabled items can include an inline reason. Keep text opaque against the menu surface.
 const DISABLED_ITEM_STYLE = 'data-disabled:pointer-events-none data-disabled:text-text-muted';
+
+function keepHeldFocusOnMenu(event: React.FocusEvent<HTMLDivElement>) {
+  const { target, currentTarget } = event;
+  // Keep roving focus from arming another item while an activation key is still held.
+  if (target === currentTarget && isFocusUnclaimed(currentTarget.ownerDocument)) event.preventDefault();
+}
 
 export const DropdownMenu: React.FC<DropdownMenuPrimitive.DropdownMenuProps> = withScopedOverlay(DropdownMenuPrimitive.Root);
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
@@ -49,6 +57,7 @@ export const DropdownMenuSubContent = React.forwardRef<
       className,
     )}
     {...props}
+    {...composePopupFocus(props, { afterFocus: keepHeldFocusOnMenu })}
   />
 ));
 DropdownMenuSubContent.displayName = DropdownMenuPrimitive.SubContent.displayName;
@@ -70,7 +79,7 @@ export const DropdownMenuContent = React.forwardRef<
         className,
       )}
       {...props}
-      onCloseAutoFocus={onCloseAutoFocus}
+      {...composePopupFocus(props, { afterFocus: keepHeldFocusOnMenu, onCloseAutoFocus })}
     />
   </DropdownMenuPrimitive.Portal>
 ) : null;

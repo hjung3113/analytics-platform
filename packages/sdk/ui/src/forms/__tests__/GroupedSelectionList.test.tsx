@@ -16,6 +16,14 @@ function Multiple() {
     presets={[{ id: 'p', label: 'Preset', description: 'Adds Alpha', itemIds: ['a', 'c'] }]} aria-label="Choices" />;
 }
 describe('GroupedSelectionList', () => {
+  it('omits the description line for an option with no description or disabled reason', () => {
+    render(<Multiple />);
+    const option = screen.getByRole('checkbox', { name: 'Beta' });
+    const labelLine = screen.getByText('Beta').parentElement;
+    expect(labelLine?.nextElementSibling).toBeNull();
+    expect(option).not.toHaveAttribute('aria-describedby');
+  });
+
   it('clear all preserves disabled selections and disables when only those remain (#2028 SHE-27)', () => {
     function Required() {
       const [value, onChange] = useState(['a', 'c']);
@@ -105,6 +113,23 @@ describe('GroupedSelectionList', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Beta' })).toBeChecked());
     expect(screen.getByRole('radio', { name: 'Blocked' })).toBeDisabled();
   });
+  it('keeps focus on an item checkbox when unchecking removes its chip', async () => {
+    function WithChips() {
+      const [value, onChange] = useState(['a', 'b']);
+      return <GroupedSelectionList mode="multiple" selectionSummary="chips" groups={groups} value={value} onChange={onChange} aria-label="Choices" />;
+    }
+    const user = userEvent.setup();
+    render(<WithChips />);
+    const checkbox = screen.getByRole('checkbox', { name: 'Alpha' });
+    const chip = screen.getByRole('button', { name: 'Alpha 선택 해제' });
+
+    await user.click(checkbox);
+
+    expect(checkbox).not.toBeChecked();
+    expect(chip).not.toBeInTheDocument();
+    expect(checkbox).toHaveFocus();
+  });
+
   it('uses checkbox keyboard interaction', async () => {
     const user = userEvent.setup();
     render(<Multiple />);

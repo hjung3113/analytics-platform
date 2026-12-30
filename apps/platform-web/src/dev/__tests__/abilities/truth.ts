@@ -115,15 +115,41 @@ const ETCH = MEM.flatMap(({ equipmentId, room }, index) => room === 'ETCH' ? [{ 
 const TYPES = {
   PM: { modules: ['PM1', 'PM2', 'PM3', 'PM4'], motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'] },
   TR: { modules: ['TR1', 'TR2'], motions: ['Pick', 'Place', 'Rotate', 'Extend'] },
+  LK: { modules: ['LK1', 'LK2'], motions: ['Pump', 'Vent', 'DoorOpen', 'DoorClose'] },
 };
-/** The one LK value a screen below shows, for each of `ETCH` and the same in every period: reviewed numbers, worked out once from the rule of the judged runs. */
-const LK_SECONDS = [13.92751431, 15.02055497, 14.78562469, 15.27890838, 15.68763238, 15.44700946, 14.49504123, 16.88423676, 15.26135658, 15.72485831, 13.88556239, 14.40865742];
+function seededUnit(seed: number): number {
+  let hash = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 0x100000000;
+}
+function lkCycleSeconds(n: number, place: number, m: number, phase: number): number {
+  const lower = 2.4 + m * 0.35;
+  const upper = lower + 1.6;
+  const jitter = ((n * 7 + place * 11 + m * 3 + phase * 5) % 17) / 100;
+  if (phase === RUNS_EACH - 1 && n % 12 === 0) return upper + 2 + jitter;
+  const tailCounts = [3, 2, 1, 1, 2, 1, 1, 1];
+  const tailEq = m === 0 ? [3, 10, 16] : [10, 16, 22];
+  if (tailEq.slice(0, tailCounts[(place * 4 + m) % 8] ?? 0).includes(n)) return upper + 0.25 + jitter;
+  if (n === 6) return phase < 2 ? lower + 0.1 + jitter : lower - 0.25 - jitter;
+  if (phase === 0 && n % 2 === 0) return upper + 0.5 + jitter;
+  if (phase === 1 && n % 2 === 0) return lower - 0.5 - jitter;
+  const seed = ((n * 2 + place) * 4 + m) * RUNS_EACH + phase;
+  let spread = 0;
+  for (let i = 0; i < 6; i++) spread += seededUnit(seed * 6 + i);
+  const eqOffset = ((n - 1) % 5 - 2) * 0.07;
+  const modOffset = (place - 0.5) * 0.06;
+  const centre = n === 5 || n === 18 ? 0.88 : 0.48;
+  const pos = centre + eqOffset + modOffset + (spread - 3) * 0.24;
+  return lower + (upper - lower) * Math.max(0.04, Math.min(0.96, pos));
+}
 type Type = keyof typeof TYPES;
 const { modules: MODULES, motions: MOTIONS } = TYPES.PM;
 /** Reviewed by hand: PM4 has no Vent, and these PM3 totals hold a part that was not measured. */
 const UNMEASURED = ['ETCH0125', 'ETCH0128', 'ETCH0136', 'ETCH0137', 'ETCH0142'];
 const motionsOf = (type: Type, module: string) => TYPES[type].motions.filter(motion => module !== 'PM4' || motion !== 'Vent');
 const RUNS_EACH = 24;
+const CYCLE_INTERVAL_MS = 7 * 3_600_000;
+const CYCLE_ANCHOR_MS = Date.parse('2026-09-19T12:30:00Z');
 type HwRun = { id: string; at: string; seconds: Readonly<Record<string, number>> };
 const known = new Map<string, readonly HwRun[]>();
 /** Every run of a Module, each with the seconds of all its Motions. */
@@ -135,29 +161,36 @@ function hwRuns(at: string, module: string): readonly HwRun[] {
   return runs;
 }
 function observedRuns(from: string, to: string, module: string): HwRun[] {
-  const type = module.startsWith('PM') ? 'PM' : 'TR';
+  const type: Type = module.startsWith('PM') ? 'PM' : module.startsWith('TR') ? 'TR' : 'LK';
   const place = TYPES[type].modules.indexOf(module);
   const [start, end] = [Date.parse(`${from}Z`), Date.parse(`${to}Z`)];
-  return ETCH.flatMap(({ id, n }) => Array.from({ length: RUNS_EACH }, (_, run) => ({
-    id, at: new Date(start + Math.floor((end - start) * (run + 0.5) / RUNS_EACH / 1000) * 1000).toISOString().slice(0, 19),
-    seconds: Object.fromEntries(motionsOf(type, module).map(motion => {
-      const m = TYPES[type].motions.indexOf(motion);
-      return [motion, 2 + place * 0.7 + m * 0.5 + n * 0.08 + ((n * 7 + place * 11 + m * 3 + run * 5) % 17) / 100];
-    })),
-  })));
+  const first = Math.ceil((start - CYCLE_ANCHOR_MS) / CYCLE_INTERVAL_MS);
+  const stop = Math.ceil((end - CYCLE_ANCHOR_MS) / CYCLE_INTERVAL_MS);
+  const indices = Array.from({ length: Math.max(0, stop - first) }, (_, i) => first + i);
+  return ETCH.flatMap(({ id, n }) => indices.map(index => {
+    const phase = ((index % RUNS_EACH) + RUNS_EACH) % RUNS_EACH;
+    return {
+      id, at: new Date(CYCLE_ANCHOR_MS + index * CYCLE_INTERVAL_MS).toISOString().slice(0, 19),
+      seconds: Object.fromEntries(motionsOf(type, module).map(motion => {
+        const m = TYPES[type].motions.indexOf(motion);
+        return [motion, type === 'LK' ? lkCycleSeconds(n, place, m, phase) : 2 + place * 0.7 + m * 0.5 + n * 0.08 + ((n * 7 + place * 11 + m * 3 + phase * 5) % 17) / 100];
+      })),
+    };
+  }));
 }
 const average = (runs: readonly HwRun[], motion: string) => mean(runs.map(run => run.seconds[motion] ?? NaN));
+const dayAverage = (runs: readonly HwRun[], motion: string) => sum(group(runs, run => dayOf(run.at)).map(([, daily]) => sum(daily.map(run => run.seconds[motion] ?? NaN)))) / runs.length;
 const moduleSeconds = (runs: readonly HwRun[]) => sum(Object.keys(runs[0]?.seconds ?? {}).map(motion => average(runs, motion)));
 const place = (at: string) => {
   const { keys } = readAddress(at);
   return { type: keys.get('moduleType'), motion: keys.get('drillMotion') ?? '', module: keys.get('drillModule') ?? '', byDay: keys.get('motionBasis') === 'day' };
 };
 /** Equipment, run count, average and its distance from the average of the whole period, longest average first. */
-function equipmentRows(at: string, { mark, days }: State, secondsOf = average) {
+function equipmentRows(at: string, { mark, days }: State, secondsOf = dayAverage) {
   const { module, motion } = place(at);
   return group(hwRuns(at, module), run => run.id).filter(([id]) => !mark || id === mark).map(([id, runs]) => {
     const picked = runs.filter(run => within(run.at, days));
-    return { id, count: picked.length, seconds: secondsOf(picked, motion), whole: average(runs, motion) };
+    return { id, count: picked.length, seconds: secondsOf(picked, motion), whole: dayAverage(runs, motion) };
   }).sort((a, b) => b.seconds - a.seconds);
 }
 type EquipmentRow = ReturnType<typeof equipmentRows>[number];
@@ -167,8 +200,7 @@ function mainChart(at: string, without?: string): [panel: string, chart: Drawn] 
   const { type, motion, module, byDay } = place(at);
   const own = (name: string, id: string) => hwRuns(at, name).filter(run => run.id === id);
   // Without a type: each type as the average of its Modules.
-  if (!type) return ['current', saying({ x: '초' }, { type: 'bar', marks: [...Object.entries(TYPES).flatMap(([name, { modules }]) => ETCH.map(({ id }): Mark => [name, id, mean(modules.map(item => moduleSeconds(own(item, id))))])),
-    ...LK_SECONDS.map((seconds, index): Mark => ['LK', ETCH[index]?.id ?? '', seconds])] })];
+  if (!type) return ['current', saying({ x: '초' }, { type: 'bar', marks: Object.entries(TYPES).flatMap(([name, { modules }]) => ETCH.map(({ id }): Mark => [name, id, mean(modules.map(item => moduleSeconds(own(item, id))))])) })];
   if (motion && module) return ['default-trend', saying({ y: '초' }, { type: 'line', marks: group(hwRuns(at, module), run => run.id)
     .flatMap(([id, runs]) => group(runs, run => dayOf(run.at)).map(([day, daily]): Mark => [id, day.slice(5), average(daily, motion)])) })];
   // A heat map of days: the engine draws its cells as a scatter. It has no value axis, so its unit line says the unit.
@@ -199,9 +231,9 @@ export const hwTruth: Truth = {
       counts: { 'motion-distribution': saying({ x: '회차별 (초)', y: '개수' }, { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) }) },
     };
   },
-  chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
+  chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }, average); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
   sources: (at, mark) => ({ head: ['EquipmentID', '하위 항목', `${place(at).motion} (초)`, '합계 (초)'], paged: true,
-    rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
+    rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }, average).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
   sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, mark), paged: true }),
   file: at => ({ head: ['EquipmentID', ...TOTAL_HEAD.slice(0, -1), '판정', '합계 (초)'], rows: totalRows(at).map(row => [...row.slice(0, -1), UNJUDGED, row.at(-1) ?? null]) }),
   averageOfAverages: (at, days) => equipmentRows(at, { days }, (runs, motion) => mean(group(runs, run => dayOf(run.at)).map(([, daily]) => average(daily, motion)))).map(equipmentCells),

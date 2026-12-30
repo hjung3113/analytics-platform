@@ -9,7 +9,7 @@ import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PermissionRequestStatusBadge } from './PermissionRequestStatusBadge';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
-import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
+import { PermissionScopeCandidatesStatus, PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { captureApiSession } from '../../../lib/api/client';
 import { mapHostedError, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
@@ -28,7 +28,6 @@ import {
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { ApiError } from '../../../lib/api/types';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
@@ -40,7 +39,7 @@ import {
   type PermissionScopeTargetKind,
   requestedScopeTargetLabel,
 } from '../../../lib/copy/permission-scope';
-import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
+import { NO_DECLARED_CAPABILITIES, useDeclaredCapabilities, useDeclaredCapabilitiesQuery } from '../../../lib/api/declared-capabilities';
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
@@ -73,6 +72,7 @@ import {
   GroupedSelectionList,
   Label,
   ListTabs,
+  useRowRemoval,
   Select,
   SelectContent,
   SelectGroup,
@@ -90,6 +90,7 @@ import {
   TableRow,
   Textarea,
   TransientOverlayScope,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircleQuestion, X } from 'lucide-react';
@@ -143,7 +144,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       const outgoing = document.getElementById(outgoingPanelId);
-      if (active && active !== document.body && !outgoing?.contains(active)) return;
+      if (!isFocusUnclaimed() && !outgoing?.contains(active)) return;
       document.getElementById(selectedTabId)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
@@ -211,7 +212,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [scopeRoom, setScopeRoom] = React.useState('');
   const scopeKind: PermissionScopeTargetKind | null = targetKind === 'capability' ? null : targetKind;
   const isScope = scopeKind !== null;
-  const scopeCandidates = usePermissionScopeCandidates(isScope);
+  const [scopeCapability, setScopeCapability] = React.useState('scope.read');
+  const scopeCandidates = usePermissionScopeCandidates(scopeCapability, isScope);
   const [selection, setSelection] = React.useState<CapabilitySelection | null>(null);
   const requiresScreenRole = (capability: string) =>
     isRoleLevel(roleLevel) && !grantOpensScreensFor(capability, roleLevel);
@@ -224,17 +226,29 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
+  const removal = useRowRemoval(reasonRef);
 
-  // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
-  // capability is granted workspace-wide only, so it never asks for a Managed System.
-  const declared = useDeclaredCapabilities();
-  const requestableDeclared = declared.filter((item) => item.requestable);
+  // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. One
+  // granted per Site or process (ADR-0192) is asked for in the Site modes only; the others are workspace-wide and take no Managed System.
+  const declaredRead = useDeclaredCapabilitiesQuery();
+  const declared = declaredRead.data ?? NO_DECLARED_CAPABILITIES;
+  // Kept while a retry runs, so the pressed button stays in place until the read succeeds.
+  const declaredFailed = declaredRead.isError || (declaredRead.data === undefined && declaredRead.errorUpdateCount > 0);
+  // Before the first answer nobody can tell what else could be asked for, so nothing is sent yet.
+  const declaredLoading = declaredRead.data === undefined && !declaredFailed;
+  const requestableDeclared = declared.filter((item) => item.requestable && item.grant_scope !== 'site_room');
+  const scopeDeclared = declared.filter((item) => item.requestable && item.grant_scope === 'site_room');
+  // With no such capability the Site modes ask for `scope.read` alone and show no list.
+  const showScopeCapabilities = scopeDeclared.length > 0 || scopeCapability !== 'scope.read';
+  const scopeCapabilityOffered = scopeCapability === 'scope.read' || scopeDeclared.some((item) => item.id === scopeCapability);
   // Until the reader's Role Level is known every requestable capability is listed; the server still decides.
   const requestablePlatform = REQUESTABLE_CAPABILITIES.filter(capability => !isRoleLevel(roleLevel) || roleLevelMayHold(capability, roleLevel));
   const requestable: string[] = [...requestablePlatform, ...requestableDeclared.map(item => item.id)];
   const initialCapabilities = linkedGroup?.selected ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
   // The linked response remains the reset baseline. Only an untouched selection follows it live.
   const capabilities = selection?.selected ?? initialCapabilities;
+  // A picked right that the last read no longer offers here (gone, or granted per process now) is never sent.
+  const capabilitiesOffered = capabilities.every(capability => requestable.includes(capability));
   const origin = selection === null ? linkedGroup?.origin : selection.origin;
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
@@ -261,7 +275,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const requestDetails = { reason: trimmedReason, ...(requestReturnTo ? { return_route_intent: requestReturnTo } : {}) };
   // A changed request body gets a new key; a retry of the same body reuses it.
   const { key, markConsumed } = useIdempotencyKey(JSON.stringify(isScope
-    ? [targetKind, scopeSite, scopeRoom, requestDetails]
+    ? [targetKind, scopeCapability, scopeSite, scopeRoom, requestDetails]
     : [capabilities, sentManagedSystemId, origin?.id, requestDetails]));
 
   function resetRequest() {
@@ -270,6 +284,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     setSubmitError(null);
     setManagedSystemId('');
     setRequestReturnTo(undefined);
+    setScopeCapability('scope.read');
     setScopeSite('');
     setScopeRoom('');
     setReason('');
@@ -283,7 +298,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       return createPermissionRequest(
         scopeKind !== null
           ? {
-              requested_capability: 'scope.read',
+              requested_capability: scopeCapability,
               requested_scope_kind: scopeKind,
               requested_scope_site: scopeSite,
               ...(scopeKind === 'site_room' ? { requested_scope_room: scopeRoom } : {}),
@@ -337,10 +352,27 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (sent) capabilityRef.current?.focus();
   }, [sent]);
 
+  // The retry button leaves with the notice; focus then goes to the list it brought, or to the target kind when there is none.
+  // Only the latest press may clear the mark: a second press cancels the first read, which then answers with the old error.
+  const retriedDeclared = React.useRef(0);
+  React.useEffect(() => {
+    if (declaredFailed || retriedDeclared.current === 0) return;
+    retriedDeclared.current = 0;
+    if (!isFocusUnclaimed()) return;
+    (capabilityRef.current ?? document.getElementById('permission-request-target-kind'))?.focus();
+  }, [declaredFailed]);
+
+  const retryDeclared = async () => {
+    const attempt = retriedDeclared.current + 1;
+    retriedDeclared.current = attempt;
+    const { isError } = await declaredRead.refetch();
+    if (isError && retriedDeclared.current === attempt) retriedDeclared.current = 0;
+  };
+
   const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
   const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
-    capability: !isScope && capabilities.length === 0 ? COPY.capabilityMissing : '',
+    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0 || !capabilitiesOffered) ? (isScope ? COPY.scopeCapabilityMissing : COPY.capabilityMissing) : '',
     system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
     site: scopeState?.kind === 'missing-site' ? scopeState.notice : '',
     room: scopeState?.kind === 'missing-room' ? scopeState.notice : '',
@@ -354,14 +386,16 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   let disabledReason: string | { describedBy: string } | undefined;
   if (overLimit) disabledReason = { describedBy: limitMessageId };
   else if (scopeUnavailable) disabledReason = { describedBy: 'permission-request-scope-status' };
+  else if (isScope && declaredLoading) disabledReason = COPY.declaredLoading;
   else disabledReason = Object.values(validation).find(Boolean);
   const surface = useFormSurface({
-    values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, site: scopeSite, room: scopeRoom, reason },
+    values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, scopeCapability, site: scopeSite, room: scopeRoom, reason },
     defaults: {
       targetKind: submittedKind ?? 'capability',
       capability: JSON.stringify(openerActive ? initialCapabilities : []),
       system: openerActive ? openerSystem : '',
       origin: openerActive ? linkedGroup?.origin?.id : undefined,
+      scopeCapability: 'scope.read',
       site: '',
       room: '',
       reason: '',
@@ -411,11 +445,25 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const onManualCapabilityChange = (next: string[]) => {
     if (mutation.isPending) return;
     setSelectionVersion(version => version + 1);
-    onCapabilityChange(next, null);
+    // Choosing again drops a right that is no longer offered.
+    onCapabilityChange(next.filter(capability => requestable.includes(capability)), null);
+  };
+
+  // Held Sites differ per capability, so a chosen target never carries over to another one.
+  const onScopeCapabilityChange = (next: string) => {
+    if (mutation.isPending || next === scopeCapability) return;
+    setScopeCapability(next);
+    setScopeSite('');
+    setScopeRoom('');
+    setSubmitError(null);
+    surface.clearError('capability');
+    surface.clearError('site');
+    surface.clearError('room');
   };
 
   function pickGroup(group: PermissionGroupItem, next: string[]) {
     setTargetKind('capability');
+    setScopeCapability('scope.read');
     onCapabilityChange(next, { id: group.id, capabilities: group.capabilities });
   }
 
@@ -436,11 +484,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           value={targetKind}
           onValueChange={(next) => {
             setTargetKind(next as TargetKind);
+            if (next === 'capability') setScopeCapability('scope.read');
             setSelectionVersion(version => version + 1);
             setSelection({ selected: capabilities, origin: null });
             setBatchError(null);
             setScopeSite('');
             setScopeRoom('');
+            surface.clearError('capability');
             surface.clearError('site');
             surface.clearError('room');
           }}
@@ -461,11 +511,11 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     </>
   );
 
-  const scopeFields = scopeKind !== null ? (
+  const scopeFields = scopeState !== null ? (
     <PermissionScopeTargetFields
       idPrefix="permission-request-scope"
-      mode="request"
-      draft={{ kind: scopeKind, site: scopeSite, room: scopeRoom }}
+      target={scopeState}
+      refetch={scopeCandidates.refetch}
       onChange={(next) => {
         setScopeSite(next.site);
         setScopeRoom(next.room);
@@ -478,7 +528,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     />
   ) : null;
 
-  const capabilityField = (
+  const capabilityFrame = (list: React.ReactNode) => (
     <div className="flex flex-col gap-2">
       <div
         ref={capabilityRef}
@@ -491,7 +541,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           capabilityError ? 'permission-request-capability-error' : undefined
         }
       >
-        <Label id="permission-request-capability-label">{COPY.capability}</Label>
+        <Label id="permission-request-capability-label">{isScope ? COPY.scopeCapability : COPY.capability}</Label>
         {Boolean(capabilityError) && (
           <p
             id="permission-request-capability-error"
@@ -503,6 +553,12 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         )}
       </div>
       <div className="rounded-md border border-border-subtle p-4 [--grouped-selection-sticky-top:var(--page-sticky-offset,0px)]">
+        {list}
+      </div>
+    </div>
+  );
+
+  const capabilityField = capabilityFrame(
         <GroupedSelectionList mode="multiple" density="comfortable" selectionSummary="count"
           messages={SELECTION_COPY}
           aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
@@ -517,10 +573,28 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             ...requestableDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
           ].map(item => ({ ...item,
             ...(batchError?.capability === item.id ? { badge: { label: COPY.rejected, tone: 'danger' as const } } : {}),
-          })), lang)} />
-      </div>
-    </div>
+          })), lang)} />,
   );
+
+  const scopeCapabilityField = showScopeCapabilities ? capabilityFrame(
+    <GroupedSelectionList mode="single" density="comfortable" required
+      messages={SELECTION_COPY}
+      aria-label={COPY.scopeListLabel} searchPlaceholder={COPY.search}
+      aria-invalid={Boolean(capabilityError)}
+      aria-describedby={capabilityError ? 'permission-request-capability-error' : undefined}
+      value={scopeCapability} onChange={onScopeCapabilityChange}
+      groups={groupPermissionItems([
+        { ...permissionSelectionItem('scope.read', lang), capability: 'scope.read' as const },
+        ...scopeDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
+      ], lang)} />,
+  ) : null;
+
+  // `scope.read` can still be requested while this read fails. An earlier list that is still shown offers more than that.
+  const declaredNotice = declaredFailed ? (
+    <PermissionScopeCandidatesStatus id="permission-request-declared-status"
+      state={{ kind: 'error', notice: showScopeCapabilities ? COPY.declaredLoadError : COPY.declaredLoadErrorScopeReadOnly }}
+      refetch={retryDeclared} retry={scopeCopy.retry} />
+  ) : null;
 
   const managedSystemField = showManagedSystem ? (
     <div className="flex flex-col gap-2">
@@ -631,6 +705,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             return (
               <Button
                 key={capability}
+                ref={removal.control(capability)}
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -640,15 +715,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 className="max-w-full"
                 aria-label={SELECTION_COPY.removeSelection(label)}
                 disabled={mutation.isPending}
-                onClick={event => {
-                  const button = event.currentTarget;
-                  if (event.detail === 0 && button.ownerDocument.activeElement === button) {
-                    const adjacent = button.nextElementSibling ?? button.previousElementSibling;
-                    // With no capability selected, Managed System is also removed and the reason remains.
-                    (adjacent instanceof HTMLButtonElement ? adjacent : reasonRef.current)?.focus();
-                  }
-                  onManualCapabilityChange(capabilities.filter(selected => selected !== capability));
-                }}
+                onClick={() => onManualCapabilityChange(capabilities.filter(selected => selected !== capability))}
               >
                 <span className="min-w-0 wrap-anywhere">{label}</span>
                 <X className="size-3 shrink-0 text-text-muted" aria-hidden />
@@ -681,7 +748,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     <>
       <form {...surface.formProps} ref={attachForm} aria-labelledby={labelledBy}>
         <FormLayout header={header} actions={actions} summary={summary}>
-          {isScope ? <>{scopeFields}{reasonField}</> : capabilityField}
+          {isScope ? <>{declaredNotice}{scopeCapabilityField}{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>
       {surface.confirmation}
@@ -765,20 +832,21 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
   return (
     <section ref={panelRef} id={id} role="tabpanel" aria-labelledby={labelledBy} tabIndex={0} hidden={hidden}>
       <Card className="relative overflow-x-auto">
+        {list.isError && (
+          <ListStateMessage
+            variant="error"
+            title={homeCopy.loadError}
+            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
+          />
+        )}
         {list.isPending ? (
           <output className="flex flex-col gap-2 p-4" aria-label={homeCopy.loading}>
             {SKELETON_KEYS.map((k) => (
               <Skeleton key={k} className="h-9 w-full" />
             ))}
           </output>
-        ) : list.isError ? (
-          <ListStateMessage
-            variant="error"
-            title={homeCopy.loadError}
-            action={{ label: homeCopy.retry, onClick: () => void list.refetch() }}
-          />
-        ) : list.data.requests.length === 0 ? (
-          <ListStateMessage variant="empty" title={COPY.empty} />
+        ) : !list.data ? null : list.data.requests.length === 0 ? (
+          list.isSuccess && <ListStateMessage variant="empty" title={COPY.empty} />
         ) : (
           // A reason can run over many lines, so every cell starts at the top of its row.
           <div className="[&_td]:align-top [&_tr:focus-visible]:-outline-offset-2">
@@ -787,8 +855,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
               <TableHeader>
                 <TableRow>
                   <TableHead scope="col">{columnCopy.status}</TableHead>
-                  <TableHead scope="col">{COPY.capability}</TableHead>
-                  <TableHead scope="col">{COPY.managedSystem}</TableHead>
+                  <TableHead scope="col">{columnCopy.requestedPermission}</TableHead>
+                  <TableHead scope="col">{columnCopy.requestedScope}</TableHead>
                   <TableHead scope="col">{columnCopy.requestedAt}</TableHead>
                   <TableHead scope="col" className="w-full">{columnCopy.reason}</TableHead>
                   <TableHead scope="col"><span className="sr-only">{COPY.rowActions}</span></TableHead>
@@ -799,8 +867,11 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                   const returnAction = row.status === 'approved' ? resolveReturn?.(row.return_route_intent) : null;
                   const capability = getCapabilityDisplayLabel(row.requested_capability, declared, lang);
                   const scopeTarget = requestedScopeTargetLabel(row, lang);
-                  const system = scopeTarget ?? systemName(row.requested_managed_system_id);
-                  const rowLabel = scopeTarget ?? `${capability} · ${system}`;
+                  // An older request can be for one item. The server names no item here, so the row says how much was asked for.
+                  const oneItem = Boolean(row.requested_object_id);
+                  const system = scopeTarget ?? [oneItem && row.requested_managed_system_id === null ? null : systemName(row.requested_managed_system_id), oneItem ? columnCopy.oneItem : null].filter(Boolean).join(' · ');
+                  // A Site can carry requests for several capabilities; Site read keeps the short name.
+                  const rowLabel = scopeTarget !== null && row.requested_capability === 'scope.read' ? scopeTarget : `${capability} · ${system}`;
                   return <TableRow
                     key={row.id}
                     ref={(el) => {
@@ -845,8 +916,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                               type="button"
                               variant="secondary"
                               size="sm"
-                              disabled={withdraw.isPending}
-                              onClick={() => withdraw.mutate(row)}
+                              disabled={withdraw.isPending || !list.isSuccess}
+                              onClick={() => { if (list.isSuccess) withdraw.mutate(row); }}
                             >
                               {COPY.confirmWithdraw}
                             </Button>
@@ -872,6 +943,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                               variant="secondary"
                               size="sm"
                               aria-label={`${homeCopy.withdraw}: ${rowLabel}`}
+                              disabled={!list.isSuccess}
                               onClick={() => {
                                 setConfirmingId(row.id);
                                 setFocusTarget({ kind: 'cancel' });
@@ -923,21 +995,24 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   if (!eager && !revealed) {
     return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
   }
-  if (detail.isError) {
-    return <div className="flex flex-wrap items-center gap-2 pt-1" data-row-actions="">
+  const failure = detail.isError && (
+    <div className="flex flex-wrap items-center gap-2 pt-1" data-row-actions="">
       <span className="text-sm text-text-primary">{COPY.refusalReasonFailed}</span>
       <Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonRetry}: ${label}`} onClick={() => void detail.refetch()}>{COPY.refusalReasonRetry}</Button>
-    </div>;
-  }
-  if (!detail.isSuccess) return <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
+    </div>
+  );
+  if (!detail.data) return failure || <p className="text-xs text-text-muted">{COPY.refusalReasonLoading}</p>;
   const decision = detail.data.latest_admin_decision;
-  if (decision?.outcome === 'denied') return <p className="text-sm text-text-primary">{COPY.refusalDenied}</p>;
-  return <p className="text-sm text-text-primary">{decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>;
+  return <>
+    {failure}
+    <p className="text-sm text-text-primary">{decision?.outcome === 'denied'
+      ? COPY.refusalDenied
+      : decision?.reason ? `${COPY.refusalReason}: ${decision.reason}` : COPY.refusalNoReason}</p>
+  </>;
 }
 
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement | null {
@@ -947,7 +1022,6 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   const question = detail.data?.latest_admin_question?.note;
   // A batch is answered in the field below, so only a single request needs the hint.

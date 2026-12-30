@@ -22,6 +22,8 @@ import {
   validatePermissionGrantsSearch,
 } from './permission-grants-search.js';
 import {
+  awaitingGrantListRead,
+  type GrantListItem,
   carryReturnedGrant,
   dropReturnedGrant,
   permissionDeniesListKey,
@@ -30,7 +32,7 @@ import {
 } from './useRevokePermission.js';
 
 export type ActivePermission =
-  | { kind: 'grants'; item: PermissionGrantAdminItem }
+  | { kind: 'grants'; item: GrantListItem }
   | { kind: 'denies'; item: PermissionDenyAdminItem };
 
 const GRANTS_PATH = '/admin/permissions/grants';
@@ -54,15 +56,16 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   discardReturnedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
   admin: ReturnType<typeof useWorkspaceAdmin>;
-  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
+  selectedConfirmed: boolean;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown; refetch(): Promise<unknown> };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
-  /** The prefilled direct-grant target of the page keys (#3764), `invalid`, or `null`. */
+  /** The prefilled direct-grant target arriving in the page keys (#3764), `invalid`, or `null`. */
   grantTarget: GrantTarget | 'invalid' | null;
-  /** Drops the target keys from the address (replace): the link opens the form once, never again on reload or Back. */
+  /** Drops the target keys from the address on arrival (replace): screen memory owns the target, so reload or Back never replays it. */
   clearGrantTarget: () => void;
 } {
   const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);
@@ -143,7 +146,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     if (!canReadAdminLists(queryClient)) return;
     carryReturnedGrant(queryClient, item);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
-      item,
+      awaitingGrantListRead(item),
       ...(current ?? []).filter((grant) => grant.id !== item.id),
     ]);
   }
@@ -230,6 +233,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     discardReturnedGrant,
     handleCreatedGrant,
     admin,
+    selectedConfirmed: activeQuery.isSuccess && selected !== null &&
+      (selected.kind === 'denies' || !selected.item.awaitingListRead),
     listQuery: activeQuery,
     grantCountKnown: admin.allowed && grantsQuery.isSuccess,
     denyCountKnown: admin.allowed && deniesQuery.isSuccess,

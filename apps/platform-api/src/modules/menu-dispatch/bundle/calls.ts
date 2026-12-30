@@ -4,7 +4,7 @@ import { bindingsSchema, type Binding } from './bindings.js';
 import { type SqlDialect, sqlPlaceholders, startsReadStatement } from './sql-placeholders.js';
 
 export const jsonPointerSchema = z.string().regex(/^(?:\/(?:[^~]|~[01])*)*$/, 'must be a JSON pointer');
-const fieldsSchema = z.record(z.string().min(1), z.strictObject({ from: jsonPointerSchema, type: z.enum(['number', 'string', 'wallclock']).optional() }));
+const fieldsSchema = z.record(z.string().min(1), z.strictObject({ from: jsonPointerSchema, type: z.enum(['number', 'string', 'wallclock', 'wallclockMs']).optional() }));
 const responseSchema = z.strictObject({ rows: jsonPointerSchema.optional(), fields: fieldsSchema.optional(), total: jsonPointerSchema.optional() });
 const sqlResponseSchema = z.strictObject({ fields: fieldsSchema.optional() });
 const mappedSchema = z.strictObject({

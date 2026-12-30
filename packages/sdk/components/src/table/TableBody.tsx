@@ -3,7 +3,7 @@ import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type 
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { cn, RowSelectionBar, Skeleton, TransientOverlayScope } from '@ap/ui';
+import { cn, RowSelectionBar, Skeleton, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { TABLE_MESSAGES } from './messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
@@ -28,8 +28,9 @@ import type { useTableCellNavigation } from './useTableCellNavigation';
 import { AnalysisSelectionCell, isSelectionValue, type AnalysisCellHandlers } from './TableAnalysisSelection';
 
 type ColumnMeta = { align?: 'right' };
-/** Cell px-4 padding on both sides; a group label must fit the declared clip span. */
+/** Cell px-4 (dense: px-3) padding on both sides; a group label must fit the declared clip span. */
 const CELL_INLINE_PADDING = 32;
+const DENSE_CELL_INLINE_PADDING = 24;
 const DEFAULT_LOADING_BARS = 8;
 
 export const CellSelection = createContext<TableCell | null>(null);
@@ -146,7 +147,7 @@ class TableHoldGeometry extends Component<TableHoldGeometryProps> {
     if (snapshot?.focused && current && (!owner || !current.closest('[hidden]'))) {
       const active = current.ownerDocument.activeElement;
       // A child, a native click or Tab may already have moved focus to a valid destination.
-      if (active === current.ownerDocument.body || (active === snapshot.focused && active.matches(':disabled'))) {
+      if (isFocusUnclaimed(current.ownerDocument) || (active === snapshot.focused && active.matches(':disabled'))) {
         current.focus({ preventScroll: true });
       }
     }
@@ -198,7 +199,7 @@ function opensRow(event: MouseEvent<HTMLElement>) {
 }
 
 type TableBodyProps<T> = {
-  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'onRowOpen' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
+  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'rowSize' | 'onRowOpen' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
   onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
@@ -273,7 +274,8 @@ export function TableBody<T>({
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
   const rowKey = useCallback((index: number) => itemAt(items, index).key, [items]);
   const resize = useColumnResize(widthOf, onColumnSizingChange, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
-  const sized = tableSize !== 'normal';
+  const dense = p.rowSize === 'dense';
+  const sized = dense || tableSize !== 'normal';
   const headerSegments = hasColumnGroups ? [
     { side: 'left' as const, rows: table.getLeftHeaderGroups() },
     { side: false as const, rows: table.getCenterHeaderGroups() },
@@ -284,10 +286,10 @@ export function TableBody<T>({
     (segment.rows[depth]?.headers ?? []).map(header => ({ header, side: hasColumnGroups ? segment.side : header.column.getIsPinned() }))));
   const align = (column: Column<T>) => ((column.columnDef.meta as ColumnMeta | undefined)?.align === 'right' ? 'justify-end text-right tabular' : '');
   // 작게/크게 use the row-height variable. 작게 caps row buttons but keeps checkboxes at 14×14.
-  const headerBase = sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11';
+  const headerBase = cn(sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11', dense && 'px-3');
   const cellBase = cn(headerBase, 'overflow-visible whitespace-normal [overflow-wrap:anywhere]',
-    sized && 'py-0.5',
-    tableSize === 'small' && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
+    sized && !dense && 'py-0.5',
+    (tableSize === 'small' || (dense && tableSize === 'normal')) && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
   /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; table/DESIGN.md specifies no shadow). */
   const pinEdge = 'border-l border-l-border-strong';
   // Absolute offsets are measured from the padding box. Clear the action cell's 1px border.
@@ -388,7 +390,7 @@ export function TableBody<T>({
       return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? columnName(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
         className={cn(headerBase, 't-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', isGroup && 'overflow-visible', lineClass(h.column.getLeafColumns()[0]?.id ?? h.column.id, false), panGroup && panGroup.max > 0 && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', side === 'right' && pinEdge, fadeClass(h.column.getLeafColumns().some(c => inWidthGroup(c.id)) ? false : side, false))}>
         {/* eslint-disable-next-line shadcn/no-inline-styles -- keep the top-level label in its declared clip span as member columns pan underneath */}
-        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={columnName(h.column)}>
+        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - (dense ? DENSE_CELL_INLINE_PADDING : CELL_INLINE_PADDING) } : undefined} title={columnName(h.column)}>
           <span className="min-w-0 truncate">{columnName(h.column)}</span>
           {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={columnName(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
         </span>}

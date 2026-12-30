@@ -4,7 +4,8 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, PlatformLink, createRegistry, usePlatform } from '@ap/kernel';
 import { DataTrustIndicator } from '../../state/DataTrustIndicator';
-import { PlatformPage, PlatformPageTitleLead } from '../PlatformPage';
+import { PlatformPageTitleLead } from '../pageHost';
+import { PlatformPage } from '../PlatformPage';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type PlatformAdapter, type Trust } from '@ap/contracts';
 import { itemAt } from '../../itemAt';
@@ -662,5 +663,40 @@ describe('page header yield order (#303)', () => {
     expect(within(button).getByText('일부 데이터 빠짐')).toBeTruthy();
     expect(within(button).getByText('잠정')).toBeTruthy();
     expect(within(button).getByText('로직 버전 혼재')).toBeTruthy();
+  });
+
+  it('does not claim focus into the page menu when a focused control outside the header disappears during a header fold (#5033)', async () => {
+    let width = 1200;
+    let notify: (() => void) | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      callback: () => void;
+      constructor(callback: () => void) { this.callback = callback; }
+      observe(element: Element) {
+        if (element.querySelector('header')) notify = this.callback;
+      }
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      width, height: 50, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 50, toJSON() { return {}; },
+    }));
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(page(vi.fn()));
+    await screen.findByText('page body');
+    const outside = document.createElement('button');
+    outside.type = 'button';
+    outside.textContent = '외부 손잡이';
+    document.body.append(outside);
+    const more = screen.getByRole('button', { name: '더보기' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    act(() => {
+      width = 999;
+      notify?.();
+      outside.remove();
+    });
+
+    expect(more).not.toHaveFocus();
+    expect(document.activeElement).toBe(document.body);
   });
 });

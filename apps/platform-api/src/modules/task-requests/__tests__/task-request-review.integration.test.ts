@@ -522,7 +522,7 @@ describe.skipIf(!runIntegration)('task-request review queue and decisions (#133)
       clearTimeout(timer);
       for (const client of held) client.release();
     }
-  }, 15_000);
+  });
 
   it('self-approval by requester with admin role and reason is approved with sensitive audit detail', async () => {
     const request = await seedTaskRequest({ requesterActorId: adminActorId });

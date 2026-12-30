@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
 
 export function useFrameFocusAnchors() {
@@ -82,7 +83,7 @@ export function useFramePlotFocus() {
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
     const target = plotTarget.current;
-    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus({ preventScroll: true });
+    if (target && isFocusUnclaimed(target.ownerDocument)) target.focus({ preventScroll: true });
   });
   return { plotTarget, showAllButton };
 }

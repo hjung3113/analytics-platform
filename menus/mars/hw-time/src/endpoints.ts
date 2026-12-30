@@ -195,8 +195,8 @@ export const hwTime = {
 } as const;
 
 // W-2329: overview contracts. Kept together for the parallel View integration.
-export type HwTimeMatrixParams = { moduleType: string };
-export type HwTimeMotionParams = HwTimeMatrixParams & { drillModule: string };
+export type HwTimeMatrixParams = { moduleType: string; runCounts?: true };
+export type HwTimeMotionParams = { moduleType: string; drillModule: string };
 export type HwTimeRunParams = HwTimeMotionParams & { drillMotion: string; verdict?: HtmStatus; date?: string };
 /** Input cap on the `equipmentIds` parameter of `hwTime.runs` for lent Configuration comparison charts (not a menu `limits.maxEquipment`). */
 export const HW_TIME_LENT_EQUIPMENT_LIMIT = 20;
@@ -206,7 +206,24 @@ export const HW_TIME_OVERVIEW_EQUIPMENT_LIMIT = 64;
 export type HwTimeRunQueryParams = HwTimeRunParams & ({ equipmentId?: string; equipmentIds?: never } | { equipmentId?: never; equipmentIds: string[] });
 export type HwTimePanelParams = { moduleType?: string; drillModule?: string; drillMotion?: string };
 export type HwTimeEquipmentDays = { rows: { equipmentId: string; date: string; judgement: HtmJudgement }[] };
-export type HwTimeMatrixCell = { equipmentId: string; moduleId: string; motions: Record<string, HtmJudgement>; module: HtmJudgement };
+/**
+ * Unsampled cycle counts of one Motion for one equipment × Module cell in the applied period.
+ * `total` is the ONE count of this meaning: for the same applied Context and period, one equipment, Module and Motion, and no
+ * further `verdict`, day or `runId` filter, it equals the sum of `hwTime.motionDays` `count` over all days
+ * for that equipment and Motion, and `hwTime.runRows` `total`. `sumSeconds` equals the sum of `hwTime.motionDays` `sumSeconds`
+ * over all days; total time is `sumSeconds` and a screen never computes it as average × `total`.
+ * `over` and `under` count single cycles judged by the same HTM bounds as the average. A judged Motion carries both, 0 included;
+ * an unjudgeable Motion carries neither. A missing key means "not judged" and is never read as 0.
+ */
+export type HwTimeRunCount = { total: number; sumSeconds: number } & ({ over: number; under: number } | { over?: never; under?: never });
+export type HwTimeMatrixCell = {
+  equipmentId: string;
+  moduleId: string;
+  motions: Record<string, HtmJudgement>;
+  module: HtmJudgement;
+  /** Present only when `runCounts: true` was requested and supported by the server. Absent means "not counted", never 0. */
+  runCounts?: Record<string, HwTimeRunCount>;
+};
 export type HwTimeMatrix = {
   /**
    * Exactly the equipment in the applied population with the requested Module type,
@@ -258,14 +275,23 @@ export type HwTimeRunRow = Pick<HwTimeRunObservation, 'id' | 'equipmentId' | 'mo
  * ID outside it is an empty intersection, never extra data. `fromDate`/`toDate` are an inclusive wall-clock day range (D1, same
  * day rule as `date`) that must be given together and intersect the applied period; a range outside the synthetic coverage
  * answers empty like any other measurement read.
- * Shared rule: for equal run params, equipment set and range, the sum of `motionDays` equipment counts over the days in the
- * range equals `runRows.total`, because both read one unsampled run population.
+ * Shared rule: for equal run params, equipment set and range, and no `runId`, the sum of `motionDays` equipment counts over the days in the
+ * range equals `runRows.total`, because both read one unsampled run population. Over the full applied period for one equipment,
+ * Module and Motion, without `verdict`, `date` or `runId`, `hwTime.matrix` `runCounts[motion].total` equals that same count and `runRows.total`, and
+ * `runCounts[motion].sumSeconds` equals the sum of `motionDays` `sumSeconds` over all days (total time is `sumSeconds`, never
+ * average × `total`).
  */
 export type HwTimeRunSelection = {
   [MOTION_EQUIPMENT_KEY]?: readonly string[];
   fromDate?: string;
   toDate?: string;
 };
+/**
+ * Opaque run ID narrowing `hwTime.runRows` to zero or one row inside the same applied population, filters and permission.
+ * An empty or blank string is refused; any other value is compared as given.
+ * Never parse `runId` to find the equipment or any other field.
+ */
+export type HwTimeRunIdFilter = { runId?: string };
 const selectionParams = { [MOTION_EQUIPMENT_KEY]: true, fromDate: true, toDate: true } as const;
 /** A day range is whole, well-formed, ordered and intersects the half-open applied period. */
 export function validRunDayRange(fromDate: string | undefined, toDate: string | undefined, from?: string | null, to?: string | null): boolean {
@@ -300,7 +326,7 @@ export const hwTimeOverview = {
   }),
   /** A successful result includes the complete `modules` and `motions` axes for the requested Module type, including members without observations. */
   matrix: defineEndpoint<HwTimeMatrixParams, HwTimeMatrix>({
-    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true, runCounts: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   motionStats: defineEndpoint<HwTimeMotionParams, HwTimeMotionStats>({
     ...common, id: 'hwTime.motionStats', paramKeys: { moduleType: true, drillModule: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
@@ -331,8 +357,8 @@ export const hwTimeOverview = {
    * …), ascending or descending. Ties, and a request without a sort, read in ascending run time (`at`) then run id, so pages
    * neither repeat nor skip a row.
    */
-  runRows: defineEndpoint<HwTimeRunParams & HwTimeRunSelection & PageQuery, PageResult<HwTimeRunRow>>({
-    ...common, id: 'hwTime.runRows', paramKeys: { ...distributionParams, ...selectionParams, page: true, pageSize: true, sorting: true },
+  runRows: defineEndpoint<HwTimeRunParams & HwTimeRunSelection & HwTimeRunIdFilter & PageQuery, PageResult<HwTimeRunRow>>({
+    ...common, id: 'hwTime.runRows', paramKeys: { ...distributionParams, ...selectionParams, runId: true, page: true, pageSize: true, sorting: true },
     limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
 } as const;

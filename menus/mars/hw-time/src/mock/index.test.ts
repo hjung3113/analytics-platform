@@ -175,7 +175,7 @@ describe('HW Time synthetic fixture coverage', () => {
     ['upper', period('2027-01-02T12:00:00', '2027-01-04T00:00:00'), period('2027-01-02T12:00:00', '2027-01-03T00:00:00')],
   ] as const)('uses only the %s overlap for synthetic observations and aggregates', async (_, partial, overlap) => {
     const runs = await data<HwTimeRuns>(hwTimeOverview.runs.id, run, overlap);
-    expect(runs.points).toHaveLength(24);
+    expect(runs.points).toHaveLength(2);
     expect(runs.points.every(({ at }) => at >= overlap.from && at < overlap.to)).toBe(true);
     expect(await data(hwTimeOverview.runs.id, run, partial)).toEqual(runs);
 
@@ -192,7 +192,7 @@ describe('HW Time synthetic fixture coverage', () => {
 
   it('answers an in-range request and keeps membership available outside fixture coverage', async () => {
     const runs = await data<HwTimeRuns>(hwTimeOverview.runs.id, run, { selection });
-    expect(runs).toMatchObject({ total: 24, shown: 24 });
+    expect(runs).toMatchObject({ total: 3, shown: 3 });
     expect(await query(hwTimeOverview.hierarchy.id, {}, future)).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: 'PM' })]) });
   });
 
@@ -226,7 +226,7 @@ describe('distribution Context filtering', () => {
     expect(result.data!.total).toBe(runs.data!.total);
     expect(result.data!.equipment).toBe(runs.data!.bounds.length);
     expect(result.data!.equipment).toBe(equipment);
-    expect(result.data!.total).toBe(equipment * 24);
+    expect(result.data!.total).toBe(equipment * 3);
     expect(result.data!.bins.reduce((sum, bin) => sum + bin.count, 0)).toBe(result.data!.total);
   });
 });

@@ -4,7 +4,7 @@ import type { ApiResponse, PageResult, Text } from '@ap/contracts';
 import { MissingModelRegistration } from '../MissingModelRegistration';
 import { OutcomeView } from '@ap/components';
 import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
-import { Button, Combobox, DirtyConfirmation, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, Combobox, DirtyConfirmation, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useRowRemoval } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useOptionPicker, usePickerMemory, toOption, type Option } from '../useCatalogOptions';
@@ -86,6 +86,8 @@ export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form:
 
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
   const { lang, t, tx } = useI18n();
+  const addButton = useRef<HTMLButtonElement>(null);
+  const removal = useRowRemoval(addButton);
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
   const text = (row: EvidenceRow, i: number, field: Exclude<keyof EvidenceRow, 'file'>, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
@@ -99,7 +101,7 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
     {errors['evidenceList'] && <p id={listErrorId} className="text-xs text-text-danger-label">{errors['evidenceList']}</p>}
     {rows.map((row, i) => <fieldset key={i} aria-describedby={errors[`evidence.${i}`] ? rowErrorId(i) : undefined} className="grid gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
       <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">{tx(itemMessages.evidenceNumber(i + 1))}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tx(itemMessages.removeEvidence(i + 1))} onClick={() => onChange(rows.filter((_, at) => at !== i))}><X className="size-3.5" aria-hidden /></Button>
+        <Button ref={removal.control(row)} type="button" variant="ghost" size="icon-sm" aria-label={tx(itemMessages.removeEvidence(i + 1))} onClick={() => onChange(rows.filter((_, at) => at !== i))}><X className="size-3.5" aria-hidden /></Button>
       </legend>
       {errors[`evidence.${i}`] && <p id={rowErrorId(i)} className="text-xs text-text-danger-label">{errors[`evidence.${i}`]}</p>}
       {row.file ? <CarriedFileField id={`${uid}-ev-${i}-file`} row={row} file={row.file} errorId={errors[`evidence.${i}`] ? rowErrorId(i) : undefined} /> : <>
@@ -114,7 +116,7 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
       {text(row, i, 'note', tx(commonMessages.note))}
       </>}
     </fieldset>)}
-    <div><Button type="button" size="sm" variant="secondary" disabled={rows.length >= ITEM_LIMITS.evidence} onClick={() => onChange([...rows, emptyEvidence()])}><Plus className="size-3.5" aria-hidden />{tx(itemMessages.addEvidence)}</Button>
+    <div><Button ref={addButton} type="button" size="sm" variant="secondary" disabled={rows.length >= ITEM_LIMITS.evidence} onClick={() => onChange([...rows, emptyEvidence()])}><Plus className="size-3.5" aria-hidden />{tx(itemMessages.addEvidence)}</Button>
       <span className="ml-2 text-xs text-text-muted">{rows.length}/{ITEM_LIMITS.evidence}</span></div>
   </div>;
 }

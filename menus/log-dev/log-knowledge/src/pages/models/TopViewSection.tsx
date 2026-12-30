@@ -1,8 +1,8 @@
 import { shortId, type FieldError } from '@ap/contracts';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type RefCallback } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useFocusHome, useRowRemoval, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -103,14 +103,14 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   </Dialog>;
 }
 
-function UnlinkDialog({ modelId, item, onClose, onDone, onUnlinked }: { modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void; onUnlinked: () => void }) {
+function UnlinkDialog({ id, modelId, item, onClose, onDone, confirmationRef }: { id: string; modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void; confirmationRef: RefCallback<HTMLDivElement> }) {
   const { toast } = usePlatform();
   const { t, tx, lang } = useI18n();
   const unlink = useMenuAction(unlinkTopView);
   const succeeded = useRef(false);
   const confirm = () => {
     void unlink.run({ modelId, fromSoftwareId: item.fromSoftwareId }, { expectedVersion: item.version }).then(res => {
-      if (res.outcome === 'ok') { succeeded.current = true; onUnlinked(); toast(tx(m.topViewUnlinked)); }
+      if (res.outcome === 'ok') { succeeded.current = true; toast(tx(m.topViewUnlinked)); }
       else if (res.outcome === 'conflict') toast(tx(k.changedFirst), { tone: 'warning', detail: tx(m.reloadAndRetry) });
       else toast(tx(m.unlinkFailed), { tone: 'danger' });
       onDone(); onClose();
@@ -118,7 +118,7 @@ function UnlinkDialog({ modelId, item, onClose, onDone, onUnlinked }: { modelId:
   };
   return <AlertDialog open onOpenChange={open => { if (!open && !unlink.pending) onClose(); }}>
     {/* After a successful unlink the trigger row is gone: the list moves focus itself, so the dialog must not. */}
-    <AlertDialogContent onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
+    <AlertDialogContent id={id} ref={confirmationRef} onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
       <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
         <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
@@ -130,31 +130,23 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
   const [linking, setLinking] = useState(false);
   const { tx, lang } = useI18n();
   const [unlinking, setUnlinking] = useState<TopViewLinkItem | null>(null);
-  // Focus after an unlink: the nearest remaining 해제 button (next, else previous), else the 연결 button; set once the list no longer holds the row.
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const dialogId = useId();
   const addButton = useRef<HTMLButtonElement>(null);
-  const [focusAfter, setFocusAfter] = useState<{ removed: string; to: string | null } | null>(null);
-  useEffect(() => {
-    if (!focusAfter || links.some(l => l.linkId === focusAfter.removed)) return;
-    const target = (focusAfter.to ? buttons.current.get(focusAfter.to) : null) ?? addButton.current;
-    // The refresh may finish after the user has focused another control.
-    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
-    setFocusAfter(null);
-  }, [links, focusAfter]);
-  const afterUnlink = (item: TopViewLinkItem) => {
-    const at = links.findIndex(l => l.linkId === item.linkId);
-    setFocusAfter({ removed: item.linkId, to: (links[at + 1] ?? links[at - 1])?.linkId ?? null });
-  };
+  const removal = useRowRemoval(addButton);
   return <div className="grid gap-1 border-t border-border-subtle pt-2">
     <div className="flex items-center justify-between gap-2"><h3 className="break-keep text-xs font-semibold text-text-secondary">{tx(m.linkList)}</h3><Button ref={addButton} type="button" size="toolbar" variant="secondary" onClick={() => setLinking(true)}>{tx(m.topViewLinkTitle)}</Button></div>
     {links.length === 0 ? <p className="break-keep py-1 text-xs text-text-muted">{tx(m.noLinks)}</p> : <ul>
       {links.map(l => <li key={l.linkId} className="flex min-h-8 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
         <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all" title={l.layoutId}>{shortId(l.layoutId)}</span>{' · '}<span className="font-mono" title={l.revision}>{shortRevision(l.revision)}</span></span>
-        <Button ref={node => { if (node) buttons.current.set(l.linkId, node); else buttons.current.delete(l.linkId); }} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={() => setUnlinking(l)}>{tx(m.unlink)}</Button>
+        <Button ref={removal.control(l.linkId)} aria-controls={unlinking?.linkId === l.linkId ? dialogId : undefined} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={event => {
+          // A press may leave the button without the focus; the dialog gives the focus back to what had it.
+          event.currentTarget.focus();
+          setUnlinking(l);
+        }}>{tx(m.unlink)}</Button>
       </li>)}
     </ul>}
     {linking && <LinkDialog modelId={modelId} software={software} links={links} onClose={() => setLinking(false)} onDone={onDone} />}
-    {unlinking && <UnlinkDialog modelId={modelId} item={unlinking} onClose={() => setUnlinking(null)} onDone={onDone} onUnlinked={() => afterUnlink(unlinking)} />}
+    {unlinking && <UnlinkDialog id={dialogId} modelId={modelId} item={unlinking} onClose={() => setUnlinking(null)} onDone={onDone} confirmationRef={removal.confirmation(unlinking.linkId)} />}
   </div>;
 }
 
@@ -163,7 +155,9 @@ export function TopViewSection({ modelId, canEdit }: { modelId: string; canEdit:
   const [softwareId, setSoftwareId] = useState('');
   const { tx, lang } = useI18n();
   const query = useMenuQuery(modelTopViewEndpoint, softwareId ? { modelId, softwareId } : { modelId });
-  return <QueryView widgetName="Top View" query={query}>{data => {
+  // Choosing another SW takes the select away while its answer is read; this section stays.
+  const home = useFocusHome<HTMLDivElement>();
+  return <div className="min-w-0 outline-hidden" data-testid="model-top-view" {...home}><QueryView widgetName="Top View" query={query}>{data => {
     if (!data) return <EmptyNote text={tx(k.notFoundTitle)} />;
     const software = newestFirst(data.softwareOptions);
     const shown = softwareId || data.target?.softwareId || '';
@@ -185,5 +179,5 @@ export function TopViewSection({ modelId, canEdit }: { modelId: string; canEdit:
           : <div className="grid gap-1 break-keep rounded-md bg-surface-sunken p-3"><p className="text-sm font-medium text-text-primary">{tx(m.unlinked)}</p><p className="text-sm text-text-secondary">{tx(m.noTopView)}</p></div>}
       {canEdit && <ManagerLinks modelId={modelId} software={software} links={data.links} onDone={query.refetch} />}
     </div>;
-  }}</QueryView>;
+  }}</QueryView></div>;
 }

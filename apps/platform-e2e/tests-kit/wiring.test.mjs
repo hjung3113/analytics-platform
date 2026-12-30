@@ -7,15 +7,18 @@ import { select } from '../../../.github/scripts/select-e2e.mjs';
 
 const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 
-test('Start kit browser check runs once inside the Playwright shard job', () => {
-  const job = workflow.split('  platform-contracts-e2e-shard:\n')[1].split('\n  platform-contracts-e2e:')[0];
+test('Start kit browser check runs once, in the SDK upgrade gate job from its one pack', () => {
+  const job = workflow.split('  sdk-upgrade-gate:\n')[1].split('\n  sdk-upgrade-gate-selftest:')[0];
   assert.match(job, /image: mcr.microsoft.com\/playwright:/);
   const step = job.split('- name: Start kit browser check\n')[1]?.split('\n      - ')[0];
-  assert.ok(step, 'named browser step exists in the E2E job');
-  assert.match(step, /matrix.shard == 1/);
+  assert.ok(step, 'named browser step exists in the SDK upgrade gate job');
+  assert.match(step, /github\.event_name != 'pull_request'/);
   // A failed classification discards its outputs, so the kit gate runs (#3082).
   assert.match(step, /\(needs\.changes\.result == 'success' && needs\.changes\.outputs\.e2e_kit \|\| ''\) != 'false'/);
-  assert.match(step, /pnpm sdk:pack --out/);
+  const pack = job.split('- name: Pack current SDK for upgrade and kit\n')[1]?.split('\n      - ')[0];
+  assert.match(pack, /pnpm sdk:pack --out "\$RUNNER_TEMP\/sdk-release"/);
+  assert.match(step, /out="\$RUNNER_TEMP\/sdk-release"/);
+  assert.doesNotMatch(step, /sdk:pack/);
   assert.match(step, /AP_SDK_KIT_DIR_FILE=.*pnpm sdk:consumer-check/);
   assert.match(step, /export AP_SDK_KIT_DIR=/);
   assert.match(step, /playwright test --config playwright.kit.config.ts/);
@@ -30,7 +33,7 @@ test('kit, app-host, mock-server and browser driver changes select the kit gate 
     ['packages/host/app-host/src/start.tsx', 'base-path-only'],
     ['packages/host/mock-server/src/index.ts', 'none'],
   ]) {
-    // The kit browser step is push-only: a push selects all, so the kit gate runs there. A PR runs no mock E2E
+    // The kit browser step runs on a push and on a manual run, never on a PR: a push selects all, so the kit gate runs there. A PR runs no mock E2E
     // for these paths (#3355), and app-host only the base-path run (#4443); its sdk output still runs the tarball and kit check in Platform static.
     assert.equal(select({ event: 'push', files: [file], exists: () => true }).e2e, 'all', file);
     assert.equal(select({ event: 'pull_request', files: [file], exists: () => true }).e2e, onPr, file);

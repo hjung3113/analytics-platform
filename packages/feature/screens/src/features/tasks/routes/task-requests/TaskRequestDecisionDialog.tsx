@@ -13,6 +13,7 @@ import {
   Textarea,
   useFormSurface,
   useValidatedSubmit,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
 import * as React from 'react';
@@ -51,7 +52,7 @@ export function TaskRequestDecisionDialog({
   isSubmitting: boolean;
   onChange: (value: string) => void;
   onClose: () => void;
-  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: ((event: React.FormEvent<HTMLFormElement>) => void) | undefined;
 }) {
   const liveDialog = dialog?.requestId === request.id ? dialog : null;
   const [previousDialog, setPreviousDialog] = React.useState(liveDialog);
@@ -180,7 +181,7 @@ export function TaskRequestDecisionDialog({
       const error = decisionReasonError(content.action, isSelfApproval, reason);
       return error ? { reason: error } : {};
     },
-    onValid: (_values, event) => onSubmit(event),
+    onValid: (_values, event) => onSubmit?.(event),
   });
   React.useEffect(() => clearErrors(), [opening.key, clearErrors]);
   React.useLayoutEffect(() => {
@@ -191,9 +192,10 @@ export function TaskRequestDecisionDialog({
     if (!isBlocked) return;
     const active = document.activeElement;
     if (
-      !active ||
-      active === document.body ||
+      isFocusUnclaimed() ||
       active === submitRef.current ||
+      // The dialog holds the focus of a field that was off while the decision was sent (#4968).
+      active === submitRef.current?.closest('[role="dialog"]') ||
       (active instanceof HTMLButtonElement && active.disabled)
     ) {
       cancelRef.current?.focus();
@@ -263,7 +265,7 @@ export function TaskRequestDecisionDialog({
           <form
             {...surface.formProps}
             onSubmit={(event) => {
-              if (isSubmitting || successfulClose || liveDialog?.blocked) {
+              if (!onSubmit || isSubmitting || successfulClose || liveDialog?.blocked) {
                 event.preventDefault();
                 return;
               }
@@ -319,7 +321,7 @@ export function TaskRequestDecisionDialog({
               <Button
                 ref={submitRef}
                 type="submit"
-                disabled={successfulClose || Boolean(liveDialog?.blocked)}
+                disabled={!onSubmit || successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
                 aria-disabled={isSubmitting || undefined}
               >

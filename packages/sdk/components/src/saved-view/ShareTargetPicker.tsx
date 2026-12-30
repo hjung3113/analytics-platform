@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word, memberCountText, shareSummaryText, groupCreatedText } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
-import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
+import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useRowRemoval } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { GroupEditorWithNotations } from './GroupEditor';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
@@ -47,6 +47,8 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
   const [draft, setDraft] = useState<ShareTargetDraft>(value);
   const [groupQuery, setGroupQuery] = useState('');
   const [peopleQuery, setPeopleQuery] = useState('');
+  const peopleSearchRef = useRef<HTMLInputElement>(null);
+  const removal = useRowRemoval(peopleSearchRef);
   const [editor, setEditor] = useState<EditorState>(null);
   // Groups made here stay in the list even before the host's list catches up.
   const [made, setMade] = useState<readonly ViewGroupEntry[]>([]);
@@ -143,13 +145,13 @@ function PickerBody({ lang = 'ko', onOpenChange, value, groups, currentUserId, s
           return <li key={p.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
             <div className="flex min-w-0 items-center gap-1">
               <PersonNotationText notation={notation} place="chip" />
-              <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setDraft(d => ({ ...d, people: toggleMember(d.people, p) })); }}><X className="h-3 w-3" aria-hidden="true" /></Button>
+              <Button ref={removal.control(p.userId)} type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setDraft(d => ({ ...d, people: toggleMember(d.people, p) })); }}><X className="h-3 w-3" aria-hidden="true" /></Button>
             </div>
           </Badge></li>;
         })}
       </ul>
       <label className="text-xs font-semibold" htmlFor="share-people-search">{word('peopleSearch', lang)}</label>
-      <Input id="share-people-search" value={peopleQuery} placeholder={word('peoplePlaceholder', lang)} onChange={event => setPeopleQuery(event.target.value)} />
+      <Input ref={peopleSearchRef} id="share-people-search" value={peopleQuery} placeholder={word('peoplePlaceholder', lang)} onChange={event => setPeopleQuery(event.target.value)} />
       <div aria-live="polite">
         {people.status === 'loading' && <p className="text-xs text-text-secondary">{word('searching', lang)}</p>}
         {people.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={people.retry}>{word('retry', lang)}</Button></p>}
