@@ -10,8 +10,8 @@ import { shortId } from '../../../lib/identity';
 import { EntityIconBadge, type EntityIconType } from '../../../ui/index';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import {
-  ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow, Skeleton, Tooltip,
-  TooltipContent, TooltipProvider, TooltipTrigger, cn, personFallbackLabel, useIsTruncated,
+  FocusTooltip, ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow,
+  Skeleton, cn, personFallbackLabel, useIsTruncated,
 } from '@ap/ui';
 import { ArrowRight, Lock } from 'lucide-react';
 import * as React from 'react';
@@ -143,20 +143,14 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
 function CutText({ text, className }: { text: string; className?: string | undefined }) {
   const ref = React.useRef<HTMLSpanElement>(null);
   const cut = useIsTruncated(ref);
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        {/* A trigger with nothing to show would still close the tooltip that is open on another cell. */}
-        <TooltipTrigger asChild onPointerMove={cut ? undefined : (event) => event.preventDefault()}>
-          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard way to the text that is cut */}
-          <span ref={ref} tabIndex={cut ? 0 : undefined} className={cn('@4xl/list-table:block @4xl/list-table:truncate', className)}>
-            {text}
-          </span>
-        </TooltipTrigger>
-        {cut && <TooltipContent className="max-w-sm break-words">{text}</TooltipContent>}
-      </Tooltip>
-    </TooltipProvider>
+  const value = (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard way to the text that is cut
+    <span ref={ref} tabIndex={cut ? 0 : undefined} className={cn('@4xl/list-table:block @4xl/list-table:truncate', className)}>
+      {text}
+    </span>
   );
+  // The measurement hook follows the same ref when adding or removing the name tag replaces the span.
+  return cut ? <FocusTooltip label={text}>{value}</FocusTooltip> : value;
 }
 
 /** On the lower line the heading is out of sight, so the fact shows its word; it is read from the heading only. */
