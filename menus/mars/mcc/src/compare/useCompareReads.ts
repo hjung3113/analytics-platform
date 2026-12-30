@@ -2,17 +2,16 @@ import { useMemo, useState } from 'react';
 import type { TimelineChunk } from '@ap/components';
 import type { ColumnarRows } from '@ap/contracts';
 import { useProtectedRead } from '@ap/kernel';
-import { mcc, MCC_VISIT_MOTIONS_MAX_VISITS, type MccWaferVisitRow, type MccBarsParams } from '../endpoints';
-import { readWaferLinks, type WaferLinkState } from '../waferRows';
+import { mcc, MCC_VISIT_MOTIONS_MAX_VISITS, type MccWaferVisitRow } from '../endpoints';
+import type { useWaferRows } from '../useWaferRows';
 import type { MccSummary } from '../summary';
 import {
   decodeMccVisitMotions, MCC_LINK_STATE, MCC_VISIT_MOTION_TYPE, readMccWaferVisits, type MccVisitMotions,
 } from '../waferLinks';
-import { buildCompareRow, compareCodeUnits, type CompareNotKnownInterval } from './rows';
+import { buildCompareRow, type CompareNotKnownInterval } from './rows';
 import type { CompareLayerRow } from './layers';
 
-export type CompareSource = { id: string; params: MccBarsParams; chunk: TimelineChunk; index: number };
-const noChunk = { from: '', to: '', version: '' };
+export type CompareSource = { id: string; chunk: TimelineChunk; index: number };
 const noVisits: readonly MccWaferVisitRow[] = [];
 const emptyColumns: ColumnarRows = { count: 0, columns: {} };
 
@@ -26,70 +25,48 @@ function decode<T>(make: () => T) {
   try { return make(); } catch { return null; }
 }
 
-export function useCompareVisits(enabled: boolean, revision: string, warm: boolean, identity: string) {
-  const [retained, setRetained] = useState<string>();
-  const keep = retained === identity;
+export function useCompareVisits(enabled: boolean, revision: string, identity: string) {
+  const [answeredFor, setAnsweredFor] = useState<string>();
+  const keep = answeredFor === identity;
   const read = useProtectedRead(mcc.waferVisits, {}, { enabled: enabled || keep, readKey: revision, alsoInvalidatedBy: [mcc.summary.id] });
   const data = read.status === 'answered' ? read.data ?? (read.response.outcome === 'empty' ? emptyColumns : null) : null;
   const visits = useMemo(() => data ? decode(() => readMccWaferVisits(data)) : null, [data]);
-  if (warm && visits && !keep) setRetained(identity);
-  else if (keep && !visits) setRetained(undefined);
+  if (!keep && (visits || read.status === 'denied')) setAnsweredFor(identity);
   const status = read.status === 'denied' ? 'denied' : visits ? 'ready'
     : read.status === 'loading' ? 'loading' : 'visits-failed';
   return { read, visits, status } as const;
 }
 
-type BulkSource = {
-  result: WaferLinkState | undefined;
-  denied: Extract<ReturnType<typeof useCompareVisits>['read'], { status: 'denied' }>['response'] | undefined;
-  retry: () => void;
-};
-
-export function useCompareSource(source: CompareSource | undefined, revision: string,
-  { read: visitRead, visits, status: visitStatus }: ReturnType<typeof useCompareVisits>, bulk?: BulkSource) {
-  const read = useProtectedRead(mcc.waferLinks, source?.params ?? noChunk, { enabled: !!source && !bulk, readKey: revision });
-  const data = read.status === 'answered' ? read.data ?? (read.response.outcome === 'empty' ? emptyColumns : null) : null;
-  const chunk = source?.chunk;
-  const decoded = useMemo(() => data && chunk && visits ? readWaferLinks(chunk, visits, { status: 'ready', data }) : null,
-    [data, chunk, visits]);
-  const denied = bulk?.denied ?? (read.status === 'denied' ? read.response : visitRead.status === 'denied' ? visitRead.response : undefined);
-  const linkState: WaferLinkState = denied ? { status: 'denied' } : visitStatus === 'visits-failed' ? { status: 'visits-failed' }
-    : bulk ? bulk.result ?? { status: 'loading' }
-    : decoded ?? { status: read.status === 'error' || read.status === 'answered' && !data ? 'links-failed' : 'loading' };
-  const retry = () => {
-    if (!visits || linkState.status === 'missing-visit') visitRead.retry();
-    if (bulk) bulk.retry();
-    else read.retry();
-  };
-  const comparison = compareSource(source, visitRead, read, visits, denied, linkState, retry);
-  return { ...comparison, linkState };
-}
-
-function compareSource(
-  source: CompareSource | undefined, visitRead: ReturnType<typeof useCompareVisits>['read'],
-  read: ReturnType<typeof useProtectedRead<MccBarsParams, ColumnarRows>>,
-  visits: ReturnType<typeof useCompareVisits>['visits'], denied: BulkSource['denied'], result: WaferLinkState, retry: () => void,
+export function useCompareSource(
+  source: CompareSource | undefined, { read: visitRead, visits }: ReturnType<typeof useCompareVisits>,
+  wafer: Pick<ReturnType<typeof useWaferRows>, 'linkParts' | 'chunks' | 'denied' | 'retry'>,
 ) {
-  if (denied) return { status: 'denied', response: denied } as const;
+  if (wafer.denied) return { status: 'denied', response: wafer.denied } as const;
   if (!source) return { status: 'choose' } as const;
-  if ((read.status === 'error' && read.response.outcome === 'too_large') ||
+  const key = source.chunk.key;
+  const part = wafer.linkParts.get(key);
+  const result = wafer.chunks.get(key);
+  const retry = () => {
+    if (!visits || result?.status === 'missing-visit') visitRead.retry();
+    wafer.retry([key]);
+  };
+  if ((part?.status === 'failed' && part.response.outcome === 'too_large') ||
       (visitRead.status === 'error' && visitRead.response.outcome === 'too_large')) return { status: 'limited' } as const;
-  if (read.status === 'answered' && read.response.outcome === 'empty') return { status: 'empty' } as const;
-  if (result.status === 'loading') return { status: 'loading' } as const;
-  if (result.status !== 'ready' || !visits) {
-    return visitRead.status === 'answered' && visitRead.response.outcome === 'empty'
+  if (part?.status === 'ready' && part.response.outcome === 'empty') return { status: 'empty' } as const;
+  if (part?.status === 'failed' || visitRead.status === 'error') return { status: 'failed', retry } as const;
+  if (part?.status !== 'ready' || visitRead.status !== 'answered') return { status: 'loading' } as const;
+  if (result?.status !== 'ready' || !visits) {
+    return visitRead.response.outcome === 'empty'
       ? { status: 'empty' } as const : { status: 'failed', retry } as const;
   }
   const { links } = result;
   const { index } = source;
   if (links.state[index] === MCC_LINK_STATE.none) return { status: 'none' } as const;
   if (links.state[index] === MCC_LINK_STATE.unknown) return { status: 'unknown' } as const;
-  let picked: MccWaferVisitRow | undefined;
-  for (let i = at(links.visitOffset, index), end = at(links.visitOffset, index + 1); i < end; i++) {
-    const visit = at(visits.visits, at(links.visitOf, i));
-    if (visit && (!picked || compareCodeUnits(visit.visitId, picked.visitId) < 0)) picked = visit;
-  }
-  return picked ? { status: 'linked', visit: picked, barId: source.id } as const : { status: 'failed', retry } as const;
+  // The decoder preserves visit-ID order within a bar.
+  const start = at(links.visitOffset, index);
+  if (start === at(links.visitOffset, index + 1)) return { status: 'failed', retry } as const;
+  return { status: 'linked', visit: at(visits.visits, at(links.visitOf, start)), barId: source.id } as const;
 }
 
 function compareRows(visits: readonly MccWaferVisitRow[], motions: MccVisitMotions, summary: MccSummary) {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   paintTimelineBars, placeTimelineBars, type DecodedTimelineChunk, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows,
 } from '@ap/components';
@@ -167,7 +167,6 @@ function usePlacedRows(basis: ReturnType<typeof mccRowBasis>, ready: ReadonlyMap
 
 type WaferLayer = {
   rows: TimelineRows;
-  failures: readonly { from: number; to: number }[];
   words: (id: string, chunk: TimelineChunk, index: number) => string | undefined;
 };
 
@@ -175,11 +174,10 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
   revision: string, basisId: MccScreenBasis, lang: 'ko' | 'en', wafer?: WaferLayer) {
   const info = useMemo(() => basisInfo(summary), [summary]);
   const { ready, failures, quality, gaps } = useMemo(() => readParts(parts, summary, info), [parts, summary, info]);
-  const waferFailed = basisId === 'wafer' ? wafer?.failures : undefined;
   const data = useMemo<TimelineData>(() => ({
     revision, domain, chunks: Array.from(ready.values(), part => part.chunk),
-    failed: [...failures.map(({ from, to }) => ({ from, to })), ...(waferFailed ?? [])], gaps,
-  }), [revision, domain, ready, failures, gaps, waferFailed]);
+    failed: failures.map(({ from, to }) => ({ from, to })), gaps,
+  }), [revision, domain, ready, failures, gaps]);
   const overview = usePlacedRows(info.bases.module, ready);
   const moduleBasis = basisId === 'wafer' ? 'module' : basisId;
   const selectedRows = usePlacedRows(info.bases[moduleBasis], moduleBasis === 'module' ? undefined : ready);
@@ -200,7 +198,8 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     colorOf: new Map(Array.from(ready, ([key, part]) => [key, colorCache(part)])),
   }), [palette, ready, colorCache]);
 
-  function describeBar(id: string, { chunk, index }: { chunk: TimelineChunk; index: number }) {
+  const wordsFor = wafer?.words;
+  const describeBar = useCallback((id: string, { chunk, index }: { chunk: TimelineChunk; index: number }) => {
     const kindIndex = ready.get(chunk.key)?.columns.kind[index];
     const kind = kindIndex === undefined ? null : summary.kinds[kindIndex];
     if (!kind) return;
@@ -212,9 +211,9 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
       const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
       words.push(formatText(MCC_MESSAGES.route, lang, { from, to }));
     }
-    const extra = wafer?.words(id, chunk, index);
+    const extra = wordsFor?.(id, chunk, index);
     if (extra) words.push(extra);
     return words.join(' · ');
-  }
+  }, [ready, summary.kinds, info.modules, lang, wordsFor]);
   return { data, failures, quality, gaps, timeline: { data, rows, paint, overview, describeBar, describeBarAsName: true } };
 }

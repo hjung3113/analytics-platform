@@ -908,7 +908,7 @@ it.each(['error', 'forbidden'] as const)('keeps the Module overview when wafer l
     expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] canvas')).toBeTruthy();
     expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] .border-dashed')).toBeNull();
   });
-  if (outcome === 'forbidden') expect(plot()?.textContent).not.toContain('W01');
+  if (outcome === 'forbidden') await wait(() => expect(plot()?.textContent).not.toContain('W01'));
   await chooseRows('wafer', 'Module');
   expect(host.textContent).not.toContain(notice);
   await chooseRows('Module', 'wafer');
@@ -949,3 +949,104 @@ async function chooseRows(from: string, to: string) {
   act(() => item?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
   await wait(() => expect(namedButton(`행 기준: ${to}`)).toBeDefined());
 }
+
+it('keeps the same timeline mounted when a selected Module bar loses wafer access', async () => {
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { finish = () => resolve(answer('forbidden')); });
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const timeline = plot();
+  timeline?.focus();
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(finish).toBeDefined());
+  await act(async () => finish?.());
+  await wait(() => expect(plot()?.textContent).toContain('wafer를 볼 권한 없음'));
+  expect(plot()).toBe(timeline);
+  expect(document.activeElement).toBe(timeline);
+});
+
+it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)('marks refused wafer time unreadable and retries %s', async endpoint => {
+  let allowed = false;
+  load(async req => {
+    if (req.endpoint === endpoint && !allowed) return answer('forbidden');
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks(FROM));
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+  allowed = true;
+  const retry = namedButton('다시 읽기');
+  expect(retry).toBeDefined();
+  act(() => retry?.click());
+  await wait(() => expect(plot()?.textContent).toContain('W01 · L01'));
+});
+
+it('uses an already read wafer chunk when a Module bar is chosen', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks(FROM));
+    return fixture(req);
+  });
+  load(read, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(plot()?.textContent).toContain('W01 · L01'));
+  await chooseRows('wafer', 'Module');
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('wafer W01'));
+  expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.waferLinks')).toHaveLength(1);
+});
+
+it('cancels the waiting first wafer move on a key inside the chart', async () => {
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(packColumnarRows([
+      { visitId: 'v1', waferName: 'Earlier', lotId: 'L01', enteredAt: null, enteredState: 'outside', leftAt: null, leftState: 'unknown' },
+      { visitId: 'v2', waferName: 'Later', lotId: 'L01', enteredAt: wallClockEpochMs(FROM)!, enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { finish = () => resolve(good(packColumnarRows([
+      { barId: `${EQ}/${FROM}`, state: 'wafer', visitId: 'v2' },
+    ], { dictionary: MCC_WAFER_LINKS_DICTIONARY }))); });
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(finish && drawn()).toBeTruthy());
+  const scroll = plot()?.querySelector<HTMLElement>('.overflow-y-auto');
+  expect(scroll).toBeDefined();
+  Object.defineProperties(scroll!, { clientHeight: { value: 24 }, scrollHeight: { value: 500 } });
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  await act(async () => finish?.());
+  await wait(() => expect(plot()?.textContent).toContain('Earlier'));
+  for (let frame = 0; frame < 5; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(scroll?.scrollTop).toBe(0);
+});
+
+it.each(['some', 'all'] as const)('keeps pending Module time pending in the strip after refusal, with %s bars held', async pending => {
+  let refuse: (() => void) | undefined;
+  load(async req => {
+    const from = (req.params as MccBarsParams).from;
+    if (req.endpoint === 'mcc.bars' && (pending === 'all' || from === FROM)) return new Promise(() => {});
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (from === FROM) return new Promise(resolve => { refuse = () => resolve(answer('forbidden')); });
+      return good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'wafer' });
+  const strip = () => host.querySelector('[role="slider"][aria-label^="전체 기간 띠"]');
+  await wait(() => {
+    expect(refuse).toBeDefined();
+    if (pending === 'some') expect(strip()?.querySelector('.border-dashed')).toBeNull();
+  });
+  await act(async () => refuse?.());
+  await wait(() => {
+    expect(host.textContent).toContain('wafer를 볼 권한 없음');
+    expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+    expect(strip()?.querySelector('.border-dashed')).toBeNull();
+  });
+});
