@@ -1,4 +1,5 @@
 import { useRef, type DOMAttributes, type FocusEvent, type FocusEventHandler } from 'react';
+import { forgetNameTagNavigationKey } from './components/nameTagFocus';
 import { blurFocusHome, finishPopupFocusReturn, registerFocusHome } from './focusHome';
 
 /** Registers a focus home and observes close autofocus when the primitive exposes it. */
@@ -22,6 +23,11 @@ export function composePopupFocus<T extends HTMLElement>(
     },
     ...(onCloseAutoFocus && {
       onCloseAutoFocus(event: Event) {
+        // A close returns focus even when a navigation key caused it.
+        const target = event.target;
+        if (target && 'nodeType' in target && target.nodeType === 1) {
+          forgetNameTagNavigationKey((target as Element).ownerDocument);
+        }
         try { onCloseAutoFocus(event); }
         finally { finishPopupFocusReturn(event.target); }
       },

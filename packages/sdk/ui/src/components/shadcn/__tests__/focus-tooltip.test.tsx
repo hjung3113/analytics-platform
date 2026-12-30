@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createRef, useRef, useState, type ComponentPropsWithRef } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { IconButton } from '../../IconButton';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../dialog';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../popover';
 import { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../tooltip';
@@ -254,6 +255,71 @@ it.each([
     expect(outsideEscape).toHaveBeenCalledOnce();
   } finally {
     document.removeEventListener('keydown', onDocumentEscape);
+  }
+});
+
+it.each([
+  { layer: 'popover', tag: 'FocusTooltip' },
+  { layer: 'dialog', tag: 'IconButton' },
+])('keeps the $layer trigger’s $tag closed when ArrowDown closes the popup', async ({ layer }) => {
+  const user = userEvent.setup();
+  const outsideEscape = vi.fn();
+  const onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !event.defaultPrevented) outsideEscape();
+  };
+
+  function Fixture() {
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const closeOnArrow = (event: React.KeyboardEvent) => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setOpen(false);
+      }
+    };
+
+    if (layer === 'popover') return <Popover open={open} onOpenChange={setOpen}>
+      <FocusTooltip label="도구 열기">
+        <PopoverTrigger>도구 열기</PopoverTrigger>
+      </FocusTooltip>
+      <PopoverContent aria-label="도구" onKeyDown={closeOnArrow}>
+        <button type="button">확인</button>
+      </PopoverContent>
+    </Popover>;
+
+    return <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild><IconButton ref={triggerRef} label="도구 열기" /></DialogTrigger>
+      <DialogContent aria-describedby={undefined} onKeyDown={closeOnArrow} onCloseAutoFocus={event => {
+        event.preventDefault();
+        triggerRef.current?.focus();
+      }}>
+        <DialogTitle>도구</DialogTitle>
+        <button type="button">확인</button>
+      </DialogContent>
+    </Dialog>;
+  }
+
+  document.addEventListener('keydown', onDocumentKeyDown);
+  try {
+    render(<Fixture />);
+    const trigger = screen.getByRole('button', { name: '도구 열기' });
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('도구 열기');
+    await user.keyboard('{Enter}');
+    const close = screen.getByRole('button', { name: '확인' });
+    expect(close).toHaveFocus();
+
+    vi.useFakeTimers();
+    fireEvent.keyDown(close, { key: 'ArrowDown' });
+    await act(() => vi.runAllTimersAsync());
+
+    expect(trigger).toHaveFocus();
+    expect.soft(screen.queryByRole('tooltip', { hidden: true }) === null).toBe(true);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(outsideEscape).toHaveBeenCalledOnce();
+  } finally {
+    document.removeEventListener('keydown', onDocumentKeyDown);
   }
 });
 
