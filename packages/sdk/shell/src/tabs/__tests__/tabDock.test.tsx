@@ -1103,6 +1103,17 @@ describe('a request for the focus', () => {
     await waitFor(() => { expect([seen(), maximized(), focused()]).toEqual([[''], [true], '']); });
   });
 
+  it('a divider that keeps the focus while the panes are arranged anew leaves it to the pane that is beside it then', async () => {
+    await openLayout(layout(['a', 'b', 'c'], row([34, 33, 33], group('p0'), group('p1'), group('p2'))));
+    const divider = [...document.querySelectorAll<HTMLElement>('[data-pane-dock] [data-dock-separator]')].at(-1)!;
+    act(() => { divider.focus(); });
+    await arrange(row([34, 33, 33], group('p2'), group('p0'), group('p1')));
+    expect([document.activeElement === divider, divider.getAttribute('aria-controls')]).toEqual([true, 'platform-main platform-side-p1']);
+    await act(async () => { main.closeSide('p2'); });
+    await settle();
+    await waitFor(() => { expect(focused()).toBe(''); });
+  });
+
   it('X4: the maximize ends as one group is left, and the focus stays where it is', async () => {
     await openLayout(APART);
     await click(button(''));

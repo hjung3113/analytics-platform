@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useState, type ComponentType, type LazyExoticComponent } from 'react';
+import { Activity, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { DetailDrawer, PlatformPage, RecoverButton, useInPlaceDetail } from '@ap/components';
@@ -55,6 +55,13 @@ function HostTool() {
   drop.host = () => { setShown(false); };
   return shown && <button type="button">host tool</button>;
 }
+let hideShell: (hidden: boolean) => void = () => {};
+/** A host that can hide the shell and keep it. */
+function Hideable({ children }: { children: ReactNode }) {
+  const [hidden, setHidden] = useState(false);
+  hideShell = setHidden;
+  return <Activity mode={hidden ? 'hidden' : 'visible'}>{children}</Activity>;
+}
 const entry = (id: string, component: () => React.JSX.Element, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House, component: component as unknown as LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'overview' as const,
@@ -73,7 +80,7 @@ const side = () => screen.getByRole('region', { name: /^옆 화면/ });
 /** Shows the menu in the place and returns its card. */
 async function show(menuId: string, place: 'main' | 'side') {
   window.history.replaceState(null, '', `/mars/${place === 'main' ? menuId : 'home'}?v=1`);
-  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Tab /><AppShell><RouteOutlet /></AppShell><HostTool /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Tab /><Hideable><AppShell><RouteOutlet /></AppShell></Hideable><HostTool /></PlatformProvider></I18nProvider>);
   if (place === 'main') return main();
   await act(async () => { tab.setSide({ menuId, params: {}, query: '?v=1' }); });
   return side();
@@ -194,4 +201,15 @@ it('a control that goes away in a window that the host draws over the screens le
   const heir = document.activeElement;
   over.remove();
   expect(heir).toBe(over);
+});
+
+it('a control of the host that got the focus while the shell was hidden, and goes away after it is back, gives no screen the focus', async () => {
+  const card = await show('home', 'side');
+  act(() => { card.focus(); });
+  await act(async () => { hideShell(true); });
+  act(() => { screen.getByRole('button', { name: 'host tool' }).focus(); });
+  await act(async () => { hideShell(false); });
+  act(() => { drop.host!(); });
+  await acted();
+  expect(document.activeElement).toBe(document.body);
 });
