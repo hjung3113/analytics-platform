@@ -25,6 +25,7 @@ export function SurveyTable({ children, busy = false }: { children: ReactNode; b
       label="설문 목록"
       busyLabel={busy ? '설문 목록을 불러오는 중' : undefined}
       columns={COLUMNS}
+      openColumn="title"
       gridClassName={GRID}
       data-testid={busy ? 'survey-list-skeleton' : 'survey-list-rows'}
     >
@@ -54,7 +55,7 @@ function SurveyTableCells({ title, status, facts, owner }: {
 export function SurveyTableRow({ survey, selected, rowRef, onSelect, managedSystemNamesById, actorNamesById }: {
   survey: Survey;
   selected: boolean;
-  rowRef?: Ref<HTMLDivElement> | undefined;
+  rowRef?: Ref<HTMLElement> | undefined;
   onSelect: () => void;
   managedSystemNamesById: ReadonlyMap<string, string> | undefined;
   actorNamesById: ReadonlyMap<string, string> | undefined;

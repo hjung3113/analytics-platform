@@ -320,7 +320,8 @@ describe('SurveyList table', () => {
     const props = { surveys: [survey], isLoading: false, error: null, onSelect };
     const { rerender } = render(<SurveyList {...props} />);
     const row = screen.getByRole('row', { name: /Q3 사용성 진단/, selected: false });
-    row.focus();
+    const opener = within(row).getByRole('button', { name: survey.title });
+    opener.focus();
 
     if (press === 'click') await user.click(within(row).getByText(survey.title));
     else await user.keyboard(press === 'Enter' ? '{Enter}' : ' ');
@@ -328,7 +329,7 @@ describe('SurveyList table', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(survey.id);
     rerender(<SurveyList {...props} selectedId={survey.id} />);
     expect(screen.getByRole('row', { name: /Q3 사용성 진단/, selected: true })).toBe(row);
-    expect(row).toHaveFocus();
+    expect(opener).toHaveFocus();
   });
 
   it('announces loading rows before counts are available and offers retry after an error', async () => {

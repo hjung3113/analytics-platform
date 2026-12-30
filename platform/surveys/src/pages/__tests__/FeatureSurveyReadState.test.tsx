@@ -212,7 +212,9 @@ describe('Survey management drawer focus return', () => {
     expect(getFocus()).toBeNull();
     // The drawer can defer restoration until the shell has uncovered its list.
     await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, 0); }); });
-    const destination = focusMoved ? search : filtered ? main : screen.getByTestId(rowId);
+    const destination = focusMoved ? search : filtered ? main
+      : screen.queryByTestId('survey-list-cards') ? screen.getByTestId(rowId)
+        : within(screen.getByTestId(rowId)).getByRole('button', { name: survey.title });
     expect(document.activeElement === destination, `Actual focus: ${document.activeElement?.tagName}`).toBe(true);
   });
 });
