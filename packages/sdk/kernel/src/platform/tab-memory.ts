@@ -29,6 +29,8 @@ export type TabEntry =
   | { readonly kind: 'none'; readonly tab: string };
 /** A place of a live tab and the screen in it. */
 export type WorkPlace = { readonly tab: string; readonly place: Place; readonly screen: string; readonly scopeId: string | null };
+/** Temporary mapping of new places to the places in one hidden tab, supplied only on the write's arrival. */
+export type TabHandover = { tab: string; places: ReadonlyMap<Place, Place> };
 type HeldTabs = { open: ReadonlySet<string>; closed: ReadonlySet<string> };
 /** The workspace's current arrangement, with the state it would have without its saved view. */
 export type WorkFacts<T = unknown> = {
@@ -50,6 +52,8 @@ type DeleteResult = Result<Pick<SavedViewDeletionReceipt, 'version'> | null>;
  * a saved view is open in it, and the person can use its «저장된 뷰».
  */
 export type TabNote = 'unapplied' | 'viewOpen' | 'viewControl';
+type WorkReceiver = (message: unknown) => boolean | void;
+type WorkDelivery = (receive: WorkReceiver) => boolean;
 type Work = WorkPlace & {
   readonly record: object;
   readonly value: unknown;
@@ -57,8 +61,9 @@ type Work = WorkPlace & {
   readonly loses?: WorkLoses | undefined;
   readonly drawn: boolean;
   readonly givenUp: boolean;
-  readonly mount: object;
-  readonly onMessage?: (message: unknown) => boolean | void;
+  readonly mount?: object;
+  readonly pendingMessages?: WorkDelivery[];
+  readonly onMessage?: WorkReceiver;
   readonly facts?: WorkFacts;
 };
 type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
@@ -211,6 +216,30 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         main.slots.dropTabs(key => { const [tab, place] = readPlaceKey(key); return ends({ tab, place }); }, entry !== undefined);
         dropStoredSelections(main.userId, storedEnds);
       }
+      function handOver(entry: Extract<TabEntry, { kind: 'menu' }>, handover: TabHandover) {
+        if (entry.tab === handover.tab) return;
+        function destination(at: WorkPlace): Place | undefined {
+          if (at.tab !== handover.tab) return;
+          for (const [place, source] of handover.places) {
+            if (source === at.place && sameScreen(entry.sides.get(place) ?? null, at)) return place;
+          }
+        }
+        works = works.map(work => {
+          const to = destination(work);
+          if (!to) return work;
+          const { mount: _mount, onMessage: _receiver, ...record } = work;
+          return { ...record, tab: entry.tab, place: to, drawn: false, pendingMessages: record.pendingMessages ?? [] };
+        });
+        for (const [key, item] of [...displayMap]) {
+          const to = destination(item);
+          if (!to) continue;
+          displayMap.delete(key);
+          const moved = { ...item, tab: entry.tab, place: to };
+          displayMap.set(displayKey(moved, moved.key), moved);
+        }
+        for (const [mount, at] of displayOwners) if (destination(at)) displayOwners.delete(mount);
+        recents.drop(at => at.tab === handover.tab);
+      }
       const listed = listedTabs.get(main?.userId ?? '') ?? new Map<string, string>();
       listedTabs.set(main?.userId ?? '', listed);
 
@@ -260,7 +289,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             const onMessage = kept?.mount === mount ? kept.onMessage : undefined;
             const givenUp = drawn ? false : kept?.givenUp ?? false;
-            works = [...works.filter(work => work !== kept), { ...at, record: kept?.record ?? {}, mount, value, unsaved, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(facts && { facts }) }];
+            works = [...works.filter(work => work !== kept), { ...at, record: kept?.record ?? {}, mount, value, unsaved, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(kept?.pendingMessages && { pendingMessages: kept.pendingMessages }), ...(facts && { facts }) }];
             sync();
             return true;
           },
@@ -272,9 +301,16 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             sync();
           },
           /** Attaches the receiver of this arrangement while its body is mounted. */
-          attach(at: WorkPlace, onMessage: (message: unknown) => boolean | void) {
+          attach(at: WorkPlace, onMessage: WorkReceiver) {
             if (!isCurrent()) return;
-            works = works.map(work => samePlace(work, at) ? { ...work, onMessage } : work);
+            const kept = works.find(work => samePlace(work, at));
+            if (!kept) return;
+            const { pendingMessages, ...work } = kept;
+            works = works.map(item => item === kept ? { ...work, onMessage } : item);
+            for (const deliver of pendingMessages ?? []) {
+              if (!isCurrent() || !works.some(item => item.record === kept.record && item.onMessage === onMessage)) break;
+              if (deliver(onMessage)) sync();
+            }
           },
           facts: (at: WorkPlace): WorkFacts | undefined => {
             if (!isUserCurrent()) return undefined;
@@ -330,17 +366,25 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           },
           isDeleted: (id: string): boolean => isCurrent() && statusOf(id) === 'gone',
           asksFor: (id: string): boolean => isCurrent() && asksFor(id),
-          /** Capture the record at send time. It can have a new drawing by the time the answer arrives. */
+          /** Capture the record at send time. A moved record accepts delivery for its next drawing while it is between receivers. */
           capture(at: WorkPlace) {
             const record = isUserCurrent() ? works.find(work => samePlace(work, at))?.record : undefined;
             if (!record) return null;
             const find = () => isUserCurrent() ? works.find(work => work.record === record) : undefined;
             return {
               live: () => find() !== undefined,
-              send(message: unknown): boolean {
+              send(message: unknown, deliver?: (receive: () => boolean) => boolean): boolean {
                 const kept = find();
+                const take: WorkDelivery = receiver => {
+                  const receive = () => receiver(message) !== false;
+                  return deliver ? deliver(receive) : receive();
+                };
+                if (kept?.pendingMessages) {
+                  kept.pendingMessages.push(take);
+                  return true;
+                }
                 if (!kept?.onMessage) return false;
-                const taken = kept.onMessage(message) !== false;
+                const taken = take(kept.onMessage);
                 if (taken) sync();
                 return taken;
               },
@@ -367,7 +411,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
          * The address shows `entry` now. Only a menu arrival ends work whose screen or Scope is gone; unread addresses, the board, and address-only changes
          * keep it in memory. Whole tabs end in `hold`.
          */
-        arrive(entry: TabEntry) {
+        arrive(entry: TabEntry, handover?: TabHandover) {
           if (!isCurrent()) return;
           if (entry.kind !== 'menu') {
             shown = null;
@@ -375,6 +419,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             return;
           }
           shown = entry;
+          if (handover) handOver(entry, handover);
           endPlaces(at => placeEnds(entry, at), { entry });
           works = works.map(work => work.givenUp && sameScreen(targetAt(entry, work) ?? null, work) ? { ...work, givenUp: false } : work);
           sync();

@@ -21,7 +21,10 @@ export type SideChange = { id: string; from: PaneScreen | null; to: PaneScreen |
 /** A side screen passed to tab commands: a bare screen or one that already names its id. Pass ids read from `sides`; one of your own has no `~`, which separates its cell (`cellOf`). */
 export type SideScreenInput = PaneScreen | { id?: string; screen: PaneScreen };
 /** One change to the list of side screens, carried as data and applied at each write preparation. */
+/** At most seven side screens beside the first one. */
+export const MAX_SIDE_SCREENS = 7;
 export type SideEdit =
+  | { do: 'append'; sides: readonly SideScreen[] }
   | { do: 'edit'; id: string; screen: PaneScreen }
   | { do: 'close'; id: string }
   | { do: 'open'; id: string; over: string | null; screen: PaneScreen };
@@ -142,6 +145,9 @@ const withEnteredQuery = (screen: PaneScreen): PaneScreen => ({ ...screen, query
 /** Applies one side-screen edit to the live list. Refuses `edit` and `close` when the named id is gone; `open` over a gone id appends at the end. */
 export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit, first?: string): SideScreen[] | 'refused' {
   switch (edit.do) {
+    case 'append':
+      return sides.length + edit.sides.length > MAX_SIDE_SCREENS ? 'refused'
+        : [...sides, ...edit.sides.map(({ id, screen }) => ({ id, screen: withEnteredQuery(screen) }))];
     case 'edit': {
       const index = sides.findIndex(item => item.id === edit.id);
       const shown = sides[index]?.screen;

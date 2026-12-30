@@ -1,3 +1,4 @@
+import type { TabHandover } from './tab-memory';
 import { useInsertionEffect, useMemo, useState } from 'react';
 import { scrollMain } from './main-scroll';
 import type { MainUsageVia, Pair } from '@ap/contracts';
@@ -79,6 +80,8 @@ type AddressEnvironment = WriteEnvironment & {
   losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[], place?: Place) => boolean;
   /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
   keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
+  /** Applies the record rule to the accepted entry before subscribers can draw it. */
+  arriveWork?: (entry: MainAddressEntry, handover?: TabHandover) => void;
   /** Marks kept work that an agreed move would end as given up before the move runs. */
   giveUpWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => void;
 };
@@ -190,7 +193,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, focus }: { scroll?: boolean; giveUp?: boolean; opened?: string; focus?: Focus } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, focus, handover }: { scroll?: boolean; giveUp?: boolean; opened?: string; focus?: Focus; handover?: TabHandover } = {}) {
     if (plan.move.kind === 'traversal') {
       focus = plan.move.focus;
       publishVia('history', env);
@@ -217,6 +220,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'stamp': break;
     }
     keepTab();
+    env.arriveWork?.(entry, handover);
     // Before `announce`, so the page still has the screens of the address before. The owner is asked anew: a session can have ended by now.
     const owner = ownerNow();
     const paneFocus = env.tabOwner && sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
@@ -417,9 +421,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (plan.focus) guard.dropRequest(); // changing the accepted address retires a pending request (F3)
         applyMemos(plan.memos, env.originProofs);
         countMove(plan.shows(written));
+        const currentGeneration = startedBy === environment?.originProofs && startedBy.isCurrentGeneration();
         accept(plan.nextEntry(written, {
-          ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened, focus: plan.focus });
+          ...env, currentGeneration, generation: Symbol(),
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened, focus: plan.focus,
+          handover: currentGeneration ? plan.handover : undefined });
         plan.onWritten?.();
         return true;
       }
