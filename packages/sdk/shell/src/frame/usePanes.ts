@@ -1,11 +1,11 @@
 import { cloneElement, createElement, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type Place, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
-import { listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
+import { canTakeFocus, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { useLatestRef } from '../latestRef';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
-import { ALONE, heirOf, OPEN_WINDOW, pairPlaces } from './settled';
+import { ALONE, heirOf, LAYER, OPEN_POPOVER, OPEN_WINDOW, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, revealPane, sideSplit } from './sideSplit';
 import { focusedPane } from './useSideFocus';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
@@ -236,13 +236,14 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   /**
    * Where the control `at` stands that has the focus, or had it last: the places of the panes that are right for a focus lost there, best first, and only in this tab.
+   * `layered`: it stands in a window, a popover or a menu, over the screens.
    * No panes for a control of the shell that is in no screen; null for one that is not the shell's, whose loss is not for the shell to make good.
    */
-  const place = useRef<Scope & { at: Element | null; event?: Event; panes: readonly Place[] | null; shows?: boolean }>({ owner, tab, at: null, panes: null });
+  const place = useRef<Scope & { at: Element | null; layered?: boolean; event?: Event; panes: readonly Place[] | null; shows?: boolean }>({ owner, tab, at: null, panes: null });
   const setPlace = (panes: readonly Place[], shows = false) => { place.current = { ...place.current, owner, tab, panes, shows }; };
   // Every arrival comes here first. The shell's own then names its place by React's event, which also comes from the popups and drawers that its parts draw elsewhere.
   const onArrival = (at: Element) => {
-    if (at !== place.current.at) place.current = { owner, tab, at, panes: at.closest(OPEN_WINDOW) ? [] : null };
+    if (at !== place.current.at) place.current = { owner, tab, at, layered: at.closest(LAYER) !== null, panes: at.closest(OPEN_WINDOW) ? [] : null };
   };
   const dockPlace = (at: Element) => dock && at.closest('[data-pane-dock]') ? dock.part.panesAt(dock.layout, dock.first, at) : null;
   /** The one judge of an arrival in the shell: of the place of the focus, and of the screen that is being worked in. The card tells first and names itself, then the shell around it. */
@@ -250,15 +251,17 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     // A control that handed the focus on as it got it: the event of the one that has it came first.
     if (target !== document.activeElement || place.current.event === nativeEvent) return;
     const card = pane === undefined ? null : recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
-    place.current = { owner, tab, at: target, event: nativeEvent, panes: card === null ? dockPlace(target) ?? [] : [card] };
+    place.current = { owner, tab, at: target, layered: target.closest(LAYER) !== null, event: nativeEvent, panes: card === null ? dockPlace(target) ?? [] : [card] };
     if (card !== null) onWork?.(card);
   };
   /** The card for a focus that nobody nearer takes; null while the arrangement is not final. A review stands in the place of the first screen. */
   const chooseHeir = () => {
-    const { panes, shows, ...scope } = place.current;
+    const { panes, shows, layered, ...scope } = place.current;
     if (!panes) return null;
-    // A window open over the screens stands in front of all of them.
-    const over = [...document.querySelectorAll<HTMLElement>(OPEN_WINDOW)].at(-1);
+    // A window open over the screens stands in front of all of them. A popover does only for a focus lost in a popover or window: its content can be drawn from
+    // outside through a portal, so no home says that they belong together, and a focus on the screen would close it.
+    const over = [...document.querySelectorAll<HTMLElement>(layered ? `${OPEN_WINDOW}, ${OPEN_POPOVER}` : OPEN_WINDOW)]
+      .filter(layer => layer.matches(OPEN_WINDOW) || canTakeFocus(layer)).at(-1);
     if (over) return over;
     // The screen that is asked for takes the focus once it has its place.
     if (request?.focus === 'give' && sideFocus?.get() === request) return null;

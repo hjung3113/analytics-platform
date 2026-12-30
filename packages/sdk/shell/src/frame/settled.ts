@@ -6,6 +6,10 @@ export const pairPlaces = (side: string): PanePlaces => ({ ...ALONE, [side]: { v
 
 /** A window that is open over the screens. No drawer or popover: the screens beside those can be used. */
 export const OPEN_WINDOW = ':is([role="dialog"], [role="alertdialog"])[data-state="open"]:not([data-radix-popper-content-wrapper] *)';
+/** What stands over the screens, open or closing: a window, a popover or a menu. No drawer, which has no such state. */
+export const LAYER = ':is([role="dialog"], [role="alertdialog"])[data-state], [data-radix-popper-content-wrapper]';
+/** A popover that is still open, of any role. */
+export const OPEN_POPOVER = '[data-popover-layer][data-state="open"]';
 
 /**
  * The screen that takes a lost focus: the first of `prefer` that is in front, else the first screen, or the one in front of it. Where its whole group is out of
