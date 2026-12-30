@@ -591,7 +591,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const draftPage = derive('draftPage', [applyMode, page, chartChannels], () => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page);
   const draftExtras = applyMode ? declared.parsed?.extras ?? extras : extras;
   const hiddenKeys = hiddenKeysOf(routeMenu, { mode, addressStateMode });
-  const draft = deriveScreenDraft(memo, { hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
+  const draft = deriveScreenDraft(memo, { visit, hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.draftStore, runtime.active, draftInput, historyInput);
   const { queryDraft, queryHistory } = draft;
