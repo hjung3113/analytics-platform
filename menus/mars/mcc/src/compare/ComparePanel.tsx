@@ -44,7 +44,9 @@ type Props = {
   onCompareAction: () => void;
   onRemoveLot: (seed: string) => void;
   onAdd: (visitId: string, barId?: string) => void;
-  onJump: (bar: JumpBar, trigger: HTMLButtonElement) => void;
+  jumpRow: (bar: JumpBar, visitId: string) => string | undefined;
+  missingRowReason: string;
+  onJump: (bar: JumpBar, visitId: string, row: string) => void;
   onReloadSummary: () => void;
   accessNotice: ReactNode;
   summary: MccSummary;
@@ -68,7 +70,7 @@ const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
 const stayKey = ({ moduleType, visit }: Pick<ComparePlace, 'moduleType' | 'visit'>) => JSON.stringify([moduleType, visit]);
 
 export default function ComparePanel({
-  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, onJump, onReloadSummary, accessNotice, summary, owner, domain, opening,
+  state, setState, lots, source, knownVisits, sameLot, onChoose, onCompareAction, onRemoveLot, onAdd, jumpRow, missingRowReason, onJump, onReloadSummary, accessNotice, summary, owner, domain, opening,
 }: Props) {
   const m = useMessages(MCC_COMPARE_MESSAGES);
   const mainText = useMessages(MCC_MESSAGES);
@@ -114,6 +116,7 @@ export default function ComparePanel({
   const activeLot = chosen && 'lotSeed' in chosen ? cards.find(card => card.seed === chosen.lotSeed) : undefined;
   const selectedRow = chosen && 'visitId' in chosen ? activeLot?.rows.find(row => row.id === chosen.visitId) : undefined;
   const selectedBar = chosen && 'barId' in chosen ? selectedRow?.row?.bars.find(bar => bar.id === chosen.barId) : undefined;
+  const jumpTarget = selectedBar && selectedRow ? jumpRow(selectedBar, selectedRow.id) : undefined;
   const place = selectedBar ? selectedBar.place : chosen?.place ?? null;
 
   // Keep the last verified place for a refresh that retires the exact bar. A present bar owns its current place.
@@ -481,7 +484,8 @@ export default function ComparePanel({
           {selectedBar && (outside
             ? <span className="ms-auto">{m('outside')}</span>
             : <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
-                onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>)}
+                {...(!jumpTarget && { disabled: true, disabledReason: missingRowReason })}
+                onClick={() => { if (jumpTarget && selectedRow) onJump(selectedBar, selectedRow.id, jumpTarget); }}>{m('jump')}</Button>)}
         </div>}
       </div>
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : m(sourceMessage[source.status])}

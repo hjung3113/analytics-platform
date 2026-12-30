@@ -857,7 +857,7 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
 
 it.each(([undefined, 'wafer'] as const).flatMap(basis =>
   ['remove source', 'replace source', 'remove peer'].map(action => [action, basis] as const),
-))('keeps a pending comparison jump only while its Lot remains (%s, %s)', async (action, basis) => {
+))('keeps the timeline selection when its comparison Lot changes (%s, %s)', async (action, basis) => {
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
   const late = chunks.at(-1)!.fromMs + 15 * 60_000;
@@ -941,21 +941,16 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
   await wait(() => expect(loading()).toBe(false));
   await act(async () => { vi.advanceTimersToNextFrame(); });
   const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
-  if (action === 'remove peer') {
-    await wait(() => expect(selection()).toContain('Motion Vent'));
-  } else {
-    expect(selection()).toContain('Motion Purge');
-    expect(selection()).not.toContain('Motion Vent');
-    expect(view()).toEqual(before);
-  }
+  await wait(() => expect(selection()).toContain('Motion Vent'));
+  expect(view()).toEqual(before);
   expect(finding()).toBe(false);
-  expect(expectedPending).toBe(action === 'remove peer');
+  expect(expectedPending).toBe(true);
 });
 
 it.each((['module', 'wafer'] as const).flatMap(basis => [
   ...(['tab', 'maximized', 'stack'] as const).map(layout => ['remove source', layout] as const),
   ...(['visible', 'tab', 'maximized', 'stack'] as const).map(layout => ['refuse peer', layout] as const),
-].map(([action, layout]) => [basis, action, layout] as const)))('retires a pending %s jump on %s (%s)', async (basis, action, layout) => {
+].map(([action, layout]) => [basis, action, layout] as const)))('keeps the %s timeline selection on %s (%s)', async (basis, action, layout) => {
   if (layout === 'stack') vi.stubGlobal('localStorage', memoryStorage());
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
@@ -1057,7 +1052,7 @@ it.each((['module', 'wafer'] as const).flatMap(basis => [
     })));
     await wait(() => {
       expect(view()).toEqual(before);
-      expect(selection()).toContain('Motion Purge');
+      expect(selection()).not.toContain('Motion Purge');
       expect(finding()).toBe(false);
     });
   };
@@ -1082,7 +1077,7 @@ it.each((['module', 'wafer'] as const).flatMap(basis => [
     await act(async () => finish?.());
     showTimeline();
     await wait(() => expect(finding()).toBe(false));
-    expect(selection()).toContain('Motion Purge');
+    expect(selection()).not.toContain('Motion Purge');
     expect(host.textContent).not.toContain('시간선에서 같은 Motion을 찾지 못했습니다.');
     expect(view()).toEqual(centered);
     await undoJump(beforeJump);
@@ -1103,7 +1098,7 @@ it.each((['module', 'wafer'] as const).flatMap(basis => [
   });
   await hideTimeline();
   press('Lot B · B 제거');
-  expect(finding()).toBe(false);
+  expect(finding()).toBe(true);
   showTimeline();
   await wait(() => expect(loading()).toBe(true));
   const before = view();
@@ -1111,8 +1106,7 @@ it.each((['module', 'wafer'] as const).flatMap(basis => [
   await act(async () => finish?.());
   await wait(() => expect(loading()).toBe(false));
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  expect(selection()).toContain('Motion Purge');
-  expect(selection()).not.toContain('Motion Vent');
+  expect(selection()).not.toContain('Motion Purge');
   expect(view()).toEqual(before);
   expect(finding()).toBe(false);
   await undoJump(beforeJump);

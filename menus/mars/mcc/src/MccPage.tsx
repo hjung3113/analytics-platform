@@ -1,18 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
+import { flushSync } from 'react-dom';
 import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, type TimelineView,
+  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, isFocusUnclaimed, Popover, PopoverContent, PopoverTrigger, useFocusHome } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, useFocusHome } from '@ap/ui';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
+import { mccKindRowId } from './rowBases';
+import type { CompareBarInput } from './compare/rows';
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches } from './useWaferRows';
-import { waferWords, type WaferLinkState } from './waferRows';
+import { waferRowId, waferWords, type WaferLinkState } from './waferRows';
 import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 import type { CompareState } from './compare/ComparePanel';
 import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource } from './compare/useCompareReads';
@@ -143,7 +146,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
     : <SummaryUnavailable refresh={query.refetch} busy={query.status === 'refreshing'} />}</QueryView>;
 }
 
-type BarSelection = { id: string; revision: string };
+type BarSelection = { id: string; revision: string; start?: number; visitId?: string };
 type LotNotice = 'duplicate' | { kind: 'select' | 'add'; id: string; revision: string } | null;
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
@@ -202,18 +205,9 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const [refused, setRefused] = useState(false);
   const [lotNotice, setLotNotice] = useState<LotNotice>(null);
   const retireLotNotice = () => setLotNotice(null);
-  const [jump, setJump] = useState<{ id: string; lotSeed: string; start: number; trigger: HTMLElement } | null>(null);
-  const currentJump = useRef<typeof jump>(null);
-  const [jumpFailed, setJumpFailed] = useState(false);
-  const retireJump = useCallback(() => {
-    currentJump.current = null;
-    setJump(null);
-    setJumpFailed(false);
-  }, []);
   const panels = useWorkspacePanels(MCC_PANELS, {
     onClosed: panel => {
       if (panel.panel !== 'compare') return;
-      retireJump();
       setCompare(initialCompare());
       setAnchor(null);
       setRefused(false);
@@ -323,48 +317,34 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   }, [duplicate, secondSeed, setCompare, denied]);
 
   const chartHome = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    retireJump();
-    return () => { currentJump.current = null; };
-  }, [retireJump, owner, response, compareOpen, denied, refused]);
-  useLayoutEffect(() => view.onMove(move => {
-    if (move.phase === 'start' && move.by === 'person') retireJump();
-  }), [view, retireJump]);
-  const jumpWaferChunks = waferOn ? waferChunks : undefined;
-  useLayoutEffect(() => {
-    if (!jump) return;
-    if (!compare.lots.includes(jump.lotSeed)) {
-      retireJump();
-      return;
-    }
-    // The workspace reveals and focuses its tab before the plot takes focus.
-    const frame = requestAnimationFrame(() => {
-      if (currentJump.current !== jump) return;
-      const plot = chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
-      if (!plot || plot.closest('[hidden],[aria-hidden="true"]')) return;
-      const active = plot.ownerDocument.activeElement;
-      if (active === jump.trigger || isFocusUnclaimed(plot.ownerDocument) ||
-          active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
-      if (view.revealBar(jump.id)) {
-        setSelected({ id: jump.id, revision: summary.revision });
-        retireJump();
-        return;
-      }
-      const part = summary.chunks.find(({ params }) => {
-        const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
-        return from !== null && to !== null && from <= jump.start && jump.start < to;
-      });
-      const answer = part && parts?.get(part.key);
-      const links = part && jumpWaferChunks?.get(part.key);
-      if (links?.status === 'links-failed' || links?.status === 'visits-failed' || links?.status === 'missing-visit' ||
-          answer?.status === 'failed' || (answer?.status === 'ready' &&
-          !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
-        retireJump();
-        setJumpFailed(true);
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view, jumpWaferChunks]);
+  const { rows } = layers.timeline;
+  const rowIds = useMemo(() => new Set(rows.rows.map(row => row.id)), [rows.rows]);
+  const modules = useMemo(() => new Map(summary.modules.map(module => [module.id, module])), [summary.modules]);
+  const jumpRow = (bar: CompareBarInput, visitId: string) => {
+    const mod = modules.get(bar.moduleId);
+    const id = basis === 'wafer' ? waferRowId(visitId) : mod && mccKindRowId(basis, mod, bar.motion,
+      modules.get(bar.fromId ?? '')?.type, modules.get(bar.toId ?? '')?.type);
+    return id && rowIds.has(id) ? id : undefined;
+  };
+  const preferredWafer = selected?.visitId && waferRowId(selected.visitId);
+  const placed = useMemo(() => selected?.start !== undefined && layers.data.chunks.some(chunk => {
+    const placement = rows.placements.get(chunk.key);
+    if (!placement) return false;
+    const bar = chunk.start.findIndex((_start, i) => chunk.barId(i) === selected.id);
+    if (bar < 0) return false;
+    return 'bar' in placement ? placement.bar.includes(bar) : (placement.row[bar] ?? TIMELINE_NO_ROW) < rows.rows.length;
+  }), [selected, layers.data.chunks, rows]);
+  const start = selected?.start;
+  const targetChunk = start === undefined || placed || denied || refused ? undefined : summary.chunks.find(({ params }) => {
+    const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
+    return from !== null && to !== null && from <= start && start < to;
+  });
+  const targetBars = targetChunk && parts?.get(targetChunk.key);
+  const targetLinks = targetChunk && waferOn ? waferChunks.get(targetChunk.key) : undefined;
+  const finding = !targetBars || targetBars.status === 'waiting' || targetBars.status === 'reading'
+    || targetBars.status === 'ready' && targetLinks?.status === 'loading' &&
+      targetBars.data.chunk.start.some((_start, i) => targetBars.data.chunk.barId(i) === selected?.id);
+  const jumpNotice = targetChunk ? finding ? 'jumpPending' : 'jumpMissing' : undefined;
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -372,7 +352,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     if (!complete || !selected || selected.revision === summary.revision) return;
     // A changed version may remove the chosen bar. Only a complete read proves absence.
     const exists = layers.data.chunks.some(chunk => chunk.start.some((_start, index) => chunk.barId(index) === selected.id));
-    const reconciled = exists ? { id: selected.id, revision: summary.revision } : null;
+    const reconciled = exists ? { ...selected, revision: summary.revision } : null;
     setSelected(current => current === selected ? reconciled : current);
   }, [complete, selected, summary.revision, layers.data.chunks, setSelected]);
   const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
@@ -414,9 +394,9 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const waferNotice = !waferOn ? null : wafer.denied ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : wafer.lost.length || wafer.needsSummary ? m('waferLinksFailed') : null;
-  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible]}>
-    {jump && <p role="status">{c('jumpPending')}</p>}
-    {jumpFailed && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
+  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, preferredWafer && rowIds.has(preferredWafer) ? preferredWafer : undefined]}>
+    {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
+    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
     {failures.map(({ id, windows }) => {
       const first = windows[0];
       return <div key={id}>
@@ -439,11 +419,10 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         : <>{visits.status === 'visits-failed' ? retryAction(visits.read.retry)
           : wafer.lost.length > 0 && retryAction(() => wafer.retry(wafer.lost))}
           {wafer.needsSummary && retryAction(refresh, m('refreshSummary'))}</>} />}
-    {loading ? <LoadingBlock /> : empty && !waferOn
+    {loading && !compareOpen ? <LoadingBlock /> : empty && !waferOn && !compareOpen
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
           onSelectBar={id => {
-            retireJump();
             if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
             else retireLotNotice();
             setSelected(id === null ? null : { id, revision: summary.revision });
@@ -466,7 +445,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                 source={anchor ? firstSource : source} opening={!!anchor && firstSource.status === 'loading'}
                 sameLot={lotNotice === 'duplicate'}
                 summary={summary} owner={owner} domain={domain} onReloadSummary={refresh} accessNotice={accessNotice}
-                onChoose={() => { retireLotNotice(); retireJump(); }}
+                onChoose={retireLotNotice}
                 onCompareAction={retireLotNotice}
                 onRemoveLot={seed => {
                   retireLotNotice();
@@ -488,21 +467,27 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                     };
                   });
                 }}
-                onJump={(bar, trigger) => {
-                  if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
-                  if (bar.end < domain[0] || bar.start >= domain[1]) return;
+                jumpRow={jumpRow}
+                missingRowReason={waferOn && visits.status !== 'ready'
+                  ? (visits.status === 'visits-failed' ? m('waferVisitsFailed') : c('loading')) : c('jumpMissing')}
+                onJump={(bar, visitId, row) => {
                   retireLotNotice();
-                  const target = Math.max(bar.start, domain[0]);
-                  panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
-                  retireJump();
-                  if (!view.revealBar(bar.id, { by: 'person' })) {
+                  const focusIsInTimeline = chartHome.current?.contains(document.activeElement);
+                  // A focused reveal supersedes the saved stack scroll. If focus is already here, skip its tab handoff.
+                  flushSync(() => panels.show('timeline', {
+                    ...(!focusIsInTimeline && { focus: true }),
+                    restoreHidden: true, exitMaximize: true,
+                  }));
+                  if (!view.revealBar(bar.id, { by: 'person', step: true })) {
                     const [from, to] = view.get().time ?? domain;
                     const half = (to - from) / 2;
-                    view.set({ time: [target - half, target + half] }, { by: 'person' });
+                    const middle = (bar.start + bar.end) / 2;
+                    // Match Timeline's reveal threshold for a bar whose placement is still unread.
+                    const inView = Math.min(bar.end, to) - Math.max(bar.start, from) >= Math.min(bar.end - bar.start, (to - from) / 50);
+                    view.set({ topRowId: row, ...(inView ? {} : { time: [middle - half, middle + half] as const }) }, { by: 'person' });
                   }
-                  const intent = { id: bar.id, lotSeed: compare.chosen.lotSeed, start: target, trigger };
-                  currentJump.current = intent;
-                  setJump(intent);
+                  setSelected({ id: bar.id, revision: summary.revision, start: Math.max(bar.start, domain[0]), visitId });
+                  chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]')?.focus();
                 }} />
             </Suspense>,
       } },

@@ -759,13 +759,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const away = (row: number) => Math.max(0, top - row * high, (row + 1) * high - bottom);
     return bar.rows.reduce((best, next) => away(next) < away(best) || (away(next) === away(best) && next < best) ? next : best);
   }
-  function revealBar(id: string, by: MovedBy) {
+  function revealBar(id: string, by: MovedBy, step: boolean) {
     const bar = placesOf(state.layout, id);
     if (!bar?.rows.length) return false;
     view.during(() => {
       owner?.cancelHold();
       if (by === 'person') host.dropDrag();
-      owner?.reveal(by, () => revealPlace({ ...bar, row: nearestRow(bar) }));
+      owner?.reveal(by, () => revealPlace({ ...bar, row: nearestRow(bar) }), step);
     });
     return true;
   }

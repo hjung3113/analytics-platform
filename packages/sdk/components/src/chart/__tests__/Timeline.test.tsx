@@ -1578,6 +1578,43 @@ describe('undoing the view', () => {
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it.each(['folded group', 'lower visible row', 'middle wafer row'] as const)(
+    'keeps the main reveal placement for a %s', scenario => {
+      const folded = scenario === 'folded group';
+      const many = scenario === 'middle wafer row';
+      const target = many ? 10 : 1;
+      const chartRows = Array.from({ length: many || folded ? 20 : 3 }, (_, row) => ({
+        id: `r${row}`, label: `Row ${row}`, ...(folded && row === 12 ? { group: 'g' } : {}),
+      }));
+      const row = folded ? 12 : target;
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore({ topRowId: many ? 'r9' : 'r0' });
+        shown({ view, height: HEADER_HEIGHT + 48, rows: {
+          rows: chartRows, ...(folded ? { groups: [{ id: 'g', label: 'Group' }] } : {}),
+          placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(row) }]]),
+        }, collapsedGroups: folded ? new Set(['g']) : undefined });
+        const scroll = canvas().closest<HTMLElement>('.overflow-y-auto')!;
+        const before = scroll.scrollTop;
+        act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); }); flush();
+        expect(scroll.scrollTop).toBe(folded ? 264 : before);
+      } finally { box.restore(); }
+    },
+  );
+
+  it('undoes each discrete person jump separately with Ctrl+Z', () => {
+    const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
+    const before = view.get();
+    const options = { by: 'person', step: true } as const;
+    act(() => { expect(view.revealBar('b', options)).toBe(true); });
+    const first = view.get();
+    act(() => { expect(view.revealBar('c', options)).toBe(true); });
+    expect(view.get().time).not.toEqual(first.time);
+    const undo = () => fireEvent.keyDown(region(), { ctrlKey: true, code: 'KeyZ', key: 'z' });
+    undo(); expect(view.get()).toEqual(first);
+    undo(); expect(view.get()).toEqual(before);
+  });
+
   it('stores a walking run as one step', () => {
     const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
     const before = view.get();

@@ -22,6 +22,7 @@ export type TimelineViewState = {
 export type MovedBy = 'person' | 'code';
 /** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
+type RevealOptions = { by?: MovedBy; step?: boolean };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
 type HoldKind = 'drag' | 'overview' | 'mark';
@@ -32,7 +33,7 @@ export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?
 /** What a mounted timeline does for its view. */
 export type ViewTarget = {
   apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
-  revealBar: (barId: string, by: MovedBy) => boolean;
+  revealBar: (barId: string, by: MovedBy, step: boolean) => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
@@ -104,8 +105,8 @@ export type TimelineView = {
   get: () => TimelineViewState;
   /** `by: 'person'` for screen input; otherwise it counts as code. `run: 'wheel'` groups turns until the wheel rests. */
   set: (next: Partial<TimelineViewState>, options?: ViewSetOptions) => void;
-  /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. */
-  revealBar: (barId: string, options?: { by?: MovedBy }) => boolean;
+  /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. With `step: true`, a change by a person gets its own undo step. */
+  revealBar: (barId: string, options?: RevealOptions) => boolean;
   /** The saved view and the effective time of that frame. `settled` waits until the frame has rested. Returns the way to stop. */
   subscribe: (listener: ReportListener, options: { when: 'frame' | 'settled' }) => () => void;
   /** The start and the end of every move of the view, so that a screen can keep steps to go back to. Returns the way to stop. */
@@ -288,15 +289,17 @@ export class TimelineViewStore implements TimelineView {
     return true;
   }
   /** A successful reveal reports each call, while the run keeps the first call's undo origin. */
-  reveal(by: MovedBy, apply: () => void): void {
+  reveal(by: MovedBy, apply: () => void, step: boolean): void {
     this.during(() => {
+      if (step) this.end('reveal');
       this.begin('reveal', by);
       this.#notice('start', by, this.#read());
       try {
         apply();
       } finally {
         this.#notice('end', by, this.#read());
-        this.refreshSteps();
+        if (step) this.end('reveal');
+        else this.refreshSteps();
       }
     });
   }
@@ -336,7 +339,7 @@ export class TimelineViewStore implements TimelineView {
     if (next.topRowId !== undefined) next.topRowId = before.topRowId;
     return next;
   }
-  revealBar(barId: string, { by = 'code' }: { by?: MovedBy } = {}): boolean { return this.#target?.revealBar(barId, by) ?? false; }
+  revealBar(barId: string, { by = 'code', step = false }: RevealOptions = {}): boolean { return this.#target?.revealBar(barId, by, step) ?? false; }
   onMove(listener: (move: TimelineMove) => void): () => void { return this.#moves.subscribe(listener); }
   /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */
   keep(state: TimelineViewState): void {
@@ -414,7 +417,7 @@ export class TimelineViewStore implements TimelineView {
       begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
       end: (kind?: ViewRun, record?: boolean) => publish(() => this.end(kind, record)),
       endKey: (code?: string) => publish(() => this.endKey(code)),
-      reveal: (by: MovedBy, apply: () => void) => publish(() => this.reveal(by, apply)),
+      reveal: (by: MovedBy, apply: () => void, step: boolean) => publish(() => this.reveal(by, apply, step)),
       back: () => publish(() => this.back()),
       report: (state: TimelineViewState, range?: ViewRange) => publish(() => this.report(state, range)),
       reportPlot: (plot: TimelinePlotBox | null) => publish(() => this.#reportPlot(plot)),
