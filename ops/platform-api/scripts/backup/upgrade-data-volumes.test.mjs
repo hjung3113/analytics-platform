@@ -15,6 +15,7 @@ import {
   LIB,
   MIGRATE_RUN,
   OPS,
+  RUN_GUIDE,
   UP_DATA,
   UP_LAST,
   UP_LAST_DATA,
@@ -235,7 +236,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.match(composeHeader, /set-role-passwords/);
       assert.match(composeHeader, /cutover/);
       assert.doesNotMatch(composeHeader, /upgrade\.sh/);
-      const runGuide = readFileSync(join(OPS, 'docs', 'release', 'run-guide.md'), 'utf8');
+      const runGuide = readFileSync(RUN_GUIDE, 'utf8');
       const firstInstall = runGuide.match(/set-role-passwords[\s\S]{0,400}up -d/)?.[0] ?? '';
       assert.ok(firstInstall.length > 0, 'first-install block not found in run-guide.md');
       assert.doesNotMatch(firstInstall, /upgrade\.sh/);

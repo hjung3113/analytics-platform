@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { setLastFocusHolder } from '@ap/ui';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
@@ -381,4 +382,21 @@ describe('LegendTree', () => {
     view.rerender(tree({ nodes: [] })); expect(screen.getByText('표시할 항목이 없습니다.')).toBeTruthy();
     view.rerender(tree({ nodes: [], emptyText: 'Empty' })); expect(screen.getByText('Empty')).toBeTruthy();
   });
+});
+
+it.each(['hold', 'move'])('recovers its lost row only while outside focus is a %s', async kind => {
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  try {
+    const view = render(tree());
+    const leaf = row('a.1.x.i');
+    leaf.focus();
+    if (kind === 'hold') {
+      leaf.blur();
+      leaf.hidden = true;
+      await waitFor(() => expect(outside).toHaveFocus());
+    } else outside.focus();
+    view.rerender(tree({ nodes: [{ id: 'b', label: 'B' }] }));
+    expect(kind === 'hold' ? row('b') : outside).toHaveFocus();
+  } finally { remove(); outside.remove(); }
 });

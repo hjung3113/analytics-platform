@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefCallback, type RefObject } from 'react';
 import { isFocusUnclaimed } from './focusHome';
+import { activates, blockRepeat, blockRepeatsExceptTyping, isKeyPress, textInput } from './keyPress';
 import { useSurfacePaused } from './SurfacePauseScope';
 
 type Row = {
@@ -9,8 +10,6 @@ type Row = {
 };
 
 const acted = new WeakSet<Event>();
-const modifiers = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
-const activates = (key: string) => key === 'Enter' || key === ' ';
 const gone = (row: Row) => !row.control && !row.confirmation;
 const contains = (element: HTMLElement | null, target: EventTarget | null) => {
   const NodeType = element?.ownerDocument.defaultView?.Node;
@@ -21,26 +20,11 @@ const contains = (element: HTMLElement | null, target: EventTarget | null) => {
 const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLElement =>
   !!element?.isConnected && !element.matches(':disabled') && !element.closest('[inert], [hidden]');
 
-const textInput = 'input:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"])';
-
-function blockRepeat(event: KeyboardEvent) {
-  if (!event.repeat || !activates(event.key)) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-}
-
 function blockConfirmationRepeat(event: KeyboardEvent) {
   const target = event.target as HTMLElement;
   // Enter can implicitly submit a single-line input. Other typing stays native.
   if (target.closest('button, [role="button"], input:is([type="button"], [type="submit"], [type="reset"], [type="image"])')
     || (event.key === 'Enter' && target.matches(textInput))) blockRepeat(event);
-}
-
-function blockFallbackRepeat(event: KeyboardEvent) {
-  const target = event.target as HTMLElement;
-  if (target.isContentEditable || target.matches('textarea')) return;
-  if (event.key === ' ' && target.matches(textInput)) return;
-  blockRepeat(event);
 }
 
 function createRowRemoval() {
@@ -87,7 +71,7 @@ function createRowRemoval() {
   }
 
   function outsideKey(event: KeyboardEvent) {
-    if (!event.repeat && !modifiers.has(event.key) && !activates(event.key) && !contains(owner?.confirmation ?? null, event.target)) endAct();
+    if (isKeyPress(event) && !activates(event.key) && !contains(owner?.confirmation ?? null, event.target)) endAct();
   }
 
   function actOn(row: Row, element: HTMLElement, event: Event) {
@@ -125,9 +109,9 @@ function createRowRemoval() {
 
     const nextAdd = fallback?.current ?? null;
     if (add !== nextAdd) {
-      add?.removeEventListener('keydown', blockFallbackRepeat, true);
+      add?.removeEventListener('keydown', blockRepeatsExceptTyping, true);
       add = nextAdd;
-      add?.addEventListener('keydown', blockFallbackRepeat, true);
+      add?.addEventListener('keydown', blockRepeatsExceptTyping, true);
     }
     if (!left || paused) return;
 
@@ -181,7 +165,7 @@ function createRowRemoval() {
       return () => {
         mounted = false;
         endAct();
-        add?.removeEventListener('keydown', blockFallbackRepeat, true);
+        add?.removeEventListener('keydown', blockRepeatsExceptTyping, true);
         add = null;
         detached = null;
         rows.clear();

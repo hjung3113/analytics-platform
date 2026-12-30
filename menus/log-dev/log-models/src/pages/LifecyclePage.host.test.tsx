@@ -6048,6 +6048,12 @@ describe('a retry button that leaves outside a drawer hands its focus over (#481
     await userEvent.setup().keyboard('{Enter}');
     await waitFor(() => expect(t.sent).toHaveLength(2));
   }
+  // The section starts folded, and a hidden control can hold no focus in a browser.
+  const openMaterials = () => {
+    const fold = element('[data-testid="material-upload"]').closest<HTMLElement>('[hidden]')!;
+    click(element(`[aria-controls="${fold.id}"]`));
+    expect(fold.hidden).toBe(false);
+  };
   const gone = () => waitFor(() => expect(within(container).queryByRole('button', { name: retryName })).toBeNull());
 
   it('the workspace Gate: to its decision panel', async () => {
@@ -6073,6 +6079,7 @@ describe('a retry button that leaves outside a drawer hands its focus over (#481
       }),
     });
     await ready();
+    openMaterials();
     fireEvent.change(element('input[accept*=".pdf"]'), { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
     await waitFor(() => expect(t.sent).toHaveLength(1));
     await answer(t, 0, 'unknown');
@@ -6090,6 +6097,7 @@ describe('a retry button that leaves outside a drawer hands its focus over (#481
       }),
     });
     await ready();
+    openMaterials();
     fireEvent.change(element('input[accept*=".pdf"]'), { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
     await waitFor(() => expect(t.sent).toHaveLength(1));
     await answer(t, 0, 'unknown');

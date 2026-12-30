@@ -2,7 +2,7 @@ import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState, type C
 import { Ellipsis, X } from 'lucide-react';
 import { PlatformLink, useAnalysisSelectionChips, useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip } from '@ap/kernel';
 import { useAnalysisSelectionHoverTarget, useHostPlatformOptional } from '@ap/kernel/host';
-import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn, isFocusUnclaimed } from '@ap/ui';
+import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { useReturnNavigation } from '../archetypes/DrillLayout';
 import { usePublishedNextAnalysis, usePublishedSelectionDrag } from '../chart/NextAnalysisBridge';
 import { NextAnalysisMenuItem, SelectionPanelPicker, useNextAnalysisItems, type NextAnalysisAction } from '../chart/NextAnalysisItems';
@@ -466,18 +466,15 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
     focusedChip.current = target instanceof HTMLButtonElement && target.dataset.analysisChipClear ? target : null;
   };
   useLayoutEffect(() => {
-    const stopTracking = (event: FocusEvent) => {
+    const stopTracking = (target: Element) => {
       workspaceFocus.current = null;
-      if (event.target !== focusedChip.current) focusedChip.current = null;
+      if (target !== focusedChip.current) focusedChip.current = null;
       const request = editFocus.current;
-      if (request?.kind === 'focused' && event.target !== request.button) editFocus.current = null;
-      if (clearFocus.current?.kind !== 'list' && event.target instanceof Node
-        && !zone.current?.contains(event.target) && !list.current?.contains(event.target)) clearFocus.current = null;
+      if (request?.kind === 'focused' && target !== request.button) editFocus.current = null;
+      if (clearFocus.current?.kind !== 'list'
+        && !zone.current?.contains(target) && !list.current?.contains(target)) clearFocus.current = null;
     };
-    document.addEventListener('focusin', stopTracking);
-    return () => {
-      document.removeEventListener('focusin', stopTracking);
-    };
+    return listenForFocusClaim(document, stopTracking);
   }, []);
   useLayoutEffect(() => () => {
     clearFocus.current = null;

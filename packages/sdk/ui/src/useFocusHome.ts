@@ -2,9 +2,9 @@ import { useCallback, useRef, type FocusEvent } from 'react';
 import { blurFocusHome, registerFocusHome } from './focusHome';
 
 /**
- * Makes an element that stays on screen the home of keyboard focus for everything inside it: when the focused control goes away
+ * Makes an element that stays on screen the home of keyboard focus for everything inside it: when the focused control can no longer take focus
  * and nothing else takes the focus, the innermost home that can take it holds it at once, and until a person acts that focus still
- * counts as nobody's (`isFocusUnclaimed`). The controls need no ref and no word of their own.
+ * counts as nobody's (`isFocusUnclaimed`). A disabled control can take its focus back on enabling while the hold stands.
  *
  * When one named neighbour must take the focus of one control instead, `@ap/components` has an internal hook for it, and the home takes
  * over if that neighbour is gone too.

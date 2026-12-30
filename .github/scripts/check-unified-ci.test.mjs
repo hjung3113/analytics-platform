@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
@@ -828,18 +828,34 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 // before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
 // NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
 const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
-function stageTestFiles(body, inherited = '') {
-  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
+function stageTestFiles(body, inherited = '', pkgDir = '') {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `
+step() {
+  local word
+  for word in "$@"; do
+    case "$word" in
+      pnpm|turbo) echo "second run of the backup suite through a package runner: $*" >&2; exit 1 ;;
+    esac
+  done
+  [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }
+  printf '%s\\0' "$@"
+  printf '\\0'
+}
+pnpm() { step pnpm "$@"; }
+turbo() { step turbo "$@"; }
+env() { step env "$@"; }
+${body}`], {
+    cwd: join(root, pkgDir), encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
   });
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
     const first = args.findIndex((arg) => !arg.startsWith('-'));
     const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
     assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
+    if (pkgDir) assert.deepEqual(args.slice(0, first), ['--test', `--test-concurrency=${availableParallelism()}`]);
     if (first < 0) return [];
     return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
-  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path)).map((file) => pkgDir ? join(pkgDir, file) : file);
 }
 
 test('a test file that a stage names without running it does not count as listed', () => {
@@ -861,14 +877,44 @@ test('a test file that a stage names without running it does not count as listed
   ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
 });
 
-// New focused Node tests must enter static-extra even though these packages have no test script.
-test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
+test('static-extra refuses package runners that could run the backup suite a second time', () => {
+  for (const command of [
+    'pnpm --filter @ap/platform-api-ops test',
+    'turbo run test --filter=@ap/platform-api-ops',
+    'pnpm exec turbo run test --filter=@ap/platform-api-ops',
+    'env CI=1 pnpm --filter @ap/platform-api-ops test',
+  ]) {
+    for (const prefix of ['step ', '']) {
+      assert.throws(() => stageTestFiles(prefix + command), /second run of the backup suite/, prefix + command);
+    }
+  }
+});
+
+function packageTestFiles(pkgDir, script, inherited = '') {
+  assert.ok(typeof script === 'string' && script.trim().length > 0, `${pkgDir}: missing scripts.test`);
+  // Record the test invocation with the same stub as the gate. Let the concurrency expression query the real Node.
+  return stageTestFiles(`node() {
+    if [ "\${1:-}" = "-p" ]; then command node "$@"; else step node "$@"; fi
+  }
+  ${script}`, inherited, pkgDir);
+}
+
+// Tracked ops and real-server Node tests split cleanly between `@ap/platform-api-ops#test` (backup suite, cached by Turbo)
+// and `gate.sh static-extra` (everything else): no file runs nowhere, and no file runs in both places.
+test('static-extra and @ap/platform-api-ops#test partition every tracked ops and real-server Node test once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  // A value that the CI step or the caller's shell hands down must not reach the tests either.
-  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
-  const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
-  assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
-  assert.deepEqual(listed, tracked);
+  const opsPkg = JSON.parse(readFileSync(new URL('../../ops/platform-api/package.json', import.meta.url), 'utf8'));
+  // A value that the CI step or the caller's shell hands down must not reach either runner.
+  const staticListed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2');
+  const opsListed = packageTestFiles('ops/platform-api', opsPkg.scripts?.test, '--test-shard=1/2');
+  const trackedBackup = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/scripts/backup/*.test.mjs'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+  const trackedAll = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+  assert.ok(trackedBackup.length > 0, 'tracked backup test discovery must be nonempty');
+  assert.ok(trackedAll.length > 0, 'tracked test discovery must be nonempty');
+  assert.deepEqual([...opsListed].sort(), trackedBackup, '@ap/platform-api-ops#test must list every backup test exactly once');
+  const overlap = opsListed.filter((file) => staticListed.includes(file));
+  assert.deepEqual(overlap, [], 'backup tests must not run in both static-extra and @ap/platform-api-ops#test');
+  assert.deepEqual([...staticListed, ...opsListed].sort(), trackedAll, 'every tracked ops and real-server Node test must run in exactly one place');
 });
 
 // static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
