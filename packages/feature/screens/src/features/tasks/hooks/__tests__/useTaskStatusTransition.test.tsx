@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import type { listTasks } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
 import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
@@ -107,7 +108,7 @@ describe('useTaskStatusTransition board reconciliation', () => {
 
   it('re-reads both touched columns, every summary, and the detail while marking other columns stale', async () => {
     const { result, client } = await setupBoard();
-    await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }); });
+    await act(async () => { await result.current.mutation.mutateAsync({ task: confirmedFixture(backlogTask), status: 'todo' }); });
     await waitFor(() => expect(result.current.mutation.isReconciling).toBe(false));
     expect(taskReads()).toHaveLength(6);
     expect(taskReads()).toEqual(expect.arrayContaining(moveReads));
@@ -121,7 +122,7 @@ describe('useTaskStatusTransition board reconciliation', () => {
     const { result } = await setupBoard();
     updateTaskStatusMock.mockRejectedValueOnce(new ApiError(409, { code: 'conflict.stale_write', message: 'Stale' }));
     await act(async () => {
-      await result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }).catch(() => undefined);
+      await result.current.mutation.mutateAsync({ task: confirmedFixture(backlogTask), status: 'todo' }).catch(() => undefined);
     });
     await waitFor(() => expect(result.current.mutation.isReconciling).toBe(false));
     expect(taskReads()).toHaveLength(11);
@@ -140,9 +141,9 @@ describe('useTaskStatusTransition board reconciliation', () => {
     const other = { ...backlogTask, id: 'second', status: 'todo' } as const;
     let first!: Promise<unknown>;
     let second!: Promise<unknown>;
-    act(() => { first = result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }); });
+    act(() => { first = result.current.mutation.mutateAsync({ task: confirmedFixture(backlogTask), status: 'todo' }); });
     await waitFor(() => expect(finishFirst).toBeTypeOf('function'));
-    act(() => { second = result.current.mutation.mutateAsync({ task: other, status: 'doing' }); });
+    act(() => { second = result.current.mutation.mutateAsync({ task: confirmedFixture(other), status: 'doing' }); });
     await waitFor(() => expect(finishSecond).toBeTypeOf('function'));
     vi.useFakeTimers();
     await act(async () => {
@@ -159,7 +160,7 @@ describe('useTaskStatusTransition board reconciliation', () => {
 
   it('allows an unrelated first page to finish during a move', async () => {
     const { result, finishReview, reviewSignal } = await setupBoard({ holdReview: true });
-    await act(async () => { await result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }); });
+    await act(async () => { await result.current.mutation.mutateAsync({ task: confirmedFixture(backlogTask), status: 'todo' }); });
     expect(reviewSignal?.aborted).toBe(false);
     await act(async () => finishReview({ items: [], page: { total: 9, has_more: false } }));
     await waitFor(() => expect(result.current.board.columns[3].total).toBe(9));
@@ -191,7 +192,7 @@ describe('useTaskStatusTransition detail errors', () => {
 
     await act(async () => {
       await result.current
-        .mutateAsync({ task, status: 'doing' })
+        .mutateAsync({ task: confirmedFixture(task), status: 'doing' })
         .catch(() => undefined);
     });
 
@@ -209,7 +210,7 @@ describe('useTaskStatusTransition detail errors', () => {
     const { result, unmount, client } = setup();
 
     act(() => {
-      void result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined);
+      void result.current.mutateAsync({ task: confirmedFixture(task), status: 'doing' }).catch(() => undefined);
     });
     await waitFor(() => expect(updateTaskStatusMock).toHaveBeenCalledOnce());
     unmount();

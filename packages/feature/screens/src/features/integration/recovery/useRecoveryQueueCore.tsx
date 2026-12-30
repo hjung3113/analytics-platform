@@ -1,3 +1,4 @@
+import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListLoadMore } from '../../../components/ListLoadMore';
@@ -156,21 +157,16 @@ export function useRecoveryQueueCore(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
+  const detailKey = [...RECOVERY_QUERY_KEY, 'detail', workspace, actor, search.selected, search.managedSystem];
   const detail = useQuery({
-    queryKey: [
-      ...RECOVERY_QUERY_KEY,
-      'detail',
-      workspace,
-      actor,
-      search.selected,
-      search.managedSystem,
-    ],
+    queryKey: detailKey,
     queryFn: ({ signal }) => fetchRecoveryDetail(search.selected as string, signal),
     enabled: enabled && !!search.selected,
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
+  const detailRead = useQueryReadResult(detail, { queryKey: detailKey });
   const pageSummary = useQuery<DashboardSummary>({
     queryKey: [
       'dashboard-summary',
@@ -448,6 +444,7 @@ export function useRecoveryQueueCore(
     ...(renderRequestAccess ? { renderRequestAccess } : {}),
     id: selected as string,
     item: detail.data,
+    target: fromConfirmed({ detailRead }, ({ detailRead: item }) => item.recovery_item_id === selected ? item.recovery_item_id : undefined),
     loading: detail.isPending,
     detailError: detail.error,
     sessionError: me.error,

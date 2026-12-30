@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../../../lib/api/client';
 import { resolveActors } from '../../../../lib/api/actors';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -17,7 +18,7 @@ import {
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
-import { startedRead, withdrawsRecord } from '../../../../lib/query/refused-read';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useQueryReadResult } from '../../../../lib/query/use-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
 import type { NameMaps } from './TaskRequestRow';
@@ -27,6 +28,7 @@ import {
   recordTaskRequestDecision,
   recordTaskRequestDenial,
   recordTaskRequestReads,
+  startTaskRequestRead,
   taskRequestReadStateKey,
   useTaskRequestReadStates,
 } from './taskRequestReadState';
@@ -150,8 +152,8 @@ export function useTaskRequestsQueue({
     queryKey: pagesKey,
     staleTime: 30_000,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam, queryKey }) => {
-      const startedAt = startedRead(queryClient, queryKey);
+    queryFn: async ({ signal, pageParam }) => {
+      const order = startTaskRequestRead();
       const page = await fetchTaskRequests({
         ...scope,
         ...(reviewer === undefined ? {} : { reviewer }),
@@ -161,7 +163,7 @@ export function useTaskRequestsQueue({
         ...(activeTab === 'all' ? {} : { status: activeTab }),
         ...(pageParam === undefined ? {} : { cursor: pageParam }),
       });
-      if (!signal.aborted) recordTaskRequestReads(queryClient, page.items, startedAt);
+      if (!signal.aborted) recordTaskRequestReads(queryClient, page.items, order);
       return page;
     },
     getNextPageParam: (last) => (last.page?.has_more ? last.page.cursor : undefined),
@@ -215,12 +217,12 @@ export function useTaskRequestsQueue({
   const detailKey = detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId];
   const selectedDetail = useQuery({
     queryKey: detailKey,
-    queryFn: async ({ signal, queryKey }) => {
+    queryFn: async ({ signal }) => {
       const id = detailId as string;
-      const startedAt = startedRead(queryClient, queryKey);
+      const order = startTaskRequestRead();
       try {
         const item = await getTaskRequest(id, signal);
-        if (!signal.aborted) recordTaskRequestReads(queryClient, [item], startedAt, keepMissingSelection);
+        if (!signal.aborted) recordTaskRequestReads(queryClient, [item], order, keepMissingSelection);
         return item;
       } catch (error) {
         if (
@@ -414,8 +416,10 @@ export function useTaskRequestsQueue({
 
   const shown = items;
 
+  const isDecisionSessionCurrent = React.useMemo(() => captureApiSession(), []);
   const onDecisionComplete = React.useCallback(
     (updatedItem: TaskRequestDto) => {
+      if (!isDecisionSessionCurrent()) return;
       recordTaskRequestDecision(queryClient, updatedItem);
       queryClient.setQueryData(['task-request', updatedItem.id], updatedItem);
       // Patch each cached status according to membership, retaining all-tab order.
@@ -483,6 +487,7 @@ export function useTaskRequestsQueue({
     [
       managedSystem,
       queryClient,
+      isDecisionSessionCurrent,
       onSelectionChange,
       selectedId,
       items,

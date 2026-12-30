@@ -1,3 +1,4 @@
+import { fromConfirmed, useQueryReadResult } from '../../../lib/query/use-read';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { readErrorMessage } from '../../../lib/copy/rate-limit';
@@ -323,10 +324,14 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       onSelectionChange,
     },
   );
-  const detailQuery = useQuery({
-    ...taskDetailQueryOptions(selectedId),
-    enabled: selectedId !== null,
-  });
+  const detailOptions = taskDetailQueryOptions(selectedId);
+  const detailQuery = useQuery({ ...detailOptions, enabled: selectedId !== null });
+  const detailRead = useQueryReadResult(detailQuery, detailOptions);
+  function taskTarget(id: string) {
+    return fromConfirmed({ board: { confirmed: data.confirmedItems } }, ({ board }) =>
+      board.find((task) => task.id === id)) ??
+      fromConfirmed({ detailRead }, ({ detailRead }) => detailRead.id === id ? detailRead : undefined);
+  }
   React.useEffect(() => {
     const detail = detailQuery.data;
     const outOfScope =
@@ -461,18 +466,18 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     geometry.onDragEnd();
     const task = event.active.data.current?.task as TaskDto | undefined;
     const target = event.over?.id;
-    const willMove =
-      groupBy === 'status' && task && typeof target === 'string' && task.status !== target;
+    const decided = task && taskTarget(task.id);
+    const willMove = groupBy === 'status' && decided && typeof target === 'string' && decided.value.status !== target;
     // dnd-kit reads this state after the end-event commit.
     setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
     if (willMove) {
       const recoverRejection =
         event.activatorEvent instanceof KeyboardEvent
-          ? keyboardFocus.requestMove(task.id, target as TaskStatus)
+          ? keyboardFocus.requestMove(decided.value.id, target as TaskStatus)
           : null;
       // Per-invocation promises also settle when a newer mutation supersedes this one.
-      void mutation.mutateAsync({ task, status: target as TaskStatus }).catch(() => {
+      void mutation.mutateAsync({ task: decided, status: target as TaskStatus }).catch(() => {
         recoverRejection?.();
       });
     }
@@ -483,9 +488,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       : null;
   const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
-    const task =
-      items.find((item) => item.id === taskId) ??
-      (detailQuery.data?.id === taskId ? detailQuery.data : undefined);
+    const task = taskTarget(taskId);
     const nextStatus: Partial<Record<TaskStatus, TaskStatus>> = {
       backlog: 'todo',
       todo: 'doing',
@@ -494,7 +497,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       done: 'released',
       reopened: 'todo',
     };
-    const next = task && nextStatus[task.status];
+    const next = task && nextStatus[task.value.status];
     if (task && next) {
       keyboardFocus.replaceTask(taskId);
       mutation.mutate({ task, status: next });

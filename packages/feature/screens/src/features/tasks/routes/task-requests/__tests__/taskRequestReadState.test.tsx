@@ -4,13 +4,12 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it } from 'vitest';
 
-import { ApiError } from '../../../../../lib/api/types';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
-import { startedRead } from '../../../../../lib/query/refused-read';
 import {
   applyTaskRequestVocSource,
   recordTaskRequestDenial,
   recordTaskRequestReads,
+  startTaskRequestRead,
   useTaskRequestReadStates,
 } from '../taskRequestReadState';
 
@@ -52,24 +51,14 @@ function observe(client: QueryClient) {
 function pointRead(client: QueryClient, answer: () => TaskRequestDto | Promise<TaskRequestDto>) {
   return client.fetchQuery({
     queryKey: ['task-request', row.id],
-    queryFn: async ({ queryKey }) => {
-      const startedAt = startedRead(client, queryKey);
+    queryFn: async () => {
+      const order = startTaskRequestRead();
       const item = await answer();
-      recordTaskRequestReads(client, [item], startedAt, true);
+      recordTaskRequestReads(client, [item], order, true);
       return item;
     },
     retry: false,
   });
-}
-
-async function learnRoleChange(client: QueryClient) {
-  await expect(client.fetchQuery({
-    queryKey: ['independent-summary'],
-    queryFn: async () => {
-      throw new ApiError(403, { code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } });
-    },
-    retry: false,
-  })).rejects.toMatchObject({ status: 403 });
 }
 
 it('retains the latest drawer title and source masking after ordinary query expiry', async () => {
@@ -83,30 +72,18 @@ it('retains the latest drawer title and source masking after ordinary query expi
   expect(applyTaskRequestVocSource(row, result.current).source).toBeUndefined();
 });
 
-it('removes the drawing copy when the listener learns of a role change', async () => {
+it('keeps a same-role denial when an older read completes after it', async () => {
   const client = createFeatureQueryClient();
+  let finish!: (item: TaskRequestDto) => void;
+  const read = pointRead(client, () => new Promise(resolve => { finish = resolve; }));
   recordTaskRequestDenial(client, row.id);
-  await pointRead(client, () => redacted);
-  const { result } = observe(client);
-  expect(result.current?.latest?.item.requested_outcome).toBe('Current title');
 
-  await learnRoleChange(client);
-
-  await waitFor(() => expect(result.current?.latest).toBeUndefined());
-});
-
-it('does not publish a point answer that started before the role change', async () => {
-  const client = createFeatureQueryClient();
-  recordTaskRequestDenial(client, row.id);
-  let resolveDelayed!: (item: TaskRequestDto) => void;
-  const delayed = new Promise<TaskRequestDto>((resolve) => { resolveDelayed = resolve; });
-  const read = pointRead(client, () => delayed);
-  const { result } = observe(client);
-
-  await learnRoleChange(client);
-  resolveDelayed(redacted);
+  finish(row);
   await read;
-
-  await waitFor(() => expect(result.current?.denied).toBe(true));
+  const { result } = observe(client);
+  expect(result.current?.denied).toBe(true);
   expect(result.current?.latest).toBeUndefined();
+
+  await pointRead(client, () => redacted);
+  await waitFor(() => expect(result.current?.latest?.item).toEqual(redacted));
 });

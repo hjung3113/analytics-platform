@@ -61,7 +61,6 @@ src/features/tasks/routes/TaskListScreen.tsx 2
 src/features/tasks/useTaskAssigneeCandidates.ts 1
 src/features/voc-cluster/components/detail/VocClusterListShell.tsx 1
 src/features/voc-cluster/components/modals/CreateClusterModal.tsx 2
-src/features/voc-cluster/hooks/useCandidatePeers.ts 1
 src/features/voc-cluster/hooks/useVocClusterList.ts 1
 src/features/voc/components/compose/useVocComposeController.ts 3
 src/features/voc/components/detail/useVocDetailPanelController.ts 2

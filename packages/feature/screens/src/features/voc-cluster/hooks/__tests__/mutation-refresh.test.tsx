@@ -47,6 +47,6 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
   const key = ['voc-clusters', { managedSystemId: other }];
   client.setQueryData<unknown>(key, { items: [] });
   const { result } = renderHook(() => useMutation(), { wrapper });
-  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), vocId: other }); });
+  await act(async () => { await result.current.mutateAsync({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }); });
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });

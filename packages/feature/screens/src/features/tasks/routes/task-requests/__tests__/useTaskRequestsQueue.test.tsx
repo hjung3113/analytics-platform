@@ -1,3 +1,4 @@
+import { configureApiClient } from '../../../../../lib/api/client';
 import * as api from '../../../../../lib/api';
 import { useMe } from '../../../../../lib/auth/useMe';
 import { taskRequestPage } from '../../../../../test/task-request-pages';
@@ -438,4 +439,24 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
       [candidateTeamId]: { name: '후보팀' },
     });
   });
+});
+
+it('keeps an old queue decision receipt out of a newer session cache', async () => {
+  let current = true;
+  configureApiClient({ basePath: '', isSessionCurrent: () => current });
+  try {
+    fetchTaskRequestsMock.mockResolvedValue({ items: [taskRequest] });
+    resolveActorsMock.mockResolvedValue({ actors: [], teams: [] });
+    const { result, queryClient: client } = renderQueue();
+    await waitFor(() => expect(result.current.selected?.id).toBe(taskRequest.id));
+    const complete = result.current.onDecisionComplete;
+    current = false;
+    client.clear();
+    const currentItem = { ...taskRequest, requested_outcome: 'Current generation' };
+    client.setQueryData(['task-request', taskRequest.id], currentItem);
+    act(() => complete({ ...taskRequest, status: 'approved' }));
+    expect(client.getQueryData(['task-request', taskRequest.id])).toEqual(currentItem);
+  } finally {
+    configureApiClient({ basePath: '' });
+  }
 });

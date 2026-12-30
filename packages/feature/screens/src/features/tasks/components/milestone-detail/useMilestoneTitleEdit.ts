@@ -1,3 +1,4 @@
+import { fromConfirmed, type Decided } from '../../../../lib/query/use-read';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { updateMilestone } from '../../../../lib/api/milestones';
@@ -11,6 +12,7 @@ type TitleDraft = { id: string; session: symbol; text: string; originalTitle: st
 export function useMilestoneTitleEdit(
   milestoneId: string,
   milestone: MilestoneDetailDto | undefined,
+  target: Decided<MilestoneDetailDto> | undefined,
 ) {
   const queryClient = useQueryClient();
   // B2e — title-only edit. Managed System is a create-only field (A3/A8) and
@@ -47,19 +49,19 @@ export function useMilestoneTitleEdit(
     });
   }
 
-  const titleMutation = useMutation<MilestoneDto, Error, { id: string; title: string; ifMatch: string; session: symbol }>({
-    mutationFn: async ({ id, title, ifMatch }) =>
+  const titleMutation = useMutation<MilestoneDto, Error, { target: Decided<{ id: string; ifMatch: string }>; title: string; session: symbol }>({
+    mutationFn: async ({ target: { value: { id, ifMatch } }, title }) =>
       updateMilestone(
         id,
         { title },
         { ifMatch, idempotencyKey: mintIdempotencyKey() },
       ),
-    onSuccess: async (_, { id, session }) => {
+    onSuccess: async (_, { target: { value: { id } }, session }) => {
       reconcileTitleDraft(session);
       await queryClient.invalidateQueries({ queryKey: ['milestone', id] });
       await queryClient.invalidateQueries({ queryKey: ['milestones'] });
     },
-    onError: async (err, { id, session }) => {
+    onError: async (err, { target: { value: { id } }, session }) => {
       if (err instanceof ApiError && err.status === 409 && err.code === 'conflict.stale_write') {
         // Stale If-Match: the server row wins. Drop the typed title, refetch,
         // and show the stored title — never layer the draft over it.
@@ -72,10 +74,10 @@ export function useMilestoneTitleEdit(
   });
 
   function startTitleEdit(statusMutationPending: boolean): void {
-    if (milestone === undefined || titleMutation.isPending || statusMutationPending) return;
+    if (target === undefined || titleMutation.isPending || statusMutationPending) return;
     setDraft({
-      id: milestoneId, session: Symbol(), text: milestone.title, originalTitle: milestone.title,
-      version: milestone.updated_at, error: null,
+      id: milestoneId, session: Symbol(), text: target.value.title, originalTitle: target.value.title,
+      version: target.value.updated_at, error: null,
     });
   }
 
@@ -88,16 +90,21 @@ export function useMilestoneTitleEdit(
     // sent while a status change is in flight would be 409-cleared the
     // moment the status write commits. The disabled Save button and this
     // guard (Enter submits the form too) both refuse the race.
-    if (milestone === undefined || draft === null || titleMutation.isPending || statusMutationPending) return;
+    if (target === undefined || draft === null || titleMutation.isPending || statusMutationPending) return;
     const title = draft.text.trim();
     if (title === '') {
       setTitleError('제목을 입력해 주세요.');
       return;
     }
-    titleMutation.mutate({ id: milestoneId, title, ifMatch: draft.version, session: draft.session });
+    const writeTarget = fromConfirmed({ milestone: { confirmed: target.value } }, ({ milestone }) => ({
+      id: milestone.id,
+      ifMatch: draft.version,
+    }));
+    if (writeTarget) titleMutation.mutate({ target: writeTarget, title, session: draft.session });
   }
 
   return {
+    canEditTitle: target !== undefined,
     editingTitle: draft !== null,
     titleDraft: draft?.text ?? '',
     setTitleDraft: (text: string) => updateDraft(draft?.session, (current) => ({ ...current, text })),

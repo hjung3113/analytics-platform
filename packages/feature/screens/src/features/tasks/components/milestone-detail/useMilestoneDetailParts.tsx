@@ -1,3 +1,4 @@
+import { fromConfirmed, useQueryReadResult } from '../../../../lib/query/use-read';
 import { getMilestone } from '../../../../lib/api/milestones';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
@@ -53,8 +54,9 @@ export function useMilestoneDetailParts({
   onTitleDirtyChange,
 }: MilestoneDetailPanelProps): MilestoneDetailParts {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const queryKey = ['milestone', milestoneId] as const;
   const milestoneQuery = useQuery({
-    queryKey: ['milestone', milestoneId] as const,
+    queryKey,
     queryFn: ({ signal }) => getMilestone(milestoneId, signal),
     staleTime: 30 * 1000,
   });
@@ -69,8 +71,11 @@ export function useMilestoneDetailParts({
       ? formatRecordDocumentTitle({ displayId: milestone.display_id, title: milestone.title })
       : null,
   );
-  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone);
-  const statusEdit = useMilestoneStatusEdit({ milestone, titleEdit });
+  const read = useQueryReadResult(milestoneQuery, { queryKey });
+  const target = denied ? undefined : fromConfirmed({ read }, ({ read: detail }) =>
+    detail.id === milestoneId ? detail : undefined);
+  const titleEdit = useMilestoneTitleEdit(milestoneId, milestone, target);
+  const statusEdit = useMilestoneStatusEdit({ target, titleEdit });
   const { titleDirty, discardTitleEdit } = titleEdit;
   React.useLayoutEffect(() => {
     onTitleDirtyChange?.(titleDirty);

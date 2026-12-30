@@ -4,7 +4,6 @@ import { expect, it } from 'vitest';
 import { ME_QUERY_KEY, meBridgeQueryOptions } from '../../api/me';
 import { ApiError } from '../../api/types';
 import { createFeatureQueryClient } from '../query-client';
-import { settleRefused } from '../refused-read';
 
 const refused = new ApiError(403, { code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } });
 const outage = new ApiError(503, { code: 'internal.unexpected', message: 'Unavailable' });
@@ -48,190 +47,26 @@ const settle = async () => {
   for (let step = 0; step < 12; step++) await Promise.resolve();
 };
 
-it.each([1, 16, 101, 258, 1021])('retires independently read answers after a role change (seed %i)', async (seed) => {
+it('joins the /me reread triggered by independent role-required refusals', async () => {
   const client = createFeatureQueryClient();
   let role = 'developer';
-  let unavailable = false;
-  const identity = endpoint(() => {
-    if (unavailable) throw outage;
-    return { actor: { role_level: role } };
-  });
+  const identity = endpoint(() => ({ actor: { role_level: role } }));
   const me = new QueryObserver(client, { ...meBridgeQueryOptions(), queryFn: identity.queryFn, retry: false });
-  const summary = endpoint(() => {
-    if (role === 'user') throw refused;
-    return 'summary';
-  });
-  const read = (name: string) => endpoint(() => {
-    if (unavailable) throw outage;
-    return name;
-  });
-  const filtered = read('filtered summary');
-  const dashboard = read('dashboard');
-  const pages = read('pages');
-  const observer = (key: string, source: ReturnType<typeof read>) => new QueryObserver(client, {
-    queryKey: [key], queryFn: source.queryFn, retry: false,
-  });
-  const summaryRead = observer('summary', summary);
-  const filteredRead = observer('filtered', filtered);
-  const dashboardRead = observer('dashboard', dashboard);
-  const pageRead = new InfiniteQueryObserver(client, {
-    queryKey: ['pages'], queryFn: pages.queryFn, retry: false, initialPageParam: 0,
-    getNextPageParam: (_page, loaded) => loaded.length,
-  });
-  const stop = [me, summaryRead, filteredRead, dashboardRead, pageRead].map((query) => query.subscribe(() => {}));
-  const peers = [
-    { source: filtered, key: ['filtered'], refresh: () => filteredRead.refetch() },
-    { source: dashboard, key: ['dashboard'], refresh: () => dashboardRead.refetch() },
-    { source: pages, key: ['pages'], refresh: () => pageRead.refetch() },
-  ];
+  const stop = me.subscribe(() => {});
   try {
-    for (const source of [identity, summary, filtered, dashboard, pages]) source.deliver();
+    identity.deliver();
     await settle();
-    for (const peer of peers) expect(client.getQueryData(peer.key)).toBeDefined();
-
     role = 'user';
-    if (seed % 2 === 0) {
-      void me.refetch();
-      identity.deliver();
-    } else {
-      void summaryRead.refetch();
-      summary.deliver();
-    }
+    await Promise.all(['summary', 'detail'].map((key) =>
+      client.fetchQuery({ queryKey: [key], queryFn: async () => { throw refused; } }).catch(() => undefined)));
+    expect(identity.requests).toBe(2);
+    identity.deliver();
     await settle();
-
-    unavailable = true;
-    // Each endpoint settles independently. An explicit refresh also exposes the stale-answer bug on HEAD.
-    let state = seed;
-    const unsettled = [...peers];
-    while (unsettled.length) {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-      const peer = unsettled.splice(state % unsettled.length, 1)[0];
-      if (!peer) throw new Error('Missing peer');
-      expect(client.getQueryData(peer.key)).toBeDefined();
-      expect(peer.source.waiting).toBe(1);
-      peer.source.serve();
-      peer.source.deliver();
-      await settle();
-      expect(client.getQueryData(peer.key)).toBeUndefined();
-    }
-
-    for (const source of [identity, summary, filtered, dashboard, pages]) source.deliver();
-    await settle();
-    expect(client.getQueryData(ME_QUERY_KEY)).toBeDefined();
-    const requestCount = [identity, summary, filtered, dashboard, pages].map((source) => source.requests);
-    expect([identity, summary, filtered, dashboard, pages].map((source) => source.waiting)).toEqual([0, 0, 0, 0, 0]);
-    await settle();
-    expect([identity, summary, filtered, dashboard, pages].map((source) => source.requests)).toEqual(requestCount);
-  } finally {
-    for (const unsubscribe of stop) unsubscribe();
-    client.clear();
-  }
-});
-
-it('replaces a pre-change first answer even if the server served it before the role change', async () => {
-  const client = createFeatureQueryClient();
-  const source = endpoint(() => 'old');
-  const key = ['detail'];
-  const detail = new QueryObserver(client, { queryKey: key, queryFn: source.queryFn, retry: false });
-  const stop = detail.subscribe(() => {});
-  try {
-    source.serve();
-    await client.fetchQuery({
-      queryKey: ['refused-on-first-read'],
-      queryFn: async () => { throw refused; },
-      retry: false,
-    }).catch(() => undefined);
-    source.deliver();
-    await settle();
-    expect(client.getQueryData(key)).toBeUndefined();
-    expect(source.requests).toBe(2);
+    expect(client.getQueryData(ME_QUERY_KEY)).toEqual({ actor: { role_level: 'user' } });
+    await client.fetchQuery({ queryKey: ['summary'], queryFn: async () => { throw refused; } }).catch(() => undefined);
+    expect(identity.requests).toBe(2);
   } finally {
     stop();
-    client.clear();
-  }
-});
-
-it('rechecks an older list when load more interrupts its full read', async () => {
-  const client = createFeatureQueryClient();
-  let failed = false;
-  const pages = endpoint(() => {
-    if (failed) throw outage;
-    return 'row';
-  });
-  const key = ['pages'];
-  const list = new InfiniteQueryObserver(client, {
-    queryKey: key, queryFn: pages.queryFn, retry: false, initialPageParam: 0,
-    getNextPageParam: (_page, loaded) => loaded.length,
-  });
-  const stop = list.subscribe(() => {});
-  try {
-    pages.deliver();
-    await settle();
-    await client.fetchQuery({
-      queryKey: ['refused-in-query-fn'],
-      queryFn: async () => {
-        const query = client.getQueryCache().find({ queryKey: ['refused-in-query-fn'] });
-        if (!query) throw new Error('Missing query');
-        settleRefused(query, refused);
-        throw refused;
-      },
-      retry: false,
-    }).catch(() => undefined);
-    expect(pages.requests).toBe(2);
-    const more = list.fetchNextPage();
-    pages.deliver();
-    await more;
-    await settle();
-    expect(list.getCurrentResult().data?.pages).toEqual(['row', 'row']);
-    expect(pages.requests).toBe(4);
-    failed = true;
-    pages.deliver();
-    await settle();
-    expect(list.getCurrentResult().data).toBeUndefined();
-  } finally {
-    stop();
-    client.clear();
-  }
-});
-
-it('coalesces a repeatedly refused first read and a reset that replaces its recheck', async () => {
-  const client = createFeatureQueryClient();
-  const first = endpoint(() => { throw refused; });
-  let selectedRefused = false;
-  const selected = endpoint(() => {
-    if (selectedRefused) throw refused;
-    return 'selected';
-  });
-  const dashboard = endpoint(() => 'dashboard');
-  const watch = (key: string, source: typeof dashboard) =>
-    new QueryObserver(client, { queryKey: [key], queryFn: source.queryFn, retry: false })
-      .subscribe(() => {});
-  const stops = [watch('first', first), watch('selected', selected), watch('dashboard', dashboard)];
-  try {
-    selected.deliver();
-    dashboard.deliver();
-    await settle();
-
-    first.deliver();
-    await settle();
-    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 2, 2]);
-
-    dashboard.deliver();
-    first.deliver();
-    await settle();
-    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 2, 2]);
-
-    selectedRefused = true;
-    const reset = client.resetQueries({ queryKey: ['selected'], exact: true });
-    selected.deliver();
-    await reset;
-    await settle();
-    expect(client.getQueryData(['selected'])).toBeUndefined();
-    expect(client.getQueryData(['dashboard'])).toBe('dashboard');
-    expect([first.requests, selected.requests, dashboard.requests]).toEqual([2, 3, 2]);
-    expect([first.waiting, selected.waiting, dashboard.waiting]).toEqual([0, 0, 0]);
-  } finally {
-    for (const stop of stops) stop();
     client.clear();
   }
 });
@@ -275,15 +110,14 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return Math.floor((state / 0x100000000) * max);
   };
-  let role = 'developer';
-  let epoch = 0;
+  const role = 'user';
   let up = true;
   const watch = (name: string, getAnswer: () => void, infinite = false) => {
-    const source = endpoint<Answer>((startedAt) => {
+    const source = endpoint<Answer>(() => {
       if (!up) throw outage;
       getAnswer();
-      return { startedAt, actor: { role_level: role } };
-    }, () => epoch);
+      return { startedAt: 0, actor: { role_level: role } };
+    });
     const base = { queryKey: [name], queryFn: source.queryFn, retry: false, staleTime: 0 };
     const observation = infinite
       ? new InfiniteQueryObserver(client, { ...base, initialPageParam: 0, getNextPageParam: (_page, pages) => pages.length })
@@ -304,11 +138,11 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
     };
   };
   const identity = watch('me', () => {});
-  const summary = watch('summary', () => { if (role === 'user') throw refused; });
+  const summary = watch('summary', () => { throw refused; });
   const filtered = watch('filtered summary', () => {});
   const pages = watch('pages', () => {}, true);
   const dashboard = watch('dashboard', () => {});
-  const detail = watch('detail', () => { if (role === 'user') throw missing; });
+  const detail = watch('detail', () => { throw missing; });
   const record = watch('public record', () => {});
   const child = watch('child', () => { throw scopeRefused; });
   const readers = [summary, filtered, pages, dashboard, detail, record, child];
@@ -323,19 +157,6 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
     }
     expect(allReaders.map(({ source }) => source.waiting)).toEqual(allReaders.map(() => 0));
   };
-  const shownAtChange = new Set<typeof summary>();
-  const verify = () => {
-    for (const reader of readers) {
-      if (!reader.watched) continue;
-      const { data, fetchStatus } = reader.answer;
-      const answers = data === undefined ? [] : 'pages' in data ? data.pages : [data];
-      if (answers.some((answer) => answer.startedAt < epoch)) {
-        expect(shownAtChange.has(reader)).toBe(true);
-        expect(fetchStatus).not.toBe('idle');
-      }
-    }
-  };
-
   try {
     for (const reader of allReaders) reader.mount();
     await drain();
@@ -353,38 +174,20 @@ it.each([1, 5, 17, 59, 101, 258, 1021, 3229])('obeys read retention across gener
     up = true;
 
     for (let step = 0; step < 72; step++) {
-      if (step === 12 || step === 48) {
-        up = true;
-        // Deliver /me's role transition as its own event. Ordinary 403/404
-        // outcomes after it do not communicate a second loss.
-        await drain();
-        role = step === 12 ? 'user' : 'developer';
-        epoch++;
-        shownAtChange.clear();
-        for (const reader of readers) {
-          if (reader.watched && reader.answer.data !== undefined) shownAtChange.add(reader);
-        }
-        identity.refresh();
-        identity.source.serve();
-        identity.source.deliver();
-      } else {
-        const reader = readers[next(readers.length)];
-        if (!reader) throw new Error('Missing reader');
-        switch (next(9)) {
-          case 0: reader.mount(); break;
-          case 1: reader.leave(); shownAtChange.delete(reader); break;
-          case 2: if (reader.watched) reader.refresh(); break;
-          case 3: if (pages.watched) pages.more(); break;
-          case 4: up = !up; break;
-          case 5: reader.source.serve(); break;
-          default: reader.source.deliver(); break;
-        }
+      const reader = readers[next(readers.length)];
+      if (!reader) throw new Error('Missing reader');
+      switch (next(9)) {
+        case 0: reader.mount(); break;
+        case 1: reader.leave(); break;
+        case 2: if (reader.watched) reader.refresh(); break;
+        case 3: if (pages.watched) pages.more(); break;
+        case 4: up = !up; break;
+        case 5: reader.source.serve(); break;
+        default: reader.source.deliver(); break;
       }
       await settle();
-      verify();
     }
     await drain();
-    verify();
     const stopped = counts();
     await settle();
     expect(counts()).toEqual(stopped);

@@ -1,4 +1,4 @@
-import { fromConfirmed } from '../../../../lib/query/use-read';
+import { type Decided, fromConfirmed } from '../../../../lib/query/use-read';
 import { RereadFailedNotice, rereadFailure } from '../../../../components/RereadFailedNotice';
 import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 // VOC Cluster detail panel: detail query, role gate, Execution / Members /
@@ -203,8 +203,8 @@ export function useClusterDetailParts({
     });
   }
 
-  function handleRemoveMember(vocId: string) {
-    if (!draftTarget || !confirmed?.members?.some((member) => member.voc_id === vocId)) return;
+  function handleRemoveMember(vocId: Decided<string>) {
+    if (!draftTarget) return;
     removeMemberMutation.mutate(
       { cluster: draftTarget, vocId },
       {
@@ -421,22 +421,24 @@ export function useClusterDetailParts({
                     ? undefined
                     : 'overflow-hidden rounded-md border border-border-subtle bg-surface-card'}
                 >
-                  {(membersExpanded ? members : members.slice(0, 4)).map((member, i, visible) => (
-                    <VocClusterMemberRow
+                  {(membersExpanded ? members : members.slice(0, 4)).map((member, i, visible) => {
+                    const vocId = fromConfirmed({ detail: { confirmed } }, ({ detail }) =>
+                      detail.members?.find((entry) => entry.voc_id === member.voc_id)?.voc_id);
+                    return <VocClusterMemberRow
                       key={member.voc_id}
                       member={member}
                       embedded={embedded}
                       last={i === visible.length - 1}
                       canRemove={canMutate && data.status === 'draft'}
-                      removeDisabled={draftTarget === undefined || !confirmed?.members?.some(({ voc_id }) => voc_id === member.voc_id)}
-                      onRemove={() => handleRemoveMember(member.voc_id)}
+                      removeDisabled={draftTarget === undefined || vocId === undefined}
+                      onRemove={() => { if (vocId) handleRemoveMember(vocId); }}
                       removeButtonRef={memberRemoveFocus}
                       isRemoving={
                         removeMemberMutation.isPending &&
-                        removeMemberMutation.variables?.vocId === member.voc_id
+                        removeMemberMutation.variables?.vocId.value === member.voc_id
                       }
-                    />
-                  ))}
+                    />;
+                  })}
                   {members.length > 4 && (
                     <div className={cn('border-t border-border-subtle', !embedded && 'px-4')}>
                       <Button

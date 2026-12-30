@@ -39,7 +39,7 @@ vi.mock('../../../hooks/useConfirmCluster', () => ({
 }));
 vi.mock('../../../hooks/useRemoveClusterMember', () => ({
   useRemoveClusterMember: () => ({
-    mutate: ({ vocId }: { vocId: string }) => state.onMutate(vocId),
+    mutate: ({ vocId }: { vocId: { value: string } }) => state.onMutate(vocId.value),
     isPending: false,
     variables: undefined,
   }),

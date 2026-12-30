@@ -1,5 +1,5 @@
 import { fromConfirmed } from '../../../../../lib/query/use-read';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const modalState = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const modalState = vi.hoisted(() => ({
     reporter_facing_status: string;
   }>,
   mutateAsync: vi.fn(),
+  failed: false,
   data: undefined as undefined | { pages: Array<{ candidates: unknown[]; page: object }> },
 }));
 
@@ -20,9 +21,13 @@ vi.mock('../../../hooks/useAddClusterMember', () => ({
 
 vi.mock('../../../hooks/useCandidatePeers', () => ({
   useCandidatePeers: () => ({
-    data: modalState.data,
-    isLoading: false,
-    isError: false,
+    shown: modalState.data,
+    confirmed: modalState.failed ? undefined : modalState.data,
+    isPending: false,
+    isFetching: false,
+    failed: false,
+    rereadFailed: modalState.failed,
+    refetch: vi.fn(),
     hasNextPage: false,
     isFetchingNextPage: false,
     isFetchNextPageError: false,
@@ -36,6 +41,8 @@ const candidateId = '60000000-0000-0000-0000-000000000006';
 
 describe('AddVocModal candidate identity', () => {
   beforeEach(() => {
+    modalState.failed = false;
+    modalState.mutateAsync.mockClear();
     modalState.candidates = [
       {
         voc_id: candidateId,
@@ -90,5 +97,20 @@ describe('AddVocModal candidate identity', () => {
 
     expect(screen.getByText('VOC · 결제 실패 · 접수됨')).toBeInTheDocument();
     expect(screen.queryByText(/미지정/)).not.toBeInTheDocument();
+  });
+
+  it('keeps a candidate visible during an outage and waits for confirmation before adding it', () => {
+    const props = { open: true, clusterId: 'cluster-1', writeTarget: fromConfirmed({}, () => 'cluster-1'), onClose: vi.fn() };
+    const { rerender } = render(<AddVocModal {...props} />);
+    const add = screen.getByRole('button', { name: 'VOC 추가' });
+    modalState.failed = true;
+    rerender(<AddVocModal {...props} />);
+    expect(screen.getByRole('button', { name: 'VOC 추가' })).toBe(add);
+    fireEvent.click(add);
+    expect(modalState.mutateAsync).not.toHaveBeenCalled();
+    modalState.failed = false;
+    rerender(<AddVocModal {...props} />);
+    fireEvent.click(add);
+    expect(modalState.mutateAsync).toHaveBeenCalledOnce();
   });
 });

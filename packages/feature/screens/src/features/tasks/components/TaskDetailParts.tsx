@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../lib/query/use-read';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ProgressNotesSection } from '../../cross-system/progress-notes/ProgressNotesSection';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
@@ -226,6 +227,7 @@ export function useTaskDetailParts({
   // Task's Managed System — the same rule behind the responsibility editor.
   const canManageAssignment =
     canWriteNotes && (confirmedRole === 'admin' || confirmedRole === 'developer');
+  const statusTarget = canManageAssignment ? fromConfirmed({ taskQuery }, ({ taskQuery: task }) => task.id === taskId ? task : undefined) : undefined;
   const statusPermissionReasonId = React.useId();
   const showStatusPermissionReason =
     me !== undefined && notesManageQuery.isSuccess && !canManageAssignment;
@@ -366,9 +368,9 @@ export function useTaskDetailParts({
                 <div className="flex flex-col gap-1">
                   <Select
                     value={task.status}
-                    disabled={!canManageAssignment || statusTransition.isPending}
+                    disabled={!statusTarget || statusTransition.isPending}
                     onValueChange={(status) => {
-                      if (canManageAssignment) statusTransition.mutate({ task, status: status as TaskStatus });
+                      if (statusTarget) statusTransition.mutate({ task: statusTarget, status: status as TaskStatus });
                     }}
                   >
                     <SelectTrigger

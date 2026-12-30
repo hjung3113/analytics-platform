@@ -36,9 +36,12 @@ vi.mock('../../../hooks/useAddClusterMember', () => ({
 }));
 vi.mock('../../../hooks/useCandidatePeers', () => ({
   useCandidatePeers: () => ({
-    data: emptyCandidates,
-    isLoading: false,
-    isError: false,
+    shown: emptyCandidates,
+    confirmed: emptyCandidates,
+    isPending: false,
+    isFetching: false,
+    failed: false,
+    rereadFailed: false,
     hasNextPage: false,
     isFetchingNextPage: false,
     isFetchNextPageError: false,

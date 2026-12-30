@@ -1,3 +1,4 @@
+import { fromConfirmed, type Decided } from '../../../../lib/query/use-read';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -110,6 +111,10 @@ export function ClusterSuggestionSession({
     return rows;
   }, [items, undos]);
   const item = items.find((candidate) => candidate.id === selectedId) ?? null;
+  const reviewed = item && !readError && !blocked.has(reviewedFingerprint(item))
+    ? fromConfirmed({ query }, ({ query: confirmed }) =>
+        confirmed.items.find((candidate) => reviewedFingerprint(candidate) === reviewedFingerprint(item)))
+    : undefined;
 
   useEffect(() => {
     alive.current = true;
@@ -204,13 +209,12 @@ export function ClusterSuggestionSession({
   );
   const actOn = useCallback(
     async (
-      action: 'confirm' | 'discard' | 'restore',
-      captured: ReviewedSuggestion,
-      undo?: UndoRecord,
+      ...args: [action: 'confirm' | 'discard', target: Decided<ReviewedSuggestion>] | [action: 'restore', undo: UndoRecord]
     ) => {
+      const [action, input] = args;
+      const undo = action === 'restore' ? input : undefined;
+      const captured = action === 'restore' ? input.item : input.value;
       if (locks.current.has(captured.id)) return;
-      if (action === 'restore' && !undo) return;
-      if (action !== 'restore' && (readError || blocked.has(reviewedFingerprint(captured)))) return;
       if (undo && Date.now() >= Date.parse(undo.result.undo_until)) {
         setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
         return;
@@ -229,7 +233,7 @@ export function ClusterSuggestionSession({
       try {
         const intent = { id: captured.id, idempotencyKey: key, actorContext };
         if (action === 'confirm') {
-          const result = await confirmSuggestion({ ...intent, body: reviewedBody(captured) });
+          const result = await confirmSuggestion({ ...intent, target: input });
           if (!alive.current) return;
           removePair(captured.id);
           setSelectedId(null);
@@ -254,7 +258,7 @@ export function ClusterSuggestionSession({
         } else if (action === 'discard') {
           const result = await discardSuggestion({
             ...intent,
-            body: { expected_revision: captured.revision },
+            target: input,
           });
           if (!alive.current) return;
           setRemoved((current) => new Set(current).add(captured.id));
@@ -324,9 +328,7 @@ export function ClusterSuggestionSession({
       }
     },
     [
-      readError,
       actorContext,
-      blocked,
       rows,
       items,
       confirmSuggestion,
@@ -384,7 +386,7 @@ export function ClusterSuggestionSession({
                   } else undoNodes.current.delete(row.item.id);
                 }}
                 onClick={() => {
-                  if (!pending.has(row.item.id)) void actOn('restore', row.item, row.undo);
+                  if (!pending.has(row.item.id)) void actOn('restore', row.undo);
                 }}
               >
                 {COPY.undo}
@@ -426,12 +428,12 @@ export function ClusterSuggestionSession({
           noticeId={noticeId}
           fallbackRef={listNode}
           pending={item ? pending.has(item.id) : false}
-          blocked={readError || (item ? blocked.has(reviewedFingerprint(item)) : false)}
+          blocked={!reviewed}
           onConfirm={() => {
-            if (item) void actOn('confirm', item);
+            if (reviewed) void actOn('confirm', reviewed);
           }}
           onDiscard={() => {
-            if (item) void actOn('discard', item);
+            if (reviewed) void actOn('discard', reviewed);
           }}
           onClose={() => {
             setSelectedId(null);
@@ -441,7 +443,7 @@ export function ClusterSuggestionSession({
           onReload={() => void refetch()}
         />
       ) : null,
-    [item, notice, noticeId, readDenied, pending, blocked, readError, actOn, refetch, setNotice],
+    [item, notice, noticeId, readDenied, pending, reviewed, actOn, refetch, setNotice],
   );
   const count = query.shown?.available === true && !readDenied
     ? items.filter((entry) => !undos.some((undo) => undo.item.id === entry.id)).length

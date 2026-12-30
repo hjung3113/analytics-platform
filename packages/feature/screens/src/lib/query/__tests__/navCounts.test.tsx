@@ -116,11 +116,11 @@ const mutationCases: MutationCase[] = [
   mutationCase('Confirm VOC Cluster', useConfirmCluster, confirmedFixture('10000000-0000-4000-8000-000000000002')),
   mutationCase('Add VOC Cluster member', useAddClusterMember, {
     cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
-    vocId: '10000000-0000-4000-8000-000000000001',
+    vocId: confirmedFixture('10000000-0000-4000-8000-000000000001'),
   }),
   mutationCase('Remove VOC Cluster member', useRemoveClusterMember, {
     cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
-    vocId: '10000000-0000-4000-8000-000000000001',
+    vocId: confirmedFixture('10000000-0000-4000-8000-000000000001'),
   }),
   mutationCase('Link Finding to VOC Cluster', useLinkExistingFindingToVocCluster, {
     cluster: confirmedFixture('10000000-0000-4000-8000-000000000002'),
@@ -154,7 +154,7 @@ const mutationCases: MutationCase[] = [
   mutationCase(
     'Confirm VOC Cluster recommendation',
     () => useConfirmVocRecommendation('10000000-0000-4000-8000-000000000001'),
-    '10000000-0000-4000-8000-000000000005',
+    confirmedFixture('10000000-0000-4000-8000-000000000005'),
   ),
 ];
 

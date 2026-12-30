@@ -23,7 +23,7 @@ export function MilestonePropertiesPresenter({
   statusEdit: UseMilestoneStatusEditResult;
 }) {
   const { titleMutation } = titleEdit;
-  const { statusError, statusMutation, handleStatusChange } = statusEdit;
+  const { statusError, statusMutation, handleStatusChange, canChangeStatus } = statusEdit;
 
   return (
     <div className="mb-8">
@@ -35,7 +35,7 @@ export function MilestonePropertiesPresenter({
           <span className="flex flex-wrap items-center gap-2">
             <Select
               value={milestone.status}
-              disabled={statusMutation.isPending || titleMutation.isPending}
+              disabled={!canChangeStatus || statusMutation.isPending || titleMutation.isPending}
               onValueChange={(value) => handleStatusChange(value, titleMutation.isPending)}
             >
               <SelectTrigger

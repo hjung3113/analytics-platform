@@ -26,7 +26,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - When the same override or hard-coded value repeats, add a shared token, variant or component instead of repeating it.
 - The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- The query cache listener owns retention. Refusals withdraw their answers. A role change ages fetched data, kept only while watched and awaiting its own full read. A full fetch after the change renews it. Passing failures keep current data and identity. Only a fetch confirms data.
+- The query cache listener owns retention. Refusals withdraw their answers. A confirmed /me role change starts a new bridge session generation and ends the previous cache, reads and screen copies. Passing failures keep current data and identity. Only a fetch confirms data.
 - `apiRequest` checks the ID of parsed GET answers for UUID paths. Readers with opaque IDs check them in their parser.
 - Draw `shown` and group retry in `ReadContentRegion`. Preserve its links, independent reads, selection, address, focus and drafts. Keep hooks outside drawing callbacks.
 - Controls and handlers share one armed action from confirmed reads and permissions. Undo uses the user's own write snapshot. Test writes during failed re-reads.

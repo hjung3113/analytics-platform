@@ -11,7 +11,7 @@ import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/r
 
 export interface RemoveClusterMemberVariables {
   cluster: Decided<string>;
-  vocId: string;
+  vocId: Decided<string>;
 }
 
 export function useRemoveClusterMember(): UseMutationResult<
@@ -22,7 +22,7 @@ export function useRemoveClusterMember(): UseMutationResult<
   const qc = useQueryClient();
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- the response/value type is intentionally void here (the former Biome rule allowed void call-site type arguments)
   return useMutation<void, ApiError, RemoveClusterMemberVariables>({
-    mutationFn: async ({ cluster: { value: clusterId }, vocId }) => {
+    mutationFn: async ({ cluster: { value: clusterId }, vocId: { value: vocId } }) => {
       await apiClient('DELETE', apiPath`/voc-clusters/${clusterId}/vocs/${vocId}`);
     },
     onSuccess: async (_data, { cluster: { value: clusterId } }) => {

@@ -676,3 +676,38 @@ it('keeps the approved drawer open for conversion after the pending queue settle
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('focus')).toBe(MISSING));
   expect(screen.getByRole('dialog', { name: refreshedNext.requested_outcome })).toBe(drawer);
 });
+
+it('retires the opened queue copy when a new role sees a partial queue and the detail read fails', async () => {
+  const fetch = vi.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation()!;
+  let lowered = false;
+  const detailRead = vi.fn(async () => Response.json({ message: 'Unavailable' }, { status: 503 }));
+  const other = { ...request, id: MISSING, requested_outcome: '다른 검토 요청' };
+  fetch.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://test');
+    if (lowered && url.pathname.endsWith('/me')) {
+      return Response.json({ actor: { id: ACTOR, external_id: ACTOR, email: 'member@example.test', display_name: 'Member', role_level: 'developer' }, workspace_id: SYSTEM });
+    }
+    if (lowered && url.pathname.endsWith('/task-requests')) {
+      return Response.json({ items: [other], page: { has_more: true, cursor: 'next-page' } });
+    }
+    if (lowered && url.pathname.endsWith(`/task-requests/${REQUEST}`)) return detailRead();
+    return original(input, init);
+  });
+  mountAt(`/flow/task-requests?v=1&focus=${REQUEST}`);
+  await screen.findByRole('dialog', { name: TITLE }, LAZY_MOUNT_WAIT);
+
+  lowered = true;
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 6 * 60 * 1000);
+  try {
+    window.dispatchEvent(new Event('visibilitychange'));
+    await screen.findByText(other.requested_outcome);
+    await waitFor(() => expect(detailRead).toHaveBeenCalled());
+    await settleFetch(fetch, `/task-requests/${REQUEST}`);
+    expect(screen.queryByRole('dialog', { name: TITLE }) === null).toBe(true);
+    expect(new URLSearchParams(window.location.search).get('focus')).toBe(REQUEST);
+  } finally {
+    clock.mockRestore();
+  }
+});

@@ -4,3 +4,6 @@ export { mapUnknownError } from '../lib/api/errorMapper';
 export { createSavedView, deleteSavedView, fetchSavedViews } from '../lib/api/saved-views';
 export type { SavedView } from '../lib/api/saved-views';
 export { searchHref } from '../lib/host/search';
+export { fromConfirmed, useQueryReadResult } from '../lib/query/use-read';
+export type { Decided } from '../lib/query/use-read';
+export { captureApiSession } from '../lib/api/client';

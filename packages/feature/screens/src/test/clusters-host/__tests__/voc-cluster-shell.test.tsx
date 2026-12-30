@@ -340,9 +340,12 @@ vi.mock('../../../features/voc-cluster/hooks/useAddClusterMember', () => ({
 
 vi.mock('../../../features/voc-cluster/hooks/useCandidatePeers', () => ({
   useCandidatePeers: () => ({
-    data: candidateData,
-    isLoading: false,
-    isError: false,
+    shown: candidateData,
+    confirmed: candidateData,
+    isPending: false,
+    isFetching: false,
+    failed: false,
+    rereadFailed: false,
     hasNextPage: false,
     isFetchingNextPage: false,
     isFetchNextPageError: false,
@@ -905,7 +908,7 @@ describe('VOC cluster route shells', () => {
       screen.getByTestId('cluster-member-remove-33333333-3333-3333-3333-333333333334'),
     );
     expect(removeMemberMutate).toHaveBeenCalledWith(
-      { cluster: { value: firstCluster().id }, vocId: '33333333-3333-3333-3333-333333333334' },
+      { cluster: { value: firstCluster().id }, vocId: { value: '33333333-3333-3333-3333-333333333334' } },
       expect.any(Object),
     );
 
@@ -1049,7 +1052,7 @@ describe('VOC cluster route shells', () => {
     expect(addClusterMemberMutate).toHaveBeenCalledTimes(1);
     expect(addClusterMemberMutate).toHaveBeenCalledWith({
       cluster: { value: '11111111-1111-1111-1111-111111111111' },
-      vocId: '44444444-4444-4444-4444-444444444444',
+      vocId: { value: '44444444-4444-4444-4444-444444444444' },
     });
     expect(await screen.findByRole('button', { name: 'VOC-444 추가됨' })).toBeDisabled();
     expect(screen.getByTestId('add-voc-modal')).toBeInTheDocument();

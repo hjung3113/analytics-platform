@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bookmark, X } from 'lucide-react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { useMessages, usePlatform } from '@ap/kernel';
-import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
+import { captureApiSession, fromConfirmed, useQueryReadResult, type Decided, mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
 import { Button, Input, isFocusUnclaimed } from '@ap/ui';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
@@ -22,6 +22,10 @@ type Recovery = { order: string[]; deletedIndex: number };
  * Applying lands on the menu the stored `view` maps to with exactly the stored keys; every other key, a carried `managedSystem` included, is cleared.
  */
 export default function SavedViews() {
+  return <QueryClientProvider client={featureQueryClient}><SavedViewsBody /></QueryClientProvider>;
+}
+
+function SavedViewsBody() {
   const m = useMessages(SAVED_VIEWS_MESSAGES);
   const { route, page, registry, linkTo, navigate, toast } = usePlatform();
   const [name, setName] = useState('');
@@ -37,7 +41,10 @@ export default function SavedViews() {
   }
   const generation = useRef(0);
   useEffect(() => { generation.current += 1; }, [routeKey]);
-  const { data, isPending, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
+  const query = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
+  const { data, isPending, isError, refetch } = query;
+  const read = useQueryReadResult(query, { queryKey: QUERY_KEY }, true);
+  const [isCurrent] = useState(() => captureApiSession());
   const views = data?.items ?? NO_VIEWS;
   const saveRoute = route !== null && route.menu.id in SAVE_ROUTES ? SAVE_ROUTES[route.menu.id as keyof typeof SAVE_ROUTES] : null;
 
@@ -99,16 +106,17 @@ export default function SavedViews() {
     navigate(linkTo(target.menuId, { page: next }));
   };
 
-  const remove = (view: SavedView) => {
+  const remove = ({ value: id }: Decided<string>) => {
     const order = views.map(item => item.id);
-    const capture = { order, deletedIndex: order.indexOf(view.id) };
+    const capture = { order, deletedIndex: order.indexOf(id) };
     const armedIn = generation.current;
-    deleteSavedView(view.id).then(
+    deleteSavedView(id).then(
       () => {
-        if (generation.current === armedIn) setRecovery(prev => prev.has(view.id) ? prev : new Map(prev).set(view.id, capture));
+        if (!isCurrent()) return;
+        if (generation.current === armedIn) setRecovery(prev => prev.has(id) ? prev : new Map(prev).set(id, capture));
         void refetch();
       },
-      fail,
+      error => { if (isCurrent()) fail(error); },
     );
   };
 
@@ -125,16 +133,19 @@ export default function SavedViews() {
 
   const showHint = views.length === 0 && saveRoute === null && !isPending;
   return <div ref={sectionRef}>
-    {views.map(view => <div key={view.id} className="group flex items-center gap-1">
+    {views.map(view => {
+      const target = fromConfirmed({ read }, ({ read: confirmed }) => confirmed.items.find(item => item.id === view.id)?.id);
+      return <div key={view.id} className="group flex items-center gap-1">
       <button type="button" title={view.name} data-saved-view-apply={view.id} onClick={() => apply(view)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
         <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
       </button>
-      <button type="button" aria-label={m('remove', { name: view.name })} onClick={() => remove(view)}
+      <button type="button" aria-label={m('remove', { name: view.name })} disabled={!target} onClick={() => { if (target) remove(target); }}
         className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100">
         <X className="size-3.5" aria-hidden />
       </button>
-    </div>)}
+    </div>;
+    })}
     {isPending && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loading')}</p>}
     {isError && views.length === 0 && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loadError')}</p>}
     {showHint && !isError && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('hint')}</p>}

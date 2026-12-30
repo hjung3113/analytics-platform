@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { captureApiSession } from '../../../lib/api/client';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
@@ -345,11 +346,11 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: ({ task, status }: { task: TaskDto; status: TaskStatus }) => {
+    mutationFn: ({ task: { value: task }, status }: { task: Decided<TaskDto>; status: TaskStatus }) => {
       if (!isSessionCurrent()) throw new Error('Task status transition session ended');
       return updateTaskStatus(task.id, status, { ifMatch: task.updated_at, idempotencyKey: mintIdempotencyKey() });
     },
-    onMutate: async ({ task, status }): Promise<Delta> => {
+    onMutate: async ({ task: { value: task }, status }): Promise<Delta> => {
       const token = (mutationTokens.current.get(task.id) ?? 0) + 1;
       mutationTokens.current.set(task.id, token);
       const delta: Delta = {

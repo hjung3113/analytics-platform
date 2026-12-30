@@ -1,3 +1,4 @@
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { type HostNotice, type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import {
   confirmVocClusterSuggestionRequestSchema,
@@ -978,4 +979,35 @@ it('does not steal focus on undo settlement if the user moved focus away while r
   } finally {
     outside.remove();
   }
+});
+
+it.each(['확인 후 반복 VOC 생성', '기각'])('blocks %s from a manually patched suggestion while its corrective GET is pending', async (action) => {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  let finish!: (response: Response) => void;
+  const correction = new Promise<Response>(resolve => { finish = resolve; });
+  const second = { ...pair, id: '55555555-5555-4555-8555-555555555555' };
+  const get = vi.fn().mockResolvedValueOnce(json({ available: true, items: [pair, second] })).mockReturnValue(correction);
+  const fetch = vi.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation();
+  if (!original) throw new Error('Missing fetch fixture');
+  fetch.mockImplementation((input, init) => init?.method === 'GET' ? get() : original(input, init));
+  postResponse = async () => json({ code: 'not_found.record', message: 'Unavailable' }, 404);
+
+  render(<QueryClientProvider client={client}><RouterContextProvider router={testRouter()}>
+    <ClusterSuggestionSession>{({ list, panel }) => <>{list}{panel}</>}</ClusterSuggestionSession>
+  </RouterContextProvider></QueryClientProvider>);
+  const [first] = await screen.findAllByRole('button', { name: /VOC-12/ });
+  if (!first) throw new Error('First suggestion missing');
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button', { name: '확인 후 반복 VOC 생성' }));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByRole('button', { name: /VOC-12/ }));
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  await act(async () => {});
+  expect(posts).toHaveLength(1);
+  await act(async () => finish(json({ available: true, items: [second] })));
+  await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  await waitFor(() => expect(posts).toHaveLength(2));
 });
