@@ -43,6 +43,25 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs?.closed[0]?.sheet.first).toBe('side');
   });
 
+  it('recovers the original pane when a stored promotion still uses its old drawing id', () => {
+    const tab = 'b';
+    const listed = two();
+    const before = listed.board.sheets.find(sheet => sheet.id === tab)!;
+    const original = before.panes[0].id;
+    const legacy = {
+      ...before, first: 'side', panes: [{ ...before.panes[0], screen: side }],
+      tree: { type: 'group' as const, panes: [original], active: original },
+      arrangements: [before.tree],
+    };
+    const held = { ...listed, board: { ...listed.board, sheets: listed.board.sheets.map(sheet => sheet.id === tab ? legacy : sheet) } };
+    const { result } = renderHook(() => useLiveTabs(OWNER));
+    act(() => { result.current.update(() => showTab(held, { tab, screens: [side], first: 'side' })); });
+    const restored = showTab(reload().result.current.tabs!, { tab, screens: [screen('b'), side], sideIds: ['side'] });
+    const sheet = restored.board.sheets.find(one => one.id === tab)!;
+    expect(sheet.panes.map(({ id }) => id)).toEqual([original, 'side']);
+    expect(sheet.tree).toEqual(before.tree);
+  });
+
   it('keeps its own list in each window, and out of the saved board', () => {
     const board = updateBoardSession('u1', '시트', () => ({ ...freshBoard('시트') })).board;
     const saved = localStorage.getItem('platform:board:v2:u1');

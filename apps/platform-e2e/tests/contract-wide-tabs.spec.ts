@@ -37,7 +37,8 @@ async function open(page: Page, count: number, tree: Node, menus = MENUS, querie
   await expect(mainHeading(page)).toHaveText('생산성 개요');
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
-  await expect(paneTab(page, 'p1')).toBeAttached();
+  if (count === 2) await expect(card(page, 'p1')).toBeAttached();
+  else await expect(paneTab(page, 'p1')).toBeAttached();
   // Every screen in front, for a caller to use as it is. A CI runner at two thirds of its usual speed needs more than five seconds when they load together.
   await Promise.all(front(tree).map(id => loaded(card(page, id === 'p0' ? '' : id), 15_000)));
 }
@@ -794,3 +795,67 @@ test('칸의 손잡이는 머리의 글자와 컨트롤을 가리지 않고, 최
     expect(maximize.x + maximize.width, id).toBeLessThanOrEqual(close.x);
   }
 });
+
+for (const count of [2, 3]) {
+  test(`화면 ${count}개의 첫 화면을 키보드로 닫기 전에 저장하지 않은 패널을 묻는다`, async ({ page }, testInfo) => {
+    const tree = count === 2 ? split('row', group('p0'), group('p1')) : THREE;
+    await open(page, count, tree, ['hw-time', 'cycle-time', 'productivity-overview'], {
+      0: `?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&${PERIOD}`,
+    });
+    const first = card(page, '');
+    const before = page.url();
+    const close = first.getByRole('button', { name: '첫 화면 닫기', exact: true });
+    const more = first.getByRole('button', { name: '더보기', exact: true }).first();
+    await expect(more).toBeVisible();
+    await expect(close).toBeVisible();
+    const [menuBox, closeBox] = await Promise.all([box(more), box(close)]);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(closeBox.x);
+    if (count === 2) {
+      await first.evaluate(element => {
+        const spacer = document.createElement('div');
+        spacer.dataset.closeScrollFixture = '';
+        spacer.style.height = '100vh';
+        element.append(spacer);
+        element.scrollTop = 120;
+      });
+      await expect.poll(() => first.evaluate(element => element.scrollTop)).toBe(120);
+      expect(Math.abs((await box(close)).y - closeBox.y)).toBeLessThanOrEqual(1);
+      await first.evaluate(element => {
+        element.scrollTop = 0;
+        element.querySelector('[data-close-scroll-fixture]')?.remove();
+      });
+    }
+
+    await first.getByRole('button', { name: '패널 추가', exact: true }).press('Enter');
+    const picker = page.getByRole('dialog', { name: '패널 추가' });
+    const pin = picker.getByRole('checkbox', { name: '추가하면 고정', exact: true });
+    if (await pin.isChecked()) await pin.press('Space');
+    const search = picker.getByPlaceholder('패널 검색', { exact: true });
+    await search.fill('판정 비율 도넛');
+    await expect(picker.getByRole('option', { name: /판정 비율 도넛/ })).toBeVisible();
+    await search.press('Enter');
+    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toBeVisible();
+
+    const question = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
+    const submit = () => count === 2 ? close.press('Enter') : paneTab(page, 'p0').press('Delete');
+    await submit();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: '머무르기', exact: true }).press('Enter');
+    await expect(page).toHaveURL(before);
+    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toBeVisible();
+    await submit();
+    await question.getByRole('button', { name: '변경 버리고 이동', exact: true }).press('Enter');
+    await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+    if (count === 2) await expect(first).toBeFocused();
+    await expect(card(page, 'p1')).toHaveCount(0);
+    await evidence(page, testInfo, '첫 화면 닫은 뒤');
+
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+    await expect(card(page, 'p1')).toBeVisible();
+    await expect(first.getByRole('region', { name: '판정 비율 도넛' })).toHaveCount(0);
+    await page.goForward();
+    await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+    await expect(card(page, 'p1')).toHaveCount(0);
+  });
+}

@@ -20,7 +20,12 @@ export const tabDockModule = createScreenModule(async () => {
 const ignoreLayoutWrite = () => {};
 export type Box = { key: string; width: number; height: number };
 type DockView = ReturnType<typeof import('./tabDrawing').draw>;
-type Scope = { owner: string; tab: string | null };
+type Scope = { owner: string; tab: string | null; first?: string };
+/** Translate a drawing role through the address place it represents. */
+function paneIn(pane: string, first: string | undefined, drawing: Scope): string | undefined {
+  const place = pane === MAIN_PANE ? first : pane;
+  return place === drawing.first ? MAIN_PANE : place;
+}
 export type Picture = Scope & (
   | { kind: 'one' }
   | { kind: 'pair'; side: string; share: number; box: Box }
@@ -74,15 +79,16 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   closePane?: (pane: string, onWritten?: () => void) => void;
 }) {
   const tab = mainTab?.tab ?? null;
+  const first = mainTab?.first;
   const sides = mainTab?.sides;
   const ids = useMemo(() => page ? (sides ?? []).map(({ id }) => id) : [], [page, sides]);
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
   const set = setKeyOf(ids);
-  const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, set]);
+  const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, first, set]);
   const [box, setBox] = useState<Box | null>(null);
   if (key === null && box !== null) setBox(null);
-  const matching = arranged.tab === tab && arranged.sides === set;
+  const matching = arranged.tab === tab && arranged.first === first && arranged.sides === set;
   const listed = matching ? arranged.dock : null;
   const kind = ids.length === 0 ? 'one' : listed ? 'dock'
     : matching || gaveUp ? (ids.length === 1 ? 'pair' : 'dock') : 'unknown';
@@ -91,7 +97,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const [drawn, setDrawn] = useState<Drawn>({ view: null, failure: null });
   const last = drawn.view ?? drawn.failure?.rollback;
   const kept = last?.owner === owner && last.tab === tab ? last : null;
-  const alone = (): Picture => ({ owner, tab, kind: 'one' });
+  const alone = (): Picture => ({ owner, tab, first, kind: 'one' });
   const needsNoDock = kind === 'one' || kind === 'pair';
   let failure = drawn.failure;
   if (failure && (needsNoDock || failure.revision !== revision || failure.rollback.owner !== owner || failure.rollback.tab !== tab)) failure = null;
@@ -104,7 +110,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   let view = kept;
   let current = false;
   if (kind === 'one' && (!covered || !page)) {
-    view = kept?.kind === 'one' ? kept : { owner, tab, kind };
+    view = kept?.kind === 'one' && kept.first === first ? kept : alone();
     current = true;
   } else if (failure || (covered && needsNoDock && kept?.kind === 'dock')) {
     view = null;
@@ -113,11 +119,11 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       const [side] = ids;
       const share = matching ? arranged.share : 50;
       const size = measured.width === 0 && kept?.kind === 'pair' && kept.box.key === measured.key ? kept.box : measured;
-      if (kept?.kind !== 'pair' || kept.box !== size || kept.share !== share) view = { owner, tab, kind, side, share, box: size };
+      if (kept?.kind !== 'pair' || kept.box !== size || kept.share !== share) view = { owner, tab, first, kind, side, share, box: size };
       current = true;
     } else if (kind === 'dock' && part) {
       const sheet = listed?.sheet ?? null;
-      view = part.drawPicture(kept, owner, tab, measured, sheet, ids, requested, working, part);
+      view = part.drawPicture(kept, owner, tab, first, measured, sheet, ids, requested, working, part);
       current = true;
     }
   }
@@ -125,10 +131,26 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   const rollback = failure?.rollback;
   const picture = useMemo<Picture | null>(() => {
-    if (!rollback) return view;
-    if (rollback.kind !== 'dock') return rollback;
-    return rollback.part.fitPicture(rollback, measured, ids, requested, working);
-  }, [rollback, measured, view, ids, requested, working]);
+    const source = rollback ?? view;
+    if (!source) return null;
+    if (rollback) {
+      const drawnIds = source.kind === 'dock' ? source.ids
+        : source.kind === 'pair' ? [MAIN_PANE, source.side] : [MAIN_PANE];
+      const kept = [MAIN_PANE, ...ids].flatMap(pane => {
+        const from = paneIn(pane, first, source);
+        return from !== undefined && drawnIds.includes(from) ? [from] : [];
+      });
+      if (kept.length === 0) return { owner, tab, first, kind: 'one' };
+      if (source.kind !== 'dock') return source;
+      const wasRequested = requested === null ? null : paneIn(requested, first, source) ?? null;
+      return source.part.fitPicture(source, measured, kept, wasRequested, paneIn(working, first, source) ?? source.working);
+    }
+    if (source.kind !== 'dock' || source.first === first) return source;
+    // Apply the same front request to the retained dock until the new set has its drawing.
+    const wasRequested = requested === null ? null : paneIn(requested, first, source) ?? null;
+    return source.part.drawPicture(source, source.owner, source.tab, source.first, source.box, source.sheet,
+      source.ids.slice(1), wasRequested, paneIn(working, first, source) ?? source.working, source.part);
+  }, [rollback, measured, view, owner, tab, first, ids, requested, working]);
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
   const scrollPart = exposed?.kind === 'dock' && exposed.layout.scrolls ? exposed.part : null;
@@ -173,11 +195,27 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     restoreFocus.current = null;
     setDrawn(now => now.view !== view ? now : { view: null, failure: { kind: 'render', reload, revision, rollback } });
   };
-  const shown = !exposed ? null : exposed.kind === 'pair' ? {
+  // A picture that is still waiting for its replacement keeps the places of the screens it drew.
+  const drawnShown = !exposed ? null : exposed.kind === 'pair' ? {
     kind: exposed.kind, places: pairPlaces(exposed.side), share: exposed.share,
     ...sideSplit(exposed.box.width, exposed.tab === null ? null : { tab: exposed.tab, side: exposed.side }, exposed.share, resize ? (canWrite ? resize : ignoreLayoutWrite) : null),
   } : exposed.kind === 'dock' ? exposed.part.showPicture(exposed, part, !!canWrite, restoreFocus, setDrawn, arrange, closePane)
     : { kind: exposed.kind, places: ALONE };
+  const shown = !drawnShown || !exposed || exposed.first === first ? drawnShown : {
+    ...drawnShown,
+    places: Object.fromEntries([MAIN_PANE, ...ids].flatMap(pane => {
+      const from = paneIn(pane, first, exposed);
+      return from !== undefined && drawnShown.places[from] ? [[pane, drawnShown.places[from]]] : [];
+    })),
+    ...(drawnShown.kind === 'dock' && {
+      cardBox: Object.fromEntries([MAIN_PANE, ...ids].flatMap(pane => {
+        const from = paneIn(pane, first, exposed);
+        return from !== undefined && drawnShown.cardBox[from] ? [[pane, drawnShown.cardBox[from]]] : [];
+      })),
+      cardOf: (pane: string) => drawnShown.cardOf(paneIn(pane, first, exposed) ?? MAIN_PANE),
+      corner: null, closePane: undefined, writeDock: undefined,
+    }),
+  };
   const settled = shown && (!page || current || failure)
     ? Object.fromEntries(Object.entries(shown.places).filter(([pane]) => pane === MAIN_PANE || ids.includes(pane)))
     : null;
@@ -231,9 +269,10 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   const mainVisible = shown?.places[MAIN_PANE]?.visible === true;
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
+  const instance = tab === null ? null : JSON.stringify([tab, first]);
   const loading = picture === null && !covered;
   const earlyMain = loading && listed?.places[MAIN_PANE]?.visible === true;
-  if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
+  if ((mainVisible || earlyMain) && instance !== null && mainSeenIn !== instance) setMainSeenIn(instance);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
     shown, loseFocus, onPersonActs, picture: exposed,
@@ -254,7 +293,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     main: (render: (body: ReactNode) => ReactElement<ComponentProps<'main'>>, reviewCopy: boolean) => {
       const hidden = !reviewCopy && !mainVisible && !earlyMain;
       const body = createElement('div', { inert: !shown, hidden: !shown && !earlyMain, className: shown || earlyMain ? 'contents' : 'hidden' },
-        tab === null || mainSeenIn === tab || mainVisible ? main : null);
+        instance === null || mainSeenIn === instance || mainVisible ? main : null);
       return cloneElement(render(createElement(TransientOverlayScope, { active: mainVisible, children: body })), { hidden, inert: hidden || loading });
     },
     notice: failure && exposed && createElement(RegionRetry, {

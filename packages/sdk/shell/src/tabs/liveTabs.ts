@@ -140,21 +140,30 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
   const shown = screens.slice(0, MAX_SCREENS);
   const found = board.sheets.find(sheet => sheet.id === id);
   if (!found) return board;
-  const { first: _previous, ...other } = found;
-  let current = found.first === first ? found : { ...other, ...(first !== undefined && { first }) };
-  if (current !== found) board = { ...board, sheets: board.sheets.map(sheet => sheet === found ? current : sheet) };
+  let current = found;
+  let original = found.originalPane ?? (found.first !== found.panes[0].id ? found.panes[0].id : undefined);
   const givenIds = rawSideIds ?? sideIdsOf(found), idFor = sideIdsOver(first === undefined ? [] : [first]);
   const sideIds = shown.slice(1).map((_, i) => idFor(givenIds[i]));
-  // The entry names the side screens and knows no pane of the first one, which can have been a side screen of a saved layout: its id gives way, also where it is remembered.
-  const given = found.panes[0].id;
-  if (sideIds.some(sideId => cellOf(sideId) === cellOf(given))) {
+  // The original pane has a local name. Addressed places always keep theirs.
+  const addressed = first === undefined ? sideIds : [first, ...sideIds];
+  const originalCell = original === undefined ? undefined : cellOf(original);
+  if (original === undefined || addressed.some(pane => cellOf(pane) === originalCell)) {
     const remembered = found.arrangements ?? [];
-    const to = sideIdsOver([...sideIds, ...[found.tree, ...remembered].flatMap(tree => groupsOf(tree).flatMap(({ panes }) => panes))])('first');
-    current = renamePane(current, given, to);
-    if (found.arrangements) current = { ...current, arrangements: remembered.map(tree => renameInTree(tree, given, to)) };
-    board = { ...board, sheets: board.sheets.map(sheet => (sheet.id === id ? current : sheet)) };
+    const to = sideIdsOver([...addressed, ...[found.tree, ...remembered].flatMap(tree => groupsOf(tree).flatMap(({ panes }) => panes))])('first');
+    if (original !== undefined) {
+      const from = original;
+      current = renamePane(current, from, to);
+      if (found.arrangements) current = { ...current, arrangements: remembered.map(tree => renameInTree(tree, from, to)) };
+    }
+    original = to;
   }
-  const firstId = current.panes[0].id;
+  const { first: _first, originalPane: _original, ...rest } = current;
+  const remembersOriginal = first !== undefined || found.originalPane !== undefined;
+  if (first !== found.first || (remembersOriginal && original !== found.originalPane)) {
+    current = { ...rest, originalPane: original, ...(first !== undefined && { first }) };
+  }
+  if (current !== found) board = { ...board, sheets: board.sheets.map(sheet => sheet === found ? current : sheet) };
+  const firstId = first ?? original;
   const nextIds = [firstId, ...sideIds];
   if (current.panes.length === shown.length
     && current.panes.every((pane, i) => pane.id === nextIds[i] && sameScreen(pane.screen, shown[i]))) return current === found ? board : stamped(board);
@@ -183,7 +192,7 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
   }
   const beforeIds = before.panes.map(pane => pane.id);
   const removed = beforeIds.filter(paneId => !nextIds.includes(paneId));
-  const added = sideIds.filter(sideId => !beforeIds.includes(sideId));
+  const added = nextIds.filter(paneId => !beforeIds.includes(paneId));
   const selectedPaneId = nextIds.includes(before.selectedPaneId) ? before.selectedPaneId : firstId;
 
   const hit = arrangements.findIndex(tree => treeKeyOf(tree) === newKey);
@@ -202,10 +211,13 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
       let tree = copyTree(before.tree);
       for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
       const keptPanes = before.panes.filter(pane => !removed.includes(pane.id));
+      if (keptPanes.length === 0) {
+        keptPanes.push({ id: firstId, screen: shown[0], previous: null });
+        tree = { type: 'group', panes: [firstId], active: firstId };
+      }
       let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
-      for (const sideId of added) {
-        const nextScreen = shown[sideIds.indexOf(sideId) + 1];
-        tmp = addPane(tmp, id, false, { id: sideId, screen: nextScreen, inLargest: true });
+      for (const addedId of added) {
+        tmp = addPane(tmp, id, false, { id: addedId, screen: shown[nextIds.indexOf(addedId)], inLargest: true });
       }
       derived = tmp.sheets[0].tree;
     }

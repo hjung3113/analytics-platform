@@ -3,13 +3,13 @@ import { Suspense, memo, useCallback, useContext, useEffect, useInsertionEffect,
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
-import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
+import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
-import { SideScreenCard } from './SideScreenCard';
+import { PaneCloseButton, SideScreenCard } from './SideScreenCard';
 import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
@@ -191,7 +191,20 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const mainArea = useRef<HTMLDivElement>(null);
   const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
+  const nextFirst = mainTab?.tab ? sides.find(({ id }) => mainTab.canCloseFirst(id))?.id : undefined;
+  const closePane = (id: string, onWritten?: () => void) => {
+    if (!mainTab) return;
+    if (id !== MAIN_PANE) { mainTab.closeSide(id, { onWritten }); return; }
+    if (nextFirst === undefined) return;
+    const card = document.getElementById('platform-main');
+    const wasInside = card?.contains(document.activeElement);
+    mainTab.closeFirst(nextFirst, { onWritten: () => {
+      if (wasInside && (card?.contains(document.activeElement) || isFocusUnclaimed() || document.activeElement?.closest('[role="alertdialog"]'))) {
+        mainTab.sideFocus.ask(MAIN_PANE);
+      }
+      onWritten?.();
+    } });
+  };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
     area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
     main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
@@ -202,6 +215,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const dockPicture = panes.picture?.kind === 'dock' ? panes.picture : null;
   const cornerOf = (pane: string) => dock?.corner?.(pane) ?? null;
   const several = pair !== null || dock !== null;
+  const firstClose = drawn && beside && !review && several ? {
+    label: m('firstScreenClose'),
+    reason: nextFirst === undefined ? m('firstScreenCloseUnavailable') : undefined,
+    onClose: () => { closePane(MAIN_PANE); },
+  } : undefined;
   const mainBox = dock?.cardBox[MAIN_PANE];
   const inFront = shown ? [MAIN_PANE, ...sides.map(({ id }) => id)].filter(id => shown.places[id]?.visible) : [];
   const board = useBoardPresentation();
@@ -262,7 +280,10 @@ function ShellLayout({ children }: { children: ReactNode }) {
           onFocus={several ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={several ? () => { setWorking(MAIN_PANE); } : undefined}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
-          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
+          {firstClose && <div data-first-close-home className="pointer-events-none sticky top-0 z-30 h-0 [&>button]:pointer-events-auto">
+            <PaneCloseButton key={mainTab?.first} {...firstClose} />
+          </div>}
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={firstClose ? <>{cornerOf(MAIN_PANE)}<span aria-hidden className="w-8" /></> : cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}>{body}</OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy

@@ -109,7 +109,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useLayoutEffect(() => {
     if (!active) return;
     const sheet = dockSheetOf(active);
-    onArranged({ tab: active.id, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+    onArranged({ tab: active.id, first: active.first, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;

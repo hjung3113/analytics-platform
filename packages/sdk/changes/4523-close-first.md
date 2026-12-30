@@ -1,1 +1,2 @@
 | 다음 릴리스 (#4523) | `@ap/kernel`, `@ap/shell` | 탭의 첫 화면 닫기를 위한 [Kernel 계약](../../../docs/contract/kernel/06-05-tab-work.md#탭에-남는-작업)을 추가했다. | 호스트는 `useMainTab().canCloseFirst(id)`와 `closeFirst(id)`를 쓴다. 첫 화면의 마운트 키는 `useFirstScreenKey()`로 읽는다. 메뉴가 할 일은 없다. |
+| 다음 릴리스 (#4523) | `@ap/shell` | 화면이 둘 이상인 탭에서 첫 카드의 ×나 도크 탭의 Delete로 첫 화면을 닫을 수 있다. 이어받는 화면은 작업을 유지하고, 뒤로 가면 이전 배치가 돌아온다. | 기존 메뉴는 Shell의 닫기 동작을 그대로 쓴다. |

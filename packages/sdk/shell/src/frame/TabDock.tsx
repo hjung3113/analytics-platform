@@ -56,7 +56,7 @@ const TEXT = {
 /**
  * A card over the place that the dock gives its pane (`TabDock` sets the variables). While a tab is dragged the pointer goes through to the dock. The
  * close button stands on the line of the maximize button, which a head of one line has higher than a title line. */
-const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none has-[[data-workspace-query-row]+[data-page-head-corner]]:[&>button]:top-1';
+const PLACED_CARD = 'absolute left-(--pane-left) top-(--pane-top) z-1 isolate h-(--pane-height) w-(--pane-width) group-has-data-dock-dragging/panes:pointer-events-none has-[[data-workspace-query-row]+[data-page-head-corner]]:[&_[data-pane-close]]:top-1';
 /** Alone in its group the card covers the tab too, but for its handle at the top left corner, and the head makes room for that. */
 const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc(100%+6px)_calc(100%+6px),-6px_calc(100%+6px),-6px_-6px,9px_9px,27px_9px,27px_33px,9px_33px,9px_9px,-6px_-6px)] [&_[data-workspace-query-row]_[data-platform-page-title]]:ml-4 [&_header:has([data-platform-page-title])]:pl-8';
 /** Under the tabs of a group, whose frame has the border and the working mark. */
@@ -92,12 +92,12 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
 }
 
-export function sizeButton({ sheet, layout }: Drawing, change: (cells: readonly string[] | null) => void) {
+export function sizeButton({ layout }: Drawing, change: (cells: readonly string[] | null) => void) {
   if (layout.narrow || groupsOf(layout.tree).length < 2) return null;
   return (pane: string) => <PaneSizeButton pane={pane}
-    on={layout.enlarged?.includes(cellOf(pane === MAIN_PANE ? sheet?.panes[0].id ?? 'main' : pane)) ?? false}
+    on={layout.enlarged?.includes(cellOf(pane === MAIN_PANE ? layout.firstPaneId : pane)) ?? false}
     onMaximized={next => {
-      const group = groupsOf(layout.tree).find(({ panes }) => panes.includes(next === MAIN_PANE ? sheet?.panes[0].id ?? 'main' : next ?? ''));
+      const group = groupsOf(layout.tree).find(({ panes }) => panes.includes(next === MAIN_PANE ? layout.firstPaneId : next ?? ''));
       change(group ? group.panes.map(cellOf) : null);
     }} />;
 }
@@ -125,8 +125,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
   const { registry, canOpen } = useHostPlatformSelector(({ registry, canOpen }) => ({ registry, canOpen }), 'shallow');
-  const { sheet, layout: { tree, narrow, enlarged }, requested } = drawing;
-  const first = sheet?.panes[0].id ?? 'main';
+  const { sheet, layout: { tree, narrow, enlarged, places, firstPaneId: first }, requested } = drawing;
   const idOf = (pane: string) => pane === MAIN_PANE ? first : pane;
   const ids = sheet ? sheet.panes.map(({ id }) => id) : drawing.ids.map(idOf);
   const arrange = (next: LayoutNode) => onArrange?.(sheet?.id ?? tab, next);
@@ -152,12 +151,13 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
     button?.focus({ preventScroll: true });
     if (area && card && button && document.activeElement === button) revealPane(area, card, button);
   }, [maximized, canMaximize, first, restoreFocus]);
+  const canArrange = onArrange !== undefined;
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => id === first ? MAIN_PANE : id;
     return {
       elementId: id => paneElementId(paneOf(id)),
       onPlaces: places => {
-        if (hidden) return;
+        if (hidden || !canArrange) return;
         for (const { panelId, left, top, width, height, visible } of places) {
           const card = document.getElementById(paneElementId(paneOf(panelId)));
           if (!card || !visible || width === 0) continue;
@@ -167,7 +167,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
         }
       },
     };
-  }, [first, hidden]);
+  }, [first, hidden, canArrange]);
 
   /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */
   const closing = useRef<string | null>(null);
@@ -179,12 +179,19 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
     if (gone === null || ids.includes(gone)) return;
     closing.current = null;
     if (!isFocusUnclaimed() && !root.current?.contains(document.activeElement)) return;
-    const next = nearestTo(drawn.current.tree, gone).find(id => ids.includes(id));
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
-    const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);
-    // The one its group shows. The closed tab can still be drawn, and selected.
-    const shown = tabs.find(one => one.getAttribute('aria-selected') === 'true' && one.dataset.tabPanelId !== gone && one.closest('[role="tablist"]') === tab?.closest('[role="tablist"]'));
-    (shown ?? tab)?.focus({ preventScroll: true });
+    const groupOf = (tab: HTMLElement) => tab.closest('[role="tablist"]');
+    const groups = new Map(tabs.map(tab => [tab.dataset.tabPanelId, groupOf(tab)]));
+    const visible = tabs.filter(one => {
+      const id = one.dataset.tabPanelId;
+      return id !== undefined && places[id === first ? MAIN_PANE : id]?.visible;
+    });
+    const visibleByGroup = new Map(visible.map(tab => [groupOf(tab), tab]));
+    const shown = nearestTo(drawn.current.tree, gone).map(id => visibleByGroup.get(groups.get(id) ?? null)).find(Boolean);
+    const heir = shown ?? visible[0];
+    heir?.focus({ preventScroll: true });
+    const id = heir?.dataset.tabPanelId;
+    if (id !== undefined && document.activeElement === heir) onWork(id === first ? MAIN_PANE : id);
   });
   useLayoutEffect(() => { drawn.current = { tree, first }; });
   // The dock can go while the tab stays, as when Delete leaves a plain pair: the focus on the tab of a pane then moves to the nearest pane that is left.
@@ -221,10 +228,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
-      onPanelDelete={id => {
-        if (id === first) return;
-        onClose(id, () => { closing.current = id; });
-      }}
+      onPanelDelete={id => { onClose(id === first ? MAIN_PANE : id, () => { closing.current = id; }); }}
       maximizedPanelId={maximized} onMaximizedChange={id => {
         const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));
         onMaximized(group ? group.panes.map(cellOf) : null);
@@ -237,7 +241,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restor
         </span>;
       }}
       separatorLabel={({ before, after }) => text.between(nameOf(before), nameOf(after))}
-      currentPanelId={idOf(requested !== null && ids.includes(idOf(requested)) ? requested : drawing.working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
+      currentPanelId={idOf(requested !== null && ids.includes(idOf(requested)) ? requested : drawing.working)} tabA11y={() => ({ keyShortcuts: 'Delete' })}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
       minPanelSize={MIN_PANEL_SIZE} narrow={narrow} />
   </div>;

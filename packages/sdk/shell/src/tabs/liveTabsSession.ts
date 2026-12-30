@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import { readFirst, readPaneScreen } from '@ap/kernel/host';
+import { cellOf, readFirst, readPaneScreen } from '@ap/kernel/host';
 import { groupsOf } from '../board/boardDockTree';
 import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type LayoutNode, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
@@ -18,16 +18,16 @@ const readPane = (value: unknown) => (value === null ? null : readPaneScreen(val
 /** A tab shows its first screen (a blank tab has one empty pane). Legacy stored sheets with parked empty side panes are accepted here and pruned on read; a two-pane plain pair missing a screen is invalid. */
 const isWhole = (sheet: Sheet) => sheet.panes.length === 1 || (sheet.panes[0].screen !== null && (sheet.panes[1].screen !== null || !isPlainPair(sheet)));
 
-/** Valid remembered arrangements for `sheet`: each holds 2..MAX_SCREENS panes including the first pane, at most MAX_GROUPS groups, no duplicate set and not the shown set. Unreadable entries are dropped individually. */
-function parseArrangements(raw: readonly unknown[], sheet: Sheet): LayoutNode[] | undefined {
-  const firstId = sheet.panes[0].id;
+/** Valid remembered arrangements have distinct sets of 2..MAX_SCREENS panes and at most MAX_GROUPS groups. Earlier sets can have a different first pane. */
+function parseArrangements(raw: readonly unknown[], sheet: Sheet, stablePlaces: boolean): LayoutNode[] | undefined {
   const seenSets = new Set<string>([setKeyOf(sheet.panes.map(pane => pane.id))]);
   const kept: LayoutNode[] = [];
   for (const item of raw) {
     const ids = new Set<string>();
     // A valid tree with at most MAX_GROUPS groups is never deeper than MAX_GROUPS; bound recursion so an overdeep entry costs only itself.
     const tree = cleanTree(item, null, ids, MAX_GROUPS);
-    if (!tree || ids.size < 2 || ids.size > MAX_SCREENS || !ids.has(firstId) || groupsOf(tree).length > MAX_GROUPS) continue;
+    if (!tree || ids.size < 2 || ids.size > MAX_SCREENS || (!stablePlaces && !ids.has(sheet.panes[0].id)) ||
+      groupsOf(tree).length > MAX_GROUPS) continue;
     const key = setKeyOf([...ids]);
     if (seenSets.has(key)) continue;
     seenSets.add(key);
@@ -56,9 +56,13 @@ function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   const next = sheet.panes.length > 1 && parked ? withoutEmpty(sheet) : sheet;
   if (!next) return null;
   const stored = isRecord(raw) && Array.isArray(raw.arrangements) ? raw.arrangements : [];
-  const arrangements = parseArrangements(next === sheet ? stored : [...stored, sheet.tree], next);
   const first = isRecord(raw) ? readFirst(raw.first, next.panes.slice(1).map(({ id }) => id)) : undefined;
-  return first === undefined && !arrangements ? next : { ...next, ...(arrangements && { arrangements }), ...(first !== undefined && { first }) };
+  const original = isRecord(raw) ? raw.originalPane : undefined;
+  const originalPane = typeof original === 'string' && original !== '' &&
+    (first === undefined ? original === next.panes[0].id : next.panes.every(({ id }) => cellOf(id) !== cellOf(original))) ? original : undefined;
+  const arrangements = parseArrangements(next === sheet ? stored : [...stored, sheet.tree], next, originalPane !== undefined);
+  return first === undefined && !arrangements && originalPane === undefined ? next
+    : { ...next, ...(arrangements && { arrangements }), ...(first !== undefined && { first }), ...(originalPane !== undefined && { originalPane }) };
 }
 
 function parseProjectionTree(node: unknown, count: number, seen: Set<number>, depth = 0): ProjectionTree | null {
