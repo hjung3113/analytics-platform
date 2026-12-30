@@ -12,7 +12,7 @@ import {
   MCC_MEASURING_EQUIPMENT, mccMock, mccWaferSource,
 } from '../index';
 import { baseChunkVersion } from '../version';
-import { completeOrdinaryLots, ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
+import { completeOrdinaryLots, generateOrdinaryVisitMotions, ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
 import { publishVisitMotions } from '../observations';
 
 const at = (text: string) => Date.parse(`${text}Z`);
@@ -107,6 +107,93 @@ describe('synthetic wafer story', () => {
     expect(rows).toContainEqual({ ...gap, type: 'unknown', visitId: 'without-bars', moduleId: null, start: 10, end: 50 });
   });
 
+  it('reads only equipment gaps between two distant pool visits with no linked bars', () => {
+    const equipment = MCC_MEASURING_EQUIPMENT;
+    const first = at('2026-09-01T07:24:00');
+    const days = 30;
+    const ids = [first, first + days * DAY].map(start => {
+      const visit = generateMccWaferVisits(equipment, start, start + 3 * 60_000, mccWaferSource).find(row =>
+        row.enteredAt !== null && row.enteredAt >= start && row.leftAt !== null && row.leftAt < start + 12 * 60_000);
+      assert.ok(visit);
+      return visit.visitId;
+    });
+    let completeReads = 0;
+    let visitReads = 0;
+    let gapReads = 0;
+    const source = {
+      ...mccWaferSource,
+      generateCompleteBars: (id: string, from: number, to: number) => {
+        assert.ok(++completeReads <= 24, 'shared windows must not trace a story for an empty Module set');
+        return mccWaferSource.generateCompleteBars(id, from, to);
+      },
+      generateBars: (...args: Parameters<typeof mccWaferSource.generateBars>) => {
+        const modules = args[3];
+        if (modules === undefined) {
+          assert.ok(++visitReads <= 2, 'only the requested visits need a full bar read');
+        } else {
+          assert.equal(modules.size, 0);
+          assert.ok(++gapReads <= days * 48 + 2, 'shared gaps must follow the 30-minute windows');
+        }
+        return mccWaferSource.generateBars(...args);
+      },
+    };
+    const motions = generateMccVisitMotions(equipment, ids, source);
+    expect(motions.filter(row => row.type === 'bar')).toEqual([]);
+    expect(motions.filter(row => row.visitId === null)).toEqual(Array.from({ length: days + 1 }, (_, day) => ({
+      visitId: null, type: 'gap', id: null, moduleId: null, motion: null, fromId: null, toId: null,
+      start: first + day * DAY, end: first + day * DAY + 12 * 60_000,
+    })));
+  });
+
+  it('binds dense shared reads to the Modules named by linked bars', () => {
+    const equipment = MCC_MEASURING_EQUIPMENT;
+    const from = at('2026-09-25T09:00:00');
+    const visit = generateMccWaferVisits(equipment, from, from + 60_000, mccWaferSource)[0]!;
+    const sharedModules: ReadonlySet<string>[] = [];
+    const source = {
+      ...mccWaferSource,
+      generateBars: (...args: Parameters<typeof mccWaferSource.generateBars>) => {
+        if (args[3]) sharedModules.push(args[3]);
+        return mccWaferSource.generateBars(...args);
+      },
+    };
+    const rows = generateMccVisitMotions(equipment, [visit.visitId], source);
+    const modules = new Set(rows.filter(row => row.type === 'bar')
+      .flatMap(row => [row.moduleId, row.fromId, row.toId]).filter(id => id !== null));
+    expect(modules.size).toBeGreaterThan(0);
+    expect(sharedModules.length).toBeGreaterThan(0);
+    for (const shared of sharedModules) expect(shared).toEqual(modules);
+  });
+
+  it.each([
+    { label: 'leaving visible Pumping', omit: [1], holes: [[20, 40]] },
+    { label: 'returning before visible Vent', omit: [5], holes: [[80, 100]] },
+    { label: 'one missing transfer in the middle', omit: [3], holes: [[50, 70]] },
+    { label: 'two consecutive missing transfers', omit: [3, 4, 5], holes: [[50, 100]] },
+    { label: 'unknown entry', omit: [0, 1], unknownEntry: true, holes: [] },
+    { label: 'unknown exit', omit: [5, 6], unknownExit: true, holes: [] },
+    { label: 'complete route', omit: [], holes: [] },
+  ])('finds exact location holes with $label', ({ omit, holes, unknownEntry, unknownExit }) => {
+    const [lock, first, second] = ['LL1', 'PM1', 'PM2'] as const;
+    const location = (moduleId: string, motion: string, start: number, end: number): MccBarRow => ({
+      type: 'bar', id: `b${start}`, moduleId, motion, start, end, fromId: null, toId: null,
+    });
+    const move = (fromId: string, toId: string, start: number): MccBarRow => ({
+      ...location('VTM1', 'Get', start, start + 5), fromId, toId,
+    });
+    const bars = [
+      location(lock, 'Pumping', 10, 20), move(lock, first, 30), location(first, 'Process', 40, 50),
+      move(first, second, 60), location(second, 'Process', 70, 80), move(second, lock, 90), location(lock, 'Vent', 100, 110),
+    ].filter((_, index) => !omit.includes(index));
+    const row = {
+      visitId: 'v1', waferName: null, lotId: null,
+      enteredAt: unknownEntry ? null : 1, enteredState: unknownEntry ? 'unknown' as const : 'known' as const,
+      leftAt: unknownExit ? null : 120, leftState: unknownExit ? 'unknown' as const : 'known' as const,
+    };
+    const result = publishVisitMotions([{ row, lock, bars }], () => []);
+    expect(result.filter(item => item.type === 'unknown').map(item => [item.start, item.end])).toEqual(holes);
+  });
+
   it('stops shared-row reads as soon as the authorized cap is exceeded', () => {
     const bar: MccBarRow = { type: 'bar', id: 'linked', start: 1, end: 2, moduleId: 'PM1', motion: 'Process', fromId: null, toId: null };
     const visit = {
@@ -147,11 +234,8 @@ describe('synthetic wafer story', () => {
       start = Math.max(...bars.map(bar => bar.end));
       end = visit.leftAt;
     } else {
-      const transfers = bars.filter(bar => bar.fromId !== null);
-      const broken = transfers.findIndex((bar, i) => i > 0 && transfers[i - 1]!.toId !== bar.fromId);
-      expect(broken).toBeGreaterThan(0);
-      start = transfers[broken - 1]!.end;
-      end = transfers[broken]!.start;
+      start = bars.find(bar => bar.moduleId === 'PM1' && bar.motion === 'Stabilize')!.end;
+      end = bars.find(bar => bar.moduleId === 'PM2' && bar.motion === 'Process')!.start;
     }
     expect(motions).toContainEqual({
       type: 'unknown', visitId: id, start, end, id: null, moduleId: null, motion: null, fromId: null, toId: null,
@@ -175,6 +259,33 @@ describe('synthetic wafer story', () => {
     expect(entered.length).toBeGreaterThan(0);
     expect(Math.max(...entered)).toBeLessThan(ORDINARY_OBSERVED_THROUGH);
     expect(lots.some(lot => lot.length < 20 && lot[0]?.lotId !== null)).toBe(true);
+  });
+
+  it('uses only recorded visits in a period crossing the observation cutoff', () => {
+    const cutoff = ORDINARY_OBSERVED_THROUGH;
+    const read = (to: number) => generateMccWaferVisits(ORDINARY, cutoff - 60_000, to, mccWaferSource);
+    const crossing = read(cutoff + 3_600_000);
+    expect(crossing).toEqual(read(cutoff));
+    expect(crossing.find(row => row.visitId === 'PHOTO0103:LL1:S663115:W24')).toMatchObject({ leftState: 'outside' });
+    const scheduled = 'PHOTO0103:LL4:S663115:W24';
+    expect(crossing.some(row => row.visitId === scheduled)).toBe(false);
+    expect(generateMccLotVisits(ORDINARY, scheduled, mccWaferSource))
+      .toEqual(generateMccLotVisits(ORDINARY, 'unknown', mccWaferSource));
+    expect(generateMccVisitMotions(ORDINARY, [scheduled], mccWaferSource))
+      .toEqual(generateMccVisitMotions(ORDINARY, ['unknown'], mccWaferSource));
+    expect(generateOrdinaryVisitMotions(ORDINARY, [scheduled], () => {
+      throw new Error('an unrecorded visit must not read telemetry');
+    })).toEqual([]);
+  });
+
+  it('keeps the FIX2 example visits in the recorded PHOTO0103 day', () => {
+    const from = at('2026-09-25T09:00:00');
+    const visits = generateMccWaferVisits(ORDINARY, from, from + DAY, mccWaferSource);
+    const names = [
+      '663086:W4', '663087:W2', '663084:W11', '663084:W0', '663084:W2', '663115:W24',
+      '663088:W5', '663087:W0', '663089:W0', '663088:W1', '663091:W2', '663115:W0', '663114:W20',
+    ];
+    expect(visits.map(row => row.visitId)).toEqual(expect.arrayContaining(names.map(name => `${ORDINARY}:LL1:S${name}`)));
   });
 
   it('tracks every wafer through complete ordinary Lots for 48 hours before masking', () => {
