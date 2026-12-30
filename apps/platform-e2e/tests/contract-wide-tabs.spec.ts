@@ -838,6 +838,9 @@ for (const count of [2, 3]) {
     await expect(made).toBeVisible();
     await page.keyboard.press('Escape');
 
+    // The side screen takes its scroll offset along as it becomes the first one, and back.
+    if (count === 3) await scrollTo(page, 'p1', 100);
+
     const question = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
     const submit = () => count === 2 ? close.press('Enter') : paneTab(page, 'p0').press('Delete');
     await submit();
@@ -850,11 +853,16 @@ for (const count of [2, 3]) {
     await expect(mainHeading(page)).toHaveText('사이클타임 상세');
     if (count === 2) await expect(first).toBeFocused();
     await expect(card(page, 'p1')).toHaveCount(0);
+    if (count === 3) await expect.poll(() => first.evaluate(element => element.scrollTop)).toBe(100);
     await evidence(page, testInfo, '첫 화면 닫은 뒤');
 
     await page.goBack();
     await expect(page).toHaveURL(before);
     await expect(card(page, 'p1')).toBeVisible();
+    if (count === 3) {
+      await expect.poll(() => topOf(page, 'p1')).toBe(100);
+      expect(await first.evaluate(element => element.scrollTop)).toBe(0);
+    }
     await expect(made).toHaveCount(0);
     await page.goForward();
     await expect(mainHeading(page)).toHaveText('사이클타임 상세');

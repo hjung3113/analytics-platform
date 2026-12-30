@@ -1585,6 +1585,36 @@ it('leaves both screens and the close control in place when the browser refuses 
   expect(side('s1').hidden).toBe(false);
 });
 
+it.each([false, true])('recovers first-tab Delete in the departing group (confirmation: %s)', async confirm => {
+  seed(split(group(['s1']), group(['p0', 's2'])), ['s1', 's2']);
+  const note = await within(first()).findByRole('textbox', { name: 'a note' });
+  if (confirm) fireEvent.change(note, { target: { value: 'draft' } });
+  const tab = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+  expect(tab).toHaveAttribute('aria-keyshortcuts', 'Delete');
+  act(() => { tab.focus(); });
+  await userEvent.keyboard('{Delete}');
+  if (confirm) await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+  await waitFor(() => { expect(dock()).toBeNull(); });
+  expect(side('s2')).toHaveFocus();
+});
+
+it('describes unavailable first-tab Delete without advertising the shortcut', async () => {
+  seed(group(['p0', 's1']), ['s1']);
+  await act(async () => { pushSides([{ id: 's1', screen: address('missing') }]); });
+  const tab = await waitFor(() => {
+    const element = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="p0"]');
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  expect(tab).toHaveAccessibleDescription('이어 열 수 있는 옆 화면이 없습니다.');
+  expect(tab).not.toHaveAttribute('aria-keyshortcuts');
+  const entry = history.state;
+  act(() => { tab.focus(); });
+  await userEvent.keyboard('{Delete}');
+  expect(history.state).toEqual(entry);
+  expect(tab).toHaveFocus();
+});
+
 it('closes first by dock Delete twice, can reopen beside, and remembers the promoted place across switch and reload', async () => {
   const view = seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2'], undefined, 'p0', true);
   const firstTab = await waitFor(() => {

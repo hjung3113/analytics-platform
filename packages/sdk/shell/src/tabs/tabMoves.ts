@@ -151,7 +151,7 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const sheet = tabOf(now, action.id);
       if (!sheet) return stay('tab');
       if (full) return { ...stay('caller'), full: true };
-      const { first: _first, ...rest } = sheet;
+      const { first: _first, originalPane: _original, ...rest } = sheet;
       const copy = { ...rest, id: action.newId };
       return showing(copy, { list: held => {
         if (!held) return held;

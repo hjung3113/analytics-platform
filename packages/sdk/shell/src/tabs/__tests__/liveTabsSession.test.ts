@@ -43,23 +43,20 @@ describe('the live tabs of a window (#4523)', () => {
     expect(reload().result.current.tabs?.closed[0]?.sheet.first).toBe('side');
   });
 
-  it('recovers the original pane when a stored promotion still uses its old drawing id', () => {
+  it.each(['missing original', 'mismatched first'])('drops unreadable promotion fields (%s)', kind => {
     const tab = 'b';
     const listed = two();
-    const before = listed.board.sheets.find(sheet => sheet.id === tab)!;
-    const original = before.panes[0].id;
-    const legacy = {
-      ...before, first: 'side', panes: [{ ...before.panes[0], screen: side }],
-      tree: { type: 'group' as const, panes: [original], active: original },
-      arrangements: [before.tree],
-    };
-    const held = { ...listed, board: { ...listed.board, sheets: listed.board.sheets.map(sheet => sheet.id === tab ? legacy : sheet) } };
-    const { result } = renderHook(() => useLiveTabs(OWNER));
-    act(() => { result.current.update(() => showTab(held, { tab, screens: [side], first: 'side' })); });
-    const restored = showTab(reload().result.current.tabs!, { tab, screens: [screen('b'), side], sideIds: ['side'] });
-    const sheet = restored.board.sheets.find(one => one.id === tab)!;
-    expect(sheet.panes.map(({ id }) => id)).toEqual([original, 'side']);
-    expect(sheet.tree).toEqual(before.tree);
+    const promoted = showTab(listed, { tab, screens: [side], first: 'side' });
+    const sheet = promoted.board.sheets.find(one => one.id === tab)!;
+    const { first, originalPane, ...plain } = sheet;
+    const malformed = kind === 'missing original' ? { ...plain, first } : { ...plain, first: 'other', originalPane };
+    const board = { ...promoted.board, sheets: promoted.board.sheets.map(one => one.id === tab ? malformed : one) };
+    sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, board, closed: [] }));
+    const restored = reload().result.current.tabs?.board.sheets.find(one => one.id === tab);
+    expect(restored?.first).toBeUndefined();
+    expect(restored?.originalPane).toBeUndefined();
+    expect(restored?.panes).toEqual(plain.panes);
+    expect(restored?.tree).toEqual(plain.tree);
   });
 
   it('keeps its own list in each window, and out of the saved board', () => {

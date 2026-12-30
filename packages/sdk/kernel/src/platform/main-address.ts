@@ -178,7 +178,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({ owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined, sides: sides(owner) });
+  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({
+    owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined,
+    firstId: first(owner), sides: sides(owner),
+  });
   function announce() {
     for (const listener of listeners) listener();
   }
@@ -187,9 +190,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened }: { scroll?: boolean; giveUp?: boolean; opened?: string } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, focus }: { scroll?: boolean; giveUp?: boolean; opened?: string; focus?: Focus } = {}) {
     if (plan.move.kind === 'traversal') {
-      requestFocus(env.pageNavigation, plan.move.focus);
+      focus = plan.move.focus;
       publishVia('history', env);
       env.guard.dropRequest();
     } else if (plan.move.kind === 'stamp') {
@@ -216,7 +219,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     keepTab();
     // Before `announce`, so the page still has the screens of the address before. The owner is asked anew: a session can have ended by now.
     const owner = ownerNow();
-    if (env.tabOwner) sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
+    const paneFocus = env.tabOwner && sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
+    if (focus) requestFocus(env.pageNavigation, focus, paneFocus?.follows === true);
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -286,9 +290,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
+  function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus, followsPane: boolean) {
     switch (focus.kind) {
-      case 'advance': navigation.advance(focus.url, focus.focus); break;
+      case 'advance': navigation.advance(focus.url, followsPane ? undefined : focus.focus); break;
       case 'materialize': navigation.materialize(focus.url); break;
       case 'activate': navigation.activate(focus.url); break;
       case 'redirect': navigation.redirect(focus.url); break;
@@ -410,15 +414,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return false;
         }
         holdWritten(location, call, written);
-        if (plan.focus) {
-          guard.dropRequest(); // changing the accepted address retires a pending request (F3)
-          requestFocus(pageNavigation, plan.focus);
-        }
+        if (plan.focus) guard.dropRequest(); // changing the accepted address retires a pending request (F3)
         applyMemos(plan.memos, env.originProofs);
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened });
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp, opened: plan.opened, focus: plan.focus });
         plan.onWritten?.();
         return true;
       }

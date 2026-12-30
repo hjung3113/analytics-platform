@@ -56,10 +56,13 @@ function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   const next = sheet.panes.length > 1 && parked ? withoutEmpty(sheet) : sheet;
   if (!next) return null;
   const stored = isRecord(raw) && Array.isArray(raw.arrangements) ? raw.arrangements : [];
-  const first = isRecord(raw) ? readFirst(raw.first, next.panes.slice(1).map(({ id }) => id)) : undefined;
+  const candidate = isRecord(raw) ? readFirst(raw.first, next.panes.slice(1).map(({ id }) => id)) : undefined;
   const original = isRecord(raw) ? raw.originalPane : undefined;
   const originalPane = typeof original === 'string' && original !== '' &&
-    (first === undefined ? original === next.panes[0].id : next.panes.every(({ id }) => cellOf(id) !== cellOf(original))) ? original : undefined;
+    (isRecord(raw) && raw.first !== undefined
+      ? candidate === next.panes[0].id && next.panes.every(({ id }) => cellOf(id) !== cellOf(original))
+      : original === next.panes[0].id) ? original : undefined;
+  const first = originalPane === undefined ? undefined : candidate;
   const arrangements = parseArrangements(next === sheet ? stored : [...stored, sheet.tree], next, originalPane !== undefined);
   return first === undefined && !arrangements && originalPane === undefined ? next
     : { ...next, ...(arrangements && { arrangements }), ...(first !== undefined && { first }), ...(originalPane !== undefined && { originalPane }) };

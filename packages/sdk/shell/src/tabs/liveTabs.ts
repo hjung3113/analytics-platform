@@ -141,7 +141,7 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
   const found = board.sheets.find(sheet => sheet.id === id);
   if (!found) return board;
   let current = found;
-  let original = found.originalPane ?? (found.first !== found.panes[0].id ? found.panes[0].id : undefined);
+  let original = found.originalPane ?? found.panes[0].id;
   const givenIds = rawSideIds ?? sideIdsOf(found), idFor = sideIdsOver(first === undefined ? [] : [first]);
   const sideIds = shown.slice(1).map((_, i) => idFor(givenIds[i]));
   // The original pane has a local name. Addressed places always keep theirs.

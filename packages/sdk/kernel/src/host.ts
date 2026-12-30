@@ -19,7 +19,7 @@ export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useMainTab, useMainTabOptional, useFirstScreenKey, useTabKey, useTabNote } from './platform/useMainTab';
 export { useTabDisplay, type TabDisplay } from './platform/useTabDisplay';
 export type { TabNote } from './platform/tab-memory';
-export { cellOf, readFirst, readPaneScreen, sideIdsOver } from './platform/tab-stamp';
+export { cellOf, drawnPane, readFirst, readPaneScreen, recordPlace, sideIdsOver, sidePlace, type Place } from './platform/tab-stamp';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';

@@ -1,17 +1,17 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { followScrollOffset } from '@ap/components';
 import { buildQuery, parseQuery, type Pair } from '@ap/contracts';
+import { drawnPane, recordPlace, sidePlace, type Place as RecordPlace } from '@ap/kernel/host';
 import { motionScroll } from '@ap/ui';
 import { MAIN_PANE } from '../frame/sideSplit';
 import type { ShownTab } from './liveTabs';
 
 /** What scrolls in the content area: the first screen, each side screen by its id, and two together, only while they are stacked. */
-type Port = 'main' | 'both' | `side:${string}`;
-const portOf = (pane: string): Port => (pane === MAIN_PANE ? 'main' : `side:${pane}`);
-function elementOf(port: Port): HTMLElement | undefined {
-  if (port === 'main') return document.getElementById('platform-main') ?? undefined;
+type Port = RecordPlace | 'both';
+function elementOf(port: 'both' | null, pane: string): HTMLElement | undefined {
+  if (port === null && pane === MAIN_PANE) return document.getElementById('platform-main') ?? undefined;
   if (port === 'both') return document.querySelector<HTMLElement>('[data-board-window-area]') ?? undefined;
-  return Array.from(document.querySelectorAll<HTMLElement>('[data-side-scroll]')).find(({ dataset }) => portOf(dataset.sideScroll ?? '') === port);
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-side-scroll]')).find(({ dataset }) => dataset.sideScroll === pane);
 }
 /** How far a scrollport stood. `due`: it was not back there yet, so where it stands now is not where the person left it. */
 type Spot = { top: number; due: boolean };
@@ -46,8 +46,8 @@ const conditionsOf = (query: string) => {
   }
 };
 /** The tab and its screens with their whole conditions; null at an address of no menu. */
-const keyOf = ({ tab, first, screens }: ShownTab) => (screens.length === 0 ? null
-  : JSON.stringify([tab, ...(first === undefined ? [] : [first]), ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
+const keyOf = ({ tab, first, sideIds, screens }: ShownTab) => (screens.length === 0 ? null
+  : JSON.stringify([tab, first, sideIds, ...screens.map(({ menuId, params, query, carried }) => [menuId, params, conditionsOf(query), carried])]));
 
 /** Calls `onGesture` for what the person scrolls `element` with, whether it moves or not: a wheel, a finger, a scroll key, its own scrollbar. */
 function onScrollGesture(element: HTMLElement, onGesture: () => void): () => void {
@@ -75,9 +75,7 @@ function onScrollGesture(element: HTMLElement, onGesture: () => void): () => voi
 }
 
 /** Brings one scrollport to its place and writes down in `place` where it stands from then on. Gives what ends both. */
-function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
-  const element = elementOf(port);
-  if (!element) return () => {};
+function keepPlace(element: HTMLElement, port: Port, place: Place, arrival: Arrival): () => void {
   const kept = place[port];
   let width = element.clientWidth;
   let height = element.clientHeight;
@@ -162,17 +160,19 @@ function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
 /**
  * Remembers where each tab was left, and brings it back there. The places live as long as the list is drawn. A place belongs to the tab and
  * the whole conditions of its screens. Another tab than the one drawn before goes to its place. From an address of no menu a tab does so only
- * when the list itself brought it back (`onReturn`), and by any other way it starts at its top. A move inside a tab is Kernel's and the
- * browser's. A pane that is not in front has no scrollport: it goes to its place as it first comes there (`inFront`).
+ * when the list itself brought it back (`onReturn`), and by any other way it starts at its top. Within a tab, a record that moves
+ * to a different scrollport takes its offset along. A pane that is not in front binds to its scrollport as it comes forward (`inFront`).
  */
 export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonly string[]): { onReturn: (tab: string) => void } {
-  const { tab } = shown;
+  const { tab, first } = shown;
   const key = keyOf(shown);
+  const sideIds = JSON.stringify(shown.sideIds ?? []);
   const places = useRef(new Map<string, Place>());
   /** The tab and the screens drawn last, and whether an address of no menu was shown since. */
-  const drawn = useRef<{ tab: string; key: string | null; away: boolean }>({ tab, key: null, away: key === null });
+  const drawn = useRef<{ tab: string; key: string | null; away: boolean; first?: string; sides: string[] }>({ tab, key: null, away: key === null, sides: [] });
   const returned = useRef<string | null>(null);
   const arrival = useRef<Arrival>('stay');
+  const arrivals = useRef(new Map<RecordPlace, Arrival>());
   const stackedArrival = useRef<Arrival>('stay');
   /** The panes of the drawn screens that were brought to their place, with what ends it. */
   const followed = useRef(new Map<string, () => void>());
@@ -186,12 +186,30 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
       return;
     }
     const known = places.current.get(key);
-    const { tab: before, key: shownKey, away } = drawn.current;
-    drawn.current = { tab, key, away: false };
+    const { tab: before, key: shownKey, away, first: oldFirst, sides: oldSides } = drawn.current;
+    const sides = JSON.parse(sideIds) as string[];
+    drawn.current = { tab, key, away: false, first, sides };
     if (shownKey === key && !away) arrival.current = 'again';
     else if (before === tab && !away) arrival.current = 'stay';
     else arrival.current = known && (!away || byList) ? 'return' : 'top';
     const place = known ?? {};
+    arrivals.current.clear();
+    if (arrival.current === 'stay' && shownKey !== null) {
+      const previous = places.current.get(shownKey);
+      for (const pane of [MAIN_PANE, ...sides]) {
+        const record = recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
+        const oldPane = drawnPane(record, oldFirst, id => oldSides.includes(id));
+        if (oldPane === undefined) {
+          delete place[record];
+          arrivals.current.set(record, 'top');
+        } else if (oldPane !== pane) {
+          const spot = previous?.[record];
+          if (spot) place[record] = { ...spot };
+          else delete place[record];
+          arrivals.current.set(record, 'return');
+        }
+      }
+    }
     places.current.set(key, place);
     // Also while the screens stand side by side: once they are stacked, they start at the top of both.
     if (arrival.current === 'top') place.both = { top: 0, due: false };
@@ -201,7 +219,7 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
       for (const end of ends.values()) end();
       ends.clear();
     };
-  }, [tab, key]);
+  }, [tab, key, first, sideIds]);
   const panes = JSON.stringify(inFront);
   useLayoutEffect(() => {
     const place = key === null ? undefined : places.current.get(key);
@@ -212,15 +230,20 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
       arrival.current = 'return';
     }
     for (const pane of JSON.parse(panes) as string[]) {
-      if (!followed.current.has(pane) && elementOf(portOf(pane))) followed.current.set(pane, keepPlace(portOf(pane), place, arrival.current));
+      const element = elementOf(null, pane);
+      if (followed.current.has(pane) || !element) continue;
+      const record = recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
+      followed.current.set(pane, keepPlace(element, record, place, arrivals.current.get(record) ?? arrival.current));
+      arrivals.current.delete(record);
     }
-  }, [tab, key, panes]);
+  }, [tab, key, first, panes]);
   // Apart from the two inner ones, whose way to their place goes on when the layout changes.
   useLayoutEffect(() => {
     const how = stackedArrival.current;
     stackedArrival.current = 'restack';
     const place = key === null ? undefined : places.current.get(key);
-    if (stacked && place) return keepPlace('both', place, how);
+    const element = stacked && elementOf('both', '');
+    if (element && place) return keepPlace(element, 'both', place, how);
   }, [key, stacked]);
 
   return { onReturn: useCallback((id: string) => { returned.current = id; }, []) };

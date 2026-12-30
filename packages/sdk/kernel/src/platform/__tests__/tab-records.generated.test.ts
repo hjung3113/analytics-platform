@@ -7,6 +7,7 @@ import { createViewSlotStore, slotScreenKey } from '../../saved-view/table-slots
 import { createTabMemory, screenName, type Place, type TabEntry, type WorkPlace } from '../tab-memory';
 
 import { placeKey } from '../tab-stamp';
+import { createSideFocus } from '../side-focus';
 
 type Address = { tab: string; menu: string; scope: string | null; first?: string; side?: { id: string; menu: string }; other?: { id: string; menu: string }; board?: true };
 type Records = { work: string | undefined; display: boolean; recents: boolean; draft: boolean; history: boolean; selection: string | null; version: string | null; open: boolean; groups: boolean; slots: boolean };
@@ -26,6 +27,26 @@ function random(seed: number) {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
+
+it('follows the focused record across close, Back and Forward for seeded pane IDs', () => {
+  for (let seed = 1; seed <= 9; seed++) {
+    const below = random(seed);
+    const id = `pane-${below(1000)}`;
+    const base = { owner: 'owner', tab: 'tab', first: true };
+    const pair = { ...base, sides: [{ id, screen: { menuId: 'analysis', query: '', params: {} } }] };
+    const promoted = { ...base, firstId: id, sides: [] };
+    let focused = id;
+    const focus = createSideFocus();
+    focus.attach({ focusedPane: () => focused });
+    focus.bind(pair);
+    for (const [entry, history, role] of [[promoted, false, ''], [pair, true, id], [promoted, true, '']] as const) {
+      focus.accept(entry, { history });
+      expect(focus.get()).toEqual({ tab: 'tab', pane: role, focus: 'give', follows: true });
+      focus.end();
+      focused = role;
+    }
+  }
+});
 
 it('retires the saved-view selection on Back to an entry without the place, even after reload', () => {
   const storage = memoryStorage();

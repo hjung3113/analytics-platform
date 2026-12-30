@@ -1,6 +1,6 @@
 import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
-import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
+import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
 import { isFocusUnclaimed, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
@@ -9,6 +9,7 @@ import { ALONE, heirOf, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, sideSplit, type LoseFocus } from './sideSplit';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
 import { reloadApp } from './reload';
+import type { DockHeir } from './TabDock';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {
@@ -22,9 +23,9 @@ export type Box = { key: string; width: number; height: number };
 type DockView = ReturnType<typeof import('./tabDrawing').draw>;
 type Scope = { owner: string; tab: string | null; first?: string };
 /** Translate a drawing role through the address place it represents. */
-function paneIn(pane: string, first: string | undefined, drawing: Scope): string | undefined {
-  const place = pane === MAIN_PANE ? first : pane;
-  return place === drawing.first ? MAIN_PANE : place;
+function paneIn(pane: string, first: string | undefined, drawing: Picture): string | undefined {
+  return drawnPane(recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane)), drawing.first,
+    id => drawing.kind === 'pair' ? drawing.side === id : drawing.kind === 'dock' && drawing.ids.includes(id));
 }
 export type Picture = Scope & (
   | { kind: 'one' }
@@ -66,7 +67,7 @@ function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElemen
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  * All that is done to the focus for an address uses the places of the current drawing.
  */
-export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, firstCloseReason, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
   main?: ReactNode; shownTab?: RefObject<string | null>; menuId?: string; revision?: number; reportDownload?: (error: unknown) => void;
   mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
   /** An approval review stands over the panes. */ covered: boolean;
@@ -77,6 +78,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   arrange?: (tab: string, tree: LayoutNode) => void;
   onWork?: (pane: string) => void;
   closePane?: (pane: string, onWritten?: () => void) => void;
+  firstCloseReason?: string;
 }) {
   const tab = mainTab?.tab ?? null;
   const first = mainTab?.first;
@@ -231,10 +233,11 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
    * The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. `skip` is of the link to
    * the content: that shows the card too, and only in the tab it was pressed in.
    */
-  const lost = useRef<{ prefer: readonly string[]; skip?: { owner: string; tab: string | null } } | null>(null);
+  const lost = useRef<{ prefer: readonly string[]; dockHeir?: DockHeir; skip?: { owner: string; tab: string | null } } | null>(null);
   // Who loses the focus can draw apart from the shell, as the messages do.
   const [, wake] = useReducer((n: number) => n + 1, 0);
   const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = { prefer }; wake(); }, []);
+  const recoverDockFocus = useCallback((dockHeir: DockHeir) => { lost.current = { prefer: [], dockHeir }; wake(); }, []);
   const onPersonActs = useCallback(() => { lost.current = null; }, []);
   // A host that hides the shell takes its cards away, and that is no loss to make good as it comes back. Ahead of the effect that gives.
   useLayoutEffect(() => { lost.current = null; }, []);
@@ -242,12 +245,13 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   useLayoutEffect(() => {
     const places = covered ? ALONE : settled;
     if (!places || (!covered && !dockCommitted())) return;
-    const { prefer, skip } = lost.current ?? {};
+    const { prefer, dockHeir, skip } = lost.current ?? {};
     lost.current = null;
     if (skip && (skip.owner !== owner || skip.tab !== tab)) return;
+    if (request?.focus === 'give' && sideFocus?.get() === request) return;
     const isLost = prefer ? isFocusUnclaimed() || hiddenWithFocus(places) !== undefined : !request && !covered && hiddenWithFocus(places) !== undefined;
     if (!isLost) return;
-    const card = document.getElementById(paneElementId(heirOf(places, prefer ?? [])));
+    const card = document.getElementById(paneElementId(dockHeir?.(first, places) ?? heirOf(places, prefer ?? [])));
     programmaticFocus(() => card?.focus({ preventScroll: true }));
     if (card && skip && document.activeElement === card) reveal(card);
   });
@@ -304,7 +308,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     dock: part && dock && !dock.fitted && shownTab && menuId && createElement(ShellBoundary, {
       onFailure: onDockBroke,
       children: createElement(part.TabDock, {
-        tab, shownTab, drawing: dock, hidden: !liveDock, working, restoreFocus, onShown: () => { committed.current = dock; },
+        tab, shownTab, drawing: dock, firstId: dock.first, firstCloseReason, hidden: !liveDock, working, restoreFocus,
+        onShown: () => { committed.current = dock; }, onFocusLeft: recoverDockFocus,
         menus: [{ pane: MAIN_PANE, menuId }, ...(mainTab?.sides ?? []).map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))],
         onMaximized: liveDock?.onMaximized ?? ignoreLayoutWrite, onArrange: liveDock?.writeDock,
         onWork: onWork ?? ignoreLayoutWrite, onClose: liveDock?.closePane ?? ignoreLayoutWrite,

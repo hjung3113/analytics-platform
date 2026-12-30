@@ -8,7 +8,7 @@
  * Dock ready / waiting / failed | delivery of list or code, dock failure, Retry
  */
 
-import { act, fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import * as shell from '../../tabs/__tests__/test-support';
@@ -651,3 +651,81 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
 function sizesForDrawing() {
   return [...getArea().querySelectorAll<HTMLElement>(sizeSelector)].filter(visible);
 }
+
+it.each([
+  ['pair', 1208, split(group(['p0']), group(['s1'])), ['s1']],
+  ['stacked pair', 500, split(group(['p0']), group(['s1'])), ['s1']],
+  ['dock', 1208, split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']],
+] as const)('follows a record place across close, Back and Forward in a %s', async (_, width, tree, sideIds) => {
+  geometry.width = width;
+  seed(tree, sideIds, undefined, 'p0', true);
+  const port = (id: string) => id ? side(id).querySelector<HTMLElement>('[data-side-scroll]')! : first();
+  const setOffset = (element: HTMLElement, top: number) => {
+    fireEvent.wheel(element);
+    element.scrollTop = top;
+    fireEvent.scroll(element);
+  };
+  await waitFor(() => { expect(probe.strip?.inFront).toContain('s1'); });
+  await within(side('s1')).findByRole('textbox');
+  setOffset(first(), 67);
+  setOffset(port('s1'), 149);
+  act(() => { port('s1').closest<HTMLElement>(cardSelector)!.querySelector('input')!.focus(); });
+  const close = within(first()).getByRole('button', { name: '첫 화면 닫기' });
+  fireEvent.click(close);
+  const check = async (promoted: boolean, offset: number) => {
+    const id = promoted ? '' : 's1';
+    await waitFor(() => {
+      const card = id ? side(id) : first();
+      expect(visible(card), `visible role: ${id || 'first'}`).toBe(true);
+      expect(document.activeElement?.closest(cardSelector)?.id, `focus at ${location.pathname}`).toBe(card.id);
+      expect(document.activeElement === card, `focused control: ${document.activeElement?.tagName}`).toBe(true);
+      expect(port(id).scrollTop, `scroll at ${location.pathname}`).toBe(offset);
+      if (!promoted) expect(first().scrollTop).toBe(0);
+    });
+  };
+  await check(true, 149);
+  const offsets = fc.sample(fc.tuple(fc.integer({ min: 151, max: 299 }), fc.integer({ min: 301, max: 499 })), { seed: width, numRuns: 2 });
+  for (const [mainOffset, sideOffset] of offsets) {
+    setOffset(first(), mainOffset);
+    await shell.go(() => history.back());
+    await check(false, mainOffset);
+    setOffset(port('s1'), sideOffset);
+    setOffset(first(), 67);
+    await shell.go(() => history.forward());
+    await check(true, sideOffset);
+  }
+});
+
+it('brings a promoted screen back to the front of its old dock group', async () => {
+  seed(group(['p0', 's1']), ['s1'], undefined, 'p0', true);
+  const close = await within(first()).findByRole('button', { name: '첫 화면 닫기' });
+  act(() => { close.focus(); });
+  fireEvent.click(close);
+  const field = await within(first()).findByRole('textbox', { name: 'b note' });
+  act(() => { field.focus(); });
+  await shell.go(() => history.back());
+  await waitFor(() => {
+    expect(visible(side('s1'))).toBe(true);
+    expect(document.activeElement === side('s1')).toBe(true);
+    expect(first().hidden).toBe(true);
+  });
+});
+
+it('leaves focus and scroll in a card with the same role during promotion and traversal', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2'], undefined, 'p0', true);
+  const field = await within(side('s2')).findByRole('textbox', { name: 'c note' });
+  const port = side('s2').querySelector<HTMLElement>('[data-side-scroll]')!;
+  act(() => { field.focus(); });
+  port.scrollTop = 231;
+  fireEvent.scroll(port);
+  fireEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  const check = () => {
+    expect(document.activeElement === field).toBe(true);
+    expect(port.scrollTop).toBe(231);
+  };
+  check();
+  await shell.go(() => history.back());
+  check();
+  await shell.go(() => history.forward());
+  check();
+});

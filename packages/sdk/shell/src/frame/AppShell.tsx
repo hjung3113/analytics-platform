@@ -192,6 +192,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const nextFirst = mainTab?.tab ? sides.find(({ id }) => mainTab.canCloseFirst(id))?.id : undefined;
+  const firstCloseReason = nextFirst === undefined ? m('firstScreenCloseUnavailable') : undefined;
   const closePane = (id: string, onWritten?: () => void) => {
     if (!mainTab) return;
     if (id !== MAIN_PANE) { mainTab.closeSide(id, { onWritten }); return; }
@@ -199,6 +200,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     const card = document.getElementById('platform-main');
     const wasInside = card?.contains(document.activeElement);
     mainTab.closeFirst(nextFirst, { onWritten: () => {
+      // Focus in the closed screen has no surviving place for the follower to carry.
       if (wasInside && (card?.contains(document.activeElement) || isFocusUnclaimed() || document.activeElement?.closest('[role="alertdialog"]'))) {
         mainTab.sideFocus.ask(MAIN_PANE);
       }
@@ -206,7 +208,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     } });
   };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
+    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, firstCloseReason, onWork: setWorking,
     main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
   useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
   const { shown } = panes;
@@ -217,7 +219,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const several = pair !== null || dock !== null;
   const firstClose = drawn && beside && !review && several ? {
     label: m('firstScreenClose'),
-    reason: nextFirst === undefined ? m('firstScreenCloseUnavailable') : undefined,
+    reason: firstCloseReason,
     onClose: () => { closePane(MAIN_PANE); },
   } : undefined;
   const mainBox = dock?.cardBox[MAIN_PANE];

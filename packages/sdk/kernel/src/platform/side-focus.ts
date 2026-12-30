@@ -1,4 +1,4 @@
-import { cellOf, type SideScreen } from './tab-stamp';
+import { cellOf, drawnPane, recordPlace, sidePlace, type Place, type SideScreen } from './tab-stamp';
 
 /**
  * The screen of `tab` that is to be shown, and what happens to the focus. `pane` is the id of a side screen, empty for the first one. `follows`: it stands in
@@ -11,7 +11,7 @@ export type SideFocusReader = {
   focusedPane: (tab: string, orWorking: boolean) => string | null;
 };
 /** `first`: the address is of a menu, so the tab has its first screen. */
-type Shown = { owner: string; tab: string; first: boolean; sides: readonly SideScreen[] };
+type Shown = { owner: string; tab: string; first: boolean; firstId?: string; sides: readonly SideScreen[] };
 
 /**
  * The one request for the focus, beside the accepted address. It changes only when an address is accepted or somebody acts, never by a render: what is not
@@ -28,21 +28,24 @@ export function createSideFocus() {
     request = next;
     for (const listener of listeners) listener();
   };
-  const holds = ({ tab, first, sides }: Shown, now: SideFocusRequest) => now.tab === tab && (now.pane === '' ? first : sides.some(({ id }) => id === now.pane));
+  const placeOf = (first: string | undefined, pane: string) => recordPlace(first, pane === '' ? 'main' : sidePlace(pane));
+  const roleOf = (entry: Shown, place: Place) => drawnPane(place, entry.firstId, id => entry.sides.some(side => side.id === id), entry.first);
   const sameScreen = (a: SideScreen, b: SideScreen) => a.id === b.id && a.screen.menuId === b.screen.menuId;
   /**
    * The screen that stands now in the cell that has the focus. Another screen or menu than before is given it. One that stays keeps it, and is to be shown
    * where the screens beside it change, as their arrangement can have another tab in front of it. The page still has the screens of before.
    */
   const follower = (before: Shown, now: Shown): Pick<SideFocusRequest, 'pane' | 'focus'> | undefined => {
+    const at = reader?.focusedPane(now.tab, false) ?? null;
+    const role = at === null ? undefined : roleOf(now, placeOf(before.firstId, at));
+    if (role !== undefined && role !== at) return { pane: role, focus: 'give' };
     const from = reader?.focusedPane(now.tab, true);
     const left = from ? before.sides.find(({ id }) => cellOf(id) === cellOf(from)) : undefined;
     const next = left && now.sides.find(({ id }) => cellOf(id) === cellOf(left.id));
     if (left && next && !sameScreen(left, next)) return { pane: next.id, focus: 'give' };
-    if (before.sides.length === now.sides.length && now.sides.every(side => before.sides.some(one => sameScreen(one, side)))) return undefined;
-    const at = reader?.focusedPane(now.tab, false) ?? null;
-    if (at === null || !(at === '' ? before.first && now.first : now.sides.some(({ id }) => id === at))) return undefined;
-    return { pane: at, focus: 'keep' };
+    if (before.firstId === now.firstId && before.sides.length === now.sides.length && now.sides.every(side => before.sides.some(one => sameScreen(one, side)))) return undefined;
+    if (role === undefined || (at === '' && !before.first)) return undefined;
+    return { pane: role, focus: 'keep' };
   };
   return {
     get: () => request,
@@ -58,7 +61,13 @@ export function createSideFocus() {
       const next = opened !== undefined ? { pane: opened, focus: 'give' as const } : before?.owner === now.owner && before.tab === now.tab ? follower(before, now) : undefined;
       if (next) set(reader === null ? null : { tab: now.tab, follows: opened === undefined, ...next });
       // The browser's own buttons make no press on the page, so a step of the person is told here.
-      else if (request && (history || !holds(now, request))) set(null);
+      else if (request) {
+        const pane = history || before?.tab !== now.tab || before.owner !== now.owner
+          ? undefined : roleOf(now, placeOf(before.firstId, request.pane));
+        if (pane === undefined) set(null);
+        else if (pane !== request.pane) set({ ...request, pane, focus: 'give' });
+      }
+      return next && request;
     },
     /** Whose tabs count from now on. In a commit, so nobody is told: the tabs of the next person are others, and a request for the old ones is not acted on. */
     bind(now: Shown) {
@@ -69,7 +78,7 @@ export function createSideFocus() {
     /** For a screen of the shown tab that is there already. */
     ask(pane: string) {
       const next = shown && { tab: shown.tab, pane, follows: false, focus: 'give' as const };
-      if (shown && next && reader !== null && holds(shown, next)) set(next);
+      if (shown && next && reader !== null && roleOf(shown, placeOf(shown.firstId, pane)) === pane) set(next);
     },
     /** With `which`, only while that is the one. */
     end(which?: SideFocusRequest) { if (which === undefined || which === request) set(null); },

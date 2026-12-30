@@ -33,6 +33,14 @@ export type TabStamp = { owner: string; tab: string; side: readonly SideScreen[]
 export const recordPlace = (first: string | undefined, drawn: Place = 'main'): Place =>
   drawn === 'main' && first !== undefined ? sidePlace(first) : drawn;
 
+/** Resolves a record against an entry. The first card has the empty drawing ID. */
+export function drawnPane(place: Place, first: string | undefined, hasSide: (id: string) => boolean, hasMain = true): string | undefined {
+  if (place === recordPlace(first)) return hasMain ? '' : undefined;
+  if (place === 'main') return undefined;
+  const id = place.slice('side:'.length);
+  return hasSide(id) ? id : undefined;
+}
+
 export const placeKey = (tab: string, place: Place): string =>
   place === 'main' ? (tab.startsWith('[') ? JSON.stringify([tab]) : tab) : JSON.stringify([tab, place]);
 export function readPlaceKey(key: string): [string, Place] {
