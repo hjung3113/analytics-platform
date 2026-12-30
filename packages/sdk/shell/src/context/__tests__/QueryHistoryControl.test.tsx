@@ -241,15 +241,35 @@ it('keeps the rows and tells the failure beside them when a removal is refused (
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
 });
 
-it('keeps the rows of the last read usable when the read of an opened list fails (#5092)', async () => {
+it('leaves no rows when the read of an opened list fails, and the next opening brings the list (#5092)', async () => {
   const store = mount();
   await waitFor(() => expect(store.list).toHaveBeenCalled());
   await act(async () => {});
   vi.mocked(store.list).mockRejectedValue(new Error('refused'));
-  await openHistory(userEvent.setup());
-  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toBeVisible();
+  const user = userEvent.setup();
+  await openHistory(user);
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toHaveAttribute('role', 'status');
+  expect(screen.queryByRole('listitem')).toBeNull();
+  vi.mocked(store.list).mockResolvedValue(entries);
+  await user.keyboard('{Escape}');
+  await openHistory(user);
   expect(await screen.findByRole('button', { name: historyPeriodName })).not.toHaveAttribute('aria-disabled');
-  expect(screen.queryByText('확인 중', { exact: false })).toBeNull();
+});
+
+it('does not replace the draft with a row whose removal succeeded when the read after it fails (#5092)', async () => {
+  const store = mount();
+  await openHistory(userEvent.setup());
+  const row = await screen.findByRole('button', { name: historyPeriodName });
+  act(() => draft.setDraftPage({ filter: 'unapplied' }));
+  fireEvent.click(row);
+  const replace = screen.getByRole('button', { name: '바꾸기' });
+  vi.mocked(store.list).mockRejectedValue(new Error('refused'));
+  fireEvent.click(screen.getByRole('button', { name: '1번째 조건 삭제' }));
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toBeVisible();
+  fireEvent.click(replace);
+  await act(async () => {});
+  expect(draft.draft.page).toEqual([['filter', 'unapplied']]);
+  expect(screen.queryByRole('listitem')).toBeNull();
 });
 
 it.each(['removed', 'read again'] as const)('does not replace the draft with a row that was %s while the question stood (#5092)', async change => {

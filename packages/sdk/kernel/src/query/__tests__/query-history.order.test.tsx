@@ -111,12 +111,12 @@ describe.each(['record', 'remove', 'clear'] as const)('a %s that is answered lat
   });
 });
 
-it('a read that fails keeps the rows of the last one that succeeded, and the next one brings the current list (#5092)', async () => {
+it('a read that fails leaves no rows, and the next one brings the current list (#5092)', async () => {
   const page = await open();
   await page.reread([saved('MEM', 'mem-2')]);
   expect(shown()).toEqual({ status: 'loading', rows: ['loading', 'loading'] });
   await last(page.held.reads).settle('fail');
-  expect(shown()).toEqual({ status: 'unavailable', rows: ['mem-1', 'mem-2'] });
+  expect(shown()).toEqual({ status: 'unavailable', rows: [] });
   await page.reread([saved('MEM', 'mem-2')]);
   await last(page.held.reads).settle('ok');
   expect(shown()).toEqual({ status: 'ready', rows: ['mem-2'] });
@@ -205,6 +205,22 @@ it.each(['before', 'after'] as const)('refuses to restore a row when the list is
   expect(screen.queryDraft.draft.page).toEqual([]);
 });
 
+it.each(['remove', 'clear'] as const)('a restore that waits for its check brings no row back after a %s succeeded and the read after it failed (#5092)', async write => {
+  const page = await open();
+  const { restore, entries } = history;
+  const [row] = entries;
+  if (!row) throw new Error('no row');
+  const answer = page.holdChecks();
+  let restored!: Promise<boolean>;
+  await act(async () => { restored = restore(row); });
+  await act(async () => { void (write === 'remove' ? history.remove(row.id) : history.clear()); });
+  await last(write === 'remove' ? page.held.removes : page.held.clears).settle('ok');
+  await last(page.held.reads).settle('fail');
+  await act(async () => { answer(); });
+  expect(await restored).toBe(false);
+  expect(screen.queryDraft.draft.page).toEqual([]);
+});
+
 it('a failure told while a row is being restored does not stop it (#5092)', async () => {
   const page = await open();
   const call = await start(page, 'remove');
@@ -277,6 +293,18 @@ describe('a refusal of a row stands until the list or the Scope answer is new (#
     expect(await first.done).toBe(false);
     expect(shown().rows).toEqual(['unavailable', 'plain']);
     expect(screen.queryDraft.draft.page).toEqual([]);
+  });
+
+  it('a refusal that comes after the person edited the draft stays in the list, and the edit stays', async () => {
+    const { begin, answer } = await asked();
+    const { done } = await begin();
+    act(() => screen.queryDraft.setDraftPage({ filter: 'person-edit' }));
+    await answer(0, []);
+    expect(await done).toBe(false);
+    expect(screen.queryDraft.draft.page).toEqual([['filter', 'person-edit']]);
+    expect(history.entries[0]).toMatchObject({ status: 'unavailable', reason: 'permission' });
+    expect(history.entries[0]).not.toHaveProperty('candidate');
+    expect(shown()).toEqual({ status: 'ready', rows: ['unavailable', 'plain'] });
   });
 
   it.each(['the check of the list', 'the restore'] as const)('a restore during the check of a new list: %s is refused first', async refused => {

@@ -36,8 +36,9 @@ type Answer = { end: AbortController };
 /** What the checks under one answer found for one list, by row key. A row that is not in it is still being checked. */
 type Check = { raw: readonly HeldEntry[]; opened: boolean; found: ReadonlyMap<string, QueryHistoryRow> };
 /**
- * `raw` is the last read of the list that succeeded for `tag`; `reading` the newest one until it ends. `opened` holds the tags of the
- * providers that show the list, `refused` the visits whose save or removal was refused since that read began.
+ * `raw` is what the newest read of the list that ended gave for `tag`: its rows, or nothing when it failed; `reading` is the read under way
+ * until it ends. `opened` holds the tags of the providers that show the list; `refused` the visits whose save, removal or clear was refused
+ * since that read began, for a refused write leaves the rows.
  */
 type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; opened: ReadonlySet<Tag>; reading: object | null; refused: ReadonlySet<ScreenVisit>; checks: ReadonlyMap<Answer, Check> };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
@@ -174,7 +175,10 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     void Promise.resolve().then(() => store.list(key)).then(entries => {
       if (!newest()) return;
       history.put({ ...history.get(), status: 'ready', raw: history.hold([...entries].sort(compareQueryHistory).slice(0, 10)), reading: null });
-    }).catch(() => { if (newest()) history.put({ ...history.get(), status: 'unavailable', reading: null }); });
+    }).catch(() => {
+      // A failed read leaves no rows: a removal or a clear that succeeded meanwhile does not say which row it took.
+      if (newest()) history.put({ ...history.get(), status: 'unavailable', raw: [], reading: null });
+    });
   });
   function refresh() {
     if (!enabled) return;
@@ -217,7 +221,8 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   const queryHistory = derive('query-history/queryHistory', [status, entries, tag, acting, refused, answer, enabled, history, load, authorizedScope, store, validate, settle, replace, input.history, key], (): QueryHistory => ({
     status, entries,
     open() {
-      // The first one to open reads the list, or joins the read under way; a later one checks the same rows. After a failure each opening reads again.
+      // The first opening reads the list or joins the read under way; a later provider checks the same rows. After a failure each opening reads again.
+      // An accepted write makes every active list of its key read again, opened or not (`listen`).
       const view = history.get(); const again = status === 'unavailable';
       if (!acting() || !enabled || (view.opened.has(tag) && !again)) return;
       history.put({ ...view, opened: new Set(view.opened).add(tag) });
@@ -232,8 +237,11 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
         && store.get()?.editRevision === revision && store.get()?.addressGeneration === addressGeneration;
       if (entry === undefined || row.status === 'unavailable' || !may()) return false;
       const next = (await validate([entry], signal))?.[0];
-      if (next === undefined || !may()) return false;
+      // A refusal belongs to the row under this answer, so it reaches the list also when the person edited or moved meanwhile; only the
+      // replacement needs the draft and the address that asked.
+      if (next === undefined) return false;
       if (next.status !== 'ready') { settle(raw, [next]); return false; }
+      if (!may()) return false;
       replace(next.candidate); return true;
     },
     async remove(id) {
