@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Results that arrive late in an open spec draft (#3930): a file read, a save receipt, and the focus a settled save leaves behind.
 import { StrictMode, useState } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, MenuAction, MenuQuery } from '@ap/contracts';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -153,12 +153,20 @@ it('a save clears only the edits it sent', async () => {
 });
 
 it.each([
-  ['after focus drops', true, false],
-  ['without waiting for blur', false, false],
-  ['after focus drops, StrictMode', true, true],
-  ['without waiting for blur, StrictMode', false, true],
+  ['after the browser drops focus', true, false],
+  ['before the browser drops focus', false, false],
+  ['after the browser drops focus, StrictMode', true, true],
+  ['before the browser drops focus, StrictMode', false, true],
 ] as const)(
-  'hands focus from a Save that stays off after a conflict to the recheck button (%s)', async (_name, waitForBlur, strict) => {
+  'hands focus from a Save that stays off after a conflict to the recheck button (%s)', async (_name, dropped, strict) => {
+    if (!dropped) {
+      // The answer comes before the frame in which the browser drops focus from the disabled button.
+      const frame = vi.spyOn(document.defaultView as unknown as { _requestFocusFixup(): void }, '_requestFocusFixup');
+      frame.mockImplementation(() => {});
+      onTestFinished(() => { frame.mockRestore(); });
+      // One that is already due would still run: let it pass first.
+      await new Promise(resolve => { requestAnimationFrame(resolve); });
+    }
     await open(strict);
     const saveButton = button('저장');
     saveButton.focus();
@@ -166,7 +174,8 @@ it.each([
     fireEvent.click(saveButton);
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(saveButton.disabled).toBe(true);
-    if (waitForBlur) await waitFor(() => expect(document.activeElement).toBe(document.body));
+    // Still running: nothing else moves focus.
+    await waitFor(() => expect(document.activeElement).toBe(dropped ? document.body : saveButton));
     await replies[0]!('conflict');
     await screen.findByText(CONFLICT, {}, slow);
     expect(saveButton.isConnected && saveButton.disabled).toBe(true);

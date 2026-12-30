@@ -9,7 +9,7 @@ import { focusManager, QueryClient, QueryClientProvider, QueryObserver } from '@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FindingsScreen } from '../FindingsScreen';
 
 const shell = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
@@ -696,10 +696,19 @@ describe('FindingsScreen under a host seam', () => {
   });
 
   it.each([
-    { scenario: 'more pages after the browser drops focus', hasMore: true, focusMoved: false },
-    { scenario: 'the last page after the browser drops focus', hasMore: false, focusMoved: false },
-    { scenario: 'the last page after the user focuses search', hasMore: false, focusMoved: true },
-  ])('records load-more focus for $scenario', async ({ hasMore, focusMoved }) => {
+    { scenario: 'more pages before the browser drops focus', hasMore: true, dropped: false, focusMoved: false },
+    { scenario: 'more pages after the browser drops focus', hasMore: true, dropped: true, focusMoved: false },
+    { scenario: 'the last page after the browser drops focus', hasMore: false, dropped: true, focusMoved: false },
+    { scenario: 'the last page after the user focuses search', hasMore: false, dropped: true, focusMoved: true },
+  ])('records load-more focus for $scenario', async ({ hasMore, dropped, focusMoved }) => {
+    if (!dropped) {
+      // The answer comes before the frame in which the browser drops focus from the disabled button.
+      const frame = vi.spyOn(document.defaultView as unknown as { _requestFocusFixup(): void }, '_requestFocusFixup');
+      frame.mockImplementation(() => {});
+      onTestFinished(() => { frame.mockRestore(); });
+      // One that is already due would still run: let it pass first.
+      await new Promise(resolve => { requestAnimationFrame(resolve); });
+    }
     const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
     const page = deferredResponse();
     const original = fetch;
@@ -717,7 +726,7 @@ describe('FindingsScreen under a host seam', () => {
     expect(more).toHaveFocus();
     fireEvent.click(more);
     await waitFor(() => expect(more).toBeDisabled());
-    await waitFor(() => expect(document.body).toHaveFocus());
+    await waitFor(() => expect(dropped ? document.body : more).toHaveFocus());
     if (focusMoved) {
       search.focus();
       expect(search).toHaveFocus();
@@ -735,7 +744,7 @@ describe('FindingsScreen under a host seam', () => {
       expect(screen.queryByRole('button', { name: '더 불러오기' })).not.toBeInTheDocument();
     }
     // Findings currently has no focus recovery after the browser blurs the control.
-    expect(focusMoved ? search : document.body).toHaveFocus();
+    expect(focusMoved ? search : dropped ? document.body : more).toHaveFocus();
   });
 
   it('keeps the domain exit and suppresses a grant CTA for a Finding role denial', async () => {
