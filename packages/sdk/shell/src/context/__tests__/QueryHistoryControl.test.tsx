@@ -231,6 +231,71 @@ it('restores the condition the person focused after rows with one stored id chan
   await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
 });
 
+it('keeps the rows and tells the failure beside them when a removal is refused (#5092)', async () => {
+  const store = mount();
+  vi.mocked(store.remove).mockRejectedValue(new Error('refused'));
+  await openHistory(userEvent.setup());
+  const row = await screen.findByRole('button', { name: historyPeriodName });
+  fireEvent.click(screen.getByRole('button', { name: '1번째 조건 삭제' }));
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toHaveAttribute('role', 'status');
+  expect(row).toBeVisible();
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+});
+
+it('leaves no rows when the read of an opened list fails, and the next opening brings the list (#5092)', async () => {
+  const store = mount();
+  await waitFor(() => expect(store.list).toHaveBeenCalled());
+  await act(async () => {});
+  vi.mocked(store.list).mockRejectedValue(new Error('refused'));
+  const user = userEvent.setup();
+  await openHistory(user);
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toHaveAttribute('role', 'status');
+  expect(screen.queryByRole('listitem')).toBeNull();
+  vi.mocked(store.list).mockResolvedValue(entries);
+  await user.keyboard('{Escape}');
+  await openHistory(user);
+  expect(await screen.findByRole('button', { name: historyPeriodName })).not.toHaveAttribute('aria-disabled');
+});
+
+it('does not replace the draft with a row whose removal succeeded when the read after it fails (#5092)', async () => {
+  const store = mount();
+  await openHistory(userEvent.setup());
+  const row = await screen.findByRole('button', { name: historyPeriodName });
+  act(() => draft.setDraftPage({ filter: 'unapplied' }));
+  fireEvent.click(row);
+  const replace = screen.getByRole('button', { name: '바꾸기' });
+  vi.mocked(store.list).mockRejectedValue(new Error('refused'));
+  fireEvent.click(screen.getByRole('button', { name: '1번째 조건 삭제' }));
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toBeVisible();
+  fireEvent.click(replace);
+  await act(async () => {});
+  expect(draft.draft.page).toEqual([['filter', 'unapplied']]);
+  expect(screen.queryByRole('listitem')).toBeNull();
+});
+
+it.each(['removed', 'read again'] as const)('does not replace the draft with a row that was %s while the question stood (#5092)', async change => {
+  const rows = [entries[0], { ...entries[0], id: 'c', query: buildQuery(global, [['filter', 'other']]), lastAppliedAt: 1 }].flatMap(row => row ? [row] : []);
+  const store = mount(true, rows);
+  await openHistory(userEvent.setup());
+  const [row] = await screen.findAllByRole('button', { name: historyPeriodName });
+  act(() => draft.setDraftPage({ filter: 'unapplied' }));
+  if (row) fireEvent.click(row);
+  const replace = screen.getByRole('button', { name: '바꾸기' });
+  let answer!: () => void;
+  vi.mocked(store.list).mockImplementation(() => new Promise(resolve => { answer = () => { resolve(rows.slice(change === 'removed' ? 1 : 0)); }; }));
+  fireEvent.click(screen.getByRole('button', { name: change === 'removed' ? '1번째 조건 삭제' : '2번째 조건 삭제' }));
+  await waitFor(() => expect(replace).toHaveAttribute('aria-disabled', 'true'));
+  fireEvent.click(replace);
+  await act(async () => {});
+  expect(draft.draft.page).toEqual([['filter', 'unapplied']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(change === 'removed' ? 1 : 2));
+  if (change === 'read again') await waitFor(() => expect(replace).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(replace);
+  await act(async () => {});
+  await waitFor(() => expect(draft.draft.page).toEqual([['filter', change === 'removed' ? 'unapplied' : 'own-history']]));
+});
+
 it('removes one history row while Enter is held', async () => {
   let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
   const store = mount(true, current);

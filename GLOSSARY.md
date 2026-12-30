@@ -431,6 +431,10 @@ Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐
 **Wafer**:
 Lot에 속하고 Carrier에 담기는 낱장 웨이퍼. 공정 실행 시간은 Wafer 실행 한 건 단위로 기록된다.
 
+**설비 방문** (`visitId`):
+Wafer 한 장이 설비에 한 번 들어와서 나갈 때까지. 같은 Wafer가 다시 들어오면 다른 설비 방문이다. 그 안에서 Module 하나에 머문 동안은 **Module 체류**라고 한다([MCC 메뉴 명세](menus/mars/mcc/docs/mcc.md#wafer-연결의-뜻)).
+_Avoid_: 방문만 단독으로 — 화면 방문(`ScreenVisit`)과 섞인다.
+
 **Layer** (Process Layer):
 한 PPID 안에서 L1 Process가 나올 때마다 순서대로 증가하는 공정 층. PostProcess 같은 다른 L1은 Layer를 올리지 않는다(#2496 소유자 결정). 한 Layer에서는 Recipe 하나가 실행된다고 보지만 아직 확인하지 않았다(#2694).
 _Avoid_: 레이어 — 화면 겹침 층(«페이지 조건 레이어»)과 섞인다. 공정 층은 라틴 문자 Layer로 쓴다.

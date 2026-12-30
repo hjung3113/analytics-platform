@@ -55,6 +55,7 @@ export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export {
   chunkParamsProblem,
+  isValidColumnarRows,
   packColumnarRows,
   type ChunkSpec,
   type ColumnarColumn,

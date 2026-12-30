@@ -62,6 +62,8 @@ function HistorySession() {
     else if (target === 'list') list.current?.focus();
   });
   if (history.status === 'disabled') return null;
+  // The row may be read again, or leave, while the question stands.
+  const asked = confirmation?.kind === 'restore' ? history.entries.find(row => row.key === confirmation.row.key) : undefined;
   const restore = async (row: QueryHistoryRow) => {
     if (await history.restore(row)) { setOpen(false); focusTrigger(); }
   };
@@ -73,7 +75,7 @@ function HistorySession() {
   };
   const dismissRestore = (row: QueryHistoryRow) => {
     setConfirmation(null);
-    const button = getRestoreButtons(list.current)[history.entries.indexOf(row)];
+    const button = getRestoreButtons(list.current)[history.entries.findIndex(entry => entry.key === row.key)];
     (button ?? list.current)?.focus();
   };
   const keyboard = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -138,7 +140,7 @@ function HistorySession() {
         <span id={restorePromptId} className="text-xs text-text-secondary">{m('historyConfirmRestorePrompt')}</span>
         <div className="flex items-center gap-2">
           <Button ref={cancelButton} type="button" variant="ghost" size="toolbar" onClick={() => dismissRestore(confirmation.row)}>{t('cancel')}</Button>
-          <Button type="button" variant="secondary" size="toolbar" onClick={() => { dismissRestore(confirmation.row); void restore(confirmation.row); }}>{m('historyConfirmRestoreAction')}</Button>
+          <Button type="button" variant="secondary" size="toolbar" aria-disabled={asked?.status !== 'ready' || undefined} onClick={() => { if (asked?.status !== 'ready') return; dismissRestore(asked); void restore(asked); }}>{m('historyConfirmRestoreAction')}</Button>
         </div>
       </div>}
       {confirmation?.kind === 'clear' && <div role="group" aria-label={m('historyConfirmClearGroup')} className="flex flex-wrap items-center gap-2">
