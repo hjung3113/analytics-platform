@@ -267,5 +267,5 @@ describe('LinksScreen retry', () => {
 
     expect(activeReads()).toHaveLength(failedReads + 1);
     expect(activeReads().at(-1)?.search).toBe(failed?.search);
-  }, 15000);
+  });
 });

@@ -294,6 +294,35 @@
           },
           "mergeTimeDomain": {
             "type": "boolean"
+          },
+          "chunk": {
+            "type": "object",
+            "properties": {
+              "maxMinutes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "maxMinutes"
+            ],
+            "additionalProperties": false
+          },
+          "columns": {
+            "type": "object",
+            "properties": {
+              "dictionary": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "dictionary"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

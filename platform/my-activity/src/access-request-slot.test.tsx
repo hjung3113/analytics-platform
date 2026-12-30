@@ -647,7 +647,7 @@ describe('accessRequest slot', () => {
         } finally {
           history.resolve(json({ requests: [] }));
         }
-      }, REQUEST_READ_LIMIT_MS + 4000);
+      });
 
       it.each([
         { label: 'point check', endpoint: CHECK, queryKey: permissionCheckQueryOptions({ capability: 'finding.read', managedSystemId: ID_A }).queryKey },

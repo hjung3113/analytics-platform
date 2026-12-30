@@ -7,7 +7,8 @@ import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { SideScreenProvider, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSpace } from '@ap/kernel/testing';
-import { PlatformPage, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead } from '../PlatformPage';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead } from '../pageHost';
+import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 
 // The browser half of #4523's narrow card is in `contract-side-screen.spec.ts`; here the line's widths are the test's own.
@@ -159,6 +160,26 @@ it.each([['안내 1', ALL - 1], ['페이지 조건', ALL - 59]])('moves focus fr
   resize(width);
   expect(within(row()).queryByRole('button', { name })).toBeNull();
   expect(more()).toHaveFocus();
+});
+
+it('does not claim focus into the page menu when a focused control outside the row disappears during a line fold (#5033)', async () => {
+  await mount(ALL);
+  const outside = document.createElement('button');
+  outside.type = 'button';
+  outside.textContent = '외부 손잡이';
+  document.body.append(outside);
+  outside.focus();
+  expect(outside).toHaveFocus();
+
+  act(() => {
+    rowWidth = ALL - 1;
+    for (const report of [...notify]) report([]);
+    outside.remove();
+  });
+
+  expect(within(row()).queryByRole('button', { name: '안내 1' })).toBeNull();
+  expect(more()).not.toHaveFocus();
+  expect(document.activeElement).toBe(document.body);
 });
 
 it('moves focus from the clear button to +n, where the condition can still be cleared', async () => {

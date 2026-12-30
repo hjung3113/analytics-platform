@@ -1,3 +1,5 @@
+import type { OxcOptions, Plugin } from 'vite';
+
 /** Which assembly `#platform-assembly` resolves to, decided from the Vite mode/command (#153, #154, ADR-0009). Pure, so it is testable. */
 export const MOCK_MODES: ReadonlySet<string> = new Set(['development', 'mock', 'test']);
 /** `vite --mode real` (`pnpm dev:real`): the real-server assembly against a local backend, dev server only. */
@@ -32,6 +34,26 @@ export function e2eAppUse({ mode, command, isPreview, env }: Input): 'dev-server
   if (!MOCK_MODES.has(mode) || mode === 'test') return null;
   if (command === 'serve' && !isPreview) return 'dev-server';
   return mode === 'development' && env.AP_E2E_BUILD === '1' ? 'build' : null;
+}
+
+/** Keep Vite's development environment for the app and fixtures. Only React's packages choose their production branches. */
+export function e2eReactOptions(use: ReturnType<typeof e2eAppUse>, command: Input['command']): { oxc: OxcOptions; plugin: Plugin } | undefined {
+  if (use !== 'build' || command !== 'build') return undefined;
+  return {
+    // Production React exports jsx/jsxs. Oxc normally emits jsxDEV in this build's Vite environment.
+    oxc: { jsx: { development: false } },
+    plugin: {
+      name: 'e2e-production-react',
+      enforce: 'pre',
+      transform: {
+        filter: {
+          id: /\/node_modules\/(react|react-dom|scheduler|use-sync-external-store)\/.*\.js$/,
+          code: /\bprocess\.env\.NODE_ENV\b/,
+        },
+        handler: code => code.replace(/\bprocess\.env\.NODE_ENV\b/g, '"production"'),
+      },
+    },
+  };
 }
 
 /** The page's own check in the one E2E build: every server but the state server keeps legacy addresses. `location.port` is empty on HTTP's port 80. */

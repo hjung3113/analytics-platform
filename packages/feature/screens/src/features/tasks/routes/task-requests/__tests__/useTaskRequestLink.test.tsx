@@ -33,12 +33,12 @@ const request = {
   primary_managed_system_id: '30000000-0000-0000-0000-000000000003',
   status: 'approved',
 } as TaskRequestDto;
-const task = { id: '50000000-0000-0000-0000-000000000005', display_id: 'TASK-901' } as TaskDto;
+const task = { id: '50000000-0000-0000-0000-000000000005', display_id: 'TASK-901', primary_managed_system_id: request.primary_managed_system_id } as TaskDto;
 
 function LinkHarness() {
-  const link = useTaskRequestLink({ item: request, currentRole: 'admin' });
+  const link = useTaskRequestLink({ readReady: true, item: request, currentRole: 'admin' });
   return (
-    <button type="button" onClick={() => link.link(task.id)}>
+    <button type="button" onClick={() => link.link?.(task.id)}>
       Link Task
     </button>
   );
@@ -48,6 +48,7 @@ describe('useTaskRequestLink', () => {
   it('shows a Korean success toast after linking a Task', async () => {
     api.linkExistingTask.mockResolvedValue(task);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['tasks', 'backlog-picker', request.primary_managed_system_id], { items: [task] });
     render(
       <QueryClientProvider client={queryClient}>
         <LinkHarness />
@@ -68,6 +69,7 @@ describe('useTaskRequestLink', () => {
       api.linkExistingTask.mockClear();
       api.linkExistingTask.mockResolvedValue(task);
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(['tasks', 'backlog-picker', request.primary_managed_system_id], { items: [task] });
       render(
         <QueryClientProvider client={queryClient}>
           <LinkHarness />
@@ -90,7 +92,7 @@ describe('useTaskRequestLink', () => {
     api.listTasks.mockResolvedValue({ items: [] });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, rerender } = renderHook(
-      ({ item }: { item: TaskRequestDto }) => useTaskRequestLink({ item, currentRole: 'admin' }),
+      ({ item }: { item: TaskRequestDto }) => useTaskRequestLink({ readReady: true, item, currentRole: 'admin' }),
       {
         initialProps: { item: request },
         wrapper: ({ children }: PropsWithChildren) => (
@@ -119,7 +121,7 @@ describe('useTaskRequestLink', () => {
     );
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result } = renderHook(
-      () => useTaskRequestLink({ item: request, currentRole: 'admin' }),
+      () => useTaskRequestLink({ readReady: true, item: request, currentRole: 'admin' }),
       {
         wrapper: ({ children }: PropsWithChildren) => (
           <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

@@ -6,11 +6,12 @@ import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { WorkspaceEdgeSlotContext, useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
 
 /** One sibling choice. `hint` is already display text; this layer does not know the domain. */
@@ -281,7 +282,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   useLayoutEffect(() => {
     const lost = lostChip.current;
     lostChip.current = null;
-    if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
+    if (!lost || lost.active.isConnected || !isFocusUnclaimed()) return;
     if (lost.portal && (lost.portal.isConnected || lost.trigger?.isConnected)) return;
     const source = nav.current?.isConnected ? nav.current : lost.scope;
     if (source?.isConnected) focusDrillDestination(source);

@@ -1,13 +1,18 @@
-/** @ap/menu-mcc — planned MARS menu. */
 import { CircleGauge } from 'lucide-react';
-import { NO_FEATURES, contextCapabilities, groupId, menuPermission } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
+import { screenModule, type MenuEntry } from '@ap/kernel';
+import { MCC_CONTEXT, MCC_PERMISSION, MCC_REQUIRED_CONTEXT } from './permission';
+import { MCC_BASIS_KEY } from './basis';
 
 export const manifests: MenuEntry[] = [
   {
     id: 'mcc', primary: true, group: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' },
-    description: { ko: '설비 사이클 분석 (예정)', en: 'Equipment cycle (planned)' },
-    path: '/mcc', icon: CircleGauge, permission: menuPermission('analytics:view'), requiresScope: false, pageType: 'analysis',
-    context: contextCapabilities(), query: { mode: 'live' }, features: NO_FEATURES, pageKeys: [],
+    description: { ko: '설비 사이클 분석', en: 'Equipment cycle analysis' },
+    path: '/mcc', icon: CircleGauge, permission: MCC_PERMISSION, requiresScope: true, pageType: 'analysis',
+    context: contextCapabilities(MCC_CONTEXT),
+    query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { context: MCC_REQUIRED_CONTEXT } },
+    features: { ...NO_FEATURES, savedView: false },
+    pageKeys: [MCC_BASIS_KEY],
+    component: screenModule(() => import('./MccPage')),
   },
 ];

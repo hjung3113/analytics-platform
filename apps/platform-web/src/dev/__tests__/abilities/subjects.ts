@@ -34,7 +34,7 @@ export const hwTime: Subject = {
   // Its measures are server averages with a run count, so they cannot be added up.
   data: ['time', 'two-bases', 'row-identity', 'checkable-values', 'ratio-parts'],
   names: {
-    unasked: { at: 'v=1&scopeId=MEM', asks: '조회할 설비나 그룹을 선택하세요' },
+    unasked: { at: 'v=1&scopeId=MEM', asks: '조회할 설비나 그룹이 필요합니다' },
     main: { at: HW, endpoint: 'hwTime.matrix', panel: 'current' },
     // Applying a period closes its steps.
     period: { at: HW_MODULE, stays: HW.replace('&moduleType=PM', ''), days: ['2026-09-20', '2026-09-21'] },

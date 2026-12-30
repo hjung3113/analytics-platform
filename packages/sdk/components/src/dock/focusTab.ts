@@ -1,4 +1,5 @@
-import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
+import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
+import { alignUnderChrome, revealDockGroup, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome. */
@@ -8,14 +9,36 @@ export function focusRevealing(element: HTMLElement, layout: HTMLElement | null 
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
-const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
+export const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
   (root?.querySelector('[data-workspace-dock]') ?? root)?.querySelector('[data-dock-layout]');
 
-const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
+export const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
   const layout = workspaceDock(root);
   return Array.from(layout?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? [])
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
 };
+
+/** The last word on a key step: the browser's own focus shows a control that is out of sight, but leaves one alone of which a little shows. */
+function showFocused(element: HTMLElement): void {
+  element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+/**
+ * Focus for a step the person takes with Tab. The dock lines up its pane and row first, and the browser shows the control last: it knows every box
+ * around the element, so nothing the dock moves can hide the focus.
+ */
+export function focusByKey(element: HTMLElement, layout: HTMLElement, rowMode: boolean): void {
+  revealDockGroup(element);
+  if (rowMode) revealInScrollContainer(element, layout);
+  element.focus();
+  showFocused(element);
+}
+
+/** The same order for a tab an arrow key chose: it holds the focus before it is drawn, and a second `focus()` would not scroll. */
+export function revealChosenTab(tab: HTMLElement): void {
+  revealDockGroup(tab);
+  if (tab === document.activeElement) showFocused(tab);
+}
 
 type FocusOutcome = 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled';
 
@@ -38,11 +61,11 @@ function focusWhenDrawn(
     if (finished) return;
     finished = true;
     clearTimeout(timer);
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     done?.(outcome);
   };
-  function onFocus(event: FocusEvent) {
-    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish('interrupted');
+  function onFocus(target: Element) {
+    if (!isRecoveryFocus() && !ignoreFocus?.(target)) finish('interrupted');
   }
   const attempt = () => {
     if (finished) return;
@@ -54,7 +77,7 @@ function focusWhenDrawn(
     } else if (++tries < 10) timer = setTimeout(attempt, 30);
     else finish('gave-up');
   };
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   timer = setTimeout(attempt, 0);
   return () => { finish('cancelled'); };
 }
@@ -89,6 +112,14 @@ export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined,
       return left ? groupTabs(left).find(tab => tab.getAttribute('aria-selected') === 'true') : workspaceTab(root(), primaryId());
     });
   };
+}
+
+/** Focuses the tab of the first of `panelIds` that shows, without scrolling: what held focus went away and nobody asked to go there. */
+export function focusTabInPlace(root: () => HTMLElement | null | undefined, panelIds: () => readonly string[]): () => void {
+  return focusSoon(
+    () => panelIds().map(id => workspaceTab(root(), id)).find(tab => tab && !tab.closest('[inert], [hidden]')),
+    undefined, () => root()?.isConnected === true, undefined, { preventScroll: true },
+  );
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */
@@ -168,22 +199,18 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   };
   // The new panel's tab is the fallback only once the trigger's panel is out of sight, or the watch ends without finding the trigger.
   const covered = () => source === undefined || !hosts().some(host => shown(host));
-  const lost = () => {
-    const active = document.activeElement;
-    return active === null || active === document.body || !shown(active);
-  };
+  const lost = () => isFocusUnclaimed() || !shown(document.activeElement);
   let tries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     if (activeWatch === stop) activeWatch = null;
     clearTimeout(timer);
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     document.removeEventListener('pointerdown', stop, true);
   };
   // Focus inside the closing menu or on the trigger (Radix returning it) is the hand-off itself; anywhere else is the user's move.
-  function onFocus(event: FocusEvent) {
-    const target = event.target;
-    if (target instanceof Element && (isTrigger(target) || target.closest('[role="menu"]'))) return;
+  function onFocus(target: Element) {
+    if (isTrigger(target) || target.closest('[role="menu"]')) return;
     stop();
   }
   const unavailable = () => {
@@ -206,7 +233,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   // A newer addition owns the focus hand-off: an earlier watch on the same trigger would otherwise reach its own tab first.
   activeWatch?.();
   activeWatch = stop;
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   document.addEventListener('pointerdown', stop, true);
   timer = setTimeout(attempt, 0);
 }
@@ -234,19 +261,18 @@ export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId
   if (document.activeElement !== menu) return false;
   menuClaims.get(layout)?.release();
   // The engine's own recovery focus moves and focus on this group's (new) menu keep the claim.
-  const onFocus = (event: FocusEvent) => {
-    const target = event.target;
+  const onFocus = (target: Element) => {
     if (isRecoveryFocus()) return;
     if (target instanceof HTMLElement && target.matches('[data-dock-group-menu]') && target.closest('[data-dock-group-actions]')?.getAttribute('data-dock-active') === panelId) return;
     release();
   };
   const release = () => {
-    document.removeEventListener('focusin', onFocus, true);
+    stopListening();
     document.removeEventListener('pointerdown', release, true);
     if (menuClaims.get(layout)?.release === release) menuClaims.delete(layout);
   };
   menuClaims.set(layout, { panelId, release });
-  document.addEventListener('focusin', onFocus, true);
+  const stopListening = listenForFocusClaim(document, onFocus);
   document.addEventListener('pointerdown', release, true);
   return true;
 }

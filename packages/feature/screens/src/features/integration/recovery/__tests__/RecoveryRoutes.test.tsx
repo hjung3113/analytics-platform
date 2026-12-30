@@ -93,7 +93,7 @@ async function mount(url: string, integrationComponent = IntegrationDashboardRou
       getParentRoute: () => root,
       path: '/findings',
       validateSearch: (raw) => raw,
-      component: () => <LinkTaskModal finding={finding} open onClose={() => {}} />,
+      component: () => <LinkTaskModal canSubmit finding={finding} open onClose={() => {}} />,
     }),
   ];
   const history = createMemoryHistory({ initialEntries: [url] });

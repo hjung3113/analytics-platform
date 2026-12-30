@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { type UseFindingDetailPartsArgs, useFindingDetailParts } from '../FindingDetailParts';
+import { type FindingDetailPartsProps, FindingDetail } from '../FindingDetailParts';
 
 const FINDING_ID = '10000000-0000-0000-0000-000000000001';
 const TASK_ID = '20000000-0000-0000-0000-000000000002';
@@ -59,7 +59,18 @@ vi.mock('../../../hooks/useEvidenceHighlights', () => ({
 }));
 vi.mock('../../../hooks/useFindingStatusMutation', () => ({
   useFindingStatusMutation: (args: { onError?: (error: unknown) => void }) => ({
-    mutate: (input: unknown, options?: { onSuccess?: () => void; onError?: (error: unknown) => void }) => statusMutationMock(input, options, args.onError),
+    mutateAsync: ({ writeKey: _writeKey, ...body }: { status: string; writeKey?: string }, options?: { onSuccess?: () => void }) =>
+      new Promise<void>((resolve, reject) => {
+        statusMutationMock(body, {
+          onSuccess: () => {
+            options?.onSuccess?.();
+            resolve();
+          },
+        }, (error: unknown) => {
+          args.onError?.(error);
+          reject(error);
+        });
+      }),
     isPending: false,
   }),
 }));
@@ -81,7 +92,7 @@ vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (impor
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/registry-reads')>()),
@@ -135,14 +146,17 @@ function makeSeam(linkable: boolean) {
   return { seam, calls };
 }
 
-function Harness(props: UseFindingDetailPartsArgs) {
-  const parts = useFindingDetailParts(props);
+function Harness(props: Omit<FindingDetailPartsProps, 'children'>) {
   return (
-    <div>
-      <div data-testid="view">{parts.view.kind}</div>
-      <div data-testid="title">{parts.title}</div>
-      <div data-testid="body">{parts.body}</div>
-    </div>
+    <FindingDetail {...props}>
+      {(parts) => (
+        <div>
+          <div data-testid="view">{parts.view.kind}</div>
+          <div data-testid="title">{parts.title}</div>
+          <div data-testid="body">{parts.body}</div>
+        </div>
+      )}
+    </FindingDetail>
   );
 }
 
@@ -180,11 +194,11 @@ beforeEach(() => {
   loaded();
 });
 
-describe('useFindingDetailParts', () => {
+describe('FindingDetail', () => {
   it.each([
     {
       name: 'loading',
-      state: { isLoading: true, isError: false },
+      state: { isLoading: true, isPending: true, isFetching: true, isError: false },
       kind: 'loading',
       title: 'Finding',
       text: null,

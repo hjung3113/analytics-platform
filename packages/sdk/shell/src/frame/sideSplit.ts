@@ -1,10 +1,37 @@
-import type { RefObject } from 'react';
-import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
+import { createContext } from 'react';
+import type { Place } from '@ap/kernel/host';
+import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH } from '../board/layout';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
 export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
+/**
+ * Says that the focus is lost among the screens of the shown tab, and which panes would be right for it, best first. It names no other: `usePanes` alone gives the
+ * focus, once the arrangement is final. Nothing outside the shell's own frame takes it.
+ */
+export type LoseFocus = (...prefer: Place[]) => void;
+export const LoseFocusContext = createContext<LoseFocus>(() => {});
+
+/** Reveal the card in its shared scrollport without changing any inner or ancestor offset. */
+export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane, axis: 'horizontal' | 'vertical' = 'horizontal') {
+  const vertical = axis === 'vertical';
+  const [near, far, size, room, border, extent, scroll] = vertical
+    ? ['top', 'bottom', 'height', 'clientHeight', 'clientTop', 'scrollHeight', 'scrollTop'] as const
+    : ['left', 'right', 'width', 'clientWidth', 'clientLeft', 'scrollWidth', 'scrollLeft'] as const;
+  if (area[extent] <= area[room] || pane.hidden) return;
+  const card = pane.getBoundingClientRect();
+  if (card[size] === 0) return;
+  const target = card[size] > area[room] && focused !== pane ? focused.getBoundingClientRect() : card;
+  if (target[size] === 0) return;
+  const start = area.getBoundingClientRect()[near] + area[border];
+  const end = start + area[room];
+  if (target[size] > area[room]) {
+    if (target[far] <= start) area[scroll] += Math.floor(target[far] - end);
+    else if (target[near] >= end) area[scroll] += Math.ceil(target[near] - start);
+  } else if (target[near] <= start - 1) area[scroll] += Math.floor(target[near] - start);
+  else if (target[far] >= end + 1) area[scroll] += Math.ceil(target[far] - end);
+}
 /**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
@@ -21,22 +48,27 @@ export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) 
 
 /**
  * The two halves of the content area. Where a half would fall under a pane's narrowest width they stack, without a splitter. `share` is the
- * width of the first one in percent, which the shown tab keeps (`useMenuTabs`).
+ * width of the first one in percent, which the shown tab keeps (`useMenuTabs`). `pair` names the tab and side being resized so the splitter
+ * ends a drag if either changes and reports each share to the pair it was made in. Without `onShare` nothing can keep a width, so there is no splitter.
  */
-export function useSideSplit(area: RefObject<HTMLElement | null>, split: boolean, share: number, onShare: (share: number) => void) {
-  // The width inside the padding, so only the gap between the two is left to take off.
-  const width = useElementWidth(area, split);
-  const track = width - GAP;
-  const stacked = drawnColumns(2, track + GRID_GAP) === 1;
-  const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 50;
+export function sideSplit(
+  width: number,
+  pair: { tab: string; side: string } | null,
+  share: number,
+  onShare: ((tab: string, side: string, share: number) => void) | null,
+) {
+  const track = width - 3 * GAP;
+  const stacked = track > 0 && drawnColumns(2, track + GRID_GAP) === 1;
+  const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 0;
   const drawn = Math.max(least, Math.min(100 - least, share));
   return {
     stacked,
     /** Width of the first card while the two stand side by side. */
     basis: `calc((100% - ${GAP}px) * ${drawn / 100})`,
-    splitter: stacked || track <= 0 ? null : {
+    splitter: stacked || track <= 0 || !pair || !onShare ? null : {
+      target: JSON.stringify([pair.tab, pair.side]),
       value: drawn, kept: [share, 100 - share], bounds: { min: least, max: 100 - least }, extent: track, placement: { left: GAP + track * drawn / 100, top: GAP, width: GAP, height: `calc(100% - ${2 * GAP}px)` },
-      onChange: ([first]: number[]) => { onShare(first); },
+      onChange: ([first]: number[]) => { onShare(pair.tab, pair.side, first); },
     },
   };
 }

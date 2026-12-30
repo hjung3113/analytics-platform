@@ -1,0 +1,566 @@
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { X, ZoomIn } from 'lucide-react';
+import { formatNumber, type Assessment } from '@ap/contracts';
+import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
+import { Button, cn } from '@ap/ui';
+import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
+import { useDockChartHead } from '../dock/DockChartHead';
+import { itemAt } from '../itemAt';
+import { groupToggleName } from '../table/rowGroups';
+import type { ChartTrust } from '../state/trustFormat';
+import { ChartCardHeader, ChartTrustFooter } from './analysisChartFrameParts';
+import { BodyTooltipPortal } from './bodyTooltipPortal';
+import { formatDurationMs, IntervalTable } from './canvasChartTable';
+import { ChartInteractionToolbar } from './ChartInteractionToolbar';
+import { chartToolVariant } from './chartChrome';
+import { MINUTE_MS } from './chartTimeLabels';
+import { CHART_MARKS } from './chartMarks';
+import { useChartFontGeneration } from './chartTextMeasure';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
+import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { clearGutterName, showGutterName } from './gutterName';
+import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
+import type { TimelineOverlay } from './laneTimelineTypes';
+import { VIEW_UNDO_BINDING } from './input/chartBinding';
+import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent } from './input/chartKeymap';
+import { createHeldKeys, isEditable } from './input/heldKeys';
+import { timelineGesture } from './timeline/timelineKeys';
+import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
+import { TimelineMark, type TimelineMarkHandle } from './timeline/TimelineMarkLabel';
+import type { TimelineFrame } from './timeline/timelineHost';
+import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
+import { TimelineWheelHint } from './timeline/TimelineWheelHint';
+import { CHART_MESSAGES } from './messages';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
+import type { ScreenGestureOf } from './timeline/timelineGestures';
+import { isFocusKey } from './timeline/timelineFocus';
+import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
+import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
+import { HEADER_HEIGHT } from './laneTimelineGeometry';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
+import type { RowStretch } from './timeline/timelineStrip';
+import type { BarPlace } from './timeline/timelineStrip';
+import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
+import { rowValueText, type RowValues } from './timeline/timelineRowValues';
+import { timelinePaletteCss } from './timeline/timelinePalette';
+import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
+import { DEFAULT_ROW, storeOf, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
+import { useRowNames } from './timeline/useRowNames';
+import { useRangeBrush, type AxisRange } from './useRangeBrush';
+
+export type TimelineProps = {
+  /** Lets a person mark a time shared with the overview and time scatter. Off by default. */
+  timeMark?: boolean;
+  ariaLabel: string;
+  /** The bars, by chunk of time. Memoize each layer: a new object of one layer redoes the work of that layer only. */
+  data: TimelineData;
+  rows: TimelineRows;
+  /**
+   * The ids of the folded groups, for a screen that keeps them. Memoize the set. Omitted, the timeline keeps them itself, all open at first.
+   * Ids of groups that are not in the rows change nothing and stay in the set that `onCollapsedGroupsChange` gives.
+   */
+  collapsedGroups?: ReadonlySet<string>;
+  onCollapsedGroupsChange?: (ids: ReadonlySet<string>) => void;
+  /** The palette is also the legend. */
+  paint: TimelinePaint;
+  /** From `useTimelineView`: the visible time, the top row and the row height, held by the screen. Omitted, they end with this component. */
+  view?: TimelineView;
+  /** The chosen bar, outlined in every row it is on. Omit it and the timeline keeps the choice itself. */
+  selectedBarId?: string | null;
+  onSelectBar?: (barId: string | null) => void;
+  /** A right click on a bar, or the menu key on the one the keyboard is at; `at` is in client px. Omitted, the browser's own menu opens. */
+  onBarMenu?: (barId: string, at: { x: number; y: number }) => void;
+  /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
+  range?: AxisRange | null;
+  /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
+  onRangeChange?: (range: AxisRange | null) => void;
+  /**
+   * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`
+   * to the timeline. Its rule uses chart key preferences on the plot and for the wheel on the names. Axis and names drags zoom time and rows respectively.
+   */
+  gestureOf?: ScreenGestureOf;
+  /** Marks over the bars. Memoize the array. */
+  overlays?: TimelineOverlay[];
+  /** Height of the axis and the rows. The default is 360 px. */
+  height?: number;
+  /** Size the axis and rows to the remaining height in a bounded flex column, instead of using `height`. */
+  fill?: boolean;
+  /** Content above the row names, aligned with the time axis. */
+  rowHeader?: ReactNode;
+  /** Show an adjustable overview below the plot. Pass rows and placements to give it a fixed basis of its own. */
+  overview?: boolean | TimelineRows;
+  /** Optional text after the legend samples, in the same row when it fits. */
+  legendNote?: ReactNode;
+  /** Show the visible bar summary. Defaults to true. Range actions and keyboard announcements remain available. */
+  showSelectionSummary?: boolean;
+  /** Named time spans above bars, by row ID. Provide spans in start order and memoize the map. */
+  rowStretches?: ReadonlyMap<string, readonly RowStretch[]>;
+  /** Optional text inside bars, indexed by the paint palette. Omit an entry to leave those bars unlabelled. */
+  barLabels?: readonly (string | undefined)[];
+  /** Expose the accessible table in the toolbar. Pass a heading to show one entry per Timeline row, using the full row value. Defaults to the bar table. */
+  showBarTable?: boolean | { rowValuesHeading: string; rowHeading?: string; rowLabels?: ReadonlyMap<string, string> };
+  /** When the plot shrinks, keep the selected row visible if its bar was visible before the resize. */
+  keepSelectedRowOnResize?: boolean;
+  formatTick?: (time: number) => string;
+  /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
+  rowValues?: RowValues;
+  /** Optional row gap, resting gutter labels, plot notes, and tick guides. All row maps use displayed row IDs. */
+  rowPresentation?: TimelineState['rowPresentation'];
+  /** Replaces the time span and automatic elapsed duration in text. Return an empty string to omit both. */
+  formatTimes?: (from: number, to: number) => string;
+  /** Named places along the axis. The last start before the view can label its left edge. */
+  ticks?: NamedTicks;
+  /** Name shown for `data.gaps`. */
+  gapName?: string;
+  /** Up and Down seek this bar key in the next row that has it. Return undefined for ordinary navigation. */
+  rowKey?: (barId: string) => string | undefined;
+  /** The shortest time the view goes to, in ms: finer than the data there is nothing to see. A shorter one is widened around its middle. 1 ms when omitted. */
+  leastSpan?: number;
+  /** Further text about a bar, for the tooltip, the summary and the screen reader. */
+  describeBar?: (barId: string, location: { chunk: TimelineChunk; index: number }) => string | undefined;
+  /** Use a nonempty `describeBar` as the bar name in those three places, replacing the row and palette labels. */
+  describeBarAsName?: boolean;
+  description?: ReactNode;
+  trust?: ChartTrust;
+  assessments?: Assessment[];
+};
+const noOverlays: TimelineOverlay[] = [];
+const noHeadings: number[] = [];
+const noEmptyTimes: readonly EmptyTime[] = [];
+const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
+/** The legend of the times without bars, as they are drawn. */
+const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
+  gap: <svg aria-hidden width="12" height="12" className="bg-chart-no-data stroke-chart-remainder"><path d="M0 4L4 0M0 12L12 0M8 12L12 8" /></svg>,
+  failed: <span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />,
+  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken fill-chart-remainder">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="2" height="2" />)}</svg>,
+};
+/** A line may break beside a day, not at the hyphens in it. */
+const wholeDays = (text: string) => text.split(/((?:[+-]\d{2})?\d{4}-\d{2}-\d{2})/).map((part, i) => i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part);
+/** The shortest range the keyboard makes. */
+const LEAST_RANGE_MS = 1_000;
+const CHART_KEYS_PREFERENCE = ['chartKeys'] as const;
+const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/** A row name inside its padding. */
+const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
+
+function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineViewStore }) {
+  const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
+  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
+}
+
+/** Bars over time in rows, for analysis: a drag picks a time range. Zoom, scroll and row height never enter React state. */
+export function Timeline(props: TimelineProps) {
+  const { data, rows, paint, describeBar, onBarMenu } = props;
+  const { lang, t } = useI18n(); const m = useMessages(CHART_MESSAGES);
+  const account = usePreferenceController();
+  usePreferenceState(account, CHART_KEYS_PREFERENCE);
+  const chartKeys = account?.get('chartKeys');
+  const keymap = useMemo(() => chartKeymap(readChartKeys(chartKeys)), [chartKeys]);
+  const [heldKeys] = useState(createHeldKeys);
+  useEffect(() => heldKeys.listen(), [heldKeys]);
+  const section = useContext(AnalysisSectionContext);
+  const panelVisible = useContext(WorkspacePanelVisibleContext);
+  const root = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null), spacer = useRef<HTMLDivElement>(null), tooltip = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), overlay = useRef<HTMLCanvasElement>(null), axis = useRef<HTMLCanvasElement>(null);
+  const engine = useRef<ReturnType<typeof createTimelineRenderer> | null>(null);
+  const plotBox = useRef<HTMLDivElement>(null);
+  const warnedFill = useRef(false);
+  const [fittedHeight, setFittedHeight] = useState<number>();
+  const [plot, setPlot] = useState<{ width: number; gutter: number; columns?: number }>();
+  const setPlotSize = useCallback((width: number, gutter: number, columns?: number) => {
+    setPlot(last => last?.width === width && last.gutter === gutter && last.columns === columns ? last : { width, gutter, columns });
+  }, []);
+  const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
+  const [overviewUnavailable, setOverviewUnavailable] = useState(false);
+  const mark = useRef<TimelineMarkHandle>(null);
+  const markInput = useCallback(() => engine.current?.mark, []);
+  const paintMark = useCallback((frame: TimelineFrame | null) => { mark.current?.paint(frame); }, []);
+  const overviewInput = useCallback(() => engine.current?.overview, []);
+  const watchMark = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
+  const escapeHandled = useRef(false);
+  const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
+  const overviewStop = useRef<HTMLElement | null>(null);
+  const watchSlider = useCallback((node: HTMLElement | null) => {
+    overviewStop.current = node;
+    watchOverview(node);
+  }, [watchOverview]);
+  useLayoutEffect(() => {
+    const box = plotBox.current;
+    if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
+    const measure = () => { if (box.clientHeight > 0) setFittedHeight(box.clientHeight); };
+    measure();
+    const observer = new ResizeObserver(() => {
+      measure();
+      if (process.env.NODE_ENV !== 'production' && !warnedFill.current && box.clientHeight === 0 && box.clientWidth > 0) {
+        warnedFill.current = true;
+        console.warn('Timeline: fill has no plot height. Give it space in a bounded flex column.');
+      }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [props.fill, data.revision]);
+  const [unavailable, setUnavailable] = useState(false);
+  const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
+  const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
+  const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
+  const attached = local?.of === view ? local.view : view;
+
+  const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const collapsed = props.collapsedGroups ?? localCollapsed;
+  /** Two presses before the next render both count. */
+  const latestCollapsed = useRef(collapsed);
+  useEffect(() => { latestCollapsed.current = collapsed; });
+  function toggleGroup(id: string) {
+    const next = new Set(latestCollapsed.current); if (!next.delete(id)) next.add(id);
+    latestCollapsed.current = next; setLocalCollapsed(next); props.onCollapsedGroupsChange?.(next);
+  }
+  const runs = useMemo(() => rows.groups && groupRuns(rows.rows, rows.groups), [rows.rows, rows.groups]);
+  const parted = runs === null;
+  const warnedParted = useRef(false);
+  useEffect(() => {
+    if (!parted) { warnedParted.current = false; return; }
+    if (warnedParted.current) return;
+    warnedParted.current = true;
+    if (process.env.NODE_ENV !== 'production') console.warn('Timeline: `rows` are drawn without group headings, as a row names a group that is not in `groups`, the rows of a group do not follow each other, or a heading id clashes with a row id');
+  }, [parted]);
+  const fold = useMemo(() => runs?.length ? foldRows(rows.rows, runs, collapsed) : null, [rows.rows, runs, collapsed]);
+  /** The rows of the picture. Texts name the rows as given: `rows`. */
+  const pictured = useMemo((): TimelineRows => fold ? { rows: fold.rows, placements: foldPlacements(fold, rows.placements) } : rows, [fold, rows]);
+  const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
+  const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
+  const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
+  const overviewRows = !unavailable && overviewDisplay && props.overview ? props.overview === true ? rows : props.overview : undefined;
+  const overviewTimes = useMemo(() => {
+    if (!overviewRows || overviewUnavailable) return noEmptyTimes;
+    return emptyTimes(timelineAvailability(data, chunk => overviewRows.placements.has(chunk.key)), data.gaps);
+  }, [data, overviewRows, overviewUnavailable]);
+  const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
+  /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
+  const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
+  const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: props.gapName ?? m('chartNoData') };
+  const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
+  const groupCountsInPlot = props.rowPresentation?.groupCountsInPlot;
+  const gutterCount = useCallback((heading: GroupHeading) => groupCountsInPlot ? '' : countOf(heading), [groupCountsInPlot, countOf]);
+  const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, gutterCount);
+  const barLabelFont = useChartFontGeneration({ enabled: !!props.barLabels });
+  const rowStretches = useMemo(() => {
+    if (!props.rowStretches?.size) return undefined;
+    const shown = new Map<number, readonly RowStretch[]>();
+    layout.rows.forEach(({ id }, row) => {
+      const spans = props.rowStretches?.get(id);
+      if (spans?.length) shown.set(row, spans);
+    });
+    return shown;
+  }, [layout.rows, props.rowStretches]);
+  const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
+  const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
+  const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
+  const [localBar, setLocalBar] = useState<string | null>(null);
+  const selectedId = props.selectedBarId === undefined ? localBar : props.selectedBarId;
+  const select = (id: string | null) => { setLocalBar(id); props.onSelectBar?.(id); };
+  const [hover, setHover] = useState<string | null>(null);
+  /** Where the keyboard is, for the screen reader; the renderer draws it. */
+  const [focusText, setFocusText] = useState('');
+  const [showTable, setTable] = useState(false);
+  const table = props.showBarTable !== false && showTable;
+  // The page belongs to one query: more chunks of it keep the page.
+  const [pageOf, setPageOf] = useState({ revision: data.revision, page: 0 });
+  if (pageOf.revision !== data.revision) { setPageOf({ revision: data.revision, page: 0 }); }
+  const titleId = useId(), summaryId = useId(), helpId = useId();
+  const { targets, layoutActions, setMaximize } = useDockChartHead(summaryId);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const dockToolbar = targets?.toolbar;
+  const ownsTarget = (target: EventTarget | null) =>
+    target instanceof Node && (root.current?.contains(target) || dockToolbar?.contains(target));
+
+  const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
+  const timesText = (from: number, to: number) => props.formatTimes ? props.formatTimes(from, to)
+    : props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
+  // A drag ends at any millisecond, which says something only where the range is short.
+  const rangeText = ([from, to]: AxisRange) => props.formatTimes || props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
+  const durationText = (span: number) => props.formatTimes ? '' : formatDurationMs(span, lang);
+  function describe({ chunk, bar }: TimelineBar, onRows: readonly number[], shownRows: readonly number[]) {
+    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
+    const more = describeBar?.(chunk.barId(bar), { chunk, index: bar });
+    const times = timesText(start, end), duration = durationText(end - start);
+    const values = props.rowValues ? shownRows.map(row => rowValueText(props.rowValues, layout.rows[row]?.id ?? '')) : [];
+    if (props.describeBarAsName && more) return [more, times, duration, ...values].filter(Boolean).join(' · ');
+    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label, ...values].filter(Boolean).join(' · ');
+    return more ? `${line}\n${more}` : line;
+  }
+  const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
+  const chosenRows = useMemo(
+    () => !chosen ? undefined : !fold ? chosen.rows : placedRows(rows.placements.get(chosen.chunk.key), chosen.bar, rows.rows.length),
+    [chosen, fold, rows.placements, rows.rows.length],
+  );
+  const state: TimelineState = {
+    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
+    onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
+    onMarkFrame: props.timeMark ? paintMark : undefined,
+    markPanelShown: props.timeMark ? panelVisible : undefined,
+    onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
+    onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
+    headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
+      count: gutterCount(heading),
+      toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
+        props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
+    }), onFold: toggleGroup,
+    emptyTimes: picturedEmpty, emptyNames,
+    describe: place => describe(place, givenAt(place), props.rowValues ? [place.row] : []), formatTick: props.formatTick, describeTimes: timesText,
+    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
+    gestureOf: (event, part) => {
+      const asked = props.gestureOf?.(event, part);
+      return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
+    },
+    onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
+  };
+  // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
+  useEffect(() => {
+    if (unavailable) { engine.current?.destroy(); engine.current = null; return; }
+    if (engine.current) { engine.current.update(state); return; }
+    if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
+    try {
+      if (typeof ResizeObserver === 'undefined') throw new Error('ResizeObserver is missing');
+      for (const target of [axis.current, canvas.current, overlay.current]) if (!target.getContext('2d', { alpha: target !== canvas.current })) throw new Error('Canvas 2d context is missing');
+      engine.current = createTimelineRenderer({ root: root.current, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, state, view);
+    } catch (cause) {
+      reportChartUnavailable(cause);
+      markUnavailable();
+    }
+  });
+  // Before the page takes the box away, and with it the place it is scrolled to. This is not yet the end: React also hides a part of the
+  // page (Suspense) by ending its layout effects, and the timeline then goes on as in a hidden panel.
+  useLayoutEffect(() => () => { engine.current?.notePlace(); }, [view]);
+  // Another view starts another renderer: the clean-up runs before the effect above.
+  useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
+
+  /** The button goes away with the range. */
+  function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
+  function toggleAllRows() {
+    const { rowHeight } = attached.get();
+    engine.current?.setRowHeight(rowHeight === 'all' ? attached.handHeight : 'all');
+  }
+  // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
+  function endDrag(): boolean {
+    const at = engine.current; if (!at?.dragging()) return false;
+    at.dropDrag(); at.clearHover(); setHover(null);
+    return true;
+  }
+  function endPlace(): boolean {
+    const at = engine.current; if (!at || (selectedId === null && !at.focus())) return false;
+    at.clearFocus(); if (selectedId !== null) select(null);
+    at.clearHover(); setHover(null);
+    return true;
+  }
+  const escapeTarget = useRef<EscapeTarget | undefined>(undefined);
+  const escape = useRef({ endDrag, endPlace });
+  useLayoutEffect(() => { escape.current = { endDrag, endPlace }; });
+  useLayoutEffect(() => {
+    const target = {
+      endDrag: () => escape.current.endDrag(),
+      endPlace: () => root.current !== null && root.current.contains(root.current.ownerDocument.activeElement) && escape.current.endPlace(),
+    };
+    const registered = props.timeMark ? {
+      ...target,
+      focused: () => root.current?.contains(root.current.ownerDocument.activeElement) ?? false,
+      markFocused: () => mark.current?.focused() ?? false,
+      endMark: () => mark.current?.clear() ?? false,
+    } : target;
+    escapeTarget.current = registered;
+    const off = view.onEscape(registered);
+    const offAttached = attached !== view && props.timeMark ? attached.onEscape(registered) : undefined;
+    return () => { escapeTarget.current = undefined; off(); offAttached?.(); };
+  }, [view, attached, props.timeMark]);
+  function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+    const at = engine.current, { target, currentTarget, key, code } = event;
+    if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
+    const onPlot = target === currentTarget;
+    const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
+    if (key === 'Escape' && (onPlot || onMarkStop)) {
+      const handled = props.timeMark
+        ? event.repeat ? escapeHandled.current : attached.escape(escapeTarget.current)
+        : endDrag() || endPlace();
+      if (!event.repeat) escapeHandled.current = Boolean(props.timeMark && handled);
+      if (handled) { event.preventDefault(); event.stopPropagation(); }
+      return;
+    }
+    if (!onPlot && (key === ' ' || key === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;
+    const native = event.nativeEvent;
+    const input: ChartKeyEvent = {
+      kind: 'key', code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
+      isComposing: native.isComposing, keyCode: native.keyCode,
+    };
+    if (event.ctrlKey !== event.metaKey && keyBindingOf(input) === VIEW_UNDO_BINDING) {
+      const overlay = target instanceof Element ? target.closest(UNDO_FOCUS_OVERLAY) : null;
+      if (overlay && ownsTarget(overlay)) return;
+      if (!event.repeat && !at.dragging() && at.goBack()) event.preventDefault();
+      return;
+    }
+    const action = actionOf(keymap, input);
+    if (action) {
+      if (at.dragging()) return;
+      switch (action) {
+        case 'time.zoomIn': at.zoomByKey(0.8, code); break;
+        case 'time.zoomOut': at.zoomByKey(1.25, code); break;
+        case 'rows.taller': at.resizeRowsByKey(1, code); break;
+        case 'rows.shorter': at.resizeRowsByKey(-1, code); break;
+        case 'view.all': if (event.repeat) return; at.showAll(); break;
+        case 'time.zoom':
+        case 'rows.zoom':
+        case 'both.zoom':
+        case 'time.pan':
+        case 'range.pick':
+        case 'view.drag': return;
+      }
+      event.preventDefault();
+      return;
+    }
+    if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
+    if (props.timeMark && attached.holding) return;
+    if (brush.keyDown(event, at.view())) return;
+    if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
+    else if (key === 'Enter' && !event.repeat) {
+      const place = at.activePlace();
+      if (!place) return;
+      event.preventDefault();
+      const id = place.chunk.barId(place.bar);
+      if (id === selectedId) at.showBar(place); else select(id);
+    }
+  }
+  /** The menu key sends the same event as a right click, to the element that has the focus. */
+  function onContextMenu(event: React.MouseEvent<HTMLElement>) {
+    const at = engine.current; if (!at) return;
+    at.dropDrag();
+    if (!onBarMenu) return;
+    const byKey = event.target === event.currentTarget;
+    const place = byKey ? at.activePlace() : event.target === canvas.current ? at.barAtPoint(event.clientX, event.clientY) : null;
+    const point = place && (byKey ? at.pointOf(place) : { x: event.clientX, y: event.clientY });
+    if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
+  }
+
+  const valueTable = typeof props.showBarTable === 'object' ? props.showBarTable : undefined;
+  const rowValuesHeading = valueTable?.rowValuesHeading;
+  const rowsInTable = useMemo(() => table && rowValuesHeading !== undefined ? rows.rows.filter(row => !row.spacer) : [],
+    [table, rowValuesHeading, rows.rows]);
+  // The bars and the times without them, by start: what the picture shows is all in here.
+  const lines = useMemo(() => {
+    if (!table || rowValuesHeading !== undefined) return [];
+    const bars = barsIn(layout, -Infinity, Infinity);
+    if (fold) {
+      const chunkOrder = new Map(layout.chunks.map(({ chunk }, i) => [chunk, i]));
+      bars.sort((a, b) => itemAt(a.chunk.start, a.bar) - itemAt(b.chunk.start, b.bar) || (chunkOrder.get(a.chunk) ?? 0) - (chunkOrder.get(b.chunk) ?? 0) || a.bar - b.bar);
+    }
+    const found: (TimelineBar | EmptyTime)[] = bars;
+    return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
+  }, [table, rowValuesHeading, layout, empty, fold]);
+  const columns = rowValuesHeading !== undefined ? [{ label: valueTable?.rowHeading ?? m('timelineRow') }, { label: rowValuesHeading }] : [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
+    { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true },
+  ]), { label: m('timelineCategory') }, ...(!props.formatTimes ? [{ label: m('intervalColLength'), numeric: true, nowrap: true }] : [])];
+  const tableTimes = (from: number, to: number) => props.formatTimes ? [timesText(from, to)] : [timeText(from), timeText(to)];
+  const tableRows = (from: number, to: number) => rowValuesHeading !== undefined
+    ? rowsInTable.slice(from, to).map(({ id, label }) => {
+      const value = props.rowValues?.of.get(id);
+      return { key: id, cells: [valueTable?.rowLabels?.get(id) ?? label, value ? [value.text, value.annotation?.text].filter(Boolean).join(' · ') : '—'] };
+    })
+    : lines.slice(from, to).map((line, place) => {
+      if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), ...tableTimes(line.from, line.to), emptyNames[line.kind], ...(!props.formatTimes ? [durationText(line.to - line.from)] : [])] };
+      const { chunk, bar } = line;
+      const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
+      const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
+      return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
+    });
+  const chosenText = chosen && chosenRows && describe(chosen, chosenRows, chosen.rows), { range } = brush;
+  const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
+  const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
+  const tools = <>
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} timeMark={props.timeMark} />
+    <TimelineViewTools view={attached} keymap={keymap} lang={lang} toggleAllRows={toggleAllRows}
+      table={table} toggleTable={dockToolbar ? undefined : toggleTable}
+      actions={{
+        'time.zoomIn': () => engine.current?.zoom(0.8),
+        'time.zoomOut': () => engine.current?.zoom(1.25),
+        'view.all': () => engine.current?.showAll(),
+        'rows.taller': () => engine.current?.resizeRows(1),
+        'rows.shorter': () => engine.current?.resizeRows(-1),
+        undo: () => engine.current?.goBack(),
+      }} />
+  </>;
+  const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
+
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
+    className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+    {dockToolbar
+      ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
+          zoom={tools} table={toggleTable && { shown: table, toggle: toggleTable }} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
+          dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
+      : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
+          subtitle={description} actions={tools} />}
+    <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
+      {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry)} />{entry.label}</span>)}
+      {!unavailable && (['gap', 'failed', 'loading'] as const)
+        .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
+        .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
+      {props.legendNote && <span>{props.legendNote}</span>}
+    </div>
+    {dockToolbar && description && <div className="px-4">{description}</div>}
+    <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
+      <div className={cn('min-w-[352px]', props.fill && 'flex min-h-0 flex-1 flex-col')}>
+        {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
+          <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
+            {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
+            {props.timeMark && <TimelineMark ref={mark} root={root} view={attached} domain={data.domain} input={markInput} watchGroup={watchMark} />}
+            <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
+            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+              <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
+                onDoubleClick={event => {
+                  const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
+                  if (place) at?.showBar(place);
+                }}
+                onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
+                onPointerMove={event => {
+                  engine.current?.pointRow(event.clientX, event.clientY);
+                  const hit = engine.current?.nameAt(event.clientX, event.clientY);
+                  event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
+                  showGutterName(event.currentTarget, hit?.name, hit?.drawn);
+                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+              <div className="pointer-events-none sticky top-0 h-0">
+                <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+              </div>
+              <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
+            </div>
+          </div>
+        </div>}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={attached}
+          timeMark={props.timeMark} input={overviewInput} display={overviewDisplay} watchSlider={watchSlider}
+          times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
+          gutter={plot?.gutter ?? NAME_GUTTER} plotWidth={plot?.width} columns={plot?.columns} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
+          gapName={props.gapName} leastSpan={props.leastSpan} />}
+      </div>
+    </div>
+    {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
+    {(props.showSelectionSummary !== false || range) && <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
+      {range && <span className="flex flex-wrap items-center gap-1">
+        <span>{t('selectedRange')}{rangeWords && <>: {wholeDays(rangeWords)}</>}</span>
+        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
+        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
+      </span>}
+      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection'))}
+    </section>}
+    {table && (rowValuesHeading === undefined
+      ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}
+          page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
+      : <div className={cn(props.fill && 'scrollbar-panel max-h-1/2 shrink-0 overflow-auto')}>
+          <IntervalTable title={rowValuesHeading} columns={columns} count={rowsInTable.length} rows={tableRows}
+            page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
+        </div>)}
+    {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+    <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>
+    <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
+    <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover && wholeDays(hover)}</BodyTooltipPortal>
+  </section>;
+}

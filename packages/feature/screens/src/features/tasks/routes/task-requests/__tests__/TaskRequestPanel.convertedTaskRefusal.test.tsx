@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-router';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 
 const { useDecision, useConversion, useLink } = vi.hoisted(() => ({
   useDecision: vi.fn(),
@@ -114,7 +115,7 @@ function mountPanel(queryClient: QueryClient) {
     getParentRoute: () => root,
     path: '/tasks',
     component: () => (
-      <TaskRequestPanel
+      <TaskRequestPanel readReady
         item={request}
         names={{ actorsById: {}, managedSystemsById: {} }}
         currentActorId={request.requester_actor_id}
@@ -229,6 +230,7 @@ describe('TaskRequestPanel converted Task link refusal (#4855)', () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retryDelay: 0 } },
       });
+      retireRefusedAnswers(queryClient);
       const firstMount = mountPanel(queryClient);
 
       const taskLink = await screen.findByRole('link', { name: /TASK-901/ });

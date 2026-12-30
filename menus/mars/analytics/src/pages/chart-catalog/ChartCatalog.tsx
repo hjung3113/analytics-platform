@@ -5,7 +5,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEve
 import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { CHART_KINDS, chartCatalogEndpoint, isCatalogKind, type CatalogData } from '../../endpoints';
 import { BreakdownNodeRejection, invalidBreakdownNode } from './BreakdownBars';
 import { CatalogChart } from './CatalogChart';
@@ -30,7 +30,7 @@ function readPreference(): Preference {
 }
 
 function focusIsUnassigned(doc: Document) {
-  return doc.activeElement === doc.body || !doc.activeElement?.isConnected;
+  return isFocusUnclaimed(doc) || !doc.activeElement?.isConnected;
 }
 
 export default function ChartCatalog() {
@@ -104,14 +104,12 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
     const aside = panel.current;
     if (!overlayOpen || !aside) return;
     const doc = aside.ownerDocument;
-    const dismissOnFocusOutside = (event: FocusEvent) => {
-      const target = event.target;
-      if (target instanceof Node && !aside.contains(target) && !supportToggle.current?.contains(target) && !focusToggle.current?.contains(target)) {
+    const dismissOnFocusOutside = (target: Element) => {
+      if (!aside.contains(target) && !supportToggle.current?.contains(target) && !focusToggle.current?.contains(target)) {
         closeSupport({ returnFocus: false });
       }
     };
-    doc.addEventListener('focusin', dismissOnFocusOutside, true);
-    return () => doc.removeEventListener('focusin', dismissOnFocusOutside, true);
+    return listenForFocusClaim(doc, dismissOnFocusOutside);
   }, [closeSupport, overlayOpen]);
   function resize(next: number) { setPreference(old => ({ ...old, width: Math.max(SUPPORT_MIN_WIDTH, Math.min(maxWidth, next)) })); }
   function separatorKey(event: KeyboardEvent) {

@@ -40,10 +40,10 @@ vi.mock('@ap/feature-screens/operator-screens/findings', () => ({
 vi.mock('@ap/feature-screens/operator-screens/finding-detail', async () => {
   const { useState } = await import('react');
   return {
-    useFindingDetailParts: (args: { findingId: string; onClose: () => void }) => {
+    FindingDetail: (args: { findingId: string; onClose: () => void; children: (parts: Parts) => ReactNode }) => {
       const [instance] = useState(() => ++screenMock.mounts);
       screenMock.detailArgs.push(args);
-      return { title: `Finding ${args.findingId}`, body: <p data-instance={instance}>상세 본문 {args.findingId}</p>, view: { kind: 'loading' } };
+      return args.children({ title: `Finding ${args.findingId}`, body: <p data-instance={instance}>상세 본문 {args.findingId}</p>, view: { kind: 'loading' } });
     },
   };
 });
@@ -140,7 +140,7 @@ describe('전체 Finding through the feature bridge', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('hands useFindingDetailParts an onClose that clears focus (the not-found button)', async () => {
+  it('hands FindingDetail an onClose that clears focus (the not-found button)', async () => {
     mountAt(`${PATH}?focus=${FINDING_A}&q=pump`);
     await screen.findByRole('dialog');
     expect(screenMock.detailArgs.at(-1)).toMatchObject({ findingId: FINDING_A });

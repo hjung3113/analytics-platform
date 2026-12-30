@@ -10,10 +10,12 @@ import {
   CAPABILITIES,
   CAPABILITY_META,
   type AdminModuleBypass,
+  type CapabilityGrantScope,
   type CapabilityName,
   type DeclaredCapabilityId,
   ROLE_LEVEL_VALUES,
   type RoleLevel,
+  grantScopeFor,
   TOKEN_ONLY_SCOPES,
   isCapability,
   isDeclaredCapabilityId,
@@ -28,6 +30,7 @@ export interface DeclaredCapability {
   readonly sensitive: boolean;
   readonly adminModuleBypass: AdminModuleBypass;
   readonly sessionOnly: boolean;
+  readonly grantScope: CapabilityGrantScope;
   /** Allow-list: a Role Level not listed may never request, receive or exercise the capability. */
   readonly roleLevels: readonly RoleLevel[];
 }
@@ -39,6 +42,7 @@ export interface DeclaredCapabilityInput {
   sensitive?: boolean | undefined;
   adminModuleBypass?: AdminModuleBypass | undefined;
   sessionOnly?: boolean | undefined;
+  grantScope?: CapabilityGrantScope | undefined;
   roleLevels?: readonly RoleLevel[] | undefined;
 }
 
@@ -47,6 +51,7 @@ export const DECLARED_CAPABILITY_DEFAULTS = {
   sensitive: true,
   adminModuleBypass: 'none',
   sessionOnly: true,
+  grantScope: 'workspace',
   roleLevels: ['admin', 'developer'],
 } as const satisfies Omit<DeclaredCapability, 'id' | 'displayName'>;
 
@@ -55,6 +60,7 @@ export interface CapabilityMetaView {
   adminModuleBypass: AdminModuleBypass;
   sessionOnly: boolean;
   tokenOnly: boolean;
+  grantScope: CapabilityGrantScope;
   declared: boolean;
 }
 
@@ -117,6 +123,12 @@ export function declaredCapabilityProblems(rows: readonly DeclaredCapabilityInpu
     if (bypass !== 'none' && !roleLevels.includes('admin')) {
       problems.push(`capability ${row.id}: adminModuleBypass ${bypass} requires admin in roleLevels`);
     }
+    const grantScope = row.grantScope ?? DECLARED_CAPABILITY_DEFAULTS.grantScope;
+    if (grantScope !== 'workspace' && grantScope !== 'site_room') {
+      problems.push(`capability ${row.id}: unknown grantScope ${String(grantScope)}`);
+    } else if (grantScope === 'site_room' && bypass !== 'none') {
+      problems.push(`capability ${row.id}: site_room capability requires adminModuleBypass none`);
+    }
   }
   return problems;
 }
@@ -129,6 +141,7 @@ export function withDeclaredDefaults(row: DeclaredCapabilityInput): DeclaredCapa
     sensitive: row.sensitive ?? DECLARED_CAPABILITY_DEFAULTS.sensitive,
     adminModuleBypass: row.adminModuleBypass ?? DECLARED_CAPABILITY_DEFAULTS.adminModuleBypass,
     sessionOnly: row.sessionOnly ?? DECLARED_CAPABILITY_DEFAULTS.sessionOnly,
+    grantScope: row.grantScope ?? DECLARED_CAPABILITY_DEFAULTS.grantScope,
     roleLevels: Object.freeze([...(row.roleLevels ?? DECLARED_CAPABILITY_DEFAULTS.roleLevels)]),
   });
 }
@@ -162,12 +175,20 @@ export function createCapabilityRegistry(rows: readonly DeclaredCapabilityInput[
           adminModuleBypass: meta.adminModuleBypass,
           sessionOnly: meta.sessionOnly === true,
           tokenOnly: meta.tokenOnly === true,
+          grantScope: grantScopeFor(name),
           declared: false,
         };
       }
       const row = byId.get(name);
       if (!row) throw new UnknownCapabilityError(name);
-      return { sensitive: row.sensitive, adminModuleBypass: row.adminModuleBypass, sessionOnly: row.sessionOnly, tokenOnly: false, declared: true };
+      return {
+        sensitive: row.sensitive,
+        adminModuleBypass: row.adminModuleBypass,
+        sessionOnly: row.sessionOnly,
+        tokenOnly: false,
+        grantScope: row.grantScope,
+        declared: true,
+      };
     },
     excludesRole(name, roleLevel) {
       if (isCapability(name)) return roleLevel === 'user' && NOT_FOR_USER_ROLE.has(name);
@@ -177,8 +198,9 @@ export function createCapabilityRegistry(rows: readonly DeclaredCapabilityInput[
     },
     isOrdinarilyRequestable(name) {
       if (isCapability(name)) return isOrdinarilyRequestable(name);
-      if (!byId.has(name)) throw new UnknownCapabilityError(name);
-      return true;
+      const row = byId.get(name);
+      if (!row) throw new UnknownCapabilityError(name);
+      return row.grantScope !== 'site_room';
     },
     declared: (name) => byId.get(name),
     declaredList: () => declared,

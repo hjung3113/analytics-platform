@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
+import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 
 export function getListDenialFocusTarget(card: HTMLDivElement | null) {
   return card?.querySelector<HTMLElement>('a[href], button:not([disabled])') ?? card;
@@ -12,8 +13,8 @@ export function focusListDenialCard(card: HTMLDivElement | null, options?: Focus
 export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDivElement | null>) {
   const lastFocused = useRef<Element | null>(null);
   useEffect(() => {
-    const record = (event: FocusEvent) => {
-      lastFocused.current = event.target instanceof Element ? event.target : null;
+    const record = (target: Element) => {
+      lastFocused.current = target;
     };
     // Focus that leaves a still-connected element was moved by the user, not by a removal; a restore that focuses it again keeps it (#3072).
     const release = (event: FocusEvent) => {
@@ -24,10 +25,10 @@ export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDiv
         }
       });
     };
-    document.addEventListener('focusin', record);
+    const stopListening = listenForFocusClaim(document, record);
     document.addEventListener('focusout', release);
     return () => {
-      document.removeEventListener('focusin', record);
+      stopListening();
       document.removeEventListener('focusout', release);
     };
   }, []);
@@ -35,7 +36,7 @@ export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDiv
     if (!denied) return;
     const previous = lastFocused.current;
     lastFocused.current = null;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
+    if (previous && !previous.isConnected && isFocusUnclaimed()) {
       focusListDenialCard(cardRef.current);
     }
   }, [cardRef, denied]);

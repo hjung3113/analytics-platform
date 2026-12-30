@@ -210,6 +210,7 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
           display_name: row.displayName,
           sensitive: row.sensitive,
           requestable: !capabilities.excludesRole(row.id, sess.role_level),
+          ...(row.grantScope === 'site_room' ? { grant_scope: row.grantScope } : {}),
         })),
       });
     },
@@ -218,12 +219,32 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
   app.route({
     method: 'GET', url: '/permission-requests/scope-candidates',
     preHandler: [requireSession(sessionService), requireWorkspace(workspaceId)],
-    handler: async (req) => {
+    schema: {
+      querystring: z.object({
+        capability: z.string().min(1).optional(),
+      }),
+    },
+    handler: async (req, reply) => {
       const sess = req.session;
       if (!sess) throw new HttpError('internal.unexpected', 'session missing after middleware');
+      const q = req.query as { capability?: string };
+      let capability: CapabilityName = 'scope.read';
+      if (q.capability !== undefined) {
+        if (!capabilities.has(q.capability)) {
+          return sendError(reply, 'validation.unknown_capability', 'unknown capability', {
+            capability: q.capability,
+          });
+        }
+        if (capabilities.meta(q.capability).grantScope !== 'site_room') {
+          return sendError(reply, 'validation.failed', 'only site_room capabilities support scope candidates', {
+            fields: [{ path: ['capability'], code: 'custom' }],
+          });
+        }
+        capability = q.capability;
+      }
       return permissionScopeCandidatesResponseSchema.parse({ sites: await requestService.scopeCandidates({
         actor_id: sess.actor_id, workspace_id: sess.workspace_id, role_level: sess.role_level,
-      }) });
+      }, capability) });
     },
   });
 

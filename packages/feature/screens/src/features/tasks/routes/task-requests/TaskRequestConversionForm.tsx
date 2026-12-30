@@ -1,3 +1,4 @@
+import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
@@ -345,8 +346,7 @@ export function TaskRequestConversionForm({
               </SelectItem>
             ))}
             {/* R2 + R4 (midreview/Astra) — keep the unavailable value identity-free and allow None. */}
-            {(conversion.milestonePickerError !== null ||
-              conversion.milestoneSelectionUnavailable) &&
+            {conversion.milestoneSelectionUnavailable &&
               conversion.milestoneId !== '' && (
                 <SelectItem value={conversion.milestoneId} disabled>
                   확인할 수 없음
@@ -354,7 +354,6 @@ export function TaskRequestConversionForm({
               )}
           </SelectContent>
         </Select>
-        {/* A settled picker error wins over retained options, while the held value remains hidden. */}
         {conversion.milestonePickerError !== null && (
           <span
             className={
@@ -369,6 +368,7 @@ export function TaskRequestConversionForm({
           </span>
         )}
       </div>
+      {conversion.pickerFailure && <ReadAgainButton failure={conversion.pickerFailure} returnFocus={conversion.titleInputRef} />}
       <Button
         type="submit"
         variant="primary"

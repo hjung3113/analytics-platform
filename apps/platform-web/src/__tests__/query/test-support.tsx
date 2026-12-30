@@ -110,6 +110,7 @@ export function addresses(menu: MenuEntry) {
     for (const [key, value] of Object.entries(range)) base.set(key, value);
   }
   if (menu.context.roomNames === 'apply') base.set('roomNames', 'PHOTO');
+  if (menu.id === 'mcc') base.set('selectedEquipmentIds', equipmentId);
   if (menu.id === 'improvement-item') params.itemId = '13280000-0000-4000-8000-000000000001';
   for (const [key, value] of Object.entries(pageSamples)) {
     if (menu.pageKeys?.includes(key)) base.set(key, value);

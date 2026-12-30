@@ -4,6 +4,7 @@ import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   Tabs, TabsContent, TabsList, TabsTrigger,
+  canTakeFocus, isFocusUnclaimed,
 } from '@ap/ui';
 import { Copy, Download, FileText, Quote } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -327,7 +328,7 @@ type FocusReturn = { opener: HTMLElement; surfaces: readonly HTMLElement[] };
 
 /** Read while the opener is attached: once removed, it no longer knows what it was in. Nearest surface first, the page last. */
 function captureFocusReturn(opener: Element | null): FocusReturn | null {
-  if (!(opener instanceof HTMLElement) || opener === opener.ownerDocument.body) return null;
+  if (!(opener instanceof HTMLElement)) return null;
   const surfaces: HTMLElement[] = [];
   const selector = '[role="region"][tabindex], [role="tabpanel"][tabindex], [role="dialog"][tabindex]';
   for (let node = opener.closest<HTMLElement>(selector); node; node = node.parentElement?.closest<HTMLElement>(selector) ?? null) {
@@ -337,15 +338,10 @@ function captureFocusReturn(opener: Element | null): FocusReturn | null {
   return { opener, surfaces: page ? [...surfaces, page] : surfaces };
 }
 
-function canHoldFocus(element: HTMLElement) {
-  return element.isConnected && !element.closest('[hidden], [inert], :disabled');
-}
-
 /** The dialog itself returns focus to a live opener. This covers only an opener that cannot take it. */
 function focusSurfaceOfLostOpener({ opener, surfaces }: FocusReturn) {
-  const { activeElement, body } = opener.ownerDocument;
-  if ((activeElement && activeElement !== body) || canHoldFocus(opener)) return;
-  surfaces.find(canHoldFocus)?.focus({ preventScroll: true });
+  if (!isFocusUnclaimed(opener.ownerDocument) || canTakeFocus(opener)) return;
+  surfaces.find(canTakeFocus)?.focus({ preventScroll: true });
 }
 
 export function FilePreview({ open, onOpenChange, initialRange, ...preview }: FilePreviewProps) {
@@ -358,7 +354,7 @@ export function FilePreview({ open, onOpenChange, initialRange, ...preview }: Fi
   return <Dialog open={open} onOpenChange={onOpenChange}>
     {open && <DialogContent ref={setDialog} closeLabel={m('close')} className="flex max-h-[80vh] max-w-5xl flex-col gap-3"
       onOpenAutoFocus={event => {
-        focusReturn.current = captureFocusReturn(document.activeElement);
+        focusReturn.current = isFocusUnclaimed() ? null : captureFocusReturn(document.activeElement);
         if (event.target instanceof HTMLElement) {
           event.preventDefault();
           event.target.focus({ preventScroll: true });

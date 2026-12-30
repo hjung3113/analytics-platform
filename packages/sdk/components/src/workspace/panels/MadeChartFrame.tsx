@@ -7,7 +7,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps } from '../../chart/An
 import { resolveChartConfig, type ChartConfigRow } from '../../chart/resolveChartConfig';
 import { useFocusContextEditor } from '../../filters/QueryBarStatus';
 import { COMPONENTS_MESSAGES, OUTCOME_OPEN_CONDITIONS } from '../../messages';
-import { StateMessage } from '../../StateView';
+import { StateMessage } from '../../state/StateMessage';
 
 /** A chart the user made from the menu's `chartFields`: what it draws, checked against the menu as it is now. */
 export type MadeChartPanel = Pick<Extract<ReadChartPanel, { status: 'ok' }>, 'kind' | 'measure' | 'breakdown' | 'title'> & {

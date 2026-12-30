@@ -1,3 +1,5 @@
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
+import { setLastFocusHolder } from '@ap/ui';
 import { type HostNotice, type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import {
   confirmVocClusterSuggestionRequestSchema,
@@ -453,6 +455,53 @@ it('focuses a restored row only after it arrives in a subsequent read', async ()
   expect(await screen.findByRole('button', { name: /VOC-12/ })).toHaveFocus();
 });
 
+it('keeps an already-focused hold after a press while a restored row is pending', async () => {
+  const { client } = mount();
+  postResponse = async (path) => {
+    items = [];
+    return path.endsWith('/discard')
+      ? json({
+          id: pair.id,
+          revision: 4,
+          discarded_at: new Date().toISOString(),
+          undo_until: new Date(Date.now() + 300000).toISOString(),
+        })
+      : json({ id: pair.id, revision: 5 });
+  };
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /VOC-12/ }));
+    fireEvent.click(screen.getByRole('button', { name: '기각' }));
+    const undo = await screen.findByRole('button', { name: '되돌리기' });
+    undo.focus();
+    // jsdom skips blur when React detaches the focused row.
+    const list = undo.parentElement?.parentElement;
+    if (!list) throw new Error('The undo row must be mounted in the suggestion list');
+    const removeChild = list.removeChild.bind(list);
+    const detach = vi.spyOn(list, 'removeChild').mockImplementation(node => {
+      if (node.contains(undo)) undo.blur();
+      return removeChild(node);
+    });
+    fireEvent.click(undo);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument(),
+    );
+    detach.mockRestore();
+    await waitFor(() => expect(outside).toHaveFocus());
+    fireEvent.mouseDown(outside);
+    items = [{ ...pair, revision: 5 }];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
+    });
+    await screen.findByRole('button', { name: /VOC-12/ });
+    expect(outside).toHaveFocus();
+  } finally {
+    remove();
+    outside.remove();
+  }
+});
+
 it('expires while restore is pending and uses a bounded focus fallback if the restored row stays absent', async () => {
   mount();
   let release!: (response: Response) => void;
@@ -499,7 +548,7 @@ it.each([403, 404])(
       const query = useClusterSuggestions(undefined, actorContext);
       return (
         <>
-          <span data-testid="badge">{query.data?.items.length}</span>
+          <span data-testid="badge">{query.shown?.items.length}</span>
           {active && (
             <ClusterSuggestionSession actorContext={actorContext}>
               {({ list, panel, count }) => (
@@ -978,4 +1027,35 @@ it('does not steal focus on undo settlement if the user moved focus away while r
   } finally {
     outside.remove();
   }
+});
+
+it.each(['확인 후 반복 VOC 생성', '기각'])('blocks %s from a manually patched suggestion while its corrective GET is pending', async (action) => {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  let finish!: (response: Response) => void;
+  const correction = new Promise<Response>(resolve => { finish = resolve; });
+  const second = { ...pair, id: '55555555-5555-4555-8555-555555555555' };
+  const get = vi.fn().mockResolvedValueOnce(json({ available: true, items: [pair, second] })).mockReturnValue(correction);
+  const fetch = vi.mocked(globalThis.fetch);
+  const original = fetch.getMockImplementation();
+  if (!original) throw new Error('Missing fetch fixture');
+  fetch.mockImplementation((input, init) => init?.method === 'GET' ? get() : original(input, init));
+  postResponse = async () => json({ code: 'not_found.record', message: 'Unavailable' }, 404);
+
+  render(<QueryClientProvider client={client}><RouterContextProvider router={testRouter()}>
+    <ClusterSuggestionSession>{({ list, panel }) => <>{list}{panel}</>}</ClusterSuggestionSession>
+  </RouterContextProvider></QueryClientProvider>);
+  const [first] = await screen.findAllByRole('button', { name: /VOC-12/ });
+  if (!first) throw new Error('First suggestion missing');
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button', { name: '확인 후 반복 VOC 생성' }));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByRole('button', { name: /VOC-12/ }));
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  await act(async () => {});
+  expect(posts).toHaveLength(1);
+  await act(async () => finish(json({ available: true, items: [second] })));
+  await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  await waitFor(() => expect(posts).toHaveLength(2));
 });

@@ -8,23 +8,25 @@ import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
 import { useVocClusterDetail } from '../../../voc-cluster/hooks/useVocClusterDetail';
 import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
+import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { FINDING_DECISION_RULES_COPY } from '../../../../lib/copy/finding-decisions';
 import { useMeBridge } from '../../../../lib/api/me';
-import { getTask } from '../../../../lib/api/tasks';
 import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
+import { taskDetailQueryOptions } from '../../../../lib/cross-system/taskDetailQueryOptions';
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { type ReadResult, useCheckQuery } from '../../../../lib/query/use-read';
+import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 
 export interface FindingDetailController {
   sections: { id: string; label: string }[];
@@ -40,16 +42,18 @@ export interface FindingDetailController {
   actorsPending: boolean;
   managedSystemsById: Map<string, string>;
   analyticsAreasById: Map<string, string>;
-  linkedVocTitle: string | null;
-  linkedVocDisplayId: string | null;
-  /** Source Cluster display data for `voc_cluster`-sourced Findings (#1174b). */
-  linkedClusterTitle: string | null;
-  linkedClusterDisplayId: string | null;
-  linkedTaskQuery: UseQueryResult<TaskDetailDto>;
+  linkedVocQuery: ReturnType<typeof useVocDetail>;
+  linkedClusterQuery: ReturnType<typeof useVocClusterDetail>;
+  linkedTaskQuery: ReadResult<TaskDetailDto, unknown>;
   canManage: boolean;
+  canWrite: boolean;
+  recordReading: boolean;
   handleMarkNotActionable: () => void;
+  markNotActionableBusy: boolean;
   markNotActionableDisabled: boolean;
   notActionableHistory: string | null;
+  rereadQueries: RereadQuery[];
+  manageRead: RereadQuery | undefined;
 }
 
 // FO ADR-0057 A2 amendment keeps navigation Korean and entity nouns English.
@@ -64,7 +68,15 @@ export const DETAIL_SECTIONS = [
   { id: 'notes', label: '진행 메모' },
 ];
 
-export function useFindingDetailController(finding: FindingDto): FindingDetailController {
+type FindingReadIdentity = Pick<
+  FindingDto,
+  'id' | 'primary_managed_system_id' | 'linked_task_id' | 'source_type'
+> & { source_id?: string | null };
+
+export function useFindingDetailController(
+  finding: FindingReadIdentity,
+  confirmed: FindingDto | undefined,
+): FindingDetailController {
   const [notActionableHistory, setNotActionableHistory] = React.useState<string | null>(null);
   const [addEvidenceOpen, setAddEvidenceOpen] = React.useState(false);
   const [linkEvidenceOpen, setLinkEvidenceOpen] = React.useState(false);
@@ -75,57 +87,38 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
     [actors],
   );
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useCheckQuery(managedSystemsCatalogQuery());
   const managedSystemsById = React.useMemo(
-    () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
-    [managedSystemsQuery.data?.items],
+    () => new Map((managedSystemsQuery.shown?.items ?? []).map((ms) => [ms.id, ms.name])),
+    [managedSystemsQuery.shown?.items],
   );
-  const analyticsAreasQuery = useQuery(
-    analyticsAreasCatalogQuery(finding.primary_managed_system_id),
-  );
+  const analyticsAreasQuery = useCheckQuery(analyticsAreasCatalogQuery(finding.primary_managed_system_id));
   const analyticsAreasById = React.useMemo(
-    () => new Map((analyticsAreasQuery.data?.items ?? []).map((area) => [area.id, area.name])),
-    [analyticsAreasQuery.data?.items],
+    () => new Map((analyticsAreasQuery.shown?.items ?? []).map((area) => [area.id, area.name])),
+    [analyticsAreasQuery.shown?.items],
   );
   const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null);
-  const linkedTaskQuery = useQuery({
-    queryKey: ['task', finding.linked_task_id] as const,
-    queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
+  const linkedTaskQuery = useCheckQuery({
+    ...taskDetailQueryOptions(finding.linked_task_id),
     enabled: finding.linked_task_id !== null,
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
-  const linkedVocTitle =
-    linkedVocQuery.data && 'title' in linkedVocQuery.data ? linkedVocQuery.data.title : null;
-  const linkedVocDisplayId =
-    linkedVocQuery.data && 'display_id' in linkedVocQuery.data
-      ? linkedVocQuery.data.display_id
-      : null;
-  // #1174b U2-2: mirror the linked-VOC read for a Cluster source; a denied or
-  // not-found read leaves both fields null so the UI renders the safe fallback.
   const linkedClusterQuery = useVocClusterDetail(
-    finding.source_type === 'voc_cluster' && finding.source_id !== null ? finding.source_id : null,
+    finding.source_type === 'voc_cluster' ? finding.source_id : null,
   );
-  // #1174 FIX1: TanStack Query keeps cached `data` when a refetch errors, so
-  // project the identity only from a successful read — a previously readable
-  // Cluster must not stay named or linked after its read turns denied/not-found.
-  const linkedClusterTitle = linkedClusterQuery.isSuccess
-    ? (linkedClusterQuery.data?.title ?? null)
-    : null;
-  const linkedClusterDisplayId = linkedClusterQuery.isSuccess
-    ? (linkedClusterQuery.data?.display_id ?? null)
-    : null;
   const { key: statusIdempotencyKey, markConsumed: markStatusKeyConsumed } = useIdempotencyKey();
   const { notify, notifyError, notifySuccess, dismiss } = useHostSeam();
-  const { data: me } = useMeBridge();
+  const session = useMeBridge(true);
+  const me = session.data;
+  const isAdmin = me?.actor.role_level === 'admin';
   const managePermissionQuery = usePermissionCheckBridge({
     capability: 'finding.manage',
     managedSystemId: finding.primary_managed_system_id,
   });
 
   // finding.manage gates both CTAs (display hint only — backend is authoritative).
-  const canManage =
-    me?.actor.role_level === 'admin' || managePermissionQuery.data?.state === 'approved';
+  const approved = managePermissionQuery.data?.state === 'approved';
+  const canManage = isAdmin || approved;
+  const canWrite = confirmed !== undefined && ((session.confirmed?.actor.role_level === 'admin') || (approved && managePermissionQuery.isSuccess));
   const isSessionCurrent = captureApiSession();
   const statusMutation = useFindingStatusMutation({
     findingId: finding.id,
@@ -136,56 +129,65 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   });
 
   function handleMarkNotActionable(): void {
-    const previousStatus = finding.status;
-    statusMutation.mutate(
-      { status: 'not_actionable' },
-      {
-        onSuccess: () => {
-          if (!isSessionCurrent()) return;
-          markStatusKeyConsumed();
-          setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
-          if (!notify) {
-            notifySuccess(FINDING_DECISION_RULES_COPY.markedSuccess);
-            return;
-          }
-          if (previousStatus !== 'active') {
-            notify({ tone: 'success', message: FINDING_DECISION_RULES_COPY.markedSuccess });
-            return;
-          }
-          let noticeId = '';
-          noticeId = notify({
-            tone: 'success',
-            variant: 'undo',
-            message: FINDING_DECISION_RULES_COPY.markedSuccess,
-            action: createDecisionUndoToastAction({
-              kind: 'reversible',
-              onUndo: () => {
-                dismiss?.(noticeId);
-                statusMutation.mutate(
-                  { status: previousStatus },
-                  {
-                    onSuccess: () => {
-                      if (!isSessionCurrent()) return;
-                      markStatusKeyConsumed();
-                      setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
-                      notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
-                    },
-                  },
-                );
-              },
-            }),
-          });
-        },
-      },
-    );
+    if (!confirmed || markNotActionableDisabled) return;
+    void markNotActionable(confirmed.status);
   }
 
+  async function markNotActionable(previousStatus: FindingDto['status']): Promise<void> {
+    try {
+      await statusMutation.mutateAsync({ status: 'not_actionable' }, {
+        onSuccess: () => {
+          if (isSessionCurrent()) setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
+        },
+      });
+    } catch {
+      return; // The mutation reports write failures.
+    }
+    if (!isSessionCurrent()) return;
+    markStatusKeyConsumed();
+    if (!notify) {
+      notifySuccess(FINDING_DECISION_RULES_COPY.markedSuccess);
+      return;
+    }
+    if (previousStatus !== 'active') {
+      notify({ tone: 'success', message: FINDING_DECISION_RULES_COPY.markedSuccess });
+      return;
+    }
+    const undoKey = mintIdempotencyKey();
+    let noticeId = '';
+    noticeId = notify({
+      tone: 'success',
+      variant: 'undo',
+      message: FINDING_DECISION_RULES_COPY.markedSuccess,
+      action: createDecisionUndoToastAction({
+        kind: 'reversible',
+        onUndo: async () => {
+          if (!isSessionCurrent()) return;
+          dismiss?.(noticeId);
+          try {
+            await statusMutation.mutateAsync({ status: previousStatus, writeKey: undoKey }, {
+              onSuccess: () => {
+                if (isSessionCurrent()) setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
+              },
+            });
+          } catch {
+            return; // The mutation reports write failures.
+          }
+          if (isSessionCurrent()) notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
+        },
+      }),
+    });
+  }
+
+  const recordReading = useFindingReadBusy(finding.id);
+  const markNotActionableBusy = statusMutation.isPending || recordReading;
   const markNotActionableDisabled =
-    !canManage ||
-    statusMutation.isPending ||
-    finding.status === 'not_actionable' ||
-    finding.status === 'converted' ||
-    finding.status === 'archived';
+    !canWrite ||
+    !confirmed ||
+    markNotActionableBusy ||
+    confirmed.status === 'not_actionable' ||
+    confirmed.status === 'converted' ||
+    confirmed.status === 'archived';
 
   return {
     sections: DETAIL_SECTIONS,
@@ -201,14 +203,19 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     actorsPending,
     managedSystemsById,
     analyticsAreasById,
-    linkedVocTitle,
-    linkedVocDisplayId,
-    linkedClusterTitle,
-    linkedClusterDisplayId,
+    linkedVocQuery,
+    linkedClusterQuery,
     linkedTaskQuery,
     canManage,
+    canWrite,
+    recordReading,
     handleMarkNotActionable,
+    markNotActionableBusy,
     markNotActionableDisabled,
     notActionableHistory,
+    rereadQueries: [
+      managedSystemsQuery, linkedTaskQuery, linkedVocQuery, linkedClusterQuery, analyticsAreasQuery,
+    ],
+    manageRead: isAdmin ? undefined : managePermissionQuery,
   };
 }

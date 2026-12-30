@@ -38,11 +38,13 @@ describe('saved view submission (FEA-10)', () => {
     storage.setItem('platform:lang', lang);
     vi.stubGlobal('localStorage', storage);
     vi.stubGlobal('sessionStorage', memoryStorage());
-    const view = savedView('20140000-0000-4000-8000-000000000001', 'Synthetic view', { view: 'inbox' });
+    // The server never gives a deleted view's id again, so each case has its own.
+    const id = lang === 'ko' ? '20140000-0000-4000-8000-000000000001' : '20140000-0000-4000-8000-000000000002';
+    const view = savedView(id, 'Synthetic view', { view: 'inbox' });
     let items = [view];
     mountAuthedVocs({ initialPath: '/vocs?view=inbox', handle: request => {
       if (request.method === 'GET' && request.url.startsWith('/saved-views')) return jsonResponse(200, { items });
-      if (request.method === 'DELETE' && request.url === '/saved-views/20140000-0000-4000-8000-000000000001') { items = []; return new Response(null, { status: 204 }); }
+      if (request.method === 'DELETE' && request.url === `/saved-views/${id}`) { items = []; return new Response(null, { status: 204 }); }
       return undefined;
     } });
     const remove = await screen.findByRole('button', { name: lang === 'ko' ? '저장된 보기 Synthetic view 삭제' : 'Delete saved view Synthetic view' }, { timeout: 30_000 });

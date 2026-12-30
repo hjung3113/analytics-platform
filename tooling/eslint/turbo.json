@@ -4,6 +4,7 @@
   "tasks": {
     "test": {
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/*/*/package.json",
         "$TURBO_ROOT$/packages/*/*/tsconfig*.json",
@@ -32,6 +33,9 @@
         "$TURBO_ROOT$/apps/platform-api/src/modules/voc/cluster-suggestions/service.ts",
         "$TURBO_ROOT$/packages/feature/screens/package.json",
         "$TURBO_ROOT$/packages/feature/screens/eslint.config.js",
+        "$TURBO_ROOT$/packages/feature/screens/src/lib/query/direct-query-hook-allowlist.txt",
+        "$TURBO_ROOT$/packages/feature/bridge/direct-query-hook-allowlist.txt",
+        "$TURBO_ROOT$/packages/feature/bridge/src/nav-counts.tsx",
         "$TURBO_ROOT$/components.json",
         "$TURBO_ROOT$/apps/platform-web/src/**/*.css",
         "$TURBO_ROOT$/packages/feature/screens/*.css",

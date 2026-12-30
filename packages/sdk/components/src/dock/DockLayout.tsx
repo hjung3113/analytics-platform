@@ -3,21 +3,20 @@ import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button } from '@ap/ui';
-import { LoadingBlock, StateMessage } from '../StateView';
+import { Button, isFocusUnclaimed } from '@ap/ui';
+import { LoadingBlock, StateMessage } from '../state/StateMessage';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
-import { stackedTree, visiblePanelIds } from './displayModel';
+import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
-import { focusRevealing } from './focusTab';
+import { focusByKey, focusRevealing, revealChosenTab } from './focusTab';
 import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
-import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
 import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
@@ -136,7 +135,7 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
       if (focus === trigger) {
         const target = tab.isConnected ? tab : Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === tab.dataset.tabPanelId && tabOf(item, root));
         if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); }, 'recovery');
-      } else if ((focus === document.body || focus === null || focus.closest('[role="menu"]')) && attempt < 10) {
+      } else if ((isFocusUnclaimed() || focus?.closest('[role="menu"]')) && attempt < 10) {
         pending.later(() => { settle(attempt + 1); }, 30);
       }
     };
@@ -161,7 +160,7 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean, own: (ele
     ? outside.filter(element => position(element) & Node.DOCUMENT_POSITION_PRECEDING).pop()
     : outside.find(element => position(element) & Node.DOCUMENT_POSITION_FOLLOWING);
   if (!target) return around?.leave(backward) ?? false;
-  focusRevealing(target, root, rowMode);
+  focusByKey(target, root, rowMode);
   return true;
 }
 
@@ -198,7 +197,6 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
-  narrow?: boolean;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
@@ -217,9 +215,9 @@ function drawingFor(layout: Layout, rows?: DockRows): Layout {
   return { mode: 'stack', rows: measured };
 }
 
-/** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
+/** Internal workspace capabilities: rows, reveal and floating. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
-  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt, outside } = props;
+  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, narrow = false, label, currentPanelId, tabA11y, canDropAt, outside } = props;
   const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
   const { t } = useI18n();
   const instanceId = useId();
@@ -233,16 +231,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // Only the side of `stackBelow` is state: a resize that stays on one side re-renders nothing (#823).
-  const [belowStack, setBelowStack] = useState(false);
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || stackBelow === undefined) return;
-    const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) setBelowStack(entry.contentRect.width < stackBelow); });
-    observer.observe(element);
-    return () => { observer.disconnect(); };
-  }, [stackBelow]);
-  const narrow = props.narrow ?? (stackBelow !== undefined && belowStack);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
 
@@ -259,25 +247,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo<Layout>(() => narrow
-    ? { mode: 'fit', root: stackedTree(layout, shown, panels.map(panel => panel.id)) } : addressLayout,
-  [narrow, layout, shown, panels, addressLayout]);
-  const displayedLayout = useMemo(() => {
-    let displayed = projection;
-    if (!previewTabs) return displayed;
-    for (const group of dockGroups(dockRoot(projection))) {
-      const first = group.panels[0];
-      if (first === undefined) continue;
-      const selected = previewSelection.get(first);
-      if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
-    }
-    return displayed;
-  }, [projection, previewTabs, previewSelection]);
-  const display = useMemo(() => dockRoot(displayedLayout), [displayedLayout]);
-  const maximized = !narrow && maximizedPanelId !== null && known.has(maximizedPanelId) ? maximizedPanelId : null;
+  const stackedPanel = narrow ? shown : undefined;
+  const stackedPanels = narrow ? panels : undefined;
+  const selection = previewTabs ? previewSelection : undefined;
+  const projection = useMemo(() => projectDockLayout(addressLayout, {
+    narrow, panelIds: stackedPanels?.map(panel => panel.id),
+    currentPanelId: stackedPanel, maximizedPanelId, selection,
+  }), [addressLayout, narrow, stackedPanels, stackedPanel, maximizedPanelId, selection]);
+  const { layout: displayedLayout, tree: display, maximized } = projection;
   // Workspace edges have their own breakpoint; a compact dock can still host a peek above that edge breakpoint.
   const floating = props.floating;
-  const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
+  const visible = useMemo(() => new Set([...projection.visible, ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [projection.visible, floating]);
 
   const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
@@ -330,18 +310,11 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       // The reveal reads the line as the chosen tab draws it.
       if (choice !== group.active) flushSync(() => { setPreviewSelection(previous => new Map(previous).set(first, choice)); });
       const tab = focusTab(choice, 'interaction');
-      if (tab && (key === undefined || choice !== id)) revealDockGroup(tab);
+      if (tab && key === undefined) revealDockGroup(tab);
+      else if (tab && choice !== id) revealChosenTab(tab);
       return true;
     });
-    // The preview fieldset stops keyup before it reaches the dock's handler.
-    const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
-      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
-    };
-    root.ownerDocument.addEventListener('keyup', onTabUp, true);
-    return () => {
-      previewTabs.delete(root);
-      root.ownerDocument.removeEventListener('keyup', onTabUp, true);
-    };
+    return () => { previewTabs.delete(root); };
   }, [display, failed, focusTab, previewTabs]);
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
@@ -355,7 +328,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     if (!previous.maximized || maximized || previous.layoutScope !== layoutScope || previous.scrollScope !== scrollScope) return;
     if (reveal && (reveal.seq !== previous.reveal?.seq || reveal.panelId !== previous.reveal.panelId)) return;
     const focus = document.activeElement;
-    if (!focus || focus === document.body || focus.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
+    if (isFocusUnclaimed() || focus?.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
   }, [maximized, reveal, layoutScope, scrollScope, focusTab]);
 
   /**
@@ -400,13 +373,13 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const enter = (stop: Stop, last: boolean) => {
       const content = contentItems(stop);
       const slotStops = slotItems(stop);
-      focusRevealing(last ? (content[content.length - 1] ?? (stop.panel ? landingOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
+      focusByKey(last ? (content[content.length - 1] ?? (stop.panel ? landingOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
     };
-    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? landingOf(stop.panel) : undefined); if (first) focusRevealing(first, root, rowMode); };
+    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? landingOf(stop.panel) : undefined); if (first) focusByKey(first, root, rowMode); };
     /** Past a group's last stop: the next group's tab; after the last group, the first focusable after the layout (whatever the engine's DOM order is). */
     const after = (at: number): boolean => {
       const next = stops[at + 1];
-      if (next) { focusRevealing(next.tab, root, rowMode); return true; }
+      if (next) { focusByKey(next.tab, root, rowMode); return true; }
       return leaveLayout(root, false);
     };
     const tab = tabOf(target, root);
@@ -416,7 +389,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!stop) return false;
       if (!backward) {
         const inSlot = slotItems(stop)[0];
-        if (inSlot) { focusRevealing(inSlot, root, rowMode); return true; }
+        if (inSlot) { focusByKey(inSlot, root, rowMode); return true; }
         if (!stop.panel) return after(at);
         focusContentStart(stop);
         return true;
@@ -435,7 +408,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const items = slotItems(stop);
       if (backward) {
         if (!startsAt(items, target)) return false;
-        focusRevealing(stop.tab, root, rowMode);
+        focusByKey(stop.tab, root, rowMode);
         return true;
       }
       if (target !== items[items.length - 1]) return false;
@@ -454,11 +427,11 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       // The first stop of the content: the panel itself, its focus target, or the first control (a roving wrapper in front of it does not count).
       if (!past && target !== panel && target !== fallback && !startsAt(items, target)) return false;
       const inSlot = slotItems(stop);
-      focusRevealing(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
+      focusByKey(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
       return true;
     }
     // Focus on the panel itself (content outside the layout that holds it, or a control in it went away) goes on to what the panel holds now.
-    if (!past && target === panel && items[0]) { focusRevealing(items[0], root, rowMode); return true; }
+    if (!past && target === panel && items[0]) { focusByKey(items[0], root, rowMode); return true; }
     if (!past && target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
     return after(at);
   };
@@ -524,7 +497,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         if (selected !== tab) focusTab(id, 'interaction');
       });
       const chosen = selected !== tab && container.current && dockTabById(container.current, id);
-      if (chosen) revealDockGroup(chosen);
+      if (chosen) revealChosenTab(chosen);
     }
   };
 

@@ -1,5 +1,5 @@
 // Site and 공정 pickers for a site/room permission target (ADR-0154 decision 6), shared by the request dialog, the
-// requester's 권한 요청 page and the direct-grant form. Choices come only from the candidate read (decision 5).
+// requester's 권한 요청 page, direct-grant form and department rules. Choices come from the candidate read (decision 5).
 // `request` mode offers only what the caller does not hold yet; `grant` mode offers the whole catalog.
 
 import {
@@ -15,10 +15,7 @@ import {
 } from '@ap/ui';
 import * as React from 'react';
 
-import {
-  type PermissionScopeCatalogCandidate,
-  usePermissionScopeCandidates,
-} from '../lib/api/permission-scope-candidates';
+import type { PermissionScopeCatalogCandidate, ScopeCandidatesRead } from '../lib/api/permission-scope-candidates';
 import { GRANT_SCOPE_TEXT, PERMISSION_SCOPE_COPY as COPY, type PermissionScopeTargetKind } from '../lib/copy/permission-scope';
 import { useHostLang } from '../lib/host/host-seam';
 
@@ -28,7 +25,7 @@ export interface PermissionScopeTargetDraft {
   room: string;
 }
 
-export function scopeSitesFor(
+function scopeSitesFor(
   sites: readonly PermissionScopeCatalogCandidate[],
   kind: PermissionScopeTargetKind,
   mode: 'request' | 'grant',
@@ -39,7 +36,7 @@ export function scopeSitesFor(
   );
 }
 
-export function scopeRoomsFor(
+function scopeRoomsFor(
   sites: readonly PermissionScopeCatalogCandidate[],
   site: string,
   mode: 'request' | 'grant',
@@ -50,41 +47,36 @@ export function scopeRoomsFor(
     .map((room) => room.room);
 }
 
-/** The first missing pick of a draft, or null when it is complete. */
-export function scopeTargetMissing(draft: PermissionScopeTargetDraft): 'site' | 'room' | null {
-  if (draft.site === '') return 'site';
-  if (draft.kind === 'site_room' && draft.room === '') return 'room';
-  return null;
-}
-
-export interface ScopeCandidatesRead {
-  isPending: boolean;
-  isError: boolean;
-  isFetching?: boolean;
-  data?: readonly PermissionScopeCatalogCandidate[] | undefined;
-}
-
 export type ScopeCandidatesState =
   | { kind: 'loading' | 'error'; notice: string }
   | { kind: 'ready'; sites: readonly PermissionScopeCatalogCandidate[] };
 
 export function evaluateScopeCandidates(
-  candidates: ScopeCandidatesRead,
+  candidates: Omit<ScopeCandidatesRead, 'refetch' | 'confirmed'>,
   copy: { loading: string; loadError: string } = COPY,
 ): ScopeCandidatesState {
-  if (candidates.isPending || (candidates.isFetching && !candidates.data)) {
+  if (candidates.isError) return { kind: 'error', notice: copy.loadError };
+  if (candidates.isPending) {
     return { kind: 'loading', notice: copy.loading };
   }
-  if (candidates.isError || !candidates.data) {
+  if (!candidates.data) {
     return { kind: 'error', notice: copy.loadError };
   }
   return { kind: 'ready', sites: candidates.data };
 }
 
-export type ScopeTargetState = { kind: 'loading' | 'error' | 'no-sites' | 'no-rooms' | 'missing-site' | 'missing-room'; notice: string } | { kind: 'ready' };
+export type ScopeTarget = {
+  draft: PermissionScopeTargetDraft;
+  showSite: boolean;
+  sites: readonly PermissionScopeCatalogCandidate[];
+  rooms: readonly string[];
+} & (
+  | { kind: 'loading' | 'error' | 'no-sites' | 'no-rooms' | 'missing-site' | 'missing-room' | 'checking'; notice: string }
+  | { kind: 'ready' }
+);
 
 export function evaluateScopeTarget(
-  candidates: ScopeCandidatesRead,
+  candidates: Omit<ScopeCandidatesRead, 'refetch'>,
   draft: PermissionScopeTargetDraft,
   mode: 'request' | 'grant',
   {
@@ -94,55 +86,58 @@ export function evaluateScopeTarget(
     showSite?: boolean;
     copy?: { loading: string; loadError: string; noSites: string; noRooms: string; siteMissing: string; roomMissing: string };
   } = {},
-): ScopeTargetState {
+): ScopeTarget {
+  const catalog = candidates.data ?? [];
+  const sites = scopeSitesFor(catalog, draft.kind, mode);
+  const siteOffered = draft.site !== '' && (!showSite || sites.some(candidate => candidate.site === draft.site));
+  const rooms = siteOffered && draft.kind === 'site_room' ? scopeRoomsFor(catalog, draft.site, mode) : [];
+  const target = { draft, showSite, sites, rooms };
   const readState = evaluateScopeCandidates(candidates, copy);
-  if (readState.kind !== 'ready') return readState;
-  const sites = scopeSitesFor(readState.sites, draft.kind, mode);
-  if (showSite && sites.length === 0) return { kind: 'no-sites', notice: copy.noSites };
-  if (!(showSite ? sites.some((c) => c.site === draft.site) : draft.site !== '')) return { kind: 'missing-site', notice: copy.siteMissing };
-  if (draft.kind !== 'site_room') return { kind: 'ready' };
-  const rooms = scopeRoomsFor(readState.sites, draft.site, mode);
-  if (rooms.length === 0) return { kind: 'no-rooms', notice: copy.noRooms };
-  return rooms.includes(draft.room) ? { kind: 'ready' } : { kind: 'missing-room', notice: copy.roomMissing };
+  if (readState.kind !== 'ready') return { ...target, ...readState };
+  if (showSite && sites.length === 0) return { ...target, kind: 'no-sites', notice: copy.noSites };
+  if (!siteOffered) return { ...target, kind: 'missing-site', notice: copy.siteMissing };
+  if (draft.kind === 'site_room') {
+    if (rooms.length === 0) return { ...target, kind: 'no-rooms', notice: copy.noRooms };
+    if (!rooms.includes(draft.room)) return { ...target, kind: 'missing-room', notice: copy.roomMissing };
+  }
+  if (mode === 'grant' && !candidates.confirmed) return { ...target, kind: 'checking', notice: copy.loading };
+  return { ...target, kind: 'ready' };
 }
 
 export function PermissionScopeCandidatesStatus({
   id,
-  candidates,
-  copy = COPY,
+  state,
+  refetch,
+  retry = COPY.retry,
 }: {
   id: string;
-  candidates: ScopeCandidatesRead & { refetch: () => unknown };
-  copy?: { loading: string; loadError: string; retry: string };
-}): React.ReactElement | null {
-  const readState = evaluateScopeCandidates(candidates, copy);
-  if (readState.kind === 'loading') {
+  state: { kind: 'loading' | 'error'; notice: string };
+  refetch: () => unknown;
+  retry?: string;
+}): React.ReactElement {
+  if (state.kind === 'loading') {
     return (
       <output id={id} className="flex flex-col gap-2">
-        <p className="text-sm text-text-muted">{readState.notice}</p>
+        <p className="text-sm text-text-muted">{state.notice}</p>
         <Skeleton className="h-10 w-full" />
       </output>
     );
   }
-  if (readState.kind === 'error') {
-    return (
-      <div className="flex items-center gap-2 text-sm text-text-danger-label">
-        <p id={id} role="alert">{readState.notice}</p>
-        <Button type="button" size="sm" variant="ghost" onClick={() => void candidates.refetch()}>
-          {copy.retry}
-        </Button>
-      </div>
-    );
-  }
-  return null;
+  return (
+    <div className="flex items-center gap-2 text-sm text-text-danger-label">
+      <p id={id} role="alert">{state.notice}</p>
+      <Button type="button" size="sm" variant="ghost" onClick={() => void refetch()}>
+        {retry}
+      </Button>
+    </div>
+  );
 }
 
 export function PermissionScopeTargetFields({
   idPrefix,
-  draft,
+  target,
+  refetch,
   onChange,
-  mode,
-  showSite = true,
   disabled = false,
   siteError = null,
   roomError = null,
@@ -150,11 +145,9 @@ export function PermissionScopeTargetFields({
   roomRef,
 }: {
   idPrefix: string;
-  draft: PermissionScopeTargetDraft;
+  target: ScopeTarget;
+  refetch: () => unknown;
   onChange: (next: PermissionScopeTargetDraft) => void;
-  mode: 'request' | 'grant';
-  /** False when the site is fixed by the caller (a blocked place's Site target). */
-  showSite?: boolean;
   disabled?: boolean;
   siteError?: string | null;
   roomError?: string | null;
@@ -163,30 +156,26 @@ export function PermissionScopeTargetFields({
 }): React.ReactElement {
   const lang = useHostLang();
   const copy = GRANT_SCOPE_TEXT[lang];
-  const candidates = usePermissionScopeCandidates(true);
-
   const statusId = `${idPrefix}-status`;
-  const readState = evaluateScopeCandidates(candidates, copy);
-
-  if (readState.kind !== 'ready') {
-    return <PermissionScopeCandidatesStatus id={statusId} candidates={candidates} copy={copy} />;
+  const { kind, draft, showSite, sites, rooms } = target;
+  if (kind === 'loading' || kind === 'error') {
+    return <PermissionScopeCandidatesStatus id={statusId} state={{ kind, notice: target.notice }} refetch={refetch} retry={copy.retry} />;
   }
 
-  const sites = scopeSitesFor(readState.sites, draft.kind, mode);
-  const rooms = draft.site === '' ? [] : scopeRoomsFor(readState.sites, draft.site, mode);
+  // A chosen Site or 공정 that left the list shows as not chosen, so the field asks for another one.
+  const site = kind === 'missing-site' ? '' : draft.site;
   const siteId = `${idPrefix}-site`;
   const roomId = `${idPrefix}-room`;
-  const noRooms = draft.site !== '' && rooms.length === 0;
 
   return (
     <>
       {/* No choice left: the notice alone, without a label, picker or "select" prompt (#2409). */}
-      {showSite && sites.length === 0 && <p id={statusId} className="text-sm text-text-muted">{copy.noSites}</p>}
-      {showSite && sites.length > 0 && (
+      {kind === 'no-sites' && <p id={statusId} className="text-sm text-text-muted">{target.notice}</p>}
+      {showSite && kind !== 'no-sites' && (
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor={siteId} required requiredMark="text" requiredText={copy.requiredText}>{copy.site}</FieldLabel>
           <Select
-            value={draft.site}
+            value={site}
             onValueChange={(site) => onChange({ ...draft, site, room: '' })}
             disabled={disabled}
           >
@@ -217,16 +206,16 @@ export function PermissionScopeTargetFields({
           )}
         </div>
       )}
-      {draft.kind === 'site_room' && !(showSite && sites.length === 0) && noRooms && (
-        <p id={statusId} className="text-sm text-text-muted">{copy.noRooms}</p>
+      {kind === 'no-rooms' && (
+        <p id={statusId} className="text-sm text-text-muted">{target.notice}</p>
       )}
-      {draft.kind === 'site_room' && !(showSite && sites.length === 0) && !noRooms && (
+      {draft.kind === 'site_room' && kind !== 'no-sites' && kind !== 'no-rooms' && (
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor={roomId} required requiredMark="text" requiredText={copy.requiredText}>{copy.room}</FieldLabel>
           <Select
-            value={draft.room}
+            value={kind === 'ready' || kind === 'checking' ? draft.room : ''}
             onValueChange={(room) => onChange({ ...draft, room })}
-            disabled={disabled || draft.site === ''}
+            disabled={disabled || site === ''}
           >
             <SelectTrigger
               ref={roomRef}

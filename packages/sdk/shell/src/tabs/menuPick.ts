@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
 import type { LayoutNode, Sheet } from '../board/boardModel';
+import type { PaneSplitter } from '../board/PaneSplitter';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 
@@ -17,16 +18,26 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
  */
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
-/** What the tab list does for the shell around it. */
-export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; arrange: (tree: LayoutNode) => void; openLayouts: () => void; focusLayouts: () => void };
-/** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
-export type PanePlace = { visible: boolean; lone: boolean };
+/** What the tab list does for the shell around it. Arrangement reports name the tab (and side, for a plain pair) they were made in. */
+export type LiveTabsHandle = {
+  pick: (pick: MenuPick) => PickOutcome;
+  resize: (tab: string, side: string, share: number) => void;
+  arrange: (tab: string, tree: LayoutNode) => void;
+  openLayouts: () => void;
+  focusLayouts: () => void;
+  /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
+  Splitter: typeof PaneSplitter;
+};
+/** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
+export type PanePlace = { visible: boolean; lone: boolean; group: number };
 export type PanePlaces = Readonly<Record<string, PanePlace>>;
+/** What names a set of screens shown together, whatever their order, keeping id boundaries intact. */
+export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...ids].sort());
 /**
  * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
- * needed. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
+ * needed. `sides` is `setKeyOf` of the side ids this report was made for, null before the list has reported. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
  */
-export type Arranged = { tab: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
+export type Arranged = { tab: string | null; first?: string; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;
@@ -39,13 +50,13 @@ export type MenuTabs = {
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
 
-/** Opens a picked menu in the shown tab, as in a host without live tabs. */
+/** Opens a picked menu in the shown tab, as in a host without live tabs. `onShown` as of `navigate`. */
 export function usePickInPlace() {
   const readPlatform = useReadHostPlatform();
-  return useCallback(({ href, via }: MenuPick): PickOutcome => {
+  return useCallback(({ href, via }: MenuPick, onShown?: () => void): PickOutcome => {
     const { pathname, navigate } = readPlatform();
     const arrives = href.split('?')[0] !== pathname;
-    if (!navigate(href, arrives ? { focus: 'page', via } : { via })) return 'refused';
+    if (!navigate(href, { ...(arrives && { focus: 'page' as const }), onShown, via })) return 'refused';
     return arrives ? 'arrives' : 'stays';
   }, [readPlatform]);
 }

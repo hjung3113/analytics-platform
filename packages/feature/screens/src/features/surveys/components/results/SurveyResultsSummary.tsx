@@ -3,6 +3,7 @@ import { FindingRequestTaskDraftHost, useFindingDetail } from '../../../findings
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
+import { ReadContentRegion } from '../../../../lib/query/ReadContent';
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
 import { Button, EmptyState, type FormExitRef, requestFormExit } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
@@ -146,30 +147,42 @@ function QuestionResult({
 // QueryClient unless a Request Task action is actually used.
 function SelectedFindingRequest({
   findingId,
+  actionAllowed,
   onClose,
   onLoadError,
   onReady,
   leave,
 }: {
   findingId: string;
+  actionAllowed: boolean;
   onClose: () => void;
   onLoadError: (findingId: string) => void;
   onReady: (findingId: string) => void;
   leave: FormExitRef;
 }) {
   const finding = useFindingDetail(findingId);
-  const loaded = finding.data?.id === findingId ? finding.data : undefined;
+  const loaded = finding.shown?.id === findingId ? finding.shown : undefined;
+  const draftRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (loaded) onReady(findingId);
   }, [findingId, loaded, onReady]);
 
   useEffect(() => {
-    if (finding.isError && !finding.isFetching && !loaded) onLoadError(findingId);
-  }, [finding.isError, finding.isFetching, findingId, loaded, onLoadError]);
+    if (finding.failed && !finding.isFetching && !loaded) onLoadError(findingId);
+  }, [finding.failed, finding.isFetching, findingId, loaded, onLoadError]);
 
   return (
-    <FindingRequestTaskDraftHost findingId={findingId} finding={loaded} open onClose={onClose} leave={leave} />
+    <ReadContentRegion reads={[finding]} detailRef={draftRef}>
+      <FindingRequestTaskDraftHost
+        findingId={findingId}
+        finding={loaded}
+        canSubmit={actionAllowed && finding.confirmed !== undefined}
+        open
+        onClose={onClose}
+        leave={leave}
+      />
+    </ReadContentRegion>
   );
 }
 
@@ -255,6 +268,7 @@ function NextActions({
   const selectedRequest = activeSelectedFindingId !== null && (
     <SelectedFindingRequest
       findingId={activeSelectedFindingId}
+      actionAllowed={selectionAllowed}
       key={activeSelectedFindingId}
       onClose={handleClose}
       onLoadError={handleLoadError}

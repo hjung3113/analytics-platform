@@ -5,7 +5,7 @@ import {
   type Model, type ProtectedPresentation, type ReadState, type SubjectHandle, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
-import { Button, FieldList, FieldRow, FormLayout, Stepper, TransientOverlayScope, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
+import { Button, FieldList, FieldRow, FormLayout, Stepper, TransientOverlayScope, useImeEnterGuard, useValidatedSubmit, isFocusUnclaimed } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { protectedLifecycleApi } from './lifecycleApi';
@@ -70,8 +70,8 @@ function Wizard({ ui, modelId, initial, draft, setDraft, discard, subject, model
     previousStage.current = stage;
     const heading = stepHeading.current;
     if (!heading) return;
-    const { activeElement: active, body } = heading.ownerDocument;
-    if (active?.isConnected && active !== body && !active.matches(':disabled') && !active.closest('[hidden]')) return;
+    const { activeElement: active } = heading.ownerDocument;
+    if (active?.isConnected && !isFocusUnclaimed(heading.ownerDocument) && !active.matches(':disabled') && !active.closest('[hidden]')) return;
     heading.focus();
   }, [stage]);
   const reasonId = useId();

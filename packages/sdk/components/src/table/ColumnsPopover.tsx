@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import type { Column, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, Columns3, GripVertical, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
-import { Button, Checkbox, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, cn } from '@ap/ui';
+import { Button, Checkbox, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, cn, isFocusUnclaimed } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { TABLE_MESSAGES } from './messages';
 import type { PlatformColumn, PlatformDataTableProps } from './PlatformDataTable';
@@ -128,11 +128,11 @@ export function ColumnsPopover<T>({
     const draftGone = draft.kind !== 'idle' && draft.id !== undefined && !exists(draft.id);
     const focused = lastGroupFocus.current;
     const focusedGroupGone = open && focused !== null && !exists(focused.id);
-    const bodyHasFocus = document.activeElement === document.body;
+    const bodyHasFocus = isFocusUnclaimed();
 
     if (focusedGroupGone && !pendingFocus.current.group &&
       ((bodyHasFocus && !focused.control.isConnected) || (draftGone && document.activeElement === focused.control))) {
-      pendingFocus.current.group = () => document.activeElement === document.body ? document.getElementById(groupNewId) : null;
+      pendingFocus.current.group = () => isFocusUnclaimed() ? document.getElementById(groupNewId) : null;
     }
     if (focusedGroupGone || !open) lastGroupFocus.current = null;
     if (open && draftGone) {

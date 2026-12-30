@@ -64,6 +64,7 @@ export type GestureRecord = {
   generation: string;
   ownerRev: number;
   revision: number;
+  report: (edit: DockEdit) => void;
   adapter: BoundGestureAdapter | null;
   proposal: unknown;
   terminalEvent: Event | undefined;
@@ -210,6 +211,7 @@ export function createGestureRecord(init: {
   generation: string;
   ownerRev: number;
   revision: number;
+  report: GestureRecord['report'];
 }): GestureRecord {
   const record: GestureRecord = {
     ...init,

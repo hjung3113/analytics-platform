@@ -7,6 +7,15 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 `InfoTip`(`@ap/ui`): props `{ label: string; children: ReactNode; descriptionId?: string }`. 24px ⓘ 버튼(`<button type="button" aria-label={label}>`)이고, hover·포커스로 tooltip(`TooltipContent portal size="sm"`, 최대 18rem)이 열리며 Esc로 닫힌다. 같은 글은 늘 있는 `sr-only` 설명 칸(`div`라 목록 같은 블록 설명도 올바르게 담는다) 하나에 두고 버튼이 `aria-describedby`로 가리킨다(`descriptionId`를 주면 그 id, 섹션도 같은 칸을 가리킬 수 있다). 정적 안내 문장에만 쓴다: 경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고 보이는 글로 둔다(첫 화면 점검 원칙). 표 툴바 ⓘ(`ToolbarDescription`)는 이 조각에 기본 라벨 「설명」만 채운다. 차트 머리의 ⓘ(compact 차트의 `description`, 라벨 「차트 설명」)와 `LaneTimeline`의 「조작 방법」 ⓘ도 이 조각이다.
 
+`FocusTooltip`(`@ap/ui`)은 컨트롤이 속한 문서에서 누른 Tab, Shift+Tab, 방향키, Home, End가 키보드 포커스를 옮길 때 이름표를 바로 연다. 닫힌 팝업에서 돌아온 포커스, 코드가 따로 옮긴 포커스, 다른 창에서 돌아오거나 문서 밖에서 Tab으로 들어올 때의 포커스에는 이름표가 닫힌 채로 남는다. 포커스가 떠나거나 Esc를 누르면 이름표가 닫힌다. 마우스에는 네이티브 `title`을 쓴다.
+
+`IconButton`(`@ap/ui`)은 이름표가 있는 아이콘 버튼이다. `Button`을 직접 그리며 `variant`와 `size`는 같은 값을 쓴다. `label`이 언제나 접근 가능한 이름이다. `aria-label`, `aria-labelledby`, `title`, `asChild`, `disabled`, `loading`은 받지 않는다. 메뉴나 팝오버를 열 때는 `<DropdownMenuTrigger asChild><IconButton … /></DropdownMenuTrigger>`처럼 트리거를 바깥에 둔다.
+
+- 이름표는 버튼 위에 놓이고, 창 위쪽에 자리가 없으면 아래로 옮긴다. 마우스나 펜을 올리면 0.4초 뒤에 열린다. 이름표가 열려 있거나 포인터가 벗어난 뒤 0.3초 안에 다른 아이콘 버튼에 닿으면 바로 열린다. 다른 도구 줄에서도 같은 규칙을 따른다.
+- 화면이 받은 Tab, 방향키, Home, End가 포커스를 버튼으로 옮기면 이름표가 바로 열린다. 포커스를 옮기지 않은 키는 처리가 끝나면 뒤의 이동에 쓰이지 않으며, 대화상자가 열리거나 닫히면서 자동으로 옮겨진 포커스에는 열리지 않는다. 키가 옮길 포커스를 기다리는 아주 짧은 동안 자동으로 옮겨진 포커스에는 열릴 수 있고, 이 이름표도 Esc를 막지 않고 다음 이동에 닫힌다. 브라우저 주소창처럼 화면 밖에서 누른 Tab으로 들어온 첫 버튼에도 열리지 않는다. 터치로도 열리지 않는다. 버튼을 누르거나, 포인터를 벗어나거나, 키보드 포커스를 옮기면 해당 이름표가 닫힌다. Esc는 이름표를 어떻게 열었든 닫고 버튼을 둘러싼 조작에도 그대로 전달된다. 먼저 등록된 조작이 Esc를 그 자리에서 끝내면 이름표는 다음 Esc나 포커스 이동에 닫힌다.
+- `shortcut`은 버튼 이름 옆에 키 모양으로 단축키를 표시한다.
+- `disabledReason`은 지금 쓸 수 없는 이유를 이름 아래에 표시하고 보조 기술에는 설명으로 준다. 버튼은 `aria-disabled`로 포커스를 받지만 클릭, Enter, Space가 동작하지 않고 바깥 트리거의 메뉴도 열리지 않는다. `pointerdown`은 기본 동작이 막힌 채 전달된다. 설명은 `IconButton`의 `aria-describedby`에 한 번 선언하며 이유와 함께 읽힌다. 보이는 글로 이유를 둘 자리가 있으면 `Button`의 `disabledReason`을 쓴다.
+
 `Stepper`(`@ap/ui`)는 소비자가 선언한 `steps`(`{ id, label }` 배열)를 원·라벨·연결선이 있는 읽기 전용 순서 목록으로 표시한다. ID는 목록 안에서 고유해야 한다. `aria-label`은 목록의 이름이며 `completedLabel`은 완료한 항목의 보조 기술용 문구다. `current`와 `completed`는 독립적으로 선언한다. 현재 항목에는 `aria-current="step"`과 번호를 유지해 진행 위치를 보여 준다. 현재 항목도 완료 목록에 있으면 완료 문구를 함께 읽는다. 그 밖의 완료 항목은 `accent-primary-soft`로 채운 원 안의 체크로, 대기 항목은 `border-control` 테두리의 번호로 표시하고, 완료 항목 뒤 연결선만 `accent-primary`로 칠해 어디까지 왔는지 색으로 읽힌다. 마친 흐름은 `current`를 생략하거나 `null`로 두고 마지막 단계까지 `completed`에 넣어 완료를 표시할 수 있다. 건너뛴 단계의 완료 여부는 소비자가 정한다.
 
 `ShortHash`(`@ap/ui`)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
@@ -55,13 +64,3 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 - 기본 `ToggleGroup`의 켠 항목에는 선택 면·테두리·글자 굵기를 함께 적용한다. `appearance="filter"`와 `variant="outline"`은 기존처럼 표시한다. `appearance="swatch"`는 트랙 없는 색 원이다. 켠 항목은 링 하나이고 테두리를 같이 쓰지 않으며, 색은 자식이 그린다.
 
-
-#### 목록 표 (ListTable)
-
-`ListTable`(`@ap/ui`)은 열 이름과 칸을 맞추고, 목록 너비에 따라 일부 칸을 아랫줄의 사실로 옮긴다. `ObjectRow`는 열 이름이 없는 개별 행이고, 정적 `Table`은 칸을 아랫줄로 옮기는 배치와 행 열기를 제공하지 않는다. 선택 줄은 `ObjectRow`와 같은 `RowSelectionBar`를 쓴다.
-
-화면은 열 ID·이름·읽는 순서, `placement`(칸 자리), `columnAt`(열이 나타나는 너비), `gridClassName`(열 너비)을 선언한다. 너비는 가장 가까운 `@container/list-table` 상자를 기준으로 잰다. `columnAt`은 생략하면 항상 보이고, `2xl`은 42rem, `4xl`은 56rem부터 보인다. `never`는 사실 묶음의 열 이름을 눈에서만 숨긴다. 좁은 너비에서 눈에서만 숨는 열 전용 칸(`columnAt` 미만)과 아랫줄(`ListTableLowerLine`)의 칸, 그리고 어디에 있든 사실 묶음 칸(`layout="facts"`)은 읽기 전용 내용에만 쓴다. 이 칸들은 넘친 부분을 잘라 초점 윤곽선이 온전히 보이지 않으므로, 버튼·링크 같은 조작 요소는 아랫줄 밖에서 모든 너비에 보이는 `layout="column"` 칸에 둔다. 화면은 열 ID를 표 안에서 고유하게 짓고(DOM ID 참조는 선언 순서로 만들므로 공백을 포함한 임의 문자열을 쓸 수 있다), 행마다 선언 순서대로 빈 칸까지 둔다. 중복 열 ID, 선언되지 않은 열의 칸·행 이름, 표 밖의 칸은 예외를 던진다. 아랫줄로 옮기거나 눈에서 숨긴 칸도 읽는 순서에는 남는다.
-
-`ListTableRow`는 `onSelect`가 있을 때 행 DOM 안의 처리되지 않은 일반 클릭과 Enter·Space로 열리며 포커스와 선택을 표시한다. 포털·내부 조작 요소와 그 라벨 클릭, 이미 처리된(`defaultPrevented`) 이벤트, 보조 키(Ctrl·Shift·Meta·Alt) 클릭, 행을 걸치는 글 선택을 끝내는 클릭에는 반응하지 않는다. `onSelect`가 없는 일반 행은 `tabIndex={-1}`로 Tab 순서에서 빠지되 ref를 통한 코드 포커스를 받고 누를 수 있는 행과 같은 포커스 윤곽선을 표시하며, 클릭·Enter·Space를 무시한다. 행 이름은 기본으로 열 이름과 칸 값을 순서대로 읽는다. `name`으로 읽을 칸의 순서를 정하고 이미 뜻이 드러나는 값은 `includeLabel: false`로 읽는다. 표와 행은 `data-testid`를 받고, 행은 화면이 넘긴 ref를 연결한다. 기본 두 줄 행의 최소 높이는 60px이고 `rowSize="one-line"`은 44px이다. `ListTableLoadingRow`도 같은 격자와 최소 높이를 쓰고, 화면이 넘긴 `busyLabel`을 본문 행 그룹에 붙인다.
-
-`ListTableLowerLine`은 `until` 너비에서 칸을 격자로 돌려보낸다. 그 안의 `ListTableCell layout="fact"`는 열이 되기 전까지 점으로 나뉜 사실 한 개를 그린다. `layout="facts"`는 `Fact` 여러 개를 한 칸에 담는다. 표 밖의 같은 사실 줄은 `FactLine`과 `Fact`로 그린다. 점은 장식이며 읽거나 복사하는 글에 들어가지 않는다. 칸 내용과 배지, 조회·빈 상태·오류·더 보기·사라진 행의 포커스는 화면이 정한다.

@@ -570,13 +570,34 @@ it('uses neutral names when the menu is retired and the metric catalog fails (#1
 });
 
 
-it('keeps automatic target suggestions within the existing 50-target input limit (#1408)', async () => {
-  const selection = Array.from({ length: 51 }, (_, i) => `EQ${i + 1}`);
-  mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection } }} onClose={() => {}} /> });
-  const targets = await screen.findByRole('region', { name: '저장할 대상' });
-  expect(within(targets).getAllByRole('button', { name: /EQ[0-9]+ 제거/ })).toHaveLength(50);
-  expect(within(targets).getByText('설비 선택 중 처음 50개를 대상으로 제안했습니다. 필요 없는 대상은 제거하세요.')).toBeTruthy();
-});
+  it('keeps automatic target suggestions within the existing 50-target input limit (#1408)', async () => {
+    const selection = Array.from({ length: 51 }, (_, i) => `EQ${i + 1}`);
+    mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection } }} onClose={() => {}} /> });
+    const targets = await screen.findByRole('region', { name: '저장할 대상' });
+    expect(within(targets).getAllByRole('button', { name: /EQ[0-9]+ 제거/ })).toHaveLength(50);
+    expect(within(targets).getByText('설비 선택 중 처음 50개를 대상으로 제안했습니다. 필요 없는 대상은 제거하세요.')).toBeTruthy();
+  });
+
+  it('moves target removal focus to next, previous without expanding, then expands and focuses key on the only target (#5063)', async () => {
+    mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1', 'EQ2', 'EQ3'] } }} onClose={() => {}} /> });
+    const targets = await screen.findByRole('region', { name: '저장할 대상' });
+    const toggle = within(targets).getByRole('button', { name: /대상 ·/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    const eq2 = within(targets).getByRole('button', { name: '설비 · EQ2 제거' });
+    eq2.focus();
+    fireEvent.click(eq2);
+    expect(document.activeElement).toBe(within(targets).getByRole('button', { name: '설비 · EQ3 제거' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(within(targets).getByRole('button', { name: '설비 · EQ1 제거' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(document.activeElement as HTMLElement);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(within(targets).getByRole('textbox', { name: '외부 키' }));
+  });
 
 
 describe('review fixes (#1408 round 2)', () => {

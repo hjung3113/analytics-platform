@@ -3,6 +3,7 @@ import type { PermissionRequestTarget } from '@ap/contracts';
 /** The fields of one of the user's own permission requests the pending rule reads (`GET /permission-requests/mine` rows). */
 export type PendingRequestRow = {
   status: string;
+  requested_capability?: string | undefined;
   requested_scope_kind?: 'managed_system' | 'site' | 'site_room' | undefined;
   requested_scope_site?: string | null | undefined;
   requested_scope_room?: string | null | undefined;
@@ -18,7 +19,10 @@ const OPEN_STATUSES: ReadonlySet<string> = new Set(['pending', 'needs_more_info'
  */
 export function isPendingFor(target: PermissionRequestTarget, rows: readonly PendingRequestRow[]): boolean | null {
   if (target.kind === 'permission') return null;
-  return rows.some(row => OPEN_STATUSES.has(row.status) && row.requested_scope_site === target.site && (
+  return rows.some(row => OPEN_STATUSES.has(row.status)
+    // A blocked place asks for `scope.read`; a declared capability requested on the same Site does not open it.
+    && (row.requested_capability === undefined || row.requested_capability === 'scope.read')
+    && row.requested_scope_site === target.site && (
     row.requested_scope_kind === 'site'
     || (row.requested_scope_kind === 'site_room' && (target.kind === 'site' || row.requested_scope_room === target.room))
   ));

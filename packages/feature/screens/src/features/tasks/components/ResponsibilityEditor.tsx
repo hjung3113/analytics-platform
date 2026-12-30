@@ -11,7 +11,7 @@ import { shortId } from '../../../lib/identity';
 import { UnassignedBadge } from '../../../ui/index';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, personFallbackLabel } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   isIneligibleTaskResponsibilityActor,
   type RefreshTaskAssigneeCandidates,
@@ -64,6 +64,7 @@ export function ResponsibilityEditor({
   canEdit,
   label,
   teamCandidates,
+  readOnlyValue,
   onSave,
   onStaleWrite,
 }: {
@@ -75,6 +76,7 @@ export function ResponsibilityEditor({
   label: string;
   /** Team ids already known in context (current value, Managed System defaults). */
   teamCandidates?: readonly string[];
+  readOnlyValue?: ReactNode;
   onStaleWrite?: () => Promise<unknown>;
   onSave: (actorId: string | null, teamId: string | null, key: string) => Promise<unknown>;
 }) {
@@ -90,7 +92,8 @@ export function ResponsibilityEditor({
   const candidateTeamIds = [
     ...new Set([...(teamCandidates ?? []), teamId].filter((id): id is string => id != null)),
   ];
-  const identity = useResponsibilityIdentityNames(actorId, candidateTeamIds);
+  const showReadOnlyValue = !editing && !canEdit && readOnlyValue !== undefined;
+  const identity = useResponsibilityIdentityNames(showReadOnlyValue ? null : actorId, showReadOnlyValue ? [] : candidateTeamIds);
   const { candidates, captureRefresh } = useTaskAssigneeCandidates({
     workspaceId,
     managedSystemId,
@@ -160,6 +163,7 @@ export function ResponsibilityEditor({
     if (editing) modeSelectRef.current?.focus();
   }, [editing]);
 
+  if (showReadOnlyValue) return readOnlyValue;
   if (!editing)
     return (
       <span className="flex items-center gap-2">

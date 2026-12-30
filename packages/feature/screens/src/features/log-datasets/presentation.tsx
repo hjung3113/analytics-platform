@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button, Callout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, personFallbackLabel, type useFocusHome } from '@ap/ui';
 import type { Person, ReadState, Stale, WriteResult } from './contracts';
 import { datasetMessages as m } from './messages';
 import { useHostText, type HostText } from '../../lib/host/host-text';
@@ -58,9 +58,10 @@ export function Pager({ page, total, size = 25, onChange, showCount = true }: { 
   const { tx } = useHostText();
   return <div className="flex items-center justify-end gap-2 text-xs">{showCount ? <span>{tx(m.pageCount(total, page + 1))}</span> : null}<Button variant="secondary" size="toolbar" disabled={page === 0} onClick={() => onChange(page - 1)}>{tx(m.previous)}</Button><Button variant="secondary" size="toolbar" disabled={(page + 1) * size >= total} onClick={() => onChange(page + 1)}>{tx(m.next)}</Button></div>;
 }
+/** Takes the props of `useFocusHome`: the panel then keeps the focus of a control of its own that leaves. */
 // eslint-disable-next-line shadcn/no-unknown-classes -- t-card-title is supplied by the platform host through @ap/ui/styles.css.
-export function Panel({ title, children }: { title: string; children: ReactNode }) { return <section aria-label={title} className="min-w-0 space-y-3 rounded-lg border border-border-subtle bg-surface-card elevation-panel p-3"><h2 className="t-card-title">{title}</h2>{children}</section>; }
-export function WriteError({ result, onRetry }: { result: WriteResult | null; onRetry(): void }) {
+export function Panel({ title, children, ...home }: { title: string; children: ReactNode } & Partial<ReturnType<typeof useFocusHome<HTMLElement>>>) { return <section aria-label={title} className="min-w-0 space-y-3 outline-hidden rounded-lg border border-border-subtle bg-surface-card elevation-panel p-3" {...home}><h2 className="t-card-title">{title}</h2>{children}</section>; }
+export function WriteError({ result, onRetry }: { result: WriteResult | null; onRetry(): void; }) {
   const { tx } = useHostText();
   if (!result || result.outcome === 'ok') return null;
   const limit = result.fieldErrors.some(f => f.code === 'suite.run_limit');

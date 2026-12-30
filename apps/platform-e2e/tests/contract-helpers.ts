@@ -1,8 +1,17 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { browserPreferenceKey, contextBar, expandQueryBar } from './support';
 
 export const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 export const PRODUCTIVITY = `/mars/productivity-overview?v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`;
+
+/**
+ * The screen in `area` drew its results: first a panel that is done, then none that is loading. Nothing is busy before the panels are there either,
+ * so an empty `aria-busy="true"` alone also passes for a screen that has not started. `timeout` holds for each of the two steps.
+ */
+export async function loaded(area: Locator, timeout?: number) {
+  await expect(area.locator('[aria-busy="false"]')).not.toHaveCount(0, { timeout });
+  await expect(area.locator('[aria-busy="true"]')).toHaveCount(0, { timeout });
+}
 
 /** The menu's stored query-bar choice (`'true'` collapsed, `'false'` open): a saved-state key of the Kernel contract, written in one place. */
 export const queryBarCollapsedKey = (menuId: string) => browserPreferenceKey('query-bar-collapsed', menuId);

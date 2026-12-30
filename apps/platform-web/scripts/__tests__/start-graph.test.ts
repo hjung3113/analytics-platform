@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rollup } from 'vite';
-import { findStartOffenders, START_BUDGET_GZIP_KB, START_TEXT_LIMIT_KB, startGraph, startGraphGuard } from '../start-graph.ts';
+import { findStartOffenders, START_BUDGET_GZIP_KB, START_TEXT_LIMIT_KB, startGraph, startGraphGuard, startGroupTable } from '../start-graph.ts';
 
 const HTML = 'index.html';
 const html = (src: string) => `<!doctype html><html><head><script type="module" crossorigin src="/${src}"></script></head><body></body></html>`;
@@ -110,6 +110,14 @@ describe('findStartOffenders (#4380)', () => {
     ['component words', '/repo/packages/sdk/components/src/dock/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/state/statCardMessages.ts'],
     ['component words', '/repo/packages/sdk/components/src/workspace/panels/messages.ts'],
+    // The page frame loads with the first page; the shell reads only the contexts of `pageHost.ts`.
+    ['page frame', '/repo/packages/sdk/components/src/archetypes/PlatformPage.tsx'],
+    ['page frame', 'C:\\repo\\packages\\sdk\\components\\src\\archetypes\\DrillLayout.tsx'],
+    // #5106: the shell draws the small state parts only.
+    ['query reads', '/repo/packages/sdk/components/src/StateView.tsx'],
+    ['query reads', '/repo/packages/sdk/components/src/messages.ts'],
+    ['query reads', 'C:\\repo\\packages\\sdk\\components\\src\\state\\QueryPanel.tsx'],
+    ['query reads', '/repo/packages/sdk/components/src/state/DataTrustIndicator.tsx'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
@@ -124,7 +132,9 @@ describe('findStartOffenders (#4380)', () => {
   it('does not flag a sibling outside the forbidden folders', () => {
     expect(findStartOffenders({ ...entry, modules: [
       { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
-      { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/state/StateMessage.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/pageHost.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/HeaderOverflowItem.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
@@ -143,12 +153,25 @@ describe('findStartOffenders (#4380)', () => {
   });
 });
 
+describe('startGroupTable (#5106)', () => {
+  // A folder above the checkout may carry the name of one inside it.
+  it.each([['/work/apps/x/'], ['C:\\packages\\a\\b\\'], ['/work/node_modules/source/']])('names the group that grew since the last cut, and one that left: %s', root => {
+    const module = (id: string, kb: number) => ({ id, renderedBytes: kb * 1024 });
+    expect(startGroupTable([
+      module(`${root}packages/sdk/kernel/src/a.ts`, 3), module(`${root}packages\\sdk\\kernel\\src\\b.ts`, 2),
+      module(`${root}node_modules/.pnpm/react@19/node_modules/react/index.js`, 3), module('/elsewhere/node_modules/zod/index.js', 1), module(`${root}menus/mars/equipment/src/index.ts`, 1), module('\0virtual', 0.5),
+    ], { 'packages/sdk/kernel': 3, npm: 4, platform: 2 }, root)).toEqual([
+      '  packages/sdk/kernel: 5.0 KB (+2.0)', '  npm: 4.0 KB (+0.0)', '  menus: 1.0 KB (+1.0)', '  other: 0.5 KB (+0.5)', '  platform: 0.0 KB (-2.0)',
+    ]);
+  });
+});
+
 describe('startGraphGuard (#4380)', () => {
   const run = (bundle: Record<string, unknown>): string | null => {
     const guard = startGraphGuard();
     const hook = guard.writeBundle as (this: unknown, o: unknown, b: unknown) => void;
     let message: string | null = null;
-    const ctx = { error: (m: string) => { message = m; throw new Error(m); } };
+    const ctx = { info: () => {}, error: (m: string) => { message = m; throw new Error(m); } };
     try {
       hook.call(ctx, {}, bundle);
     } catch (error) {

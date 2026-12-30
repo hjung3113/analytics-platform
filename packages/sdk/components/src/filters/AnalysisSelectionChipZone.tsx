@@ -2,12 +2,12 @@ import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState, type C
 import { Ellipsis, X } from 'lucide-react';
 import { PlatformLink, useAnalysisSelectionChips, useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip } from '@ap/kernel';
 import { useAnalysisSelectionHoverTarget, useHostPlatformOptional } from '@ap/kernel/host';
-import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn } from '@ap/ui';
+import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { useReturnNavigation } from '../archetypes/DrillLayout';
 import { usePublishedNextAnalysis, usePublishedSelectionDrag } from '../chart/NextAnalysisBridge';
 import { NextAnalysisMenuItem, SelectionPanelPicker, useNextAnalysisItems, type NextAnalysisAction } from '../chart/NextAnalysisItems';
 import { FILTER_MESSAGES } from './messages';
-import { capturePageFocusReturn } from '../state/pageFocus';
+import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 import { useElementSize, useObservedElementSize } from '../state/useElementSize';
 import { analysisSelectionChipLabel } from './analysisSelectionChipLabel';
 
@@ -165,6 +165,7 @@ function ChipActions({ chip, text, clear, clearAll, returnFocus, focusSource }: 
     onMenuCloseFocus: event => {
       // The action or the destination owns focus after this menu dismisses.
       if (actionClaimsFocus.current || openingPath.current !== path()) event.preventDefault();
+      else keepMovedFocus(event);
     },
     onPickerCloseFocus: event => {
       event.preventDefault();
@@ -465,18 +466,15 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
     focusedChip.current = target instanceof HTMLButtonElement && target.dataset.analysisChipClear ? target : null;
   };
   useLayoutEffect(() => {
-    const stopTracking = (event: FocusEvent) => {
+    const stopTracking = (target: Element) => {
       workspaceFocus.current = null;
-      if (event.target !== focusedChip.current) focusedChip.current = null;
+      if (target !== focusedChip.current) focusedChip.current = null;
       const request = editFocus.current;
-      if (request?.kind === 'focused' && event.target !== request.button) editFocus.current = null;
-      if (clearFocus.current?.kind !== 'list' && event.target instanceof Node
-        && !zone.current?.contains(event.target) && !list.current?.contains(event.target)) clearFocus.current = null;
+      if (request?.kind === 'focused' && target !== request.button) editFocus.current = null;
+      if (clearFocus.current?.kind !== 'list'
+        && !zone.current?.contains(target) && !list.current?.contains(target)) clearFocus.current = null;
     };
-    document.addEventListener('focusin', stopTracking);
-    return () => {
-      document.removeEventListener('focusin', stopTracking);
-    };
+    return listenForFocusClaim(document, stopTracking);
   }, []);
   useLayoutEffect(() => () => {
     clearFocus.current = null;
@@ -505,8 +503,7 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
       .find(candidate => candidate.dataset.analysisChipEdit === request.key) ?? trigger.current;
     editFocus.current = null;
     if (!button) return;
-    const { activeElement, body } = button.ownerDocument;
-    if (activeElement !== body && activeElement !== button) return;
+    if (!isFocusUnclaimed(button.ownerDocument) && button.ownerDocument.activeElement !== button) return;
     editFocus.current = { kind: 'focused', key: request.key, button };
     button.focus();
   }
@@ -529,7 +526,7 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
     const handoff = workspaceFocus.current;
     if (handoff?.expectedPresentation === presentation) {
       workspaceFocus.current = null;
-      if (!handoff.from.isConnected && document.activeElement === document.body) {
+      if (!handoff.from.isConnected && isFocusUnclaimed()) {
         const { target } = handoff;
         const replacement = target && [
           ...zone.current?.querySelectorAll<HTMLElement>(`[${target.attribute}]`) ?? [],
@@ -542,18 +539,18 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
         else if (!clearAllInMenu || !foldedChip || !focusActionTrigger(zone.current, foldedChip.key)) focusChip(zone.current, 0);
       }
     }
-    if (branchChanged && arrivalKey !== undefined && document.activeElement === document.body) {
+    if (branchChanged && arrivalKey !== undefined && isFocusUnclaimed()) {
       const replacement = Array.from(zone.current?.querySelectorAll<HTMLAnchorElement>('[data-analysis-chip-arrival]') ?? [])
         .find(link => link.dataset.analysisChipArrival === arrivalKey);
       replacement?.focus({ preventScroll: true });
     }
     const editRequest = editFocus.current;
-    if (editRequest?.kind === 'focused' && !editRequest.button.isConnected && document.activeElement === document.body) {
+    if (editRequest?.kind === 'focused' && !editRequest.button.isConnected && isFocusUnclaimed()) {
       if (chips.some(chip => chip.key === editRequest.key)) restoreEditFocus();
       else editFocus.current = null;
     }
     const previous = focusedChip.current;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
+    if (previous && !previous.isConnected && isFocusUnclaimed()) {
       const replacement = Array.from(zone.current?.querySelectorAll<HTMLButtonElement>('[data-analysis-chip-clear]') ?? [])
         .find(button => button.dataset.analysisChipClear === previous.dataset.analysisChipClear);
       focusedChip.current = replacement ?? null;
@@ -576,7 +573,7 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
     workspaceFocus.current = null;
     // Keep the old presentation mounted until we can read its current focus, including its owned portals.
     const active = document.activeElement;
-    if (workspace && active instanceof HTMLElement && active !== document.body) {
+    if (workspace && active instanceof HTMLElement && !isFocusUnclaimed()) {
       const target = findChipFocusTarget(active, zone.current) ?? findChipFocusTarget(active, list.current);
       if (target || zone.current?.contains(active) || list.current?.contains(active)) {
         workspaceFocus.current = { from: active, target, expectedPresentation: nextWorkspacePresentation };
@@ -622,7 +619,7 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
             if (request?.kind === 'list') clearFocus.current = null;
             if (trigger.current?.isConnected) return;
             event.preventDefault();
-            if (document.activeElement === document.body) focusChip(zone.current, request?.kind === 'list' ? request.index : 0);
+            if (isFocusUnclaimed()) focusChip(zone.current, request?.kind === 'list' ? request.index : 0);
           }}>
             <ul className="grid gap-1">
               {chips.map(chip => <li key={chip.key} className="flex min-w-0 items-center gap-1">

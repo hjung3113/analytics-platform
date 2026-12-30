@@ -3,7 +3,7 @@ import { ListStateMessage, type ListStateAction } from '../../../components/List
 import { isPermissionDenied } from '../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { Button, PermissionBlockedPanel } from '@ap/ui';
+import { Button, PermissionBlockedPanel, isFocusUnclaimed } from '@ap/ui';
 import {
   type ActorPresentation, EntityLinksTable, EntityLinksTableRow, EntityLinksTableSkeleton, type ManagedSystemPresentation,
 } from './EntityLinksTable';
@@ -53,7 +53,7 @@ export function EntityLinksInventoryTable({
 
   useLayoutEffect(() => {
     if (prevHasLoadMoreRef.current && !hasLoadMoreControl) {
-      if (loadMoreFocusedRef.current && document.activeElement === document.body) {
+      if (loadMoreFocusedRef.current && isFocusUnclaimed()) {
         const firstAdded = items.find((item) => !prevIdsRef.current.has(item.id));
         if (firstAdded !== undefined) {
           rowRefs.current.get(firstAdded.id)?.focus();

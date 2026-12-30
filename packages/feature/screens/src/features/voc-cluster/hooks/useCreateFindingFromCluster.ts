@@ -1,3 +1,4 @@
+import type { Decided } from '../../../lib/query/use-read';
 import { apiPath } from '../../../lib/api/path';
 // useCreateFindingFromCluster — POST /voc-clusters/:id/create-finding.
 // Mirrors useCreateFindingFromVocMutation shape; apiClient auto-mints Idempotency-Key.
@@ -10,7 +11,7 @@ import type { CreateFindingFromVocClusterRequest, FindingDto } from '@ap/feature
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export interface CreateFindingFromClusterVariables {
-  clusterId: string;
+  cluster: Decided<string>;
   body: CreateFindingFromVocClusterRequest;
 }
 
@@ -19,14 +20,14 @@ export function useCreateFindingFromCluster(args?: {
 }): UseMutationResult<FindingDto, ApiError, CreateFindingFromClusterVariables> {
   const queryClient = useQueryClient();
   return useMutation<FindingDto, ApiError, CreateFindingFromClusterVariables>({
-    mutationFn: async ({ clusterId, body }) => {
+    mutationFn: async ({ cluster: { value: clusterId }, body }) => {
       const res = await apiClient<FindingDto>('POST', apiPath`/voc-clusters/${clusterId}/create-finding`, {
         body,
         ...(args?.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}),
       });
       return res.data;
     },
-    onSuccess: (_data, { clusterId }) => {
+    onSuccess: (_data, { cluster: { value: clusterId } }) => {
       void queryClient.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
       void queryClient.invalidateQueries({ queryKey: ['voc-clusters'] });
       void queryClient.invalidateQueries({ queryKey: ['findings'] });
@@ -34,7 +35,7 @@ export function useCreateFindingFromCluster(args?: {
       invalidateNavCounts(queryClient);
     },
     // A rejected evidence selection means the member list the dialog showed is stale (#2531 review C7).
-    onError: (err, { clusterId, body }) => {
+    onError: (err, { cluster: { value: clusterId }, body }) => {
       if (err.code === 'not_found.record' && (body.evidence_voc_ids?.length ?? 0) > 0) {
         void queryClient.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
       }

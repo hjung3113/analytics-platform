@@ -11,6 +11,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 
 // What the real menus ask before panels made in the screen beside the main one go away (#4638).
+// `settle` waits until every call is answered, so the mock's delay is only waiting. A test of a waiting state holds the reply itself.
+vi.stubEnv('VITE_MOCK_LATENCY', '0');
 await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 // `main` registers the panels one menu lends another; the host it would start is replaced by the mount below.
 vi.mock('@ap/app-host', async original => {
@@ -189,9 +191,11 @@ it('charts on both screens stay with their tab: another tab asks nothing, and co
   await makeChart('main');
   await makeChart('side');
   const made = [charts('main'), charts('side')];
+  // The tab list names each side by its place, as the Shell does: a side without its id is a new place.
+  const { sides } = tabs;
   await go(() => { tabs.activate('b', CONFIGURATION_ADDRESS, []); });
   expect([questions(), tabs.tab, tabs.side, charts('main'), charts('side'), reloadAsks()]).toEqual([[], 'b', null, [], [], true]);
-  await go(() => { tabs.activate('a', HW_ADDRESS, [HW]); });
+  await go(() => { tabs.activate('a', HW_ADDRESS, sides); });
   expect([questions(), charts('main'), charts('side'), reloadAsks()]).toEqual([[], ...made, true]);
   // Each is still what the person would lose by leaving it.
   await go(MOVES.close!);

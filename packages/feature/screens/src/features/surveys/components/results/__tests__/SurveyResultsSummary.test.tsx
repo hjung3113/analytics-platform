@@ -47,7 +47,7 @@ vi.mock('../../../../../components/request-access-button', () => ({
     ),
 }));
 
-import { ApiParseError } from '../../../../../lib/api';
+import { ApiError, ApiParseError } from '../../../../../lib/api';
 import { registerAnchorLinkHostAt } from '../../../../../test/anchor-link-host';
 import { SurveyResultsSummary } from '../SurveyResultsSummary';
 import { HostSeamProvider, registerDefaultHost, useHostSeam } from '../../../../../lib/host/host-seam';
@@ -1332,6 +1332,49 @@ describe('SurveyResultsSummary', () => {
     expect(
       apiRequest.mock.calls.filter(([, path]) => path === `/findings/${ids.finding}`),
     ).toHaveLength(2);
+  });
+
+  it('keeps the Task Request draft and closes submit until the selected Finding read recovers', async () => {
+    const user = userEvent.setup();
+    const finding = makeFinding(ids.finding, 'Finding summary');
+    apiRequest.mockResolvedValue({ data: finding });
+    const { queryClient } = renderWithClient(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{
+          ...results,
+          next_actions: [{
+            id: 'request_task',
+            availability: 'allowed',
+            intent: 'open_task_request_draft',
+            source_finding_id: ids.finding,
+          }],
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Task 요청' }));
+    const outcome = await screen.findByTestId('request-task-requested-outcome-input');
+    await user.type(outcome, 'Keep this outcome');
+    const submit = screen.getByTestId('request-task-submit');
+    expect(submit).toBeEnabled();
+
+    apiRequest.mockRejectedValue(new ApiError(503, { code: 'internal.unexpected', message: 'Unavailable' }));
+    const reread = () => queryClient.refetchQueries({ queryKey: ['finding', ids.finding] });
+    await act(reread);
+    await waitFor(() => expect(queryClient.getQueryState(['finding', ids.finding])).toMatchObject({
+      status: 'error',
+      fetchStatus: 'idle',
+    }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(outcome).toHaveValue('Keep this outcome');
+    await user.click(submit);
+    expect(apiClient.mock.calls.some(([method]) => method === 'POST')).toBe(false);
+
+    apiRequest.mockResolvedValue({ data: finding });
+    await act(reread);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(outcome).toHaveValue('Keep this outcome');
   });
 
   it('does not open a modal when an errored Finding query later succeeds without another click', async () => {

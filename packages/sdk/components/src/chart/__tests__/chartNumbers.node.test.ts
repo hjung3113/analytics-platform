@@ -199,8 +199,10 @@ describe('exact sums (#4578)', () => {
     return whole.high < add(ranges.map(({ low }) => low)) || add(ranges.map(({ high }) => high)) < whole.low;
   };
 
-  it('in ordinary numbers agree with BigInt on seeded random cases', () => {
-    let state = 4578;
+  // One sequence of 6,000 cases in four parts, as the whole comes near the time limit on a slow machine. Each part starts from the
+  // state in which the part before it ends.
+  it.each([[0, 4578], [1500, 241253972], [3000, 305832375], [4500, 599201163]])('in ordinary numbers agree with BigInt on seeded random cases from %i', (first, seed) => {
+    let state = seed;
     // mulberry32
     const next = () => {
       state = (state + 0x6d2b79f5) | 0;
@@ -226,7 +228,7 @@ describe('exact sums (#4578)', () => {
     ];
     const wrong: unknown[] = [];
     const seen = { miss: 0, fit: 0, adds: 0, inequality: 0 };
-    for (let run = 0; run < 6000; run++) {
+    for (let run = first; run < first + 1500; run++) {
       const kind = kinds[int(kinds.length)]!;
       // A long list of large parts takes the written sum past the limit and back to a small total.
       const large = run % 20 === 0 ? Array.from({ length: 100 }, () => 1e14 - 1 - int(1e12)) : [];
@@ -253,7 +255,7 @@ describe('exact sums (#4578)', () => {
     }
     expect(wrong.slice(0, 3)).toEqual([]);
     // The cases reach every kind of answer.
-    for (const count of Object.values(seen)) expect(count).toBeGreaterThan(500);
+    for (const count of Object.values(seen)) expect(count).toBeGreaterThan(125);
   });
 });
 

@@ -33,6 +33,8 @@ type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'
   peek: boolean;
   /** px kept free under a group held to the bottom. */
   bottomInset?: number;
+  /** px cap on the height of a group held to the bottom. */
+  bottomPeekMaxHeight?: number;
   chartPanel?: string;
   /** The element with a panel's content, where the host draws it. */
   contentId?: (panelId: string) => string;
@@ -44,7 +46,7 @@ type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'
 };
 
 export const DockGroup = memo(function DockGroup({
-  entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, bottomInset = 0, chartPanel, register, beforeRemove, activate, startDrag, startPointer,
+  entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, bottomInset = 0, bottomPeekMaxHeight, chartPanel, register, beforeRemove, activate, startDrag, startPointer,
   instanceId, contentId, renderTab, renderGroupActions, renderGroupTabsEnd,
 }: GroupProps) {
   const frame = useRef<HTMLDivElement>(null);
@@ -68,6 +70,7 @@ export const DockGroup = memo(function DockGroup({
     '--dock-group-left': entry.box.left, '--dock-group-top': entry.box.top,
     '--dock-group-width': entry.box.width, '--dock-group-height': entry.box.height,
     '--dock-group-bottom': entry.anchor && `${bottomInset}px`,
+    '--dock-group-max-height': entry.anchor === 'bottom' && bottomPeekMaxHeight !== undefined ? `${bottomPeekMaxHeight}px` : undefined,
   } as CSSProperties;
   return <div ref={frame} data-dock-group={key} data-dock-floating={float?.panelId} data-dock-float-anchor={entry.anchor} hidden={entry.hidden}
     className={`dv-groupview${focused ? ' dv-active-group' : ''}`} style={box}>

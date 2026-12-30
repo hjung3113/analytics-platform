@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
+import { overlappingDenies } from './deny-overlap.js';
 import { directGrantPreflight } from './direct-grant-preflight.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
@@ -151,8 +152,18 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
         for (const capability of capabilities.names()) {
           // ADR-0157 decision 6: a declared capability is offered only to a Role Level on its allow-list.
           if (capabilities.isDeclared(capability) && capabilities.excludesRole(capability, recipient.role_level)) continue;
-          if (capability === 'scope.read') {
-            candidates.push({ capability, managed_system_id: null, scope_kinds: ['site', 'site_room'], governance_required: false, preflight: { state: 'available' } });
+          if (capabilities.meta(capability).grantScope === 'site_room') {
+            const denies = capability === 'scope.read'
+              ? []
+              : await overlappingDenies(tx, actor.workspace_id, actorId, capability, null);
+            const preflight: PermissionGrantOptions['candidates'][number]['preflight'] = denies.length > 0
+              ? {
+                  state: 'deny_lift',
+                  deny_ids: denies.map((deny) => deny.id),
+                  lift_route: `/admin/permissions/grants?tab=denies&selected=${denies[0]?.id}`,
+                }
+              : { state: 'available' };
+            candidates.push({ capability, managed_system_id: null, scope_kinds: ['site', 'site_room'], governance_required: false, preflight });
             continue;
           }
           const scopes = await supportedScopeCandidates(tx, actor.workspace_id, capability, capabilities);

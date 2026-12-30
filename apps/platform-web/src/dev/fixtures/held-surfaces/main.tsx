@@ -8,7 +8,7 @@ import { createBrowserLocation, createRegistry, I18nProvider, PlatformProvider, 
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import {
   Button, DetailPanelSlotProvider, Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
-  Popover, PopoverContent, PopoverTrigger, useDetailPanelSlotHost,
+  Popover, PopoverContent, PopoverTrigger, SurfacePauseScope, useDetailPanelSlotHost,
 } from '@ap/ui';
 import './style.css';
 
@@ -124,6 +124,20 @@ function DrawerSlotHost() {
   return <aside ref={slot.ref} data-testid="drawer-slot" className="h-[520px] w-[420px] shrink-0 border-l border-border-subtle" />;
 }
 
+function DraftHelp() {
+  const [helpOpen, setHelpOpen] = useState(false);
+  return <Popover open={helpOpen} onOpenChange={setHelpOpen}>
+    <PopoverTrigger asChild><Button>초안 도움말</Button></PopoverTrigger>
+    <PopoverContent onKeyDown={event => {
+      if (event.key === 'F2') setTimeout(() => setHelpOpen(false), 0);
+      if (event.key === 'F3') {
+        const answer = new Promise<void>(resolve => setTimeout(resolve, 0));
+        void answer.then(() => setHelpOpen(false));
+      }
+    }}>SNTL-DRAFT-POPOVER</PopoverContent>
+  </Popover>;
+}
+
 function ConsumerDialog() {
   return (
     <Dialog>
@@ -132,10 +146,7 @@ function ConsumerDialog() {
         <DialogTitle>초안 편집</DialogTitle>
         <DialogDescription>사용자가 작성 중인 초안</DialogDescription>
         <label>초안 <input className="border p-2" /></label>
-        <Popover>
-          <PopoverTrigger asChild><Button>초안 도움말</Button></PopoverTrigger>
-          <PopoverContent>SNTL-DRAFT-POPOVER</PopoverContent>
-        </Popover>
+        <DraftHelp />
       </DialogContent>
     </Dialog>
   );
@@ -178,6 +189,44 @@ function DrawerScene() {
   );
 }
 
+function LayerWithLeavingAction() {
+  const [shown, setShown] = useState(true);
+  return <Popover>
+    <PopoverTrigger asChild><Button>서랍 안 목록</Button></PopoverTrigger>
+    <PopoverContent>
+      <p>목록 내용</p>
+      {shown && <Button onClick={() => setShown(false)}>사라지는 동작</Button>}
+    </PopoverContent>
+  </Popover>;
+}
+
+/** Where focus goes in a drawer with two tabs, while it is read, paused, or has a layer open (#4819). */
+function DrawerFocusScene() {
+  const [reading, setReading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [actionShown, setActionShown] = useState(true);
+  return (
+    <DetailPanelSlotProvider>
+      <div className="mb-3 flex gap-2">
+        <Button onClick={() => setReading(value => !value)}>조회 전환</Button>
+        <Button onClick={() => setPaused(value => !value)}>멈춤 전환</Button>
+        <Button onClick={() => setActionShown(value => !value)}>본문 동작 전환</Button>
+      </div>
+      <div className="flex h-[520px] border border-border-subtle">
+        <SurfacePauseScope paused={paused}>
+          <DetailRegions reading={reading}>
+            <DetailDrawer id="fixture-row" title="초점 서랍" onClose={() => {}} tabs={[
+              { id: 'first', label: '첫째', content: <div>{actionShown && <Button>본문 동작</Button>}<LayerWithLeavingAction /></div> },
+              { id: 'second', label: '둘째', content: <p>둘째 내용</p> },
+            ]} />
+          </DetailRegions>
+        </SurfacePauseScope>
+        <DrawerSlotHost />
+      </div>
+    </DetailPanelSlotProvider>
+  );
+}
+
 function ExpandedSurface() {
   const { expanded, setSurfaceVisible, toggle } = useDetailPanelSlotHost();
   useLayoutEffect(() => {
@@ -210,6 +259,7 @@ function Fixture({ scene }: { scene: string | null }) {
     case 'overlap': return <OverlapScene />;
     case 'region': return <RegionScene />;
     case 'expanded': return <ExpandedScene />;
+    case 'drawer-focus': return <DrawerFocusScene />;
     default: return <DrawerScene />;
   }
 }

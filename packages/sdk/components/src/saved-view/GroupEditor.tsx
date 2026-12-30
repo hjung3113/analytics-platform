@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { word } from './text';
 import type { GroupMember, Result, ViewGroupEntry } from '@ap/contracts';
-import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input } from '@ap/ui';
+import { Badge, Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useRowRemoval } from '@ap/ui';
 import { usePeopleSearch, type PeopleSearch } from '../people/people';
 import { usePersonNotations, toggleMember, type PersonNotation } from './people';
 import { PersonNotationText, revealFocusedPersonChip } from './PersonNotationText';
@@ -54,6 +54,8 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, initialN
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const nameId = useId();
   const searchId = useId();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const removal = useRowRemoval(searchInputRef);
   const isManager = editing ? (entry.group.managerIds ?? []).includes(currentUserId) : true;
   const iAmMember = members.some(member => member.userId === currentUserId);
   const unavailableName = word('personNameUnavailable', lang);
@@ -111,7 +113,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, initialN
         return <li key={member.userId} className="min-w-0 max-w-full scroll-my-px" onFocus={revealFocusedPersonChip}><Badge variant="secondary" className="max-w-full">
           <div className="flex min-w-0 items-center gap-1">
             <PersonNotationText notation={notation} place="chip" />
-            {!readOnlyMembers && <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setMembers(list => toggleMember(list, member)); }}><X className="h-3 w-3" aria-hidden="true" /></Button>}
+            {!readOnlyMembers && <Button ref={removal.control(member.userId)} type="button" variant="ghost" size="icon-xs" className="shrink-0 scroll-my-1" aria-label={`${text} ${word('removePerson', lang)}`} onClick={() => { remember(notation, { checked: false }); setMembers(list => toggleMember(list, member)); }}><X className="h-3 w-3" aria-hidden="true" /></Button>}
           </div>
         </Badge></li>;
       })}
@@ -119,7 +121,7 @@ function EditorBody({ lang = 'ko', onOpenChange, entry, initialMembers, initialN
     </ul>
     {!readOnlyMembers && <div className="grid min-w-0 grid-cols-1 gap-1">
       <label htmlFor={searchId} className="text-xs font-semibold">{word('memberSearch', lang)}</label>
-      <Input id={searchId} value={query} placeholder={word('peoplePlaceholder', lang)} onChange={event => setQuery(event.target.value)} />
+      <Input ref={searchInputRef} id={searchId} value={query} placeholder={word('peoplePlaceholder', lang)} onChange={event => setQuery(event.target.value)} />
       <div aria-live="polite">
         {search.status === 'loading' && <p className="text-xs text-text-secondary">{word('searching', lang)}</p>}
         {search.status === 'error' && <p role="alert" className="text-xs text-text-danger-label">{word('searchFailed', lang)} <Button type="button" variant="link" size="sm" onClick={search.retry}>{word('retry', lang)}</Button></p>}

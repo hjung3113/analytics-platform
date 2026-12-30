@@ -4,7 +4,7 @@
 // (seconds a test, measured from a merged CI report), and the tests go heaviest first to the lightest shard. Every shard lists the same
 // tests and computes the same partition, so the shards together cover every test exactly once. Node builtins only.
 //
-//   node .github/scripts/e2e-shard.mjs <shard> <total> [tests/<spec> ...]    one filter per line; exit 1 falls back to Playwright --shard
+//   node .github/scripts/e2e-shard.mjs <shard> <total> [tests/<spec> ...]    one filter per line; successful empty output selects Playwright --shard
 //   node .github/scripts/e2e-shard.mjs --self-test
 
 import { execFileSync } from 'node:child_process';
@@ -27,8 +27,8 @@ export function testsOf(report) {
   return [...byKey.values()];
 }
 
-/** Partition `tests` into `total` shards (index 0..total-1). Pure and deterministic: the same list always gives the same split. */
-export function partition(tests, total, weights) {
+/** Partition `tests` into `total` shards (index 0..total-1). Pure and deterministic: the same list, total, weights and initial load always give the same split. */
+export function partition(tests, total, weights, initialLoad = Array(total).fill(0)) {
   // The weights are checked before anything is assigned, so an invalid entry fails every shard job alike (ci.yml then uses native sharding).
   validateWeights(weights);
   // Even one unsafe filename makes the whole inventory go through native sharding.
@@ -37,7 +37,7 @@ export function partition(tests, total, weights) {
   }
   const weightOf = (t) => (weights.files[t.file] ?? weights.default) * t.count;
   const order = [...tests].sort((a, b) => weightOf(b) - weightOf(a) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  const load = Array.from({ length: total }, () => 0);
+  const load = [...initialLoad];
   const shards = Array.from({ length: total }, () => []);
   for (const t of order) {
     let at = 0;
@@ -74,6 +74,37 @@ function selfTest() {
     assert(JSON.stringify(partition(tests, total, weights).shards) === JSON.stringify(shards), 'deterministic');
     if (total > 1) assert(Math.max(...load) - Math.min(...load) <= 7 * 3, `balanced at ${total} shards: ${load.join(' ')}`);
   }
+  const total = 8;
+  const timed = tests.map(test => ({ ...test, count: test.count * 8 }));
+  for (const [label, env, recordedLoad] of [
+    ['no addons', { E2E_LOAD_STORYBOOK: 'false', E2E_LOAD_BASE_PATH: 'false' }, [0, 0, 0, 0, 0, 0, 0, 0]],
+    ['storybook', { E2E_LOAD_STORYBOOK: 'true' }, [252, 0, 0, 0, 0, 0, 0, 0]],
+    ['base-path', { E2E_LOAD_BASE_PATH: 'true' }, [0, 0, 0, 0, 0, 0, 0, 56]],
+    ['both', { E2E_LOAD_STORYBOOK: 'true', E2E_LOAD_BASE_PATH: 'true' }, [252, 0, 0, 0, 0, 0, 0, 56]],
+  ]) {
+    const initialLoad = extraLoad(total, env);
+    assert(JSON.stringify(initialLoad) === JSON.stringify(recordedLoad), `event addon load: ${label}`);
+    const { load } = partition(timed, total, weights, initialLoad);
+    const baseline = partition(timed, total, weights);
+    const expectedLoad = baseline.load.map((seconds, index) => seconds + initialLoad[index]);
+    assert(load.reduce((sum, seconds) => sum + seconds, 0) === expectedLoad.reduce((sum, seconds) => sum + seconds, 0),
+      `partition includes addon load: ${label}`);
+    const oldPeak = Math.max(...expectedLoad);
+    if (label !== 'no addons') assert(Math.max(...load) < oldPeak, `addons improve peak: ${label}`);
+    const independentlyAssigned = initialLoad.flatMap((_, index) =>
+      filtersForShard(index + 1, total, index % 2 === 0 ? timed : [...timed].reverse(), weights, env));
+    const expected = timed.map(({ key }) => locationFilter(key)).sort();
+    assert(JSON.stringify([...independentlyAssigned].sort()) === JSON.stringify(expected),
+      `independent shards cover every selected test exactly once: ${label}`);
+    assert(JSON.stringify(independentlyAssigned) === JSON.stringify(initialLoad.flatMap((_, index) =>
+      filtersForShard(index + 1, total, timed, weights, env))), `independent inventory order agrees: ${label}`);
+  }
+  for (const shard of [1, 2]) {
+    let message;
+    try { filtersForShard(shard, 2, tests.slice(0, 2), weights, { E2E_LOAD_STORYBOOK: 'true' }); }
+    catch (error) { message = error.message; }
+    assert(message === 'weighted partition left an empty shard', `fall back everywhere for empty partition: shard ${shard}`);
+  }
   assert(partition([], 4, weights).shards.every((s) => s.length === 0), 'empty list');
   const unsafe = testsOf({ suites: [{ specs: [spec('contract-(shell).spec.ts', 10), spec('fast.spec.ts', 20)] }] });
   let rejected = false;
@@ -107,6 +138,28 @@ function selfTest() {
   console.log('e2e-shard self-test ok');
 }
 
+// A weight is a test's own seconds, and the suite runs WORKERS tests at a time (playwright.config.ts). An addon step runs
+// after the suite, alone, so each of its seconds keeps the shard as long as WORKERS seconds of tests do.
+// Step times of CI run 52691072743: Storybook 126 s, base-path 28 s.
+const WORKERS = 2;
+const STORYBOOK_LOAD = 126 * WORKERS;
+const BASE_PATH_LOAD = 28 * WORKERS;
+function extraLoad(total, env) {
+  const load = Array(total).fill(0);
+  if (env.E2E_LOAD_STORYBOOK === 'true') load[0] += STORYBOOK_LOAD;
+  if (env.E2E_LOAD_BASE_PATH === 'true') load[total - 1] += BASE_PATH_LOAD;
+  return load;
+}
+
+function filtersForShard(shard, total, tests, weights, env) {
+  if (tests.length < total) throw new Error('playwright listed fewer test groups than shards');
+  const { shards } = partition(tests, total, weights, extraLoad(total, env));
+  // An expensive addon may leave a shard empty. Every job must fall back
+  // together: mixing native shards with weighted filters loses coverage.
+  if (shards.some((shardTests) => shardTests.length === 0)) throw new Error('weighted partition left an empty shard');
+  return shards[shard - 1].map(locationFilter);
+}
+
 function main() {
   if (process.argv[2] === '--self-test') return selfTest();
   const shard = Number(process.argv[2]);
@@ -117,9 +170,11 @@ function main() {
   const raw = execFileSync('pnpm', ['--filter', '@ap/platform-e2e', 'exec', 'playwright', 'test', '--list', '--reporter=json', ...specs], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: '' } });
   const report = JSON.parse(raw.slice(raw.indexOf('{')));
   const tests = testsOf(report);
-  if (tests.length < total) throw new Error('playwright listed fewer test groups than shards');
-  const { shards } = partition(tests, total, weights);
-  process.stdout.write(shards[shard - 1].map(locationFilter).join('\n') + '\n');
+  let filters;
+  // Every shard has the same tests and weights, so every shard stops here together and uses native sharding.
+  // A listing that fails above is this runner's alone: it fails the job, because native shards beside weighted ones lose tests.
+  try { filters = filtersForShard(shard, total, tests, weights, process.env); } catch (err) { console.error(`e2e-shard: ${err.message}; native sharding`); return; }
+  process.stdout.write(filters.join('\n') + '\n');
 }
 
 try { main(); } catch (err) { console.error(`e2e-shard: ${err.message}`); process.exit(1); }

@@ -10,13 +10,15 @@
 // After a successful POST the list is re-fetched (not optimistically patched):
 // the refetch also surfaces concurrent status_change rows the actor just caused.
 
+import { captureApiSession } from '../../../lib/api/client';
 import { createFindingComment, listFindingComments } from '../../../lib/api/findings-comments';
 import { createTaskComment, listTaskComments } from '../../../lib/api/tasks-comments';
 import type { ApiError } from '../../../lib/api/types';
 import type { FindingCommentDto, TaskCommentDto } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
 import { extractMentions } from '../mentions/extractMentions';
 
 export type ProgressNotesResource = { kind: 'finding'; id: string } | { kind: 'task'; id: string };
@@ -36,13 +38,13 @@ export function progressNotesQueryKey(resource: ProgressNotesResource) {
 }
 
 export function useProgressNotesList(resource: ProgressNotesResource) {
-  return useInfiniteQuery({
+  return useCheckInfiniteQuery({
     queryKey: progressNotesQueryKey(resource),
-    queryFn: async ({ pageParam, signal }): Promise<ProgressNotesPage> => {
-      const cursor = (pageParam as string) || undefined;
-      return resource.kind === 'finding'
-        ? listFindingComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal })
-        : listTaskComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal });
+    queryFn: ({ pageParam, signal }): Promise<ProgressNotesPage> => {
+      const options = pageParam ? { cursor: pageParam, signal } : { signal };
+      return resource.kind === 'task'
+        ? listTaskComments(resource.id, options)
+        : listFindingComments(resource.id, options);
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) =>
@@ -60,6 +62,7 @@ export function useCreateProgressNote(
   } = {},
 ) {
   const queryClient = useQueryClient();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation({
     mutationFn: async (doc: TipTapDoc): Promise<{ comment: ProgressNoteDto }> => {
@@ -69,9 +72,10 @@ export function useCreateProgressNote(
         : createTaskComment(resource.id, body);
     },
     onSuccess: () => {
+      if (!isSessionCurrent()) return;
       void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey(resource) });
       args.onSuccess?.();
     },
-    onError: (error) => args.onError?.(error as ApiError),
+    onError: (error) => { if (isSessionCurrent()) args.onError?.(error as ApiError); },
   });
 }

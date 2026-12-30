@@ -1,3 +1,4 @@
+import { fromConfirmed } from '../../../../../lib/query/use-read';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +26,7 @@ function renderModal(canLink: boolean) {
     <HostSeamProvider value={seam}>
       <CreateFindingFromClusterModal
         open
+        writeTarget={fromConfirmed({}, () => 'c-1')}
         cluster={{ id: 'c-1', title: 'Cluster title', summary: 'Cluster summary', members: [] }}
         onClose={onClose}
       />

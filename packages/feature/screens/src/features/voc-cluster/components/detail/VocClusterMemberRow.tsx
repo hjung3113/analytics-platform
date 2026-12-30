@@ -27,15 +27,19 @@ export function VocClusterMemberRow({
   member,
   last,
   canRemove,
+  removeDisabled,
   onRemove,
   isRemoving,
+  removeButtonRef,
   embedded = false,
 }: {
   member: VocClusterMemberPresentation;
   last: boolean;
   canRemove: boolean;
+  removeDisabled?: boolean;
   onRemove: () => void;
   isRemoving: boolean;
+  removeButtonRef?: React.Ref<HTMLButtonElement>;
   embedded?: boolean;
 }): React.ReactElement {
   const display = memberDisplay(member);
@@ -73,10 +77,11 @@ export function VocClusterMemberRow({
         {reporterStatus && <ReporterStatusBadge status={reporterStatus} />}
         {canRemove ? (
           <Button
+            ref={removeButtonRef}
             variant="ghost"
             size="sm"
             onClick={onRemove}
-            disabled={isRemoving}
+            disabled={removeDisabled || isRemoving}
             data-testid={`cluster-member-remove-${member.voc_id}`}
             aria-label="VOC 제거"
           >

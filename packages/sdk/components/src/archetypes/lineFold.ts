@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 
 /**
  * What a one-line page head gives up when the chip lane has already folded to `+n` and the line still does not fit, first to last (#4523):
@@ -65,7 +66,7 @@ export function useLineFold({ row, parts, content, enabled, menu, keepsOwnFocus 
   useLayoutEffect(() => {
     const from = focused.current;
     focused.current = null;
-    if (from && !from.isConnected && document.activeElement === document.body) menu.current?.focus({ preventScroll: true });
+    if (from && !from.isConnected && isFocusUnclaimed()) menu.current?.focus({ preventScroll: true });
     let asked = false;
     measure.current = () => {
       const node = row.current;
@@ -77,7 +78,7 @@ export function useLineFold({ row, parts, content, enabled, menu, keepsOwnFocus 
       if (folded === state.folded) return;
       asked = true;
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body && !keepsOwnFocus(active)) focused.current = active;
+      if (active instanceof HTMLElement && !isFocusUnclaimed() && node.contains(active) && !keepsOwnFocus(active)) focused.current = active;
       setState({ key, folded });
     };
     measure.current();

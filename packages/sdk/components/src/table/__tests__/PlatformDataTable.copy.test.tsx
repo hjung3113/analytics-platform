@@ -3,10 +3,12 @@
  * detection, Ctrl/⌘+C interception rules, reconciliation and the busy guard. jsdom has no `isSecureContext`,
  * `navigator.clipboard` or `ClipboardItem`, so each test installs exactly the environment it describes.
  */
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from '@ap/ui';
 import { PlatformDataTable, type PlatformDataTableProps, type TableExportRequest } from '../PlatformDataTable';
 import { noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { groupId, spaceId, type ApiResponse, type PageQuery, type PageResult, type PageSort } from '@ap/contracts';
@@ -49,12 +51,13 @@ function ToastProbe() {
   return <div data-testid="toast-probe">{toasts.map(toast => <p key={toast.id}>{toast.text}</p>)}</div>;
 }
 
-function Harness(props: { exportRows?: NonNullable<PlatformDataTableProps<Row>['export']>['rows'] | undefined; registry?: typeof exportRegistry; pageSize?: number; sorting?: PageSort[]; filterKey?: string }) {
+function Harness(props: { exportRows?: NonNullable<PlatformDataTableProps<Row>['export']>['rows'] | undefined; registry?: typeof exportRegistry; pageSize?: number; sorting?: PageSort[]; filterKey?: string; bulkActions?: PlatformDataTableProps<Row>['bulkActions'] }) {
   const rows = 'exportRows' in props ? props.exportRows : serverSelected;
   return <I18nProvider><PlatformProvider adapter={adapter} registry={props.registry ?? exportRegistry}>
     <input aria-label="outside" />
     <PlatformDataTable<Row> title="T" ariaLabel="table" columns={columns} getRowId={r => r.id}
       loadPage={loadPage} filterKey={props.filterKey ?? 'f'} preferenceKey="test-copy-table" pageSize={props.pageSize ?? 25} height={200}
+      bulkActions={props.bulkActions}
       export={rows ? { rows } : undefined}
       urlState={props.sorting ? { page: null, sorting: props.sorting, onChange: () => {} } : undefined} />
     <ToastProbe />
@@ -494,6 +497,35 @@ describe('PlatformDataTable row copy (#174) — Ctrl/⌘+C interception', () => 
     fireEvent.keyDown(screen.getByRole('button', { name: /^내보내기/ }), { key: 'Enter' });
     const item = await screen.findByRole('menuitem', { name: '선택 1행을 CSV로 내보내기' });
     expect(fireEvent.keyDown(item, { key: 'c', ctrlKey: true })).toBe(true);
+    expect(clipboard.write).not.toHaveBeenCalled();
+  });
+
+  it('does not copy selected rows on Ctrl/⌘+C from an AlertDialog rendered inside the table section', async () => {
+    const clipboard = secureClipboard();
+    function ConfirmBulkAction() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>삭제</button>
+        <AlertDialog open={open} onOpenChange={setOpen}>
+          <AlertDialogContent>
+            <AlertDialogTitle>삭제 확인</AlertDialogTitle>
+            <AlertDialogDescription>선택한 행을 삭제할까요?</AlertDialogDescription>
+            <AlertDialogFooter>
+              <AlertDialogCancel>취소</AlertDialogCancel>
+              <AlertDialogAction>삭제 실행</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </>;
+    }
+    render(<Harness bulkActions={() => <ConfirmBulkAction />} />);
+    await ready();
+    select('r1');
+    fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+    const cancel = await screen.findByRole('button', { name: '취소' });
+    cancel.focus();
+    expect(fireEvent.keyDown(cancel, { key: 'c', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(cancel, { key: 'c', metaKey: true })).toBe(true);
     expect(clipboard.write).not.toHaveBeenCalled();
   });
 

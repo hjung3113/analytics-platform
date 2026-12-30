@@ -35,6 +35,7 @@
   inset: auto auto var(--dock-group-bottom) auto;
   flex: none;
   margin: auto 0 0 var(--dock-group-left);
+  max-height: var(--dock-group-max-height, none);
 }
 .ap-dock .dv-tabs-and-actions-container {
   box-sizing: border-box;
@@ -52,6 +53,7 @@
 .ap-dock .dv-tab { color: var(--color-text-secondary); user-select: none; }
 .ap-dock .dv-active-tab { color: var(--color-text-primary); }
 .ap-dock .dv-content-container { position: relative; min-height: 0; flex: 1 1 auto; }
+.ap-dock [data-dock-parking] { position: absolute; inset: 0; opacity: 0; clip-path: inset(50%); pointer-events: none; }
 .ap-dock .dv-render-overlay { position: absolute; inset: 0; }
 .ap-dock .dv-render-overlay:not(:has(> [data-dock-visible="true"])) { visibility: hidden; pointer-events: none; }
 .ap-dock [data-dock-native-target] { position: absolute; z-index: 22; pointer-events: none; background-color: var(--color-accent-primary-soft); border: 2px solid transparent; }
@@ -86,7 +88,7 @@
   --surface-sunken: var(--surface-sunken-in-card); /* in-card sub-panel, as elevation-panel (#2722) */
   border: 1px solid rgb(var(--border-card));
   border-radius: var(--radius-xl); /* dock panel area only (#4044); other cards keep --radius-card */
-  overflow: hidden;
+  overflow: clip; /* Not `hidden`: focus scrolls a hidden box, and nothing would bring the frame back. */
   box-shadow: var(--shadow-sm);
 }
 .ap-dock .dv-groupview.dv-active-group {

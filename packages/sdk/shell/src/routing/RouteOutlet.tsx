@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useScreenPlace, useHostPlatform, useHostPlatformSelector, useShareArrival, useTabKey, type HostPlatform } from '@ap/kernel/host';
+import { BoardFailureScope, createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useScreenPlace, useHostPlatform, useHostPlatformSelector, useShareArrival, useFirstScreenKey, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import type { Permission } from '@ap/contracts';
@@ -42,7 +42,7 @@ function BoardAddressSync() {
 
 const RouteOutletBody = memo(function RouteOutletBody() {
   const { mounted, maximized, floating } = useBoardDisplay();
-  const tabKey = useTabKey();
+  const tabKey = useFirstScreenKey();
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
   return <>
@@ -253,22 +253,23 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
   const request = useAccessRequestState(state, { lang, kind: 'link', container: card });
   const { href, shown, checking } = request;
   const requestAction = href ? <Button asChild size="sm" variant={shown.pending ? 'secondary' : 'primary'}>
-    <PlatformLink href={href} {...request.focusProps}>{request.label}</PlatformLink>
+    <PlatformLink href={href}>{request.label}</PlatformLink>
   </Button> : null;
   const exitAction = homeHref ? <Button asChild size="sm" variant="secondary"><PlatformLink href={homeHref}>{t('goToHome')}</PlatformLink></Button> : null;
   const explanationKey = shown.requiredRole === undefined ? 'askAccessOwner' : 'askAdministratorToChangeRole';
   const explanation = shown.pending || href || checking ? undefined : shown.note ?? t(explanationKey);
-  const action = checking ? <Button type="button" size="sm" variant="primary" {...request.focusProps} {...request.busyProps}>
+  const action = checking ? <Button type="button" size="sm" variant="primary" {...request.busyProps}>
     <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />{request.label}
   </Button> : requestAction;
   const retryAction = request.showRetry
-    ? <Button type="button" size="sm" variant="secondary" {...request.focusProps} {...request.retryProps}>{request.retryLabel}</Button>
+    ? <Button type="button" size="sm" variant="secondary" {...request.retryProps}>{request.retryLabel}</Button>
     : null;
   // An admin who may grant the permission to themself also gets the console's prefilled grant form (#3764).
   const grantAction = shown.grantHref !== undefined
     ? <Button asChild size="sm" variant="secondary"><PlatformLink href={shown.grantHref}>{t('accessRequestDirectGrant')}</PlatformLink></Button>
     : null;
-  return <div ref={card} className="contents"><PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state={href || checking ? 'request_access' : 'blocked_not_requestable'} category={t('menuDenied')}
+  // On the card, not on each action, so no action can miss it.
+  return <div ref={card} className="contents" {...request.focusProps}><PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state={href || checking ? 'request_access' : 'blocked_not_requestable'} category={t('menuDenied')}
     description={request.readMessage ?? explanation}
     reason={request.readMessage && explanation}
     missing={shown.missing}

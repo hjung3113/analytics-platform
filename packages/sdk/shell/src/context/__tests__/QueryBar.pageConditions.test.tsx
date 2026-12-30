@@ -50,7 +50,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const apply = { name: '적용', exact: true };
 const hint = '페이지 조건 층의 «적용»으로 함께 적용합니다.';
-const missingProcess = '공정을 선택하세요';
+const missingProcess = '공정이 필요합니다';
 const periodStaged = '선택한 기간이 아직 적용되지 않았습니다.';
 
 it('shows the seeded period as staged before and after the page-condition footer becomes enabled', async () => {

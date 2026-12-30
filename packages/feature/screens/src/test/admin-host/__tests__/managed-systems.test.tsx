@@ -160,6 +160,23 @@ describe('/admin/managed-systems route', () => {
     );
   }
 
+  test('keeps a registry draft but blocks its writes if a successful read omits that system', async () => {
+    const managedSystems: FetchCase['managedSystems'] = [TABLEAU];
+    installFetch({ permissionState: 'approved', managedSystems });
+    const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
+    render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByTestId('ms-configure-tableau'));
+    const name = screen.getByTestId('name-input-tableau');
+    fireEvent.change(name, { target: { value: 'Draft system name' } });
+    managedSystems.splice(0, 1);
+    await act(() => qc.invalidateQueries({ queryKey: ['managed-systems'] }));
+    await waitFor(() => expect(screen.getByTestId('save-tableau')).toHaveAttribute('aria-disabled', 'true'));
+    expect(name).toHaveValue('Draft system name');
+    fireEvent.click(screen.getByTestId('save-tableau'));
+    await act(async () => { await Promise.resolve(); });
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([, init]) => init?.method === 'PATCH' || init?.method === 'POST')).toBe(false);
+  });
+
   test('bounds count recovery when the gate reopens after a persistent count refusal', async () => {
     installFetch({ permissionState: 'approved', managedSystems: [TABLEAU] });
     const fetchRegistry = globalThis.fetch;

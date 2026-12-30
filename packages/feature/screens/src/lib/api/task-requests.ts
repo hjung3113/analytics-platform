@@ -1,7 +1,7 @@
 import { taskRequestDtoSchema } from '@ap/feature-shared';
 import type { ListTaskRequestsResponse } from '@ap/feature-shared';
 import { apiRequest } from './client';
-import { apiPath, withRequestedId } from './path';
+import { apiPath } from './path';
 export type { ListTaskRequestsResponse } from '@ap/feature-shared';
 import type {
   ApproveTaskRequestRequest,
@@ -84,7 +84,7 @@ export async function getTaskRequest(id: string, signal?: AbortSignal): Promise<
   const response = await apiRequest(
     'GET',
     apiPath`/task-requests/${id}`,
-    withRequestedId(taskRequestDtoSchema, id),
+    taskRequestDtoSchema,
     signal === undefined ? {} : { signal },
   );
   return response.data;

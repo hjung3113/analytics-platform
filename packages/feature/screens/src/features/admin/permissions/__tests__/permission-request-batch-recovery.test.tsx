@@ -52,7 +52,7 @@ it('keeps the single-permission review layout and batch decision for a one-item 
   const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
-      <PermissionRequestBatchDetail rows={[row]} id={batch} managedSystemNames={{}} onClose={vi.fn()}
+      <PermissionRequestBatchDetail membershipConfirmed rows={[row]} id={batch} managedSystemNames={{}} onClose={vi.fn()}
         renderDetail={({ title, body, footer }) => <><h2>{title}</h2><main>{body}</main><footer>{footer}</footer></>} />
     </QueryClientProvider>,
   );
@@ -106,7 +106,7 @@ it.each(['supported', 'unsupported'] as const)('requires a safe batch POST when 
   const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
-      <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{ [system]: 'Alpha' }}
+      <PermissionRequestBatchDetail membershipConfirmed rows={rows} id={batch} managedSystemNames={{ [system]: 'Alpha' }}
         approvalSystemNames={{ [system]: 'Alpha' }} onClose={vi.fn()}
         renderDetail={({ body, footer }) => <><main>{body}</main><footer>{footer}</footer></>} />
     </QueryClientProvider>,
@@ -182,7 +182,7 @@ it.each([
   const client = approvedAdminClient();
   render(
     <QueryClientProvider client={client}>
-      <PermissionRequestBatchDetail rows={[surveyRow, scopeRow]} id={batch}
+      <PermissionRequestBatchDetail membershipConfirmed rows={[surveyRow, scopeRow]} id={batch}
         managedSystemNames={{ [system]: 'Alpha' }} approvalSystemNames={{ [system]: 'Alpha' }} onClose={vi.fn()}
         renderDetail={({ body, footer }) => <><main>{body}</main><footer>{footer}</footer></>} />
     </QueryClientProvider>,
@@ -226,7 +226,7 @@ it.each(['background', 'conflict'] as const)('preserves same-revision drafts and
     throw new Error(url);
   }));
   const client = approvedAdminClient();
-  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail membershipConfirmed rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));
   fireEvent.change(screen.getByLabelText(/^사유/), { target: { value: 'draft review reason' } });
@@ -240,9 +240,10 @@ it.each(['background', 'conflict'] as const)('preserves same-revision drafts and
   } else {
     fireEvent.click(screen.getByTestId('permission-decision-submit'));
     await waitFor(() => expect(posts).toHaveBeenCalledTimes(1));
-    expect(await screen.findByTestId('permission-request-stale-alert')).toBeInTheDocument();
   }
   expect(await screen.findByTestId('permission-decision-reset-notice')).toHaveTextContent('draft review reason');
+  // The new revision mounts the detail again, so read the alert after it.
+  if (mode === 'conflict') expect(screen.getByTestId('permission-request-stale-alert')).toBeInTheDocument();
   expect(screen.getByLabelText(/^사유/)).toHaveValue('');
   expect(screen.getByTestId('permission-decision-submit')).toBeDisabled();
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));
@@ -263,7 +264,7 @@ it('recognizes its own successful whole-batch decision without a discarded-draft
     throw new Error(url);
   }));
   const client = approvedAdminClient();
-  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail membershipConfirmed rows={initial.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '거절' }));
   fireEvent.change(screen.getByLabelText(/^사유/), { target: { value: 'reviewed here' } });
@@ -289,7 +290,7 @@ it('recognizes its own decision when an untouched closed member stays in the bat
     throw new Error(url);
   }));
   const client = approvedAdminClient();
-  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail rows={items.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PermissionRequestBatchDetail membershipConfirmed rows={items.map(({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }) => ({ id, requester_actor_id, requested_capability, requested_managed_system_id, status, revision, requested_expiration, reason, created_at }))} id={batch} managedSystemNames={{}} onClose={vi.fn()} /></QueryClientProvider>);
   await screen.findByTestId('permission-decision-section');
   fireEvent.click(screen.getByRole('radio', { name: '추가 정보 요청' }));
   fireEvent.change(screen.getByLabelText(/^사유/), { target: { value: 'please add detail' } });

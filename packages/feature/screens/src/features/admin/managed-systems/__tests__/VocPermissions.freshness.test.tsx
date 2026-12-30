@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../../lib/api/voc-create-targets';
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
+import { carryReturnedGrant } from '../../permissions/useRevokePermission';
 import { SystemVocPermissions, type SystemPermissionRow } from '../VocPermissions';
 import { ListHost } from './listHost';
 
@@ -115,6 +116,17 @@ describe('F2 · modes are judged against the latest server state', () => {
 });
 
 describe('F3 · idempotency intent ends once a refetch confirms it', () => {
+  it('does not revoke a carried grant missing from the deciding read', async () => {
+    const client = mount();
+    const dialog = await open();
+    fireEvent.click(await within(dialog).findByRole('button', { name: '김민서 제거' }));
+    carryReturnedGrant(client, grant());
+    grants = [];
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('저장된 사람 확인 실패');
+    expect(writes).toHaveLength(0);
+  });
+
   it('a lost add response is retried safely, but a later remove-then-re-add uses a new key', async () => {
     mount(); const dialog = await open();
     fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));

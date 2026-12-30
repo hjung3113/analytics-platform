@@ -1,3 +1,4 @@
+import { confirmedFixture } from '../../../../test/confirmed-fixture';
 import { ApiPathError } from '../../../../lib/api/path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
@@ -34,7 +35,7 @@ describe('useCreateFindingFromCluster', () => {
 
     await act(async () => {
       await result.current.mutateAsync({
-        clusterId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        cluster: confirmedFixture('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
         body: { title: 'Finding', summary: 'Created from a cluster', severity: 'medium' },
       });
     });
@@ -49,7 +50,7 @@ it('path values are validated', async () => {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useCreateFindingFromCluster(), { wrapper });
   await act(async () => {
-    await expect(result.current.mutateAsync({ clusterId: 'invalid-id', body: { title: 'Finding', summary: 'Summary', severity: 'medium' } })).rejects.toBeInstanceOf(ApiPathError);
+    await expect(result.current.mutateAsync({ cluster: confirmedFixture('invalid-id'), body: { title: 'Finding', summary: 'Summary', severity: 'medium' } })).rejects.toBeInstanceOf(ApiPathError);
   });
   expect(apiClient).not.toHaveBeenCalled();
 });

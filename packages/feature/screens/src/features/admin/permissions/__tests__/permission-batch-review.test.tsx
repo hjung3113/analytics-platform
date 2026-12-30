@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { declaredCapabilitiesKey } from '../../../../lib/api/declared-capabilities';
 import * as registryReads from '../../../../lib/api/registry-reads';
@@ -8,6 +9,10 @@ import { adminDetailFixture } from '../../../../test/permission-details';
 import { scopeAdminDetailBody, scopeAdminRowBody } from '../../../../test/fixtures/permission-scope';
 import { PermissionRequestDecisionForm } from '../permission-request-decision-form';
 import { PermissionRequestDetail } from '../permission-request-detail';
+
+// The decision form reads scope candidates, so every host has a client as the app does.
+const client = new QueryClient();
+const render = (ui: ReactElement) => renderBare(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
 
 const state = vi.hoisted(() => ({ mutate: vi.fn() }));
 vi.mock('../useDecidePermissionRequest.js', () => ({ useDecidePermissionRequest: () => ({ mutate: state.mutate, reset: vi.fn(), isPending: false }) }));
@@ -54,7 +59,7 @@ it('shows the declared capability name in the approval checklist', () => {
     </QueryClientProvider>,
   );
   fireEvent.click(screen.getByRole('radio', { name: '승인' }));
-  expect(screen.getByRole('checkbox', { name: '검사 결과 조회' })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '검사 결과 조회 (ext.review.inspect)' })).toBeInTheDocument();
   expect(screen.queryByText(capability)).not.toBeInTheDocument();
 });
 
@@ -111,6 +116,24 @@ it('offers only approval scopes shared by checked batch members', () => {
   render(<PermissionRequestDecisionForm request={first} batch={{ id: batchId, items: [first, otherScope] }} />);
   fireEvent.click(screen.getByRole('radio', { name: '승인' }));
   expect(screen.queryByRole('combobox', { name: '승인 범위' })).not.toBeInTheDocument();
+});
+
+it('asks for the narrowed scope again when the approval was withdrawn meanwhile', () => {
+  const systemId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const offered = { ...first, requested_capability: 'survey.export', approval_scope_candidates: [{ managed_system_id: null }, { managed_system_id: systemId }] };
+  const names = { [systemId]: '합성 시스템' };
+  const view = render(<PermissionRequestDecisionForm scopeRadios request={offered} approvalSystemNames={names} />);
+  fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+  fireEvent.click(screen.getByRole('radio', { name: '합성 시스템' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /사유/ }), { target: { value: '범위 검토' } });
+  view.rerender(<PermissionRequestDecisionForm scopeRadios request={{ ...offered, allowed_actions: ['reject'], approval_scope_candidates: [] }} approvalSystemNames={names} />);
+  view.rerender(<PermissionRequestDecisionForm scopeRadios request={offered} approvalSystemNames={names} />);
+  fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+  expect(screen.getByRole('radio', { name: '합성 시스템' })).not.toBeChecked();
+  const submit = screen.getByTestId('permission-decision-submit');
+  expect(submit).toBeDisabled();
+  fireEvent.click(submit);
+  expect(state.mutate).not.toHaveBeenCalled();
 });
 
 it('unchecks a member that becomes held during a fresh access read', () => {

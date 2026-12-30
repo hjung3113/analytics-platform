@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Info } from 'lucide-react';
-import { Button } from '@ap/ui';
+import { Button, useFocusHome } from '@ap/ui';
 import type { Attempt, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable, RoundDetail, ScreenProps } from './contracts';
 import { hasPageNavigation, Pager, ReadView, Section } from './presentation';
 import { usePageValue } from './usePageValue';
@@ -44,7 +44,9 @@ function DiagnosticListView(props: Props & { attempt: Attempt }) {
   const [filter, setFilter] = usePageValue(props, 'diagnosticRule', '', ['diagnostic']);
   const [selected, setSelected] = usePageValue(props, 'diagnostic', '', []);
   const ruleLabel = props.ruleLabels[filter] ?? filter;
-  return <div className="flex min-w-0 flex-col gap-3 @5xl:flex-1">
+  // The filter row and the list go when the filter changes; this frame stays.
+  const home = useFocusHome<HTMLDivElement>();
+  return <div className="flex min-w-0 flex-col gap-3 outline-hidden @5xl:flex-1" {...home}>
     {filter ? <div className="flex min-w-0 flex-wrap items-center gap-2"><span title={ruleLabel} className="rounded-md bg-surface-card px-2 py-1 text-sm">{tx(copy.filter)} · {shortUuidsIn(ruleLabel)}</span><Button variant="link" size="toolbar" onClick={() => setFilter('')}>{tx(copy.clearFilter)}</Button></div> : null}
     <DiagnosticListPage key={filter} {...props} attempt={attempt} filter={filter} selected={selected} onSelect={setSelected} />
   </div>;

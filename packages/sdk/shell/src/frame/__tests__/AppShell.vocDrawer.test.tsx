@@ -72,6 +72,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+// The drawer reads its chips on the first open and React keeps them: load them once, so no test depends on an earlier one.
+let chipsLoaded = false;
+beforeEach(async () => {
+  if (chipsLoaded) return;
+  mount();
+  openDrawer();
+  await screen.findByRole('region', { name: '첨부할 화면 정보' });
+  chipsLoaded = true;
+  cleanup();
+  seen.props = []; seen.mounts = 0;
+});
+
 const rail = () => within(screen.getByRole('navigation', { name: '시스템 레일' }));
 const railButton = () => rail().getByRole('button', { name: /^VOC 등록/ });
 const drawer = () => document.querySelector<HTMLElement>('aside[aria-label="VOC 등록"]')!;
@@ -191,6 +203,16 @@ describe('chips and the frozen Context (S2, S4)', () => {
     fireEvent.click(before[index]!);
     expect(chips()).not.toContain(before[index]);
     expect(document.activeElement).toBe(expected);
+  });
+
+  it('a chip pressed while nobody has the focus hands it to the next chip too (#5063)', () => {
+    mount();
+    openDrawer();
+    const chips = () => within(drawer()).queryAllByRole('button').filter(button => button.hasAttribute('data-chip-id'));
+    const [first, second] = chips();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(first!);
+    expect(document.activeElement === second).toBe(true);
   });
 
   it('keeps the frozen Context across navigation while open, and refreezes after a clean close', () => {

@@ -11,9 +11,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { SurveyBuilder } from '../../components/builder/SurveyBuilder';
+import { surveyKeys, useSurvey } from '../../hooks/useSurveys';
+import type { SurveyRead } from '../../policy/resultsReadDenial';
+import type { Survey } from '../../types';
 import { SurveyList } from '../../components/list/SurveyList';
-import { useSurvey } from '../../hooks/useSurveys';
 
 const fetchCapabilityScopeMock = vi.hoisted(() =>
   vi.fn(async () => ({ scope: { kind: 'all' as const } })),
@@ -168,14 +171,27 @@ it('searches and loads another page, previews saved branches/rating, and loads p
     vi.fn(async (url, init) => {
       const path = String(url);
       requests.push(path);
-      if (init?.method === 'PATCH' && path.includes('/questions/')) {
-        const questionId = path.split('/').at(-1);
-        persistedQuestions = persistedQuestions.map((question) =>
-          question.id === questionId
-            ? { ...question, ...JSON.parse(init.body as string) }
-            : question,
+      if (init?.method === 'PUT' && path.endsWith('/draft')) {
+        const body = JSON.parse(init.body as string) as {
+          questions: Array<Record<string, unknown> & { id: string }>;
+        };
+        persistedQuestions = body.questions.map((incoming, sortOrder) => {
+          const existing = persistedQuestions.find((q) => q.id === incoming.id);
+          const fallback = persistedQuestions[0];
+          return {
+            ...(existing ?? fallback),
+            ...incoming,
+            sort_order: sortOrder,
+          } as (typeof persistedQuestions)[number];
+        });
+        return new Response(
+          JSON.stringify({
+            ...surveyVisualFixture,
+            updated_at: '2026-07-20T00:00:01.000Z',
+            questions: persistedQuestions,
+            outcome_task_link: null,
+          }),
         );
-        return new Response(JSON.stringify({ id: questionId }));
       }
       if (init?.method === 'POST') {
         submitted = JSON.parse(init.body as string);
@@ -197,6 +213,7 @@ it('searches and loads another page, previews saved branches/rating, and loads p
         JSON.stringify({
           ...surveyVisualFixture,
           questions: persistedQuestions,
+          outcome_task_link: null,
         }),
       );
     }),
@@ -221,8 +238,9 @@ it('searches and loads another page, previews saved branches/rating, and loads p
   );
   await user.click(await screen.findByRole('button', { name: '더 보기' }));
   await user.click(await screen.findByRole('radio', { name: /지난 라운드 문항/ }));
-  expect(await screen.findByText(/분기: 리포트를 얼마나 자주 사용하시나요/)).toBeVisible();
-  expect(screen.getByText(/1–5/)).toBeVisible();
+  expect(await screen.findByText(/분기: Q1 · 리포트를 얼마나 자주 사용하시나요/)).toBeVisible();
+  expect(screen.getByText(/최소 점수 1/)).toBeVisible();
+  expect(screen.getByText(/최대 점수 5/)).toBeVisible();
   await user.clear(screen.getByLabelText('제목'));
   await user.type(screen.getByLabelText('제목'), '새 라운드');
   await choose(user, '응답 익명 보호', '보호함');
@@ -248,7 +266,12 @@ it('searches and loads another page, previews saved branches/rating, and loads p
   await user.clear(screen.getByLabelText('질문 제목'));
   await user.type(screen.getByLabelText('질문 제목'), '새 라운드의 질문');
   await user.click(screen.getByRole('button', { name: '초안 저장' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    ),
+  );
   await user.click(screen.getByRole('button', { name: '미리보기' }));
   expect(within(screen.getByRole('dialog')).getAllByText('새 라운드의 질문')[0]).toBeVisible();
   await user.keyboard('{Escape}');
@@ -436,9 +459,9 @@ it('shows a search-specific empty line when no source matches the search', async
 });
 
 it.each([
-  ['keeps the labels when present', false, '· 도움이 되지 않음 / 매우 도움이 됨'],
-  ['drops the label line when absent', true, null],
-])('rating preview %s', async (_name, stripLabels, expected) => {
+  ['keeps the labels when present', false, '최소 점수 1 · 도움이 되지 않음', '최대 점수 5 · 매우 도움이 됨'],
+  ['drops the label line when absent', true, '최소 점수 1', '최대 점수 5'],
+])('rating preview %s', async (_name, stripLabels, expectedMin, expectedMax) => {
   const user = userEvent.setup();
   const source = {
     ...surveyCopySourceVisualFixture,
@@ -462,15 +485,32 @@ it.each([
   mountDialog();
   await existing(user);
   await user.click(await screen.findByRole('radio', { name: /지난 라운드 문항/ }));
-  const range = await screen.findByText(/1–5/);
-  expect(range).toBeVisible();
-  if (expected) expect(range).toHaveTextContent(expected);
-  else expect(range).not.toHaveTextContent('·');
+  const minLine = await screen.findByText(/최소 점수 1/);
+  const maxLine = screen.getByText(/최대 점수 5/);
+  expect(minLine).toBeVisible();
+  expect(maxLine).toBeVisible();
+  expect(minLine).toHaveTextContent(expectedMin);
+  expect(maxLine).toHaveTextContent(expectedMax);
+  if (stripLabels) {
+    expect(minLine).not.toHaveTextContent('·');
+    expect(maxLine).not.toHaveTextContent('·');
+  }
 });
 
 function PersistedBuilder({ id }: { id: string }) {
   const survey = useSurvey(id);
-  return survey.data ? <SurveyBuilder survey={survey.data} canManage onBack={vi.fn()} /> : null;
+  const selectSurvey = React.useCallback((read: SurveyRead<Survey>) => read.data, []);
+  const confirmed = useConfirmedQueryValue<SurveyRead<Survey>, Survey>(
+    surveyKeys.detail(id),
+    selectSurvey,
+  );
+  return survey.data ? (
+    <SurveyBuilder
+      sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: survey.data }}
+      canManage
+      onBack={vi.fn()}
+    />
+  ) : null;
 }
 
 it.each(['cancel', 'X', 'Escape', 'outside', 'external close', 'permission loss'])(
@@ -755,7 +795,7 @@ it('sends one copy-source request after the search settles', async () => {
   expect(requests.filter((path) => path.includes('q=abc'))).toHaveLength(1);
 });
 
-it('preserves an uncertain attempt body/key through a rendered retry and uses a new key after editing', async () => {
+it('keeps the same key across retries and edits within one dialog opening (#4989)', async () => {
   const user = userEvent.setup();
   const requests: RequestInit[] = [];
   const created = vi.fn();
@@ -783,7 +823,7 @@ it('preserves an uncertain attempt body/key through a rendered retry and uses a 
   await user.type(screen.getByLabelText('제목'), ' 수정');
   await user.click(screen.getByTestId('survey-create-submit'));
   await waitFor(() => expect(requests).toHaveLength(3));
-  expect(key(requests[2])).not.toBe(key(requests[0]));
+  expect(key(requests[2])).toBe(key(requests[0]));
   expect(created).not.toHaveBeenCalled();
 });
 
@@ -920,7 +960,7 @@ it('latches a 403 from 더 보기 while a snapshot is shown until refresh and re
   expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
 });
 
-it('replays the pinned token and key when a background snapshot refetch changes it after a lost response', async () => {
+it('retries with the refreshed snapshot token and the opening key when a background refetch updates it after a lost response', async () => {
   const user = userEvent.setup();
   const posts: RequestInit[] = [];
   let token = 'saved-definition-v1';
@@ -966,9 +1006,11 @@ it('replays the pinned token and key when a background snapshot refetch changes 
   await act(async () => {
     await client.refetchQueries({ queryKey: ['survey-copy-source'] });
   });
-  // Automatic suggestions freeze while an attempt is pinned; an unchanged retry
-  // replays the exact submitted body and key (FO ADR-0070).
-  expect(screen.getByLabelText('제목')).toHaveValue('지난 라운드 문항');
+  // After a background refetch updates the source snapshot, retry sends what the
+  // screen shows now under the same dialog-opening Idempotency-Key (#4989).
+  await waitFor(() =>
+    expect(screen.getByLabelText('제목')).toHaveValue('출처 제목이 변경된 문항'),
+  );
   await user.click(screen.getByTestId('survey-create-submit'));
   await waitFor(() => expect(posts).toHaveLength(2));
   const key = (request: RequestInit | undefined) =>
@@ -976,9 +1018,8 @@ it('replays the pinned token and key when a background snapshot refetch changes 
   expect(JSON.parse(posts[1]?.body as string).starting_point).toEqual({
     kind: 'existing_survey',
     survey_id: surveyVisualFixture.id,
-    definition_token: 'saved-definition-v1',
+    definition_token: 'refetched-definition-v2',
   });
-  expect(posts[1]?.body).toBe(posts[0]?.body);
   expect(key(posts[1])).toBe(key(posts[0]));
   expect(new Set(posts.map(key)).size).toBe(1);
 });

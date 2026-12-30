@@ -134,25 +134,31 @@ describe('VOC through the feature bridge', () => {
 
   it('adapts to its own container and returns to the mounted list with the keyboard while keeping filters', async () => {
     vocFetch();
-    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}&q=chart`);
-    const pane = await screen.findByRole('region', { name: 'VOC 상세' });
-    expect(pane.classList.contains('bg-surface-detail')).toBe(true);
-    expect(pane.parentElement?.parentElement?.classList.contains('@container/voc')).toBe(true);
-    expect(pane.parentElement?.classList.contains('@3xl/voc:grid-cols-[minmax(320px,2fr)_3fr]')).toBe(true);
-    const list = screen.getByRole('searchbox').closest('[data-voc-list]');
-    expect(list?.classList.contains('bg-surface-list')).toBe(true);
-    expect(list?.classList.contains('hidden')).toBe(true);
-    expect(list?.classList.contains('@3xl/voc:block')).toBe(true);
-    const back = within(pane).getByRole('button', { name: '목록 보기' });
-    expect(back.parentElement?.classList.contains('flex-wrap')).toBe(true);
-    expect(back.classList.contains('@3xl/voc:hidden')).toBe(true);
-    back.focus();
-    await userEvent.setup().keyboard('{Enter}');
-    await waitFor(() => expect(search().has('focus')).toBe(false));
-    expect(search().get('q')).toBe('chart');
-    expect(screen.getByRole('searchbox').closest('[data-voc-list]')).toBe(list);
-    expect(list?.classList.contains('hidden')).toBe(false);
-    await waitFor(() => expect(document.activeElement).toBe(list));
+    const css = document.createElement('style');
+    // jsdom evaluates no Tailwind: stand in for the narrow container, the only one that shows «목록 보기».
+    css.textContent = '[data-voc-list].hidden, section.hidden { display: none; }';
+    document.head.append(css);
+    try {
+      mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}&q=chart`);
+      const pane = await screen.findByRole('region', { name: 'VOC 상세' });
+      expect(pane.classList.contains('bg-surface-detail')).toBe(true);
+      expect(pane.parentElement?.parentElement?.classList.contains('@container/voc')).toBe(true);
+      expect(pane.parentElement?.classList.contains('@3xl/voc:grid-cols-[minmax(320px,2fr)_3fr]')).toBe(true);
+      const list = screen.getByRole('searchbox', { hidden: true }).closest('[data-voc-list]');
+      expect(list?.classList.contains('bg-surface-list')).toBe(true);
+      expect(list?.classList.contains('hidden')).toBe(true);
+      expect(list?.classList.contains('@3xl/voc:block')).toBe(true);
+      const back = within(pane).getByRole('button', { name: '목록 보기' });
+      expect(back.parentElement?.classList.contains('flex-wrap')).toBe(true);
+      expect(back.classList.contains('@3xl/voc:hidden')).toBe(true);
+      back.focus();
+      await userEvent.setup().keyboard('{Enter}');
+      await waitFor(() => expect(search().has('focus')).toBe(false));
+      expect(search().get('q')).toBe('chart');
+      expect(screen.getByRole('searchbox').closest('[data-voc-list]')).toBe(list);
+      expect(list?.classList.contains('hidden')).toBe(false);
+      await waitFor(() => expect(document.activeElement).toBe(list));
+    } finally { css.remove(); }
   });
 
   it('narrow container: choosing a row hands focus to the detail pane when the list is hidden under it (review R1)', async () => {

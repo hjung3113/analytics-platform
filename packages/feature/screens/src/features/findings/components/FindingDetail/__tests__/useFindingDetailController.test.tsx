@@ -1,3 +1,4 @@
+import type { ReadResult } from '../../../../../lib/query/use-read';
 // useFindingDetailController.test.tsx — #399 step B controller coverage.
 //
 // renderHook + QueryClientProvider; cross-system hooks and @/lib/api are
@@ -76,7 +77,10 @@ vi.mock('../../../../../lib/api/useIdempotencyKey', async (importOriginal) => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: (...args: Parameters<typeof useMe>) => useMe(...args),
+  useMeBridge: (...args: Parameters<typeof useMe>) => {
+    const me = useMe(...args);
+    return { ...me, confirmed: me.data };
+  },
 }));
 vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
   usePermissionCheckBridge: (...args: Parameters<typeof usePermissionCheck>) =>
@@ -142,6 +146,7 @@ function mockPermissionGate(opts: {
   } as unknown as UseQueryResult<MeResponse>);
   vi.mocked(usePermissionCheck).mockReturnValue({
     data: { state: opts.state },
+    isSuccess: true,
   } as unknown as UseQueryResult<PermissionCheckResponse>);
 }
 
@@ -151,7 +156,7 @@ function renderController(finding: FindingDto) {
   });
   const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
   const setDataSpy = vi.spyOn(client, 'setQueryData');
-  const view = renderHook(() => useFindingDetailController(finding), {
+  const view = renderHook(() => useFindingDetailController(finding, finding), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -176,7 +181,7 @@ describe('useFindingDetailController', () => {
     vi.mocked(useVocClusterDetail).mockClear();
     vi.mocked(useVocClusterDetail).mockReturnValue({
       data: undefined,
-    } as unknown as UseQueryResult<VocClusterDto>);
+    } as unknown as ReadResult<VocClusterDto>);
     mockPermissionGate({ role: 'user', state: 'approved' });
   });
 
@@ -210,17 +215,17 @@ describe('useFindingDetailController', () => {
       expect(result.current.managedSystemsById.get(IDS.managedSystem)).toBe('Billing Ops'),
     );
     expect(getTask).not.toHaveBeenCalled();
-    expect(result.current.linkedTaskQuery.data).toBeUndefined();
+    expect(result.current.linkedTaskQuery.shown).toBeUndefined();
   });
 
   it('linked-task query is issued once and fills display data when linked_task_id is set', async () => {
     const { result } = renderController(FINDING_LINKED);
     await waitFor(() =>
-      expect(result.current.linkedTaskQuery.data?.title).toBe('매출 리포트 쿼리 플랜 개선'),
+      expect(result.current.linkedTaskQuery.shown?.title).toBe('매출 리포트 쿼리 플랜 개선'),
     );
     expect(getTask).toHaveBeenCalledTimes(1);
     expect(getTask).toHaveBeenCalledWith(IDS.task, expect.anything());
-    expect(result.current.linkedTaskQuery.data?.display_id).toBe('TASK-901');
+    expect(result.current.linkedTaskQuery.shown?.display_id).toBe('TASK-901');
   });
 
   it('linked-task fetch is id-gated, not permission-gated (preserved semantics)', async () => {
@@ -235,8 +240,8 @@ describe('useFindingDetailController', () => {
       data: { id: IDS.voc, title: '연관 VOC', display_id: 'VOC-77' },
     } as unknown as UseQueryResult<VocDetailResult>);
     const { result } = renderController(FINDING_FROM_VOC);
-    await waitFor(() => expect(result.current.linkedVocTitle).toBe('연관 VOC'));
-    expect(result.current.linkedVocDisplayId).toBe('VOC-77');
+    await waitFor(() => expect(result.current.linkedVocQuery.data).toMatchObject({ title: '연관 VOC' }));
+    expect(result.current.linkedVocQuery.data).toHaveProperty('display_id', 'VOC-77');
     expect(useVocDetail).toHaveBeenCalledWith(IDS.voc);
   });
 
@@ -244,24 +249,23 @@ describe('useFindingDetailController', () => {
     vi.mocked(useVocClusterDetail).mockReturnValue({
       // #1174 FIX1: the controller projects identity only from a successful
       // read, so the fixture models the query state it represents.
-      data: { id: IDS.cluster, title: '결제 실패 클러스터', display_id: 'CLU-9001' },
-      isSuccess: true,
-    } as unknown as UseQueryResult<VocClusterDto>);
+      shown: { id: IDS.cluster, title: '결제 실패 클러스터', display_id: 'CLU-9001' },
+    } as unknown as ReadResult<VocClusterDto>);
     const { result } = renderController({
       ...FINDING_LINKED,
       source_type: 'voc_cluster',
       source_id: IDS.cluster,
     });
-    await waitFor(() => expect(result.current.linkedClusterTitle).toBe('결제 실패 클러스터'));
-    expect(result.current.linkedClusterDisplayId).toBe('CLU-9001');
+    await waitFor(() => expect(result.current.linkedClusterQuery.shown?.title).toBe('결제 실패 클러스터'));
+    expect(result.current.linkedClusterQuery.shown?.display_id ?? null).toBe('CLU-9001');
     expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster);
   });
 
   it('issues no cluster read for a VOC-sourced Finding and leaves cluster fields null', () => {
     const { result } = renderController(FINDING_FROM_VOC);
     expect(useVocClusterDetail).toHaveBeenCalledWith(null);
-    expect(result.current.linkedClusterTitle).toBeNull();
-    expect(result.current.linkedClusterDisplayId).toBeNull();
+    expect(result.current.linkedClusterQuery.shown?.title ?? null).toBeNull();
+    expect(result.current.linkedClusterQuery.shown?.display_id ?? null).toBeNull();
   });
 
   it.each([
@@ -299,7 +303,7 @@ describe('useFindingDetailController', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['finding', IDS.finding],
     });
-    expect(setDataSpy).toHaveBeenCalledWith(
+    expect(setDataSpy).not.toHaveBeenCalledWith(
       ['finding', IDS.finding],
       expect.objectContaining({ id: IDS.finding }),
     );

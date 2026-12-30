@@ -3,7 +3,7 @@ import type { Text } from '../i18n.js';
 import type { Permission, SpaceId } from '../menu/menu.js';
 import type { ModuleScopedId } from '../host/host.js';
 import type { AuditAction, AuditEvent, AuditSource } from './audit.js';
-import type { ApiResponse } from './response.js';
+import type { ApiResponse, MenuQueryResponse } from './response.js';
 import type { Condition, IdSet } from '../links/url.js';
 import type { MenuQuery } from '../menu/menu-query.js';
 import type { ActionResponse, MenuAction } from './action.js';
@@ -277,7 +277,7 @@ export type PlatformAdapter = {
   /** One destination row by ref (detail pages). Not an analysis query: no GlobalContext, no Selection substitute. */
   getEntity(ref: EntityRef, signal?: AbortSignal): Promise<ApiResponse<unknown>>;
   /** Menu data query (packages/sdk/contracts/src/menu/menu-query.ts, docs/adr/0019-menu-query-endpoint-declaration.md). The server resolves `req.endpoint` to its own copy of the declaration; permission, kinds and limits never travel in the request. */
-  menuQuery(req: MenuQuery, signal?: AbortSignal): Promise<ApiResponse<unknown>>;
+  menuQuery(req: MenuQuery, signal?: AbortSignal): Promise<MenuQueryResponse<unknown>>;
   /** Menu write (packages/sdk/contracts/src/adapter/action.ts, docs/adr/0054-write-port-declared-actions-idempotency-version.md). The server resolves `req.action` to its own copy of the declaration; permission and concurrency never travel in the request. Never throws for a judged request. */
   menuAction(req: MenuAction, signal?: AbortSignal): Promise<ActionResponse<unknown>>;
   /**

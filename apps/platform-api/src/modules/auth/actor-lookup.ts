@@ -61,16 +61,17 @@ export async function findWorkspaceActorIds(
   return new Set(rows.map((row) => row.id));
 }
 
-/** Serializes recipient writes before request/policy/grant locks while allowing Actor FK references. */
+/** The default serializes recipient writes. Key share waits for role changes and allows recipient writes. */
 export async function lockWorkspaceActor(
   tx: Tx,
   input: { workspaceId: string; actorId: string },
+  strength: 'no key update' | 'key share' = 'no key update',
 ): Promise<WorkspaceActor | null> {
   const rows = await tx
     .select({ id: actors.id, role_level: actors.roleLevel, actor_type: actors.actorType })
     .from(actors)
     .where(and(eq(actors.workspaceId, input.workspaceId), eq(actors.id, input.actorId)))
-    .for('no key update');
+    .for(strength);
   const row = rows[0];
   if (!row) return null;
   if (row.role_level !== 'admin' && row.role_level !== 'developer' && row.role_level !== 'user') {

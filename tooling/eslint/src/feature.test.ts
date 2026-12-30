@@ -9,7 +9,15 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { OBJECT_ASSIGN_LEGACY_COUNTS, OBJECT_ASSIGN_SELECTOR } from './feature.js';
-import { contracts, featureScreensPreset, featureServerPreset, featureServerUntypedPreset, featureSharedPreset } from './index.js';
+import {
+  contracts,
+  featureBridgePreset,
+  featureScreensPreset,
+  featureServerPreset,
+  featureServerUntypedPreset,
+  featureSharedPreset,
+} from './index.js';
+import noDirectQueryHook, { parseDirectQueryHookAllowlist } from './no-direct-query-hook.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -307,6 +315,12 @@ describe('feature screens preset: the UI rules plus the restyled-component check
     expect(await lint(SCREENS, 'src/ui/probe.ts', 'export const k = () => crypto.randomUUID();\n')).toContain('ap/no-browser-random-uuid');
   }, 60_000);
 
+  it('asks the ui package whether nobody holds the focus, except in tests (#4971)', async () => {
+    const direct = 'export const a = () => document.activeElement === document.body;\n';
+    expect(await lint(SCREENS, 'src/probe.ts', direct)).toContain('ap/no-raw-focus-body');
+    expect(await lint(SCREENS, 'src/__tests__/probe.test.ts', direct)).not.toContain('ap/no-raw-focus-body');
+  }, 60_000);
+
   it('formats instants and numbers through the formatters, except the screens\' own formatter source and tests (#2181)', async () => {
     const direct = "export const a = new Intl.DateTimeFormat('ko-KR');\n";
     expect(await lint(SCREENS, 'src/probe.ts', direct)).toContain('ap/no-direct-locale-format');
@@ -567,5 +581,150 @@ describe('server preset: Object.assign ban (#4130)', () => {
       total += reported;
     }
     expect(total).toBeLessThanOrEqual(6);
+  });
+});
+
+describe('direct query hook import guard (#5016)', () => {
+  async function lintBridge(relFile: string, code: string) {
+    const cwd = path.join(REPO_ROOT, 'packages/feature/bridge');
+    const eslint = new ESLint({ cwd, overrideConfigFile: true, overrideConfig: featureBridgePreset });
+    const [result] = await eslint.lintText(code, { filePath: path.join(cwd, relFile) });
+    return (result?.messages ?? []).map((message) => `${message.ruleId ?? 'parse'}`);
+  }
+
+  it.each([
+    ['assignment', "const useRead = useRaw; export function useProbe() { useRead({ queryKey: ['a'] }); useRead({ queryKey: ['b'] }); }"],
+    ['argument', 'const accept = (value: unknown) => value; export const expose = () => accept(useRaw);'],
+    ['split re-export', 'export { useRaw as useRead };'],
+  ])('rejects hook value transfer by %s in grandfathered files', async (_form, body) => {
+    const code = `import { useQuery as useRaw } from '@tanstack/react-query';\n${body}\n`;
+    expect(await lint(SCREENS, 'src/components/PermissionDeniedCard.tsx', code)).toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', code)).toContain('ap/no-direct-query-hook');
+  });
+
+  it.each(["'@tanstack/react-query'", '`@tanstack/react-query`'])(
+    'rejects a dynamic import of %s regardless of the allowlist',
+    async (source) => {
+      const code = `export const load = () => import(${source});`;
+      expect(await lint(SCREENS, 'src/features/tasks/probe.ts', code)).toContain('ap/no-direct-query-hook');
+      expect(await lintBridge('src/probe.ts', code)).toContain('ap/no-direct-query-hook');
+      expect(await lint(SCREENS, 'src/components/PermissionDeniedCard.tsx', code)).toContain('ap/no-direct-query-hook');
+      expect(await lintBridge('src/nav-counts.tsx', code)).toContain('ap/no-direct-query-hook');
+    },
+  );
+
+  it('enforces Rules of Hooks inside the drawing callback', async () => {
+    const code = `import { ReadContent } from './ReadContent';
+import { useCheckQuery } from './use-read';
+export function Reader() {
+  const read = useCheckQuery({ queryKey: ['a'], queryFn: async () => 'a' });
+  return <ReadContent read={read}>{({ shown }) => {
+    useCheckQuery({ queryKey: ['b', shown], queryFn: async () => 'b' });
+    return <p>{shown}</p>;
+  }}</ReadContent>;
+}`;
+    expect(await lint(SCREENS, 'src/lib/query/probe.tsx', code)).toContain('react-hooks/rules-of-hooks');
+  });
+
+  it.each([
+    ['direct useQuery', "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n"],
+    ['direct useInfiniteQuery', "import { useInfiniteQuery } from '@tanstack/react-query';\nexport const f = () => useInfiniteQuery({ queryKey: ['a'] });\n"],
+    ['direct useQueries', "import { useQueries } from '@tanstack/react-query';\nexport const f = () => useQueries({ queries: [] });\n"],
+    ['direct usePrefetchQuery', "import { usePrefetchQuery } from '@tanstack/react-query';\nexport const f = () => usePrefetchQuery({ queryKey: ['a'] });\n"],
+    ['direct usePrefetchInfiniteQuery', "import { usePrefetchInfiniteQuery } from '@tanstack/react-query';\nexport const f = () => usePrefetchInfiniteQuery({ queryKey: ['a'] });\n"],
+    ['direct useSuspenseQuery', "import { useSuspenseQuery } from '@tanstack/react-query';\nexport const f = () => useSuspenseQuery({ queryKey: ['a'] });\n"],
+    ['aliased useQuery', "import { useQuery as uq } from '@tanstack/react-query';\nexport const f = () => uq({ queryKey: ['a'] });\n"],
+    ['namespace import', "import * as RQ from '@tanstack/react-query';\nexport const x = RQ.useQuery;\n"],
+    ['namespace import even without read hook', "import * as RQ from '@tanstack/react-query';\nexport const x = RQ.useQueryClient;\n"],
+    ['default import', "import RQ from '@tanstack/react-query';\nexport const x = RQ;\n"],
+    ['named re-export', "export { useQuery } from '@tanstack/react-query';\n"],
+    ['wildcard re-export', "export * from '@tanstack/react-query';\n"],
+  ])('blocks %s in screens and bridge', async (_label, code) => {
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', code)).toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/probe.ts', code)).toContain('ap/no-direct-query-hook');
+  });
+
+  it('blocks a second read (and namespace/re-export) in an already allowlisted file, and fails if the file shrinks below its pinned count', async () => {
+    const screensAllowlistPath = path.join(REPO_ROOT, SCREENS, 'src/lib/query/direct-query-hook-allowlist.txt');
+    const screensEntries = parseDirectQueryHookAllowlist(readFileSync(screensAllowlistPath, 'utf8'), screensAllowlistPath);
+    const listedScreensFile = [...screensEntries.entries()].find(([, count]) => count === 1)?.[0];
+    expect(listedScreensFile).toBeDefined();
+
+    const oneUse = "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n";
+    const aliasedUse = "import { useQuery as useRead } from '@tanstack/react-query';\nexport function useProbe() { return useRead({ queryKey: ['a'] }); }\n";
+    const twoUses =
+      "import { useQuery } from '@tanstack/react-query';\nexport const a = () => useQuery({ queryKey: ['a'] });\nexport const b = () => useQuery({ queryKey: ['b'] });\n";
+    const zeroUses = 'export const x = 1;\n';
+    const namespaceInListed = "import * as RQ from '@tanstack/react-query';\nexport const x = RQ.useQuery;\n";
+
+    // Screens allowlisted count-1 file: 1 use passes, 2 uses fails, namespace fails
+    expect(await lint(SCREENS, listedScreensFile as string, oneUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, listedScreensFile as string, aliasedUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, listedScreensFile as string, twoUses)).toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, listedScreensFile as string, namespaceInListed)).toContain('ap/no-direct-query-hook');
+
+    // Bridge allowlisted count-1 file (src/nav-counts.tsx): same exact-count contract
+    expect(await lintBridge('src/nav-counts.tsx', oneUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', aliasedUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', twoUses)).toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', namespaceInListed)).toContain('ap/no-direct-query-hook');
+
+    // Stale-check mode fails when a listed file drops below its pinned count
+    const staleEslint = new ESLint({
+      cwd: path.join(REPO_ROOT, 'packages/feature/bridge'),
+      overrideConfigFile: true,
+      overrideConfig: [
+        {
+          files: ['src/**/*.{ts,tsx}'],
+          languageOptions: { parser: tsParser, ecmaVersion: 'latest', sourceType: 'module' },
+          plugins: { ap: { rules: { 'no-direct-query-hook': noDirectQueryHook } } },
+          rules: { 'ap/no-direct-query-hook': ['error', { allowlistFile: 'direct-query-hook-allowlist.txt', checkStale: true }] },
+        },
+      ],
+    });
+    const [staleRes] = await staleEslint.lintText(zeroUses, {
+      filePath: path.join(REPO_ROOT, 'packages/feature/bridge/src/nav-counts.tsx'),
+    });
+    expect((staleRes?.messages ?? []).map((m) => m.ruleId)).toContain('ap/no-direct-query-hook');
+  });
+
+  it('allows type imports, useMutation, useQueryClient, use-read.ts, and test files', async () => {
+    const safe = "import { type UseQueryResult, useMutation, useQueryClient } from '@tanstack/react-query';\nexport type R = UseQueryResult;\nexport const f = [useMutation, useQueryClient];\n";
+    const direct = "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n";
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', safe)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/probe.ts', safe)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, 'src/lib/query/use-read.ts', direct)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, 'src/features/tasks/__tests__/probe.test.ts', direct)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/__tests__/probe.test.ts', direct)).not.toContain('ap/no-direct-query-hook');
+  });
+
+  it('every entry in both direct-query-hook allowlists exists on disk and matches its exact use count (list may only shrink)', async () => {
+    for (const [pkgDir, allowlistRel] of [
+      ['packages/feature/screens', 'src/lib/query/direct-query-hook-allowlist.txt'],
+      ['packages/feature/bridge', 'direct-query-hook-allowlist.txt'],
+    ] as const) {
+      const cwd = path.join(REPO_ROOT, pkgDir);
+      const allowlistPath = path.join(cwd, allowlistRel);
+      const entries = parseDirectQueryHookAllowlist(readFileSync(allowlistPath, 'utf8'), allowlistPath);
+      const eslint = new ESLint({
+        cwd,
+        overrideConfigFile: true,
+        overrideConfig: [
+          {
+            files: ['src/**/*.{ts,tsx}'],
+            languageOptions: { parser: tsParser, ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
+            plugins: { ap: { rules: { 'no-direct-query-hook': noDirectQueryHook } } },
+            rules: { 'ap/no-direct-query-hook': ['error', { allowlistFile: allowlistRel, checkStale: true }] },
+          },
+        ],
+      });
+      for (const relFile of entries.keys()) {
+        const fullPath = path.join(cwd, relFile);
+        expect(existsSync(fullPath), `stale allowlist entry: ${pkgDir}/${relFile}`).toBe(true);
+        const [result] = await eslint.lintText(readFileSync(fullPath, 'utf8'), { filePath: fullPath });
+        const errs = (result?.messages ?? []).filter((m) => m.ruleId === 'ap/no-direct-query-hook');
+        expect(errs, `${pkgDir}/${relFile}: ${errs.map((e) => e.message).join('; ')}`).toEqual([]);
+      }
+    }
   });
 });

@@ -8,7 +8,7 @@ import {
   PenTool, Map as MapIcon,
 } from 'lucide-react';
 import type { CreateRegistryInput } from '@ap/app-host';
-import { carrySetId, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
+import { NO_FEATURES, carrySetId, contextCapabilities, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef, type MenuEntry, type RetiredMenu } from '@ap/kernel';
 import { createHomeComponent, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '@ap/menu-home/launcher';
 import type { CreateAssembly } from '#platform-assembly';
@@ -232,14 +232,26 @@ export const declarations: CreateRegistryInput = { spaces: SPACES, groups: regis
 
 const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
 
-/** Menus only the mock assembly serves: the real server has no data for them. */
-export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)).map(menu => menu.id));
+const plannedMenus = new Map<string, MenuEntry>([
+  // Remove this entry when the real server serves MCC. This enables the screen and its endpoint declarations together.
+  ['mcc', {
+    id: 'mcc', primary: true, group: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' },
+    description: { ko: '설비 사이클 분석 (예정)', en: 'Equipment cycle (planned)' },
+    path: '/mcc', icon: CircleGauge, permission: menuPermission('analytics:view'), requiresScope: false, pageType: 'analysis',
+    context: contextCapabilities(), query: { mode: 'live' }, features: NO_FEATURES, pageKeys: [],
+  }],
+]);
+
+/** Menu IDs whose screen and reads only the mock assembly serves. */
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus
+  .filter(menu => MOCK_ONLY_GROUPS.has(menu.group) || plannedMenus.has(menu.id))
+  .map(menu => menu.id));
 
 /** Default Host declarations and the input to the real-server declaration snapshot. */
 export const realDeclarations: CreateRegistryInput = {
   ...declarations,
   groups: registryGroups.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
-  menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
+  menus: declarations.menus.filter(menu => !MOCK_ONLY_GROUPS.has(menu.group)).map(menu => plannedMenus.get(menu.id) ?? menu),
 };
 
 export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations' | 'includesMockOnlyMenus'>): CreateRegistryInput {

@@ -38,7 +38,8 @@ const GRANTS_MENU_ID = 'permission-grants';
 
 /**
  * The console link of a blocked place (#3764 owner decision): only for an admin (`workspace.admin`) whose workspace allows self approval
- * and whose own grant options offer the target. Nothing while a read runs or after one failed: the place keeps its request as it is.
+ * and whose own grant options offer the target. Passed after this place's first read ends, kept during a later refresh so the link does
+ * not vanish and lose focus on tab return, and judged again by the grant screen after its own read ends.
  * The admin check comes first, so a reader who is not an admin never reads the grant options (an admin-only route).
  */
 function useDirectGrantHref(target: GrantTarget | null): string | undefined {
@@ -55,7 +56,15 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
     enabled: meId !== undefined,
     retry: false,
   }, featureQueryClient);
-  if (target === null || meId === undefined || !options.isSuccess || grantTargetRefusal(target, options.data) !== null) return undefined;
+  if (
+    target === null ||
+    meId === undefined ||
+    !options.isFetchedAfterMount ||
+    !options.isSuccess ||
+    grantTargetRefusal(target, options.data) !== null
+  ) {
+    return undefined;
+  }
   const page: Record<string, string> = { grantCapability: target.capability };
   if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
   if (target.scope !== null) {

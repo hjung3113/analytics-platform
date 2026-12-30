@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
+import { LoseFocusContext, MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
-import type { Arranged, LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
+import { PaneSplitter } from '../board/PaneSplitter';
+import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -27,7 +29,7 @@ type Props = {
   /** The menu screens shown last. */
   last: RefObject<ShownTab | null>;
   attach: (handle: LiveTabsHandle | null) => void;
-  inPlace: (pick: MenuPick) => PickOutcome;
+  inPlace: (pick: MenuPick, onShown?: () => void) => PickOutcome;
   hidden: boolean;
   /** The two screens stand over each other and scroll together. */
   stacked: boolean;
@@ -35,12 +37,10 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   onArranged: (arranged: Arranged) => void;
-  /** Brings the person to the side screen with this pane id. */
-  onSide: (pane: string) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged, onSide }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
   const main = useMainTab();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
@@ -53,7 +53,14 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [flash, setFlash] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [copies] = useState(() => new Map<string, number>());
-  const [landing, setLanding] = useState<FocusSpot>(null);
+  const [landing, setLanding] = useState<Exclude<FocusSpot, { side: string }>>(null);
+  /** A pane is asked for as the write lands; the title and the tabs take the focus once they are drawn. */
+  const landOn = (spot: FocusSpot) => {
+    const pane = typeof spot === 'object' && spot !== null && 'side' in spot;
+    if (pane) main.sideFocus.ask(spot.side);
+    setLanding(pane ? null : spot);
+  };
+  const loseFocus = useContext(LoseFocusContext);
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
   const layoutMenu = useRef<{ focus: () => void }>(null);
 
@@ -75,20 +82,18 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     if (!now) return;
     const open = now.board.sheets;
     const closed = now.closed.map(({ sheet }) => sheet);
-    holdTabs(open.map(({ id }) => id), closed.map(({ id }) => id), [...open, ...closed].flatMap(({ id: tab, panes }) =>
-      panes.flatMap(({ id, screen }, i) => screen ? [{ tab, side: i === 0 ? null : id, screen }] : [])));
+    holdTabs(open.map(({ id }) => id), closed.map(({ id }) => id));
   }, [tabs, update, holdTabs]);
 
   // An effect, not a layout effect: a menu search that closes with the pick lets go of focus in the clean-up of its effects, which runs before.
   useEffect(() => {
     if (!landing) return;
     setLanding(null);
-    if (typeof landing === 'object' && 'side' in landing) { onSide(landing.side); return; }
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
-    // A share address has no title that takes it.
-    if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
-  }, [landing, onSide, pageNavigation]);
+    // A share address has no title that takes it, and the title can be of a first screen that stands behind another.
+    loseFocus();
+  }, [landing, pageNavigation, loseFocus]);
   const onScreen = shown.screens.length > 0;
   useLayoutEffect(() => {
     if (flash === null) return;
@@ -104,7 +109,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useLayoutEffect(() => {
     if (!active) return;
     const sheet = dockSheetOf(active);
-    onArranged({ tab: active.id, share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+    onArranged({ tab: active.id, first: active.first, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
@@ -128,7 +133,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
-    const { write, ...move } = planMove({ tabs, shown, last: last.current }, action, facts);
+    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
     if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;
@@ -136,7 +141,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     const land = (tab: string) => {
       update(held => {
         const landed = landMove({ write, ...move }, held, tab, gone);
-        setLanding(landed.focus);
+        landOn(landed.focus);
         outcome = landed.focus || write.do === 'open' ? 'arrives' : 'stays';
         return landed.tabs;
       });
@@ -144,7 +149,15 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       onDone?.();
     };
     switch (write.do) {
-      case 'here': return picked ? inPlace(picked) : outcome;
+      case 'here': {
+        if (!picked) return outcome;
+        const { focus } = landMove({ write, ...move }, tabs, shown.tab, gone);
+        if (!focus) return inPlace(picked);
+        // The screen comes to the front once its address is the one shown, also later, after a question. The focus is then not for who asked.
+        let isShown = false;
+        inPlace(picked, () => { isShown = true; landOn(focus); });
+        return isShown ? 'arrives' : 'refused';
+      }
       case 'open': {
         const id = newSheet('', new Set()).id;
         if (picked) main.open(id, picked.href, { via: picked.via, onWritten: () => { land(id); } });
@@ -153,7 +166,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       case 'show': {
         const { sheet, replace } = write;
         const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
-        main.activate(sheet.id, hrefOf(sheet), sides, { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, first: sheet.first, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
       case 'none': land(shown.tab);
@@ -189,11 +202,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   useLayoutEffect(() => {
     attach({
+      Splitter: PaneSplitter,
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
-      resize: next => { update(held => withShare(held ?? startTabs(null, shown), shown.tab, next)); },
-      arrange: tree => { update(held => withTree(held ?? startTabs(null, shown), shown.tab, tree)); },
+      // Reports carry the tab (and side, for a plain pair) they were made in, so late or queued reports land on their own set.
+      resize: (tab, side, next) => { update(held => (held === null && tab !== shown.tab ? null : withShare(held ?? startTabs(null, shown), tab, next, side))); },
+      arrange: (tab, tree) => { update(held => (held === null && tab !== shown.tab ? null : withTree(held ?? startTabs(null, shown), tab, tree))); },
     });
     return () => { attach(null); };
   }, [attach, update, shown]);

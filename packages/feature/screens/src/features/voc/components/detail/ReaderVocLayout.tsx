@@ -44,6 +44,8 @@ export interface ReaderVocLayoutProps {
   failure?: RereadFailure | null;
   variant: ReaderVocVariant;
   order: ReadingOrder;
+  /** Below the body and moving with it. Own VOC only: a public answer has no screen info, and `voc` here does not name it. */
+  screenInfo?: React.ReactNode;
   /** Heading, entries and, for the own VOC, the reply field. */
   conversation: React.ReactNode;
   /** Linked sections, always last. */
@@ -58,13 +60,14 @@ export function ReaderVocLayout({
   failure = null,
   variant,
   order,
+  screenInfo,
   conversation,
   children,
   testId,
 }: ReaderVocLayoutProps): React.ReactElement {
   const embedded = variant === 'embedded';
   const root = React.useRef<HTMLDivElement>(null);
-  const body = (
+  const description = (
     <section>
       <PanelSectionTitle>{VOC_DETAIL_BODY_LABEL}</PanelSectionTitle>
       <div
@@ -90,6 +93,7 @@ export function ReaderVocLayout({
       <AttachmentChipList attachments={voc.attachments} />
     </section>
   );
+  const body = <>{description}{screenInfo}</>;
   return (
     <div
       ref={root}

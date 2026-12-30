@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Ban, ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel';
-import { Button, cn, StatusBadge } from '@ap/ui';
+import { Button, cn, StatusBadge, isFocusUnclaimed } from '@ap/ui';
 import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
 import { DRAWER_MESSAGES } from './messages';
 import { outcomeTone } from '../state/outcomePresentation';
 import { releaseFocusLater } from '../state/releaseFocusLater';
-import { StateMessageContent, useStateMessageBox } from '../StateView';
+import { StateMessageContent, useStateMessageBox } from '../state/StateMessage';
 
 const ICONS = { create: FilePlus2, update: FilePen, retire: FileX2, sync: RefreshCw, delete: Trash2 };
 const DENIAL_MESSAGE = { compact: true, tone: outcomeTone({ outcome: 'forbidden' }) };
@@ -64,8 +64,7 @@ export function AuditTimeline<TEvent extends AuditEvent>({ events, more, fields,
       const focusedButton = buttonFocused.current;
       buttonFocused.current = null;
       if (!focusedButton) return;
-      const { activeElement, body } = focusedButton.ownerDocument;
-      if (activeElement && activeElement !== body) return;
+      if (!isFocusUnclaimed(focusedButton.ownerDocument)) return;
     }
     if (forbidden) noticeRef.current?.focus();
     else if (last) (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();

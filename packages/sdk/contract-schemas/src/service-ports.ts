@@ -19,7 +19,7 @@ export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864, 'log-archive': LOG_ARCHIVE_MAX_BYTES } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
-export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|motion|theme|columns:[A-Za-z0-9_.-]{1,100})$';
+export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|motion|theme|chartKeys|columns:[A-Za-z0-9_.-]{1,100})$';
 
 /** UTF-8 byte length of the JSON text of a value (a lone surrogate counts as its 3-byte replacement). */
 export function jsonBytes(value: unknown): number {
@@ -66,11 +66,16 @@ export const jsonValueSchema: z.ZodType<JsonValue> = z.unknown().refine(withinJs
 
 export const preferenceKeySchema = z.string().regex(new RegExp(PREFERENCE_KEY_SOURCE));
 
-const valueMap = z
-  .record(preferenceKeySchema, jsonValueSchema)
-  .refine((values) => Object.keys(values).length <= PREFERENCE_KEYS_MAX, { message: `at most ${PREFERENCE_KEYS_MAX} keys` })
-  .refine((values) => Object.values(values).every((value) => jsonBytes(value) <= PREFERENCE_VALUE_MAX_BYTES), { message: `each value at most ${PREFERENCE_VALUE_MAX_BYTES} bytes` })
-  .meta({ maxProperties: PREFERENCE_KEYS_MAX });
+const boundedValueMap = (keySchema: z.ZodString) =>
+  z
+    .record(keySchema, jsonValueSchema)
+    .refine((values) => Object.keys(values).length <= PREFERENCE_KEYS_MAX, { message: `at most ${PREFERENCE_KEYS_MAX} keys` })
+    .refine((values) => Object.values(values).every((value) => jsonBytes(value) <= PREFERENCE_VALUE_MAX_BYTES), { message: `each value at most ${PREFERENCE_VALUE_MAX_BYTES} bytes` })
+    .meta({ maxProperties: PREFERENCE_KEYS_MAX });
+
+const valueMap = boundedValueMap(preferenceKeySchema);
+/** Snapshots accept any key name because a server may hold a key written by a later version (ADR-0098). */
+const snapshotValueMap = boundedValueMap(z.string());
 
 const distinct = <T extends z.ZodType<string[]>>(list: T) =>
   list.refine((values) => new Set(values).size === values.length, { message: 'entries must be distinct' }).meta({ uniqueItems: true });
@@ -80,7 +85,7 @@ const instant = z.string().datetime({ offset: true });
 const wallClock = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
 
 /** The session user's preferences. `importedAt` is the import commit instant, null before. */
-export const preferencesSnapshotSchema = z.strictObject({ values: valueMap, importedAt: instant.nullable() });
+export const preferencesSnapshotSchema = z.strictObject({ values: snapshotValueMap, importedAt: instant.nullable() });
 
 export const preferencesPatchSchema = z
   .strictObject({ set: valueMap.optional(), remove: distinct(z.array(preferenceKeySchema).max(PREFERENCE_KEYS_MAX)).optional() })

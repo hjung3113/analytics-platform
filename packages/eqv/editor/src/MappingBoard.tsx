@@ -147,6 +147,7 @@ export function MappingBoard(props: MappingBoardProps) {
     const keepFocus = (event: FocusEvent) => {
       if (event.target instanceof Node && !dialogRef.current?.contains(event.target)) (filterRef.current ?? patternRef.current)?.focus();
     };
+    // eslint-disable-next-line ap/no-raw-focusin -- A modal traps focus even if the outside arrival was a temporary hold.
     document.addEventListener('focusin', keepFocus);
     return () => document.removeEventListener('focusin', keepFocus);
   }, [modalOpen]);

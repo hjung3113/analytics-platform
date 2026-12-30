@@ -1,4 +1,5 @@
 import { useCallback, useInsertionEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { isPageHeadShown, type PageHeadPlace, type PageHeadValue } from './pageHeadState';
 
 type ControlRef = RefObject<HTMLButtonElement | null>;
@@ -42,7 +43,7 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
   /** Call while the surface is still in the document (a ref's cleanup). `owns`: the focused element is one of the head's own there. */
   const leave = useCallback((from: PageHeadPlace, owns: (active: Element) => boolean) => {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || active === document.body || !owns(active)) return;
+    if (!(active instanceof HTMLElement) || isFocusUnclaimed() || !owns(active)) return;
     const pin = active === controls.headPin.current || active === controls.linePin.current;
     const note: Left = { active, from, kind: pin ? 'pin' : active === controls.lineMenu.current ? 'menu' : 'control' };
     left.current = note;
@@ -57,7 +58,7 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     if (!note) return;
     const { active, from, kind } = note;
     const shown = active.isConnected && !active.closest('[hidden]');
-    if (!place || place === 'flow' || shown || document.activeElement !== document.body) { left.current = null; return; }
+    if (!place || place === 'flow' || shown || !isFocusUnclaimed()) { left.current = null; return; }
     // The content moves with its host, which puts its focus back itself.
     if (!active.isConnected && contentHost?.contains(active)) return;
     const pin = place === 'line' ? controls.linePin : controls.headPin;

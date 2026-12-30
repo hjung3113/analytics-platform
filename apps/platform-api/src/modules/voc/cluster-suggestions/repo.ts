@@ -77,7 +77,10 @@ export async function pairVocs(
   row: Pick<SuggestionRow, 'workspace_id' | 'voc_a_id' | 'voc_b_id'>,
   lock = false,
 ) {
-  const result = await tx.execute<PairVoc>(sql`SELECT * FROM voc.vocs
+  const result = await tx.execute<PairVoc>(sql`SELECT
+      id, workspace_id, primary_managed_system_id, reporter_id,
+      title, display_id, description_rich_content, archived_at, updated_at
+    FROM voc.vocs
     WHERE workspace_id = ${row.workspace_id} AND id IN (${row.voc_a_id}, ${row.voc_b_id})
     ORDER BY id ${lock ? sql`FOR SHARE` : sql``}`);
   return result.rows;

@@ -1,6 +1,7 @@
 // CI `changes` job (#1019): the baseline of a push to main. Prints the head SHA of the latest completed push run of ci.yml on main whose conclusion is `success`
-// (the current run and manual runs excluded), for attributing a failed batch across all commits since a green run.
-// Fail-safe: any error (token scope, API down, no usable ancestor) leaves the baseline empty; the failure summary reports that the batch range is unavailable.
+// (the current run and manual runs excluded). The baseline bounds the server diff and the failed batch summary.
+// A green push that skipped integration is a valid baseline because its own range from the preceding green push had no server input changes.
+// An unavailable baseline runs integration and leaves the failed batch range unavailable.
 // Always exits 0. Needs `actions: read` on GITHUB_TOKEN and a full-history checkout.
 //
 //   node .github/scripts/last-green-main-sha.mjs    reads GITHUB_TOKEN, GITHUB_REPOSITORY, RUN_ID, SHA, WORKFLOW (default ci.yml); prints the SHA, writes `sha=<sha>` to $GITHUB_OUTPUT
@@ -112,5 +113,7 @@ async function selfTest() {
   console.log('last-green-main-sha self-test passed');
 }
 
-if (process.argv[2] === '--self-test') await selfTest();
-else if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  if (process.argv[2] === '--self-test') await selfTest();
+  else await main();
+}

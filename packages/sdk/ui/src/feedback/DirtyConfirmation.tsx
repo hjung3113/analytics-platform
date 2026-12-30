@@ -12,6 +12,8 @@ import {
 import { buttonVariants } from '../components/Button.js';
 
 export interface DirtyConfirmationProps {
+  /** Ref to the dialog content. */
+  ref?: React.Ref<HTMLDivElement>;
   open: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -29,6 +31,7 @@ const DEFAULT_CONFIRM = '이동';
 const DEFAULT_CANCEL = '계속 작성';
 
 export function DirtyConfirmation({
+  ref,
   open,
   onConfirm,
   onCancel,
@@ -50,7 +53,7 @@ export function DirtyConfirmation({
   };
   return (
     <AlertDialog open={open} onOpenChange={(isOpen) => { if (!isOpen) { if (buttonHandled.current) buttonHandled.current = false; else onCancel(); } }}>
-      <AlertDialogContent>
+      <AlertDialogContent ref={ref}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{message}</AlertDialogDescription>

@@ -12,6 +12,7 @@
 // pattern as ../admin/analytics-areas.url-state.test.tsx); fetch mocked globally.
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { retireRefusedAnswers } from '../../../lib/query/refused-read';
 import {
   Outlet,
   RouterProvider,
@@ -316,6 +317,7 @@ describe('/voc-clusters URL state', () => {
         return fallbackFetch(input, init);
       });
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      retireRefusedAnswers(queryClient);
       queryClient.setQueryData(['voc-cluster', READABLE_ABSENT_ID], READABLE_ABSENT, {
         updatedAt: Date.now() - 60_000,
       });

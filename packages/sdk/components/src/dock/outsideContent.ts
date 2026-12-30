@@ -47,15 +47,14 @@ export function useOutsideDock(on: boolean, dock: OutsideDock, onKey: (event: Ke
   }, [on]);
 }
 
-/** Tells the host where each panel's content belongs: after each drawing, and as the places change their size without one. */
+/** Gives the host DOM geometry after layout and as a resize gesture changes it. */
 export function useOutsidePlaces({ outside, slots, groups, visible }: {
   outside: DockOutside | undefined; slots: RefObject<ReadonlyMap<string, HTMLElement>>; groups: readonly DrawnGroup[]; visible: ReadonlySet<string>;
 }) {
-  const live = useRef({ outside, groups, visible });
+  const live = useRef<{ outside: DockOutside; groups: readonly DrawnGroup[]; visible: ReadonlySet<string> } | null>(null);
   const report = useCallback(() => {
+    if (!live.current) return;
     const { outside, groups, visible } = live.current;
-    // A layout that draws its own content is not measured for this.
-    if (!outside) return;
     // From a place up: the root's own ref is set only after this has run for the first drawing.
     const base = Array.from(slots.current.values()).at(0)?.closest('[data-dock-layout]')?.getBoundingClientRect();
     if (!base) return;
@@ -70,8 +69,9 @@ export function useOutsidePlaces({ outside, slots, groups, visible }: {
   }, [slots]);
   const on = outside !== undefined;
   useLayoutEffect(() => {
-    live.current = { outside, groups, visible };
+    live.current = outside ? { outside, groups, visible } : null;
     report();
+    return () => { live.current = null; };
   }, [outside, groups, visible, report]);
   useLayoutEffect(() => {
     if (!on || typeof ResizeObserver === 'undefined') return;

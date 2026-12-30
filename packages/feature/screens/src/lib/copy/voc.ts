@@ -9,6 +9,15 @@ export const VOC_TRIAGE_SUMMARY_SECTION_LABEL = '요약 · 변경 사항';
 export const VOC_DETAIL_BODY_LABEL = '본문';
 export const VOC_DETAIL_BODY_EMPTY_LABEL = '본문 없음';
 
+export const VOC_SCREEN_INFO_COPY = {
+  title: '화면 정보',
+  screen: '화면',
+  open: '화면 열기',
+  more: '조건 더 보기',
+  less: '접기',
+  emptyValue: '값 없음',
+} as const;
+
 // #821: one string for every "server search returned nothing" surface
 // (inbox list empty state and the Evidence VOC picker listbox).
 export const VOC_SEARCH_EMPTY_LABEL = '검색 결과가 없습니다.';

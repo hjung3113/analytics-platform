@@ -1,3 +1,5 @@
+import { type Decided, fromConfirmed } from '../../../../lib/query/use-read';
+import { RereadFailedNotice, rereadFailure } from '../../../../components/RereadFailedNotice';
 import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 // VOC Cluster detail panel: detail query, role gate, Execution / Members /
 // Properties sections, CTA footer, and cross-system flow mounts.
@@ -16,6 +18,7 @@ import {
   SkeletonBlocks,
   cn,
   personFallbackLabel,
+  useRowRemoval,
 } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import * as React from 'react';
@@ -89,15 +92,17 @@ export function useClusterDetailParts({
 }): ClusterDetailParts {
   // Parts are embedded by the platform drawer; the standalone panel owns its own insets.
   const embedded = variant === 'embedded';
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useVocClusterDetail(clusterId);
+  const clusterRead = useVocClusterDetail(clusterId);
+  const { shown: data, confirmed, isPending, isFetching, error } = clusterRead;
   useHostTitle(
-    isSuccess && !isFetching && data?.id === clusterId
-      ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
+    !isFetching && confirmed?.id === clusterId
+      ? formatRecordDocumentTitle({ displayId: confirmed.display_id, title: confirmed.title })
       : null,
   );
   const presentation = data as (typeof data & VocClusterDetailPresentation) | undefined;
   const managedSystem = useManagedSystem(data?.primary_managed_system_id);
-  const { data: me } = useMeBridge();
+  const identity = useMeBridge(true);
+  const { data: me } = identity;
   const workspaceActors = useWorkspaceActors({ retry: false, staleTime: 0 });
   const actorsState = classifyActorDirectory(workspaceActors);
   const actorsById = React.useMemo<Record<string, WorkspaceActor>>(() => {
@@ -107,12 +112,19 @@ export function useClusterDetailParts({
   const ownerActor = data?.owner_user_id ? actorsById[data.owner_user_id] : undefined;
   const confirmerActor = data?.confirmed_by ? actorsById[data.confirmed_by] : undefined;
   const canMutate = me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer';
+  const writes = { cluster: clusterRead, session: { confirmed: identity.confirmed } };
+  const clusterTarget = fromConfirmed(writes, ({ cluster, session }) =>
+    cluster.id === clusterId && ['admin', 'developer'].includes(session.actor.role_level) ? cluster.id : undefined);
+  const draftTarget = confirmed?.status === 'draft' ? clusterTarget : undefined;
+  const failure = rereadFailure(clusterRead, identity);
 
   const [addVocOpen, setAddVocOpen] = useState(false);
   const [createFindingOpen, setCreateFindingOpen] = useState(false);
   const [linkFindingOpen, setLinkFindingOpen] = useState(false);
   const [requestTaskOpen, setRequestTaskOpen] = useState(false);
   const [membersExpanded, setMembersExpanded] = useState(false);
+  const addVocRef = React.useRef<HTMLButtonElement>(null);
+  const removal = useRowRemoval(addVocRef);
   const { key: requestTaskIdempotencyKey, markConsumed: markRequestTaskConsumed } =
     useIdempotencyKey();
 
@@ -121,13 +133,12 @@ export function useClusterDetailParts({
   const confirmMutation = useConfirmCluster();
   const removeMemberMutation = useRemoveClusterMember();
   const requestTaskMutation = useRequestTaskFromCluster({
-    clusterId,
     idempotencyKey: requestTaskIdempotencyKey,
     onError: (err: ApiError) => notifyError(errorMapper(err.envelope).message),
   });
   const sectionScrollRef = React.useRef<HTMLDivElement>(null);
 
-  if (isLoading) {
+  if (isPending && isFetching) {
     return {
       state: 'loading',
       title: null,
@@ -150,7 +161,7 @@ export function useClusterDetailParts({
     };
   }
 
-  if (isError || !data) {
+  if (!data) {
     const code = (error as { code?: string } | null)?.code;
     return {
       state: 'error',
@@ -185,15 +196,17 @@ export function useClusterDetailParts({
   const linkedFindings = presentation?.linked_findings ?? [];
 
   function handleConfirm() {
-    confirmMutation.mutate(clusterId, {
+    if (!draftTarget) return;
+    confirmMutation.mutate(draftTarget, {
       onSuccess: () => notifySuccess('반복 VOC가 확정되었습니다.'),
       onError: (err: ApiError) => notifyError(errorMapper(err.envelope).message),
     });
   }
 
-  function handleRemoveMember(vocId: string) {
+  function handleRemoveMember(vocId: Decided<string>) {
+    if (!draftTarget) return;
     removeMemberMutation.mutate(
-      { clusterId, vocId },
+      { cluster: draftTarget, vocId },
       {
         onSuccess: () => notifySuccess('VOC가 반복 VOC에서 제거되었습니다.'),
         onError: (err: ApiError) => notifyError(errorMapper(err.envelope).message),
@@ -230,8 +243,11 @@ export function useClusterDetailParts({
         />
         <div
           ref={sectionScrollRef}
+          tabIndex={-1}
           className={cn('min-h-0 flex-1 overflow-y-auto py-6', !embedded && 'px-6')}
         >
+          {failure && !addVocOpen && !createFindingOpen && !linkFindingOpen &&
+            <RereadFailedNotice failure={failure} detailRef={sectionScrollRef} surface="canvas" />}
           <div className="flex flex-col gap-6">
             <section data-anchor="overview" className="flex flex-col gap-3">
               <div>
@@ -323,6 +339,7 @@ export function useClusterDetailParts({
                     <Button
                       variant="default"
                       size="sm"
+                      disabled={!clusterTarget}
                       onClick={() => setCreateFindingOpen(true)}
                       data-testid="cluster-execution-create-finding"
                     >
@@ -334,7 +351,7 @@ export function useClusterDetailParts({
                     variant="outline"
                     size="sm"
                     onClick={() => setLinkFindingOpen(true)}
-                    disabled={!canMutate}
+                    disabled={!clusterTarget}
                     data-testid="cluster-link-existing-finding-button"
                   >
                     기존 Finding 연결
@@ -347,11 +364,13 @@ export function useClusterDetailParts({
                   sourceDisplayId={data.display_id}
                   evidenceSummaryDefault={vocClusterEvidenceSummaryDefault(data)}
                   isSubmitting={requestTaskMutation.isPending}
+                  canSubmit={clusterTarget !== undefined}
                   source={{ type: 'voc_cluster', id: clusterId }}
                   leave={leave}
                   onClose={closeRequestTaskDraft}
                   onSubmit={(values) => {
-                    requestTaskMutation.mutate(values, {
+                    if (!clusterTarget) return;
+                    requestTaskMutation.mutate({ cluster: clusterTarget, body: values }, {
                       onSuccess: () => {
                         markRequestTaskConsumed();
                         setRequestTaskOpen(false);
@@ -372,9 +391,11 @@ export function useClusterDetailParts({
                 <PanelSectionTitle>멤버 VOC ({members.length})</PanelSectionTitle>
                 {canMutate && data.status === 'draft' && (
                   <Button
+                    ref={addVocRef}
                     variant="outline"
                     size="sm"
-                    onClick={() => setAddVocOpen(true)}
+                    disabled={!draftTarget}
+                      onClick={() => setAddVocOpen(true)}
                     data-testid="cluster-add-voc-button"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -400,20 +421,24 @@ export function useClusterDetailParts({
                     ? undefined
                     : 'overflow-hidden rounded-md border border-border-subtle bg-surface-card'}
                 >
-                  {(membersExpanded ? members : members.slice(0, 4)).map((member, i, visible) => (
-                    <VocClusterMemberRow
+                  {(membersExpanded ? members : members.slice(0, 4)).map((member, i, visible) => {
+                    const vocId = fromConfirmed({ detail: { confirmed } }, ({ detail }) =>
+                      detail.members?.find((entry) => entry.voc_id === member.voc_id)?.voc_id);
+                    return <VocClusterMemberRow
                       key={member.voc_id}
                       member={member}
                       embedded={embedded}
                       last={i === visible.length - 1}
                       canRemove={canMutate && data.status === 'draft'}
-                      onRemove={() => handleRemoveMember(member.voc_id)}
+                      removeDisabled={draftTarget === undefined || vocId === undefined}
+                      onRemove={() => { if (vocId) handleRemoveMember(vocId); }}
+                      removeButtonRef={removal.control(member.voc_id)}
                       isRemoving={
                         removeMemberMutation.isPending &&
-                        removeMemberMutation.variables?.vocId === member.voc_id
+                        removeMemberMutation.variables?.vocId.value === member.voc_id
                       }
-                    />
-                  ))}
+                    />;
+                  })}
                   {members.length > 4 && (
                     <div className={cn('border-t border-border-subtle', !embedded && 'px-4')}>
                       <Button
@@ -509,7 +534,7 @@ export function useClusterDetailParts({
                   variant={linkedFindings.length > 0 ? 'secondary' : 'default'}
                   size="sm"
                   onClick={handleConfirm}
-                  disabled={confirmMutation.isPending}
+                  disabled={!draftTarget || confirmMutation.isPending}
                   data-testid="cluster-confirm-button"
                 >
                   확정
@@ -527,6 +552,7 @@ export function useClusterDetailParts({
                   variant={linkedFindings.length > 0 ? 'secondary' : 'outline'}
                   size="sm"
                   onClick={() => setCreateFindingOpen(true)}
+                  disabled={!clusterTarget}
                   data-testid="cluster-create-finding-button"
                 >
                   Finding 생성
@@ -537,6 +563,7 @@ export function useClusterDetailParts({
                   variant={linkedFindings.length > 0 ? 'secondary' : 'outline'}
                   size="sm"
                   onClick={() => setRequestTaskOpen(true)}
+                  disabled={!clusterTarget}
                   data-testid="cluster-request-task-button"
                 >
                   Task 요청
@@ -554,6 +581,8 @@ export function useClusterDetailParts({
         {canMutate && (
           <AddVocModal
             open={addVocOpen}
+            writeTarget={draftTarget}
+            failure={failure}
             clusterId={clusterId}
             onClose={() => setAddVocOpen(false)}
           />
@@ -563,6 +592,9 @@ export function useClusterDetailParts({
         {canMutate && (
           <CreateFindingFromClusterModal
             open={createFindingOpen}
+            writeTarget={clusterTarget}
+            confirmedMembers={confirmed?.members}
+            failure={failure}
             cluster={data}
             onClose={() => setCreateFindingOpen(false)}
           />
@@ -571,7 +603,8 @@ export function useClusterDetailParts({
           <LinkExistingFindingModal
             managedSystemId={data.primary_managed_system_id}
             open={linkFindingOpen}
-            clusterId={clusterId}
+            writeTarget={clusterTarget}
+            failure={failure}
             onClose={() => setLinkFindingOpen(false)}
           />
         )}

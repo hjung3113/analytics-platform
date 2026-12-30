@@ -63,7 +63,7 @@ describe('reserved prefix (decision 3)', () => {
 
 describe('closed defaults (decision 2)', () => {
   it('a declared capability without meta is sensitive, session-only, without Admin bypass, for admin and developer only', () => {
-    expect(registry.meta(ANNOTATE)).toEqual({ sensitive: true, adminModuleBypass: 'none', sessionOnly: true, tokenOnly: false, declared: true });
+    expect(registry.meta(ANNOTATE)).toEqual({ sensitive: true, adminModuleBypass: 'none', sessionOnly: true, tokenOnly: false, grantScope: 'workspace', declared: true });
     expect(registry.declared(ANNOTATE)).toMatchObject({ displayName: ANNOTATE, roleLevels: ['admin', 'developer'] });
     expect(registry.excludesRole(ANNOTATE, 'user')).toBe(true);
     expect(registry.excludesRole(ANNOTATE, 'developer')).toBe(false);

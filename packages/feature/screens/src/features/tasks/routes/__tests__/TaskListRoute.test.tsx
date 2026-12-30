@@ -2,6 +2,7 @@ import { getTask, listTasks } from '../../../../lib/api';
 import { getMilestone } from '../../../../lib/api/milestones';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
 import { ApiError } from '../../../../lib/api/types';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { TaskDetailPanel } from '../../../../test/host-adapters/features/tasks/components/TaskDetailPanel';
@@ -152,6 +153,26 @@ function priorityTaskDetail(priority: TaskDetailDto['priority']): TaskDetailDto 
 }
 
 describe('TaskListRoute display ids', () => {
+  it('keeps Task rows withdrawn after a refused reread followed by an outage and remount', async () => {
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const view = render(<QueryClientProvider client={client}><TaskListRoute /></QueryClientProvider>);
+    await screen.findByText('TASK-1000');
+    const getTasks = vi.mocked(listTasks).getMockImplementation();
+    vi.mocked(listTasks).mockRejectedValueOnce(new ApiError(403, { code: 'permission.denied', message: 'denied' }));
+    await act(() => client.refetchQueries({ queryKey: ['tasks'] }));
+    vi.mocked(listTasks).mockRejectedValue(new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' }));
+    try {
+      await act(() => client.refetchQueries({ queryKey: ['tasks'] }));
+      view.unmount();
+      render(<QueryClientProvider client={client}><TaskListRoute /></QueryClientProvider>);
+      await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
+      expect(screen.queryByText('TASK-1000')).toBeNull();
+      expect(client.getQueriesData({ queryKey: ['tasks'] }).every(([, data]) => data === undefined)).toBe(true);
+    } finally {
+      if (getTasks) vi.mocked(listTasks).mockImplementation(getTasks);
+    }
+  });
   it.each([
     ['backlog', 'login'],
     ['backlog', 'lookingUp'],
@@ -440,9 +461,8 @@ describe('TaskListRoute display ids', () => {
   });
 
   it('keeps a non-permission task detail failure unavailable', async () => {
-    vi.mocked(getTask).mockRejectedValueOnce(
-      new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
-    );
+    const failure = new ApiError(500, { code: 'internal.unexpected', message: 'server failed' });
+    vi.mocked(getTask).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
     renderWithClient(
       <TaskDetailPanel
         taskId="10000000-0000-0000-0000-000000000001"
@@ -737,7 +757,8 @@ describe('Task detail Milestone row (#514 B3b)', () => {
       message: 'milestone not found',
     });
     vi.mocked(getMilestone).mockReturnValueOnce(request);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createFeatureQueryClient();
+    queryClient.setDefaultOptions({ queries: { retry: false } });
     queryClient.setQueryData(['milestone', MILESTONE_ID], milestoneFixture(), { updatedAt: 0 });
     renderTaskDetailPanel(queryClient);
 
@@ -760,7 +781,8 @@ describe('Task detail Milestone row (#514 B3b)', () => {
     vi.mocked(getTask).mockResolvedValueOnce(taskDetailFixture(null, MILESTONE_ID));
     vi.mocked(getMilestone).mockClear();
     vi.mocked(getMilestone).mockResolvedValueOnce(milestoneFixture());
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createFeatureQueryClient();
+    queryClient.setDefaultOptions({ queries: { retry: false } });
     renderTaskDetailPanel(queryClient);
 
     const row = await milestoneRow();
@@ -792,7 +814,7 @@ describe('Task detail Milestone row (#514 B3b)', () => {
       await expect(request).rejects.toBe(denied);
       await refetch;
     });
-    expect(queryClient.getQueryData(['milestone', MILESTONE_ID])).toEqual(milestoneFixture());
+    expect(queryClient.getQueryData(['milestone', MILESTONE_ID])).toBeUndefined();
     await waitFor(() => {
       expect(within(row).getByText('—')).toBeInTheDocument();
       expect(within(row).queryByText(cachedIdentity)).not.toBeInTheDocument();

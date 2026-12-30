@@ -1,7 +1,7 @@
 import type { FileAttachBatchDecision, FileAttachBatchDropZoneOptions, FileAttachBatchReceipt, FileAttachStagedBatch } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, type Text, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed, useFocusHome, useRowRemoval } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
@@ -172,7 +172,11 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const { lang, tx } = useI18n();
   const listLabelId = useId();
   const logs = kind === 'logs';
-  const upload = useRef<HTMLDivElement>(null);
+  // «다시 선택» and the rows leave when pressed; this part stays.
+  const home = useFocusHome<HTMLDivElement>();
+  const upload = home.ref;
+  const listRef = useRef<HTMLUListElement>(null);
+  const removal = useRowRemoval(listRef);
   const restoreFocus = useRef(false);
   const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
     ...batch.lookup(id), id, name: batch.label(index),
@@ -185,14 +189,13 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
     restoreFocus.current = false;
     const region = upload.current;
     if (stagedCount || !region || region.closest('[hidden]')) return;
-    if (region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    if (!isFocusUnclaimed(region.ownerDocument) && region.ownerDocument.activeElement !== region) return;
     const rows = region.querySelector<HTMLUListElement>('ul[tabindex="0"]');
     const chooser = region.querySelector<HTMLButtonElement>('[role="group"] button:not(:disabled):not([aria-disabled="true"])');
     (rows ?? chooser ?? stepHeading.current)?.focus();
-  }, [checking, stagedCount, stepHeading]);
+  }, [checking, stagedCount, stepHeading, upload]);
 
-  return <>
-    <div ref={upload} className="contents">
+  return <div className="grid min-w-0 gap-4 outline-hidden" {...home}>
       <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
         accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
         label={logs ? filesText.logDrop : filesText.materialDrop}
@@ -204,28 +207,26 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         } } : { onBatchUploaded: batch.onReady })}
         generation={batch.generation} notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection}
         onCancel={batch.onCancel} onReset={batch.reset} />
-    </div>
     {batch.stagedNotice && <p role="status" className="t-caption text-text-secondary">{tx(batch.stagedNotice)}</p>}
     {stagedCount > 0 && <>
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(stagedCount, lang)))}</p>
-        <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
+        <ul ref={listRef} aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
           {displayedRows.map(({ id, name, size, selectedName }) =>
             <WorkspaceFileRow key={id} id={id} name={name} displayName={selectedName} size={size}
-              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
-                disabled={locked || batch.checking} onClick={event => {
+              action={<Button ref={removal.control(id)} type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(selectedName ?? name))}
+                // Marked, not disabled, while the remaining logs are checked again: a disabled button could not take the focus of the removed row.
+                disabled={locked} aria-disabled={batch.checking || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={event => {
+                  if (batch.checking) return;
                   const button = event.currentTarget;
-                  if (button.ownerDocument.activeElement === button) {
-                    restoreFocus.current = true;
-                    if (stagedCount > 1) button.closest('ul')?.focus();
-                  }
+                  if (button.ownerDocument.activeElement === button) restoreFocus.current = true;
                   batch.remove(id);
                 }}><X className="size-4" aria-hidden /></Button>} />)}
         </ul>
       </div>
       <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(logs ? filesText.clearLogBatch : filesText.clearBatch)}</Button>
     </>}
-  </>;
+  </div>;
 }
 
 export function FileRefusals({ rows, label, kind }: { rows: Refusal[]; label(index: number): string; kind: AttachmentKind }) {

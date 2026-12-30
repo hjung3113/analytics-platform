@@ -1261,6 +1261,23 @@ it.each([
   expect(chooser).toHaveFocus();
 });
 
+it('moves focus across middle, last and only staged documents to the chooser (#5063)', async () => {
+  mount();
+  await ready();
+  pick('.pdf', ['spec-a.pdf', 'spec-b.pdf', 'spec-c.pdf']);
+  const staged = await screen.findByRole('list', { name: '선택한 파일 3개' });
+  const removeB = within(staged).getByRole('button', { name: 'spec-b.pdf 선택에서 제거' });
+  removeB.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getByRole('button', { name: 'spec-c.pdf 선택에서 제거' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getByRole('button', { name: 'spec-a.pdf 선택에서 제거' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(staged).not.toBeInTheDocument();
+  const chooser = within(screen.getByRole('group', { name: '자료 파일 끌어 놓기' })).getByRole('button', { name: '파일 선택' });
+  expect(chooser).toHaveFocus();
+});
+
 it.each(['remove', 'next'] as const)('keeps staged logs when %s is attempted during a folder read', async action => {
   const inspections = vi.fn();
   const uploads = vi.fn();
@@ -1320,7 +1337,12 @@ it.each(['remove', 'replace'] as const)('repairs a mixed edited log draft by %s 
   const staged = await screen.findByRole('list', { name: '선택한 파일 3개' });
   within(staged).getByRole('button', { name: `${logNames[0]} 선택에서 제거` }).focus();
   await userEvent.keyboard('{Enter}');
-  expect(staged).toHaveFocus();
+  // The remaining logs are checked again meanwhile: the next row's button has the focus and presses nothing.
+  const next = within(staged).getByRole('button', { name: `${logNames[1]} 선택에서 제거` });
+  expect(next).toHaveFocus();
+  expect(next).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getAllByRole('listitem')).toHaveLength(2);
 
   const cancel = button('취소');
   if (repair === 'replace') cancel.focus();
@@ -1801,4 +1823,23 @@ it('submits the current admitted registration kind', async () => {
   await waitFor(() => expect(button('등록')).toBeEnabled());
   click('등록');
   await waitFor(() => expect(actions.map(action => action.input)).toEqual([expect.objectContaining({ modelId, kind: 'redevelopment' })]));
+});
+
+it.each([
+  ['staged documents', '.pdf', 'spec.pdf', '다시 선택', false],
+  ['staged logs', '.gz,.zip', logNames[0]!, '선택한 파일 모두 지우기', false],
+  ['documents that were not taken', '.pdf', 'spec.pdf', '다시 선택', true],
+] as const)('keeps the focus of the button that clears %s in the attachments, one Tab before the file chooser (#4971)', async (_what, accept, name, label, failed) => {
+  mount(failed ? { uploadOverride: file => ({ ...saved(null), data: { id: 'not-a-receipt', name: file, size: 9, mimeType: 'application/pdf' } }) } : {});
+  await ready();
+  if (accept !== '.pdf') click('다음');
+  pick(accept, [name]);
+  const clear = await screen.findByRole('button', { name: label });
+  clear.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(clear).not.toBeInTheDocument();
+  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
+  expect(document.activeElement?.contains(button('파일 선택'))).toBe(true);
+  await userEvent.tab();
+  expect(button('파일 선택')).toHaveFocus();
 });

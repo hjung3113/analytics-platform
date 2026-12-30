@@ -9,11 +9,10 @@ const FINDING = '77777777-7777-4777-8777-777777777777';
 
 vi.mock('../../../hooks/useVocClusterDetail', () => ({
   useVocClusterDetail: () => ({
-    isLoading: false,
-    isError: false,
-    isSuccess: true,
+    isPending: false,
+    failed: false,
     isFetching: false,
-    data: {
+    shown: {
       id: 'c1',
       display_id: 'CLU-1',
       title: 'Cluster title',
@@ -44,7 +43,7 @@ vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: [] }),
 }));
 vi.mock('../../../../../lib/api/me', () => ({
-  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } } }),
+  useMeBridge: () => ({ data: { actor: { role_level: 'admin' } }, confirmed: { actor: { role_level: 'admin' } } }),
 }));
 
 function EmbeddedDetail() {

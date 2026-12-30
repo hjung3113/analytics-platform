@@ -3,7 +3,7 @@ import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useFailurePlace, useHostPlatformOptional } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 
 type Props = { render?: () => ReactNode };
 type InnerProps = { children: ReactNode } & { onError?: (error: unknown) => string; resetKey: string };

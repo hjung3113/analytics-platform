@@ -46,6 +46,7 @@ export function ArchiveConfirmButton({
           <Button
             type="button"
             variant="destructive"
+            disabled={disabled}
             onClick={() => {
               setOpen(false);
               onConfirm();

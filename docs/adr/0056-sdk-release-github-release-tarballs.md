@@ -18,7 +18,7 @@
   - Tailwind 클래스 스캔(`@source`)은 dist 안의 JS를 본다.
 - **원본 manifest는 그대로다.** 저장소의 `package.json`은 지금처럼 `private`·소스 `exports`다. 이것은 workspace 개발과 FeedbackOps의 `@ap/ui` git 태그 소비가 쓴다. 배포용 manifest는 릴리스 준비 스크립트가 복사본에서 만든다.
 - **소비자:** 쓰는 패키지와 그 형제 peer 전부를 Release URL로 직접 의존한다. `@ap/*` `overrides`는 두지 않는다(2026-10-26 보충, #806). 소비자 조건(`@tiptap/*` 고정, auto-animate 패치)은 [소비 안내](../../packages/sdk/CHANGELOG.md)에 둔다.
-- **게이트:** 깨끗한 외부 소비자가 HTTP URL로 Release tarball을 설치해 타입 검사·빌드·테스트를 통과해야 한다(ADR-0044 ②③). 실행 대상과 명령은 [CI의 Platform static](../../.github/workflows/ci.yml)에서 `SDK release tarballs and outside consumer` 단계를 따른다. 같은 job의 `SDK public API snapshots`는 패키지 빌드가 만든 `.d.ts`를 읽는다.
+- **게이트:** 깨끗한 외부 소비자가 HTTP URL로 Release tarball을 설치해 타입 검사·빌드·테스트를 통과해야 한다(ADR-0044 ②③). 실행 대상과 명령은 [CI의 `SDK release tarballs and outside consumer` 단계](../../.github/workflows/ci.yml)와 [패키지 경계의 CI 배치](../integration/platform-packages.md#6-경계-강제와-도구)를 따른다. `Platform static`의 `SDK public API snapshots`는 패키지 빌드가 만든 `.d.ts`를 읽는다.
 - **변경 기록·API 기준선:** PR의 변경 조각은 [SDK 변경 기록 지침](../../packages/sdk/AGENTS.md)을 따르고, 릴리스의 변경 기록·기준선 갱신과 태그 조건은 [릴리스 절차](../../.agents/conductor/lead.md#slice-close)를 따른다.
 - **업로드:** 릴리스 때 콘덕터가 태그와 함께 Release를 만들고 tarball을 올린다(사용자 위임 2026-10-20). 사내 미러가 필요하면 같은 다섯 파일과 체크섬을 옮긴다(#151).
 

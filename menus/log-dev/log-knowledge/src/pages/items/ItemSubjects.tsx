@@ -3,7 +3,7 @@ import { commonMessages, itemMessages } from '../../messages';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isAppRelativePath } from '@ap/contracts';
 import { useI18n, PlatformLink, usePlatform } from '@ap/kernel';
-import { Button, Input, StatusBadge } from '@ap/ui';
+import { Button, Input, StatusBadge, useRowRemoval } from '@ap/ui';
 import { ITEM_PUBLISH_PERMISSION, type ItemSubject } from '../../endpoints';
 import { SpecSelect } from '../spec/SpecControls';
 import { useSubjectPickerSpec } from './useSubjectData';
@@ -41,6 +41,10 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   const { tx } = useI18n();
   const allowed = can(ITEM_PUBLISH_PERMISSION), query = useSubjectPickerSpec(modelId, allowed);
   const [search, setSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Without a specification there is no search; the title of the list always stands.
+  const listTitle = useRef<HTMLHeadingElement>(null);
+  const removal = useRowRemoval({ get current() { return searchRef.current ?? listTitle.current; } });
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   const malformed = !!data && (!Array.isArray(data.modules) || !Array.isArray(data.events));
   const spec = malformed ? null : data;
@@ -64,7 +68,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
   return <section aria-label={tx(itemMessages.selectTargets)} className="grid gap-3 rounded-md border border-border-subtle p-3">
     <div className="flex items-center gap-3"><h3 className="text-sm font-semibold">{tx(itemMessages.selectTargets)}</h3><span role="status" className="text-xs text-text-secondary">{picks.length} / {SUBJECT_LIMIT}</span></div>
     <section aria-label={tx(itemMessages.selectedTargets(picks.length))} className="grid gap-2">
-      <h4 className="text-sm font-semibold">{tx(itemMessages.selectedTargets(picks.length))}</h4>
+      <h4 ref={listTitle} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-sm font-semibold">{tx(itemMessages.selectedTargets(picks.length))}</h4>
       <ul className="grid gap-2">{picks.map(p => {
         const node = nodes.get(pickId(p)), subject = subjects?.find(s => s.targetKind === p.kind && s.targetKey === p.key);
         const gone = subject?.state === 'gone' || !!spec && !node;
@@ -72,7 +76,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
           <div className="grid grid-cols-[minmax(0,5rem)_auto_minmax(0,1fr)_minmax(0,8rem)_auto] items-center gap-1">
           <SubjectText text={p.key} className="t-mono min-w-0 truncate" /><StatusBadge tone="neutral">{p.kind === 'module' ? tx(itemMessages.module) : 'Event'}</StatusBadge><SubjectText text={node?.name ?? subject?.targetName ?? '—'} className="min-w-0 truncate text-sm" />
           <SpecSelect hideLabel label={`${p.key} ${tx(itemMessages.relationship)}`} value={p.relation} disabled={disabled || !allowed} options={Object.entries(SUBJECT_RELATION_LABEL).map(([value, label]) => ({ value, label: tx(label) }))} onChange={value => onChange(setPickRelation(picks, pickId(p), value === 'context' ? 'context' : 'about'))} />
-          <Button type="button" size="sm" variant="secondary" disabled={disabled || !allowed} aria-label={`${p.key} ${tx(itemMessages.remove)}`} onClick={() => onChange(removePick(picks, pickId(p)))}>{tx(itemMessages.remove)}</Button>
+          <Button ref={removal.control(pickId(p))} type="button" size="sm" variant="secondary" disabled={disabled || !allowed} aria-label={`${p.key} ${tx(itemMessages.remove)}`} onClick={() => onChange(removePick(picks, pickId(p)))}>{tx(itemMessages.remove)}</Button>
           </div>
           {gone && <p className="flex flex-wrap items-center gap-1 text-xs text-text-secondary"><StatusBadge tone="warning">{tx(commonMessages.targetGone)}</StatusBadge><span>{tx(itemMessages.removeMissingTarget)}</span></p>}
         </li>;
@@ -83,7 +87,7 @@ export function SubjectPicker({ modelId, picks, onChange, disabled = false, subj
       : !response ? <p role="status">{tx(itemMessages.loadingTargets)}</p>
       : malformed || response.outcome !== 'ok' ? <OutcomeView response={malformed ? { ...response, outcome: 'error', data: null } : response} onRetry={query.refetch} compact emptyText={tx(itemMessages.noReleasedSpec)}>{() => null}</OutcomeView>
       : !spec ? <p role="status" className="text-sm text-text-secondary">{tx(itemMessages.noReleasedSpec)}</p>
-      : <><label htmlFor={`${uid}-search`} className="text-sm">{tx(itemMessages.searchTargets)}</label><Input id={`${uid}-search`} value={search} onChange={e => setSearch(e.target.value)} disabled={disabled} />
+      : <><label htmlFor={`${uid}-search`} className="text-sm">{tx(itemMessages.searchTargets)}</label><Input ref={searchRef} id={`${uid}-search`} value={search} onChange={e => setSearch(e.target.value)} disabled={disabled} />
         <div className="max-h-64 overflow-auto">{tree.length ? branch(tree) : <p role="status" className="text-sm text-text-muted">{tx(itemMessages.noSearchResults)}</p>}</div></>}
     <p role="status" aria-live="polite" aria-label={tx(itemMessages.searchResultCount)} className="text-xs text-text-secondary">{spec ? tx(itemMessages.targetMatches(matches)) : ''}</p>
     {capped && <p role="status" className="text-xs text-text-secondary">{tx(itemMessages.targetLimit)}</p>}

@@ -15,6 +15,7 @@ import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { useQueryReadResult } from '../../../../lib/query/use-read';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
@@ -45,6 +46,7 @@ import { Flag } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { VocAreaFilterSelect } from '../VocAreaFilterSelect';
+import { PanelContent } from './PanelContent';
 import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
@@ -85,6 +87,7 @@ export interface VocTriageScreenProps {
   processedCount?: number;
   onProcessed?: (delta: 1 | -1) => void;
   me?: MeResponse | null;
+  confirmedMe?: MeResponse | null;
   onAdvanceVoc?: (id: string | null) => void;
   onSelectVoc: (id: string) => void;
   onTabChange: (tab: TriageTab) => void;
@@ -124,13 +127,6 @@ function PanelFrame({ className, tab, children }: {
   return <div ref={ref} tabIndex={-1} className={cn('outline-hidden', className)}>{children}</div>;
 }
 
-/** Draws no box of its own. Hands the focus to the panel frame when its content goes away with it. */
-function PanelContent({ children }: { children: React.ReactNode }): React.ReactElement {
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusHandOver(ref);
-  return <div ref={ref} className="contents">{children}</div>;
-}
-
 export function VocTriageScreen({
   panelDrafts,
   ownWrites: sharedOwnWrites,
@@ -154,6 +150,7 @@ export function VocTriageScreen({
   processedCount = 0,
   onProcessed,
   me,
+  confirmedMe = me,
   onAdvanceVoc,
   onSelectVoc,
   onTabChange,
@@ -169,13 +166,16 @@ export function VocTriageScreen({
   const [publicUpdateSession, setPublicUpdateSession] = useState<PublicUpdateSession | null>(null);
   const publicUpdateSessionRef = useRef<PublicUpdateSession | null>(null);
   const queryClient = useQueryClient();
-  const publicUpdateDetailQuery = useVocDetail(publicUpdateSession?.vocId ?? null);
+  const publicUpdateId = publicUpdateSession?.vocId ?? null;
+  const publicUpdateDetailQuery = useVocDetail(publicUpdateId);
+  const publicUpdateRead = useQueryReadResult(publicUpdateDetailQuery, { queryKey: vocDetailQueryKey(publicUpdateId) });
   const publicUpdateVoc =
     publicUpdateDetailQuery.data !== undefined &&
     'description_rich_content' in publicUpdateDetailQuery.data
       ? (publicUpdateDetailQuery.data as VocDetailEnvelope)
       : null;
-  const mayPublishPublicUpdate = canUsePublicComposer(me);
+  const mayPublishPublicUpdate = canUsePublicComposer(confirmedMe);
+  const retainPublicUpdate = canUsePublicComposer(me) || me === undefined;
   const closePublicUpdate = useCallback((sessionId?: number): void => {
     if (sessionId !== undefined && publicUpdateSessionRef.current?.id !== sessionId) return;
     publicUpdateSessionRef.current = null;
@@ -190,7 +190,7 @@ export function VocTriageScreen({
   const publicUpdateDialogOpen =
     publicUpdateSession !== null &&
     pendingFocus === null &&
-    mayPublishPublicUpdate &&
+    retainPublicUpdate &&
     (keepPublicUpdateOnStatusChange ||
       publicUpdateDetailQuery.isPending ||
       publicUpdateDetailQuery.isFetching ||
@@ -407,7 +407,7 @@ export function VocTriageScreen({
   }, [publicUpdateSession]);
   useEffect(() => {
     if (publicUpdateSession === null) return;
-    if (!mayPublishPublicUpdate) {
+    if (!retainPublicUpdate) {
       closePublicUpdate(publicUpdateSession.id);
       return;
     }
@@ -448,7 +448,7 @@ export function VocTriageScreen({
   }, [
     closePublicUpdate,
     keepPublicUpdateOnStatusChange,
-    mayPublishPublicUpdate,
+    retainPublicUpdate,
     publicUpdateDetailQuery.data?.reporter_facing_status,
     publicUpdateDetailQuery.isFetching,
     publicUpdateDetailQuery.isPending,
@@ -494,7 +494,7 @@ export function VocTriageScreen({
         voc={publicUpdateVoc}
         me={me}
         submissionBlocked={
-          !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
+          !mayPublishPublicUpdate || !publicUpdateRead.confirmed || !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
         }
         initialNextStatus="reviewing"
         initialDraftDoc={initialDraftDoc}
@@ -657,24 +657,27 @@ export function VocTriageScreen({
           >
             <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
               <DetailPanelReadingColumn data-testid="triage-panel-column">
+                {/* Two keys: the content that leaves has to unmount to hand the focus over. */}
                 {selectedSummary !== null ? (
-                  <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
-                    <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
-                      <span className="font-mono text-xs text-text-muted tabular-nums">
-                        {selectedSummary.display_id}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <VocHeaderActions
-                          vocId={selectedSummary.id}
-                          displayId={selectedSummary.display_id}
-                        />
-                        <DetailPanelFullscreenToggle />
+                  <PanelContent key="summary">
+                    <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
+                      <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
+                        <span className="font-mono text-xs text-text-muted tabular-nums">
+                          {selectedSummary.display_id}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <VocHeaderActions
+                            vocId={selectedSummary.id}
+                            displayId={selectedSummary.display_id}
+                          />
+                          <DetailPanelFullscreenToggle />
+                        </div>
                       </div>
+                      <SummaryPermissionBody data={selectedSummary} />
                     </div>
-                    <SummaryPermissionBody data={selectedSummary} />
-                  </div>
+                  </PanelContent>
                 ) : panelVoc !== null ? (
-                  <PanelContent>
+                  <PanelContent key="detail">
                     <TriagePanel
                       voc={panelVoc}
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}

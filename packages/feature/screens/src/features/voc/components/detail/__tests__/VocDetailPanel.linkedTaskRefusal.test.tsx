@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FullFindingDetail } from '../../../../findings/components/FindingDetail/FullFindingDetail';
 import { shortId } from '../../../../../lib/identity';
 import { shouldRetryQuery } from '../../../../../lib/query/query-client';
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import { useVocDetailPanelController } from '../useVocDetailPanelController';
 import { DETAIL_ENVELOPE, ME_RESPONSE } from './_fixtures';
 
@@ -152,6 +153,7 @@ describe('VOC detail linked Task refusal shared cache', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: 0 } },
     });
+    retireRefusedAnswers(queryClient);
 
     const vocMount = render(
       <QueryClientProvider client={queryClient}>

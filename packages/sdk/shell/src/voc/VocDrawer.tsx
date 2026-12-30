@@ -1,12 +1,15 @@
 import { useLatestRef } from '../latestRef';
-import { X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
+import { LoadingBlock } from '@ap/components';
 import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
-import { ShellBoundary } from '../frame/ShellBoundary';
+import { ScreenPartImportError, ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
+
+// Read on the first open: it brings the focus rules of a list whose rows go, which the start does not need.
+const VocChips = lazy(() => import('./VocChips').catch((error: unknown) => { throw new ScreenPartImportError(error); }));
 
 const TEXT = {
   ko: { title: 'VOC 등록', close: '닫기', chips: '첨부할 화면 정보', remove: '제거', question: '작성 중인 내용을 버릴까요?', discard: '버리기', keep: '계속 작성', draft: '작성 중' },
@@ -14,8 +17,7 @@ const TEXT = {
 } as const;
 
 type Session = { frozen: VocFreezeInput; removed: ReadonlySet<string>; dirty: boolean };
-/** `chip` carries the id of the chip whose remove button takes focus. */
-type FocusTarget = { to: 'rail' | 'heading' | 'continue'; n: number } | { to: 'chip'; id: string; n: number };
+type FocusTarget = { to: 'rail' | 'heading' | 'continue'; n: number };
 /** `owner` is the Kernel session the draft belongs to; `activation` is the detail slot counter at the time the drawer was shown; `gen` counts the ended drafts, so callbacks of a gone Compose can be told apart.
  * `pending` is an error-report session waiting behind the discard question of a dirty draft (#606); `submittedTraces` holds the trace id of every error report that was filed and whose error screen is still alive: one receipt per error, so a later ordinary submission or another error's report keeps it. */
 type State = { owner: unknown; gen: number; activation: number; session: Session | null; visible: boolean; confirming: boolean; focus: FocusTarget | null; pending: VocFreezeInput | null; submittedTraces: ReadonlySet<string> };
@@ -68,15 +70,7 @@ function reducer(state: State, action: Action): State {
     // Another right panel took the position: the draft and its Context stay mounted behind `hidden`.
     // The confirmation it was asking is abandoned, and so is the report waiting behind it.
     case 'hide': return state.visible ? { ...state, visible: false, confirming: false, pending: null } : state;
-    // The removed button leaves the DOM: focus goes to the next chip, else the previous one, else the heading (06 §26).
-    case 'removeChip': {
-      if (state.session === null) return state;
-      const ids = freezeVocContext(state.session.frozen, state.session.removed).items.map(item => item.id);
-      const at = ids.indexOf(action.id);
-      const neighbour = at === -1 ? undefined : ids[at + 1] ?? ids[at - 1];
-      const focus = at === -1 ? state.focus : neighbour === undefined ? focusOn(state, 'heading') : { to: 'chip' as const, id: neighbour, n: (state.focus?.n ?? 0) + 1 };
-      return { ...state, focus, session: { ...state.session, removed: new Set(state.session.removed).add(action.id) } };
-    }
+    case 'removeChip': return state.session === null ? state : { ...state, session: { ...state.session, removed: new Set(state.session.removed).add(action.id) } };
     case 'dirty': return state.session === null || state.session.dirty === action.dirty ? state : { ...state, session: { ...state.session, dirty: action.dirty } };
   }
 }
@@ -146,11 +140,6 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   useEffect(() => { if (stale) dispatch({ type: 'hide' }); }, [stale]);
   useEffect(() => {
     if (state.focus === null) return;
-    if (state.focus.to === 'chip') {
-      const id = state.focus.id;
-      Array.from(document.getElementById(panelId)?.querySelectorAll<HTMLElement>('[data-chip-id]') ?? []).find(button => button.dataset.chipId === id)?.focus();
-      return;
-    }
     if (state.focus.to === 'rail' && opener.current?.isConnected) { opener.current.focus(); return; }
     const target = state.focus.to === 'rail' ? railButton : state.focus.to === 'heading' ? heading : keepButton;
     target.current?.focus();
@@ -214,31 +203,24 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
       </div>
     </header>
     {context !== null && <div className={cn('flex min-h-0 flex-1 flex-col', !expanded && 'overflow-y-auto')}>
-      <section aria-label={text.chips} className="shrink-0 border-b border-border-subtle px-4 py-2">
-        <p className="mb-1 text-caption text-text-muted">{text.chips}</p>
-        <ul className="flex flex-wrap gap-1.5">
-          {context.items.map(item => <li key={item.id} className="min-w-0 max-w-full">
-            <button type="button" data-chip-id={item.id} aria-label={`${item.label}: ${item.value} ${text.remove}`} onClick={() => voc.removeChip(item.id)}
-              className="inline-flex max-w-full items-center gap-1 rounded-pill border border-border-default bg-surface-card px-2 py-0.5 text-caption hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-              <span className="text-text-muted">{item.label}</span><span className="min-w-0 truncate">{item.value}</span><X className="size-3 shrink-0" aria-hidden />
-            </button>
-          </li>)}
-        </ul>
-      </section>
-      {voc.confirming && <div role="alert" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-4 py-3">
-        <p className="mb-2 text-sm">{text.question}</p>
-        <div className="flex gap-2">
-          <Button type="button" variant="destructive" size="sm" onClick={voc.drop}>{text.discard}</Button>
-          <Button ref={voc.keepButton} type="button" variant="outline" size="sm" onClick={voc.keepWriting}>{text.keep}</Button>
-        </div>
-      </div>}
-      <div className="min-h-0 flex-1"><DetailPanelReadingColumn>
-        <TransientOverlayScope active={voc.visible}>
-          <ShellBoundary key={voc.generation}>
-            <slot.Compose key={voc.generation} context={context} onSubmitted={voc.onSubmitted} onCancel={voc.onCancel} onDirtyChange={voc.onDirtyChange} />
-          </ShellBoundary>
-        </TransientOverlayScope>
-      </DetailPanelReadingColumn></div>
+      {/* The form waits for the chips: what goes with the VOC must be there to see and remove before it can be sent. */}
+      <ShellBoundary><Suspense fallback={<div className="p-4"><LoadingBlock rows={4} height={240} /></div>}>
+        <VocChips voc={voc} items={context.items} label={text.chips} remove={text.remove} />
+        {voc.confirming && <div role="alert" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-4 py-3">
+          <p className="mb-2 text-sm">{text.question}</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="destructive" size="sm" onClick={voc.drop}>{text.discard}</Button>
+            <Button ref={voc.keepButton} type="button" variant="outline" size="sm" onClick={voc.keepWriting}>{text.keep}</Button>
+          </div>
+        </div>}
+        <div className="min-h-0 flex-1"><DetailPanelReadingColumn>
+          <TransientOverlayScope active={voc.visible}>
+            <ShellBoundary key={voc.generation}>
+              <slot.Compose key={voc.generation} context={context} onSubmitted={voc.onSubmitted} onCancel={voc.onCancel} onDirtyChange={voc.onDirtyChange} />
+            </ShellBoundary>
+          </TransientOverlayScope>
+        </DetailPanelReadingColumn></div>
+      </Suspense></ShellBoundary>
     </div>}
   </aside>;
 }

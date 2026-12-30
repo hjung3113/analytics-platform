@@ -42,8 +42,8 @@ describe('useProgressNotes', () => {
       wrapper: makeQueryWrapper(),
     });
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]?.items).toHaveLength(1);
+    await waitFor(() => expect(result.current.confirmed).toBeDefined());
+    expect(result.current.shown?.pages[0]?.items).toHaveLength(1);
     expect(listFindingComments).toHaveBeenCalledWith('f1', expect.objectContaining({}));
   });
 
@@ -58,7 +58,7 @@ describe('useProgressNotes', () => {
     const list = renderHook(() => useProgressNotesList({ kind: 'finding', id: 'f1' }), {
       wrapper,
     });
-    await waitFor(() => expect(list.result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(list.result.current.confirmed).toBeDefined());
     expect(listFindingComments).toHaveBeenCalledTimes(1);
 
     const create = renderHook(() => useCreateProgressNote({ kind: 'finding', id: 'f1' }), {

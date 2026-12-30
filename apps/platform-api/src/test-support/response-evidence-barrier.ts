@@ -7,8 +7,8 @@ export async function waitForResponseEvidenceWaiters(
   count: number,
   request: Promise<{ statusCode: number }>,
 ): Promise<void> {
-  // Both queue barriers must fail before Vitest's 5s test timeout, so finally
-  // can release the blocker and drain requests before fixture teardown starts.
+    // Both queue barriers must fail before the test timeout (15s in this workspace, `tooling/test-support/test-limits.mjs`), so finally
+    // can release the blocker and drain requests before fixture teardown starts.
   const deadline = Date.now() + 1500;
   const completed = request.then((response): never => {
     throw new Error(`Request completed with ${response.statusCode} before evidence lock barrier`);

@@ -617,8 +617,11 @@ describe('/admin/permissions/requests', () => {
       fireEvent.change(screen.getByLabelText(/^사유/), { target: { value: 'old review' } });
       fireEvent.click(screen.getByTestId('permission-decision-submit'));
       if (failedRead) {
-        await screen.findByText('요청 상세를 불러오지 못했습니다. 다시 확인해 주세요.');
-        expect(screen.queryByTestId('permission-decision-section')).not.toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+        expect(screen.getByTestId('permission-decision-section')).toBeInTheDocument();
+        expect(within(screen.getByTestId('permission-request-detail-panel')).getByText(REQUESTS[0].reason)).toBeVisible();
+        expect(screen.getByTestId('permission-decision-submit')).toBeDisabled();
+        fireEvent.click(screen.getByTestId('permission-decision-submit'));
       } else {
         await screen.findByText('latest ask');
         expect(screen.getByLabelText(/^사유/)).toHaveValue('');
@@ -1326,45 +1329,61 @@ describe('/admin/permissions/requests', () => {
     expect(decisionPosts()).toHaveLength(0);
   });
 
-  test('AC-7 keeps self-approval enabled and handles a backend denial while workspace settings fail or remain unresolved', async () => {
+  test('AC-7 blocks self-approval while workspace settings fail or remain unresolved, and handles a backend denial once allowed', async () => {
     for (const selfApprovalPolicy of ['error', 'pending'] as const) {
       installFetch({
         actorId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
         selfApprovalPolicy,
-        decision: {
-          status: 403,
-          body: { code: 'permission.denied', message: 'self-approval denied' },
-        },
       });
       renderRoute();
       await waitFor(() =>
         expect(screen.getByTestId('permission-decision-section')).toBeInTheDocument(),
       );
-      expect(screen.getByRole('radio', { name: '승인' })).toBeEnabled();
-      fireEvent.click(screen.getByRole('radio', { name: '승인' }));
-      await waitFor(() =>
-        expect(screen.getByTestId('self-approval-audit-capture')).toBeInTheDocument(),
-      );
-      fireEvent.change(screen.getByLabelText(/정책 근거/), {
-        target: { value: 'policy-8' },
-      });
-      fireEvent.change(screen.getByLabelText(/동료 검토자 부재 사유/), {
-        target: { value: 'reviewer absence' },
-      });
-      fireEvent.click(screen.getByTestId('permission-decision-submit'));
-
-      await waitFor(() => expect(decisionPosts()).toHaveLength(1));
-      const [, init] = present(decisionPosts()[0]);
-      expect(JSON.parse(init.body as string)).toEqual({
-        expected_revision: 7,
-        self_approval: {
-          policy_citation: 'policy-8',
-          peer_reviewer_absence: 'reviewer absence',
-        },
-      });
-      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('권한이 없습니다.'));
+      if (selfApprovalPolicy === 'error') {
+        await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+        expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument();
+      } else {
+        expect(screen.getByText('직접 승인 정책을 확인하는 중입니다.')).toBeInTheDocument();
+      }
+      expect(screen.getByRole('radio', { name: '승인' })).toBeDisabled();
+      expect(decisionPosts()).toHaveLength(0);
       cleanup();
     }
+
+    installFetch({
+      actorId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+      selfApprovalPolicy: 'allowed',
+      decision: {
+        status: 403,
+        body: { code: 'permission.denied', message: 'self-approval denied' },
+      },
+    });
+    renderRoute();
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: '승인' })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('radio', { name: '승인' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('self-approval-audit-capture')).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText(/정책 근거/), {
+      target: { value: 'policy-8' },
+    });
+    fireEvent.change(screen.getByLabelText(/동료 검토자 부재 사유/), {
+      target: { value: 'reviewer absence' },
+    });
+    fireEvent.click(screen.getByTestId('permission-decision-submit'));
+
+    await waitFor(() => expect(decisionPosts()).toHaveLength(1));
+    const [, init] = present(decisionPosts()[0]);
+    expect(JSON.parse(init.body as string)).toEqual({
+      expected_revision: 7,
+      self_approval: {
+        policy_citation: 'policy-8',
+        peer_reviewer_absence: 'reviewer absence',
+      },
+    });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('권한이 없습니다.'));
   });
 
   test('re-mints the Idempotency-Key after a successful decision', async () => {

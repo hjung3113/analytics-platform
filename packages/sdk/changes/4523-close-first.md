@@ -1,0 +1,4 @@
+| 다음 릴리스 (#4523) | `@ap/kernel`, `@ap/shell` | 탭의 첫 화면 닫기를 위한 [Kernel 계약](../../../docs/contract/kernel/06-05-tab-work.md#탭에-남는-작업)을 추가했다. | 호스트는 `useMainTab().canCloseFirst(id)`와 `closeFirst(id)`를 쓴다. 첫 화면의 마운트 키는 `useFirstScreenKey()`로 읽는다. 메뉴가 할 일은 없다. |
+| 다음 릴리스 (#4523) | `@ap/shell` | 화면이 둘 이상인 탭에서 첫 카드의 ×나 도크 탭의 Delete로 첫 화면을 닫을 수 있다. 이어받는 화면은 작업을 유지하고, 뒤로 가면 이전 배치가 돌아온다. | 기존 메뉴는 Shell의 닫기 동작을 그대로 쓴다. |
+| 다음 릴리스 (#4523) | `@ap/kernel`, `@ap/shell` | 첫 화면 닫기와 뒤로·앞으로 가기에서 남는 화면의 포커스와 카드 스크롤을 이어 간다. 탭 복제는 현재 배치를 복사한다. | 셸 호스트는 `@ap/kernel/host`의 `recordPlace`와 `drawnPane`으로 화면의 기록 자리와 카드 역할을 오갈 수 있다. 기존 메뉴에서 바꿀 코드는 없다. |
+| 다음 릴리스 (#4523) | `@ap/kernel`, `@ap/shell` | 뒤로·앞으로 가기에서 작업 표시와 본문 건너뛰기는 남은 화면을 따른다. 첫 페이지 교체 시 제목 포커스를 복구하고, 포커스를 받은 쌓인 카드를 공용 스크롤 영역에 보인다. | `useMainTab().focusRequest.place`는 화면의 기록 자리다. 카드 ID가 필요하면 현재 배치에 `drawnPane`을 적용한다. |
