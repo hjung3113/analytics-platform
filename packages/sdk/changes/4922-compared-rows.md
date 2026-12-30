@@ -1,1 +1,0 @@
-| 다음 릴리스 (#4922) | `@ap/components` | `Timeline`에 `rowValues`, `formatTimes`, `ticks`, `gapName`, `rowKey`를 추가했다. `TimelineOverlay`의 `segments` 윤곽도 `dash`를 받는다. 막대를 고른 뒤 첫 방향키는 고른 자리에서 시작한다. | 행 ID로 값과 비중을 넘기고, 이름 있는 축은 눈금과 구간 문구를 함께 선언한다. 행마다 같은 자리를 찾으려면 막대 ID에서 비교 키를 돌려준다. 기존 호출은 그대로 쓴다. |

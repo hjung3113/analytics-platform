@@ -74,8 +74,8 @@ DialogOverlay | const | const DialogOverlay: React.ForwardRefExoticComponent<Omi
 DialogPortal | const | const DialogPortal: React.FC<DialogPrimitive.DialogPortalProps>
 DialogTitle | const | const DialogTitle: React.ForwardRefExoticComponent<Omit<DialogPrimitive.DialogTitleProps & React.RefAttributes<HTMLHeadingElement>, "ref"> & React.RefAttributes<HTMLHeadingElement>>
 DialogTrigger | const | const DialogTrigger: React.ForwardRefExoticComponent<DialogPrimitive.DialogTriggerProps & React.RefAttributes<HTMLButtonElement>>
-DirtyConfirmation | function | function DirtyConfirmation({ open, onConfirm, onCancel, title, message, confirmLabel, cancelLabel, confirmBlock, }: @ap/ui#DirtyConfirmationProps): React.JSX.Element
-DirtyConfirmationProps | interface | interface DirtyConfirmationProps { cancelLabel?: string; confirmBlock?: { reasons: string; summary: string; }; confirmLabel?: string; message?: string; onCancel: () => void; onConfirm: () => void; open: boolean; title?: string; }
+DirtyConfirmation | function | function DirtyConfirmation({ ref, open, onConfirm, onCancel, title, message, confirmLabel, cancelLabel, confirmBlock, }: @ap/ui#DirtyConfirmationProps): React.JSX.Element
+DirtyConfirmationProps | interface | interface DirtyConfirmationProps { cancelLabel?: string; confirmBlock?: { reasons: string; summary: string; }; confirmLabel?: string; message?: string; onCancel: () => void; onConfirm: () => void; open: boolean; ref?: React.Ref<HTMLDivElement>; title?: string; }
 Dot | function | function Dot({ tone, className }: { className?: string; tone: @ap/ui#Tone; }): import("react").JSX.Element
 DropdownMenu | const | const DropdownMenu: React.FC<DropdownMenuPrimitive.DropdownMenuProps>
 DropdownMenuCheckboxItem | const | const DropdownMenuCheckboxItem: React.ForwardRefExoticComponent<Omit<DropdownMenuPrimitive.DropdownMenuCheckboxItemProps & React.RefAttributes<HTMLDivElement>, "ref"> & React.RefAttributes<HTMLDivElement>>
@@ -95,6 +95,8 @@ DropdownMenuTrigger | const | const DropdownMenuTrigger: React.ForwardRefExoticC
 EmptyState | function | function EmptyState({ icon, title, body, action, size, density, padding, className, }: @ap/ui#EmptyStateProps): React.JSX.Element
 EmptyStateProps | interface | interface EmptyStateProps { action?: React.ReactNode; body?: string; className?: string; density?: 'compact' | 'default'; icon?: React.ReactNode; padding?: 'default' | 'wide'; size?: 'lg' | 'md' | 'sm'; title: string; }
 FORM_SURFACE_MESSAGES | const | const FORM_SURFACE_MESSAGES: { consequence: { en: string; ko: string; }; discard: { en: string; ko: string; }; keep: { en: string; ko: string; }; saving: { en: string; ko: string; }; title: { en: string; ko: string; }; }
+Fact | function | function Fact({ children, font, className, }: { children: React.ReactNode; className?: string; font?: 'inherit' | 'mono'; }): React.ReactElement
+FactLine | function | function FactLine({ children, className }: { children: React.ReactNode; className?: string; }): React.ReactElement
 FieldLabel | function | function FieldLabel({ messages, appearance, required, requiredMark, requiredText, tone, tip, children, className, ...props }: @ap/ui#FieldLabelProps): React.JSX.Element
 FieldLabelProps | interface | interface FieldLabelProps extends React.ComponentPropsWithoutRef<typeof @ap/ui#Label> { appearance?: 'default' | 'section'; children: React.ReactNode; messages?: { help?: (tip: string) => string; }; required?: boolean; requiredMark?: 'asterisk' | 'text'; requiredText?: string; tip?: string; tone?: 'default' | 'secondary'; }
 FieldList | function | function FieldList({ children, className, layout }: @ap/ui#FieldListProps): React.JSX.Element
@@ -125,6 +127,8 @@ GroupedSelectionPreset | type | type GroupedSelectionPreset = { description: str
 HoverCard | const | const HoverCard: React.FC<HoverCardPrimitive.HoverCardProps>
 HoverCardContent | const | const HoverCardContent: React.ForwardRefExoticComponent<Omit<HoverCardPrimitive.HoverCardContentProps & React.RefAttributes<HTMLDivElement>, "ref"> & React.RefAttributes<HTMLDivElement>>
 HoverCardTrigger | const | const HoverCardTrigger: React.ForwardRefExoticComponent<HoverCardPrimitive.HoverCardTriggerProps & React.RefAttributes<HTMLAnchorElement>>
+IconButton | const | const IconButton: React.ForwardRefExoticComponent<@ap/ui#IconButtonProps & React.RefAttributes<HTMLButtonElement>>
+IconButtonProps | interface | interface IconButtonProps extends Omit<@ap/ui#ButtonProps, 'disabledReason' | OwnedProps> { 'aria-label'?: never; 'aria-labelledby'?: never; asChild?: never; disabled?: never; disabledReason?: string; label: string; loading?: never; shortcut?: string; title?: never; }
 ImeEnterGuard | interface | interface ImeEnterGuard { isComposingEnter: (event: KeyboardEvent) => boolean; onCompositionEnd: (event: SyntheticEvent) => void; onCompositionStart: () => void; onKeyDown: (event: KeyboardEvent<HTMLFormElement>) => void; }
 InfoTip | function | function InfoTip({ label, children, descriptionId, className, ...rest }: @ap/ui#InfoTipProps): React.JSX.Element
 InfoTipProps | interface | interface InfoTipProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-describedby' | 'aria-label' | 'children' | 'type'> { children: React.ReactNode; descriptionId?: string; label: string; }
@@ -144,6 +148,12 @@ ListShell | function | function ListShell({ toolbar, list, tabs, detailPanel, cl
 ListShellProps | interface | interface ListShellProps { className?: string; detailPanel?: React.ReactNode; list: React.ReactNode; tabs?: React.ReactNode; toolbar?: @ap/ui#ShellHeaderProps; }
 ListSortButton | function | function ListSortButton({ messages, options, value, defaultValue, onChange, className, }: @ap/ui#ListSortButtonProps): React.JSX.Element
 ListSortButtonProps | interface | interface ListSortButtonProps { className?: string; defaultValue: string; messages?: { sort?: string; }; onChange: (next: string) => void; options: @ap/ui#SortOption[]; value: string; }
+ListTable | function | function ListTable({ label, busyLabel, columns, openColumn, gridClassName, rowSize, 'data-testid': testId, children, }: ListTableProps): React.JSX.Element
+ListTableCell | function | function ListTableCell({ column, layout, textSize, className, children }: ListTableCellProps): React.JSX.Element
+ListTableColumn | interface | interface ListTableColumn { columnAt?: 'never' | ListTableBreakpoint; id: string; label: string; placement?: string; }
+ListTableLoadingRow | function | function ListTableLoadingRow({ children }: { children: React.ReactNode; }): React.JSX.Element
+ListTableLowerLine | function | function ListTableLowerLine({ until, className, children, }: { children: React.ReactNode; className?: string; until: ListTableBreakpoint; }): React.JSX.Element
+ListTableRow | const | const ListTableRow: React.ForwardRefExoticComponent<ListTableRowProps & React.RefAttributes<HTMLElement>>
 ListTabs | function | function ListTabs({ messages, tabs, activeTab, onTabChange, ariaLabel, align, className, maxVisible, }: @ap/ui#ListTabsProps): React.ReactElement
 ListTabsProps | interface | interface ListTabsProps { activeTab?: string; align?: 'end' | 'start'; ariaLabel?: string; className?: string; maxVisible?: number; messages?: Partial<{ current: (label: string) => string; more: string; next: string; previous: string; }>; onTabChange?: (next: string) => void; tabs: @ap/ui#ListToolbarTab[]; }
 ListToolbar | function | function ListToolbar({ title, tabs, activeTab, onTabChange, tabsAriaLabel, tabsMaxVisible, action, className, }: @ap/ui#ListToolbarProps): React.JSX.Element
@@ -235,7 +245,7 @@ SkeletonRows | function | function SkeletonRows({ count, size, appearance }: @ap
 SkeletonRowsProps | interface | interface SkeletonRowsProps { appearance?: 'default' | 'panel'; count: number; size: 'compact' | 'regular'; }
 SortOption | interface | interface SortOption { label: string; value: string; }
 StatusBadge | function | function StatusBadge({ tone, children, dot, variant, className }: { children: ReactNode; className?: string; dot?: boolean; tone: @ap/ui#Tone; variant?: 'outline' | 'soft'; }): import("react").JSX.Element
-StatusBadgeAppearance | type | type StatusBadgeAppearance = 'compact' | 'compact-identity' | 'compact-outline' | 'link' | 'reporter' | 'severity' | 'task'
+StatusBadgeAppearance | type | type StatusBadgeAppearance = 'compact' | 'compact-identity' | 'compact-outline' | 'link' | 'plain' | 'reporter' | 'severity' | 'task'
 StatusBadgeFrame | function | function StatusBadgeFrame({ appearance, ariaLabel, tone, children, indicator, dot, textClassName, tintClassName, className, style, token, }: @ap/ui#StatusBadgeFrameProps): React.JSX.Element
 StatusBadgeFrameProps | interface | interface StatusBadgeFrameProps { appearance: @ap/ui#StatusBadgeAppearance; ariaLabel?: string; children: React.ReactNode; className?: string; dot?: boolean; indicator?: React.ReactNode; style?: React.CSSProperties; textClassName?: string; tintClassName?: string; token?: string; tone?: @ap/ui#StatusBadgeTone; }
 StatusBadgeTone | type | type StatusBadgeTone = 'danger' | 'internal-doing' | 'internal-done' | 'internal-todo' | 'muted' | 'success' | 'warning'
@@ -287,18 +297,22 @@ WorkbenchShellProps | interface | interface WorkbenchShellProps { children: Reac
 applyMotionPreference | function | function applyMotionPreference(preference: @ap/contracts#MotionPreference): void
 badgeVariants | const | const badgeVariants: (props?: ({ variant?: "default" | "destructive" | "outline" | "secondary" | null | undefined; } & import("class-variance-authority/types").ClassProp) | undefined) => string
 buttonVariants | const | const buttonVariants: (props?: ({ size?: "icon-sm" | "icon-xs" | "lg" | "md" | "sm" | "toolbar" | null | undefined; variant?: "default" | "destructive" | "ghost" | "link" | "navigation" | "outline" | "secondary" | "toggle" | null | undefined; } & import("class-variance-authority/types").ClassProp) | undefined) => string
+canTakeFocus | function | function canTakeFocus<T extends Element>(element: T | null | undefined): element is T
 cn | function | function cn(...inputs: ClassValue[]): string
 copyText | function | function copyText(text: string): Promise<boolean>
 createDecisionUndoToastAction | function | function createDecisionUndoToastAction({ kind, onUndo, label }: @ap/ui#CreateDecisionUndoToastActionOptions): @ap/ui#DecisionUndoToastAction
 disambiguateLabels | function | function disambiguateLabels(entries: readonly { readonly id: string; readonly text: string; }[], options?: undefined | { readonly shouldSuffix?: ((entry: { readonly id: string; readonly text: string; }) => boolean) | undefined; readonly suffix?: ((id: string, groupIds: readonly string[]) => string) | undefined; }): string[]
 disambiguatePersonLabels | function | function disambiguatePersonLabels(entries: readonly @ap/contracts#PersonLabelOption[]): string[]
 isDevelopment | function | function isDevelopment(): boolean
+isFocusUnclaimed | function | function isFocusUnclaimed(doc?: Document): boolean
 isMacPlatform | function | function isMacPlatform(): boolean
 isProductionEnv | function | function isProductionEnv(meta: { env?: { PROD?: boolean; }; }, g: { process?: { env?: { NODE_ENV?: string; }; }; }): boolean
 isToastTarget | function | function isToastTarget(target: EventTarget | null): boolean
+listenForFocusClaim | function | function listenForFocusClaim(doc: Document, listener: (target: Element, held: boolean) => void): () => void
 motionScroll | function | function motionScroll(element: Element, write: () => void): void ; function motionScroll(element: HTMLElement, method: 'scrollBy' | 'scrollTo', position: Omit<ScrollToOptions, 'behavior'>, ownsMotion: () => boolean): () => void ; function motionScroll(element: HTMLElement, method: 'scrollBy' | 'scrollTo', position: Omit<ScrollToOptions, 'behavior'>): void
 navDrillAffordance | const | const navDrillAffordance: "grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-text-primary"
 navRowVariants | function | function navRowVariants({ active, collapsed, inset, feature, inert }?: { active?: boolean; collapsed?: boolean; feature?: boolean; inert?: boolean; inset?: boolean; }): string
+notifyFocusLayoutSettled | function | function notifyFocusLayoutSettled(doc?: Document): void
 parseMotionPreference | function | function parseMotionPreference(value: unknown): @ap/contracts#MotionPreference | undefined
 personFallbackLabel | function | function personFallbackLabel({ id, displayName, email, pending, unavailableText, }: { displayName?: null | string | undefined; email?: null | string | undefined; id?: null | string | undefined; pending?: boolean | undefined; unavailableText?: string | undefined; }): string
 personLabel | function | function personLabel(member: @ap/contracts#GroupMember, among?: readonly @ap/contracts#GroupMember[]): string
@@ -312,6 +326,7 @@ requiredDecisionReasonError | function | function requiredDecisionReasonError(va
 richContentPlainText | function | function richContentPlainText(doc: @ap/ui#TipTapDoc): string
 samePersonLoginId | function | function samePersonLoginId(a: null | string | undefined, b: null | string | undefined): boolean
 setBrowserMotionPreference | function | function setBrowserMotionPreference(preference: @ap/contracts#MotionPreference): void
+setLastFocusHolder | function | function setLastFocusHolder(choose: () => HTMLElement | null, doc?: Document): () => void
 shortcutLabel | function | function shortcutLabel(key: string): string
 shortestUniqueIdSuffix | function | function shortestUniqueIdSuffix(id: string, groupIds: readonly string[]): string
 subscribeMotion | function | function subscribeMotion(listener: () => void): () => void
@@ -320,6 +335,7 @@ useDetailPanelContent | function | function useDetailPanelContent(node: ReactNod
 useDetailPanelEscape | function | function useDetailPanelEscape(onClose: () => void): (event: React.KeyboardEvent<HTMLElement>) => void
 useDetailPanelSlot | function | function useDetailPanelSlot(options?: { localExpansion?: boolean; onSuperseded?: (takeover: { sameScope: boolean; }) => void; reveal?: unknown; scope?: string; }): HTMLElement | null
 useDetailPanelSlotHost | function | function useDetailPanelSlotHost(): { activation: number; expanded: boolean; open: boolean; ref: (host: HTMLElement | null) => void; setSurfaceVisible: (visible: boolean) => void; toggle: () => void; }
+useFocusHome | function | function useFocusHome<T extends HTMLElement>(): { readonly onBlur: (event: FocusEvent<T>) => void; readonly onFocus: (event: FocusEvent<T>) => void; readonly ref: import("react").RefObject<T | null>; readonly tabIndex: -1; }
 useFormSurface | function | function useFormSurface<T>({ values, defaults, dirty: declaredDirty, validate, onSubmitAttempt, onSubmit, onClose, onRouteDiscard, modal, active, disabledReason, leaves, }: @ap/ui#FormSurfaceOptions<T>): { clearError: (field: Extract<keyof T, string>) => void; clearErrors: () => void; confirmation: import("react").JSX.Element; dirty: boolean; errors: Partial<Record<Extract<keyof T, string>, string>>; formProps: { noValidate: boolean; onCompositionEnd: (event: import("react").SyntheticEvent) => void; onCompositionStart: () => void; onKeyDown: (event: KeyboardEvent<HTMLFormElement>) => void; onKeyDownCapture: (event: KeyboardEvent<HTMLFormElement>) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; ref: (node: HTMLFormElement | null) => void; }; markSaved: () => void; onOpenAutoFocus: (event: Event) => void; onOpenChange: (open: boolean) => void; pending: boolean; requestExit: (proceed?: (() => void) | undefined) => void; setServerErrors: (errors: Partial<Record<Extract<keyof T, string>, string>>) => void; submitProps: { disabledReason: SubmitBlock | undefined; pending: boolean; }; }
 useHorizontalOverflow | function | function useHorizontalOverflow<TViewport extends HTMLElement, TObserved extends HTMLElement = HTMLElement>(viewportRef: React.RefObject<TViewport | null>, { contentKey, observeRef, onResize }: UseHorizontalOverflowOptions<TObserved>): HorizontalOverflowState
 useImeEnterGuard | function | function useImeEnterGuard(): @ap/ui#ImeEnterGuard
@@ -327,6 +343,7 @@ useIsTruncated | function | function useIsTruncated<T extends HTMLElement>(ref: 
 useListMotion | function | function useListMotion(): RefCallback<HTMLElement>
 useMotionPreference | function | function useMotionPreference(): @ap/contracts#MotionPreference
 useMovableHost | function | function useMovableHost({ enabled, tag, className, restoreFocus, onRelease }: { className?: string; enabled: boolean; onRelease?: () => void; restoreFocus?: boolean; tag?: 'div' | 'span'; }): { adopt: (parent: HTMLElement | null) => (() => void) | undefined; captureFocus: () => HTMLElement | undefined; host: HTMLElement | null; }
+useRowRemoval | function | function useRowRemoval(fallback?: RefObject<HTMLElement | null>, generation?: unknown): { confirmation: (id: unknown) => RefCallback<HTMLElement>; control: (id: unknown) => RefCallback<HTMLElement>; }
 useSurfacePaused | function | function useSurfacePaused(): boolean
 useValidatedSubmit | function | function useValidatedSubmit<TValues>({ validate, onValid, }: @ap/ui#UseValidatedSubmitOptions<TValues>): @ap/ui#UseValidatedSubmitResult<TValues>
 validateLines | function | function validateLines(text: string, rule: @ap/ui#LineValidationRule, { maxLines, maxLinesMessage }: @ap/ui#ValidateLinesOptions): @ap/ui#LineValidationError[]
@@ -346,9 +363,14 @@ FormSurfaceSubmitProps | type | type FormSurfaceSubmitProps = Omit<ComponentProp
 GroupedSelectionCommonProps | type | type GroupedSelectionCommonProps = { 'aria-label': string; announceSelection?: boolean; density?: 'comfortable' | 'compact'; groups: readonly @ap/ui#GroupedSelectionGroup[]; hideDisabled?: boolean; messages?: Partial<@ap/ui#GroupedSelectionMessages & @ap/ui#GroupedSelectionOptionMessages>; searchPlaceholder?: string; }
 HorizontalOverflowState | interface | interface HorizontalOverflowState { canScrollLeft: boolean; canScrollRight: boolean; }
 LegacyVariant | type | type LegacyVariant = 'primary' | 'subtle'
+ListTableBreakpoint | type | type ListTableBreakpoint = '2xl' | '4xl'
+ListTableCellProps | interface | interface ListTableCellProps { children?: React.ReactNode; className?: string; column: string; layout?: 'column' | 'fact' | 'facts'; textSize?: 'inherit' | 'small'; }
+ListTableProps | interface | interface ListTableProps { 'data-testid'?: string; busyLabel?: string | undefined; children: React.ReactNode; columns: readonly @ap/ui#ListTableColumn[]; gridClassName: string; label: string; openColumn?: string; rowSize?: 'one-line' | 'two-line'; }
+ListTableRowProps | interface | interface ListTableRowProps { 'data-testid'?: string; children: React.ReactNode; className?: string; name?: readonly { column: string; includeLabel?: boolean; }[]; onSelect?: (() => void) | undefined; selected?: boolean; selectionBarTestId?: string; }
 MOTION_PREFERENCES | const | const MOTION_PREFERENCES: readonly [ "follow", "on", "reduce" ]
 MentionOptions | interface | interface MentionOptions { label: (actorId: string) => null | string | undefined; }
 MultiComboboxBaseProps | interface | interface MultiComboboxBaseProps { 'aria-describedby'?: string; 'aria-invalid'?: React.AriaAttributes['aria-invalid']; className?: string; clearAction?: { label: string; onClear: () => void; }; clearAllLabel: string; density?: 'compact' | 'default'; disabled?: boolean; emptyText: string; error?: string; getLabel?: (value: string) => string; hasMore?: boolean; id?: string; listboxLabel: string; loading?: boolean; loadingText: string; maxVisibleChips?: number; moreLabel: string; onLoadMore?: () => void; onRetry?: () => void; onSearchChange?: (search: string) => void; onValuesChange: (values: string[]) => void; options: readonly @ap/ui#MultiComboboxOption[]; placeholder?: string; removeLabel: (label: string) => string; retryLabel: string; search?: string; searchPlaceholder?: string; selectedSummaryLabel: (count: number) => string; values: readonly string[]; }
+OwnedProps | type | type OwnedProps = 'aria-label' | 'aria-labelledby' | 'asChild' | 'disabled' | 'loading' | 'title'
 PopoverContentPadding | type | type PopoverContentPadding = 'compact' | 'default' | 'none'
 PopoverContentProps | interface | interface PopoverContentProps extends React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> { padding?: PopoverContentPadding; }
 RadioGroupAppearance | type | type RadioGroupAppearance = 'default' | 'segmented'
