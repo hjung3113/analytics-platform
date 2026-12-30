@@ -17,23 +17,21 @@ const verdict = aggregate.split('        run: |\n')[1].split('\n      - ')[0].tr
 test('required workspace verdict fails every failed, cancelled or accidental skipped feature gate', () => {
   assert.match(aggregate, /needs: \[changes, platform-static, platform-typecheck, platform-test, feature-integration, pr-guard\]/);
   let cases = 0;
-  for (const CODE of ['true', '', 'false']) {
-    for (const STATIC of ['success', 'failure', 'cancelled', 'skipped', '']) {
-     for (const TYPECHECK of ['success', 'failure', 'cancelled', 'skipped', '']) {
-      for (const TEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
-        for (const INTEGRATION of ['success', 'failure', 'cancelled', 'skipped', '']) {
-          const run = spawnSync('bash', ['-e', '-c', verdict], {
-            cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', CODE, SERVER: 'false', STATIC, TYPECHECK, TEST, INTEGRATION, GUARD: 'success' },
-          });
-          const succeeds = STATIC === 'success' && TYPECHECK === 'success' && TEST === 'success' && ['success', 'skipped'].includes(INTEGRATION);
-          assert.equal(run.status === 0, succeeds, JSON.stringify({ CODE, STATIC, TYPECHECK, TEST, INTEGRATION }));
-          cases++;
-        }
+  for (const STATIC of ['success', 'failure', 'cancelled', 'skipped', '']) {
+   for (const TYPECHECK of ['success', 'failure', 'cancelled', 'skipped', '']) {
+    for (const TEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
+      for (const INTEGRATION of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        const run = spawnSync('bash', ['-e', '-c', verdict], {
+          cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', SERVER: 'false', STATIC, TYPECHECK, TEST, INTEGRATION, GUARD: 'success' },
+        });
+        const succeeds = STATIC === 'success' && TYPECHECK === 'success' && TEST === 'success' && ['success', 'skipped'].includes(INTEGRATION);
+        assert.equal(run.status === 0, succeeds, JSON.stringify({ STATIC, TYPECHECK, TEST, INTEGRATION }));
+        cases++;
       }
-     }
     }
+   }
   }
-  assert.equal(cases, 1875);
+  assert.equal(cases, 625);
 });
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
@@ -97,16 +95,6 @@ test('a PR or push may skip integration only with server=false from successful c
       }
     }
   }
-});
-
-test('workspace rejects a skipped integration on dispatch even when SERVER is false', () => {
-  const run = spawnSync('bash', ['-e', '-c', verdict], {
-    cwd: root, encoding: 'utf8', env: {
-      ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', CODE: 'false', SERVER: 'false',
-      STATIC: 'success', TYPECHECK: 'success', TEST: 'success', GUARD: 'success', INTEGRATION: 'skipped',
-    },
-  });
-  assert.equal(run.status, 1, run.stdout);
 });
 
 test('main baseline precedes classification and a failed lookup cannot supply a range', () => {

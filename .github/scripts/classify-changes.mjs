@@ -6,7 +6,7 @@
 //   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs, outside-consumer check and upgrade gate read
 //         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, .nvmrc, root package.json, lockfile,
 //         workspace yaml, the packed SDK READMEs and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
-//   server 'false' only when a known, non-empty PR or last-green-main push diff has no API integration inputs.
+//   server 'false' only for a PR with code=false, and when a known, non-empty PR or last-green-main push diff has no API integration inputs.
 //   bundle 'false' only for a pull request whose every changed file is one the app's real bundle does not read (isBundleInput); 'true' builds
 //         that bundle on the PR and judges its start-up size, which main push always does (#4665).
 //   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
@@ -300,7 +300,7 @@ function changedNames(range, cwd) {
   return null;
 }
 
-/** Changed files for the event, or null when the base is unknown (new branch, force-push), git fails or a name is quoted (changedNames). */
+/** Changed files for the event, or null when the base is unknown (no baseline, or a commit this checkout lacks), git fails or a name is quoted (changedNames). */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
@@ -338,7 +338,7 @@ function main() {
   try {
     ({ result, files, sdk, arch, bundle } = run(process.env, cwd));
     const serverFiles = event === 'push' ? changedFiles({ event, before: baseline, sha }, cwd) : files;
-    server = serverChanged({ event, files: serverFiles }, cwd);
+    server = result.code === 'false' ? 'false' : serverChanged({ event, files: serverFiles }, cwd);
   } catch (error) {
     process.stderr.write(`classify-changes: ${error.stack ?? error}\n`);
     if (event !== 'push') {
@@ -674,6 +674,13 @@ async function selfTest() {
     check('git push: missing green baseline runs', push('', frontend), pushOutputs(T));
     check('git push: failed baseline diff runs', push('de'.repeat(20)), pushOutputs(T));
     check('git push: empty green diff runs', push(frontend), pushOutputs(T));
+    // A documents-only PR skips the suite although the setup rule and the API's `ops` input match these paths.
+    const runbook = commit('runbook and issue form', ['ops/platform-api/docs/release/a.md', '.github/ISSUE_TEMPLATE/work.md']);
+    const documents = lines(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
+      cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, EVENT: 'pull_request', BASE: clean, HEAD: runbook, GITHUB_OUTPUT: '' },
+    })).filter((line) => /^(code|server)=/.test(line));
+    check('git pr: documents only → code=false server=false', documents, ['code=false', 'server=false']);
     const oddlyNamed = commit('quoted name from green A', ['docs/a "b".md']);
     const following = commit('clean change after quoted name', ['docs/following.md']);
     const greenAfterSkip = await findBaseline({
