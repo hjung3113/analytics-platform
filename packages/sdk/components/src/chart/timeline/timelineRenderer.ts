@@ -73,6 +73,7 @@ export type TimelineState = {
   nameOf: (row: number) => string;
   /** The numbers of the rows that head a group, and what they say beside its name. */
   headings: readonly number[]; headingTexts: (heading: GroupHeading) => { count: string; toggle: string }; onFold: (groupId: string) => void;
+  keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
@@ -84,6 +85,8 @@ export type TimelineState = {
     /** A second line above a row's name when it is tall enough. */
     nameNotes?: ReadonlyMap<string, string>;
     plotNotes?: ReadonlyMap<string, string>;
+    /** Group counts already present in the plot note can give their gutter space to the name. */
+    groupCountsInPlot?: boolean;
     tickLines?: boolean;
     thinSegments?: boolean;
     selectedOutline?: ThemeColorToken;
@@ -454,7 +457,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       own.label.style.width = `${gutter}px`;
       const { label, button, chevron, name, count } = own, texts = state.headingTexts(heading), mark = JSON.stringify([top, size, heading.folded, whole, short, texts]);
       if (own.written !== mark) {
-        own.written = mark; writeName(name, whole, short); count.textContent = texts.count; button.setAttribute('aria-label', texts.toggle); button.setAttribute('aria-expanded', String(!heading.folded));
+        own.written = mark; writeName(name, whole, short); count.textContent = texts.count; count.hidden = !texts.count; button.setAttribute('aria-label', texts.toggle); button.setAttribute('aria-expanded', String(!heading.folded));
         chevron.setAttribute('d', heading.folded ? CHEVRON.folded : CHEVRON.open); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${top}px`;
       }
       if (label.parentNode !== headingLayer || label.nextSibling !== next) { const focused = button === document.activeElement; headingLayer.insertBefore(label, next); if (focused) button.focus({ preventScroll: true }); }
@@ -731,7 +734,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     host.setView(enoughInView(start, end, [from, to]) ? [from, to] : [middle - half, middle + half]);
   }
   /** The copy that needs the least scroll to show the whole row, the upper one of two alike. */
-  function nearestRow(bar: BarPlaces, frame?: TimelineFrame) {
+  function nearestRow(bar: BarPlaces, frame?: Pick<TimelineFrame, 'height' | 'scroll'>) {
     const high = rowHeight(), height = frame?.height ?? plotHeight(state.height);
     const top = frame?.scroll ?? look() ?? placeOffset(), bottom = top + height;
     const away = (row: number) => Math.max(0, top - row * high, (row + 1) * high - bottom);
@@ -931,6 +934,17 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const at = y + frame.scroll;
     return restingNames.find(name => name.top <= at && at < name.bottom);
   }
+  function visibleSelectionRow(next: TimelineState, offset: number | null) {
+    if (!next.keepSelectedRowOnResize || offset === null || next.selectedId === null || next.selectedId !== state.selectedId ||
+        plotHeight(next.height) >= plotHeight(state.height)) return;
+    const bar = placesOf(state.layout, next.selectedId);
+    if (!bar) return;
+    const [from, to] = host.view();
+    if (itemAt(bar.chunk.end, bar.bar) <= from || itemAt(bar.chunk.start, bar.bar) >= to) return;
+    const height = plotHeight(state.height), high = rowHeight();
+    const row = nearestRow(bar, { height, scroll: offset });
+    if ((row + 1) * high > offset && row * high < offset + height) return state.layout.rows[row]?.id;
+  }
   function update(next: TimelineState) {
     const last = state;
     const rowsChanged = next.layout.rows !== last.layout.rows, heightChanged = plotHeight(next.height) !== plotHeight(last.height);
@@ -949,6 +963,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.restart(shown.time);
     } else {
       let offset = rowsChanged || heightChanged ? look(false) : null;
+      const keepRow = heightChanged ? visibleSelectionRow(next, offset) : undefined;
       // Row changes preserve the top at the old box height. The height change then judges that picture.
       state = heightChanged ? { ...next, height: last.height } : next;
       if (rowsChanged) {
@@ -960,8 +975,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       }
       if (heightChanged) {
         state = next; host.resize();
-        if (offset !== null) write(undefined, 'height');
-        else host.schedule();
+        if (offset !== null) {
+          const row = keepRow === undefined ? undefined : rowNumber(keepRow);
+          const bar = row === undefined || next.selectedId === null ? undefined : placesOf(next.layout, next.selectedId);
+          if (row !== undefined && bar?.rows.includes(row)) write(fitRow(placeOffset(), row, rowHeight(), plotHeight(next.height), 0), 'top');
+          else write(undefined, 'height');
+        } else host.schedule();
       }
       if (timeBoundsChanged) { host.setView(); publishOverviewFrame(); }
       if (next.layout !== last.layout) {

@@ -175,7 +175,7 @@ it('keeps the result before the jump on the Motion line and only extrema in View
   const result = line?.querySelector('[data-compare-result] button');
   expect(result?.textContent).toContain('W1 · 2초');
   expect(result?.textContent).not.toContain('1/2');
-  expect(!!line?.contains(named('타임라인에서 보기') ?? null)).toBe(true);
+  expect(!!line?.contains(named('시간선에서 보기') ?? null)).toBe(true);
   key(named('보기'), 'Enter');
   await wait(() => expect(!!named('최소·최대: 끔')).toBe(true));
   expect([...document.querySelectorAll('[role="menuitemradio"]')]).toHaveLength(0);
@@ -399,9 +399,9 @@ it('uses compact durations in the result, column, bar description and Motion men
   await chooseLastInTimeline(); await addLotFromTimeline();
   const result = () => host.querySelector('[data-compare-result]')?.textContent;
   await wait(() => {
-    expect(result()).toContain('차이 없음');
+    expect(result()).toContain('Lot B가 0.1초 미만 더 김');
     headingHas('L1', '중앙 2.6초 (2/2)');
-    expect(result()).toContain('W1 · 2.6초 · 중앙값과 같음');
+    expect(result()).toContain('W1 · 2.6초 · 중앙값보다 −0.1초 미만');
     expect(frames.labels()).toEqual(expect.arrayContaining(['0–2.6초', 'W1 · 2.6초']));
   });
   act(() => compare()?.focus());
@@ -478,7 +478,7 @@ it('keeps the controls, chosen Motion and results in reading order', async () =>
   expect([...controls?.querySelectorAll('button') ?? []].slice(0, 6).map(button => button.textContent))
     .toEqual(['wafer 비교', 'Lot 비교', '정렬: 경로별', '경과 시간', '시작 맞춤', '보기']);
   expect([...motion?.querySelectorAll('button') ?? []].map(button => button.getAttribute('aria-label') ?? button.textContent))
-    .toEqual(['같은 순번만', '모두 합계', '이전 Motion', '다음 Motion', '이전 wafer', '다음 wafer', 'Motion 고르기', 'W1 · 2초 · 중앙값과 같음', '타임라인에서 보기']);
+    .toEqual(['같은 순번만', '모두 합계', '이전 Motion', '다음 Motion', '이전 wafer', '다음 wafer', 'Motion 고르기', 'W1 · 2초 · 중앙값과 같음', '시간선에서 보기']);
   expect(!!(controls && motion && controls.compareDocumentPosition(motion) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(!!(motion && result && motion.contains(result))).toBe(true);
   expect(result?.textContent).toContain('중앙값과 같음');
@@ -496,7 +496,7 @@ it('keeps 24 wafers in one set menu and shows only Lot chips in Lot mode', async
   expect(named('Lot B 추가')?.getAttribute('aria-haspopup')).toBe('dialog');
   await chooseLastInTimeline();
   await addLotFromTimeline();
-  await wait(() => expect(chips()).toEqual(['L1 · 24장 ×', 'L2 · 1장 ×']));
+  await wait(() => expect(chips()).toEqual(['Lot A · L1 · 24장 ×', 'Lot B · L2 · 1장 ×']));
   click('wafer 비교');
   expect(chips().length).toBeLessThanOrEqual(2);
   key(named('wafer 25장'), 'Enter');
@@ -540,7 +540,9 @@ it('6. starts with the chosen Motion’s extremes off', async () => {
   load(); await open(); await selected(); key(named('보기'), 'Enter');
   await wait(() => expect(named('최소·최대: 끔')?.getAttribute('aria-checked')).toBe('false'));
   click('최소·최대: 끔');
-  await wait(() => seen('실선 최대 · 점선 최소'));
+  expect(compare()?.textContent).not.toMatch(/실선 최대|점선 최소/u);
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  await wait(() => { seen('실선 최대'); seen('점선 최소'); });
 });
 it('names tied extremes and the chosen extreme on one result line', async () => {
   load(async req => {
@@ -577,7 +579,7 @@ it('7. uses 시작 맞춤 and explains why waiting is left out', async () => {
   expect(named('경과 시간')?.getAttribute('aria-checked')).toBe('true');
   await wait(() => expect(named('시작 맞춤')?.getAttribute('aria-checked')).toBe('false'));
   click('시작 맞춤');
-  await wait(() => seen('동작 시간만 · 이동·대기 제외'));
+  await wait(() => seen('동작 시간만 표시 · 이동·대기 제외'));
 });
 it('8. starts links on selection, opens from the chosen bar and jumps back to it', async () => {
   const read = vi.fn(reply);
@@ -586,7 +588,7 @@ it('8. starts links on selection, opens from the chosen bar and jumps back to it
   key(named('패널 추가'), 'Enter');
   await wait(() => expect(!!named('wafer / Lot 비교')).toBe(true));
   click('wafer / Lot 비교');
-  await selected(); click('타임라인에서 보기');
+  await selected(); click('시간선에서 보기');
   await wait(() => expect(document.activeElement === plot(), document.activeElement?.outerHTML.slice(0, 250)).toBe(true));
 });
 it.each([
@@ -617,7 +619,7 @@ it('11. keeps Motion across the period edge and sends the same Scope and period'
   const read = vi.fn(reply);
   load(read); await open(); await selected(); click('이전 Motion');
   await wait(() => seen('조회 기간 밖의 Motion입니다.'));
-  expect(!!named('타임라인에서 보기')).toBe(false);
+  expect(!!named('시간선에서 보기')).toBe(false);
   expect(read.mock.calls.find(([req]) => req.endpoint === 'mcc.visitMotions')?.[0].context)
     .toMatchObject({ scopeId: 'first', from, to, selection: ['SYNTH'] });
 });
@@ -829,7 +831,7 @@ it('moves focus to the next chip and keeps the selected place when the wafer is 
   await selected();
 });
 
-it.each(['arrives', 'moved', 'missing'])('waits to jump to an unread chunk (%s)', async event => {
+it.each(['arrives', 'moved', 'missing', 'cleared', 'closed'])('waits to jump to an unread chunk (%s)', async event => {
   const end = '2026-09-25T10:10:00';
   const chunks = splitMccChunks(origin, wallClockEpochMs(end)!);
   const early = { ...bars[0]!, id: 'early', motion: 'Vent' };
@@ -860,17 +862,196 @@ it.each(['arrives', 'moved', 'missing'])('waits to jump to an unread chunk (%s)'
   }, false, end);
   await open(); await selected();
   click('이전 Motion');
-  click('타임라인에서 보기');
+  click('시간선에서 보기');
   await wait(() => seen('시간선에서 Motion 찾는 중'));
   if (event === 'moved') {
     key(plot(), '=', 'Equal');
     await wait(() => expect(host.textContent?.includes('시간선에서 Motion 찾는 중')).toBe(false));
+  }
+  if (event === 'cleared') {
+    act(() => plot()?.focus());
+    key(plot(), 'Escape');
+  }
+  if (event === 'closed') {
+    const more = [...host.querySelectorAll<HTMLButtonElement>('[data-dock-group-menu]')].at(-1);
+    act(() => more?.click());
+    await wait(() => expect(!!named('삭제')).toBe(true));
+    click('삭제');
+  }
+  if (event === 'cleared' || event === 'closed') {
+    await wait(() => expect(host.textContent).not.toContain('시간선에서 Motion 찾는 중'));
   }
   await wait(() => expect(!!finish).toBe(true));
   await act(async () => finish?.());
   if (event === 'missing') await wait(() => seen('시간선에서 같은 Motion을 찾지 못했습니다.'));
   await wait(() => {
     const status = plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
-    expect(status?.includes(event === 'arrives' ? 'Motion Vent' : 'Motion Purge'), status ?? '').toBe(true);
+    if (event === 'cleared') expect(status).not.toMatch(/Motion (Vent|Purge)/u);
+    else expect(status?.includes(event === 'arrives' ? 'Motion Vent' : 'Motion Purge'), status ?? '').toBe(true);
   });
+});
+
+it('starts each time basis whole and restores its own undo history', async () => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const zoom = () => key(compare(), '=', 'Equal');
+  await wait(() => expect(frames.labels()).toContain('30초'));
+  zoom();
+  await wait(() => expect(undo()).toBeTruthy());
+  click('시작 맞춤');
+  await wait(() => expect(undo()?.getAttribute('aria-disabled') ?? 'true').toBe('true'));
+  await selected();
+  zoom();
+  await wait(() => expect(undo()?.getAttribute('aria-disabled')).not.toBe('true'));
+  click('경과 시간');
+  await wait(() => expect(undo()?.getAttribute('aria-disabled')).not.toBe('true'));
+  act(() => undo()?.click());
+  await wait(() => expect(frames.labels()).toContain('30초'));
+  click('시작 맞춤');
+  await wait(() => expect(undo()?.getAttribute('aria-disabled')).not.toBe('true'));
+});
+
+it('names both Lots immediately and shows which Lot is still reading Motions', async () => {
+  let finish: (() => void) | undefined;
+  load(req => req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('third')
+    ? new Promise(resolve => { finish = () => { void reply(req).then(resolve); }; }) : reply(req));
+  await open(); await selected(); await chooseLastInTimeline(); await addLotFromTimeline();
+  await wait(() => expect(!!finish).toBe(true));
+  await wait(() => {
+    expect(named('Lot A · L1 제거')?.textContent).toContain('Lot A · L1');
+    expect(named('Lot B · L2 제거')?.textContent).toContain('L2 · 읽는 중');
+    headingHas('Lot A · L1', '중앙 2초 (1/2)');
+  });
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(named('Lot B · L2 제거')?.textContent).not.toContain('읽는 중');
+    headingHas('Lot B · L2', '중앙 5초 (1/1)');
+  });
+});
+
+it.each([-1, 0, 1])('uses the exact sign of the Lot and wafer differences (%s)', async sign => {
+  const frames = recordCompareFrames();
+  load(req => req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('third')
+    ? Promise.resolve(accepted(packColumnarRows([{ ...bars[2]!, end: bars[2]!.start + 2000 + sign * 30, visitId: 'third' }], {
+        dictionary: MCC_VISIT_MOTIONS_DICTIONARY,
+      }))) : reply(req));
+  await open(); await selected(); await chooseLastInTimeline(); await addLotFromTimeline();
+  await wait(() => seen(sign ? `Lot ${sign > 0 ? 'B' : 'A'}가 0.1초 미만 더 김` : '차이 없음'));
+  click('wafer 비교');
+  await wait(() => {
+    seen(sign ? `중앙값보다 ${sign > 0 ? '−' : '+'}0.1초 미만` : '중앙값과 같음');
+    if (sign) expect(frames.labels()).toEqual(expect.arrayContaining(['+0.1초 미만', '−0.1초 미만']));
+  });
+});
+
+it('makes a wafer without a matching bar readable in the Timeline table', async () => {
+  const unknown = { ...visits[0]!, visitId: 'unknown', waferName: 'W4', leftAt: null, leftState: 'unknown' };
+  const unread = { ...visits[0]!, visitId: 'unread', waferName: 'W5' };
+  load(req => {
+    if (req.endpoint === 'mcc.lotVisits') return Promise.resolve(accepted(packColumnarRows(
+      [...visits.slice(0, 2), unknown, unread], { dictionary: MCC_WAFER_VISITS_DICTIONARY },
+    )));
+    if (req.endpoint === 'mcc.visitMotions') return Promise.resolve(accepted(packColumnarRows([
+      { ...bars[0]!, visitId: 'first' },
+      { ...bars[1]!, motion: 'Vent', visitId: 'second' },
+      { ...bars[2]!, motion: 'Vent', visitId: 'unknown' },
+    ], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })));
+    return reply(req);
+  });
+  await open(); await selected();
+  click('모두 합계');
+  const tableToggle = () => host.querySelector<HTMLButtonElement>('button:not([disabled])[aria-label="표로 보기"]');
+  await wait(() => expect(tableToggle()).toBeTruthy());
+  act(() => tableToggle()?.click());
+  await wait(() => {
+    const table = compare()?.querySelector('table');
+    expect(table?.textContent).toContain('PM 1번째 방문 · Purge 1번째');
+    const displayed = Object.fromEntries([...table?.tBodies[0]?.rows ?? []].map(row => [...row.cells].map(cell => cell.textContent)));
+    expect(displayed).toEqual({ W1: '2초 · 1번', W2: '없음', W4: '모름', W5: '읽지 못함' });
+  });
+});
+
+it('omits the extrema legend when the comparable values tie', async () => {
+  load(); await open(); await selected();
+  key(named('보기'), 'Enter');
+  await wait(() => expect(!!named('최소·최대: 끔')).toBe(true));
+  click('최소·최대: 끔');
+  await wait(() => expect(compare()?.textContent).not.toMatch(/실선 최대|점선 최소/u));
+});
+
+it.each(['remove', 'replace'])('keeps the place when asked to %s the Lot of a non-seed bar during a refresh', async action => {
+  let version = 'v1';
+  let finish: (() => void) | undefined;
+  const member = { ...visits[2]!, visitId: 'fourth', waferName: 'W4' };
+  const replacement = { ...visits[2]!, visitId: 'fifth', waferName: 'W5', lotId: 'L3' };
+  const extra = { ...bars[0]!, id: 'extra', start: origin + 6_000, end: origin + 7_000 };
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return accepted([
+      { ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 3, busyMs: 9000 },
+    ]);
+    if (req.endpoint === 'mcc.bars') return accepted(packColumnarRows(
+      [...bars.slice(0, 2), extra, bars[2]!], { dictionary: MCC_BARS_DICTIONARY },
+    ));
+    if (req.endpoint === 'mcc.waferVisits') return accepted(packColumnarRows([...visits, replacement], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    if (req.endpoint === 'mcc.waferLinks') return accepted(packColumnarRows(
+      [...bars, extra].map(({ id }, i) => ({ barId: id, state: 'wafer', visitId: ['first', 'first', 'third', 'fifth'][i] })),
+      { dictionary: MCC_WAFER_LINKS_DICTIONARY },
+    ));
+    if (req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'fifth') {
+      return accepted(packColumnarRows([replacement], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('fifth')) {
+      return accepted(packColumnarRows([{ ...extra, visitId: 'fifth' }], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third') {
+      const answer = accepted(packColumnarRows([visits[2]!, member], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+      if (version === 'v2') return new Promise(resolve => { finish = () => resolve(answer); });
+      return answer;
+    }
+    if (req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('fourth')) {
+      return accepted(packColumnarRows([
+        { ...bars[2]!, visitId: 'third' }, { ...bars[2]!, id: 'member', visitId: 'fourth' },
+      ], { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+    }
+    return reply(req);
+  }, true);
+  await open(); await selected(); await chooseLastInTimeline(); await addLotFromTimeline();
+  const result = () => host.querySelector('[data-compare-result]')?.textContent;
+  await wait(() => seen('Lot B가 3초 더 김'));
+  click('다음 wafer');
+  await wait(() => expect(result()).toContain('W4 · 5초'));
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => {
+    expect(!!finish).toBe(true);
+    expect(result() ?? '').not.toContain('W4 · 5초');
+  });
+  if (action === 'remove') {
+    click('Lot B · L2 제거');
+  } else {
+    await chooseLastInTimeline();
+    key(plot(), 'ArrowLeft'); key(plot(), 'Enter');
+    await addLotFromTimeline('Lot B 바꾸기');
+    await wait(() => expect(!!named('Lot B · L3 제거')).toBe(true));
+  }
+  await selected();
+  await chooseLastInTimeline();
+  await addLotFromTimeline(action === 'remove' ? 'Lot B 추가' : 'Lot B 바꾸기');
+  await act(async () => finish?.());
+  await wait(() => {
+    seen('Lot B가 3초 더 김');
+    expect(result() ?? '').not.toContain('W4 · 5초');
+    expect(named('시간선에서 보기')).toBeUndefined();
+  });
+});
+
+it('uses the same Motion and timeline wording in the comparison controls', async () => {
+  load(); await open(); await selected();
+  expect(!!named('시간선에서 보기')).toBe(true);
+  key(named('정렬: 경로별'), 'Enter');
+  await wait(() => expect(!!named('고른 Motion이 긴 순')).toBe(true));
+  key(named('고른 Motion이 긴 순'), 'Escape');
+  click('시작 맞춤');
+  await wait(() => seen('동작 시간만 표시 · 이동·대기 제외 · 빈칸은 시작 위치를 맞춘 간격'));
 });

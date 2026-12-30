@@ -24,6 +24,12 @@ const initialCompare = (): CompareState => ({
   lots: [], out: new Set(), chosen: null, count: 'same-place', sort: null, align: false, minMax: false, mode: 'lot',
 });
 
+function withCompareLots(state: CompareState, lots: CompareState['lots']): CompareState {
+  const { chosen } = state;
+  if (!chosen || !('lotSeed' in chosen) || lots.includes(chosen.lotSeed)) return { ...state, lots };
+  return { ...state, lots, chosen: chosen.place ? { place: chosen.place } : null };
+}
+
 type QueryPeriod = MccSummaryPeriod & { fromMs: number; toMs: number };
 type SummaryReply = ApiResponse<readonly MccSummaryRow[]>;
 type RecoveredSummary = { summary: MccSummary; count: number };
@@ -187,9 +193,18 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const [refused, setRefused] = useState(false);
   const [sameLot, setSameLot] = useState(false);
   const [lastSource, setLastSource] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ id: string; start: number; trigger: HTMLElement } | null>(null);
+  const currentJump = useRef<typeof jump>(null);
+  const [jumpFailed, setJumpFailed] = useState(false);
+  const retireJump = useCallback(() => {
+    currentJump.current = null;
+    setJump(null);
+    setJumpFailed(false);
+  }, []);
   const panels = useWorkspacePanels(MCC_PANELS, {
     onClosed: panel => {
       if (panel.panel !== 'compare') return;
+      retireJump();
       setCompare(initialCompare());
       setAnchor(null);
       setRefused(false);
@@ -253,7 +268,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   useEffect(() => {
     if (!compareOpen || denied || refused || !linked || !anchor) return;
     setCompare(current => current.lots.length ? current : {
-      ...current, lots: [linked.visit.visitId], chosen: { visitId: linked.visit.visitId, barId: linked.barId },
+      ...current, lots: [linked.visit.visitId], chosen: { visitId: linked.visit.visitId, barId: linked.barId, lotSeed: linked.visit.visitId },
     });
     setLastSource(linked.barId);
     setAnchor(null);
@@ -263,24 +278,23 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   }, [anchor, selected?.id, firstSource.status]);
   useEffect(() => {
     if (!duplicate || !secondSeed || denied) return;
-    setCompare(current => current.lots[1] === secondSeed ? { ...current, lots: current.lots.slice(0, 1) } : current);
+    setCompare(current => current.lots[1] === secondSeed ? withCompareLots(current, current.lots.slice(0, 1)) : current);
     setSameLot(true);
   }, [duplicate, secondSeed, setCompare, denied]);
 
-  const [jump, setJump] = useState<{ id: string; start: number; revision: string; trigger: HTMLElement } | null>(null);
-  const [jumpFailed, setJumpFailed] = useState(false);
   const chartHome = useRef<HTMLDivElement>(null);
-  useEffect(() => view.onMove(move => {
-    if (move.phase === 'start' && move.by === 'person') {
-      setJump(null);
-      setJumpFailed(false);
-    }
-  }), [view]);
+  useLayoutEffect(() => {
+    retireJump();
+    return () => { currentJump.current = null; };
+  }, [retireJump, owner, response, compareOpen, denied, refused]);
+  useLayoutEffect(() => view.onMove(move => {
+    if (move.phase === 'start' && move.by === 'person') retireJump();
+  }), [view, retireJump]);
   useLayoutEffect(() => {
     if (!jump) return;
-    if (jump.revision !== summary.revision) { setJump(null); return; }
     // The workspace reveals and focuses its tab before the plot takes focus.
     const frame = requestAnimationFrame(() => {
+      if (currentJump.current !== jump) return;
       const plot = chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
       if (!plot || plot.closest('[hidden],[aria-hidden="true"]')) return;
       const active = plot.ownerDocument.activeElement;
@@ -288,7 +302,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
           active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
       if (view.revealBar(jump.id)) {
         setSelected({ id: jump.id, revision: summary.revision });
-        setJump(null);
+        retireJump();
         return;
       }
       const part = summary.chunks.find(({ params }) => {
@@ -298,12 +312,12 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       const answer = part && parts?.get(part.key);
       if (answer?.status === 'failed' || (answer?.status === 'ready' &&
           !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
-        setJump(null);
+        retireJump();
         setJumpFailed(true);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, m, parts, setSelected, summary, view]);
+  }, [jump, m, parts, retireJump, setSelected, summary, view]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -365,8 +379,11 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     {loading ? <LoadingBlock /> : empty
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
-          onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
-          fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
+          onSelectBar={id => {
+            retireJump();
+            setSelected(id === null ? null : { id, revision: summary.revision });
+          }}
+          keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}
@@ -385,6 +402,8 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                 sameLot={sameLot || (source.status === 'linked' && source.barId !== lastSource &&
                   comparisonLots.some(lot => lot.all.some(visit => visit.visitId === source.visit.visitId)))}
                 summary={summary} owner={owner} domain={domain} onReloadSummary={refresh}
+                onChoose={retireJump}
+                onRemoveLot={seed => setCompare(current => withCompareLots(current, current.lots.filter(id => id !== seed)))}
                 onAdd={(id, barId) => {
                   setAnchor(null);
                   if (compare.lots.includes(id) || comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id))) {
@@ -395,25 +414,25 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                   setLastSource(barId ?? null);
                   setCompare(current => {
                     if (current.lots.includes(id)) return current;
-                    const previous = current.chosen;
-                    const visitId = previous && 'visitId' in previous ? previous.visitId : undefined;
-                    const chosen = previous && (visitId === current.lots[1] || secondLot.all.some(visit => visit.visitId === visitId))
-                      ? previous.place && { place: previous.place } : previous;
-                    return { ...current, lots: [...current.lots.slice(0, 1), id],
-                      chosen: current.lots.length ? chosen ?? null : barId ? { visitId: id, barId } : null };
+                    const next = withCompareLots(current, [...current.lots.slice(0, 1), id]);
+                    return current.lots.length || !barId ? next : {
+                      ...next, chosen: { visitId: id, barId, lotSeed: id },
+                    };
                   });
                 }}
                 onJump={(bar, trigger) => {
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
                   const target = Math.max(bar.start, domain[0]);
                   panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
-                  setJumpFailed(false);
+                  retireJump();
                   if (!view.revealBar(bar.id, { by: 'person' })) {
                     const [from, to] = view.get().time ?? domain;
                     const half = (to - from) / 2;
                     view.set({ time: [target - half, target + half] }, { by: 'person' });
                   }
-                  setJump({ id: bar.id, start: target, revision: summary.revision, trigger });
+                  const intent = { id: bar.id, start: target, trigger };
+                  currentJump.current = intent;
+                  setJump(intent);
                 }} />
             </Suspense>,
       } },

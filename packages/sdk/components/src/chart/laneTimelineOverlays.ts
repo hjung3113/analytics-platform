@@ -95,7 +95,7 @@ function drawItems<Mark>(ctx: CanvasRenderingContext2D, resolved: ResolvedOverla
     if (overlay.kind === 'segments') {
       ctx.save();
       ctx.strokeStyle = ctx.fillStyle = frame.resolve(overlay.colorToken ?? MARK_TOKEN);
-      const strokeWidth = frame.thinSegments || row.height < 16 ? 1 : 2;
+      const strokeWidth = overlay.weight === 'strong' || (!frame.thinSegments && row.height >= 16) ? 2 : 1;
       if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = strokeWidth;
       if (overlay.style === 'outline' && overlay.dash !== undefined) ctx.setLineDash(dashOf(overlay.dash));
       for (const mark of marks) for (const { x: left, y: top, width, height: high, corners } of frame.boxes(mark)) {

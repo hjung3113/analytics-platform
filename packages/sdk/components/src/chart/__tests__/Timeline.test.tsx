@@ -4489,3 +4489,32 @@ describe('whole-period strip', () => {
     expect([...remaining.chunks.keys()]).toEqual([original]);
   });
 });
+
+it.each([['b', 48], ['c', 0]])('keeps only a previously visible selected row on shrink (%s)', (selectedBarId, expected) => {
+  const basis: TimelineRows = { ...rows, placements: new Map([['k', { row: Uint32Array.of(0, 2, 3) }]]),
+    rows: [...rows.rows, { id: 'r3', label: 'Row 3' }] };
+  const view = new TimelineViewStore();
+  const props = { view, rows: basis, selectedBarId, keepSelectedRowOnResize: true };
+  const { rerender } = shown({ ...props, height: HEADER_HEIGHT + 72 });
+  const scroller = region().querySelector('.overflow-y-auto')!;
+  const time = view.get().time;
+  const focus = screen.getByRole('button', { name: '확대' });
+  focus.focus();
+  rerender(tree({ ...props, height: HEADER_HEIGHT + 24 })); flush();
+  expect(scroller.scrollTop).toBe(expected);
+  expect(view.get().time).toEqual(time);
+  expect(document.activeElement).toBe(focus);
+  expect(screen.getByRole('button', { name: /되돌리기/u })).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('uses a thicker solid outline to distinguish a maximum even on an 8 px row', () => {
+  const overlays = [
+    { kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' },
+    { kind: 'segments', id: 'maximum', segmentIds: ['b'], style: 'outline', weight: 'strong' },
+    { kind: 'segments', id: 'minimum', segmentIds: ['c'], style: 'outline', dash: true },
+  ] as const;
+  shown({ view: new TimelineViewStore({ rowHeight: 8 }), overlays: overlays.map(overlay => ({ ...overlay, segmentIds: [...overlay.segmentIds] })) });
+  const marks = [...logs.values()].find(ops => ops.some(([op]) => op === 'strokeRect'));
+  expect(marks?.filter(([op]) => op === '=lineWidth')).toEqual([['=lineWidth', 1], ['=lineWidth', 2], ['=lineWidth', 1]]);
+  expect(marks).toContainEqual(['setLineDash', [4, 3]]);
+});

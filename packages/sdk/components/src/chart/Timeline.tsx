@@ -95,8 +95,10 @@ export type TimelineProps = {
   rowStretches?: ReadonlyMap<string, readonly RowStretch[]>;
   /** Optional text inside bars, indexed by the paint palette. Omit an entry to leave those bars unlabelled. */
   barLabels?: readonly (string | undefined)[];
-  /** Expose the accessible bar table in the toolbar. Defaults to true. */
-  showBarTable?: boolean;
+  /** Expose the accessible table in the toolbar. Pass a heading to show one entry per Timeline row, using the full row value. Defaults to the bar table. */
+  showBarTable?: boolean | { rowValuesHeading: string };
+  /** When the plot shrinks, keep the selected row visible if its bar was visible before the resize. */
+  keepSelectedRowOnResize?: boolean;
   formatTick?: (time: number) => string;
   /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
   rowValues?: RowValues;
@@ -225,7 +227,9 @@ export function Timeline(props: TimelineProps) {
   const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
   const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: props.gapName ?? m('chartNoData') };
   const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
-  const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, countOf);
+  const groupCountsInPlot = props.rowPresentation?.groupCountsInPlot;
+  const gutterCount = useCallback((heading: GroupHeading) => groupCountsInPlot ? '' : countOf(heading), [groupCountsInPlot, countOf]);
+  const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, gutterCount);
   const barLabelFont = useChartFontGeneration({ enabled: !!props.barLabels });
   const rowStretches = useMemo(() => {
     if (!props.rowStretches?.size) return undefined;
@@ -279,12 +283,12 @@ export function Timeline(props: TimelineProps) {
   );
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
-    barLabels: props.barLabels, barLabelFont,
+    barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
-      count: countOf(heading),
+      count: gutterCount(heading),
       toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
         props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
     }), onFold: toggleGroup,
@@ -403,9 +407,12 @@ export function Timeline(props: TimelineProps) {
     if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
   }
 
+  const rowValuesHeading = typeof props.showBarTable === 'object' ? props.showBarTable.rowValuesHeading : undefined;
+  const rowsInTable = useMemo(() => table && rowValuesHeading !== undefined ? rows.rows.filter(row => !row.spacer) : [],
+    [table, rowValuesHeading, rows.rows]);
   // The bars and the times without them, by start: what the picture shows is all in here.
   const lines = useMemo(() => {
-    if (!table) return [];
+    if (!table || rowValuesHeading !== undefined) return [];
     const bars = barsIn(layout, -Infinity, Infinity);
     if (fold) {
       const chunkOrder = new Map(layout.chunks.map(({ chunk }, i) => [chunk, i]));
@@ -413,18 +420,23 @@ export function Timeline(props: TimelineProps) {
     }
     const found: (TimelineBar | EmptyTime)[] = bars;
     return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
-  }, [table, layout, empty, fold]);
-  const columns = [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
+  }, [table, rowValuesHeading, layout, empty, fold]);
+  const columns = rowValuesHeading !== undefined ? [{ label: m('timelineRow') }, { label: rowValuesHeading }] : [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
     { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true },
   ]), { label: m('timelineCategory') }, ...(!props.formatTimes ? [{ label: m('intervalColLength'), numeric: true, nowrap: true }] : [])];
   const tableTimes = (from: number, to: number) => props.formatTimes ? [timesText(from, to)] : [timeText(from), timeText(to)];
-  const tableRows = (from: number, to: number) => lines.slice(from, to).map((line, place) => {
-    if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), ...tableTimes(line.from, line.to), emptyNames[line.kind], ...(!props.formatTimes ? [durationText(line.to - line.from)] : [])] };
-    const { chunk, bar } = line;
-    const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
-    const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
-    return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
-  });
+  const tableRows = (from: number, to: number) => rowValuesHeading !== undefined
+    ? rowsInTable.slice(from, to).map(({ id, label }) => {
+      const value = props.rowValues?.of.get(id);
+      return { key: id, cells: [label, value ? [value.text, value.annotation?.text].filter(Boolean).join(' · ') : '—'] };
+    })
+    : lines.slice(from, to).map((line, place) => {
+      if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), ...tableTimes(line.from, line.to), emptyNames[line.kind], ...(!props.formatTimes ? [durationText(line.to - line.from)] : [])] };
+      const { chunk, bar } = line;
+      const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
+      const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
+      return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
+    });
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows, chosen.rows), { range } = brush;
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
@@ -501,7 +513,13 @@ export function Timeline(props: TimelineProps) {
       </span>}
       {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection'))}
     </section>}
-    {table && <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows} page={pageOf.page} onPage={page => { setPageOf({ revision: data.revision, page }); }} />}
+    {table && (rowValuesHeading === undefined
+      ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}
+          page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
+      : <div className={cn(props.fill && 'scrollbar-panel max-h-1/2 shrink-0 overflow-auto')}>
+          <IntervalTable title={rowValuesHeading} columns={columns} count={rowsInTable.length} rows={tableRows}
+            page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
+        </div>)}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />

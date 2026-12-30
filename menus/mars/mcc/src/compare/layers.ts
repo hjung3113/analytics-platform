@@ -229,7 +229,7 @@ export function compareOverlays(
   /* eslint-disable shadcn/no-raw-colors -- Timeline receives canvas theme token names, not CSS color literals. */
   const overlays: NonNullable<TimelineProps['overlays']> = [
     { kind: 'segments', id: 'match', segmentIds: matched, style: 'outline', colorToken: 'text-primary' },
-    { kind: 'segments', id: 'largest', segmentIds: most, style: 'outline', colorToken: 'accent-danger' },
+    { kind: 'segments', id: 'largest', segmentIds: most, style: 'outline', weight: 'strong', colorToken: 'accent-danger' },
     { kind: 'segments', id: 'smallest', segmentIds: least, style: 'outline', colorToken: 'accent-primary', dash: true },
   ];
   /* eslint-enable shadcn/no-raw-colors */
