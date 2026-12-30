@@ -3,6 +3,7 @@ import { FeatureDetailDrawer } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { memoryStorage } from '@ap/kernel/testing';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { mountAt, warmPages } from '../../test-support';
 
@@ -70,6 +71,25 @@ async function openFinding() {
   fireEvent.click(await screen.findByText(FINDING.title, undefined, LAZY_MOUNT_WAIT));
   return screen.findByRole('button', { name: '상세 닫기' });
 }
+
+it.each(['click', 'Enter', 'Space'])('opens the Finding with %s and returns focus to its row on close', async (action) => {
+  const user = userEvent.setup();
+  mountAt(PATH);
+  const row = await screen.findByRole('row', { name: /제목 Pump fault/ }, LAZY_MOUNT_WAIT);
+  expect(row.getAttribute('aria-selected')).toBe('false');
+  if (action === 'click') {
+    await user.click(within(row).getByText(FINDING.title));
+  } else {
+    row.focus();
+    await user.keyboard(action === 'Enter' ? '{Enter}' : ' ');
+  }
+  const close = await screen.findByRole('button', { name: '상세 닫기' });
+  expect(row.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement === close).toBe(true);
+  await user.click(close);
+  await waitFor(() => expect(document.activeElement === row).toBe(true));
+  expect(row.getAttribute('aria-selected')).toBe('false');
+});
 
 it('moves focus to the list denial card after an expanded Finding closes', async () => {
   const nativeFocus = HTMLElement.prototype.focus;

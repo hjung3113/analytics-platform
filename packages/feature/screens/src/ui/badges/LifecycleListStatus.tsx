@@ -5,7 +5,7 @@ export function LifecycleListStatus({
   tone,
   children,
 }: {
-  tone: 'internal-todo' | 'internal-doing' | 'muted';
+  tone: 'internal-todo' | 'internal-doing' | 'internal-done' | 'muted';
   children: string;
 }) {
   return (

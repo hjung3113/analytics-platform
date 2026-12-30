@@ -220,9 +220,65 @@ describe('FindingsScreen under a host seam', () => {
         isPending: pending,
       });
       mount({ managedSystem: MS });
-      await screen.findByText(`담당자: ${label}`);
+      const row = await screen.findByRole('row', { name: new RegExp(`담당자 ${label}`) });
+      expect(within(row).getByRole('cell', { name: label })).toBeInTheDocument();
     },
   );
+
+  it('names the row by column and keeps severity and confidence distinct across the lower-line breakpoint', async () => {
+    const original = fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://localhost').pathname === '/findings'
+        ? json({ items: [{ ...F1, severity: 'low', confidence: 'low' }], page: { total: 1, has_more: false } })
+        : original(input, init),
+    ) as typeof fetch;
+    mount({ managedSystem: MS });
+    const row = await screen.findByRole('row', {
+      name: '제목 결제 실패 반복 심각도 낮음 상태 진행 중 담당자 없음 등록 정보 FND-101 신뢰도 낮음 근거 3개 —',
+    });
+    const table = screen.getByRole('table', { name: 'Finding 목록' });
+    expect(within(table).getAllByRole('columnheader').map((heading) => heading.textContent))
+      .toEqual(['제목', '심각도', '상태', '등록 정보', '담당자']);
+    expect(within(table).getByRole('columnheader', { name: '심각도' })).toHaveClass('sr-only', '@2xl/list-table:not-sr-only');
+    const severity = within(row).getByRole('img', { name: '낮음' });
+    expect(severity.closest('[role="cell"]')).toHaveClass('@2xl/list-table:col-start-2');
+    expect(severity.parentElement).toHaveTextContent('심각도 낮음');
+    expect(within(row).getByText('심각도')).toHaveClass('@2xl/list-table:hidden');
+    expect(within(row).getByText('신뢰도 낮음').closest('[role="cell"]')).toHaveTextContent('FND-101 신뢰도 낮음 근거 3개 —');
+    expect(within(row).getByText('—')).toHaveAttribute('datetime', F1.created_at);
+  });
+
+  it.each([
+    ['draft', true],
+    ['active', true],
+    ['converted', false],
+    ['not_actionable', false],
+    ['archived', false],
+  ] as const)('shows the correct missing-owner treatment for %s', async (status, filled) => {
+    const original = fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), 'http://localhost').pathname === '/findings'
+        ? json({ items: [{ ...F1, status }], page: { total: 1, has_more: false } })
+        : original(input, init),
+    ) as typeof fetch;
+    mount({ managedSystem: MS });
+    const owner = within(await screen.findByRole('cell', { name: '담당자 없음' })).getByText('담당자 없음');
+    expect(owner.classList.contains('bg-accent-danger/10')).toBe(filled);
+    expect(owner.classList.contains('text-text-secondary')).toBe(!filled);
+  });
+
+  it('uses busy table rows while the list read is pending', async () => {
+    const pending = deferredResponse();
+    globalThis.fetch = vi.fn(() => pending.promise);
+    mount({ managedSystem: MS });
+    const table = screen.getByRole('table', { name: 'Finding 목록' });
+    const body = within(table).getByRole('rowgroup', { name: 'Finding 목록을 불러오는 중' });
+    const rows = within(body).getAllByRole('row', { busy: true });
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => !row.hasAttribute('tabindex'))).toBe(true);
+    await act(async () => pending.resolve(json({ items: [F1], page: { total: 1, has_more: false } })));
+    expect(await screen.findByRole('row', { name: /제목 결제 실패 반복/ })).toBeInTheDocument();
+  });
 
   it('keeps the Finding list heading in mixed case on a successful read', async () => {
     mount({ managedSystem: MS });
@@ -590,6 +646,27 @@ describe('FindingsScreen under a host seam', () => {
     await userEvent.click(retry);
     expect(await screen.findByText('두 번째 Finding')).toBeInTheDocument();
     expect(screen.getByText('결제 실패 반복')).toBeInTheDocument();
+  });
+
+  it('keeps the load-more control and focus when another page is still available', async () => {
+    const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
+    const page = deferredResponse();
+    const original = fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== '/findings') return original(input, init);
+      return url.searchParams.has('cursor')
+        ? page.promise
+        : json({ items: [F1], page: { total: 3, has_more: true, cursor: 'second' } });
+    }) as typeof fetch;
+    mount({ managedSystem: MS });
+    const more = await screen.findByRole('button', { name: '더 불러오기' });
+    more.focus();
+    fireEvent.click(more);
+    await act(async () => page.resolve(json({ items: [next], page: { total: 3, has_more: true, cursor: 'third' } })));
+    expect(await screen.findByText(next.title)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '더 불러오기' }) === more).toBe(true);
+    expect(more).toHaveFocus();
   });
 
   it('keeps the domain exit and suppresses a grant CTA for a Finding role denial', async () => {

@@ -207,7 +207,7 @@ Anatomy:
 - ListToolbar (composes the reusable ListTabs strip)
 - ListTabs: compact 28px strip with optional bare counts, decorative icons, native title tips, and overflow controls
 - FilterViewTabs
-- ObjectRow[]
+- ObjectRow[] or ListTable with aligned columns and responsive facts
 - `ListStateMessage` for application list states, wrapping `@ap/ui` `EmptyState` with `empty`,
   `filtered`, and `error` variants
 - LoadingState
@@ -216,6 +216,8 @@ Anatomy:
 ```
 
 The `ListToolbar` main block (`data-list-toolbar-main`, `basis-[22rem]`) renders only when `tabs` or `title` is given; with `action` only, the actions sit on the single 50px row, and a fully empty toolbar keeps its 50px bar frame (#1364).
+
+Finding uses [ListTable](routes-and-layout.md#finding-list-layout-4765) for the two-line layout.
 
 ObjectRow anatomy:
 
