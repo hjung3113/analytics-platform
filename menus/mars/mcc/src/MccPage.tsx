@@ -3,7 +3,7 @@ import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, type TimelineView,
+  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, isFocusUnclaimed, Popover, PopoverContent, PopoverTrigger, useFocusHome } from '@ap/ui';
@@ -12,13 +12,16 @@ import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches } from './useWaferRows';
-import { waferWords, type WaferLinkState } from './waferRows';
+import { waferAway, waferWords, type WaferLinkState } from './waferRows';
 import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 import type { CompareState } from './compare/ComparePanel';
 import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource } from './compare/useCompareReads';
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
+const WAFER_NOTE = {
+  above: 'waferAwayAbove', below: 'waferAwayBelow', none: 'waferAwayNone', unknown: 'waferAwayUnknown', empty: 'waferAwayEmpty',
+} as const;
 const LAST_TWENTY_MINUTES = 20 * 60_000;
 const ComparePanel = lazy(() => import('./compare/ComparePanel'));
 const MCC_PANELS = panelSlots({ source: { role: 'timeline', saved: 'always' }, keep: { query: 'pinned' }, panels: { compare: {} } });
@@ -286,6 +289,16 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const comparisonLots = useMemo(() => duplicate ? [firstLot] : [firstLot, secondLot], [duplicate, firstLot, secondLot]);
   const lotDenied = !!firstLot.denied || !!secondLot.denied;
   const denied = !!wafer.denied || lotDenied;
+  const model = waferOn && !refused && !denied ? wafer.model : null;
+  const placements = wafer.rows.placements;
+  const plotNote = useCallback<NonNullable<TimelineProps['plotNote']>>(({ time, rowIds }) => {
+    if (!model) return null;
+    const away = waferAway(model, layers.data.chunks, placements, time, rowIds);
+    const text = m(WAFER_NOTE[away.kind]);
+    if (away.kind === 'empty') return { text };
+    return { text, action: { label: m('waferAwayGo'), rowId: away.rowId } };
+  }, [model, layers.data.chunks, placements, m]);
+
   const hasLot = (id: string) => compare.lots.includes(id) ||
     comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id));
   // Only the current action can receive an answer. A settled notice cannot be recomputed by a read.
@@ -413,7 +426,17 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const waferNotice = !waferOn ? null : wafer.denied ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : wafer.lost.length || wafer.needsSummary ? m('waferLinksFailed') : null;
-  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible]}>
+  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible]}
+    renderTimeline={pending => loading ? <LoadingBlock /> : empty && !waferOn
+      ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
+      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
+          onSelectBar={id => {
+            retireJump();
+            if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
+            else retireLotNotice();
+            setSelected(id === null ? null : { id, revision: summary.revision });
+          }}
+          keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
     {jump && <p role="status">{c('jumpPending')}</p>}
     {jumpFailed && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
     {failures.map(({ id, windows }) => {
@@ -438,16 +461,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         : <>{visits.status === 'visits-failed' ? retryAction(visits.read.retry)
           : wafer.lost.length > 0 && retryAction(() => wafer.retry(wafer.lost))}
           {wafer.needsSummary && retryAction(refresh, m('refreshSummary'))}</>} />}
-    {loading ? <LoadingBlock /> : empty && !waferOn
-      ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
-      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark selectedBarId={selected?.id ?? null}
-          onSelectBar={id => {
-            retireJump();
-            if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
-            else retireLotNotice();
-            setSelected(id === null ? null : { id, revision: summary.revision });
-          }}
-          keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </MccChart>;
   return <>
     {status}
@@ -510,10 +523,15 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   </>;
 }
 
-function MccChart({ home, start, children }: { home: Ref<HTMLDivElement>; start: Parameters<typeof useWaferStart>; children: ReactNode }) {
+function MccChart({ home, start, children, renderTimeline }: {
+  home: Ref<HTMLDivElement>; start: Parameters<typeof useWaferStart>; children: ReactNode; renderTimeline: (pending: boolean) => ReactNode;
+}) {
   // The dock commits its chart independently. Start after the renderer has received the new rows.
-  const cancel = useWaferStart(...start);
+  const [pending, setPending] = useState(true);
+  const [enabled, model, placements, parts, view, domain, ready] = start;
+  const cancel = useWaferStart(enabled, model, placements, parts, view, domain, ready, setPending);
   return <div ref={home} className="flex h-full min-h-0 flex-col" onWheelCapture={cancel} onPointerDownCapture={cancel} onKeyDownCapture={cancel}>
     {children}
+    {renderTimeline(pending)}
   </div>;
 }

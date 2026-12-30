@@ -1225,6 +1225,52 @@ it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)('marks refused wafer tim
   await wait(() => expect(plot()?.textContent).toContain('W01 · L01'));
 });
 
+it.each(['error', 'forbidden'] as const)('shows a confirmed empty note only on wafer rows after a held read returns %s and is retried', async outcome => {
+  const visibleChunk = '2026-09-25T10:00:00';
+  const emptyNote = '이 시간에 Motion이 없습니다';
+  let finish: (() => void) | undefined;
+  let retrying = false;
+  load(async req => {
+    const from = (req.params as MccBarsParams).from;
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (from !== visibleChunk) return good(chunkLinks(from));
+      if (retrying) return good(packColumnarRows([], { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+      return new Promise(resolve => { finish = () => resolve(answer(outcome)); });
+    }
+    if (req.endpoint === 'mcc.summary') {
+      const rows = fixture(req).data as MccSummaryRow[];
+      return good(rows.map(row => row.from === visibleChunk ? { ...row, started: 0, busyMs: 0 } : row));
+    }
+    return fixture(req, from === visibleChunk ? 'empty' : 'bars');
+  }, [EQ], { basis: 'wafer' });
+
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(finish).toBeDefined();
+    expect(plot()?.textContent).not.toContain(emptyNote);
+    expect(namedButton('그 행으로 가기')).toBeUndefined();
+  });
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(host.textContent).toContain(outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함');
+    expect(plot()?.textContent).not.toContain(emptyNote);
+    expect(namedButton('그 행으로 가기')).toBeUndefined();
+  });
+  retrying = true;
+  act(() => namedButton('다시 읽기')?.click());
+  await wait(() => {
+    expect(contains('[role="status"]', emptyNote)).toBe(true);
+    expect(namedButton('그 행으로 가기')).toBeUndefined();
+  });
+  await chooseRows('wafer', 'Module');
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(plot()?.textContent).not.toContain(emptyNote);
+    expect(namedButton('그 행으로 가기')).toBeUndefined();
+  });
+});
+
 it('uses an already read wafer chunk when a Module bar is chosen', async () => {
   const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());

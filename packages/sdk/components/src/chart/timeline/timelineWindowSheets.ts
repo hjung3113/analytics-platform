@@ -82,9 +82,29 @@ export function createWindowSheets() {
     ctx.restore();
   }
 
+  /** Inspect the cached sheet bands and the source pixels sampled into the shown device columns. */
+  function hasBar(windows: readonly MovingWindow[], columns: number, bottom: number) {
+    for (const { records, left, right, edge } of windows) {
+      const from = Math.max(0, left), to = Math.min(columns, right);
+      if (from >= to) continue;
+      const bands = kept.get(records)?.geometry?.bands ?? [];
+      const steps = WINDOW_STEPS + 2 * edge;
+      for (const { row, top, height, lines } of bands) {
+        if (height <= 0 || top >= bottom || top + height <= 0) continue;
+        const record = records.get(row);
+        if (!record) continue;
+        for (let x = from; x < to; x++) {
+          const source = edge + Math.floor((x + 0.5 - left) * WINDOW_STEPS / (right - left));
+          if (lines.some(line => record.pixels[line * steps + source])) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function retain(windows: readonly MovingWindow[]) {
     const visible = new Set(windows.map(window => window.records));
     for (const records of kept.keys()) if (!visible.has(records)) kept.delete(records);
   }
-  return { draw, retain, clear: () => kept.clear() };
+  return { draw, hasBar, retain, clear: () => kept.clear() };
 }

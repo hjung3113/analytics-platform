@@ -141,21 +141,28 @@ export function useWaferStart(
   view: TimelineView,
   domain: readonly [number, number],
   ready: boolean,
+  onPendingChange?: (pending: boolean) => void,
 ) {
   const pending = useRef(false);
   const previous = useRef<boolean | undefined>(undefined);
+  const cancel = useCallback(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    onPendingChange?.(false);
+  }, [onPendingChange]);
   useLayoutEffect(() => {
     const switchedOn = previous.current === false;
     previous.current = enabled;
-    if (!enabled) return;
+    if (!enabled) { onPendingChange?.(false); return; }
     const remembered = view.get().topRowId;
     pending.current = switchedOn || remembered === null || !remembered.startsWith('["wafer",') &&
       remembered !== 'wafer-none' && remembered !== 'wafer-unknown';
+    onPendingChange?.(pending.current);
     const stop = view.onMove(move => {
-      if (move.phase === 'start' && move.by === 'person') pending.current = false;
+      if (move.phase === 'start' && move.by === 'person') cancel();
     });
     return () => { pending.current = false; stop(); };
-  }, [enabled, view]);
+  }, [enabled, view, cancel, onPendingChange]);
   useLayoutEffect(() => {
     if (!enabled || !pending.current || !ready || !model) return;
     // A basis switch replaces the scroll extent on the renderer's next frame.
@@ -170,11 +177,12 @@ export function useWaferStart(
         });
         pending.current = false;
         view.set({ topRowId: firstWaferInSight(model, pictured, time) });
+        onPendingChange?.(false);
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [enabled, ready, model, placements, bars, view, domain]);
-  return useCallback(() => { pending.current = false; }, []);
+  }, [enabled, ready, model, placements, bars, view, domain, onPendingChange]);
+  return cancel;
 }
 
 export function waferTimeTouches({ from, to }: { from: string; to: string }, [start, end]: readonly [number, number]) {
