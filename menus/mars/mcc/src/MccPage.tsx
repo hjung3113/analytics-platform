@@ -144,7 +144,6 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
 }
 
 type BarSelection = { id: string; revision: string };
-type Jump = { id: string; lotSeed: string; start: number; end: number; trigger: HTMLElement };
 type LotNotice = 'duplicate' | { kind: 'select' | 'add'; id: string; revision: string } | null;
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
@@ -203,7 +202,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const [refused, setRefused] = useState(false);
   const [lotNotice, setLotNotice] = useState<LotNotice>(null);
   const retireLotNotice = () => setLotNotice(null);
-  const [jump, setJump] = useState<Jump | null>(null);
+  const [jump, setJump] = useState<{ id: string; lotSeed: string; start: number; trigger: HTMLElement } | null>(null);
   const currentJump = useRef<typeof jump>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
   const retireJump = useCallback(() => {
@@ -261,7 +260,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity, domain, candidate?.chunk.key, opening?.chunk.key);
   const source = useCompareSource(candidate, visits, wafer);
   const original = useCompareSource(opening?.id === candidate?.id ? undefined : opening, visits, wafer);
-  const { chunks: waferChunks, linkParts, denied: waferDenied } = wafer;
+  const { chunks: waferChunks, denied: waferDenied } = wafer;
   const selectedId = selected?.id;
   const words = useCallback((id: string, chunk: CompareSource['chunk'], index: number) => {
     if (!waferOn && id !== selectedId) return;
@@ -327,59 +326,47 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   useLayoutEffect(() => {
     retireJump();
     return () => { currentJump.current = null; };
-  }, [retireJump, owner, response, compareOpen]);
+  }, [retireJump, owner, response, compareOpen, denied, refused]);
   useLayoutEffect(() => view.onMove(move => {
     if (move.phase === 'start' && move.by === 'person') retireJump();
   }), [view, retireJump]);
-  const { placements, rows } = layers.timeline.rows;
-  const settleJump = useCallback((intent: Jump, by: 'code' | 'person' = 'code') => {
-    const plot = visiblePlot(chartHome.current);
-    if (plot && view.revealBar(intent.id, { by })) {
-      const active = plot.ownerDocument.activeElement;
-      if (active === intent.trigger || isFocusUnclaimed(plot.ownerDocument) ||
-          active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
-      setSelected({ id: intent.id, revision: summary.revision });
-      retireJump();
-      return 'settled';
-    }
-
-    // The bar contract includes a copy at a chunk boundary where the bar ends.
-    const windows = summary.chunks.filter(({ params }) => waferTimeTouches(params, [intent.start, intent.end + 1]));
-    const placed = windows.some(({ key }) => {
-      const part = parts?.get(key), placement = placements.get(key);
-      if (part?.status !== 'ready' || !placement) return false;
-      const { chunk } = part.data;
-      return placement.row.some((row, index) => {
-        const bar = 'bar' in placement ? placement.bar[index] : index;
-        return row < rows.length && bar !== undefined && chunk.barId(bar) === intent.id;
-      });
-    });
-    if (placed) return 'waiting-for-plot';
-    if (!denied && !refused && windows.some(({ key }) => {
-      const part = parts?.get(key);
-      if (!part || part.status === 'waiting' || part.status === 'reading') return true;
-      if (!waferOn || part.status !== 'ready') return false;
-      const link = linkParts.get(key);
-      return !link || link.status === 'waiting' || link.status === 'reading' || waferChunks.get(key)?.status === 'loading';
-    })) return 'waiting-for-reads';
-
-    retireJump();
-    setJumpFailed(true);
-    return 'settled';
-  }, [view, m, setSelected, summary, retireJump, parts, placements, rows.length, denied, refused, waferOn, waferChunks, linkParts]);
   useLayoutEffect(() => {
     if (!jump) return;
-    // A refusal also empties the compared Lots, and that one ends with its notice.
-    if (!denied && !refused && !compare.lots.includes(jump.lotSeed)) {
+    if (!compare.lots.includes(jump.lotSeed)) {
       retireJump();
       return;
     }
+    // The workspace reveals and focuses its tab before the plot takes focus.
+    const resolve = () => {
+      if (currentJump.current !== jump) return;
+      const plot = chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
+      if (plot && !plot.closest('[hidden],[aria-hidden="true"]')) {
+        const active = plot.ownerDocument.activeElement;
+        if (active === jump.trigger || isFocusUnclaimed(plot.ownerDocument) ||
+            active?.closest('[role="tab"]')?.textContent?.trim() === m('timeline')) plot.focus({ preventScroll: true });
+        if (view.revealBar(jump.id)) {
+          setSelected({ id: jump.id, revision: summary.revision });
+          retireJump();
+          return;
+        }
+      }
+      const part = summary.chunks.find(({ params }) => {
+        const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
+        return from !== null && to !== null && from <= jump.start && jump.start < to;
+      });
+      const answer = part && parts?.get(part.key);
+      const link = waferOn && part ? waferChunks.get(part.key)?.status : undefined;
+      if (link === 'visits-failed' || link === 'links-failed' || link === 'missing-visit' ||
+          answer?.status === 'failed' || (answer?.status === 'ready' &&
+          !answer.data.chunk.start.some((_start, i) => answer.data.chunk.barId(i) === jump.id))) {
+        retireJump();
+        setJumpFailed(true);
+      }
+    };
     let frame: number;
     const schedule = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (currentJump.current === jump) settleJump(jump);
-      });
+      frame = requestAnimationFrame(resolve);
     };
     // A retained dock panel can become visible without another read or page render.
     const visibility = new MutationObserver(schedule);
@@ -388,7 +375,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     }
     schedule();
     return () => { cancelAnimationFrame(frame); visibility.disconnect(); };
-  }, [jump, settleJump, retireJump, compare.lots, denied, refused]);
+  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view, waferOn, waferChunks]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -516,18 +503,15 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                   if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
                   retireLotNotice();
-                  // The plot receives focus when revealed. A dock tab focus request could override it later.
-                  panels.show('timeline', { restoreHidden: true, exitMaximize: true });
+                  const target = Math.max(bar.start, domain[0]);
+                  panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
                   retireJump();
-                  const intent = { id: bar.id, lotSeed: compare.chosen.lotSeed, start: bar.start, end: bar.end, trigger };
-                  const result = settleJump(intent, 'person');
-                  if (result === 'settled') return;
-                  if (result === 'waiting-for-reads') {
+                  if (!view.revealBar(bar.id, { by: 'person' })) {
                     const [from, to] = view.get().time ?? domain;
                     const half = (to - from) / 2;
-                    const target = Math.max(bar.start, domain[0]);
                     view.set({ time: [target - half, target + half] }, { by: 'person' });
                   }
+                  const intent = { id: bar.id, lotSeed: compare.chosen.lotSeed, start: target, trigger };
                   currentJump.current = intent;
                   setJump(intent);
                 }} />
@@ -535,11 +519,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       } },
     })} />
   </>;
-}
-
-function visiblePlot(home: HTMLDivElement | null) {
-  const plot = home?.querySelector<HTMLElement>('section[tabindex="0"]');
-  return plot?.closest('[hidden],[aria-hidden="true"]') ? undefined : plot;
 }
 
 function MccChart({ home, start, children }: { home: Ref<HTMLDivElement>; start: Parameters<typeof useWaferStart>; children: ReactNode }) {
