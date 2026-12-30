@@ -3,7 +3,7 @@ import { formatFileSize, useI18n, useScopeValidationId } from '@ap/kernel';
 import { useHostPlatformOptional, useScreenIdentity } from '@ap/kernel/host';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn, useFormSurface, useRowRemoval } from '@ap/ui';
 import { isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from 'react';
-import { LoadingBlock } from '../StateView';
+import { LoadingBlock } from '../state/StateMessage';
 import { useDetailReading } from '../drawer/DetailRegions';
 import { FileAttachButton } from './FileAttachButton';
 import { FileLink } from './FileLink';

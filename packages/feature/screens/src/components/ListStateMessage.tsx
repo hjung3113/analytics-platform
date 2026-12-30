@@ -23,7 +23,7 @@ interface ListStateMessageBase {
 /**
  * `align="start"`: the list or panel empty-result card (components.md §13) for list sections that keep their own headings:
  * icon and title, optional next-step body, on the tinted box a table's `StateMessage` draws. Feature packages reach only
- * `@ap/ui`, so the box repeats `StateMessage`'s neutral tokens (`packages/sdk/components/src/StateView.tsx`). It is for
+ * `@ap/ui`, so the box repeats `StateMessage`'s neutral tokens (`packages/sdk/components/src/state/StateMessage.tsx`). It is for
  * empty results only; an error keeps the centred message. Default `center`: the centred first-use `EmptyState`.
  */
 export type ListStateMessageProps = ListStateMessageBase &

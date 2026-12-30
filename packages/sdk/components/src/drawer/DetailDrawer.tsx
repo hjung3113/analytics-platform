@@ -11,7 +11,7 @@ import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHea
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DRAWER_MESSAGES } from './messages';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { itemAt } from '../itemAt';
 import { DetailPartsContext, DrawerRegions, usePageHold, type DetailDrawerRegions } from './DetailRegions';
 import { HeldScrollContext, ScrollOwner } from '../heldScroll';

@@ -26,7 +26,7 @@ import { drillDestinationOf, focusPageFallback } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { ObjectLinkItems } from './ObjectLinkItems';
 import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
 

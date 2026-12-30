@@ -7,7 +7,7 @@ import { useAnalysisSelectionLabels, useScreenIdentity } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import { panelRecipe, type PanelRecipeHost } from '../../panel-recipe/panelRecipe';
 import { PanelRecipeBack, PanelRecipeFrame } from '../../panel-recipe/PanelRecipeBack';
-import { StateMessage } from '../../StateView';
+import { StateMessage } from '../../state/StateMessage';
 import { PageKeyWarning, usePageKeyRules } from '../../table/tableUrlWarning';
 import { compileWorkspace, type CheckedWorkspaceRoles, type WorkspaceRoles, type WorkspaceSettings } from '../declaration/compile';
 import type { OptionsRender, WorkspaceAddedRole, WorkspaceRole, WorkspaceRoleEntry } from '../declaration/schema';

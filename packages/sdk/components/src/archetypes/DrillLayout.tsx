@@ -11,7 +11,7 @@ import {
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
-import { StateMessage } from '../StateView';
+import { StateMessage } from '../state/StateMessage';
 import { WorkspaceEdgeSlotContext, useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
 
 /** One sibling choice. `hint` is already display text; this layer does not know the domain. */

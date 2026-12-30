@@ -8,8 +8,8 @@ import type { Plugin, Rollup } from 'vite';
  */
 
 /**
- * The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. CI's Linux x64
- * reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64, so set the budget at least 2 KB above a reading taken there.
+ * The start may not exceed this, gzip, in whole KB. Never raise it. The room below it is for the changes to come (#5106); when it runs low, the
+ * build's group table names the group that grew. CI's Linux x64 reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64.
  */
 export const START_BUDGET_GZIP_KB = 456;
 
@@ -28,6 +28,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock|workspace\/panels)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
   // The shell reads a few contexts of the page frame (`pageHost.ts`); the frame itself loads with the first page. New files of the folder too.
   { label: 'page frame', test: id => /\/packages\/sdk\/components\/src\/archetypes\/(?!(pageHost|headerYield)\.ts$|(HeaderOverflowItem|Panel|AnalysisSectionContext)\.tsx$)/.test(id) },
+  // The shell draws only the small parts of `state/StateMessage.tsx`; the query reads and the words of the components load with the pages (#5106).
+  { label: 'query reads', test: id => /\/packages\/sdk\/components\/src\/(StateView\.tsx|messages\.ts|state\/QueryPanel\.tsx)$/.test(id) },
   { label: 'chart drawing', test: id => /\/packages\/sdk\/components\/src\/chart\/chartMarks\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
@@ -92,6 +94,45 @@ export function startGraph(bundle: Record<string, Rollup.OutputChunk | Rollup.Ou
   };
 }
 
+/**
+ * The start by group when it was last cut (#5106), in KB before minifying: that size is the same on every machine. The build prints each
+ * group beside it, so a start that grows again names its group. Take the new numbers from the build's table when a cut lands.
+ */
+const GROUPS_AT_LAST_CUT_KB: Record<string, number> = {
+  npm: 981.6,
+  'packages/sdk/kernel': 719.4,
+  'packages/sdk/shell': 248.7,
+  menus: 157.1,
+  'packages/sdk/ui': 96.6,
+  'packages/sdk/contracts': 92,
+  'packages/host/http-adapter': 59,
+  'apps/platform-web': 52.4,
+  'packages/sdk/components': 50.8,
+  platform: 48.8,
+  'packages/feature/screens': 47.8,
+  'packages/feature/bridge': 31.2,
+  'packages/host/app-host': 10.6,
+  'packages/feature/shared': 10.3,
+  other: 6.2,
+};
+
+/** The package a module belongs to. Menus, platform features and npm packages are one group each. */
+function startGroup(id: string): string {
+  const path = id.replaceAll('\\', '/');
+  if (path.includes('/node_modules/')) return 'npm';
+  return /\/(packages\/[^/]+\/[^/]+|apps\/[^/]+)\//.exec(path)?.[1] ?? /\/(menus|platform)\/[^/]+\//.exec(path)?.[1] ?? 'other';
+}
+
+/** One line for each group, largest first, with its change since the last cut. */
+export function startGroupTable(modules: StartModule[], before: Record<string, number> = GROUPS_AT_LAST_CUT_KB): string[] {
+  const bytes = new Map(Object.keys(before).map(group => [group, 0]));
+  for (const module of modules) bytes.set(startGroup(module.id), (bytes.get(startGroup(module.id)) ?? 0) + module.renderedBytes);
+  return [...bytes].sort(([, a], [, b]) => b - a).map(([group, size]) => {
+    const change = size / 1024 - (before[group] ?? 0);
+    return `  ${group}: ${kb(size)} KB (${change < 0 ? '' : '+'}${change.toFixed(1)})`;
+  });
+}
+
 const kb = (bytes: number) => (bytes / 1024).toFixed(1);
 
 /** What keeps this start out of the rules: the budget it exceeds, and each forbidden module with its rule. */
@@ -118,6 +159,10 @@ export function startGraphGuard(): Plugin {
     writeBundle(_options, bundle) {
       const graph = startGraph(bundle as Record<string, Rollup.OutputChunk | Rollup.OutputAsset>);
       const { overBudget, modules } = findStartOffenders(graph);
+      this.info([
+        `the start is ${kb(graph.gzipBytes)} KB gzip of ${START_BUDGET_GZIP_KB} KB allowed. By group, before minifying (change since the last cut):`,
+        ...startGroupTable(graph.modules),
+      ].join('\n'));
       if (overBudget.length === 0 && modules.length === 0) return;
       // Rollup prefixes the plugin name, so the message starts after it.
       const lines = [
