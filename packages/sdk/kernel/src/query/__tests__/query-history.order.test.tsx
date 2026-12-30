@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildQuery, defineEndpoint, emptyGlobal, groupId, spaceId, type QueryHistoryEntry, type QueryHistoryStore } from '@ap/contracts';
 import { useMenuQuery } from '../query';
 import { PaneQueryDraftProvider, PaneScreenProvider, PlatformProvider, useHostPlatform } from '../../platform/platform';
-import { historyChanged, useQueryHistory } from '../query-history';
+import { historyChanged, useQueryHistory, type QueryHistory } from '../query-history';
 import { createRegistry } from '../../registry/registry';
-import { noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { noContext, resolvesEveryEquipment, testAdapter, testSession, testSpace } from '../../testing';
 import { I18nProvider } from '../../i18n';
 
 const menu = { id: 'home', group: groupId('overview'), primary: true, path: '/', icon: House, label: { ko: '조회', en: 'Query' }, description: { ko: '', en: '' }, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const }, pageType: 'analysis' as const, features: { export: false, savedView: false, annotate: false, compare: false, board: true }, pageKeys: ['filter'], query: { mode: 'apply' as const } };
@@ -272,6 +272,32 @@ describe('an action and its failure belong to the visit they came from (#5092)',
   });
 });
 
+it('a held open of an earlier visit sets no mark: the rows stay unchecked after the next read of the key (#5092)', async () => {
+  const rows = [saved('MEM', 'mem-1', 2), saved('MEM', 'mem-2')];
+  let hold = false;
+  let answer!: () => void;
+  let reads = 0;
+  const session = testSession(['platform:view']);
+  const store: QueryHistoryStore = { list: () => { reads++; return hold ? new Promise<QueryHistoryEntry[]>(resolve => { answer = () => resolve(rows); }) : Promise.resolve(rows); }, record: async () => {}, remove: async () => {}, clear: async () => {} };
+  window.history.replaceState(null, '', '/' + buildQuery(global('MEM')));
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  // A provider that has not opened checks none of its rows.
+  await waitFor(() => expect(history.status).toBe('ready'));
+  expect(shown()).toEqual({ status: 'ready', rows: ['loading', 'loading'] });
+  const held = history;
+  // Back to the same address is another visit.
+  await act(async () => { window.history.pushState(window.history.state, '', window.location.href); window.dispatchEvent(new PopStateEvent('popstate')); });
+  hold = true;
+  const before = reads;
+  await act(async () => { held.open(); });
+  expect(reads).toBe(before);
+  await act(async () => { historyChanged(store, { userId: session.user.id, menuId: 'home', scopeId: 'MEM' }); });
+  expect(reads).toBe(before + 1);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(history.status).toBe('ready'));
+  expect(shown()).toEqual({ status: 'ready', rows: ['loading', 'loading'] });
+});
+
 describe('a refusal of a row stands until the list or the Scope answer is new (#5092)', () => {
   /** Each check of the Scope waits; `answer` gives the rooms to the check with that number, counted from the call. */
   async function asked() {
@@ -339,6 +365,207 @@ it('opening joins the first read, and opening again tries a failed one again (#5
   expect(reads).toHaveLength(before + 1);
   await act(async () => { reads.at(-1)?.('ok'); });
   await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['a', 'b'] }));
+});
+
+it('opening again reads the list again, and no row shows a value until the check that began after that read answered (#5092)', async () => {
+  const page = await open('MEM', [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+  const answer = page.holdChecks();
+  page.grant.rooms = [];
+  await act(async () => { history.open(); });
+  expect(shown()).toEqual({ status: 'loading', rows: ['loading', 'loading'] });
+  expect(history.entries.filter(row => 'candidate' in row)).toEqual([]);
+  await last(page.held.reads).settle('ok');
+  expect(shown()).toEqual({ status: 'ready', rows: ['loading', 'loading'] });
+  expect(history.entries.filter(row => 'candidate' in row)).toEqual([]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['unavailable', 'plain'] }));
+});
+
+it('a check of an earlier opening that answers after the list was read again changes nothing (#5092)', async () => {
+  const page = await open('MEM', [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+  const waiting: ((rooms: string[]) => void)[] = [];
+  page.grant.ask = () => new Promise(resolve => { waiting.push(resolve); });
+  await act(async () => { history.open(); });
+  expect(page.held.reads).toHaveLength(1);
+  await last(page.held.reads).settle('ok');
+  expect(waiting).toHaveLength(1);
+  await act(async () => { history.open(); });
+  expect(page.held.reads).toHaveLength(2);
+  await last(page.held.reads).settle('ok');
+  expect(waiting).toHaveLength(2);
+  await act(async () => { waiting[0]?.(['PHOTO']); });
+  expect(history.entries.filter(row => 'candidate' in row)).toEqual([]);
+  await act(async () => { waiting[1]?.([]); });
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['unavailable', 'plain'] }));
+});
+
+it('a check whose list was replaced while it waited for the Scope asks nothing about the equipment (#5092)', async () => {
+  const fixed = (id: string, equipment: string): QueryHistoryEntry => ({ id, query: buildQuery({ ...global('MEM'), roomNames: ['PHOTO'], selection: [equipment] }, [['filter', id]]), schemaVersion: 1, count: 1, lastAppliedAt: 2 });
+  let rows = [fixed('a', 'EQ-A')];
+  let free = true;
+  /** From then on every check of the Scope waits for `waiting`; the Scope of the screen itself is answered at once. */
+  let hold = false;
+  const reads: (() => void)[] = [];
+  const waiting: ((rooms: string[]) => void)[] = [];
+  const asked: string[][] = [];
+  const session = testSession(['platform:view']);
+  const store: QueryHistoryStore = { list: () => free ? Promise.resolve(rows) : new Promise<QueryHistoryEntry[]>(resolve => { reads.push(() => resolve(rows)); }), record: async () => {}, remove: async () => {}, clear: async () => {} };
+  window.history.replaceState(null, '', '/' + buildQuery(global('MEM')));
+  const rooms = (): Promise<string[]> => hold ? new Promise<string[]>(resolve => { waiting.push(resolve); }) : Promise.resolve(['PHOTO']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: await rooms() }), resolveSelection: async input => { asked.push([...input.ids]); return resolvesEveryEquipment(input); } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(screen.scope.status).toBe('valid'));
+  hold = true;
+  await waitFor(() => expect(history.status).toBe('ready'));
+  // List A is open, and its check of the Scope waits.
+  await act(async () => { history.open(); });
+  expect(waiting).toHaveLength(1);
+  // Opened again: list B is read and checked while the check of A still waits.
+  rows = [fixed('b', 'EQ-B')];
+  free = false;
+  await act(async () => { history.open(); });
+  await act(async () => { reads.at(-1)?.(); });
+  expect(waiting).toHaveLength(2);
+  await act(async () => { waiting[1]?.(['PHOTO']); });
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['b'] }));
+  expect(asked).toEqual([['EQ-B']]);
+  // The answer about the Scope that A waited for comes last: A is not the list any more, so nothing is asked about its equipment.
+  await act(async () => { waiting[0]?.(['PHOTO']); });
+  expect(asked).toEqual([['EQ-B']]);
+  expect(shown()).toEqual({ status: 'ready', rows: ['b'] });
+});
+
+it('a list whose tag was replaced checks nothing again until it is opened (#5092)', async () => {
+  const page = await open();
+  await page.go('DIE');
+  await last(page.held.reads).settle('ok');
+  expect(shown()).toEqual({ status: 'ready', rows: ['loading', 'loading'] });
+  await act(async () => { history.open(); });
+  await last(page.held.reads).settle('ok');
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['die-1', 'die-2'] }));
+});
+
+it('opening twice while a read is under way sends one read (#5092)', async () => {
+  const page = await open();
+  await act(async () => { history.open(); history.open(); });
+  expect(page.held.reads).toHaveLength(1);
+  await last(page.held.reads).settle('ok');
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['mem-1', 'mem-2'] }));
+});
+
+describe('an opening ends with the function `open()` returns (#5092)', () => {
+  const list = [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')];
+  const checked = { status: 'ready', rows: ['photo', 'plain'] };
+  const unchecked = { status: 'ready', rows: ['loading', 'loading'] };
+
+  it('ending it removes what its checks found, keeps the rows and checks nothing again', async () => {
+    const page = await open('MEM', list);
+    let end!: () => void;
+    await act(async () => { end = history.open(); });
+    await last(page.held.reads).settle('ok');
+    await waitFor(() => expect(shown()).toEqual(checked));
+    const checks = page.checked();
+    await act(async () => { end(); });
+    expect(shown()).toEqual(unchecked);
+    expect(history.entries.map(row => row.id)).toEqual(['photo', 'plain']);
+    expect(page.checked()).toBe(checks);
+  });
+
+  it('an end of an earlier opening, called again, does not end the present one', async () => {
+    const page = await open('MEM', list);
+    let endEarlier!: () => void;
+    await act(async () => { endEarlier = history.open(); });
+    await act(async () => { endEarlier(); });
+    let endPresent!: () => void;
+    await act(async () => { endPresent = history.open(); });
+    await last(page.held.reads).settle('ok');
+    await waitFor(() => expect(shown()).toEqual(checked));
+    const checks = page.checked();
+    await act(async () => { endEarlier(); endEarlier(); });
+    expect(shown()).toEqual(checked);
+    expect(page.checked()).toBe(checks);
+    await act(async () => { endPresent(); });
+    expect(shown()).toEqual(unchecked);
+  });
+
+  it('an end held from before the Scope changed does nothing to the opening of the new Scope', async () => {
+    const page = await open('MEM', list);
+    let end!: () => void;
+    await act(async () => { end = history.open(); });
+    await page.go('DIE');
+    await last(page.held.reads).settle('ok');
+    await act(async () => { history.open(); });
+    await last(page.held.reads).settle('ok');
+    await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['die-1', 'die-2'] }));
+    const checks = page.checked();
+    await act(async () => { end(); });
+    expect(shown()).toEqual({ status: 'ready', rows: ['die-1', 'die-2'] });
+    expect(page.checked()).toBe(checks);
+  });
+
+  /** A screen with no condition, so its newest row is restored by itself once a check found it. Every read of the list waits, and no room is granted. */
+  function empty(rows: QueryHistoryEntry[]) {
+    const reads: (() => void)[] = [];
+    let checks = 0;
+    const session = testSession(['platform:view']);
+    const store: QueryHistoryStore = { list: () => new Promise<QueryHistoryEntry[]>(resolve => { reads.push(() => resolve(rows)); }), record: async () => {}, remove: async () => {}, clear: async () => {} };
+    window.history.replaceState(null, '', '/' + buildQuery({ ...emptyGlobal, scopeId: 'MEM' }));
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => { checks++; return { status: 'valid', grantedRooms: [] }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+    return { reads, checked: () => checks, answer: () => act(async () => { reads.at(-1)?.(); }) };
+  }
+
+  it('a provider that opened and closed before the first read answered still restores the newest row by itself', async () => {
+    const page = empty([saved('MEM', 'a', 2), saved('MEM', 'b')]);
+    // The read under way is not sent again: the opening joins it.
+    await waitFor(() => expect(page.reads.length).toBeGreaterThan(0));
+    await act(async () => {});
+    const reads = page.reads.length;
+    let end!: () => void;
+    await act(async () => { end = history.open(); });
+    expect(page.reads).toHaveLength(reads);
+    await act(async () => { end(); });
+    await page.answer();
+    await waitFor(() => expect(screen.queryDraft.draft.page).toEqual([['filter', 'a']]));
+    expect(shown()).toEqual({ status: 'ready', rows: ['a', 'loading'] });
+  });
+
+  it('after an ended opening no row is checked in advance once the draft is initialized', async () => {
+    // The newest row asks for a room that is not granted: the address stays empty, and the draft is initialized without a restore.
+    const page = empty(list);
+    let end!: () => void;
+    await act(async () => { end = history.open(); });
+    await page.answer();
+    await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['unavailable', 'plain'] }));
+    expect(screen.queryDraft.draft.page).toEqual([]);
+    const checks = page.checked();
+    await act(async () => { end(); });
+    expect(shown()).toEqual(unchecked);
+    expect(page.checked()).toBe(checks);
+  });
+});
+
+it('one accepted write makes each list of its key read once, however many providers of a pane listen (#5092)', async () => {
+  let reads = 0;
+  let rows = [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')];
+  const seen: (QueryHistory | undefined)[] = [];
+  const session = testSession(['platform:view']);
+  const store: QueryHistoryStore = { list: async () => { reads++; return rows; }, record: async () => {}, remove: async (_, id) => { rows = rows.filter(row => row.id !== id); }, clear: async () => {} };
+  const shownScreen = { menuId: 'home', params: {}, query: buildQuery(global('MEM')) };
+  function One({ at }: { at: number }) { seen[at] = useQueryHistory(); return null; }
+  /** One pane with `providers` providers; each pane has its own list state. */
+  function Pane({ pane, providers }: { pane: string; providers: number }) {
+    return <PaneQueryDraftProvider screens={{ [pane]: shownScreen }}>{Array.from({ length: providers }, (_, at) => <PaneScreenProvider key={at} paneId={pane} screen={shownScreen} onChange={() => {}} onLeave={() => {}}><One at={pane === 'p' ? at : 2} /></PaneScreenProvider>)}</PaneQueryDraftProvider>;
+  }
+  // The main screen behind the panes has a list of another Scope, so it does not read for this key.
+  window.history.replaceState(null, '', '/' + buildQuery(global('DIE')));
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: ['PHOTO'] }) })} queryHistory={store}><Pane pane="p" providers={2} /><Pane pane="q" providers={1} /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(seen.map(now => now?.entries.map(row => row.id))).toEqual([['photo', 'plain'], ['photo', 'plain'], ['photo', 'plain']]));
+  await act(async () => {});
+  const before = reads;
+  await act(async () => { await seen[0]?.remove('photo'); });
+  await waitFor(() => expect(seen.map(now => now?.entries.map(row => row.id))).toEqual([['plain'], ['plain'], ['plain']]));
+  await act(async () => {});
+  // One read for the pane of two providers, one for the other pane.
+  expect(reads).toBe(before + 2);
 });
 
 type Seen = { history: ReturnType<typeof useQueryHistory>; screen: ReturnType<typeof useHostPlatform> };
@@ -426,15 +653,30 @@ describe('two providers of one pane share the stored rows and nothing else (#509
     expect([page.of('first').history.status, page.of('second').history.status]).toEqual(['unavailable', 'ready']);
   });
 
-  it('the second one that opens checks the rows without reading the list again', async () => {
+  it('the second one that opens reads the list again and checks its rows', async () => {
     const page = await pane(async () => ['PHOTO']);
     await page.open('first');
     await waitFor(() => expect(statuses(page.of('first'))).toEqual(['ready', 'ready']));
+    // Until it opens, a provider checks none of its rows.
+    expect(statuses(page.of('second'))).toEqual(['loading', 'loading']);
     const before = page.reads();
     await page.open('second');
     await waitFor(() => expect(statuses(page.of('second'))).toEqual(['ready', 'ready']));
-    expect(page.reads()).toBe(before);
+    expect(page.reads()).toBe(before + 1);
     expect(statuses(page.of('first'))).toEqual(['ready', 'ready']);
+  });
+
+  it('a provider that opened and left four times leaves nothing that the next opening of the other has to carry', async () => {
+    const page = await pane(async () => ['PHOTO']);
+    for (let at = 0; at < 4; at++) {
+      await page.open('first');
+      await waitFor(() => expect(statuses(page.of('first'))).toEqual(['ready', 'ready']));
+      await page.show(false);
+      await page.show(true);
+    }
+    await page.open('second');
+    await waitFor(() => expect(statuses(page.of('second'))).toEqual(['ready', 'ready']));
+    expect(statuses(page.of('first'))).toEqual(['loading', 'loading']);
   });
 
   it('one that was hidden shows nothing of its ended check, from the first commit on', async () => {
