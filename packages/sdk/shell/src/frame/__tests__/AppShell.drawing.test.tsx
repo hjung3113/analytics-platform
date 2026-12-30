@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
 import * as shell from '../../tabs/__tests__/test-support';
+import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
 import { tabDockModule } from '../usePanes';
 
 function watch(element: Element, attribute: string) {
@@ -312,7 +313,7 @@ it('a request draws the requested tab while the list report is held', async () =
   probe.holdList = true;
   await act(async () => { shell.main.sideFocus.ask('s1'); });
   expect(side('s1').hidden).toBe(false);
-  expect(shell.main.focusRequest?.pane).toBe('s1');
+  expect(shell.main.focusRequest?.place).toBe('side:s1');
   const front = ['hidden', 'inert'].map(attr => watch(side('s1'), attr));
   expect(probe.releaseList).toBeTypeOf('function');
   probe.holdList = false;
@@ -1000,11 +1001,11 @@ it('answers a late keep request without scrolling under a held press', async () 
   area.scrollLeft = 180;
   probe.holdList = true;
   await act(async () => { pushSides(shell.main.sides.slice(0, 2)); });
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   const button = screen.getByRole('button', { name: 'Keep pressing' });
   fireEvent.pointerDown(button);
   act(() => { button.focus(); });
-  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
   expect(area.scrollLeft).toBe(180);
   expect(probe.releaseList).toBeTypeOf('function');
 
@@ -1387,7 +1388,7 @@ it('retires a failed dock on Back under review and draws it again on Forward', a
   expect(side('s1')).not.toBeVisible();
 });
 
-it('reserves a real page head corner only for a side close or dock maximize', async () => {
+it('reserves a real page head corner for the close and maximize controls of a split', async () => {
   const review = reviewer();
   seed(group(['p0']), []);
   await screen.findByRole('textbox', { name: 'a note' });
@@ -1395,7 +1396,7 @@ it('reserves a real page head corner only for a side close or dock maximize', as
 
   await act(async () => { pushSides([{ id: 's1', screen: address('b') }]); });
   await screen.findByRole('textbox', { name: 'b note' });
-  expect.soft(first().querySelector('[data-page-head-corner]')).toBeNull();
+  expect.soft(first().querySelector('[data-page-head-corner] .w-8')).toBeTruthy();
   expect.soft(side('s1').querySelector('[data-page-head-corner]')).toHaveClass('w-9');
 
   const close = await review('/mars/a?v=1');
@@ -1411,7 +1412,7 @@ it('reserves a real page head corner only for a side close or dock maximize', as
     }
   });
   resize(500);
-  expect.soft(first().querySelector('[data-page-head-corner]')).toBeNull();
+  expect.soft(first().querySelector('[data-page-head-corner] .w-8')).toBeTruthy();
   expect.soft(side('s1').querySelector('[data-page-head-corner]')).toHaveClass('w-9');
 });
 
@@ -1435,7 +1436,7 @@ it('keeps the pair, its draft, focus and pending request after a failed dock and
     expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toHaveAttribute('aria-valuenow', '30');
     expect(note).toHaveValue('draft');
     expect(note).toHaveFocus();
-    expect(shell.main.focusRequest?.pane).toBe('s2');
+    expect(shell.main.focusRequest?.place).toBe('side:s2');
     expect(drawingLog.commits!.every(commit => commit.focus !== 'platform-side-s2')).toBe(true);
   };
   const retry = await screen.findByRole('button', { name: '다시 시도' });
@@ -1477,4 +1478,232 @@ it.each(['revision', 'tab'] as const)('starts a fresh attempt after a failed doc
   await waitFor(() => { expect(dock()).toBeVisible(); });
   expect(drawingLog.commits.every(commit => !commit.notice)).toBe(true);
   expectMatchingDrawing(drawingLog.commits);
+});
+
+it.each([
+  { width: 1208, ids: ['s1'], tree: split(group(['p0']), group(['s1'])) },
+  { width: 500, ids: ['s1'], tree: group(['p0', 's1']) },
+  { width: 1208, ids: ['s1', 's2'], tree: split(group(['p0']), group(['s1']), group(['s2'])) },
+  { width: 500, ids: ['s1', 's2', 's3'], tree: split(group(['p0', 's1']), group(['s2']), group(['s3'])) },
+  { width: 1208, ids: ['s1', 's2', 's3'], tree: split(group(['p0', 's1']), group(['s2']), group(['s3'])) },
+])('closes the first of $ids at $width and traverses the same places twice', async ({ width, ids, tree }) => {
+  geometry.width = width;
+  seed(tree, ids);
+  await within(first()).findByRole('textbox', { name: 'a note' });
+  const close = within(first()).getByRole('button', { name: '첫 화면 닫기' });
+  expect(close.closest('[data-first-close-home]')?.classList.contains('sticky')).toBe(true);
+  expect(close.closest('[data-platform-page]')).toBeNull();
+  const kept = ids.slice(1).filter(id => !side(id).hidden).map(id => ({
+    id, card: side(id), input: side(id).querySelector('input'),
+    hidden: watch(side(id), 'hidden'), inert: watch(side(id), 'inert'),
+  }));
+  const firstHidden = watch(first(), 'hidden');
+  const firstInert = watch(first(), 'inert');
+  const user = userEvent.setup();
+  await user.click(close);
+  await waitFor(() => { expect(shell.main.first).toBe('s1'); });
+  await within(first()).findByRole('textbox', { name: 'b note' });
+  expect(document.activeElement === first()).toBe(true);
+  expect(firstHidden()).toEqual([]);
+  expect(firstInert()).toEqual([]);
+  if (ids.length > 1) expect(first()).toHaveAttribute('data-working', 'true');
+  for (let count = 0; count < 2; count += 1) {
+    await shell.go(() => { history.back(); });
+    expect(shell.main.sides.map(({ id }) => id)).toEqual(ids);
+    await shell.go(() => { history.forward(); });
+    expect(shell.main.sides.map(({ id }) => id)).toEqual(ids.slice(1));
+  }
+  for (const { id, card, input, hidden, inert } of kept) {
+    expect(side(id) === card && card.querySelector('input') === input).toBe(true);
+    expect(hidden()).toEqual([]);
+    expect(inert()).toEqual([]);
+  }
+});
+
+it('passes Delete focus to the visible card when the nearest panel is behind it', async () => {
+  geometry.width = 500;
+  seed(split(group(['p0']), group(['s1', 's2'], 's2'), group(['s3'])), ['s1', 's2', 's3']);
+  const deleted = await waitFor(() => {
+    const tab = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s3"]');
+    expect(tab).toBeTruthy();
+    return tab!;
+  });
+  act(() => { deleted.focus(); });
+  await userEvent.keyboard('{Delete}');
+  expect(shell.main.sides.map(({ id }) => id)).toEqual(['s1', 's2']);
+  expect(document.activeElement?.closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id')).toBe('p0');
+});
+
+it('keeps Delete recovery in the maximized group when the nearest tab is in a hidden group', async () => {
+  seed(split(group(['p0']), group(['s1', 's2'], 's2'), group(['s3'])), ['s1', 's2', 's3']);
+  await waitFor(() => { expect(first().querySelector('[data-pane-maximize]')).toBeTruthy(); });
+  const gone = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="s3"]')!;
+  fireEvent.click(first().querySelector('[data-pane-maximize]')!);
+  const front = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+  act(() => { front.focus(); });
+  // Route a Delete started on the other group's tab just as that group goes out of view.
+  fireEvent.keyDown(gone, { key: 'Delete' });
+  expect(shell.main.sides.map(({ id }) => id)).toEqual(['s1', 's2']);
+  expect(document.activeElement?.closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id')).toBe('p0');
+});
+
+it('keeps an unavailable first-screen close focusable and tells the reason', async () => {
+  seed(split(group(['p0']), group(['s1'])), ['s1']);
+  await act(async () => { pushSides([{ id: 's1', screen: address('missing') }]); });
+  const button = await within(first()).findByRole('button', { name: '첫 화면 닫기', description: '이어 열 수 있는 옆 화면이 없습니다.' });
+  const entry = history.state;
+  act(() => { button.focus(); });
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.keyboard('{Enter}');
+  expect(history.state).toEqual(entry);
+});
+
+it('asks before closing first, and only an accepted answer changes the entry and moves focus', async () => {
+  seed(split(group(['p0']), group(['s1'])), ['s1']);
+  fireEvent.change(await within(first()).findByRole('textbox', { name: 'a note' }), { target: { value: 'unsaved' } });
+  const button = within(first()).getByRole('button', { name: '첫 화면 닫기' });
+  await userEvent.click(button);
+  await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '머무르기' }));
+  expect(shell.main.first).toBeUndefined();
+  expect(within(first()).getByRole('textbox', { name: 'a note' })).toHaveValue('unsaved');
+  await userEvent.click(button);
+  await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+  await within(first()).findByRole('textbox', { name: 'b note' });
+  await waitFor(() => { expect(first()).toHaveFocus(); });
+});
+
+it('leaves both screens and the close control in place when the browser refuses the write', async () => {
+  seed(split(group(['p0']), group(['s1'])), ['s1']);
+  const button = await within(first()).findByRole('button', { name: '첫 화면 닫기' });
+  const prior = history.state;
+  const write = vi.spyOn(history, 'pushState').mockImplementation(() => {});
+  await userEvent.click(button);
+  expect(write).toHaveBeenCalled();
+  expect(history.state).toEqual(prior);
+  expect(button).toHaveFocus();
+  expect(side('s1').hidden).toBe(false);
+});
+
+it.each([false, true])('recovers first-tab Delete in the departing group (confirmation: %s)', async confirm => {
+  seed(split(group(['s1']), group(['p0', 's2'])), ['s1', 's2']);
+  const note = await within(first()).findByRole('textbox', { name: 'a note' });
+  if (confirm) fireEvent.change(note, { target: { value: 'draft' } });
+  const tab = dock()!.querySelector<HTMLElement>('[data-tab-panel-id="p0"]')!;
+  expect(tab).toHaveAttribute('aria-keyshortcuts', 'Delete');
+  act(() => { tab.focus(); });
+  await userEvent.keyboard('{Delete}');
+  if (confirm) await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+  await waitFor(() => { expect(dock()).toBeNull(); });
+  expect(side('s2')).toHaveFocus();
+});
+
+it('describes unavailable first-tab Delete without advertising the shortcut', async () => {
+  seed(group(['p0', 's1']), ['s1']);
+  await act(async () => { pushSides([{ id: 's1', screen: address('missing') }]); });
+  const tab = await waitFor(() => {
+    const element = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="p0"]');
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  expect(tab).toHaveAccessibleDescription('이어 열 수 있는 옆 화면이 없습니다.');
+  expect(tab).not.toHaveAttribute('aria-keyshortcuts');
+  const entry = history.state;
+  act(() => { tab.focus(); });
+  await userEvent.keyboard('{Delete}');
+  expect(history.state).toEqual(entry);
+  expect(tab).toHaveFocus();
+});
+
+it('closes first by dock Delete twice, can reopen beside, and remembers the promoted place across switch and reload', async () => {
+  const view = seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2'], undefined, 'p0', true);
+  const firstTab = await waitFor(() => {
+    const tab = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="p0"]');
+    expect(tab).toBeTruthy();
+    return tab!;
+  });
+  act(() => { firstTab.focus(); });
+  await userEvent.keyboard('{Delete}');
+  await within(first()).findByRole('textbox', { name: 'b note' });
+  expect(shell.main.first).toBe('s1');
+  await userEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  await within(first()).findByRole('textbox', { name: 'c note' });
+  expect(shell.main.first).toBe('s2');
+  expect(within(first()).queryByRole('button', { name: '첫 화면 닫기' })).toBeNull();
+  await shell.beside('b');
+  await shell.go(() => { history.back(); });
+  expect(shell.main.first).toBe('s2');
+  expect(shell.main.sides).toEqual([]);
+  await act(async () => { shell.main.activate('other', '/mars/a?v=1'); });
+  await shell.go(() => { history.back(); });
+  expect(shell.main.first).toBe('s2');
+  view.unmount();
+  resetLiveTabsForTests();
+  shell.mount();
+  await within(first()).findByRole('textbox', { name: 'c note' });
+  expect(shell.main.first).toBe('s2');
+});
+
+it('remounts a promoted screen even when both show the same menu and leaves focus outside alone', async () => {
+  seed(split(group(['p0']), group(['s1'])), ['s1']);
+  await act(async () => { pushSides([{ id: 's1', screen: address('a') }]); });
+  const prior = await within(first()).findByRole('textbox', { name: 'a note' });
+  const aside = screen.getByRole('link', { name: '본문으로 건너뛰기' });
+  act(() => { aside.focus(); });
+  fireEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  expect(shell.main.first).toBe('s1');
+  expect((await within(first()).findByRole('textbox', { name: 'a note' })) === prior).toBe(false);
+  expect(aside).toHaveFocus();
+});
+
+it('keeps each set’s arrangement by pane id across a promotion, Back, Forward and reload', async () => {
+  const tree = { ...split(group(['p0']), group(['s1']), group(['s2'])), sizes: [30, 30, 40] } as LayoutNode;
+  const view = seed(tree, ['s1', 's2']);
+  await within(first()).findByRole('textbox', { name: 'a note' });
+  const oldBox = first().style.getPropertyValue('--pane-width');
+  expect(oldBox).not.toBe('');
+  await userEvent.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+  const separator = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
+  const before = Number(separator.getAttribute('aria-valuenow'));
+  fireEvent.keyDown(separator, { key: 'ArrowRight' });
+  const changed = Number(separator.getAttribute('aria-valuenow'));
+  expect(changed).toBeGreaterThan(before);
+  const paneIds = () => JSON.parse(sessionStorage.getItem(`platform:tabs:${location.origin}/ ${shell.session.user.id}`)!).board.sheets[0]
+    .panes.map(({ id }: { id: string }) => id);
+  expect(paneIds()).toEqual(['s1', 's2']);
+  view.unmount();
+  resetLiveTabsForTests();
+  const reloaded = shell.mount();
+  await within(first()).findByRole('textbox', { name: 'b note' });
+  expect(await screen.findByRole('separator', { name: '두 화면 너비 조절' })).toHaveAttribute('aria-valuenow', String(changed));
+  await shell.go(() => { history.back(); });
+  expect(paneIds()).toEqual(['p0', 's1', 's2']);
+  expect(first().style.getPropertyValue('--pane-width')).toBe(oldBox);
+  expect(side('s1').hidden).toBe(false);
+  await shell.go(() => { history.forward(); });
+  expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toHaveAttribute('aria-valuenow', String(changed));
+  reloaded.unmount();
+});
+
+it('promotes the first side whose address can open and leaves the unopenable side under its own id', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await act(async () => { pushSides([{ id: 's1', screen: address('missing') }, { id: 's2', screen: address('c') }]); });
+  await userEvent.click(await within(first()).findByRole('button', { name: '첫 화면 닫기' }));
+  expect(shell.main.first).toBe('s2');
+  expect(shell.main.sides.map(({ id }) => id)).toEqual(['s1']);
+  await within(first()).findByRole('textbox', { name: 'c note' });
+});
+
+it('keeps the promoted screen visible in the fallback if drawing the remaining dock fails', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), ['s1', 's2', 's3']);
+  const close = await within(first()).findByRole('button', { name: '첫 화면 닫기' });
+  const kept = await within(side('s2')).findByRole('textbox', { name: 'c note' });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakDock = true;
+  await userEvent.click(close);
+  await screen.findByRole('button', { name: '다시 시도' });
+  expect(shell.main.first).toBe('s1');
+  await within(first()).findByRole('textbox', { name: 'b note' });
+  expect(side('s2').hidden).toBe(false);
+  expect(side('s2').querySelector('input') === kept).toBe(true);
 });

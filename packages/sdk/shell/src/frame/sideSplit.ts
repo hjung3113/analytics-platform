@@ -1,10 +1,31 @@
 import { createContext } from 'react';
+import type { Place } from '@ap/kernel/host';
 import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH } from '../board/layout';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
 export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
+/**
+/** Reveal the card in its shared scrollport without changing any inner or ancestor offset. */
+export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane, axis: 'horizontal' | 'vertical' = 'horizontal') {
+  const vertical = axis === 'vertical';
+  const [near, far, size, room, border, extent, scroll] = vertical
+    ? ['top', 'bottom', 'height', 'clientHeight', 'clientTop', 'scrollHeight', 'scrollTop'] as const
+    : ['left', 'right', 'width', 'clientWidth', 'clientLeft', 'scrollWidth', 'scrollLeft'] as const;
+  if (area[extent] <= area[room] || pane.hidden) return;
+  const card = pane.getBoundingClientRect();
+  if (card[size] === 0) return;
+  const target = card[size] > area[room] && focused !== pane ? focused.getBoundingClientRect() : card;
+  if (target[size] === 0) return;
+  const start = area.getBoundingClientRect()[near] + area[border];
+  const end = start + area[room];
+  if (target[size] > area[room]) {
+    if (target[far] <= start) area[scroll] += Math.floor(target[far] - end);
+    else if (target[near] >= end) area[scroll] += Math.ceil(target[near] - start);
+  } else if (target[near] <= start - 1) area[scroll] += Math.floor(target[near] - start);
+  else if (target[far] >= end + 1) area[scroll] += Math.ceil(target[far] - end);
+}
 /**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and

@@ -2,7 +2,7 @@ import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { personFallbackLabel, randomUuidV4, readChartPanel, type ApprovalRequestInfo, type GroupMember, type PanelInstance, type SavedViewSupport, type Result, type SavedView, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type ViewGroupEntry, type ViewVisibility } from '@ap/contracts';
 import { CONTEXT_LABELS, diagnoseSavedView, useActorLabels, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
-import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useHostPlatformSelector, useMyMenus, useSavedViews, useTabKey, useTabNote, type SavedViews } from '@ap/kernel/host';
+import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useHostPlatformSelector, useMyMenus, useSavedViews, useFirstScreenKey, useTabNote, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
 import { failureText, useWriteAttempts, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
@@ -24,7 +24,7 @@ const SHARE_HANDOFF_DELAY_MS = 0;
  */
 export function SavedViewControl() {
   const { screenMode, savedViewStore, session, revision, scope, user, route } = useHostPlatformSelector(({ screenMode, savedViewStore, session, revision, scope, user, route }) => ({ screenMode, savedViewStore, session, revision, scope, user, route }), 'shallow');
-  const tabKey = useTabKey();
+  const tabKey = useFirstScreenKey();
   const views = useSavedViews();
   const reportViewAvailable = useContext(QueryBarTools)?.reportViewAvailable;
   const available = screenMode !== 'pane' && views.status !== 'disabled' && !!savedViewStore && !!views.support;

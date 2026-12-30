@@ -20,7 +20,7 @@ afterEach(() => { document.body.replaceChildren(); });
 it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list and the dock only at the address of a menu (%s)', async (page, id) => {
   document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
   const mainTab = { tab: 't', sides: [{ id: 'x' }, { id: 'y' }], focusRequest: null } as unknown as ReturnType<typeof useMainTab>;
-  const { result } = renderHook(() => usePanes({ area, working: '', mainTab, owner: "owner", arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
+  const { result } = renderHook(() => usePanes({ area, working: 'main', mainTab, owner: "owner", arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
   await losesFocus(result.current);
   expect(document.activeElement?.id).toBe(id);
 
@@ -36,7 +36,7 @@ it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list
 it('waits for the requested pair before giving up a lost focus', async () => {
   document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
   const address = (sides: { id: string }[]) => ({ tab: 't', sides, focusRequest: null }) as unknown as ReturnType<typeof useMainTab>;
-  const { result, rerender } = renderHook(({ mainTab, confirmed }) => usePanes({ area, working: '',
+  const { result, rerender } = renderHook(({ mainTab, confirmed }) => usePanes({ area, working: 'main',
     mainTab, owner: "owner", arranged: { tab: 't', sides: confirmed ? JSON.stringify(['x']) : '[]', share: 30, dock: null },
     covered: false, gaveUp: false, page: true,
   }), { initialProps: { mainTab: address([]), confirmed: false } });

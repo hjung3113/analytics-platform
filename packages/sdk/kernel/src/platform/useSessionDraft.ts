@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { AppContext, LentPanelPlatformContext } from './contexts';
 import { useHostPlatform } from './hooks';
-import { useTabKey } from './useMainTab';
+import { useFirstScreenKey } from './useMainTab';
 
 /**
  * Opt-in unsaved input, scoped to the menu, sorted route params, pane or live tab, and caller's key. Memory only; never store server results here.
@@ -14,7 +14,7 @@ export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: 
   const app = useContext(AppContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
   const { route, paneId } = useHostPlatform();
-  const tab = useTabKey();
+  const tab = useFirstScreenKey();
   if (!app) throw new Error('useSessionDraft outside PlatformProvider');
   const store = app.internal.sessionDrafts;
   const owner = app.pub.user.id;

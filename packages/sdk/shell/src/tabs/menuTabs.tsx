@@ -61,12 +61,13 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const fromList = told?.owner === owner ? told.arranged : null;
   const hasList = fromList !== null;
   const tab = main?.tab ?? null;
+  const first = main?.first;
   const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
   /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
   const foreseen = useMemo<Arranged>(() => {
-    const stored = hasList || tab === null || onlySide === null ? null : readStoredPairArrangement(owner, tab, onlySide);
-    return onlySide !== null && (stored?.kind === 'pair' || stored?.kind === 'new') ? { ...NOT_ARRANGED, tab, sides: setKeyOf([onlySide]), share: stored.kind === 'pair' ? stored.share : 50 } : NOT_ARRANGED;
-  }, [hasList, owner, tab, onlySide]);
+    const stored = hasList || tab === null || onlySide === null ? null : readStoredPairArrangement(owner, tab, onlySide, first);
+    return onlySide !== null && (stored?.kind === 'pair' || stored?.kind === 'new') ? { ...NOT_ARRANGED, tab, first, sides: setKeyOf([onlySide]), share: stored.kind === 'pair' ? stored.share : 50 } : NOT_ARRANGED;
+  }, [hasList, owner, tab, first, onlySide]);
   const arranged = fromList ?? foreseen;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);

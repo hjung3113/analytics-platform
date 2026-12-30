@@ -69,6 +69,22 @@ beforeEach(() => { guarded = false; localStorage.clear(); sessionStorage.clear()
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('two tabs on the main screen (#4523)', () => {
+  it('remounts the same menu at the same address when its side screen becomes first', async () => {
+    mount('/mars/live?v=1');
+    act(() => { tabs.setSide({ menuId: 'live', params: {}, query: '?v=1' }); });
+    const side = tabs.sides[0]!.id;
+    const first = identity;
+    type('typed', 'from the first screen');
+    type('kept', 'from the first screen');
+    act(() => { expect(tabs.closeFirst(side)).toBe(true); });
+    expect(values()).toEqual(['', '']);
+    expect(identity).not.toBe(first);
+    type('typed', 'from the promoted screen');
+    await back();
+    expect(values()).toEqual(['', '']);
+    expect(identity).toBe(first);
+  });
+
   it('keeps text typed in one tab out of the other tab of the same menu, and asks before leaving unsaved input', async () => {
     guarded = true;
     mount('/mars/live');

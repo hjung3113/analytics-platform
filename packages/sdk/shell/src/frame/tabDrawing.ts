@@ -1,6 +1,6 @@
 import { projectDock, removePanel } from '@ap/components/dock';
 import type { RefObject } from 'react';
-import { cellOf } from '@ap/kernel/host';
+import { cellOf, drawnPane, recordPlace, sideIdsOver, sidePlace, type Place } from '@ap/kernel/host';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../board/boardDockTree';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
 import type { LayoutNode, Sheet } from '../board/boardTypes';
@@ -41,6 +41,7 @@ export const frameCardBox = ({ left, top, width, height }: CardBox): CardBox =>
   ({ left: left + GAP, top: top + GAP, width, height });
 
 type TabDrawing = {
+  firstPaneId: string;
   tree: LayoutNode;
   narrow: boolean;
   width: number;
@@ -50,12 +51,11 @@ type TabDrawing = {
   cardBoxes: Readonly<Partial<Record<string, CardBox>>>;
 };
 
-type Target = { sheet: Sheet | null; paneIds: readonly string[] };
+type Target = { sheet: Sheet | null; paneIds: readonly string[]; first?: string };
 type Arrangement = Pick<TabDrawing, 'tree' | 'narrow' | 'enlarged'>;
 type Box = { width: number; height: number };
-const firstOf = (sheet: Sheet | null) => sheet?.panes[0].id ?? 'main';
-const idsOf = (target: Target) => target.sheet?.panes.map(({ id }) => id) ??
-  target.paneIds.map(id => id === MAIN_PANE ? firstOf(target.sheet) : id);
+const idsOf = ({ sheet, paneIds }: Target, first: string) => sheet?.panes.map(({ id }) => id) ??
+  paneIds.map(id => id === MAIN_PANE ? first : id);
 
 /** Draw a prepared dock target in the frame's border box. The caller supplies prior state only for the same owner and tab. */
 export function draw(
@@ -65,9 +65,9 @@ export function draw(
   requested: string | null,
   working: string,
 ): TabDrawing {
-  const ids = idsOf(target);
+  const first = target.sheet?.panes[0].id ?? target.first ?? sideIdsOver(target.paneIds.filter(id => id !== MAIN_PANE))('main');
+  const ids = idsOf(target, first);
   const base = dockBaseTree(target.sheet, ids, before?.tree ?? null);
-  const first = firstOf(target.sheet);
   const requestedId = requested === MAIN_PANE ? first : requested;
   const asked = requestedId !== null && ids.includes(requestedId) ? requestedId : null;
   const tree = asked === null ? base : activateInTree(base, asked);
@@ -78,13 +78,13 @@ export function draw(
 
 /** Fit the committed arrangement to the current address and box when the interactive dock is unavailable. */
 export function refit(
-  kept: { sheet: Sheet | null; layout: Arrangement },
+  kept: { layout: Arrangement & { firstPaneId: string } },
   paneIds: readonly string[],
   box: Box,
   requested: string | null,
   working: string,
 ): TabDrawing {
-  const first = firstOf(kept.sheet);
+  const { firstPaneId: first } = kept.layout;
   const ids = paneIds.map(pane => pane === MAIN_PANE ? first : pane);
   let { tree } = kept.layout;
   for (const { panes } of groupsOf(tree)) {
@@ -100,26 +100,29 @@ export function refit(
 
 type DockPicture = Extract<Picture, { kind: 'dock' }>;
 
-export function drawPicture(kept: Picture | null, owner: string, tab: string | null, box: FrameBox, sheet: Sheet | null,
-  ids: readonly string[], requested: string | null, working: string, part: DockPicture['part']): DockPicture {
+export function drawPicture(kept: Picture | null, owner: string, tab: string | null, first: string | undefined, box: FrameBox, sheet: Sheet | null,
+  ids: readonly string[], requested: Place | null, working: Place, part: DockPicture['part']): DockPicture {
   if (kept?.kind === 'dock' && !kept.fitted && kept.box === box && kept.sheet === sheet
-    && kept.requested === requested && kept.working === working) return kept;
+    && kept.first === first && kept.requested === requested && kept.working === working) return kept;
   const before = kept?.kind === 'dock' ? kept.layout : null;
   const paneIds = [MAIN_PANE, ...ids];
-  return { owner, tab, kind: 'dock', box, sheet, ids: paneIds, requested, working, part,
-    layout: draw({ sheet, paneIds }, box, before, requested, working) };
+  return { owner, tab, first, kind: 'dock', box, sheet, ids: paneIds, requested, working, part,
+    layout: draw({ sheet, paneIds, first }, box, before, role(requested, first, paneIds), role(working, first, paneIds) ?? MAIN_PANE) };
 }
 
-export function fitPicture(rollback: DockPicture, measured: FrameBox | null, ids: readonly string[], requested: string | null, working: string): DockPicture {
+function role(place: Place | null, first: string | undefined, ids: readonly string[]) {
+  return place === null ? null : drawnPane(place, first, id => ids.includes(id), ids.includes(MAIN_PANE)) ?? null;
+}
+
+export function fitPicture(rollback: DockPicture, measured: FrameBox | null, paneIds: readonly string[], requested: Place | null, working: Place): DockPicture {
   // The committed dock supplies its arrangement and projector even if a download failed.
   const box = measured ?? rollback.box;
-  const paneIds = [MAIN_PANE, ...ids];
   return { ...rollback, box, ids: paneIds, requested, working, fitted: true,
-    layout: refit(rollback, paneIds, box, requested, working) };
+    layout: refit(rollback, paneIds, box, role(requested, rollback.first, paneIds), role(working, rollback.first, paneIds) ?? MAIN_PANE) };
 }
 
 export function showPicture(dock: DockPicture, part: DockPicture['part'] | null, canWrite: boolean,
-  restoreFocus: RefObject<string | null>, setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
+  restoreFocus: RefObject<Place | null>, setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
   closePane?: (pane: string, onWritten?: () => void) => void) {
   const redraw = (patch: Partial<Pick<DockPicture['layout'], 'tree' | 'enlarged'>>) => {
     if (!part || !canWrite) return;
@@ -127,12 +130,14 @@ export function showPicture(dock: DockPicture, part: DockPicture['part'] | null,
       const view = now.view;
       if (now.failure || view?.kind !== 'dock' || view.box.key !== dock.box.key) return now;
       const { sheet, ids, box, layout, requested, working } = view;
-      return { ...now, view: { ...view, layout: draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
+      return { ...now, view: { ...view, layout: draw({ sheet, paneIds: ids, first: view.first }, box, { ...layout, ...patch },
+        role(requested, view.first, ids), role(working, view.first, ids) ?? MAIN_PANE) } };
     });
   };
   const onMaximized = (enlarged: readonly string[] | null) => {
     if (!part || !canWrite) return;
-    restoreFocus.current = enlarged === null ? enlargedPanel(dock.layout.tree, dock.layout.enlarged) : null;
+    const panel = enlarged === null ? enlargedPanel(dock.layout.tree, dock.layout.enlarged) : null;
+    restoreFocus.current = panel === null ? null : recordPlace(dock.first, panel === dock.layout.firstPaneId ? 'main' : sidePlace(panel));
     redraw({ enlarged });
   };
   const writeDock = canWrite ? (tab: string | null, tree: LayoutNode) => {
@@ -172,7 +177,7 @@ function project(first: string, ids: readonly string[], box: Box, arrangement: A
   });
   const entries = projection.places.map(({ panelId, ...place }) => [panelId === first ? MAIN_PANE : panelId, place] as const);
   return {
-    tree, narrow, enlarged, width: projection.width, scrolls: projection.width > width,
+    firstPaneId: first, tree, narrow, enlarged, width: projection.width, scrolls: projection.width > width,
     places: Object.fromEntries(entries.map(([pane, { visible, lone, group }]) => [pane, { visible, lone, group }])),
     cardBoxes: Object.fromEntries(entries.flatMap(([pane, { visible, box }]) => visible && box
       ? [[pane, frameCardBox(box)]] : [])),

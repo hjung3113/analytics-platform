@@ -248,7 +248,7 @@ it('a screen that history brings asks for nothing', async () => {
   expect(focused()).toBe('본문으로 건너뛰기');
 });
 
-it('an approval review closed while the dock is on its way leaves the focus on the first screen, and the one that was picked under it takes it once it has its place', async () => {
+it('an approval review closed while the dock is on its way gives the focus to nobody, and the screen that was picked under it takes it once it has its place', async () => {
   const { OpenApprovalReview } = await import('../../saved-view/approvalReview');
   const { REVIEW_PARTS } = await import('../../saved-view/reviewParts');
   const { testSavedView } = await import('@ap/kernel/testing');
@@ -266,13 +266,9 @@ it('an approval review closed while the dock is on its way leaves the focus on t
     });
   });
   await shell.search('b');
-  // The place of the first screen, under the review, holds the focus that the menu search lost.
-  await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
   fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
   await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
-  // The dock is still on its way: the first screen, all that is seen, keeps the focus.
-  expect([document.activeElement?.id, document.querySelector('[data-pane-dock]')]).toEqual(['platform-main', null]);
-  expect(screen.getByRole('main')).toBeVisible();
+  expect(document.activeElement).toBe(document.body);
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
 });
@@ -281,9 +277,9 @@ it('L28: «다시 시도» ends the request, and the page that comes back with t
   await shell.start('/mars/a?v=1');
   await show(beside('p1', 'b'), beside('p2', 'c'));
   await shell.search('c');
-  await waitFor(() => { expect(shell.main.focusRequest?.pane).toBe('p2'); });
+  await waitFor(() => { expect(shell.main.focusRequest?.place).toBe('side:p2'); });
   await fail();
-  expect(shell.main.focusRequest?.pane).toBe('p2');
+  expect(shell.main.focusRequest?.place).toBe('side:p2');
   await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect([shell.main.focusRequest, reloadApp.mock.calls.length]).toEqual([null, 1]);
   cleanup();
@@ -312,7 +308,7 @@ it.each([false, true])('L27: the first screen of another tab, picked where it st
   expect(shell.main.tab).not.toBe(threeTab);
   await shell.search('a');
   await shell.settle();
-  expect([shell.main.tab === threeTab, shell.main.focusRequest?.pane]).toEqual([true, '']);
+  expect([shell.main.tab === threeTab, shell.main.focusRequest?.place]).toEqual([true, 'main']);
   if (fails) await fail(); else await load(3);
   await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
 });

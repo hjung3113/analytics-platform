@@ -226,12 +226,13 @@ describe('closing a side screen', () => {
     await waitFor(() => { expect(document.activeElement).toBe(pane('')); });
   });
 
-  it('Delete on its tab closes it, and the first screen has no such key', async () => {
+  it('Delete on a dock tab closes that screen, including the first screen', async () => {
     await openLayout(THREE);
     act(() => { tabOf('p0').focus(); });
     await act(async () => { fireEvent.keyDown(tabOf('p0'), { key: 'Delete' }); });
     await settle();
-    expect(main.sides).toHaveLength(2);
+    expect([main.first, main.sides.length]).toEqual(['p1', 1]);
+    await go(() => { history.back(); });
     act(() => { tabOf('p2').focus(); });
     await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
     await settle();
@@ -250,6 +251,7 @@ describe('closing a side screen', () => {
     await settle();
     expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
     expect(document.activeElement).toBe(tabOf(next));
+    expect(pane(next)).toHaveAttribute('data-working', 'true');
   });
 
   it('Delete gives focus to the nearest tab as well once the question about the input is confirmed', async () => {

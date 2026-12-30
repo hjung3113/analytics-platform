@@ -74,7 +74,8 @@ export function useSavedViewPanels(options: {
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
-  const beside = useContext(SideScreenContext) !== null && menu?.features.savedView === true;
+  const side = useContext(SideScreenContext) !== null;
+  const beside = side && menu?.features.savedView === true;
   useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
   const tabWork = app?.internal.tabWork ?? null;
   const at = useTabPlace()?.at;
@@ -93,8 +94,8 @@ export function useSavedViewPanels(options: {
   }, []);
   // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
   useLayoutEffect(() => {
-    if (!tabWork || !at || (!slots && at.place === 'main')) return;
-    tabWork.attach(at, raw => takeSave(at.place === 'main' ? raw as PanelAnswer : { ...raw as PanelAnswer, opens: false }));
+    if (!tabWork || !at || (!slots && !side)) return;
+    tabWork.attach(at, raw => takeSave(side ? { ...raw as PanelAnswer, opens: false } : raw as PanelAnswer));
   });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).

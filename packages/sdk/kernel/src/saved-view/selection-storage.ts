@@ -1,3 +1,5 @@
+import type { Place } from '../platform/tab-stamp';
+
 /**
  * Where a main screen or a pane keeps its selected view, and the version of its open copy, for when it comes back (06 §21.3): the window's
  * sessionStorage, or this runtime where that refuses.
@@ -24,21 +26,26 @@ export const readKept = (key: string) => memory.get(key) ?? window.sessionStorag
 
 const MAIN_SELECTED = 'platform:saved-view:main-selected:v2:', OPEN_VERSION = 'platform:saved-view:open-version:v1:';
 /** Where the main screen of a menu keeps its selection. `tab`: the live tab, empty in a host without them. */
-export const mainSelectionKey = (userId: string, menuId: string, tab: string) => `${MAIN_SELECTED}${JSON.stringify([userId, menuId, ...(tab ? [tab] : [])])}`;
+export const mainSelectionKey = (userId: string, menuId: string, tab: string, place: Place = 'main') =>
+  `${MAIN_SELECTED}${JSON.stringify([userId, menuId, ...(place !== 'main' ? [tab, place] : tab ? [tab] : [])])}`;
 /** The version `OpenView` sends, kept beside the selection of a main screen for when it comes back. An earlier version of the platform does not read it. */
 export const openVersionKey = (selection: string) => `${OPEN_VERSION}${selection}`;
 /** The person and live tab a selection, or the version beside it, belongs to; null for any other key, also one of no tab. */
-function tabOfKey(key: string): { userId: unknown; tab: unknown } | null {
+function tabOfKey(key: string): { userId: unknown; tab: unknown; place: Place } | null {
   const selection = key.startsWith(OPEN_VERSION) ? key.slice(OPEN_VERSION.length) : key;
   if (!selection.startsWith(MAIN_SELECTED)) return null;
   try {
     const parts: unknown = JSON.parse(selection.slice(MAIN_SELECTED.length));
-    return Array.isArray(parts) && parts.length === 3 ? { userId: parts[0], tab: parts[2] } : null;
+    if (!Array.isArray(parts)) return null;
+    if (parts.length === 3) return { userId: parts[0], tab: parts[2], place: 'main' };
+    return parts.length === 4 && typeof parts[3] === 'string' && parts[3].startsWith('side:')
+      ? { userId: parts[0], tab: parts[2], place: parts[3] as Place }
+      : null;
   } catch { return null; }
 }
 /** Drops what these tabs of a person kept: nothing opens them again. The caller names them, since another deployment on this origin keeps its tabs here too. */
-export function dropStoredSelections(userId: string, ends: (tab: string) => boolean) {
-  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && typeof of.tab === 'string' && ends(of.tab); };
+export function dropStoredSelections(userId: string, ends: (tab: string, place: Place) => boolean) {
+  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && typeof of.tab === 'string' && ends(of.tab, of.place); };
   for (const key of [...memory.keys()].filter(isOver)) memory.delete(key);
   try {
     const { sessionStorage } = window;

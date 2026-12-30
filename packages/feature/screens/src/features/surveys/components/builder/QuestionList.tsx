@@ -5,6 +5,8 @@ import * as React from 'react';
 import type { SurveyQuestion } from '../../types';
 
 export function QuestionList({
+  addButtonRef,
+  removalControl,
   questions,
   editable,
   locked = false,
@@ -14,6 +16,8 @@ export function QuestionList({
   onAdd,
   onReorder,
 }: {
+  addButtonRef: React.RefObject<HTMLButtonElement | null>;
+  removalControl: (id: string) => React.RefCallback<HTMLElement>;
   questions: SurveyQuestion[];
   editable: boolean;
   locked?: boolean;
@@ -34,7 +38,7 @@ export function QuestionList({
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-medium">질문 {questions.length}</span>
         {editable && (
-          <Button size="sm" disabled={locked} onClick={onAdd}>
+          <Button ref={addButtonRef} size="sm" disabled={locked} onClick={onAdd}>
             <Plus className="h-4 w-4" />새 질문 추가
           </Button>
         )}
@@ -117,6 +121,7 @@ export function QuestionList({
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
                 <button
+                  ref={removalControl(question.id)}
                   type="button"
                   onClick={() => onRemove(question.id)}
                   aria-label={SURVEY_BUILDER_COPY.deleteQuestionLabel(index + 1)}

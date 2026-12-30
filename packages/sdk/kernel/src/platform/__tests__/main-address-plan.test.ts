@@ -10,7 +10,7 @@ import { createMyMenuPick } from '../../saved-view/my-menus';
 import { noContext, testSpace } from '../../testing';
 import * as entryMemos from '../entry-memos';
 import {
-  planPop, planPopArrival, planRewrite, planWrite, prepareWrite, settlePop,
+  isDropped, planPop, planPopArrival, planRewrite, planWrite, prepareWrite, settlePop,
   type BrowserPop, type Plan, type Traversal, type WriteRequest,
 } from '../main-address-plan';
 import { applySideEdit, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
@@ -57,6 +57,22 @@ const record: OriginRecord = {
   returnTo: start, sourceMenuId: 'source', scopeId: null, carried: {},
   destination: { menuId: 'detail', params: {}, selectors: [] },
 };
+
+it('detects a dropped entry rewrite whose only difference is the first screen’s place', () => {
+  const stamp = { owner: 'owner', tab: 'tab', side: [], step: 'same' };
+  const before = { url: start, state: withTabStamp(state, stamp) };
+  const asked = { url: start, state: withTabStamp(state, { ...stamp, first: 'promoted' }) };
+  expect(isDropped('replace', before, asked, { ...before, state: structuredClone(before.state) })).toBe(true);
+  expect(isDropped('replace', before, asked, { ...asked, state: structuredClone(asked.state) })).toBe(false);
+});
+
+it('resumes the recorded conditions when history changes only the first place', () => {
+  const stamp = { owner: 'owner', tab: 'tab', side: [], step: 'same' };
+  const from = { ...entry, stamp: { ...stamp, first: 'promoted' } };
+  const result = planPopArrival(from, { ...browser, stamp }, entry.arrival, undefined, env);
+  expect(result.move.kind).toBe('traversal');
+  expect(result.entry.arrival).toMatchObject({ visitKey: env.generation, resumed: true, url: start });
+});
 
 it.each<{ name: string; position: Pick<BrowserPop, 'idx' | 'seg'>; tracker: Traversal; result: string }>([
   { name: 'compensating index in the same segment', position: entry, tracker: { kind: 'guarded', compensating: idx }, result: 'compensated' },
