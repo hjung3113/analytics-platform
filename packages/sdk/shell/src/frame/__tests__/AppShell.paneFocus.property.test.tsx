@@ -584,10 +584,9 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
           expect(inView(restoreFocus, area), `restore visibility: ${context}`).toBe(true);
           claimedFocus = restoreFocus;
         }
-        if (dockMovedFocus && area.contains(after.active)) expect(after.inView, `dock focus clipped: ${context}`).toBe(true);
         if (choiceTarget) expect(inView(choiceTarget, area), `chosen card clipped: ${context}`).toBe(true);
         const restoreRevealed = restoreFocus && after.active === restoreFocus;
-        if (manualOffset === undefined && !(dockMovedFocus || givenCard || restoreRevealed)) {
+        if (manualOffset === undefined && !(givenCard || restoreRevealed)) {
           expect(wrote, `unexpected horizontal scroll ${before.offset} → ${after.offset}: ${context}`).toBe(false);
           expect(after.offset, context).toBe(previousOffset);
         }

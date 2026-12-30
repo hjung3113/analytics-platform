@@ -13,7 +13,7 @@ import { groupOf, preparePercentDockLayout } from './percent';
 import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
-import { revealDockFocus, revealDockGroup, revealDockKeyFocus } from '../visibleArea';
+import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
@@ -315,7 +315,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     });
     // The preview fieldset stops keyup before it reaches the dock's handler.
     const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
-      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockFocus(target);
+      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
     };
     root.ownerDocument.addEventListener('keyup', onTabUp, true);
     return () => {
@@ -447,10 +447,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     if (event.key === 'Escape' && maximized !== null && content === outsideElement(maximized)) {
       event.preventDefault();
       onMaximizedChange?.(null);
-    } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && moveTabStop(event.target, event.shiftKey)) {
-      event.preventDefault();
-      revealDockKeyFocus();
-    }
+    } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && moveTabStop(event.target, event.shiftKey)) event.preventDefault();
   });
 
   /** The menu of a tab's group, for that tab: a background tab becomes the active (and the host's current) one first, as a click on it would. */
@@ -492,7 +489,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.defaultPrevented && moveTabStop(event.target, event.shiftKey)) {
       event.preventDefault();
       event.stopPropagation();
-      revealDockKeyFocus();
       return;
     }
     if (tab && NAVIGATION_KEYS.has(event.key)) {
@@ -508,10 +504,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         if (selected !== tab) focusTab(id, 'interaction');
       });
       const chosen = selected !== tab && container.current && dockTabById(container.current, id);
-      if (chosen) {
-        revealDockGroup(chosen);
-        revealDockKeyFocus();
-      }
+      if (chosen) revealDockGroup(chosen);
     }
   };
 

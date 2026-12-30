@@ -324,44 +324,11 @@ export function revealDockGroup(element: HTMLElement): void {
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
-/**
- * Reveals what a key has focused in a dock, sideways only: what is above or below stays put. A tab brings its group. Then every box that scrolls
- * sideways, from the innermost out to the area that holds the whole dock (`data-dock-reveal-x`) or else the dock itself, moves just far enough to
- * show the control. An outer box follows only the part that shows through the boxes inside it, so it never moves after something hidden.
- * `scrollIntoView` with `nearest` takes the same steps but also scrolls down, and it moves a control that already shows near an edge.
- */
-export function revealDockFocus(element: HTMLElement): void {
-  if (element.closest('[role="tab"]')) revealDockGroup(element);
-  const last = element.closest<HTMLElement>('[data-dock-reveal-x]') ?? element.closest<HTMLElement>('[data-dock-layout]');
-  let shown = (): Pick<DOMRect, 'left' | 'right'> => element.getBoundingClientRect();
-  for (let box = element.parentElement; box && last?.contains(box); box = box.parentElement) {
-    const view = box;
-    const { overflowX } = getComputedStyle(view);
-    const scrolls = view === last || /auto|scroll/.test(overflowX);
-    if (!scrolls && !/hidden|clip/.test(overflowX)) continue;
-    const inner = shown;
-    if (scrolls) revealHorizontally(element, inner, view);
-    shown = () => {
-      const start = view.getBoundingClientRect().left + view.clientLeft;
-      const { left, right } = inner();
-      return { left: Math.max(left, start), right: Math.min(right, start + view.clientWidth) };
-    };
-    const { left, right } = shown();
-    if (left >= right) return;
-  }
-}
-
-/** The same as a key goes down, for the focus that the dock has just moved. A dock with no area around it does this as the key comes up. */
-export function revealDockKeyFocus(): void {
-  const element = document.activeElement;
-  if (element instanceof HTMLElement && element.closest('[data-dock-reveal-x]')) revealDockFocus(element);
-}
-
-/** Reveals an element sideways in `container` only: the strip around it that opts in with `data-reveal-x`, or the area that the caller names. */
-export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect(),
-  container = element.closest<HTMLElement>('[data-reveal-x]')): void {
+/** Reveals an element within its opted-in horizontal strip only. */
+export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect()): void {
   // Only a strip that opts in (`data-reveal-x`, the compact chart toolbar) scrolls sideways: a page or panel scroller whose
   // `overflow-x` merely computes to auto next to `overflow-y: auto` (#platform-main) must never move horizontally.
+  const container = element.closest<HTMLElement>('[data-reveal-x]');
   if (!container || container.scrollWidth <= container.clientWidth) return;
   const left = container.getBoundingClientRect().left + container.clientLeft;
   const right = left + container.clientWidth;

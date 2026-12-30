@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { DockLayoutBase } from '../DockLayout';
 import { dockGeometry, drawDock, drawnLayout, measureDock } from '../layoutGeometry';
 import { moveTarget } from '../dockMoveGeometry';
-import { revealDockFocus, revealDockGroup } from '../../visibleArea';
+import { revealDockGroup } from '../../visibleArea';
 import { column, fitFixture, group, installResizeObserver, mountDock, row, stackFixture } from './harness';
 
 const observer = installResizeObserver();
@@ -295,8 +295,6 @@ describe('revealDockGroup horizontal reveal', () => {
     vi.spyOn(lastGroup, 'getBoundingClientRect').mockReturnValue({
       left: 228, right: 448, top: 0, bottom: 400, width: 220, height: 400, x: 228, y: 0, toJSON: () => ({}),
     });
-    // The field runs past the right edge of the line, as its group does.
-    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(236, 40, 204, 24));
 
     // Pointer focus or clicking a text field inside the group must not move scrollLeft.
     scroller.scrollLeft = 0;
@@ -309,11 +307,10 @@ describe('revealDockGroup horizontal reveal', () => {
     fireEvent.click(lastTab);
     expect(scroller.scrollLeft).toBe(142);
 
-    // Keyboard Tab keyup on a focused control inside the group moves the line just far enough for the control.
+    // Keyboard Tab keyup on a focused control inside the group reveals the group.
     scroller.scrollLeft = 0;
-    scroller.style.overflowX = 'auto';
     fireEvent.keyUp(input, { key: 'Tab' });
-    expect(scroller.scrollLeft).toBe(134);
+    expect(scroller.scrollLeft).toBe(142);
   });
 });
 
@@ -862,63 +859,4 @@ it('keeps a nested column reachable when its minimum height exceeds the line cli
   expect(scrolled.x + scrolled.width).toBe(294);
   expect(scrolled.y + scrolled.height).toBe(388);
   expect(readFileSync(`${process.cwd()}/src/dock/dock.css`, 'utf8')).toMatch(/\[data-dock-split\]\[data-dock-scrolls\] \{[^}]*overflow-y: auto/);
-});
-
-describe('revealDockFocus', () => {
-  afterEach(() => { document.body.replaceChildren(); });
-
-  /** An area of 760 px around a dock line of 300 px around `boxes` of 280 px, each with 2,000 px in it. The control is 35 px wide. */
-  function draw({ control, pane = 1300, boxes = 0, tab = false, overflow = 'auto' }: { control: number; pane?: number; boxes?: number; tab?: boolean; overflow?: string }) {
-    const nested = Array.from({ length: boxes }).reduce<string>(inner => `<div data-box style="overflow-x: ${overflow}">${inner}</div>`, `<button${tab ? ' role="tab"' : ''}></button>`);
-    document.body.innerHTML = `<div data-dock-reveal-x><div data-dock-layout><div data-dock-scrolls style="overflow-x: auto"><div data-dock-group>${nested}</div></div></div></div>`;
-    const button = document.querySelector('button')!;
-    const scrollers = [...document.querySelectorAll<HTMLElement>('[data-dock-reveal-x], [data-dock-scrolls], [data-box]')];
-    const width = (box: Element) => box.hasAttribute('data-dock-reveal-x') ? 760 : box.hasAttribute('data-dock-scrolls') ? 300 : 280;
-    for (const box of scrollers) {
-      const room = box.hasAttribute('data-dock-scrolls') ? pane + 180 : 2000;
-      let left = 0;
-      Object.defineProperties(box, { clientWidth: { value: width(box) }, scrollWidth: { value: room }, scrollLeft: { get: () => left, set: (to: number) => { left = Math.min(Math.max(0, to), room - width(box)); } } });
-    }
-    const scrolled = (element: Element) => scrollers.filter(box => box !== element && box.contains(element)).reduce((sum, box) => sum + box.scrollLeft, 0);
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const size = this === button ? 35 : this.hasAttribute('data-dock-group') ? pane : width(this);
-      return new DOMRect((this === button ? control : 0) - scrolled(this), 0, size, 24);
-    });
-    const [area, line, ...inner] = scrollers;
-    const shows = () => scrollers.every(box => {
-      const [own, view] = [button.getBoundingClientRect(), box.getBoundingClientRect()];
-      return own.left >= view.left && own.right <= view.left + box.clientWidth;
-    });
-    return { button, shows, area: area!, line: line!, offsets: () => [...[...inner].reverse(), line!, area!].map(box => box.scrollLeft) };
-  }
-
-  it.each([0, 1, 2])('shows a hidden control through %i boxes in the pane, and asking again moves nothing', boxes => {
-    const { button, shows, offsets } = draw({ control: 1200, boxes });
-    revealDockFocus(button);
-    expect(shows()).toBe(true);
-    const settled = offsets();
-    expect(settled.at(-1)).toBe(0);
-    revealDockFocus(button);
-    expect(offsets()).toEqual(settled);
-  });
-
-  it('leaves a control that shows where it is', () => {
-    const { button, line, offsets } = draw({ control: 1200 });
-    line.scrollLeft = 1000;
-    revealDockFocus(button);
-    expect(offsets()).toEqual([1000, 0]);
-  });
-
-  it('does not move the area after a control that a box which cannot scroll hides', () => {
-    const { button, offsets } = draw({ control: 1200, boxes: 1, overflow: 'hidden' });
-    revealDockFocus(button);
-    expect(offsets()).toEqual([0, 0, 0]);
-  });
-
-  it.each([{ control: 90, line: 60, to: 0 }, { control: 400, line: 0, to: 135 }])('a tab at $control px brings its wide pane, but stays in view', ({ control, line: at, to }) => {
-    const { button, line, shows } = draw({ control, tab: true });
-    line.scrollLeft = at;
-    revealDockFocus(button);
-    expect([line.scrollLeft, shows()]).toEqual([to, true]);
-  });
 });
