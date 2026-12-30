@@ -930,6 +930,8 @@ it('follows the lasting values through a first-screen promotion (generated recor
       const context = trace.join(' → ');
       const records = arrangement.flatMap(g => g.records);
       await shell.settle();
+      // The shell gives a lost focus one timer later, so that a nearer holder can take it first. The first place it goes to is the one that is checked.
+      if (focus !== 'body') await waitFor(() => { expect(document.activeElement === document.body, `focus is lost: ${context}`).toBe(false); });
       expect(shell.main.first ?? 'p0', context).toBe(firstRecord);
       expect(shell.main.sides.map(s => s.id).sort(), context).toEqual(records.filter(id => id !== firstRecord).sort());
       expect(title()?.textContent, context).toBe(`메뉴 ${firstMenu}`);
