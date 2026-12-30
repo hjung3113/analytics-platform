@@ -23,8 +23,10 @@ const TEXT_INSET = 24;
 const SIDE_PADDING = 8;
 export const DENSE_NAME_LEADER_WIDTH = 2 * SIDE_PADDING;
 const DENSE_BAR_WIDTH = COLUMN_WIDTH - 2 * SIDE_PADDING;
+/** A raw theme token name, not a class. */
+const token = (name: ThemeColorToken) => name;
 // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads scoped theme tokens through the host's color resolver
-const COLORS = { text: 'text-secondary', edge: 'border-subtle', share: 'accent-primary-soft', comparison: 'chart-heat-seq-2', selected: 'text-primary', warning: 'text-warning-label' } satisfies Record<string, ThemeColorToken>;
+const COLORS = { text: 'text-secondary', edge: 'border-subtle', share: 'accent-primary-soft', comparison: 'chart-heat-seq-2', selected: 'text-primary', warning: token('text-warning-label') } satisfies Record<string, ThemeColorToken>;
 
 export const rowValuesWidth = (available: number, values: RowValues | undefined) =>
   values && available >= COLUMN_WIDTH + MIN_PLOT_WIDTH ? COLUMN_WIDTH : 0;
