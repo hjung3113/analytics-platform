@@ -309,10 +309,10 @@ function ManagedSystemsBody({
           setRegisterOpen(open);
           if (!open) setReregisterFrom(null);
         }}
-        onSaved={() => {
+        onSaved={async () => {
           setRegisterOpen(false);
           setReregisterFrom(null);
-          invalidate();
+          await invalidate();
         }}
       />
       <EditDialog
@@ -345,9 +345,9 @@ function ManagedSystemsBody({
           }
           return undefined;
         }}
-        onSaved={() => {
+        onSaved={async () => {
           setEditTarget(null);
-          invalidate();
+          await invalidate();
           // An archived row can drop out of the list once it refetches.
           armFocusFallback(editTrigger.current);
         }}

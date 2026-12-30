@@ -34,7 +34,7 @@ export function useCreateFindingFromSurveyResponse(
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
       variables.onCreated?.(finding);
-      void Promise.all([
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ['findings'] }),
         queryClient.invalidateQueries({ queryKey: surveyKeys.results(surveyId) }),
         invalidateSurveyOutcomeRead(queryClient, surveyId),

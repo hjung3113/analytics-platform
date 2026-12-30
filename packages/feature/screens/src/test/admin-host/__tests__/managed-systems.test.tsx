@@ -490,41 +490,6 @@ describe('/admin/managed-systems route', () => {
     });
   });
 
-  test('settles registration while the registry reread is pending', async () => {
-    const hold = holdResponse();
-    let saved = false;
-    const registered = { ...TABLEAU, name: 'Registered System', default_owner_actor_id: null };
-    installFetch({ permissionState: 'approved', managedSystems: [], createResponse: { status: 201, body: registered } });
-    const fetchRead = globalThis.fetch;
-    const reread = vi.fn(async () => {
-      await hold.promise;
-      return jsonResponse({ items: [registered], total: 1 });
-    });
-    globalThis.fetch = async (input, init) => {
-      const path = new URL(String(input), 'http://localhost').pathname;
-      if (path === '/managed-systems') {
-        if (init?.method === 'POST') saved = true;
-        else if (saved) return reread();
-      }
-      return fetchRead(input, init);
-    };
-    const { router, qc } = buildHarness({ initialPath: '/admin/managed-systems' });
-    render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
-    fireEvent.click(await screen.findByTestId('ms-register-button'));
-    fireEvent.change(await screen.findByTestId('create-slug'), { target: { value: TABLEAU.slug } });
-    fireEvent.change(screen.getByTestId('create-name'), { target: { value: registered.name } });
-    fireEvent.click(screen.getByTestId('create-submit'));
-    await waitFor(() => expect(reread).toHaveBeenCalled());
-    try {
-      await waitFor(() => expect(qc.isMutating()).toBe(0));
-      expect(screen.queryByTestId('create-managed-system-form')).not.toBeInTheDocument();
-      expect(screen.queryByText(registered.name)).not.toBeInTheDocument();
-    } finally {
-      await act(async () => hold.release());
-    }
-    expect(await screen.findByText(registered.name)).toBeInTheDocument();
-  });
-
   test('C3: late stale re-read after closing with 버리기 does not reopen the edit dialog', async () => {
     const heldReload = holdResponse();
     let listReads = 0;

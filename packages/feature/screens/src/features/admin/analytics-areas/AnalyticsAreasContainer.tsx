@@ -123,8 +123,8 @@ export function AnalyticsAreasBody({
     .filter((m) => includeArchived || m.archived_at === null)
     .map((m) => ({ id: m.id, label: m.name, slug: m.slug }));
 
-  function invalidate() {
-    invalidateAnalyticsAreas(qc);
+  async function invalidate() {
+    await invalidateAnalyticsAreas(qc);
   }
 
   return (
@@ -157,9 +157,9 @@ export function AnalyticsAreasBody({
         canWrite={msQuery.confirmed !== undefined}
         readFailure={registerReadFailure}
         onOpenChange={(open) => setRegisterCtx({ open, msId: open ? registerCtx.msId : null })}
-        onSaved={() => {
+        onSaved={async () => {
           setRegisterCtx({ open: false, msId: null });
-          invalidate();
+          await invalidate();
         }}
       />
 
@@ -209,9 +209,9 @@ export function AnalyticsAreasBody({
           event.preventDefault();
           restoreFocus(rowTrigger.current);
         }}
-        onSaved={() => {
+        onSaved={async () => {
           setEditTarget(null);
-          invalidate();
+          await invalidate();
           // An archived row can drop out of the list once it refetches.
           armFocusFallback(rowTrigger.current);
         }}

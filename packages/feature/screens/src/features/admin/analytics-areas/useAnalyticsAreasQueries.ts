@@ -40,6 +40,6 @@ export function useAnalyticsAreaTeams(teamIds: string[]) {
   });
 }
 
-export function invalidateAnalyticsAreas(qc: QueryClient): void {
-  void qc.invalidateQueries({ queryKey: AA_KEY });
+export async function invalidateAnalyticsAreas(qc: QueryClient): Promise<void> {
+  await qc.invalidateQueries({ queryKey: AA_KEY });
 }

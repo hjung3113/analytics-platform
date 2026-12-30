@@ -41,7 +41,7 @@ export function RegisterDialog({
   canWrite: boolean;
   readFailure: RereadFailure | null;
   onOpenChange: (v: boolean) => void;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   return (
     <Dialog open={ctx.open} onOpenChange={onOpenChange}>
@@ -72,7 +72,7 @@ function RegisterForm({
   canWrite: boolean;
   readFailure: RereadFailure | null;
   initialMsId: string | null;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   const ime = useImeEnterGuard();
   const [msId, setMsId] = useState<string | null>(initialMsId);
@@ -81,9 +81,9 @@ function RegisterForm({
   const [error, setError] = useState<string | null>(null);
 
   const mutation = useRegisterAnalyticsAreaMutation({
-    onSaved: () => {
+    onSaved: async () => {
       setError(null);
-      onSaved();
+      await onSaved();
     },
     onErrorMessage: (message, err) => {
       // A rejected slug format goes on the slug field, focused; anything else stays the dialog message (#3173, #2574 variant c).
@@ -214,7 +214,7 @@ export function EditDialog({
   readFailure: RereadFailure | null;
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   return (
     <Dialog open={target !== null} onOpenChange={onOpenChange}>
@@ -237,7 +237,7 @@ function EditForm({
   target: AnalyticsAreaDto;
   canWrite: boolean;
   readFailure: RereadFailure | null;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   const ime = useImeEnterGuard();
   const [name, setName] = useState(target.name);
@@ -245,18 +245,18 @@ function EditForm({
 
   const updateMutation = useUpdateAnalyticsAreaMutation({
     targetId: target.id,
-    onSaved: () => {
+    onSaved: async () => {
       setError(null);
-      onSaved();
+      await onSaved();
     },
     onErrorMessage: setError,
   });
 
   const archiveMutation = useArchiveAnalyticsAreaMutation({
     targetId: target.id,
-    onSaved: () => {
+    onSaved: async () => {
       setError(null);
-      onSaved();
+      await onSaved();
     },
     onErrorMessage: setError,
   });

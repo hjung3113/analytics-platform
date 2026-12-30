@@ -699,9 +699,6 @@ filters. Milestones retains an open create form. An unsaved Milestone title keep
 detail denial. The detail slot shows the blocked state and restores the editor and its save version when reads resume.
 A pending status write keeps title Save disabled through recovery. If it succeeds against the draft's version,
 the next title save uses the version returned by that write.
-Title and status saves end on the write answer. The detail and list refresh in the
-background, and the detail keeps drawing the read title and status. A new edit needs
-a settled, confirmed detail read for its version. The list refresh never holds that edit.
 If closing detail leaves focus on the page body, focus moves to the
 list blocked card's first available action or to the card itself. A later explicit VOC Inbox selection still goes through the
 independently authorized detail read. When a scoped empty-list permission check shows the shared blocked card («막힘 카드»),

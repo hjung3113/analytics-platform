@@ -224,7 +224,7 @@ function RegisterDialog({
   /** Archived row being re-registered under the same slug, if any. */
   prefill?: ManagedSystemDto | null;
   onOpenChange: (v: boolean) => void;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   const ime = useImeEnterGuard();
   const [slug, setSlug] = useState(prefill?.slug ?? '');
@@ -236,14 +236,14 @@ function RegisterDialog({
 
   const mutation = useMutation({
     mutationFn: async (body: RegisterManagedSystemBody) => registerManagedSystem(body),
-    onSuccess: () => {
+    onSuccess: async () => {
       setSlug('');
       setName('');
       setExternalKey('');
       setOwner({ kind: 'none' });
       setReviewer({ kind: 'none' });
       setError(null);
-      onSaved();
+      await onSaved();
     },
     onError: (err) => {
       const badSlug = slugFormatError(err);
@@ -390,7 +390,7 @@ function EditDialog({
   onCloseAutoFocus?: (event: Event) => void;
   onReregister: (target: ManagedSystemDto) => void;
   onStale?: (targetId: string) => Promise<ManagedSystemDto | undefined>;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   if (!target) return null;
   return <EditForm key={target.id} {...{ target, confirmedTarget, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onStale, onSaved }} />;
@@ -415,7 +415,7 @@ function EditForm({
   onCloseAutoFocus: ((event: Event) => void) | undefined;
   onReregister: (target: ManagedSystemDto) => void;
   onStale: ((targetId: string) => Promise<ManagedSystemDto | undefined>) | undefined;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   // Snapshot the record the form started from so a background re-read does not silently hide a concurrent edit (#4821).
   const [base, setBase] = useState(target);
@@ -526,12 +526,12 @@ function EditForm({
       }
       return updateManagedSystem(target.id, body);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       edit.markSaved();
       setError(null);
       setStaleReload('idle');
       setReloadNotice(null);
-      onSaved();
+      await onSaved();
     },
     onError: (err) => {
       if (
@@ -584,9 +584,9 @@ function EditForm({
 
   const archiveMutation = useMutation({
     mutationFn: async () => archiveManagedSystem(target.id),
-    onSuccess: () => {
+    onSuccess: async () => {
       setError(null);
-      onSaved();
+      await onSaved();
     },
     onError: (err) => {
       edit.setServerErrors(defaultFieldErrors(err));

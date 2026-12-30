@@ -85,29 +85,3 @@ it('settles Cluster creation while the list rereads', async () => {
     fetchWrite.mockRestore();
   }
 });
-
-it('settles adding a member while Cluster detail rereads', async () => {
-  const { client, wrapper } = setup();
-  const queryKey = ['voc-cluster', id];
-  const lastRead = { id, members: [] };
-  client.setQueryData(queryKey, lastRead);
-  let finishRead!: (answer: typeof lastRead) => void;
-  const { result } = renderHook(() => {
-    const write = useAddClusterMember();
-    const { data, isFetching } = useQuery({
-      queryKey,
-      staleTime: Infinity,
-      queryFn: () => new Promise<typeof lastRead>(resolve => { finishRead = resolve; }),
-    });
-    return { write, data, isFetching };
-  }, { wrapper });
-
-  try {
-    act(() => result.current.write.mutate({ cluster: confirmedFixture(id), vocId: confirmedFixture(other) }));
-    await waitFor(() => expect(result.current.isFetching).toBe(true));
-    await waitFor(() => expect(client.isMutating()).toBe(0), { timeout: 1000 });
-    expect(result.current.data).toBe(lastRead);
-  } finally {
-    await act(async () => finishRead?.(lastRead));
-  }
-});

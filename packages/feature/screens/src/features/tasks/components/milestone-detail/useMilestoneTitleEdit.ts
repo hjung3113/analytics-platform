@@ -56,17 +56,17 @@ export function useMilestoneTitleEdit(
         { title },
         { ifMatch, idempotencyKey: mintIdempotencyKey() },
       ),
-    onSuccess: (_, { target: { value: { id } }, session }) => {
+    onSuccess: async (_, { target: { value: { id } }, session }) => {
       reconcileTitleDraft(session);
-      void queryClient.invalidateQueries({ queryKey: ['milestone', id] });
-      void queryClient.invalidateQueries({ queryKey: ['milestones'] });
+      await queryClient.invalidateQueries({ queryKey: ['milestone', id] });
+      await queryClient.invalidateQueries({ queryKey: ['milestones'] });
     },
-    onError: (err, { target: { value: { id } }, session }) => {
+    onError: async (err, { target: { value: { id } }, session }) => {
       if (err instanceof ApiError && err.status === 409 && err.code === 'conflict.stale_write') {
         // Stale If-Match: the server row wins. Drop the typed title, refetch,
         // and show the stored title — never layer the draft over it.
         reconcileTitleDraft(session);
-        void queryClient.refetchQueries({ queryKey: ['milestone', id], exact: true });
+        await queryClient.refetchQueries({ queryKey: ['milestone', id], exact: true });
       } else {
         updateDraft(session, (current) => ({ ...current, error: mapUnknownError(err).message }));
       }

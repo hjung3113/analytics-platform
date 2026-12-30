@@ -250,35 +250,6 @@ describe('Analytics Areas host seam', () => {
     expect(onNavigate).toHaveBeenCalledWith('/admin/analytics-areas');
   });
 
-  test('settles an edit while the registry reread is pending', async () => {
-    let saved = false;
-    let finishRead!: (response: Response) => void;
-    const { client } = renderBridge({
-      initialSearch: { selected: AREA_ONE_ID },
-      areasResponse: () => saved
-        ? new Promise(resolve => { finishRead = resolve; })
-        : jsonResponse({ items: [AREA_ONE, AREA_TWO], total: 2 }),
-    });
-    const fetchRead = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      if (init?.method !== 'PATCH') return fetchRead(input, init);
-      saved = true;
-      return jsonResponse({ ...AREA_ONE, name: 'Saved Area' });
-    };
-
-    fireEvent.click(await screen.findByTestId('aa-edit-button'));
-    fireEvent.change(screen.getByTestId('aa-name-input-area-one'), { target: { value: 'Saved Area' } });
-    fireEvent.click(screen.getByTestId('aa-save-area-one'));
-    await waitFor(() => expect(finishRead).toBeDefined());
-    try {
-      await waitFor(() => expect(client.isMutating()).toBe(0));
-      expect(screen.queryByTestId('aa-edit-dialog')).not.toBeInTheDocument();
-      expect(screen.getByTestId('aa-row-area-one')).toHaveTextContent('Area One');
-    } finally {
-      await act(async () => finishRead(jsonResponse({ items: [AREA_ONE, AREA_TWO], total: 2 })));
-    }
-  });
-
   test('clears owned filters and selection while preserving unrelated host search keys', async () => {
     const { onNavigate } = renderBridge({
       initialSearch: {

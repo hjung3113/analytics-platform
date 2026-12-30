@@ -87,7 +87,7 @@ export function MilestoneTitlePresenter({
         </form>
       ) : (
         <div className="mb-4 flex justify-end">
-          {/* A new edit captures its version after the current read settles. */}
+          {/* Keep the editor closed while either write waits for its invalidation to settle. */}
           <Button
             variant="subtle"
             size="sm"

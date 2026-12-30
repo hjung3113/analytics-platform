@@ -201,8 +201,6 @@ turn into a Dashboard-style recovery queue.
 follow-up gap detail when the actor is authorized. It must not appear as a bulk
 or top-level action on the aggregate Survey Result overview.
 
-Creating a Finding from a Survey Response ends on the write answer. The Findings list, Survey results, and outcome follow-up reads refresh in the background and draw their values from those reads.
-
 Layout:
 
 ```text

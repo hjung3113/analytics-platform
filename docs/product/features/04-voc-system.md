@@ -243,7 +243,7 @@ Acceptance Criteria:
 - Cluster public update behavior is candidate-only; applying a candidate creates separate Public Update records on selected VOCs.
 ```
 
-Manual VOC Cluster creation closes the form on the write answer and selects the new Cluster by ID. The list refreshes in the background and the selected Cluster draws from its detail read. The add-member picker acknowledges the write while the detail and candidate reads refresh. It keeps each added row disabled for the current picker opening.
+When manual VOC Cluster creation succeeds, the form closes and the new Cluster is selected by ID. The list refreshes in the background and the selected Cluster draws from its detail read.
 
 ### FR-VOC-004: Similar VOC Recommendation
 

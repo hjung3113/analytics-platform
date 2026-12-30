@@ -43,7 +43,7 @@ describe('Cluster 생성 through the bridge', () => {
   });
 });
 
-const createScenarios = ['denied source', 'cached arrival denial', 'confirmed tab', 'invalid response'] as const;
+const createScenarios = ['denied source', 'cached arrival denial', 'confirmed tab', 'invalid response', 'held list reread'] as const;
 it.each(createScenarios)('handles cross-System 반복 VOC creation with %s', async (scenario) => {
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
@@ -60,6 +60,11 @@ it.each(createScenarios)('handles cross-System 반복 VOC creation with %s', asy
     status: 'draft', member_count: 0, members: [], linked_findings: [],
     created_at: '2026-07-10T00:00:00.000Z', updated_at: '2026-07-10T00:00:00.000Z',
   };
+  let created = false;
+  let finishListRead!: () => void;
+  const listRead = new Promise<void>((resolve) => { finishListRead = resolve; });
+  const heldListRead = vi.fn(() => listRead);
+  onTestFinished(finishListRead);
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), window.location.origin);
     const path = url.pathname.replace('/api/features', '');
@@ -75,11 +80,15 @@ it.each(createScenarios)('handles cross-System 반복 VOC creation with %s', asy
       archived_at: null, archived_by_actor_id: null, created_at: cluster.created_at, updated_at: cluster.updated_at,
     }], total: 1 });
     if (path === '/voc-clusters' && init?.method === 'POST') {
+      created = true;
       return json(scenario === 'invalid response' ? { ...cluster, primary_managed_system_id: 'all' } : cluster);
     }
-    if (path === '/voc-clusters') return json({ items:
-      url.searchParams.get('managed_system_id') === allowedSystem && scenario !== 'cached arrival denial' ? [cluster] : [],
-    });
+    if (path === '/voc-clusters') {
+      if (created && scenario === 'held list reread') await heldListRead();
+      return json({ items:
+        url.searchParams.get('managed_system_id') === allowedSystem && scenario !== 'cached arrival denial' ? [cluster] : [],
+      });
+    }
     if (path === `/voc-clusters/${cluster.id}`) return json(cluster);
     return json({ items: [], total: 0 });
   });
@@ -116,6 +125,22 @@ it.each(createScenarios)('handles cross-System 반복 VOC creation with %s', asy
     expect(screen.getByTestId('cluster-tab-confirmed').getAttribute('aria-selected')).toBe('true');
     expect(window.location.search).toBe(`?managedSystem=${deniedSystem}`);
     return;
+  }
+
+  if (scenario === 'held list reread') {
+    try {
+      await waitFor(() => expect(heldListRead).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByTestId('create-cluster-modal')).toBeNull());
+      const aside = await screen.findByRole('complementary', { name: '상세 패널' });
+      expect(await within(aside).findByText(cluster.title)).toBeTruthy();
+      fireEvent.click(screen.getByTestId('cluster-create-button'));
+      expect((await screen.findByTestId<HTMLInputElement>('cluster-title-input')).value).toBe('');
+      expect(screen.getByTestId<HTMLButtonElement>('create-cluster-submit').disabled).toBe(false);
+      expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('create-cluster-cancel'));
+    } finally {
+      finishListRead();
+    }
   }
 
   await settleFetch(request, `/voc-clusters?managed_system_id=${allowedSystem}`);
