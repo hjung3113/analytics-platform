@@ -2,24 +2,13 @@ import { useLayoutEffect, useRef } from 'react';
 import { ListStateMessage, type ListStateAction } from '../../../components/ListStateMessage';
 import { isPermissionDenied } from '../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
-import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
-import { shortId } from '../../../lib/identity';
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { ManagedSystemPill } from '../../../ui/index';
-import { Button, PermissionBlockedPanel, cn, personFallbackLabel, isFocusUnclaimed } from '@ap/ui';
-import { EntityRelationRow } from './EntityRelationRow';
-import { LinkStatusBadge } from './LinkStatusBadge';
+import { Button, PermissionBlockedPanel, isFocusUnclaimed } from '@ap/ui';
+import {
+  type ActorPresentation, EntityLinksTable, EntityLinksTableRow, EntityLinksTableSkeleton, type ManagedSystemPresentation,
+} from './EntityLinksTable';
 
-export interface ManagedSystemPresentation {
-  name: string;
-  mark?: string;
-  archived?: boolean;
-}
-
-export interface ActorPresentation {
-  display_name: string;
-  email?: string | undefined;
-}
+const SKELETON_COUNT = 10;
 
 export interface EntityLinksInventoryTableProps {
   items: EntityLinkDto[];
@@ -56,7 +45,7 @@ export function EntityLinksInventoryTable({
   loadMoreError,
   onLoadMore,
 }: EntityLinksInventoryTableProps) {
-  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const loadMoreFocusedRef = useRef(false);
   const prevHasLoadMoreRef = useRef(false);
   const prevIdsRef = useRef<Set<string>>(new Set());
@@ -77,7 +66,11 @@ export function EntityLinksInventoryTable({
   }, [hasLoadMoreControl, items]);
 
   if (loading === true) {
-    return <div className="p-6 text-sm text-text-muted">연결 관계를 불러오는 중…</div>;
+    return (
+      <EntityLinksTable busy>
+        {Array.from({ length: SKELETON_COUNT }, (_, index) => <EntityLinksTableSkeleton key={index} />)}
+      </EntityLinksTable>
+    );
   }
 
   if (error != null) {
@@ -171,78 +164,22 @@ export function EntityLinksInventoryTable({
 
   return (
     <>
-      <ul aria-label="연결 관계 목록" className="m-0 min-w-full list-none p-0">
-        {items.map((link) => {
-          const managedSystem = managedSystemsById[link.managed_system_id];
-          const actor = actorsById[link.created_by];
-          return (
-            <li
-              key={link.id}
-              ref={(node) => {
-                if (node !== null) rowRefs.current.set(link.id, node);
-                else rowRefs.current.delete(link.id);
-              }}
-              tabIndex={-1}
-              className={cn(
-                'grid min-h-row-default items-center gap-3 border-b border-border-subtle px-5 py-2.5 text-sm hover:bg-surface-row-hover',
-                link.visibility_state === 'hidden' && 'bg-surface-blocked/60',
-              )}
-            >
-              <div className="flex min-w-0 flex-col justify-center gap-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  {/* #589: endpoint identities lead this row; the link id stays secondary metadata. */}
-                  <EntityRelationRow link={link} compact />
-                  <LinkStatusBadge status={link.status} />
-                </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-muted">
-                  <span className="font-mono text-xs text-text-muted">{shortId(link.id)}</span>
-                  <RowDot />
-                  {managedSystem !== undefined ? (
-                    <ManagedSystemPill
-                      name={managedSystem.name}
-                      {...(managedSystem.mark !== undefined ? { mark: managedSystem.mark } : {})}
-                      {...(managedSystem.archived !== undefined
-                        ? { archived: managedSystem.archived }
-                        : {})}
-                    />
-                  ) : (
-                    <span className="inline-flex items-center gap-1">
-                      <span>시스템</span>
-                      <span className="font-mono text-xs text-text-muted">
-                        {shortId(link.managed_system_id)}
-                      </span>
-                    </span>
-                  )}
-                  <RowDot />
-                  <span>
-                    생성자{' '}
-                    <span>
-                      {personFallbackLabel({
-                        id: link.created_by,
-                        displayName: actor?.display_name,
-                        email: actor?.email,
-                        pending: actorsPending,
-                      })}
-                    </span>
-                  </span>
-                  <RowDot />
-                  <span>업데이트 <FeatureTimestamp at={link.updated_at} notation="list" /></span>
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <EntityLinksTable>
+        {items.map((link) => (
+          <EntityLinksTableRow
+            key={link.id}
+            ref={(node) => {
+              if (node !== null) rowRefs.current.set(link.id, node);
+              else rowRefs.current.delete(link.id);
+            }}
+            link={link}
+            managedSystem={managedSystemsById[link.managed_system_id]}
+            actor={actorsById[link.created_by]}
+            actorsPending={actorsPending}
+          />
+        ))}
+      </EntityLinksTable>
       {loadMoreControl}
     </>
-  );
-}
-
-function RowDot() {
-  return (
-    <span
-      className="inline-block h-0.5 w-0.5 shrink-0 rounded-full bg-text-muted/60"
-      aria-hidden="true"
-    />
   );
 }

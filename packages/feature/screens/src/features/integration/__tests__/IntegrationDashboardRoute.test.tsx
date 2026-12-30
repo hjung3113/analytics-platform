@@ -251,6 +251,8 @@ describe('integration action dashboard route', () => {
       '12',
     );
     expect(unassignedCard.queryByText(/12건/)).toBeNull();
+    const permissionCard = within(screen.getByTestId('integration-queue-card-permission-requests-pending'));
+    expect(permissionCard.getByText('검토', { exact: true })).toHaveClass('bg-accent-info/10', 'text-text-info-label');
     expect(
       within(
         screen.getByTestId('integration-queue-card-actionable-finding-no-execution'),

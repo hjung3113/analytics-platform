@@ -16,12 +16,12 @@ export interface EntityIconBadgeProps {
   className?: string;
 }
 
-/** Token class pair preserves the shipped entity mark colors. */
+/** Each entity fill uses the light or dark glyph colour that reads on it. */
 export const ENTITY_ICON_MAP: Record<EntityIconType, { letter: string; className: string }> = {
   voc: { letter: 'V', className: 'bg-entity-icon-voc text-entity-icon-foreground-light' },
   evidence: {
     letter: 'E',
-    className: 'bg-entity-icon-evidence text-entity-icon-foreground-light',
+    className: 'bg-entity-icon-evidence text-entity-icon-foreground-dark',
   },
   finding: {
     letter: 'F',
@@ -31,9 +31,9 @@ export const ENTITY_ICON_MAP: Record<EntityIconType, { letter: string; className
     letter: 'R',
     className: 'bg-entity-icon-request text-entity-icon-foreground-dark',
   },
-  task: { letter: 'T', className: 'bg-entity-icon-task text-entity-icon-foreground-light' },
-  survey: { letter: 'S', className: 'bg-entity-icon-survey text-entity-icon-foreground-light' },
-  outcome: { letter: 'O', className: 'bg-entity-icon-survey text-entity-icon-foreground-light' },
+  task: { letter: 'T', className: 'bg-entity-icon-task text-entity-icon-foreground-dark' },
+  survey: { letter: 'S', className: 'bg-entity-icon-survey text-entity-icon-foreground-dark' },
+  outcome: { letter: 'O', className: 'bg-entity-icon-survey text-entity-icon-foreground-dark' },
 };
 
 /**

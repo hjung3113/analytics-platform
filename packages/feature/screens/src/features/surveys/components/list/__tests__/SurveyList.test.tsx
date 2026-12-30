@@ -2,7 +2,7 @@ import type { FrontendPermissionState } from '../../../../../lib/api';
 import { SURVEY_TYPE_LABELS } from '../../../../../lib/copy/enum-labels';
 import { registerAnchorLinkHost } from '../../../../../test/anchor-link-host';
 import { surveyTypeSchema } from '@ap/feature-shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -253,5 +253,101 @@ describe('SurveyList type labels', () => {
 
     expect(screen.getByText(SURVEY_TYPE_LABELS[type])).toBeInTheDocument();
     expect(screen.queryByText(type, { exact: true })).not.toBeInTheDocument();
+  });
+});
+
+describe('SurveyList table', () => {
+  it.each(['title', 'operator'] as const)('exposes the full long %s on its clipped text', (field) => {
+    const title = '여러 화면에서 반복하는 업무의 불편과 개선 우선순위를 확인하기 위한 예시 설문 제목';
+    const operator = '서비스 이용 흐름 개선을 담당하는 예시 운영 담당자 이름';
+    const value = field === 'title' ? title : operator;
+    render(<SurveyList
+      surveys={[{ ...survey, title, operator_actor_id: 'actor-2' }]}
+      isLoading={false}
+      error={null}
+      onSelect={vi.fn()}
+      actorNamesById={new Map([['actor-2', operator]])}
+    />);
+
+    const row = screen.getByRole('row', { name: new RegExp(value) });
+    expect(within(row).getByText(value)).toHaveAttribute('title', value);
+  });
+
+  it('reads column names with the values and reads number, type and system in order', () => {
+    render(<SurveyList
+      surveys={[{ ...survey, operator_actor_id: 'actor-2' }]}
+      isLoading={false}
+      error={null}
+      onSelect={vi.fn()}
+      managedSystemNamesById={new Map([['managed-system-1', '예시 시스템']])}
+      actorNamesById={new Map([['actor-2', '예시 담당자']])}
+    />);
+
+    const table = within(screen.getByRole('table', { name: '설문 목록' }));
+    expect(table.getAllByRole('columnheader').map((heading) => heading.textContent)).toEqual([
+      '제목', '상태', '설문 정보', '담당자',
+    ]);
+    expect(table.getByRole('row', {
+      name: '제목 Q3 사용성 진단 상태 초안 담당자 예시 담당자 설문 정보 SRV-21 탐색 예시 시스템',
+    })).toBeInTheDocument();
+    const owner = table.getByRole('cell', { name: '예시 담당자' });
+    expect(owner.childElementCount).toBe(1);
+    expect(owner.firstElementChild?.childElementCount).toBe(0);
+    const facts = table.getByRole('cell', { name: 'SRV-21 탐색 예시 시스템' });
+    expect(within(facts).getByText('예시 시스템')).not.toHaveClass('border');
+  });
+
+  it.each([
+    ['draft', '초안', 'border-status-internal-todo'],
+    ['open', '진행 중', 'bg-status-internal-doing'],
+    ['closed', '종료됨', 'bg-accent-neutral'],
+  ] as const)('shows %s as a word with the agreed mark', (status, label, mark) => {
+    render(<SurveyList surveys={[{ ...survey, status }]} isLoading={false} error={null} onSelect={vi.fn()} />);
+
+    const badge = screen.getByRole('cell', { name: label });
+    const word = within(badge).getByText(label);
+    const dot = word.querySelector('[aria-hidden="true"]');
+    expect(dot).toHaveClass(mark);
+    if (status === 'draft') expect(dot).toHaveClass('border');
+    else expect(dot).not.toHaveClass('border');
+    expect(word).not.toHaveClass('font-semibold');
+    expect(word).not.toHaveClass('font-bold');
+  });
+
+  it.each(['click', 'Enter', 'Space'] as const)('opens the focused row with %s and keeps its selection and focus', async (press) => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const props = { surveys: [survey], isLoading: false, error: null, onSelect };
+    const { rerender } = render(<SurveyList {...props} />);
+    const row = screen.getByRole('row', { name: /Q3 사용성 진단/, selected: false });
+    const opener = within(row).getByRole('button', { name: survey.title });
+    opener.focus();
+
+    if (press === 'click') await user.click(within(row).getByText(survey.title));
+    else await user.keyboard(press === 'Enter' ? '{Enter}' : ' ');
+
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(survey.id);
+    rerender(<SurveyList {...props} selectedId={survey.id} />);
+    expect(screen.getByRole('row', { name: /Q3 사용성 진단/, selected: true })).toBe(row);
+    expect(opener).toHaveFocus();
+  });
+
+  it('announces loading rows before counts are available and offers retry after an error', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const props = { surveys: [], onSelect: vi.fn(), onRetry };
+    const { rerender } = render(<SurveyList {...props} isLoading error={null} />);
+    const loading = screen.getByRole('rowgroup', { name: '설문 목록을 불러오는 중' });
+    expect(within(loading).getAllByRole('row', { busy: true })).toHaveLength(2);
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+
+    rerender(<SurveyList {...props} isLoading={false} error={new Error('list read failed')} />);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByText('설문 목록을 불러오지 못했습니다')).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(retry).toHaveFocus();
   });
 });

@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react';
 import { usePlatform } from '@ap/kernel';
 import { FeatureScreenPage, surveysRoute, useSurveysHere, useSurveysSearch } from '@ap/feature-bridge';
 import { SurveysScreen } from '@ap/feature-screens/operator-screens/surveys';
@@ -14,8 +15,13 @@ const noDetail = () => undefined;
 export default function FeatureSurveys() {
   const { pageParam, setPage } = usePlatform();
   const focus = pageParam('focus');
+  const [surveyRows] = useState(() => new Map<string, HTMLElement>());
+  const setSurveyRow = useCallback((id: string, row: HTMLElement | null) => {
+    if (row === null) surveyRows.delete(id);
+    else surveyRows.set(id, row);
+  }, [surveyRows]);
   return <FeatureScreenPage route={surveysRoute} isValid={isSurveysSearchValueValid} useSearch={useSurveysSearch} useHere={useSurveysHere}
-    detail={focus !== null && <SurveyDetailDrawer key={focus} surveyId={focus} onClose={() => setPage({ focus: null })} />}>
-    <SurveysScreen renderDetail={noDetail} />
+    detail={focus !== null && <SurveyDetailDrawer key={focus} surveyId={focus} surveyRows={surveyRows} onClose={() => setPage({ focus: null })} />}>
+    <SurveysScreen renderDetail={noDetail} setSurveyRow={setSurveyRow} />
   </FeatureScreenPage>;
 }
