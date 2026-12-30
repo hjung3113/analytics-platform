@@ -1331,15 +1331,22 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     // Start once every granted pane has drawn its screen (pane 4, DIFF, has no grant): the number of stops must not depend on load timing.
     for (const index of [0, 1, 2]) await expect(page.locator(`[data-pane-index="${index}"]`).getByRole('radio', { name: '시간' })).toBeVisible();
     const outside = () => page.evaluate(() => { const focus = document.activeElement; return focus !== null && focus !== document.body && !focus.closest('[data-dock-layout]'); });
-    const visited: number[] = [];
-    const note = async () => {
-      const label = await page.evaluate(() => (document.activeElement?.getAttribute('role') === 'tab' ? document.activeElement.getAttribute('aria-label') : null));
-      const number = label ? Number(/^칸 (\d) · /.exec(label)?.[1]) : NaN;
-      if (!Number.isNaN(number) && visited.at(-1) !== number) visited.push(number);
-    };
+    // The page notes every stop itself. About 200 stops lie between the first tab and the end of the board, and reading each one from here took most of the test's time.
+    await page.evaluate(() => {
+      const walk = { visited: [] as number[], left: false };
+      Object.assign(window, { __tabWalk: walk });
+      document.addEventListener('focusin', ({ target }) => {
+        if (walk.left || !(target instanceof Element)) return;
+        if (!target.closest('[data-dock-layout]')) { walk.left = true; return; }
+        const label = target.getAttribute('role') === 'tab' ? target.getAttribute('aria-label') : null;
+        const number = label ? Number(/^칸 (\d) · /.exec(label)?.[1]) : NaN;
+        if (!Number.isNaN(number) && walk.visited.at(-1) !== number) walk.visited.push(number);
+      }, true);
+    });
+    const walk = () => page.evaluate(() => (window as unknown as { __tabWalk: { visited: number[]; left: boolean } }).__tabWalk);
     await paneTab(page, 1).focus();
-    await note();
-    for (let step = 0; step < 400 && !(await outside()); step++) { await page.keyboard.press('Tab'); await note(); }
+    for (let step = 0; step < 400 && !(await walk()).left; step += 10) for (let press = 0; press < 10; press++) await page.keyboard.press('Tab');
+    const { visited } = await walk();
     expect(visited).toEqual([1, 2, 4, 3]);
     expect(await outside()).toBe(true);
     // Back: out of the layout before the first group.
