@@ -73,7 +73,7 @@ function oneHost() {
   const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   return { adapter, renew: () => { session = signedIn(); listeners.forEach(listener => listener()); } };
 }
-async function mount(url: string, adapter = oneHost().adapter) {
+async function mount(url: string, adapter = oneHost().adapter, { waitForInitialRead = true } = {}) {
   window.history.replaceState(null, '', url);
   host = document.createElement('div');
   document.body.append(host);
@@ -82,7 +82,7 @@ async function mount(url: string, adapter = oneHost().adapter) {
     root!.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Body /><Toasts /><Nav /></PlatformProvider></I18nProvider>);
   });
   // The first mount in a run loads the lazy list chunk (a cold import of the feature modules).
-  for (let i = 0; featureApi() !== null && getGate === null && host.textContent!.includes('불러오는 중…') && i < 60; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  for (let i = 0; waitForInitialRead && featureApi() !== null && getGate === null && host.textContent!.includes('불러오는 중…') && i < 60; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
 const listState = () => featureQueryClient.getQueryState(['saved-views', 'voc'])!;
@@ -693,6 +693,149 @@ describe('delete and focus recovery', () => {
     await settle();
     expect(applyButton('B')).toBeNull();
     expect(document.activeElement).toBe(other);
+  });
+});
+
+describe('reads started after a confirmed write', () => {
+  const initialRows = () => [row(A, 'A', { view: 'inbox' }), row(B, 'B', { view: 'inbox' }), row(C, 'C', { view: 'inbox' })];
+  const remove = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`)!.click();
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(answer => { resolve = answer; });
+    return { promise, resolve };
+  }
+  const deleteAnswer = (id: string) => {
+    const gate = deferred<void>();
+    deleteGates.set(id, gate.promise);
+    return gate.resolve;
+  };
+
+  function controlReads() {
+    const requests: { signal: AbortSignal; answer: (response: Response) => void; snapshot: Response }[] = [];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if ((init?.method ?? 'GET') !== 'GET') return original(input, init);
+      const { promise, resolve } = deferred<Response>();
+      requests.push({ signal: init!.signal!, answer: resolve, snapshot: json({ items: rows }) });
+      return promise; // Let an aborted request answer late as well.
+    });
+    return requests;
+  }
+
+  it.each(['success', 'failure'])('a next-session first read is replaced after delete, with replacement %s', async outcome => {
+    rows = initialRows();
+    const answerDelete = deleteAnswer(B);
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { remove('B'); });
+    const reads = controlReads();
+    await act(async () => { renew(); });
+    await settle();
+    expect(reads).toHaveLength(1);
+    rows = rows.filter(view => view.id !== C);
+
+    const inserted: string[] = [];
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) inserted.push(node.textContent ?? '');
+    });
+    observer.observe(host!, { childList: true, subtree: true });
+    try {
+      await act(async () => { answerDelete(); });
+      await settle();
+      expect(host!.textContent).toContain('불러오는 중…');
+      expect(inserted.join('')).not.toMatch(/저장된 보기를 불러오지 못했습니다|VOC 처리함이나 분류/);
+    } finally {
+      observer.disconnect();
+    }
+
+    await act(async () => {
+      const replacement = reads[1];
+      replacement?.answer(outcome === 'success' ? replacement.snapshot : json({ code: 'internal.error', message: 'x' }, 500));
+      reads[0]!.answer(reads[0]!.snapshot);
+    });
+    await settle();
+    expect(Boolean(applyButton('B'))).toBe(false);
+    expect(Boolean(applyButton('C'))).toBe(false);
+    expect(host!.textContent).not.toContain('VOC 처리함이나 분류');
+    if (outcome === 'success') expect(Boolean(applyButton('A'))).toBe(true);
+    else {
+      expect(Boolean(applyButton('A'))).toBe(false);
+      expect(host!.textContent).toContain('저장된 보기를 불러오지 못했습니다.');
+    }
+    expect(reads[0]!.signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+  });
+
+  it('replaces the first read after save and shows the new view', async () => {
+    const reads = controlReads();
+    await mount('/flow/inbox', undefined, { waitForInitialRead: false });
+    await settle();
+    expect(reads).toHaveLength(1);
+    await type('새 보기');
+    await act(async () => {
+      const replacement = reads[1];
+      replacement?.answer(replacement.snapshot);
+      reads[0]!.answer(reads[0]!.snapshot);
+    });
+    await settle();
+    expect(Boolean(applyButton('새 보기'))).toBe(true);
+    expect(reads[0]!.signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+  });
+
+  it('a save answered after retirement makes no list request', async () => {
+    const { adapter } = oneHost();
+    await mount('/flow/inbox', adapter);
+    const answerSave = deferred<void>();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let submitted = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        submitted = true;
+        await answerSave.promise;
+      }
+      return original(input, init);
+    });
+    await type('새 보기');
+    expect(submitted).toBe(true);
+    await act(async () => { retireFeatureSession(adapter); });
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+    const before = calls.filter(call => call.startsWith('GET'));
+    await act(async () => { answerSave.resolve(); });
+    await settle();
+    expect(posted).toHaveLength(1);
+    expect(calls.filter(call => call.startsWith('GET'))).toEqual(before);
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(host!.textContent).toContain('세션이 만료되었습니다');
+  });
+
+  it('replaces the pending read for each of two delete answers in order', async () => {
+    rows = initialRows();
+    const answerB = deleteAnswer(B);
+    const answerC = deleteAnswer(C);
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { remove('B'); remove('C'); });
+    const reads = controlReads();
+    await act(async () => { renew(); });
+    await settle();
+    await act(async () => { answerB(); });
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(reads[0]!.signal.aborted).toBe(true);
+    await act(async () => { answerC(); });
+    await settle();
+    expect(reads).toHaveLength(3);
+    expect(reads[1]!.signal.aborted).toBe(true);
+    await act(async () => {
+      for (const read of [...reads].reverse()) read.answer(read.snapshot);
+    });
+    await settle();
+    expect(Boolean(applyButton('A'))).toBe(true);
+    expect(Boolean(applyButton('B'))).toBe(false);
+    expect(Boolean(applyButton('C'))).toBe(false);
   });
 });
 
