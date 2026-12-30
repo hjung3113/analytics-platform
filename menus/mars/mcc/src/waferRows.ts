@@ -122,19 +122,22 @@ export function firstWaferInSight(model: WaferRows, chunks: Iterable<PicturedWaf
 
 export function waferAway(
   model: WaferRows, chunks: readonly PicturedWaferChunk[], time: Interval,
-  visibleRows: readonly string[], hasGap: boolean,
+  visibleRows: readonly string[], gaps: readonly { from: number; to: number }[], periodEnd: number,
 ): { kind: 'empty' } | { kind: 'above' | 'below' | 'none' | 'unknown'; rowId: string } | null {
-  if (!visibleRows.length || hasGap) return null;
-  const { rows, ordered } = model;
-  const visible = new Set(visibleRows);
-  // MCC supplies the placed chunks in time order. Every instant in the view must have a placement.
-  let readThrough = time[0];
+  const [from, to] = time;
+  // The painter includes the right edge. At the period end there is no
+  // further data to read. Chunks and reported gaps are both end-exclusive.
+  const needsCoverage = (at: number) => at < to || (at === to && to < periodEnd);
+  if (!visibleRows.length || gaps.some(gap => gap.to > from && needsCoverage(gap.from))) return null;
+  let readThrough = from;
   for (const { chunk } of chunks) {
     if (chunk.from > readThrough) break;
     readThrough = Math.max(readThrough, chunk.to);
   }
-  if (readThrough < time[1]) return null;
+  if (needsCoverage(readThrough)) return null;
 
+  const { rows, ordered } = model;
+  const visible = new Set(visibleRows);
   let first = rows.length;
   // Timeline paints bars touching either edge; the basis switch still uses the query window.
   for (const row of rowsWithBars(chunks, time, true)) {
@@ -143,7 +146,7 @@ export function waferAway(
   }
   if (first === rows.length) return { kind: 'empty' };
   if (first < ordered.length) {
-    // The first and last IDs may be only partly visible. Count only the rows that are certain to fit.
+    // The first and last bar areas may be only partly visible. Count the rows that are certain to fit.
     const stay = firstWaferStay(model, time);
     const target = stay >= 0 && stay < first && first - stay < visibleRows.length - 2 ? stay : first;
     const start = rows.findIndex(({ id }) => id === visibleRows[0]);

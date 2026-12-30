@@ -9,6 +9,7 @@ import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@a
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
+import * as detachFocus from '../../state/useDetachFocusFallback';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { chartColorContrast } from '../chartColorContrast';
@@ -4626,20 +4627,124 @@ it('clears an open gutter title and retired row text on the next frame', () => {
 describe('plot notes', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('supplies the displayed rows that touch the plot and uses the latest callback', () => {
+  it.each(['view', 'revision', 'prop'] as const)('retires the note and action when the %s changes and returns', boundary => {
+    const view = new TimelineViewStore();
+    const onPress = vi.fn();
+    const props = { view, plotNote: () => ({ text: 'Original note', action: { label: 'Original action', onPress } }) };
+    const changed = {
+      view: { view: new TimelineViewStore() },
+      revision: { data: { ...data, revision: 'other' } },
+      prop: { plotNote: undefined },
+    }[boundary];
+    const ui = shown(props);
+    expect(screen.getByRole('button', { name: 'Original action' })).toBeVisible();
+    ui.rerender(tree({ ...props, plotNote: () => null, ...changed }));
+    expect(screen.queryByRole('button', { name: 'Original action' })).toBeNull();
+    ui.rerender(tree({ ...props, plotNote: () => null }));
+    expect(screen.queryByRole('button', { name: 'Original action' })).toBeNull();
+    flush();
+    expect(screen.queryByText('Original note')).toBeNull();
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('returns focus to the plot when the focused note is removed with the prop', async () => {
+    const ui = shown({ plotNote: () => ({ text: 'Row is below', action: { label: 'Find row', onPress: vi.fn() } }) });
+    screen.getByRole('button', { name: 'Find row' }).focus();
+    ui.rerender(tree());
+    await act(async () => {});
+    expect(region()).toHaveFocus();
+  });
+
+  it('keeps the ordinary frame and commit counts with no note focus or activity observer', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const view = new TimelineViewStore();
+    const attach = vi.spyOn(view, 'attach');
+    const focus = vi.spyOn(detachFocus, 'useDetachFocusFallback');
+    const commits = vi.fn();
+    const counts: number[][] = [];
+    const step = (action: () => void) => {
+      const before = [counter, commits.mock.calls.length, focus.mock.calls.length];
+      action();
+      flush();
+      counts.push([counter, commits.mock.calls.length, focus.mock.calls.length].map((n, i) => n - (before[i] ?? 0)));
+    };
+    step(() => { render(<Profiler id="ordinary" onRender={commits}>{tree({ view, range: null })}</Profiler>); });
+    step(() => { fireEvent.pointerDown(canvas(), { ...point(20), buttons: 1 }); });
+    step(() => { fireEvent.pointerCancel(canvas(), point(20)); });
+    step(() => { fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: 90, clientX: GUTTER + 30 }); });
+    step(() => { act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); }); });
+    expect(counts.map(([frames, renders]) => [frames, renders])).toEqual([[1, 2], [0, 2], [0, 0], [1, 0], [0, 0]]);
+    expect(counts.map(([, , hooks]) => hooks)).toEqual([2, 0, 0, 0, 0]);
+    expect(attach.mock.calls[0]?.[0].activityChanged).toBeUndefined();
+  });
+
+  it.each([49, 50])('uses the bar area at a %i px plot edge and jumps to a hittable bar', height => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const selected = vi.fn();
+      shown({ height: HEADER_HEIGHT + height, view, onSelectBar: selected,
+        plotNote: ({ rowIds }) => rowIds.includes('r2') ? null : {
+          text: 'Row is below', action: { label: 'Find row', onPress: () => view.set({ topRowId: 'r2' }, { by: 'person' }) },
+        } });
+      if (height === 50) {
+        expect(screen.queryByRole('button', { name: 'Find row' })).toBeNull();
+        return;
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Find row' }));
+      flush();
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      expect(screen.queryByRole('button', { name: 'Find row' })).toBeNull();
+      const scroll = region().querySelector('.overflow-y-auto')?.scrollTop ?? 0;
+      const onBar = { ...point(60), clientY: 60 - scroll };
+      fireEvent.pointerDown(canvas(), onBar);
+      fireEvent.pointerUp(canvas(), onBar);
+      expect(selected).toHaveBeenLastCalledWith('b');
+    } finally {
+      box.restore();
+    }
+  });
+
+  it.each([
+    { height: 24, width: 424, fits: false },
+    { height: 41, width: 424, fits: false },
+    { height: 43, width: 424, fits: true },
+    { height: 52, width: 80, fits: false },
+    { height: 52, width: 135, fits: true },
+  ])('fits the whole action at $width × $height', ({ width, height, fits }) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(GUTTER + width);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this instanceof HTMLButtonElement ? new DOMRect(0, 0, 80, 32) : new DOMRect();
+    });
+    const message = 'No Motion appears on these rows in the selected time window';
+    shown({ height: HEADER_HEIGHT + height, plotNote: () => ({ text: message, action: { label: 'Find row', onPress: vi.fn() } }) });
+    const action = screen.queryByRole('button', { name: 'Find row' });
+    if (fits) {
+      expect(action).toBeVisible();
+      expect(action).toHaveClass('shrink-0', 'whitespace-nowrap');
+      expect(screen.getByText(message)).toHaveClass('truncate');
+      expect(screen.getByText(message)).toHaveAttribute('title', message);
+    } else {
+      expect(action).toBeNull();
+    }
+  });
+
+  it('supplies the displayed rows whose bar area touches the plot and uses the latest callback', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
     const plotNote = vi.fn(() => ({ text: 'First note' }));
     const opts = { view, height: HEADER_HEIGHT + 25 };
     const ui = shown({ ...opts, plotNote });
-    expect(plotNote).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1'] });
+    expect(plotNote).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0'] });
     const status = screen.getByText('First note');
     const replacement = vi.fn(() => ({ text: 'Next note' }));
     ui.rerender(tree({ ...opts, height: HEADER_HEIGHT + 49, plotNote: replacement }));
     flush();
     act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
     flush();
-    expect(replacement).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1', 'r2'] });
+    expect(replacement).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1'] });
     expect(screen.getByText('Next note')).toBe(status);
     expect(status).toHaveAttribute('role', 'status');
   });

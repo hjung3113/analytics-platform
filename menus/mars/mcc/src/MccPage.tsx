@@ -297,13 +297,12 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   }) : [], [model, layers.data.chunks, placements]);
   const plotNote = useCallback<NonNullable<TimelineProps['plotNote']>>(({ time, rowIds }) => {
     if (!model) return null;
-    const hasGap = layers.gaps.some(gap => gap.from < time[1] && gap.to > time[0]);
-    const away = waferAway(model, pictured, time, rowIds, hasGap);
+    const away = waferAway(model, pictured, time, rowIds, layers.gaps, layers.data.domain[1]);
     if (!away) return null;
     const text = m(WAFER_NOTE[away.kind]);
     if (away.kind === 'empty') return { text };
     return { text, action: { label: m('waferAwayGo'), onPress: () => view.set({ topRowId: away.rowId }, { by: 'person' }) } };
-  }, [model, layers.gaps, pictured, m, view]);
+  }, [model, layers.data.domain, layers.gaps, pictured, m, view]);
 
   const hasLot = (id: string) => compare.lots.includes(id) ||
     comparisonLots.some(lot => lot.all.some(visit => visit.visitId === id));

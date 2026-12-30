@@ -95,6 +95,10 @@ export type TimelinePaint = {
   colorOf: ReadonlyMap<string, Uint8Array>;
 };
 
-/** The text and optional action shown inside a resting Timeline plot. */
+/**
+ * The text and optional action shown inside a resting Timeline plot.
+ * `rowIds` contains each row whose bar area intersects the plot, excluding
+ * the row insets. Split rows are reported by their combined bar area.
+ */
 export type TimelinePlotNote = (shown: { time: readonly [number, number]; rowIds: readonly string[] }) =>
   { text: string; action?: { label: string; onPress: () => void } } | null;
