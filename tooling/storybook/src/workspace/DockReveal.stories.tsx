@@ -31,7 +31,7 @@ function Sample({ area, line, pane, boxes, standalone, tall }: Args) {
   </div>;
 }
 
-/** 가로로 스크롤되는 영역 안의 작업 영역. 도크가 키로 옮긴 포커스는 칸, 줄, 영역의 크기와 관계없이 모두 보인다. 칸 안에서 브라우저가 옮긴 포커스는 일부가 잘려 있을 수 있다. */
+/** 가로로 스크롤되는 영역 안의 작업 영역. 도크가 키로 옮긴 포커스는 그 컨트롤이 영역에 들어가는 크기이면 칸, 줄, 영역의 크기와 관계없이 모두 보인다. 칸 안에서 브라우저가 옮긴 포커스는 일부가 잘려 있을 수 있다. */
 const meta = {
   title: '페이지·작업 영역/DockReveal',
   decorators: [workspacePage],

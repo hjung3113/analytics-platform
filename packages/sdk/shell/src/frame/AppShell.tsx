@@ -1,16 +1,16 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { recordPlace, sidePlace, registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform, type Place } from '@ap/kernel/host';
 import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
-import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
+import { cn, useFocusHome, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { PaneCloseButton, SideScreenCard } from './SideScreenCard';
-import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
+import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
@@ -102,12 +102,8 @@ function createReviewSlotStore() {
       if (!visible || !slot || slot.id !== expectedId) return;
       setSlot({ ...slot, approved: !slot.approved });
     },
-    /** Whether a focus that the review takes along is to be given on. */
-    close(expectedId?: number): boolean {
-      const current = slot;
-      if (!current || (expectedId !== undefined && current.id !== expectedId)) return false;
-      setSlot(null);
-      return visible && originLive(current.review.origin);
+    close(expectedId?: number) {
+      if (slot && (expectedId === undefined || slot.id === expectedId)) setSlot(null);
     },
   };
 }
@@ -133,7 +129,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = slot?.approved ? review?.approved : review?.proposal;
-  const closeReview = (expectedId?: number) => { if (reviewStore.close(expectedId)) panes.loseFocus(); };
+  const closeReview = (expectedId?: number) => { reviewStore.close(expectedId); };
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
   const metric = review?.proposal.view.chartOptions.metricVersion;
@@ -169,8 +165,6 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [tab]);
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
-  const drawnTab = useRef(tab);
-  useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
   const collapsed = beside ? !splitSidebar : stored.collapsed;
@@ -216,9 +210,10 @@ function ShellLayout({ children }: { children: ReactNode }) {
   };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
     area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, firstCloseReason, onWork: setWorking,
-    main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
-  useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
+    main: children, menuId: route?.menu.id, revision, reportDownload: reportShellError });
+  useSideFocus({ mainTab, drawn, working });
   const { shown } = panes;
+  const reviewHome = useFocusHome<HTMLElement>();
   const pair = shown?.kind === 'pair' ? shown : null;
   const dock = shown?.kind === 'dock' ? shown : null;
   const dockPicture = panes.picture?.kind === 'dock' ? panes.picture : null;
@@ -259,7 +254,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [toggle]);
 
   // The provider wraps the whole layout (not only the rail), so a screen's error view can open the drawer too (#606).
-  return <LoseFocusContext.Provider value={panes.loseFocus}><UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden">
+  return <UndeclaredProvider><MenuTabsProvider value={menuTabs.value}><DetailPanelFullscreenContext.Provider value={fullscreen}><VocDrawerContext.Provider value={voc}><div className="flex h-full overflow-hidden" onFocus={panes.onFocus}>
     <a href="#platform-main" onClick={event => { event.preventDefault(); panes.skipToContent(loadingCover.current); }}
       className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
@@ -286,7 +281,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {panes.main(body => <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} style={mainBox ? {
           '--pane-left': `${mainBox.left}px`, '--pane-top': `${mainBox.top}px`, '--pane-width': `${mainBox.width}px`, '--pane-height': `${mainBox.height}px`,
         } as CSSProperties : undefined} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? panes.workingPane === MAIN_PANE : undefined}
-          onFocus={() => { setWorking(first); }} onPointerDownCapture={() => { setWorking(first); }}
+          onFocus={event => { panes.onFocus(event, MAIN_PANE); }} onPointerDownCapture={() => { setWorking(first); }}
           className={dock ? cn(SPLIT_CARD, dock.cardOf(MAIN_PANE), 'overflow-y-auto', !dock.places[MAIN_PANE]?.visible && 'hidden') : pair ? cn(SPLIT_CARD, pair.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           {firstClose && <div data-first-close-home className="pointer-events-none sticky top-0 z-30 h-0 [&>button]:pointer-events-auto">
@@ -307,7 +302,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
           hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? panes.workingPane === id : undefined} corner={cornerOf(id)}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
-          onWork={pane => setWorking(sidePlace(pane))} onClose={closePane} onFocusLeft={panes.loseFocus} />)}
+          onWork={pane => setWorking(sidePlace(pane))} onFocused={panes.onFocus} onClose={closePane} />)}
         {/* Above the sticky page header (z-20) of the screen built below it. */}
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
           className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}
@@ -319,7 +314,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     <aside ref={detail.ref} hidden={!detailShown} aria-label={m('detailPanel')} data-open={detailShown} data-expanded={detailShown && expanded} style={expanded && detailShown ? { '--detail-left': expandedStyle['--detail-left'], '--detail-top': expandedStyle['--detail-top'], '--detail-width': expandedStyle['--detail-width'], '--detail-height': expandedStyle['--detail-height'] } as CSSProperties : undefined}
       className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
         detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
-    {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
+    {review && <aside {...reviewHome} aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4 focus-visible:-outline-offset-2')}>
       <review.parts.Panel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
@@ -331,7 +326,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     </div>
     <CommandPalette />
     <LeaveConfirmDialog />
-  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider></LoseFocusContext.Provider>;
+  </div></VocDrawerContext.Provider></DetailPanelFullscreenContext.Provider></MenuTabsProvider></UndeclaredProvider>;
 }
 
 /** Measure the actual header and content box; the page owns inert below its header. */
@@ -438,15 +433,7 @@ const ToastItem = memo(function ToastItem({ toast: tst }: { toast: Toast }) {
     if (inside.current.focus || inside.current.pointer) holdToast(id, false);
   }, [id, holdToast]);
   const Icon = tst.tone === 'danger' ? XCircle : tst.tone === 'warning' ? AlertTriangle : Info;
-  // A toast that leaves with focus inside gives it on, also one that the others push out. An action that moves focus itself wins (#886).
-  const root = useRef<HTMLDivElement>(null);
-  const loseFocus = useContext(LoseFocusContext);
-  // Check actual focus before React detaches the item.
-  useLayoutEffect(() => {
-    const item = root.current;
-    return () => { if (item?.contains(document.activeElement)) loseFocus(); };
-  }, [loseFocus]);
-  return <div ref={root} data-toast-item
+  return <div data-toast-item
     onFocus={() => hold('focus', true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) hold('focus', false); }}
     onPointerEnter={() => hold('pointer', true)} onPointerLeave={() => hold('pointer', false)}
     className={cn('pointer-events-auto flex items-start gap-2 rounded-md border bg-surface-card px-3 py-2.5 text-xs shadow-lg',

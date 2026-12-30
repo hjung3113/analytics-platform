@@ -7,6 +7,8 @@ import { decodeMccWaferLinks, MCC_LINK_STATE, type MccLinkBars, type MccWaferLin
 
 type Language = 'ko' | 'en';
 const entryOrder = { outside: 0, known: 1, unknown: 2 };
+export const waferRowId = (visitId: string) => JSON.stringify(['wafer', visitId]);
+
 const pair = ({ waferName, lotId }: MccWaferVisitRow) =>
   waferName !== null && lotId !== null ? JSON.stringify([waferName, lotId]) : null;
 
@@ -37,7 +39,7 @@ export function buildWaferRows(answer: MccWaferVisits, lang: Language) {
       const entry = visit.enteredAt === null ? MCC_MESSAGES.waferEntryUnknown[lang] : formatDateTime(new Date(visit.enteredAt)).replace('T', ' ');
       label += ` · ${entry}`;
     }
-    return { id: JSON.stringify(['wafer', visit.visitId]), label };
+    return { id: waferRowId(visit.visitId), label };
   });
   rowOf[visits.length] = rows.length;
   rowOf[visits.length + 1] = rows.length + 1;
@@ -88,25 +90,57 @@ export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows | nul
   return { status: 'ready', links, placement };
 }
 
-export function firstWaferInSight(
-  { rows, ordered }: WaferRows,
-  chunks: Iterable<{ chunk: TimelineChunk; placement: TimelinePlacement }>,
-  [from, to]: readonly [number, number],
-) {
-  const stay = ordered.findIndex(({ visit }) =>
+export type PicturedWaferChunk = { chunk: TimelineChunk; placement: TimelinePlacement };
+type Interval = readonly [number, number];
+
+function* rowsWithBars({ chunk, placement }: PicturedWaferChunk, [from, to]: Interval) {
+  if (!('bar' in placement)) return;
+  for (let i = 0; i < placement.row.length; i++) {
+    const bar = atIndex(placement.bar, i), start = atIndex(chunk.start, bar);
+    if (start <= to && atIndex(chunk.end, bar) >= from) yield { row: atIndex(placement.row, i), start };
+  }
+}
+
+function firstWaferStay({ ordered }: WaferRows, [from, to]: Interval) {
+  return ordered.findIndex(({ visit }) =>
     visit.enteredState !== 'unknown' && visit.leftState !== 'unknown' &&
     (visit.enteredAt === null || visit.enteredAt < to) && (visit.leftAt === null || visit.leftAt >= from));
+}
+
+export function firstWaferInSight(model: WaferRows, chunks: Iterable<PicturedWaferChunk>, time: Interval) {
+  const { rows, ordered } = model;
+  const stay = firstWaferStay(model, time);
   let first = stay < 0 ? ordered.length : stay;
-  for (const { chunk, placement } of chunks) {
+  for (const part of chunks) {
     if (first === 0) break;
-    if (chunk.from >= to || chunk.to <= from || !('bar' in placement)) continue;
-    for (let i = 0; i < placement.row.length; i++) {
-      const row = atIndex(placement.row, i);
-      const bar = atIndex(placement.bar, i);
-      if (row < first && atIndex(chunk.start, bar) < to && atIndex(chunk.end, bar) >= from) first = row;
+    if (part.chunk.from >= time[1] || part.chunk.to <= time[0]) continue;
+    for (const { row, start } of rowsWithBars(part, time)) if (start < time[1]) {
+      first = Math.min(first, row);
+      if (first === 0) break;
     }
   }
   return first < ordered.length ? atIndex(rows, first).id : null;
+}
+
+export function waferAway(
+  { rows, ordered }: WaferRows, chunks: readonly TimelineChunk[], placements: ReadonlyMap<string, TimelinePlacement>,
+  time: Interval, shownRows: readonly string[],
+): { kind: 'empty' } | { kind: 'above' | 'below' | 'none' | 'unknown'; rowId: string } {
+  let first = rows.length;
+  for (const chunk of chunks) {
+    if (first === 0 || chunk.from > time[1]) break;
+    if (chunk.to < time[0]) continue;
+    const placement = placements.get(chunk.key);
+    if (placement) for (const { row } of rowsWithBars({ chunk, placement }, time)) {
+      first = Math.min(first, row);
+      if (first === 0) break;
+    }
+  }
+  if (first === rows.length) return { kind: 'empty' };
+  const rowId = atIndex(rows, first).id;
+  if (first >= ordered.length) return { kind: rowId === 'wafer-none' ? 'none' : 'unknown', rowId };
+  const top = rows.findIndex(({ id }) => id === shownRows[0]);
+  return { kind: first <= top ? 'above' : 'below', rowId };
 }
 
 export function waferWords(result: WaferLinkState, index: number, visits: MccWaferVisits | null, lang: Language): string {

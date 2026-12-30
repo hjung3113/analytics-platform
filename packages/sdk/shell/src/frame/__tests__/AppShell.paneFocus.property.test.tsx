@@ -925,11 +925,17 @@ it('follows the lasting values through a first-screen promotion (generated recor
       });
       offsets.delete(record);
     };
-    const check = async (step: string) => {
+    /** `lost`: every place the focus came to since the step that lost it. */
+    const check = async (step: string, lost?: EventTarget[]) => {
       trace.push(step);
       const context = trace.join(' → ');
       const records = arrangement.flatMap(g => g.records);
       await shell.settle();
+      if (lost) {
+        // The shell gives a lost focus a timer later, so that a nearer holder can take it first. It goes to its place at once, with no stop on the way.
+        await waitFor(() => { expect(lost.length, `focus is lost: ${context}`).toBeGreaterThan(0); });
+        expect(lost.map(at => at === focusElement()), `places on the way: ${context}`).toEqual([true]);
+      }
       expect(shell.main.first ?? 'p0', context).toBe(firstRecord);
       expect(shell.main.sides.map(s => s.id).sort(), context).toEqual(records.filter(id => id !== firstRecord).sort());
       expect(title()?.textContent, context).toBe(`메뉴 ${firstMenu}`);
@@ -1161,11 +1167,14 @@ it('follows the lasting values through a first-screen promotion (generated recor
         enlarged = null;
         await check('restore the switched group');
         act(() => { tab('s3')!.focus(); });
+        const arrivals: EventTarget[] = [];
+        const arrive = (event: Event) => { arrivals.push(event.target!); };
+        document.addEventListener('focusin', arrive, true);
         fireEvent.keyDown(tab('s3')!, { key: 'Delete' });
         remove('s3');
         focus = { record: 's2', on: 'card' };
         working = 's2';
-        await check('Delete the front of a group after promotion');
+        await check('Delete the front of a group after promotion', arrivals).finally(() => { document.removeEventListener('focusin', arrive, true); });
         writeWork('s2');
         scroll('s2', offset);
         await check('record-local work and scroll before reload');

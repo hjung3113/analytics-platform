@@ -1,9 +1,9 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
 import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
-import { Button, cn } from '@ap/ui';
+import { Button, cn, isFocusUnclaimed } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { itemAt } from '../itemAt';
@@ -34,13 +34,13 @@ import type { TimelineFrame } from './timeline/timelineHost';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
 import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
-import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlotNote, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type ShownPlotNote, type TimelineState } from './timeline/timelineRenderer';
 import type { RowStretch } from './timeline/timelineStrip';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
@@ -107,6 +107,8 @@ export type TimelineProps = {
   formatTick?: (time: number) => string;
   /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
   rowValues?: RowValues;
+  /** An optional note for a fully read, empty plot at rest. */
+  plotNote?: TimelinePlotNote;
   /** Optional row gap, resting gutter labels, plot notes, and tick guides. All row maps use displayed row IDs. */
   rowPresentation?: TimelineState['rowPresentation'];
   /** Replaces the time span and automatic elapsed duration in text. Return an empty string to omit both. */
@@ -146,10 +148,75 @@ const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"],
 /** A row name inside its padding. */
 const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 
-function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineViewStore }) {
+function TimelineViewTools({ view, ...tools }: Omit<ComponentProps<typeof TimelineTools>, 'allRows' | 'canGoBack'> & { view: TimelineView }) {
   const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
+  const { steps } = storeOf(view);
+  const subscribeUndo = useCallback((changed: () => void) => storeOf(view).steps.subscribe(changed), [view]);
+  const canGoBack = useSyncExternalStore(subscribeUndo, steps.canGoBack, steps.canGoBack);
   return <TimelineTools {...tools} allRows={allRows} canGoBack={canGoBack} />;
+}
+
+type PublishPlotNote = (picture: ShownPlotNote | null) => void;
+
+function TimelinePlotNoteView({ view, revision, root, publish }: {
+  view: TimelineView; revision: TimelineData['revision']; root: RefObject<HTMLElement | null>; publish: Ref<PublishPlotNote>;
+}) {
+  // A scope can recur. Keep a separate identity for each visit to it.
+  const scope = useMemo(() => ({ view, revision }), [view, revision]);
+  const [shown, setShown] = useState<{ scope: typeof scope; picture: ShownPlotNote } | null>(null);
+  const receive = useCallback<PublishPlotNote>(picture => { setShown(picture && { scope, picture }); }, [scope]);
+  useImperativeHandle(publish, () => receive, [receive]);
+  const picture = shown?.scope === scope ? shown.picture : null;
+  const action = picture?.note.action;
+  const actionLabel = action?.label;
+  const button = useRef<HTMLButtonElement>(null);
+  const focusPlot = () => root.current?.focus({ preventScroll: true });
+  const watchAction = useDetachFocusFallback(focusPlot);
+  const watchButton = useCallback((node: HTMLButtonElement | null) => {
+    button.current = node;
+    watchAction(node);
+  }, [watchAction]);
+  const [buttonSize, setButtonSize] = useState<{ label: string; width: number; height: number }>();
+  // Match the card padding and border below. The toolbar button's 2px ring
+  // and 2px offset fit inside the 4px compact padding. Reserve room for an ellipsis.
+  const measured = buttonSize?.label === actionLabel ? buttonSize : undefined;
+  const contentHeight = Math.max(20, measured?.height ?? 0);
+  const contentWidth = action ? (measured?.width ?? Infinity) + 12 + 16 : 16;
+  const heightWithPadding = (padding: number) => contentHeight + 2 * (padding + 1);
+  const fits = !!picture && picture.width >= contentWidth + 2 * (12 + 1) && picture.height >= heightWithPadding(action ? 4 : 0);
+
+  useLayoutEffect(() => {
+    const node = button.current;
+    if (!node || actionLabel === undefined) return;
+    const measure = () => {
+      const { width, height } = node.getBoundingClientRect();
+      setButtonSize(last => last?.label === actionLabel && last.width === width && last.height === height ? last : { label: actionLabel, width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [actionLabel, fits]);
+  useLayoutEffect(() => () => {
+    const node = button.current;
+    if (node && node === document.activeElement) queueMicrotask(() => {
+      if (!node.isConnected && isFocusUnclaimed()) root.current?.focus({ preventScroll: true });
+    });
+  }, [root]);
+
+  return <div className={picture ? 'pointer-events-none absolute top-0 left-(--timeline-note-left) z-10 grid h-(--timeline-note-height) w-(--timeline-note-width) grid-cols-1 place-items-center overflow-clip' : 'sr-only'}
+    style={picture ? {
+      '--timeline-note-left': `${picture.left}px`, '--timeline-note-width': `${picture.width}px`, '--timeline-note-height': `${picture.height}px`,
+    } as CSSProperties : undefined}>
+    <div className={picture ? cn('flex min-w-0 max-w-full items-center justify-center gap-x-3 px-3 text-sm text-text-secondary',
+      fits && 'rounded-md border border-border-subtle bg-surface-sunken',
+      picture.height >= heightWithPadding(8) ? 'py-2' : picture.height >= heightWithPadding(4) ? 'py-1' : undefined) : undefined}>
+      <span role="status" className="min-w-0 truncate" title={fits ? picture.note.text : undefined}>{fits ? picture.note.text : undefined}</span>
+      {action && <Button key={fits ? 'action' : 'measure'} ref={fits ? watchButton : button} type="button" size="toolbar" variant="outline"
+        className={fits ? 'pointer-events-auto' : 'invisible'} aria-hidden={!fits || undefined} disabled={!fits}
+        onClick={() => { focusPlot(); picture?.go?.(); }}>{action.label}</Button>}
+    </div>
+  </div>;
 }
 
 /** Bars over time in rows, for analysis: a drag picks a time range. Zoom, scroll and row height never enter React state. */
@@ -205,9 +272,11 @@ export function Timeline(props: TimelineProps) {
   }, [props.fill, data.revision]);
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
-  const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
-  const [local, setLocal] = useState<{ of: TimelineViewStore; view: TimelineViewStore }>();
+  const ownView = useTimelineView(), view = props.view ?? ownView, store = storeOf(view);
+  const [local, setLocal] = useState<{ of: TimelineView; view: TimelineViewStore }>();
   const attached = local?.of === view ? local.view : view;
+  const attachedStore = storeOf(attached);
+  let publishPlotNote: PublishPlotNote | null = null;
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -313,7 +382,8 @@ export function Timeline(props: TimelineProps) {
     onMarkFrame: props.timeMark ? paintMark : undefined,
     markPanelShown: props.timeMark ? panelVisible : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
-    onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
+    onViewChange: next => setLocal(next === store ? undefined : { of: view, view: next }),
+    hasFoldedCopy: fold ? (bar, id) => givenRows(bar).some(row => rows.rows[row]?.id === id) : undefined,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
       count: gutterCount(heading),
       toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`),
@@ -332,12 +402,13 @@ export function Timeline(props: TimelineProps) {
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
     if (unavailable) { engine.current?.destroy(); engine.current = null; return; }
-    if (engine.current) { engine.current.update(state); return; }
+    const current = props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+    if (engine.current) { engine.current.update(current); return; }
     if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
     try {
       if (typeof ResizeObserver === 'undefined') throw new Error('ResizeObserver is missing');
       for (const target of [axis.current, canvas.current, overlay.current]) if (!target.getContext('2d', { alpha: target !== canvas.current })) throw new Error('Canvas 2d context is missing');
-      engine.current = createTimelineRenderer({ root: root.current, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, state, view);
+      engine.current = createTimelineRenderer({ root: root.current, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, current, view);
     } catch (cause) {
       reportChartUnavailable(cause);
       markUnavailable();
@@ -353,7 +424,7 @@ export function Timeline(props: TimelineProps) {
   function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
     const { rowHeight } = attached.get();
-    engine.current?.setRowHeight(rowHeight === 'all' ? attached.handHeight : 'all');
+    engine.current?.setRowHeight(rowHeight === 'all' ? attachedStore.handHeight : 'all');
   }
   // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
   function endDrag(): boolean {
@@ -382,10 +453,10 @@ export function Timeline(props: TimelineProps) {
       endMark: () => mark.current?.clear() ?? false,
     } : target;
     escapeTarget.current = registered;
-    const off = view.onEscape(registered);
-    const offAttached = attached !== view && props.timeMark ? attached.onEscape(registered) : undefined;
+    const off = store.onEscape(registered);
+    const offAttached = attachedStore !== store && props.timeMark ? attachedStore.onEscape(registered) : undefined;
     return () => { escapeTarget.current = undefined; off(); offAttached?.(); };
-  }, [view, attached, props.timeMark]);
+  }, [store, attachedStore, props.timeMark]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
@@ -393,7 +464,7 @@ export function Timeline(props: TimelineProps) {
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
     if (key === 'Escape' && (onPlot || onMarkStop)) {
       const handled = props.timeMark
-        ? event.repeat ? escapeHandled.current : attached.escape(escapeTarget.current)
+        ? event.repeat ? escapeHandled.current : attachedStore.escape(escapeTarget.current)
         : endDrag() || endPlace();
       if (!event.repeat) escapeHandled.current = Boolean(props.timeMark && handled);
       if (handled) { event.preventDefault(); event.stopPropagation(); }
@@ -431,7 +502,7 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
-    if (props.timeMark && attached.holding) return;
+    if (props.timeMark && attachedStore.holding) return;
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
@@ -524,7 +595,7 @@ export function Timeline(props: TimelineProps) {
         {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative', props.fill && 'min-h-0 flex-1 overflow-clip')}>
           <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
             {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${plot?.gutter ?? NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
-            {props.timeMark && <TimelineMark ref={mark} root={root} view={attached} domain={data.domain} input={markInput} watchGroup={watchMark} />}
+            {props.timeMark && <TimelineMark ref={mark} root={root} view={attachedStore} domain={data.domain} input={markInput} watchGroup={watchMark} />}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
             <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
@@ -538,7 +609,9 @@ export function Timeline(props: TimelineProps) {
                   const hit = engine.current?.nameAt(event.clientX, event.clientY);
                   event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
                   showGutterName(event.currentTarget, hit?.name, hit?.drawn);
-                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+                }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" />
+                {props.plotNote && <TimelinePlotNoteView view={view} revision={data.revision} root={root} publish={publish => { publishPlotNote = publish; }} />}
+              </div>
               <div className="pointer-events-none sticky top-0 h-0">
                 <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
               </div>
@@ -546,7 +619,7 @@ export function Timeline(props: TimelineProps) {
             </div>
           </div>
         </div>}
-        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={attached}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={attachedStore}
           timeMark={props.timeMark} input={overviewInput} display={overviewDisplay} watchSlider={watchSlider}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={plot?.gutter ?? NAME_GUTTER} plotWidth={plot?.width} columns={plot?.columns} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
@@ -560,7 +633,7 @@ export function Timeline(props: TimelineProps) {
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
-      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection'))}
+      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
     </section>}
     {table && (rowValuesHeading === undefined
       ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}

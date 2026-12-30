@@ -178,7 +178,7 @@ it('keeps the tooltip at full width and flips left of the cursor near the right 
     const canvas = screen.getByRole('img');
     fireEvent.pointerMove(canvas, { clientX: 560, clientY: 12 });
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip.style.width.replace(/[\s*]/g, '')).toBe('min(320px,calc(100vw-16px))');
+    expect(tooltip.style.width.replace(/[\s*]/g, '')).toBe('min(320px,-16px+100vw)');
     expect(tooltip.style.left).toBe('228px');
     fireEvent.pointerMove(canvas, { clientX: 200, clientY: 12 });
     expect(tooltip.style.left).toBe('212px');

@@ -261,7 +261,7 @@ describe('StatusMove server field refusals (#4889)', () => {
     expect(compare.getAttribute('aria-invalid')).toBe('true');
     expect(describedText(note)).toContain('2,000자');
     expect(describedText(compare)).toContain('비교 링크');
-    expect(document.activeElement === note).toBe(true);
+    await waitFor(() => expect(document.activeElement === note).toBe(true));
 
     fireEvent.click(compare);
     expect(compare.getAttribute('aria-invalid')).toBeNull();

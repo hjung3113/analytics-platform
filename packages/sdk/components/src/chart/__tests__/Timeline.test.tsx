@@ -9,6 +9,7 @@ import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@a
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
+import * as detachFocus from '../../state/useDetachFocusFallback';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { chartColorContrast } from '../chartColorContrast';
@@ -137,7 +138,12 @@ describe('compared rows', () => {
 
   it('keeps default canvas calls on mount and on time movement', () => {
     const view = new TimelineViewStore();
-    shown({ view });
+    // Freeze the font input to the original draw-call baseline.
+    render(<>
+      <style>{`[aria-label="Bars"] { font: 12px sans-serif; }`}</style>
+      {tree({ view })}
+    </>);
+    flush();
     const record = () => [...logs.values()].map(ops => ops.slice());
     const first = record();
     logs.forEach(ops => { ops.length = 0; });
@@ -148,6 +154,22 @@ describe('compared rows', () => {
       '9a7bf83dfc8ddfe851b21916a1b5f5868d62cd98156b0b296fe500cf482dd05e',
       '976a2bcc3f9bb2a696a224ce873f1000c6285472faab6eab22c31b1a146a6d63',
     ]);
+  });
+
+  it('draws the time axis with the default canvas font when computed font values are missing', () => {
+    const compute = globalThis.getComputedStyle;
+    vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = compute(element, pseudo);
+      if (element.getAttribute('aria-label') === 'Bars') {
+        Object.defineProperties(style, { fontSize: { value: '' }, fontFamily: { value: '' } });
+      }
+      return style;
+    });
+
+    shown();
+
+    const fonts = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === '=font'));
+    expect(fonts).toContainEqual(['=font', '12px sans-serif']);
   });
 
   it('keeps same-color neighbors separate when their bars are too short for a whole label', () => {
@@ -1578,6 +1600,86 @@ describe('undoing the view', () => {
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it.each((['folded group', 'lower visible row', 'middle wafer row'] as const).flatMap(scenario =>
+    [undefined, true].map(step => [scenario, step] as const),
+  ))(
+    'keeps the main reveal placement for a %s (step %s)', (scenario, step) => {
+      const folded = scenario === 'folded group';
+      const many = scenario === 'middle wafer row';
+      const target = many ? 10 : 1;
+      const chartRows = Array.from({ length: many || folded ? 20 : 3 }, (_, row) => ({
+        id: `r${row}`, label: `Row ${row}`, ...(folded && row === 12 ? { group: 'g' } : {}),
+      }));
+      const row = folded ? 12 : target;
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore({ topRowId: many ? 'r9' : 'r0' });
+        shown({ view, height: HEADER_HEIGHT + 48, rows: {
+          rows: chartRows, ...(folded ? { groups: [{ id: 'g', label: 'Group' }] } : {}),
+          placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(row) }]]),
+        }, collapsedGroups: folded ? new Set(['g']) : undefined });
+        const scroll = canvas().closest<HTMLElement>('.overflow-y-auto')!;
+        const before = scroll.scrollTop;
+        act(() => { expect(view.revealBar('a', { by: 'person', ...(step && { step }) })).toBe(true); }); flush();
+        expect(scroll.scrollTop).toBe(folded ? 264 : before);
+      } finally { box.restore(); }
+    },
+  );
+
+  it.each([false, true])('reveals only the requested copy (folded: %s)', folded => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      shown({ view, height: HEADER_HEIGHT + 24, rows: {
+        ...rows,
+        rows: [...rows.rows.slice(0, 1), ...rows.rows.slice(1).map(row => ({ ...row, group: 'g' }))],
+        groups: [{ id: 'g', label: 'Group' }],
+      }, collapsedGroups: folded ? new Set(['g']) : undefined });
+      const options = { by: 'person', step: true } as const;
+      const before = view.get();
+      expect(view.revealBar('b', { ...options, row: 'r1' })).toBe(false);
+      expect(view.get()).toEqual(before);
+      act(() => { expect(view.revealBar('b', { ...options, row: 'r2' })).toBe(true); });
+      flush();
+      expect(view.get().topRowId).toBe(folded ? 'group:g' : 'r2');
+      back();
+      expect(view.get()).toEqual(before);
+    } finally { box.restore(); }
+  });
+
+  it('keeps discrete jumps through a timeOf view', () => {
+    const primary = new TimelineViewStore({ time: [0, 45 * S] });
+    function Shared() {
+      const view = useTimelineView({ timeOf: primary });
+      return tree({ view, rowHeader: <button type="button" onClick={() => view.revealBar(view.get().time?.[0] === 0 ? 'b' : 'c', { by: 'person', step: true })}>Jump</button> });
+    }
+    render(<Shared />);
+    flush();
+    const before = primary.get().time;
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    const first = primary.get().time;
+    expect(first).not.toEqual(before);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    expect(primary.get().time).not.toEqual(first);
+    back();
+    expect(primary.get().time).toEqual(first);
+    back();
+    expect(primary.get().time).toEqual(before);
+  });
+
+  it('undoes each discrete person jump separately with Ctrl+Z', () => {
+    const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
+    const before = view.get();
+    const options = { by: 'person', step: true } as const;
+    act(() => { expect(view.revealBar('b', options)).toBe(true); });
+    const first = view.get();
+    act(() => { expect(view.revealBar('c', options)).toBe(true); });
+    expect(view.get().time).not.toEqual(first.time);
+    const undo = () => fireEvent.keyDown(region(), { ctrlKey: true, code: 'KeyZ', key: 'z' });
+    undo(); expect(view.get()).toEqual(first);
+    undo(); expect(view.get()).toEqual(before);
+  });
+
   it('stores a walking run as one step', () => {
     const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
     const before = view.get();
@@ -1768,6 +1870,317 @@ describe('undoing the view', () => {
     expect(view.get()).toEqual(codeEnd.state);
   });
 
+  it.each(['height step after zoom', 'code changes rows after zoom'] as const)('undoes time independently with %s', order => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const before = view.get();
+    if (order === 'code changes rows after zoom') fireEvent.click(tool('행 높게'));
+    zoom();
+    const zoomed = view.get();
+    if (order === 'height step after zoom') {
+      fireEvent.click(tool('행 높게'));
+      expect(view.get().rowHeight).not.toEqual(zoomed.rowHeight);
+      back();
+      expect(view.get()).toEqual(zoomed);
+      act(() => { view.set({ topRowId: 'r1' }); });
+    } else {
+      act(() => { view.set({ rowHeight: 32, topRowId: 'r1' }); });
+    }
+    const current = view.get();
+    expect(current.topRowId).toBe('r1');
+    back();
+    expect(view.get()).toEqual({ ...current, time: before.time });
+  });
+
+  it('restores the row height and top together after scrolling', () => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const before = view.get(), scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    fireEvent.click(tool('행 높게'));
+    scroll.scrollTop = 32; fireEvent.scroll(scroll); flush();
+    expect(view.get().topRowId).toBe('r1');
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it.each([false, true])('keeps the partial top row when undoing a height wheel (after zoom: %s)', zoomFirst => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    if (zoomFirst) zoom();
+    scroll.scrollTop = 30; fireEvent.scroll(scroll); flush();
+    const before = view.get();
+    expect(before).toMatchObject({ topRowId: 'r1', rowHeight: 24 });
+    fireEvent.wheel(canvas(), { ctrlKey: true, shiftKey: true, deltaY: -100, clientX: 350, clientY: 0 });
+    flush();
+    expect(view.get().rowHeight).not.toBe(before.rowHeight);
+    expect(view.get().topRowId).toBe(before.topRowId);
+    back();
+    expect(view.get()).toEqual(before);
+    expect(scroll.scrollTop).toBeCloseTo(30);
+  });
+
+  it('preserves native row scroll during a wheel zoom run', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(); shown({ view, height: 24 });
+      const before = view.get(), scroll = canvas().parentElement?.parentElement;
+      if (!scroll) throw new Error('Missing scroll box');
+      wheel();
+      scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(view.get().topRowId).toBe('r1');
+      back();
+      expect(view.get()).toEqual({ ...before, topRowId: 'r1' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('skips a time step already restored by code', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    zoom();
+    const first = view.get();
+    zoom();
+    act(() => { view.set({ time: first.time }); });
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    back();
+    expect(view.get().time).toBeNull();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('undoes height and keeps its current vertical place when the saved row disappears', () => {
+    const view = new TimelineViewStore({ topRowId: 'r1' });
+    const { rerender } = shown({ view, height: 24 });
+    fireEvent.click(tool('행 높게'));
+    rerender(tree({ view, height: 24, rows: { ...rows, rows: [{ id: 'r0', label: 'Row 0' }, { id: 'new', label: 'New' }, { id: 'r2', label: 'Row 2' }] } }));
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    const height = view.get().rowHeight;
+    if (typeof height !== 'number') throw new Error('Missing row height');
+    scroll.scrollTop = 60; fireEvent.scroll(scroll); flush();
+    back();
+    expect(view.get()).toMatchObject({ rowHeight: 24, topRowId: 'r2' });
+    expect(scroll.scrollTop).toBeCloseTo(60 * 24 / height);
+  });
+
+  it('makes no step for scrolling or a vertical-only plot drag', () => {
+    const view = new TimelineViewStore(); shown({ view, height: 24 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+    const down = { ...point(100), buttons: 1, shiftKey: true };
+    fireEvent.pointerDown(canvas(), down);
+    fireEvent.pointerMove(canvas(), { ...down, clientY: 55 });
+    fireEvent.pointerUp(canvas(), { ...down, clientY: 55, buttons: 0 });
+    expect(view.get().time).toBeNull();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('restores both parts after a both.zoom wheel run', () => {
+    const view = new TimelineViewStore(); shown({ view, gestureOf: event => event.type === 'wheel' ? 'both.zoom' : undefined });
+    const before = view.get();
+    wheel(); flush();
+    expect(view.get().time).not.toEqual(before.time);
+    expect(view.get().rowHeight).not.toEqual(before.rowHeight);
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it('clamps a saved time to the smaller domain of the same query', () => {
+    const view = new TimelineViewStore({ time: [20 * S, 300 * S] });
+    const { rerender } = shown({ view });
+    act(() => { view.set({ time: [80 * S, 130 * S] }, { by: 'person' }); });
+    rerender(tree({ view, data: { ...data, domain: [0, 250 * S] } }));
+    back();
+    expect(view.movingTime).toEqual([0, 250 * S]);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the original wheel range through a temporary domain shrink', () => {
+    const time = [20 * S, 300 * S] as const;
+    const view = new TimelineViewStore({ time });
+    const { rerender } = shown({ view });
+    wheel();
+    rerender(tree({ view, data: { ...data, domain: [0, 250 * S] } }));
+    act(() => { view.set({ time: [80 * S, 130 * S] }, { by: 'person', run: 'wheel' }); });
+    act(() => { view.end('wheel'); });
+    rerender(tree({ view }));
+    back();
+    expect(view.movingTime).toEqual(time);
+  });
+
+  it.each(['immediate undo', 'zoom then rest'] as const)('keeps a wheel started before either sharing timeline mounts: %s', follow => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const time = [50 * S, 250 * S] as const;
+      lot.set({ time }, { by: 'person', run: 'wheel' });
+      shown({ view: wafer });
+      if (follow === 'immediate undo') {
+        expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+      } else {
+        zoom();
+        act(() => { vi.advanceTimersByTime(150); });
+        back();
+        expect(wafer.get().time).toEqual(time);
+      }
+      back();
+      expect(wafer.get().time).toBeNull();
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps time and height turns in one wheel before mounting', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      view.onMove(moves);
+      view.set({ time: [50 * S, 250 * S] }, { by: 'person', run: 'wheel' });
+      view.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' });
+      shown({ view });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+      back();
+      expect(view.get()).toMatchObject({ time: null, rowHeight: 24 });
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('never ends a hidden rows wheel with the replacement query state', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore(), wafer = lot.share();
+      const app = shown({ view: lot }), moves = vi.fn();
+      wafer.onMove(moves);
+      act(() => { wafer.set({ rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      app.rerender(tree({ view: lot, data: { ...data, revision: 'new query' } }));
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(wafer.get().rowHeight).toBe(24);
+      expect(moves.mock.calls.filter(([move]) => move.phase === 'end')).toEqual([]);
+      expect(moves).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['gone', 'present', 'already at the top'] as const)('resolves the saved top row after a hidden undo when %s', saved => {
+    const lot = new TimelineViewStore({ rowHeight: 24, topRowId: 'r1' });
+    const wafer = lot.share();
+    const app = shown({ view: lot, height: 24 });
+    const scroll = () => {
+      const box = canvas().parentElement?.parentElement;
+      if (!box) throw new Error('Missing scroll box');
+      return box;
+    };
+    expect(lot.get().topRowId).toBe('r1');
+    act(() => { lot.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
+    scroll().scrollTop = saved === 'already at the top' ? 40 : 72;
+    fireEvent.scroll(scroll()); flush();
+    expect(lot.get().topRowId).toBe(saved === 'already at the top' ? 'r1' : 'r2');
+    app.rerender(tree({ view: wafer, height: 24 })); flush();
+    back();
+    expect(lot.get().rowHeight).toBe(24);
+    const remaining = saved === 'gone'
+      ? { placements: new Map(), rows: [...rows.rows.filter(row => row.id !== 'r1'), { id: 'r3', label: 'Row 3' }] }
+      : rows;
+    app.rerender(tree({ view: lot, height: 24, rows: remaining })); flush();
+    expect(lot.get().topRowId).toBe(saved === 'gone' ? 'r2' : 'r1');
+    expect(scroll().scrollTop).toBeCloseTo(saved === 'present' ? 24 : 30);
+  });
+
+  it.each(['wheel', 'drag'] as const)('finishes a %s once when switching sharing views', gesture => {
+    const lot = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const wafer = lot.share({ rowHeight: 40 });
+    const first = shown({ view: lot }), moves = vi.fn();
+    lot.onMove(moves);
+    if (gesture === 'wheel') {
+      lot.set({ time: [120 * S, 180 * S] }, { by: 'person', run: 'wheel' });
+    } else {
+      const down = { ...point(212), shiftKey: true, buttons: 1 };
+      fireEvent.pointerDown(canvas(), down);
+      fireEvent.pointerMove(canvas(), { ...down, clientX: down.clientX - 42 });
+    }
+    first.unmount();
+    shown({ view: wafer });
+    expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+    back();
+    expect(wafer.get()).toMatchObject({ time: [100 * S, 200 * S], rowHeight: 40 });
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('cancels a draft with Escape on a sharing timeline with time marks', () => {
+    const time = [100 * S, 200 * S] as const;
+    const lot = new TimelineViewStore({ time }), wafer = lot.share();
+    shown({ view: wafer, timeMark: true });
+    const down = { ...point(212), shiftKey: true, buttons: 1 };
+    fireEvent.pointerDown(canvas(), down);
+    fireEvent.pointerMove(canvas(), { ...down, clientX: down.clientX - 42 });
+    expect(wafer.get().time).not.toEqual(time);
+    expect(fireEvent.keyDown(region(), { key: 'Escape', code: 'Escape' })).toBe(false);
+    expect(wafer.get().time).toEqual(time);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('routes time from the detached sharer and gives an earlier mounted timeline its own view', () => {
+    const lot = new TimelineViewStore({ rowHeight: 10 });
+    const wafer = lot.share({ rowHeight: 40 });
+    const first = shown({ view: lot });
+    const old = region();
+    const firstTime = [50 * S, 250 * S] as const;
+    act(() => { wafer.set({ time: firstTime }); }); flush();
+    expect(lot.get().time).toEqual(firstTime);
+    shown({ view: wafer, ariaLabel: 'Wafer' });
+    const secondTime = [75 * S, 200 * S] as const;
+    act(() => { lot.set({ time: secondTime }); }); flush();
+    expect(wafer.get().time).toEqual(secondTime);
+    const axis = old.querySelector('canvas');
+    const axisLog = axis && logs.get(axis);
+    if (!axisLog) throw new Error('Missing earlier timeline axis');
+    const lastPaint = axisLog.map(([op]) => op).lastIndexOf('clearRect');
+    const ticks = axisLog.slice(lastPaint).filter(([op]) => op === 'fillText');
+    expect(ticks.length).toBeGreaterThan(0);
+    axisLog.length = 0;
+    fireEvent.click(within(old).getByRole('button', { name: '확대' })); flush();
+    const zoomedTicks = axisLog.filter(([op]) => op === 'fillText');
+    expect(zoomedTicks.length).toBeGreaterThan(0);
+    expect(zoomedTicks).not.toEqual(ticks);
+    expect(wafer.get().time).toEqual(secondTime);
+    expect(lot.get()).toMatchObject({ time: secondTime, rowHeight: 10 });
+    first.unmount();
+  });
+
+  it('undoes the time of a detached mixed set and remembers its rows', () => {
+    const lot = new TimelineViewStore({ rowHeight: 10 });
+    const wafer = lot.share({ rowHeight: 40 });
+    const mounted = shown({ view: lot });
+    act(() => { wafer.set({ time: [50 * S, 250 * S], rowHeight: 32 }, { by: 'person' }); });
+    expect(lot.get()).toMatchObject({ time: [50 * S, 250 * S], rowHeight: 10 });
+    expect(wafer.get().rowHeight).toBe(32);
+    back();
+    expect(lot.get().time).toBeNull();
+    expect(wafer.get().rowHeight).toBe(32);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    mounted.rerender(tree({ view: wafer })); flush();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    expect(wafer.get()).toMatchObject({ time: null, rowHeight: 32 });
+  });
+
+  it('undoes the mounted zoom button before the detached wheel time', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const lot = new TimelineViewStore({ rowHeight: 10 });
+      const wafer = lot.share({ rowHeight: 40 });
+      shown({ view: lot });
+      const wheelTime = [50 * S, 250 * S] as const;
+      act(() => { wafer.set({ time: wheelTime, rowHeight: 32 }, { by: 'person', run: 'wheel' }); });
+      expect(lot.get().time).toEqual(wheelTime);
+      zoom();
+      expect(lot.get().time).not.toEqual(wheelTime);
+      act(() => { vi.advanceTimersByTime(150); });
+      back();
+      expect(lot.get().time).toEqual(wheelTime);
+      back();
+      expect(lot.get().time).toBeNull();
+      expect(wafer.get().rowHeight).toBe(32);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps the partial top row on time-only undo', () => {
     const view = new TimelineViewStore(); shown({ view, height: 65 });
     const scroll = canvas().parentElement?.parentElement;
@@ -1937,15 +2350,15 @@ it.each([
   }
 });
 
-it('restores the top row of a step after a plain scroll, with no extra step from the scroll', () => {
+it('keeps the scrolled top row on time undo, with no extra step from the scroll', () => {
   const view = new TimelineViewStore(); shown({ view, height: 65 });
   const scroll = canvas().parentElement?.parentElement;
   if (!scroll) throw new Error('Missing scroll box');
   scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
   fireEvent.click(zoomTool('확대'));
   scroll.scrollTop = 0; fireEvent.scroll(scroll); flush();
-  undo(); expect(view.get().topRowId).toBe('r1');
-  expect(scroll.scrollTop).toBe(24);
+  undo(); expect(view.get().topRowId).toBe('r0');
+  expect(scroll.scrollTop).toBe(0);
   expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
 });
 
@@ -2232,8 +2645,9 @@ it('keeps code moves out of the undo history', () => {
   const zoomed = view.get();
   act(() => { view.revealBar('c'); });
   expect(view.get()).not.toEqual(zoomed);
+  const revealed = view.get();
   undo();
-  expect(view.get().time).toEqual([5 * S, 75 * S]);
+  expect(view.get()).toEqual({ ...revealed, time: [5 * S, 75 * S] });
 });
 
 it('can fill the panel, put a control at the row names and show the full time without a bar-table action', () => {
@@ -2757,8 +3171,8 @@ describe('whole-period strip', () => {
       if (focused) expect(document.activeElement === focused && strip === focused).toBe(true);
       expect(fireEvent.keyDown(strip, right)).toBe(true);
       fireEvent.keyUp(strip, right);
-      fireEvent.pointerDown(track, { clientX: 400, pointerId: 7, buttons: 1 });
-      fireEvent.pointerUp(track, { clientX: 400, pointerId: 7 });
+      fireEvent.pointerDown(track, { clientX: 400, pointerId: 1, buttons: 1 });
+      fireEvent.pointerUp(track, { clientX: 400, pointerId: 1 });
       expect(fireEvent.wheel(strip, { shiftKey: true, deltaX: 80 })).toBe(true);
       expect(view.get()).toEqual(before);
       plotTicks.length = 0;
@@ -3724,7 +4138,7 @@ describe('whole-period strip', () => {
     const rendered = shown({ view, overview: true, leastSpan: 2 * S });
     const strip = screen.getByRole('slider', { name: /^전체 기간/u });
     const track = strip.querySelector<HTMLElement>('[data-timeline-track]')!;
-    const at = (clientX: number) => ({ clientX, pointerId: 7, button: 0, buttons: 1 });
+    const at = (clientX: number) => ({ clientX, pointerId: 1, button: 0, buttons: 1 });
     const down = (x: number, target = track) => fireEvent.pointerDown(target, at(x));
     const move = (x: number) => { fireEvent.pointerMove(track, at(x)); flush(); };
     const up = (x: number) => { fireEvent.pointerUp(track, { ...at(x), buttons: 0 }); flush(); };
@@ -3823,14 +4237,14 @@ describe('whole-period strip', () => {
       down(300); move(320);
     } else {
       const x = surface === 'names' ? 20 : GUTTER + 140;
-      const start = { clientX: x, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+      const start = { clientX: x, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true };
       fireEvent.pointerDown(on, start);
       fireEvent.pointerMove(on, { ...start, clientX: x + 40, clientY: 52 });
     }
     expect(view.get()).not.toMatchObject({ time, rowHeight: 24 });
     expect(capture.size).toBe(surface === 'strip key' ? 0 : 1);
     fireEvent.pointerDown(document.body, { pointerId: 8, buttons: 1, isPrimary });
-    fireEvent.pointerUp(track, { pointerId: 7 });
+    fireEvent.pointerUp(track, { pointerId: 1 });
     flush();
     expect(view.get()).toMatchObject({ time, rowHeight: 24 });
     expect(view.steps.canGoBack()).toBe(false);
@@ -3882,13 +4296,13 @@ describe('whole-period strip', () => {
     const draft = view.get().time;
     if (input === 'plot wheel') {
       fireEvent.wheel(canvas(), { shiftKey: true, deltaX: 100 });
-      expect(capture.has(7)).toBe(true);
+      expect(capture.has(1)).toBe(true);
       expect(view.get().time).toEqual(draft);
       up(320);
       expect(view.steps.canGoBack()).toBe(true);
       fireEvent.keyDown(region(), { key: 'z', code: 'KeyZ', ctrlKey: true });
     } else if (input === 'second pointer') {
-      fireEvent.pointerDown(canvas(), { ...point(50), buttons: 1, pointerType: 'touch' });
+      fireEvent.pointerDown(canvas(), { ...point(50), pointerId: 8, buttons: 1, pointerType: 'touch', isPrimary: false });
     } else if (input === 'window blur') {
       fireEvent.blur(window);
     } else {
@@ -3946,7 +4360,7 @@ describe('whole-period strip', () => {
     }
     const plot = surface === 'axis' ? region().querySelector('canvas[aria-hidden]')! : canvas();
     if (surface === 'names' || surface === 'axis') {
-      const start = { clientX: surface === 'names' ? 20 : GUTTER + 140, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+      const start = { clientX: surface === 'names' ? 20 : GUTTER + 140, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true };
       const moved = { ...start, clientX: start.clientX + 40, clientY: 52 };
       fireEvent.pointerDown(plot, start);
       fireEvent.pointerMove(plot, moved);
@@ -4125,8 +4539,8 @@ describe('whole-period strip', () => {
     fireEvent.wheel(current!, { shiftKey: true, deltaX: 42.4 }); flush();
     expect(view.get().time).toEqual([603_500, 613_500]);
     const currentTrack = current!.querySelector('[data-timeline-track]')!;
-    fireEvent.pointerDown(currentTrack, { clientX: 200, buttons: 1 });
-    fireEvent.pointerUp(currentTrack, { clientX: 203 });
+    fireEvent.pointerDown(currentTrack, { clientX: 200, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(currentTrack, { clientX: 203, pointerId: 1 });
     flush();
     expect(view.get().time).toEqual([698 * S, 708 * S]);
     expect(old).toHaveAttribute('aria-valuenow', String(233_500));
@@ -4277,7 +4691,7 @@ describe('whole-period strip', () => {
     const { view, strip, track, down, move, time } = setup();
     down(200); move(222);
     if (method === 'Escape') fireEvent.keyDown(strip, { key: 'Escape' });
-    else fireEvent[method](track, { pointerId: 7 });
+    else fireEvent[method](track, { pointerId: 1 });
     flush();
     expect(view.get().time).toEqual(time);
     expect(view.steps.canGoBack()).toBe(false);
@@ -4377,7 +4791,7 @@ describe('whole-period strip', () => {
     describeBar.mockClear();
     const plot = canvas();
     const down = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
-    const stripPoint = (clientX: number) => ({ clientX, pointerId: 7, buttons: 1 });
+    const stripPoint = (clientX: number) => ({ clientX, pointerId: 1, buttons: 1 });
     if (gesture === 'plot drag') fireEvent.pointerDown(plot, down(150));
     if (gesture === 'strip drag') fireEvent.pointerDown(track.querySelector('[data-timeline-window]')!, stripPoint(150));
     for (const x of [130, 110]) {
@@ -4565,7 +4979,7 @@ it('keeps describing the same selected bar as its row placement changes', () => 
   expect(summary()).toContain('b read');
   rerender(tree({ ...update('read'), data: { ...data, chunks: [] } }));
   flush();
-  expect(summary()).toBe('선택 없음');
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
   expect(screen.getByRole('status').textContent).toBe('');
 });
 
@@ -4621,4 +5035,405 @@ it('clears an open gutter title and retired row text on the next frame', () => {
   flush();
   expect(plot).not.toHaveAttribute('title', name);
   expect(region().textContent).not.toContain(name);
+});
+
+it('describes a chosen unread bar until it arrives or Escape clears it', () => {
+  const onSelectBar = vi.fn();
+  const { rerender } = shown({ selectedBarId: 'a', data: { ...data, chunks: [] }, onSelectBar });
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
+  expect(within(region()).getByRole('status').textContent).toBe('');
+  rerender(tree({ selectedBarId: 'a', onSelectBar })); flush();
+  expect(summary()).toContain('Rest');
+  rerender(tree({ selectedBarId: 'unread', onSelectBar })); flush();
+  expect(summary()).toBe('고른 막대를 아직 읽지 못했습니다.');
+  fireEvent.keyDown(region(), { key: 'Escape' });
+  expect(onSelectBar).toHaveBeenLastCalledWith(null);
+  rerender(tree({ selectedBarId: null, onSelectBar })); flush();
+  expect(summary()).toBe('선택 없음');
+});
+
+describe('plot notes', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  const emptyChunk: TimelineChunk = { ...chunk, start: new Float64Array(), end: new Float64Array() };
+  const emptyData = { ...data, chunks: [emptyChunk] };
+  const edge = 200 * S;
+  const leftChunk = { ...emptyChunk, to: edge };
+  const rightChunk = { ...emptyChunk, key: 'right', from: edge };
+  const readyRows = { ...rows, placements: new Map([
+    ['k', { row: new Uint32Array() }], ['right', { row: new Uint32Array() }],
+  ]) };
+
+  it.each([
+    { name: 'loading at the right edge', reading: { ...data, chunks: [leftChunk] } },
+    { name: 'failed at the right edge', reading: { ...data, chunks: [leftChunk], failed: [{ from: edge, to: chunk.to }] } },
+    { name: 'gap at the right edge', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [{ from: edge, to: edge + S }] } },
+    { name: 'gap in the middle', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [{ from: 150 * S, to: 151 * S }] } },
+    { name: 'missing throughout', reading: { ...data, chunks: [] } },
+    { name: 'missing before the right edge', reading: { ...data, chunks: [{ ...leftChunk, to: edge - S }] } },
+    { name: 'missing at the left edge', reading: { ...data, chunks: [{ ...leftChunk, from: 101 * S }, rightChunk] } },
+    { name: 'missing in the middle', reading: { ...data, chunks: [{ ...leftChunk, to: 150 * S }, rightChunk] } },
+    { name: 'right edge bar', rowData: { ...rows, placements: new Map([...readyRows.placements, ['right', { row: Uint32Array.of(0) }]]) }, reading: { ...data, chunks: [leftChunk, { ...rightChunk, start: Float64Array.of(edge), end: Float64Array.of(edge + S) }] } },
+    { name: 'failed rows', reading: { ...data, chunks: [leftChunk, rightChunk] }, rowData: {
+      ...readyRows, placements: new Map([['k', { row: new Uint32Array() }]]), failed: [{ from: edge, to: chunk.to }],
+    } },
+  ])('does not ask for a note with $name', ({ reading, rowData }) => {
+    const plotNote = vi.fn(() => ({ text: 'Empty reading' }));
+    shown({ data: reading, rows: rowData ?? readyRows, view: new TimelineViewStore({ time: [100 * S, edge] }), plotNote });
+    expect(plotNote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'domain end', reading: { ...data, domain: [0, edge], chunks: [leftChunk] } satisfies TimelineData },
+    { name: 'both outside gaps', reading: { ...data, chunks: [leftChunk, rightChunk], gaps: [
+      { from: 90 * S, to: 100 * S }, { from: edge + S, to: edge + 2 * S },
+    ] } },
+    { name: 'empty reading', reading: emptyData },
+  ])('shows words without a button for $name', ({ reading }) => {
+    shown({ data: reading, rows: readyRows, view: new TimelineViewStore({ time: [100 * S, edge] }),
+      plotNote: () => ({ text: 'Empty reading' }) });
+    expect(screen.getByText('Empty reading')).toBeVisible();
+    expect(screen.getByText('Empty reading').parentElement?.querySelector('button')).toBeNull();
+  });
+
+  it('does not ask for a note for overlapping bars in a folded group', () => {
+    const plotNote = vi.fn(() => ({ text: 'Empty reading' }));
+    shown({ plotNote, collapsedGroups: new Set(['g']), rows: {
+      ...rows,
+      rows: rows.rows.map((row, index) => index < 2 ? { ...row, group: 'g' } : row),
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 1) }]]),
+    }, data: { ...data, chunks: [{ ...chunk, start: Float64Array.of(10 * S, 20 * S), end: Float64Array.of(40 * S, 90 * S) }] } });
+    expect(plotNote).not.toHaveBeenCalled();
+  });
+
+  it.each([10, 12])('uses split line pixels at %i px scroll and reveals the clipped bar on press', offset => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore({ time: [16 * S, 19 * S] });
+      const onSelectBar = vi.fn();
+      const plotNote = vi.fn(() => ({ text: 'Row is above', action: {
+        label: 'Find split row', rowId: 'r0',
+      } }));
+      shown({ height: HEADER_HEIGHT + 48, view, onSelectBar, plotNote,
+        data: { ...data, chunks: [{ ...chunk, start: Float64Array.of(0, 10 * S), end: Float64Array.of(20 * S, 15 * S) }] },
+        rows: { ...rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+      });
+      plotNote.mockClear();
+      const scroll = region().querySelector('.overflow-y-auto')!;
+      scroll.scrollTop = offset;
+      fireEvent.scroll(scroll);
+      flush();
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      if (offset === 10) {
+        expect(plotNote).not.toHaveBeenCalled();
+        return;
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Find split row' }));
+      flush();
+      expect(scroll.scrollTop).toBe(0);
+      const hit = { ...point(60), clientY: 5 };
+      fireEvent.pointerDown(canvas(), hit);
+      fireEvent.pointerUp(canvas(), hit);
+      expect(onSelectBar).toHaveBeenLastCalledWith('a');
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      expect(screen.queryByRole('button', { name: 'Find split row' })).toBeNull();
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('moves and undoes the outgoing plot after a shared view handover', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const shared = view.share();
+      shown({ view, height: HEADER_HEIGHT + 48,
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(2) }]]) },
+        plotNote: () => ({ text: 'Row is below', action: { label: 'Find outgoing row', rowId: 'r2' } }),
+      });
+      const old = region();
+      expect(within(old).getByRole('button', { name: 'Find outgoing row' })).toBeVisible();
+      const held = { ...point(20), buttons: 1 };
+      fireEvent.pointerDown(within(old).getByRole('img'), held);
+      flush();
+      expect(within(old).queryByRole('button', { name: 'Find outgoing row' })).toBeNull();
+      shown({ view: shared, ariaLabel: 'Incoming' });
+      fireEvent.pointerCancel(within(old).getByRole('img'), held);
+      const settle = () => {
+        flush();
+        act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+        flush();
+      };
+      settle();
+      const before = shared.get();
+      const scroll = old.querySelector('.overflow-y-auto')!;
+      fireEvent.click(within(old).getByRole('button', { name: 'Find outgoing row' }));
+      settle();
+      expect(scroll.scrollTop).toBe(24);
+      expect(shared.get()).toEqual(before);
+      expect(old).toHaveFocus();
+      const back = within(old).getByRole('button', { name: '보기 되돌리기' });
+      fireEvent.click(back);
+      settle();
+      expect(scroll.scrollTop).toBe(0);
+      expect(back).toHaveAttribute('aria-disabled', 'true');
+      expect(within(old).getByRole('button', { name: 'Find outgoing row' })).toBeVisible();
+    } finally {
+      box.restore();
+    }
+  });
+
+  it.each(['view', 'revision', 'prop'] as const)('retires the note and action when the %s changes and returns', boundary => {
+    const view = new TimelineViewStore();
+    const move = vi.fn();
+    view.onMove(move);
+    const props = { view, data: emptyData, rows: readyRows, plotNote: () => ({ text: 'Original note', action: { label: 'Original action', rowId: 'r2' } }) };
+    const changed = {
+      view: { view: new TimelineViewStore() },
+      revision: { data: { ...emptyData, revision: 'other' } },
+      prop: { plotNote: undefined },
+    }[boundary];
+    const ui = shown(props);
+    expect(screen.getByRole('button', { name: 'Original action' })).toBeVisible();
+    ui.rerender(tree({ ...props, plotNote: () => null, ...changed }));
+    expect(screen.queryByRole('button', { name: 'Original action' })).toBeNull();
+    ui.rerender(tree({ ...props, plotNote: () => null }));
+    expect(screen.queryByRole('button', { name: 'Original action' })).toBeNull();
+    flush();
+    expect(screen.queryByText('Original note')).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it('returns focus to the plot when the focused note is removed with the prop', async () => {
+    const ui = shown({ data: emptyData, rows: readyRows, plotNote: () => ({ text: 'Row is below', action: { label: 'Find row', rowId: 'r2' } }) });
+    screen.getByRole('button', { name: 'Find row' }).focus();
+    ui.rerender(tree());
+    await act(async () => {});
+    expect(region()).toHaveFocus();
+  });
+
+  it('keeps the ordinary frame and commit counts with no note focus or activity observer', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const view = new TimelineViewStore();
+    const attach = vi.spyOn(view, 'attach');
+    const focus = vi.spyOn(detachFocus, 'useDetachFocusFallback');
+    const commits = vi.fn();
+    const counts: number[][] = [];
+    const step = (action: () => void) => {
+      const before = [counter, commits.mock.calls.length, focus.mock.calls.length];
+      action();
+      flush();
+      counts.push([counter, commits.mock.calls.length, focus.mock.calls.length].map((n, i) => n - (before[i] ?? 0)));
+    };
+    step(() => { render(<Profiler id="ordinary" onRender={commits}>{tree({ view, range: null })}</Profiler>); });
+    step(() => { fireEvent.pointerDown(canvas(), { ...point(20), buttons: 1 }); });
+    step(() => { fireEvent.pointerCancel(canvas(), point(20)); });
+    step(() => { fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: 90, clientX: GUTTER + 30 }); });
+    step(() => { act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); }); });
+    expect(counts.map(([frames, renders]) => [frames, renders])).toEqual([[1, 2], [0, 2], [0, 0], [1, 0], [0, 0]]);
+    expect(counts.map(([, , hooks]) => hooks)).toEqual([2, 0, 0, 0, 0]);
+    expect(attach.mock.calls[0]?.[0].activityChanged).toBeUndefined();
+  });
+
+  it.each([49, 50])('uses the bar area at a %i px plot edge and jumps to a hittable bar', height => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const selected = vi.fn();
+      shown({ height: HEADER_HEIGHT + height, view, onSelectBar: selected,
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(2) }]]) },
+        plotNote: () => ({
+          text: 'Row is below', action: { label: 'Find row', rowId: 'r2' },
+        }) });
+      if (height === 50) {
+        expect(screen.queryByRole('button', { name: 'Find row' })).toBeNull();
+        return;
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Find row' }));
+      flush();
+      act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+      flush();
+      expect(screen.queryByRole('button', { name: 'Find row' })).toBeNull();
+      const scroll = region().querySelector('.overflow-y-auto')?.scrollTop ?? 0;
+      const onBar = { ...point(60), clientY: 60 - scroll };
+      fireEvent.pointerDown(canvas(), onBar);
+      fireEvent.pointerUp(canvas(), onBar);
+      expect(selected).toHaveBeenLastCalledWith('b');
+    } finally {
+      box.restore();
+    }
+  });
+
+  it.each([
+    { height: 24, width: 424, fits: false },
+    { height: 41, width: 424, fits: false },
+    { height: 43, width: 424, fits: true },
+    { height: 52, width: 80, fits: false },
+    { height: 52, width: 135, fits: true },
+  ])('fits the whole action at $width × $height', ({ width, height, fits }) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(GUTTER + width);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this instanceof HTMLButtonElement ? new DOMRect(0, 0, 80, 32) : new DOMRect();
+    });
+    const message = 'No Motion appears on these rows in the selected time window';
+    shown({ height: HEADER_HEIGHT + height, data: emptyData, rows: readyRows, plotNote: () => ({ text: message, action: { label: 'Find row', rowId: 'r2' } }) });
+    const action = screen.queryByRole('button', { name: 'Find row' });
+    if (fits) {
+      expect(action).toBeVisible();
+      expect(action).toHaveClass('shrink-0', 'whitespace-nowrap');
+      expect(screen.getByText(message)).toHaveClass('truncate');
+      expect(screen.getByText(message)).toHaveAttribute('title', message);
+    } else {
+      expect(action).toBeNull();
+    }
+  });
+
+  it('supplies the displayed rows whose bar area touches the plot and uses the latest callback', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const plotNote = vi.fn(() => ({ text: 'First note' }));
+    const opts = { view, height: HEADER_HEIGHT + 25, data: emptyData, rows: readyRows };
+    const ui = shown({ ...opts, plotNote });
+    expect(plotNote).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0'] });
+    const status = screen.getByText('First note');
+    const replacement = vi.fn(() => ({ text: 'Next note' }));
+    ui.rerender(tree({ ...opts, height: HEADER_HEIGHT + 49, plotNote: replacement }));
+    flush();
+    act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+    flush();
+    expect(replacement).toHaveBeenLastCalledWith({ time: [100 * S, 200 * S], rowIds: ['r0', 'r1'] });
+    expect(screen.getByText('Next note')).toBe(status);
+    expect(status).toHaveAttribute('role', 'status');
+  });
+
+  it('keeps the same status text when its callback is refreshed', () => {
+    const first = () => ({ text: 'Resting note' });
+    const refreshed = vi.fn(first);
+    const { rerender } = shown({ data: emptyData, rows: readyRows, plotNote: first });
+    const status = screen.getByText('Resting note');
+    rerender(tree({ data: emptyData, rows: readyRows, plotNote: refreshed }));
+    expect(status).toHaveTextContent('Resting note');
+    expect(refreshed).not.toHaveBeenCalled();
+    flush();
+    expect(refreshed).toHaveBeenCalledOnce();
+    expect(screen.getByText('Resting note')).toBe(status);
+  });
+
+  it.each(['release', 'Escape', 'cancel', 'blur'])('suspends the note during a brush until %s without rendering per frame', end => {
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    const renders = vi.fn();
+    render(<Profiler id="timeline" onRender={renders}>{tree({ data: emptyData, rows: readyRows, plotNote, range: null })}</Profiler>);
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+    fireEvent.pointerDown(canvas(), { ...point(20), buttons: 1 });
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    plotNote.mockClear();
+    renders.mockClear();
+    for (const x of [40, 60, 80]) {
+      fireEvent.pointerMove(canvas(), { ...point(x), buttons: 1 });
+      flush();
+    }
+    expect(plotNote).not.toHaveBeenCalled();
+    expect(renders).not.toHaveBeenCalled();
+    if (end === 'Escape') fireEvent.keyDown(region(), { key: 'Escape', code: 'Escape' });
+    else if (end === 'blur') fireEvent.blur(window);
+    else if (end === 'cancel') fireEvent.pointerCancel(canvas(), point(80));
+    else fireEvent.pointerUp(canvas(), point(80));
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('waits out a continuing wheel run, including a turn at the time limit', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    shown({ data: emptyData, rows: readyRows, plotNote });
+    expect(screen.getByText('Resting note')).toBeVisible();
+    fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: 90, clientX: GUTTER + 30 });
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    plotNote.mockClear();
+    act(() => { vi.advanceTimersByTime(WHEEL_REST_MS - 1); });
+    flush();
+    expect(plotNote).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('suspends the note as soon as a hand takes the overview window', () => {
+    const plotNote = vi.fn(() => ({ text: 'Resting note' }));
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    shown({ overview: true, view, data: emptyData, rows: readyRows, plotNote });
+    const strip = screen.getByRole('slider', { name: /^전체 기간/u });
+    const frame = strip.querySelector('[data-timeline-window]')!;
+    const hand = { pointerId: 1, clientX: 120, buttons: 1, button: 0 };
+    fireEvent.pointerDown(frame, hand);
+    flush();
+    expect(screen.queryByText('Resting note')).toBeNull();
+    expect(view.get().time).toEqual([100 * S, 200 * S]);
+    fireEvent.pointerCancel(frame, hand);
+    flush();
+    expect(screen.getByText('Resting note')).toBeVisible();
+  });
+
+  it('reports a folded group heading in place of its child rows', () => {
+    const plotNote = vi.fn(() => null);
+    shown({ data: emptyData, plotNote, collapsedGroups: new Set(['g']), rows: {
+      ...readyRows,
+      rows: rows.rows.map((row, index) => index < 2 ? { ...row, group: 'g' } : row),
+      groups: [{ id: 'g', label: 'Group' }],
+    } });
+    expect(plotNote).toHaveBeenLastCalledWith({ time: data.domain, rowIds: ['group:g', 'r2'] });
+  });
+
+  it('moves to the last row in a two-row plot and undoes just the row move', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const scrollBox = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+      const onSelectBar = vi.fn();
+      shown({ view, height: HEADER_HEIGHT + 48, selectedBarId: 'a', onSelectBar,
+        rows: { ...rows, placements: new Map([['k', { bar: Uint32Array.of(0, 2), row: Uint32Array.of(0, 2) }]]) },
+        plotNote: ({ rowIds }) => rowIds.includes('r2') ? null : {
+          text: 'Last row', action: { label: 'Go to last row', rowId: 'r2' },
+        } });
+      const before = view.get();
+      const settle = () => {
+        flush();
+        act(() => { vi.advanceTimersByTime(WHEEL_REST_MS); });
+        flush();
+      };
+      fireEvent.click(screen.getByRole('button', { name: 'Go to last row' }));
+      settle();
+      expect(view.get()).toEqual({ ...before, topRowId: 'r1' });
+      expect(screen.queryByText('Last row')).toBeNull();
+      expect(onSelectBar).not.toHaveBeenCalled();
+      undo();
+      settle();
+      expect(view.get()).toEqual(before);
+      expect(screen.getByText('Last row')).toBeVisible();
+      expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      scrollBox.restore();
+    }
+  });
+
+  it('gives the plot focus before running the note action', () => {
+    const view = new TimelineViewStore();
+    const move = vi.fn(() => expect(region()).toHaveFocus());
+    view.onMove(move);
+    shown({ view, data: emptyData, rows: readyRows, height: HEADER_HEIGHT + 48,
+      plotNote: () => ({ text: 'Rows are elsewhere', action: { label: 'Go to row', rowId: 'r2' } }) });
+    const go = screen.getByRole('button', { name: 'Go to row' });
+    go.focus();
+    fireEvent.click(go);
+    expect(move.mock.calls).toHaveLength(2);
+  });
 });

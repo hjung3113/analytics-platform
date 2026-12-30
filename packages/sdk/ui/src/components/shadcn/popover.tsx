@@ -70,6 +70,8 @@ export const PopoverContent = React.forwardRef<
         className,
       )}
       {...props}
+      // Tells the popover from the other popups, whatever role it has.
+      data-popover-layer=""
       {...composePopupFocus(props, { onCloseAutoFocus })}
     />
   </PopoverPrimitive.Portal>

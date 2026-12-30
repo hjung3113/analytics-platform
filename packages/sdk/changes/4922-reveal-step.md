@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4922) | `@ap/components` | `TimelineView.revealBar`에 선택 옵션 `step`을 추가했다. 사람이 옮긴 보기는 `step: true`일 때 호출마다 되돌리기 한 걸음이다. | 단추를 누를 때마다 별도로 되돌리려면 `{ by: 'person', step: true }`를 준다. 이어서 막대를 찾아가는 조작은 기존 호출을 쓴다. |

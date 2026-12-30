@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useContext, useEffect, type ComponentType, type ContextType } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -67,7 +67,8 @@ it('draws the side screen next to the first one, which keeps its element and is 
   expect(await within(side()!).findByRole('button', { name: 'second work' })).toBeTruthy();
   expect([main() === before, screen.getByRole('button', { name: 'first work' }) === work, mounted.mock.calls.flat()]).toEqual([true, true, ['first', 'second']]);
   fireEvent.click(within(side()!).getByRole('button', { name: '옆 화면 닫기' }));
-  expect([side(), screen.getByRole('button', { name: 'first work' }) === work, document.activeElement === before]).toEqual([null, true, true]);
+  expect([side(), screen.getByRole('button', { name: 'first work' }) === work]).toEqual([null, true]);
+  await waitFor(() => { expect(document.activeElement).toBe(before); });
 });
 
 it('folds the sidebar while two screens are shown and leaves the stored choice alone', async () => {
@@ -116,7 +117,8 @@ it.each(['elsewhere', 'side~other'])('moves the focus to the first screen when B
   await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   act(() => { side()!.focus(); });
   await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
-  expect([tab.tab, document.activeElement === main(), working()]).toEqual([first, true, ['true', 'false']]);
+  await waitFor(() => { expect(document.activeElement).toBe(main()); });
+  expect([tab.tab, working()]).toEqual([first, ['true', 'false']]);
 });
 
 it.each(['first', 'second'])('keeps the focus on the screen being worked in when Back jumps to an earlier opening of the same menu: %s', async pane => {

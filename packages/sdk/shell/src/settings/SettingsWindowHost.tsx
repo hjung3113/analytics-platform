@@ -3,7 +3,7 @@ import { ArrowLeft, ServerCrash } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
-import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
+import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { ScreenLoading } from '../frame/ScreenLoading';
 import { ScreenPartBody } from '../frame/screenPart';
 import { useSessionKey } from '../frame/sessionKey';
@@ -78,13 +78,11 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
   useEffect(() => {
     let last: HTMLElement | null = null;
     // The dialog's focus trap rests while a question is open above it. Focus that question gives back to the covered screen returns here.
-    const onFocusIn = ({ target }: FocusEvent) => {
+    return listenForFocusClaim(document, target => {
       if (!(target instanceof HTMLElement)) return;
       if (content.current?.contains(target)) last = target;
       else if (covered.current?.contains(target)) (last?.isConnected ? last : title.current)?.focus();
-    };
-    document.addEventListener('focusin', onFocusIn);
-    return () => document.removeEventListener('focusin', onFocusIn);
+    });
   }, [covered]);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContentBare ref={content} aria-describedby={undefined} className="fixed inset-0 z-50"

@@ -55,22 +55,27 @@ function nearestTo(node: LayoutNode, id: string): string[] {
   return [...node.type === 'group' ? [] : nearestTo(node.children[at], id), ...parts.flatMap((_, i) => [...parts[at + i + 1] ?? [], ...parts[at - i - 1] ?? []])];
 }
 
-export type DockHeir = (first: string | undefined, places: PanePlaces) => string | undefined;
+/** The panes that are right for a focus lost on this control of the dock, best first: of a tab its own and the nearest ones, of a divider the ones beside it. Null where the dock draws it no more. */
+export function panesAt({ tree, firstPaneId: first }: Pick<Drawing['layout'], 'tree' | 'firstPaneId'>, firstId: string | undefined, at: Element): Place[] | null {
+  const all = groupsOf(tree).flatMap(({ panes }) => panes);
+  const placeOf = (id: string) => recordPlace(firstId, id === first ? 'main' : sidePlace(id));
+  const id = at.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId;
+  if (id !== undefined) return all.includes(id) ? [id, ...nearestTo(tree, id)].map(placeOf) : null;
+  const beside = at.closest('[data-dock-separator]')?.getAttribute('aria-controls')?.split(' ') ?? [];
+  return beside.flatMap(control => all.filter(id => paneElementId(id === first ? MAIN_PANE : id) === control)).map(placeOf);
+}
 
-/** Find the visible pane in the nearest group that survived the departure. */
-function dockHeir(ids: readonly string[], first: string, firstId: string | undefined): DockHeir {
-  const records = ids.map(id => recordPlace(firstId, id === first ? 'main' : sidePlace(id)));
-  return (nextFirst, places) => {
-    const front = Object.keys(places).filter(pane => places[pane].visible);
-    for (const record of records) {
-      const pane = drawnPane(record, nextFirst, id => places[id] !== undefined);
-      if (pane === undefined) continue;
-      const place = places[pane];
-      const heir = front.find(id => id === pane || (place?.group !== undefined && place.group === places[id].group));
-      if (heir !== undefined) return heir;
-    }
-    return front[0];
-  };
+/** Finds the visible pane in the nearest group that survived the departure. */
+function dockHeir(records: readonly Place[], nextFirst: string | undefined, places: PanePlaces): string | undefined {
+  const front = Object.keys(places).filter(pane => places[pane].visible);
+  for (const record of records) {
+    const pane = drawnPane(record, nextFirst, id => places[id] !== undefined);
+    if (pane === undefined) continue;
+    const place = places[pane];
+    const heir = front.find(id => id === pane || (place?.group !== undefined && place.group === places[id].group));
+    if (heir !== undefined) return heir;
+  }
+  return front[0];
 }
 
 /** Maximizes `pane`, or puts it back. Its page draws it, and draws another one where its head changes its form, before or as this one goes: the focus moves to that. */
@@ -112,9 +117,9 @@ export function sizeButton({ layout, first }: Drawing & { first?: string }, chan
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, onClose, onShown, onFocusLeft }: {
-  /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
-  tab: string | null; shownTab: RefObject<string | null>;
+export function TabDock({ tab, drawing, firstId, firstCloseReason, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, onClose, onClosed, onShown }: {
+  /** The tab this draws, for as long as it is mounted. */
+  tab: string | null;
   drawing: Drawing;
   firstId?: string;
   firstCloseReason?: string;
@@ -126,8 +131,9 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
   onWork: (place: Place) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
+  /** Once Delete on a tab has closed its pane: the panes nearest to it. A question about the pane can have the focus then. */
+  onClosed: (nearest: readonly Place[]) => void;
   onShown?: () => void;
-  onFocusLeft?: (heir: DockHeir) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { onShown?.(); });
@@ -181,43 +187,21 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
     };
   }, [first, hidden, canArrange]);
 
-  /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */
-  const closing = useRef<{ record: Place; heir: DockHeir } | null>(null);
-  const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
-  const drawn = useRef({ tree, first, firstId });
+  /** The pane that Delete on its tab has closed and the nearest ones, from the write of its close until its focus is given on. A refused close never gets here. */
+  const closing = useRef<{ record: Place; nearest: readonly Place[] } | null>(null);
   // After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
   useLayoutEffect(() => {
     const closed = closing.current;
     if (!closed || drawnPane(closed.record, firstId, id => ids.includes(id)) !== undefined) return;
     closing.current = null;
     if (!isFocusUnclaimed() && !root.current?.contains(document.activeElement)) return;
-    const pane = closed.heir(firstId, places);
+    const pane = dockHeir(closed.nearest, firstId, places);
     if (pane === undefined) return;
     const heir = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []]
       .find(tab => tab.dataset.tabPanelId === idOf(pane));
     heir?.focus({ preventScroll: true });
     if (document.activeElement === heir) onWork(placeOf(idOf(pane)));
   });
-  useLayoutEffect(() => { drawn.current = { tree, first, firstId }; });
-  // The dock can go while the tab stays, as when Delete leaves a plain pair: the focus on the tab of a pane then moves to the nearest pane that is left.
-  useLayoutEffect(() => {
-    const el = root.current;
-    return () => {
-      const at = document.activeElement;
-      // A question about the pane has had the focus since Delete, so its tab does not.
-      const panelId = el?.contains(at) ? at?.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId : undefined;
-      const { tree, first, firstId } = drawn.current;
-      const separator = el?.contains(at) ? at?.closest('[data-dock-separator]') : null;
-      const controls = separator?.getAttribute('aria-controls')?.split(' ');
-      const preferred = panelId !== undefined ? [panelId, ...nearestTo(tree, panelId)]
-        : controls?.flatMap(control => groupsOf(tree).flatMap(group =>
-          group.panes.filter(id => paneElementId(id === first ? MAIN_PANE : id) === control)));
-      const heir = closing.current?.heir ?? (preferred && dockHeir(preferred, first, firstId));
-      if (heir) queueMicrotask(() => {
-        if (isShown() && isFocusUnclaimed()) onFocusLeft?.(heir);
-      });
-    };
-  }, [isShown, onFocusLeft]);
 
   return <div ref={root} data-pane-dock hidden={hidden} inert={hidden}
     style={drawing.layout.scrolls ? { '--pane-dock-width': `${drawing.layout.width}px` } as CSSProperties : undefined}
@@ -236,13 +220,8 @@ export function TabDock({ tab, shownTab, drawing, firstId, firstCloseReason, men
       onInterruptedResize={sheet && onArrange ? next => { onArrange(dockTab, fromDockTree(next), true); } : undefined}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(placeOf(id)); }}
       onPanelDelete={id => {
-        const pane = id === first ? MAIN_PANE : id;
-        onClose(pane, () => {
-          closing.current = {
-            record: recordPlace(firstId, pane === MAIN_PANE ? 'main' : sidePlace(pane)),
-            heir: dockHeir(nearestTo(tree, id), first, firstId),
-          };
-        });
+        const nearest = nearestTo(tree, id).map(placeOf);
+        onClose(id === first ? MAIN_PANE : id, () => { closing.current = { record: placeOf(id), nearest }; onClosed(nearest); });
       }}
       maximizedPanelId={maximized} onMaximizedChange={id => {
         const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));

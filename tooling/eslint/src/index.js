@@ -680,10 +680,7 @@ export const shell = [
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
   focusUnclaimed(),
-  focusClaim({
-    'src/frame/useSideFocus.ts': 'Stage 2 migrates the shell request listener with the last holder.',
-    'src/settings/SettingsWindowHost.tsx': 'Stage 2 owns shell focus listeners.',
-  }),
+  focusClaim(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,

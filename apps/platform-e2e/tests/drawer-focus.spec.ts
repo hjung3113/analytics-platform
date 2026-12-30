@@ -11,8 +11,9 @@ const EMPTY_PAGE = { items: [], page: { has_more: false } };
 const FIXTURE = '/src/dev/fixtures/held-surfaces/index.html';
 
 /**
- * Pins where focus goes in the detail drawer when its focused control can no longer hold it (#4819, docs §26). `BODY` marks a known
- * limit, not a wish: uncovering the drawer or enabling the control does not bring focus back, the next content change does.
+ * Pins where focus goes in the detail drawer when its focused control can no longer hold it (#4819, #5033, docs §26). The drawer holds it, the
+ * screen (`#platform-main`) while the drawer is covered. A control that is enabled again gets it back; the next content change gives a held focus to the tab.
+ * `BODY` stands where a person pressed, where code let go of a control that could keep the focus, and where the control was not the shell's.
  * These run in a browser because jsdom does not take focus from a control that becomes `inert`, undrawn or `disabled`.
  */
 const TABLE: Record<string, readonly (readonly [step: string, focus: string])[]> = {
@@ -20,27 +21,28 @@ const TABLE: Record<string, readonly (readonly [step: string, focus: string])[]>
   'gone: its parent removed': [['removeParent', 'tab']],
   'gone: replaced by a new control': [['replace', 'tab']],
   'gone: blur() and removal in one task': [['blurAndRemove', 'tab']],
-  'control hidden, then shown': [['hide', 'BODY'], ['show', 'BODY'], ['change', 'tab']],
-  'control hidden, then content changes': [['hide', 'BODY'], ['change', 'tab'], ['show', 'tab']],
-  'control inert': [['inert', 'BODY'], ['change', 'tab'], ['release', 'tab']],
-  'control undrawn': [['undraw', 'BODY'], ['change', 'tab'], ['draw', 'tab']],
-  'drawer covered, control stays': [['cover', 'BODY'], ['change', 'BODY'], ['uncover', 'BODY'], ['change', 'tab']],
-  'disabled during a request': [['disable', 'BODY'], ['change', 'tab'], ['enable', 'tab'], ['remove', 'tab'], ['change', 'tab']],
-  'disabled and enabled without a change': [['disable', 'BODY'], ['enable', 'BODY'], ['change', 'tab']],
-  'fieldset disabled': [['disableFieldset', 'BODY'], ['change', 'tab']],
-  'disabled in the commit that changes the content': [['disableAndChange', 'BODY'], ['change', 'tab']],
-  'inert in the commit that changes the content': [['inertAndChange', 'BODY'], ['change', 'tab']],
-  'undrawn in the commit that changes the content': [['undrawAndChange', 'BODY'], ['change', 'tab']],
+  'control hidden, then shown': [['hide', 'drawer'], ['show', 'drawer'], ['change', 'tab']],
+  'control hidden, then content changes': [['hide', 'drawer'], ['change', 'tab'], ['show', 'tab']],
+  'control inert': [['inert', 'drawer'], ['change', 'tab'], ['release', 'tab']],
+  'control undrawn': [['undraw', 'drawer'], ['change', 'tab'], ['draw', 'tab']],
+  'drawer covered, control stays': [['cover', 'screen'], ['change', 'screen'], ['uncover', 'screen'], ['change', 'tab']],
+  'disabled during a request': [['disable', 'drawer'], ['change', 'tab'], ['enable', 'tab'], ['remove', 'tab'], ['change', 'tab']],
+  'disabled and enabled without a change': [['disable', 'drawer'], ['enable', 'control'], ['change', 'control']],
+  'fieldset disabled': [['disableFieldset', 'drawer'], ['change', 'tab']],
+  'disabled in the commit that changes the content': [['disableAndChange', 'drawer'], ['change', 'tab']],
+  'inert in the commit that changes the content': [['inertAndChange', 'drawer'], ['change', 'tab']],
+  'undrawn in the commit that changes the content': [['undrawAndChange', 'drawer'], ['change', 'tab']],
   'aria-disabled': [['ariaDisable', 'control'], ['change', 'control']],
   'disabled and enabled in one task': [['disableAndEnable', 'control'], ['change', 'control']],
   'focus moved outside, then the control goes': [['moveOutside', 'outside'], ['remove', 'outside'], ['change', 'outside']],
   'focus moved outside, then that element goes': [['moveOutside', 'outside'], ['change', 'outside'], ['removeOutside', 'BODY'], ['change', 'BODY']],
   'press outside, then the control goes': [['pressOutside', 'BODY'], ['change', 'BODY'], ['remove', 'BODY'], ['change', 'BODY']],
-  'press outside with its default prevented, then the control goes': [['pressOutsidePrevented', 'control'], ['remove', 'BODY']],
+  'press outside with its default prevented, then the control goes': [['pressOutsidePrevented', 'control'], ['remove', 'tab']],
   'blur() by code': [['blur', 'BODY'], ['change', 'tab']],
   ...Object.fromEntries(['cover', 'coverAndHide'].flatMap(cover => ['remove', 'switchTab'].flatMap(goes => [
-    [`drawer covered (${cover}), control goes later (${goes})`, [[cover, 'BODY'], [goes, 'BODY'], ['uncover', 'BODY'], ['change', 'tab']]],
-    [`drawer covered (${cover}), control goes at once (${goes})`, [[`${cover}+${goes}`, 'BODY'], ['uncover', 'BODY'], ['change', 'tab']]],
+    // Picking a tab is a press: the person has the focus on the screen then.
+    [`drawer covered (${cover}), control goes later (${goes})`, [[cover, 'screen'], [goes, 'screen'], ['uncover', 'screen'], ['change', goes === 'switchTab' ? 'screen' : 'tab']]],
+    [`drawer covered (${cover}), control goes at once (${goes})`, [[`${cover}+${goes}`, 'screen'], ['uncover', 'screen'], ['change', 'tab']]],
   ]))),
 };
 
@@ -129,6 +131,8 @@ function runTable(page: Page, table: typeof TABLE) {
         if (active === document.body) return 'BODY';
         if (active === control) return 'control';
         if (active === outside) return 'outside';
+        if (active === dialog) return 'drawer';
+        if (active?.id === 'platform-main') return 'screen';
         return active?.matches('[role="tab"][aria-selected="true"]') && dialog.contains(active) ? 'tab' : `other: ${active?.outerHTML.slice(0, 80)}`;
       };
       const seen: [string, string][] = focused() === 'control' ? [] : [['start', focused()]];
@@ -274,7 +278,7 @@ test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초�
     for (const goes of [false, true]) test(`읽는 동안 가려진 본문의 컨트롤이 ${goes ? '사라져도' : '남아도'} 답이 오면 선택된 탭이 받는다`, async ({ page }) => {
       await page.getByRole('button', { name: '본문 동작', exact: true }).focus();
       await press(page, '조회 전환');
-      await expect(page.locator('body')).toBeFocused();
+      await expect(page.getByRole('dialog')).toBeFocused();
       if (goes) await press(page, '본문 동작 전환');
       await press(page, '조회 전환');
       await expect(page.getByRole('tab', { selected: true })).toBeFocused();

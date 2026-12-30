@@ -45,6 +45,12 @@ function requireModule(moduleById: ReadonlyMap<string, ModuleEntry>, moduleId: s
   return entry;
 }
 
+export function mccKindRowId(id: MccRowBasisId, mod: MccModule, motion: string, fromType?: string, toType?: string): string {
+  if (id === 'module') return JSON.stringify([id, mod.id]);
+  if (id === 'module-motion') return JSON.stringify([id, mod.id, motion]);
+  return JSON.stringify([id, mod.type, motion, ...(fromType === undefined || toType === undefined ? [] : [fromType, toType])]);
+}
+
 export function mccRowBasis<Source extends { modules: readonly MccModule[]; kinds: readonly (MccKind | null)[] }>(
   id: MccRowBasisId,
   source: Source,
@@ -76,7 +82,7 @@ export function mccRowBasis<Source extends { modules: readonly MccModule[]; kind
     let draft: KindRowDraft;
     if (id === 'module-motion') {
       draft = {
-        id: JSON.stringify([id, modEntry.mod.id, kind.motion]),
+        id: mccKindRowId(id, modEntry.mod, kind.motion),
         label: `${modEntry.mod.name} ${kind.motion}`,
         group: { id: modEntry.mod.id, label: modEntry.mod.name },
         majorOrder: modEntry.order,
@@ -90,16 +96,12 @@ export function mccRowBasis<Source extends { modules: readonly MccModule[]; kind
       const fromType = fromEntry?.mod.type;
       const toType = toEntry?.mod.type;
       const hasRoute: 0 | 1 = fromType !== undefined && toType !== undefined ? 1 : 0;
-      const rowId =
-        hasRoute === 1
-          ? JSON.stringify([id, modType, kind.motion, fromType, toType])
-          : JSON.stringify([id, modType, kind.motion]);
       const label =
         hasRoute === 1
           ? `${modType} ${kind.motion} (${fromType} - ${toType})`
           : `${modType} ${kind.motion}`;
       draft = {
-        id: rowId,
+        id: mccKindRowId(id, modEntry.mod, kind.motion, fromType, toType),
         label,
         group: { id: modType, label: modType },
         majorOrder: typeOrder.get(modType) ?? 0,
@@ -109,7 +111,7 @@ export function mccRowBasis<Source extends { modules: readonly MccModule[]; kind
         toOrder: toType !== undefined ? (typeOrder.get(toType) ?? 0) : -1,
       };
     } else {
-      const rowId = JSON.stringify([id, modEntry.mod.id]);
+      const rowId = mccKindRowId(id, modEntry.mod, kind.motion);
       draft = {
         id: rowId,
         label: modEntry.mod.name,
@@ -130,7 +132,7 @@ export function mccRowBasis<Source extends { modules: readonly MccModule[]; kind
   if (id === 'module') {
     // A Module the answer names without bars (missing data, a route end) keeps its row: absent would look like not there.
     for (const { mod, order } of moduleById.values()) {
-      const rowId = JSON.stringify([id, mod.id]);
+      const rowId = mccKindRowId(id, mod, '');
       if (draftById.has(rowId)) continue;
       draftById.set(rowId, { id: rowId, label: mod.name, majorOrder: order, motion: '', hasRoute: 0, fromOrder: -1, toOrder: -1 });
     }

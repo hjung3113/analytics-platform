@@ -94,3 +94,12 @@ export type TimelinePaint = {
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;
 };
+
+/**
+ * The text and optional row jump for a resting plot with all shown times read and no painted bar pixels.
+ * The action moves the Timeline that shows it and adds a person view step.
+ * `rowIds` contains each row whose bar area intersects the plot, excluding
+ * the row insets. Split rows are reported by their combined bar area.
+ */
+export type TimelinePlotNote = (shown: { time: readonly [number, number]; rowIds: readonly string[] }) =>
+  { text: string; action?: { label: string; rowId: string } } | null;

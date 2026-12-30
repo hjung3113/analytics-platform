@@ -11,10 +11,10 @@ type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
 const FOLLOWS = { tab: 't', place: 'side:x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
 let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
-const end = vi.fn(), onPersonActs = vi.fn();
+const end = vi.fn();
 const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
 function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
-  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest, sides: [{ id: 'x~2' }] } as unknown as MainTab, drawn, working: 'side:x~2', onPersonActs });
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest, sides: [{ id: 'x~2' }] } as unknown as MainTab, drawn, working: 'side:x~2' });
   return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
@@ -77,17 +77,7 @@ it.each<[string, typeof request, typeof request, boolean, boolean]>([
   expect(end.mock.calls).toEqual(ends ? [[asked]] : []);
 });
 
-it('tells that the person acts, by a press, a key or a move of the focus, not by a held key or a modifier', () => {
-  mount();
-  onPersonActs.mockClear();
-  const told = (act: () => void) => { act(); const count = onPersonActs.mock.calls.length; onPersonActs.mockClear(); return count; };
-  expect([
-    told(() => { fireEvent.pointerDown(document.body); }), told(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); }), told(() => { at('a').focus(); }),
-    told(() => { fireEvent.keyDown(document.body, { key: 'Enter', repeat: true }); }), told(() => { fireEvent.keyDown(document.body, { key: 'Shift' }); }),
-  ]).toEqual([1, 1, 1, 0, 0]);
-});
-
-it('does not end a following request, nor tell that the person acts, when a focus home holds lost focus', async () => {
+it('does not end a following request when a focus home holds lost focus', async () => {
   function Area({ shown }: { shown: boolean }) {
     return <div {...useFocusHome<HTMLDivElement>()} data-testid="area">{shown && <button type="button">inside</button>}</div>;
   }
@@ -95,12 +85,10 @@ it('does not end a following request, nor tell that the person acts, when a focu
   const area = render(<Area shown />);
   screen.getByRole('button', { name: 'inside' }).focus();
   request = FOLLOWS;
-  onPersonActs.mockClear();
   area.rerender(<Area shown={false} />);
   await act(async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => { setTimeout(resolve); }); });
   expect(document.activeElement === screen.getByTestId('area')).toBe(true);
   expect(end).not.toHaveBeenCalled();
-  expect(onPersonActs).not.toHaveBeenCalled();
 });
 
 it('ends a pending request on the first Escape with a focused name tag', () => {
@@ -112,13 +100,11 @@ it('ends a pending request on the first Escape with a focused name tag', () => {
   expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Zoom');
   request = OPENED;
   end.mockClear();
-  onPersonActs.mockClear();
 
   try {
     fireEvent.keyDown(button, { key: 'Escape' });
     expect(screen.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument();
     expect(end).toHaveBeenCalledOnce();
-    expect(onPersonActs).toHaveBeenCalledOnce();
   } finally {
     fireEvent.keyUp(button, { key: 'Escape' });
   }

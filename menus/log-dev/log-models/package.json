@@ -2,7 +2,7 @@
   "name": "@ap/menu-log-models",
   "private": true,
   "version": "0.11.3",
-  "ap": { "sdk": ">=0.69.0 <0.70.0" },
+  "ap": { "sdk": ">=0.70.0 <0.71.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -42,7 +42,7 @@
     "typescript": "^5.9.3",
     "@types/node": "^26.6.3",
     "vitest": "^5.1.2",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@testing-library/jest-dom": "^7.0.1"

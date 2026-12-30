@@ -235,6 +235,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     restyle(appearanceChanged);
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
+  // An optional observer sees the same completed picture, including rest transitions with no repaint.
+  let inspect: ((frame: TimelineFrame | null) => void) | undefined;
+  function inspectSoon() { if (inspect) request(); }
   let moving = false, prepares = false, lastMoveAt = 0;
   function stopWork() {
     if (resting !== null) clearTimeout(resting);
@@ -260,7 +263,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     else {
       moving = false;
       if (result === 'draw') schedule();
-      else prepare(prepares);
+      else { prepare(prepares); inspectSoon(); }
     }
   }
   function warm() {
@@ -269,10 +272,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function prepare(needed: boolean) {
     prepares = needed;
-    if (!needed) { stand(); return; }
+    if (!needed && !(inspect && moving)) { stand(); return; }
     if (resting === null) {
       if (moving) resting = setTimeout(sharpen, Math.max(0, Math.ceil(REST_MS - (performance.now() - lastMoveAt))));
-      else if (scene.warm) resting = setTimeout(warm, 0);
+      else if (needed && scene.warm) resting = setTimeout(warm, 0);
     }
   }
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
@@ -312,7 +315,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const hoverAt = (x: number, y: number, frame: TimelineFrame) =>
     inRight(x, frame) && scene.right ? scene.right.hover(x, y) : scene.hoverAt(x, y);
   function discardFrame() {
-    stand(); drawn = null; scene.drawnNothing();
+    stand(); drawn = null; scene.drawnNothing(); inspect?.(null);
     closeTooltip();
   }
   function frame() {
@@ -326,11 +329,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       return;
     }
     if (offset !== undefined && drawn && offset !== drawn.scroll) dataDirty = true;
-    if (!dataDirty && !axisDirty && !overlayDirty) return;
+    if (!dataDirty && !axisDirty && !overlayDirty) { inspect?.(drawn); return; }
     const next = dataDirty || !drawn ? nextFrame(offset) : drawn;
     if (!dataDirty) {
       if (axisDirty) drawAxis(next);
       if (overlayDirty) { overlayDirty = false; drawOverlay(next); }
+      inspect?.(drawn);
       return;
     }
     dataDirty = overlayDirty = false;
@@ -339,6 +343,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (drawn !== next) return;
     scene.painted?.(next);
     if (destroyed) return;
+    inspect?.(next);
     if (drawn === next && hoverOfFrame && last) refreshHover(last, next, changed);
   }
   function drawAxis(next: TimelineFrame & { canvas: CanvasSize }) {
@@ -533,6 +538,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       drag = held;
       on.setPointerCapture?.(event.pointerId);
     }
+    inspectSoon();
     hoverPoint = null;
     root.focus({ preventScroll: true });
   }
@@ -599,6 +605,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function releaseDrag(held: Drag) {
     drag = null;
+    inspectSoon();
     if (brushDraft) { brushDraft = null; schedule(false); }
     if (analysis) {
       hand?.cancel();
@@ -654,6 +661,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   } else resize();
   return {
     color, font, schedule, moved, stand, prepare, moving: () => moving,
+    inspectSoon,
+    inspectWith(next: typeof inspect) {
+      inspect = next;
+      inspectSoon();
+    },
     plotWidth: () => (size?.plot ?? plotGeometry(sharp())).plotWidth,
     plotGutter: () => (size?.plot ?? plotGeometry(sharp())).gutter,
     raster: () => size?.plot.raster,

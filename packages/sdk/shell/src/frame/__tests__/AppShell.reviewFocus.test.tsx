@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { useContext, useState, type ComponentType, type ContextType } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -123,4 +123,17 @@ it('gives focus to main when the review closes and its own button is lost', asyn
 
   await twoFrames();
   expect(document.activeElement === document.getElementById('platform-main')).toBe(true);
+});
+
+it('the open review keeps the focus of a control of its own that goes away', async () => {
+  mount();
+  await screen.findByRole('button', { name: 'panel work' });
+  openCurrentReview();
+  const panel = screen.getByRole('complementary', { name: '승인 검토' });
+  const control = panel.appendChild(document.createElement('button'));
+  control.focus();
+  control.remove();
+  await waitFor(() => { expect(document.activeElement === panel).toBe(true); });
+  await twoFrames();
+  expect(document.activeElement === panel).toBe(true);
 });

@@ -1,5 +1,5 @@
 import { Ban, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
 import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
@@ -19,33 +19,27 @@ export function PaneCloseButton({ label, reason, onClose }: { label: string; rea
 }
 
 /**
- * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. `onFocusLeft`: it leaves
- * with the focus inside. What brings the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
+ * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. What brings
+ * the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
  * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onClose, onFocusLeft }: {
+export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, box, onWork, onFocused, onClose }: {
   id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean | undefined; corner: Exclude<ReactNode, undefined>; className?: string; box?: { left: number; top: number; width: number; height: number };
-  onWork: (id: string) => void; onClose: (id: string) => void; onFocusLeft: () => void;
+  onWork: (id: string) => void; onFocused: (event: FocusEvent, id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
   const { tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const root = useRef<HTMLElement>(null);
   const admitted = admitPaneScreen(registry, screen);
   const menu = registry.menus.find(entry => entry.id === screen.menuId);
   const label = m('sideScreen', { menu: menu ? tx(menu.label) : screen.menuId });
   const [seenIn, setSeenIn] = useState<string | null>(null);
   if (!hidden && seenIn !== tab) setSeenIn(tab);
-  // Before React detaches the card, so focus is still inside it.
-  useLayoutEffect(() => {
-    const card = root.current;
-    return () => { if (card?.contains(document.activeElement)) onFocusLeft(); };
-  }, [onFocusLeft]);
   const work = () => { onWork(id); };
   return <section style={box ? {
     '--pane-left': `${box.left}px`, '--pane-top': `${box.top}px`, '--pane-width': `${box.width}px`, '--pane-height': `${box.height}px`,
-  } as CSSProperties : undefined} ref={root} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
-    onFocus={work} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
+  } as CSSProperties : undefined} id={paneElementId(id)} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen={id} data-working={working}
+    onFocus={event => { onFocused(event, id); }} onPointerDownCapture={work} className={cn(working !== undefined && SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <PaneCloseButton label={m('sideScreenClose')} onClose={() => { onClose(id); }} />
     <TransientOverlayScope active={!hidden}><div data-side-scroll={id} className="h-full overflow-y-auto">{seenIn === tab && (admitted
       ? <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={working !== undefined}><PlatformPageHeadCorner.Provider value={corner}><SideScreenBody side={id} label={label} /></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>

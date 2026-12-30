@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useState, type ComponentType, type LazyExoticComponent } from 'react';
+import { Activity, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { DetailDrawer, PlatformPage, RecoverButton, useInPlaceDetail } from '@ap/components';
@@ -40,6 +40,28 @@ function Drawer() {
   return <PlatformPage>{keys?.map(key => <button key={key} type="button" onClick={() => { setOpen(true); }}>{`row ${key}`}</button>)}
     {open && <DetailDrawer title="detail" onClose={() => { setOpen(false); }} tabs={[{ id: 'a', label: 'A', content: 'body' }]} />}</PlatformPage>;
 }
+let drop: Record<string, () => void> = {};
+let handsOver = false;
+/** A control that hands the focus on to the other screen as it gets it, and the control there. */
+function Passer({ name, to }: { name: string; to: string }) {
+  const [shown, setShown] = useState(true);
+  drop[name] = () => { setShown(false); };
+  return <><button type="button" onFocus={() => { document.getElementById(`work-${to}`)?.focus(); }}>{`enter ${name}`}</button>
+    {shown && <button type="button" id={`work-${name}`}>{`work ${name}`}</button>}</>;
+}
+/** A host's own tool, drawn beside the shell. */
+function HostTool() {
+  const [shown, setShown] = useState(true);
+  drop.host = () => { setShown(false); };
+  return shown && <button type="button">host tool</button>;
+}
+let hideShell: (hidden: boolean) => void = () => {};
+/** A host that can hide the shell and keep it. */
+function Hideable({ children }: { children: ReactNode }) {
+  const [hidden, setHidden] = useState(false);
+  hideShell = setHidden;
+  return <Activity mode={hidden ? 'hidden' : 'visible'}>{children}</Activity>;
+}
 const entry = (id: string, component: () => React.JSX.Element, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House, component: component as unknown as LazyExoticComponent<ComponentType<{ params: Record<string, string> }>>,
   permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'overview' as const,
@@ -48,7 +70,7 @@ const entry = (id: string, component: () => React.JSX.Element, extra: object = {
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'home' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('home', () => <PlatformPage>home</PlatformPage>, { primary: true }), entry('rejected', Rejected), entry('list', List), entry('drawer', Drawer)],
+  menus: [entry('home', () => <PlatformPage>home{handsOver && <Passer name="main" to="side" />}</PlatformPage>, { primary: true }), entry('passer', () => <PlatformPage><Passer name="side" to="main" /></PlatformPage>), entry('rejected', Rejected), entry('list', List), entry('drawer', Drawer)],
 });
 const session = testSession(['platform:view']);
 let tab: ReturnType<typeof useMainTab>;
@@ -58,7 +80,7 @@ const side = () => screen.getByRole('region', { name: /^옆 화면/ });
 /** Shows the menu in the place and returns its card. */
 async function show(menuId: string, place: 'main' | 'side') {
   window.history.replaceState(null, '', `/mars/${place === 'main' ? menuId : 'home'}?v=1`);
-  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Tab /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Tab /><Hideable><AppShell><RouteOutlet /></AppShell></Hideable><HostTool /></PlatformProvider></I18nProvider>);
   if (place === 'main') return main();
   await act(async () => { tab.setSide({ menuId, params: {}, query: '?v=1' }); });
   return side();
@@ -68,6 +90,8 @@ const press = (button: HTMLElement) => { act(() => { button.focus(); }); fireEve
 beforeEach(() => {
   shape = { at: 'notice', replacesPage: false };
   opensDetail = false;
+  handsOver = false;
+  drop = {};
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage());
   vi.stubGlobal('innerWidth', 1440);
@@ -139,4 +163,66 @@ it.each(['stays', 'is gone'] as const)('gives the focus to the first screen when
   await act(async () => { tab.setSide(null); });
   expect(document.querySelector('[data-side-screen]')).toBeNull();
   expect(document.activeElement).toBe(main());
+});
+
+const acted = () => act(async () => { await new Promise(done => { setTimeout(done, 5); }); });
+/** The focus goes to a control of one screen, which hands it on at once to the control that is given back, in the other one. */
+const handOver = async (from: string, to: string) => {
+  handsOver = true;
+  await show('passer', 'side');
+  const enter = await screen.findByRole('button', { name: `enter ${from}` });
+  const work = await screen.findByRole('button', { name: `work ${to}` });
+  act(() => { enter.focus(); });
+  expect(document.activeElement).toBe(work);
+};
+const ways = [['side', 'main'], ['main', 'side']] as const;
+it.each(ways)('a control of the %s screen that hands the focus on to the %s screen at once: what is lost there stays there', async (from, to) => {
+  await handOver(from, to);
+  act(() => { drop[to]!(); });
+  await acted();
+  expect(document.activeElement).toBe(to === 'main' ? main() : side());
+});
+it.each(ways)('a control of the %s screen that hands the focus on to the %s screen at once: that one is worked in, and the skip link goes there', async (from, to) => {
+  await handOver(from, to);
+  const there = to === 'main' ? main() : side();
+  expect([main(), side()].filter(card => card.dataset.working === 'true')).toEqual([there]);
+  act(() => { screen.getByRole('link', { name: '본문으로 건너뛰기' }).click(); });
+  expect(document.activeElement).toBe(there);
+});
+
+it.each(['never', 'before'])('a control of the host beside the shell that goes away gives no screen the focus (a screen had it: %s)', async had => {
+  const card = await show('home', 'side');
+  if (had === 'before') act(() => { card.focus(); });
+  act(() => { screen.getByRole('button', { name: 'host tool' }).focus(); });
+  act(() => { drop.host!(); });
+  await acted();
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('a control that goes away in a window that the host draws over the screens leaves the focus in that window', async () => {
+  await show('home', 'side');
+  const over = document.createElement('div');
+  over.setAttribute('role', 'dialog');
+  over.dataset.state = 'open';
+  over.tabIndex = -1;
+  const control = document.createElement('button');
+  over.append(control);
+  document.body.append(over);
+  act(() => { control.focus(); });
+  act(() => { control.remove(); });
+  await acted();
+  const heir = document.activeElement;
+  over.remove();
+  expect(heir).toBe(over);
+});
+
+it('a control of the host that got the focus while the shell was hidden, and goes away after it is back, gives no screen the focus', async () => {
+  const card = await show('home', 'side');
+  act(() => { card.focus(); });
+  await act(async () => { hideShell(true); });
+  act(() => { screen.getByRole('button', { name: 'host tool' }).focus(); });
+  await act(async () => { hideShell(false); });
+  act(() => { drop.host!(); });
+  await acted();
+  expect(document.activeElement).toBe(document.body);
 });
