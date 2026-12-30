@@ -153,7 +153,7 @@ it('returns focus to the named list button when the VOC detail closes', async ()
   }
 
   render(<Inbox />);
-  const opener = screen.getByRole('button', { name: '범례가 겹칩니다' });
+  const opener = screen.getByRole('button', { name: /^제목 범례가 겹칩니다/ });
   fireEvent.click(screen.getByText('범례가 겹칩니다'));
   const close = await screen.findByRole('button', { name: '상세 닫기' });
   close.focus();

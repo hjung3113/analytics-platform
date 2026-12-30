@@ -730,6 +730,16 @@ No editing, standalone creation, Unlinked tab, count/coverage KPI or execution
 control. Use FO ADR-0060's prototype reference only for this new surface and shipped
 Integration patterns for density/copy/scroll; verify desktop 1440 and keyboard focus.
 
+#### Finding list layout (#4765)
+
+`전체 Finding` uses a two-line `ListTable` with 제목, 심각도, 상태 and 담당자 columns.
+The lower line reads ID, 신뢰도 (including 신뢰도 없음), evidence count and creation date.
+The list width controls layout with the same breakpoints when the detail is open.
+Below 42rem, severity and status move to the lower line and severity gains the visible
+심각도 label. At 56rem and above, the facts stay under the title column.
+Finding owners appear as text without avatars. The 담당자 없음 badge becomes plain
+muted text for 조치 불필요, 보관됨 and Task 전환됨.
+
 Finding responsibility (#1090): the source-owned list uses persisted owner fields for its
 owner display and `assignment=assigned|unassigned` URL filter. Owner-only detail edits preserve
 workflow status, refetch detail/list/Home/navigation counts after success, and keep the editor

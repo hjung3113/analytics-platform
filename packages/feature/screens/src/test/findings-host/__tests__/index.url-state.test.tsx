@@ -81,6 +81,7 @@ const MS_1 = '99999999-9999-9999-9999-999999999901';
 const MS_2 = '99999999-9999-9999-9999-999999999902';
 const F1_ID = '11111111-1111-4111-8111-111111111111';
 const F2_ID = '44444444-4444-4444-4444-444444444444';
+const F2_TITLE = '배송 지연 문의 증가';
 const STALE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const UNKNOWN_ID = '99999999-9999-4999-8999-999999999999';
 
@@ -115,7 +116,7 @@ const FINDINGS = [
     id: F2_ID,
     display_id: 'FND-102',
     primary_managed_system_id: MS_2,
-    title: '배송 지연 문의 증가',
+    title: F2_TITLE,
     source_type: 'manual' as const,
     source_id: null,
     owner_actor_id: null,
@@ -225,7 +226,7 @@ describe('/findings URL state', () => {
       c,
       `/findings?managedSystem=${MS_1}&filter.analytics_area=unset&status=active&execution=none&assignment=unassigned`,
     );
-    expect(await screen.findByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: '분석 영역: 미지정 필터 제거' }),
     ).toBeInTheDocument();
@@ -243,7 +244,7 @@ describe('/findings URL state', () => {
       assignment: 'unassigned',
       managed_system_id: MS_1,
     });
-    fireEvent.click(screen.getByRole('button', { name: /FND-101/ }));
+    fireEvent.click(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) }));
     await waitFor(() => expect(router.state.location.search.selected).toBe(F1_ID));
     expect(router.state.location.search['filter.analytics_area']).toBe('unset');
     fireEvent.click(screen.getByRole('button', { name: '상태: 진행 중 필터 제거' }));
@@ -293,7 +294,7 @@ describe('/findings URL state', () => {
       if (url.pathname === '/actors') return jsonResponse({ actors: [] });
       return jsonResponse({ code: 'not_found.record' }, 404);
     });
-    expect(await screen.findByRole('button', { name: /FND-102/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId('finding-detail-panel')).toHaveTextContent(`finding:${F1_ID}`),
     );
@@ -337,7 +338,7 @@ describe('/findings URL state', () => {
         if (url.pathname === '/actors') return jsonResponse({ actors: [] });
         return jsonResponse({ code: 'not_found.record' }, 404);
       });
-      expect(await screen.findByRole('button', { name: /FND-102/ })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
       await waitFor(() => expect(router.state.location.search.selected).toBeUndefined());
       expect(
         requested.some((raw) => {
@@ -424,7 +425,7 @@ describe('/findings URL state', () => {
       expect(screen.getAllByRole('button', { name: '필터 초기화' })).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', { name: '필터 초기화' }));
       await waitFor(() => expect(router.state.location.search).toEqual({}));
-      expect(await screen.findByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     },
   );
 
@@ -478,8 +479,8 @@ describe('/findings URL state', () => {
     await waitFor(() => expect(router.state.location.search.selected).toBe(F2_ID));
     expect(screen.getByTestId('finding-detail-panel')).toHaveTextContent(`finding:${F2_ID}`);
     fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
-    expect(await screen.findByRole('button', { name: /FND-102/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     expect(
       requested.some(
         (url) => new URL(url, 'http://localhost').searchParams.get('cursor') === 'next',
@@ -511,12 +512,12 @@ describe('/findings URL state', () => {
     fireEvent.click(screen.getByRole('button', { name: '더 불러오기' }));
     const retry = await screen.findByRole('button', { name: '다시 시도' }, { timeout: 4000 });
     expect(screen.getByText('102건')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /FND-102/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).not.toBeInTheDocument();
     failNextPage = false;
     fireEvent.click(retry);
-    expect(await screen.findByRole('button', { name: /FND-102/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     expect(screen.getByText('102건')).toBeInTheDocument();
   });
 
@@ -525,7 +526,7 @@ describe('/findings URL state', () => {
     const detail = await screen.findByTestId('finding-detail-panel');
     expect(detail).toHaveTextContent(`finding:${F1_ID}`);
     // List rendered alongside the detail — restore is not detail-only.
-    expect(await screen.findByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     expect(router.state.location.search).toEqual({ selected: F1_ID });
   });
 
@@ -638,7 +639,7 @@ describe('/findings URL state', () => {
       resolveFindingsResponse(jsonResponse({ items: FINDINGS }));
     });
 
-    expect(await screen.findByRole('button', { name: /FND-102/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
     expect(router.state.location.search).toEqual({ selected: F2_ID, returnTo: origin });
     expect(screen.getByTestId('finding-detail-panel')).toHaveTextContent(`finding:${F2_ID}`);
     expect(screen.getByRole('link', { name: '원래 VOC로 돌아가기' })).toHaveAttribute(
@@ -674,11 +675,11 @@ describe('/findings URL state', () => {
   test('row click pushes selected and Back returns to no selection', async () => {
     const router = renderUrlState({ requested: [] }, '/findings');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument(),
     );
     const lengthBefore = router.history.length;
 
-    fireEvent.click(screen.getByRole('button', { name: /FND-101/ }));
+    fireEvent.click(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) }));
 
     await waitFor(() => {
       expect(router.state.location.search).toEqual({ selected: F1_ID });
@@ -692,7 +693,7 @@ describe('/findings URL state', () => {
     });
     expect(router.state.location.search).toEqual({});
     // Rows still rendered → the closed-panel assertion is not vacuous.
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
   });
 
   test('scope change drops selected in the same navigation and refetches the new scope', async () => {
@@ -722,8 +723,8 @@ describe('/findings URL state', () => {
       ).toBe(true),
     );
     // …and the unscoped list rendered both rows.
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /FND-102/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).toBeInTheDocument();
     expect(screen.queryByTestId('finding-detail-panel')).not.toBeInTheDocument();
   });
 
@@ -744,7 +745,7 @@ describe('/findings URL state', () => {
   test('stale selected uuid not in the list is replaced away after load', async () => {
     const router = renderUrlState({ requested: [] }, `/findings?selected=${STALE_ID}`);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument(),
     );
     await waitFor(() => {
       expect(router.state.location.search).toEqual({});
@@ -752,7 +753,7 @@ describe('/findings URL state', () => {
     // Replaced, not pushed: history did not grow.
     expect(router.history.length).toBe(1);
     expect(screen.queryByTestId('finding-detail-panel')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
   });
 
   test('a failed list fetch does not clear a deep-linked selected', async () => {
@@ -768,7 +769,7 @@ describe('/findings URL state', () => {
     const all: FetchCase = { requested: [] };
     renderUrlState(all, '/findings?managedSystem=all');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument(),
     );
     expect(all.requested.some((url) => url.startsWith('/findings'))).toBe(true);
     expect(
@@ -780,7 +781,7 @@ describe('/findings URL state', () => {
     const scoped: FetchCase = { requested: [] };
     renderUrlState(scoped, `/findings?managedSystem=${MS_1}`);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument(),
     );
     expect(
       scoped.requested.some(
@@ -788,7 +789,7 @@ describe('/findings URL state', () => {
       ),
     ).toBe(true);
     // Only the MS_1 finding is in the scoped list.
-    expect(screen.queryByRole('button', { name: /FND-102/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: (name) => name.startsWith(`제목 ${F2_TITLE} `) })).not.toBeInTheDocument();
   });
 
   test('execution=none is sent on the findings fetch and omitted when absent', async () => {
@@ -809,7 +810,7 @@ describe('/findings URL state', () => {
         }),
       ).toBe(true),
     );
-    expect(await screen.findByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     expect(router.state.location.search).toEqual({
       managedSystem: MS_1,
       selected: F1_ID,
@@ -853,7 +854,7 @@ describe('/findings URL state', () => {
     await userEvent.click(screen.getByRole('button', { name: '필터 초기화' }));
 
     await waitFor(() => expect(router.state.location.search).toEqual({ managedSystem: MS_1 }));
-    expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
   });
 
   test('drops a stale selection when execution=none and both list queries are empty', async () => {
@@ -887,7 +888,7 @@ describe('/findings URL state', () => {
     ).length;
     await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
 
-    expect(await screen.findByRole('button', { name: /FND-101/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument();
     const attemptsAfterRetry = retrying.requested.filter(
       (url) => new URL(url, 'http://localhost').pathname === '/findings',
     ).length;
@@ -915,7 +916,7 @@ describe('/findings URL state', () => {
       `/findings?managedSystem=${MS_1}&selected=${F2_ID}`,
     );
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /FND-101/ })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: (name) => name.startsWith(`제목 ${F1.title} `) })).toBeInTheDocument(),
     );
     await waitFor(() => expect(router.state.location.search).toEqual({ managedSystem: MS_1 }));
     expect(router.history.length).toBe(1);
