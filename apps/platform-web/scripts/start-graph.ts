@@ -134,8 +134,8 @@ export function startGroupTable(modules: StartModule[], before: Record<string, n
   const bytes = new Map(Object.keys(before).map(group => [group, 0]));
   for (const module of modules) bytes.set(startGroup(module.id), (bytes.get(startGroup(module.id)) ?? 0) + module.renderedBytes);
   return [...bytes].sort(([, a], [, b]) => b - a).map(([group, size]) => {
-    const change = size / 1024 - (before[group] ?? 0);
-    return `  ${group}: ${kb(size)} KB (${change < 0 ? '' : '+'}${change.toFixed(1)})`;
+    const change = (size / 1024 - (before[group] ?? 0)).toFixed(1).replace('-0.0', '0.0');
+    return `  ${group}: ${kb(size)} KB (${change.startsWith('-') ? '' : '+'}${change})`;
   });
 }
 
