@@ -8,7 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,47 +20,79 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import installationFiles from './installation-files.json' with { type: 'json' };
 
-export const HERE = fileURLToPath(new URL('.', import.meta.url));
-export const OPS = join(HERE, '..', '..');
-export const BACKUP = join(HERE, 'backup.sh');
-export const RESTORE = join(HERE, 'restore.sh');
-export const VERIFY = join(HERE, 'verify-backup.sh');
-export const LIB = join(HERE, 'lib.sh');
-export const UPGRADE = join(OPS, 'scripts', 'release', 'upgrade.sh');
-export const COMPOSE = join(OPS, 'docker-compose.production.yml');
+export const SECRET = 'secretpass0123456789';
+export const ROLE_SECRET = 'SCRAM-SHA-256:4096:roleSecretSalt:roleSecretHash';
+export const SESSION_SECRET = 'sess-token-0123456789abcdef';
+const scratch = mkdtempSync(join(tmpdir(), 'backup-test-'));
+export const OPS = join(scratch, 'installation');
+export function tmp() {
+  const dir = mkdtempSync(join(scratch, 'case-'));
+  chmodSync(dir, 0o700);
+  return dir;
+}
 
-// What is in the repository's ops directory before the suite runs (names, sizes, mtimes; node_modules left out).
+// Copy once per test file process. The manifest also includes every tracked
+// shell script for the recursive caller scan (checked by check-turbo-cross-reads.mjs).
+function copyInstallation() {
+  const checkout = fileURLToPath(new URL('../..', import.meta.url));
+  try {
+    for (const file of installationFiles) {
+      const source = join(checkout, file);
+      const target = join(OPS, file);
+      assert.ok(lstatSync(source).isFile(), `backup test input is not a regular file: ${file}`);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(source, target);
+    }
+    return repoSnapshot();
+  } catch (error) {
+    rmSync(scratch, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+// Installation contents before the tests run (names, sizes and mtimes).
 export function repoSnapshot() {
   return readdirSync(OPS, { recursive: true })
-    .filter((f) => !f.split('/').includes('node_modules'))
     .sort()
     .map((f) => {
       const st = statSync(join(OPS, f));
       return `${f}:${st.isDirectory() ? 'dir' : `${st.size}:${st.mtimeMs}`}`;
     });
 }
-export const REPO_BEFORE = repoSnapshot();
-// After every file it must look exactly the same (no pin files, no .maintenance lock directory, no stray backup): the files run
-// at the same time, so none may write there.
-after(() => assert.deepEqual(repoSnapshot(), REPO_BEFORE));
-
-export const SECRET = 'secretpass0123456789';
-export const ROLE_SECRET = 'SCRAM-SHA-256:4096:roleSecretSalt:roleSecretHash';
-export const SESSION_SECRET = 'sess-token-0123456789abcdef';
-export const roots = [];
-export function tmp() {
-  const d = mkdtempSync(join(tmpdir(), 'backup-test-'));
-  chmodSync(d, 0o700);
-  roots.push(d);
-  return d;
-}
+export const REPO_BEFORE = copyInstallation();
 after(() => {
-  for (const d of roots) rmSync(d, { recursive: true, force: true });
+  // Pin-writing cases create their own Compose directory. The shared installation
+  // must still have no new pins, maintenance directory or backup at the end.
+  try {
+    assert.deepEqual(repoSnapshot(), REPO_BEFORE);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
+
+function installationPath(file) {
+  assert.ok(
+    installationFiles.includes(file),
+    `backup test input missing from installation-files.json: ${file}`,
+  );
+  return join(OPS, file);
+}
+
+export const BACKUP = installationPath('scripts/backup/backup.sh');
+export const RESTORE = installationPath('scripts/backup/restore.sh');
+export const VERIFY = installationPath('scripts/backup/verify-backup.sh');
+export const LIB = installationPath('scripts/backup/lib.sh');
+export const UPGRADE = installationPath('scripts/release/upgrade.sh');
+export const COMPOSE = installationPath('docker-compose.production.yml');
+export const RELEASE_COMPOSE = installationPath('docker-compose.release.yml');
+export const INIT_SQL = installationPath('scripts/db/init.sql');
+export const BACKUP_RUNBOOK = installationPath('docs/release/backup-restore-upgrade.md');
+export const RUN_GUIDE = installationPath('docs/release/run-guide.md');
 
 // Default maintenance directory of every script run (never the repository's ops/.maintenance); tests that look at the
 // lock pass their own.
@@ -68,6 +102,7 @@ export const sha = (s) => createHash('sha256').update(s).digest('hex');
 export function run(cmd, args, env = {}, extra = {}) {
   const r = spawnSync(cmd, args, {
     encoding: 'utf8',
+    cwd: OPS,
     env: {
       PATH: process.env.PATH,
       HOME: process.env.HOME,

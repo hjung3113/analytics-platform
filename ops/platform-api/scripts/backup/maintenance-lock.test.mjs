@@ -16,6 +16,7 @@ import {
   BACKUP,
   COMPOSE,
   MIGRATE_RUN,
+  OPS,
   RESTORE,
   START_BACKEND,
   STOPPED,
@@ -43,14 +44,50 @@ before(() => {
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// These children and their test stubs share a private process group. Keep direct
+// signals to the script in the assertions, and kill the whole group only on cleanup failure.
+const spawnScript = (args, options) =>
+  spawn('bash', args, { ...options, cwd: OPS, detached: true });
+
+// The limit only ends a hang. It must stay far above the run time on a busy runner.
+async function waitForChild(event, pending, stderr, timeout = 60000) {
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`timed out waiting for script ${event}: ${stderr()}`)),
+        timeout,
+      );
+    });
+    return await Promise.race([pending, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function waitForBarrier(t, block, child, stderr) {
   const reached = join(block, 'reached');
   const release = join(block, 'release');
   const closed = new Promise((resolve) => child.once('close', resolve));
   // A failed assertion can leave the stub waiting even after the script under test has exited.
   t.after(async () => {
-    writeFileSync(release, '');
-    await closed;
+    try {
+      writeFileSync(release, '');
+      await waitForChild('close after releasing the barrier', closed, stderr, 5000);
+    } catch (error) {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+      } catch (killError) {
+        if (killError.code !== 'ESRCH') {
+          throw new AggregateError([error, killError], 'maintenance script cleanup failed');
+        }
+      } finally {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+      }
+      throw error;
+    }
   });
   const end = Date.now() + 20000;
   while (!existsSync(reached)) {
@@ -79,8 +116,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
     const maint = tmp();
     const block = tmp();
     const up = stubbed();
-    const child = spawn(
-      'bash',
+    const child = spawnScript(
       [UPGRADE, 'local', '--env-file', up.envFile, '--compose-file', COMPOSE],
       {
         env: {
@@ -97,7 +133,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
     child.stderr.on('data', (d) => {
       stderr += d;
     });
-    const exited = new Promise((resolve) => child.on('close', resolve));
+    const closed = new Promise((resolve) => child.on('close', resolve));
     try {
       // Barrier: the upgrade is stopped inside its stop window (the stub blocks `stop backend`).
       await waitForBarrier(t, block, child, () => stderr);
@@ -120,7 +156,7 @@ describe('OPS-05 one maintenance lock per installation (stub docker)', () => {
     } finally {
       writeFileSync(join(block, 'release'), '');
     }
-    const code = await exited;
+    const code = await waitForChild('close', closed, () => stderr);
     assert.equal(code, 0, stderr);
     const calls = readCalls(up.log);
     assert.ok(
@@ -271,7 +307,7 @@ describe('b10b F1 the lock token is bound to the owning upgrade (stub docker)', 
     );
     return maint;
   }
-  const sleeper = () => spawn('sleep', ['60'], { stdio: 'ignore' });
+  const sleeper = () => spawn('sleep', ['60'], { cwd: OPS, stdio: 'ignore' });
 
   test('a token copied into an unrelated process is refused: the owner pid is not its ancestor', () => {
     const other = sleeper();
@@ -339,8 +375,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
     );
     const maint = tmp();
-    const child = spawn(
-      'bash',
+    const child = spawnScript(
       [script, ...args, '--env-file', envFile, '--compose-file', composeFile],
       {
         env: {
@@ -386,7 +421,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     await sleep(800);
     assert.ok(existsSync(join(r.lock, 'owner')), 'lock held while the nested backup still runs');
     writeFileSync(join(dump, 'release'), '');
-    const code = await r.exited;
+    const code = await waitForChild('exit', r.exited, () => r.state.stderr);
     assert.equal(code, 143, r.state.stderr);
     assert.match(r.state.stderr, /interrupted: stopping the active backup/);
     assert.deepEqual(readdirSync(r.maint), [], 'released once the child was gone');
@@ -404,7 +439,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     const r = start(UPGRADE, ['local'], { STUB_BLOCK_DUMP_DIR: dump });
     await waitForBarrier(t, dump, r.child, () => r.state.stderr);
     r.child.kill('SIGINT');
-    const code = await r.exited; // settle window is 3 s; the child stays busy for longer
+    const code = await waitForChild('exit', r.exited, () => r.state.stderr); // settle window is 3 s; the child stays busy for longer
     try {
       assert.notEqual(code, 0);
       assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT: the child may still run');
@@ -437,7 +472,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
     await waitForBarrier(t, block, r.child, () => r.state.stderr);
     assert.ok(existsSync(running));
     r.child.kill('SIGHUP');
-    const code = await r.exited;
+    const code = await waitForChild('exit', r.exited, () => r.state.stderr);
     assert.equal(code, 129, r.state.stderr);
     assert.ok(
       calls(r).some((c) => c === 'stop cid-migrate-run'),
@@ -489,7 +524,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       );
       await waitForBarrier(t, block, r.child, () => r.state.stderr);
       r.child.kill('SIGTERM');
-      const code = await r.exited;
+      const code = await waitForChild('exit', r.exited, () => r.state.stderr);
       assert.notEqual(code, 0);
       assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT');
       assert.match(r.state.stderr, /the migrate container is still running/);
@@ -528,7 +563,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       });
       await waitForBarrier(t, block, r.child, () => r.state.stderr);
       r.child.kill('SIGTERM');
-      const code = await r.exited;
+      const code = await waitForChild('exit', r.exited, () => r.state.stderr);
       try {
         assert.notEqual(code, 0);
         assert.ok(existsSync(join(r.lock, 'owner')), 'lock KEPT');
@@ -558,7 +593,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       'lock held during the capture',
     );
     writeFileSync(join(dump, 'release'), '');
-    const code = await r.exited;
+    const code = await waitForChild('exit', r.exited, () => r.state.stderr);
     assert.equal(code, 143, r.state.stderr);
     assert.ok(
       calls(r).some((c) => START_BACKEND.test(c)),
@@ -582,7 +617,7 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
       envFile,
       'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
     );
-    const child = spawn('bash', [BACKUP, '--env-file', envFile, '--compose-file', COMPOSE], {
+    const child = spawnScript([BACKUP, '--env-file', envFile, '--compose-file', COMPOSE], {
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         HOME: process.env.HOME,
@@ -603,7 +638,7 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
     child.kill('SIGTERM');
     await sleep(300);
     writeFileSync(join(block, 'release'), '');
-    const code = await exited;
+    const code = await waitForChild('exit', exited, () => stderr);
     assert.equal(code, 143, stderr);
     assert.ok(
       readCalls(log).some((c) => START_BACKEND.test(c)),

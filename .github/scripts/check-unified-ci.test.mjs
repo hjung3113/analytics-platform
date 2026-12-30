@@ -829,7 +829,18 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 // NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
 const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
 function stageTestFiles(body, inherited = '', pkgDir = '') {
-  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `
+step() {
+  case "$1" in
+    pnpm|turbo) echo "second run of the backup suite through a package runner: $*" >&2; exit 1 ;;
+  esac
+  [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }
+  printf '%s\\0' "$@"
+  printf '\\0'
+}
+pnpm() { step pnpm "$@"; }
+turbo() { step turbo "$@"; }
+${body}`], {
     cwd: join(root, pkgDir), encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
   });
   assert.equal(run.status, 0, run.stderr);
@@ -860,6 +871,18 @@ test('a test file that a stage names without running it does not count as listed
     'step node --test-concurrency 1 --test a.test.mjs',
     'NODE_OPTIONS=--test-shard=1/2 step node --test a.test.mjs b.test.mjs',
   ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
+});
+
+test('static-extra refuses package runners that could run the backup suite a second time', () => {
+  for (const command of [
+    'pnpm --filter @ap/platform-api-ops test',
+    'turbo run test --filter=@ap/platform-api-ops',
+    'pnpm exec turbo run test --filter=@ap/platform-api-ops',
+  ]) {
+    for (const prefix of ['step ', '']) {
+      assert.throws(() => stageTestFiles(prefix + command), /second run of the backup suite/, prefix + command);
+    }
+  }
 });
 
 function packageTestFiles(pkgDir, script, inherited = '') {

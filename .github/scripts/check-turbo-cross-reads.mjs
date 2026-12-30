@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import opsInstallationFiles from '../../ops/platform-api/scripts/backup/installation-files.json' with { type: 'json' };
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const TOP = ['apps', 'packages', 'menus', 'platform', 'tooling', 'ops', 'docs', 'site', '.github', '.planning'];
@@ -241,10 +242,21 @@ function planErrors(plan, taskName) {
       : testRefs(pkgDir, task.taskId === OPS_TEST ? OPS_TEST_ROOT : '');
     const hashed = inputClosure(task, byId);
     if (task.taskId === OPS_TEST) {
-      // The suite snapshots the whole package and reads shell inputs the JS scanner cannot infer.
-      const tracked = execFileSync('git', ['ls-files', '-z', '--', pkgDir], { cwd: repoRoot, encoding: 'utf8' })
-        .split('\0').filter(Boolean);
-      const required = ['.nvmrc', ...tracked]; // setup-node uses the root pin to run the suite.
+      const manifest = `${pkgDir}/${OPS_TEST_ROOT}/installation-files.json`;
+      const copied = new Set(opsInstallationFiles.map((file) => `${pkgDir}/${file}`));
+      const tracked = new Set(execFileSync('git', ['ls-files', '-z', '--', pkgDir], { cwd: repoRoot, encoding: 'utf8' })
+        .split('\0').filter(Boolean));
+      for (const file of copied) {
+        if (!tracked.has(file)) errors.push(`${manifest} lists an untracked input ${file}`);
+      }
+      for (const file of tracked) {
+        if (inside(file, `${pkgDir}/scripts`) && file.endsWith('.sh') && !copied.has(file)) {
+          errors.push(`${manifest} omits shell scan input ${file}`);
+        }
+      }
+      // The runtime copy has no Git dependency. Check its inputs here against the resolved task hash.
+      const testSources = [...tracked].filter((file) => inside(file, `${pkgDir}/${OPS_TEST_ROOT}`) && SOURCE.test(file));
+      const required = new Set(['.nvmrc', manifest, ...copied, ...testSources]);
       for (const file of Object.keys(plan.globalCacheInputs?.files ?? {})) hashed.add(file);
       for (const file of required) {
         if (!hashed.has(file)) errors.push(`${OPS_TEST} does not hash ${file}`);

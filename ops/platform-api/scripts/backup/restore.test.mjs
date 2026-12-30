@@ -19,8 +19,8 @@ import {
   DEFAULT_MINIO,
   DEFAULT_PG,
   HANG_UNTIL_CTRL_C,
+  INIT_SQL,
   MIGRATE_RUN,
-  OPS,
   RESTORE,
   SHELL_NOTE,
   assertComposeRefused,
@@ -268,7 +268,7 @@ describe('restore.sh image pair and cleanup (stub docker)', () => {
 });
 
 test('restore creates every extension the database bootstrap creates, because pg_restore skips extension entries', () => {
-  const init = readFileSync(join(OPS, 'scripts/db/init.sql'), 'utf8');
+  const init = readFileSync(INIT_SQL, 'utf8');
   const wanted = [...init.matchAll(/^CREATE EXTENSION IF NOT EXISTS (\w+);/gm)].map((m) => m[1]);
   assert.ok(wanted.includes('pg_trgm') && wanted.includes('vector'), wanted.join(','));
   const restore = readFileSync(RESTORE, 'utf8');
