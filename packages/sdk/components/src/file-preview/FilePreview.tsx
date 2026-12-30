@@ -4,7 +4,7 @@ import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   Tabs, TabsContent, TabsList, TabsTrigger,
-  isFocusUnclaimed,
+  canTakeFocus, isFocusUnclaimed,
 } from '@ap/ui';
 import { Copy, Download, FileText, Quote } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -338,14 +338,10 @@ function captureFocusReturn(opener: Element | null): FocusReturn | null {
   return { opener, surfaces: page ? [...surfaces, page] : surfaces };
 }
 
-function canHoldFocus(element: HTMLElement) {
-  return element.isConnected && !element.closest('[hidden], [inert], :disabled');
-}
-
 /** The dialog itself returns focus to a live opener. This covers only an opener that cannot take it. */
 function focusSurfaceOfLostOpener({ opener, surfaces }: FocusReturn) {
-  if (!isFocusUnclaimed(opener.ownerDocument) || canHoldFocus(opener)) return;
-  surfaces.find(canHoldFocus)?.focus({ preventScroll: true });
+  if (!isFocusUnclaimed(opener.ownerDocument) || canTakeFocus(opener)) return;
+  surfaces.find(canTakeFocus)?.focus({ preventScroll: true });
 }
 
 export function FilePreview({ open, onOpenChange, initialRange, ...preview }: FilePreviewProps) {

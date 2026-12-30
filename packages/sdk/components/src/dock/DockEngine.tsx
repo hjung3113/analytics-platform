@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { cn } from '@ap/ui';
+import { cn, listenForFocusClaim } from '@ap/ui';
 import { flushSync } from 'react-dom';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -106,11 +106,10 @@ export default function DockEngine(props: DockEngineProps) {
     const element = surface.current;
     if (focusedGroup === undefined || !element) return;
     // A disabled control drops focus to the body without leaving the group; clear once focus lands outside.
-    const onFocusIn = (event: FocusEvent) => {
-      if (!ownsDockFocus(event.target, containerRef.current)) setFocusedGroup(undefined);
+    const onFocusIn = (target: Element) => {
+      if (!ownsDockFocus(target, containerRef.current)) setFocusedGroup(undefined);
     };
-    element.ownerDocument.addEventListener('focusin', onFocusIn, true);
-    return () => { element.ownerDocument.removeEventListener('focusin', onFocusIn, true); };
+    return listenForFocusClaim(element.ownerDocument, onFocusIn);
   }, [focusedGroup, containerRef]);
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);

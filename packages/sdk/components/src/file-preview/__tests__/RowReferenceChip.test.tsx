@@ -62,3 +62,27 @@ it('returns focus to the opening chip when Escape closes the preview', async () 
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(chip).toHaveFocus());
 });
+
+it.each(['live', 'hidden'] as const)('returns from a modal preview after its layer uncovers a %s opener', async kind => {
+  function Citation({ coveredOpener }: { coveredOpener: boolean }) {
+    const [open, setOpen] = useState(false);
+    return <div role="region" aria-label="Rows" tabIndex={-1}>
+      <button type="button" onClick={() => setOpen(true)} style={{ display: coveredOpener ? 'none' : undefined }}>Preview</button>
+      <FilePreview file={{ id: 'file-1', name: 'rows.csv', sizeBytes: 1024 }} open={open}
+        onOpenChange={setOpen} fetchWindow={async () => 'preview.timeout'} />
+    </div>;
+  }
+  const view = render(<Citation coveredOpener={false} />, { wrapper: I18nProvider });
+  const surface = screen.getByRole('region', { name: 'Rows' });
+  const opener = screen.getByRole('button', { name: 'Preview' });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = await screen.findByRole('dialog');
+  expect(surface.closest('[aria-hidden="true"]')).not.toBeNull();
+  view.rerender(<Citation coveredOpener={kind === 'hidden'} />);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => {
+    expect(surface.closest('[aria-hidden="true"]')).toBeNull();
+    expect(kind === 'live' ? opener : surface).toHaveFocus();
+  });
+});

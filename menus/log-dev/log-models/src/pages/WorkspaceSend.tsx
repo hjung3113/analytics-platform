@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toXlsx, useActionOutcome } from '@ap/components';
 import { useI18n, useMenuAction } from '@ap/kernel';
 import type { ActionResult } from '@ap/contracts';
-import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, useValidatedSubmit, isFocusUnclaimed } from '@ap/ui';
+import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, useValidatedSubmit, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { WriteError } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, parseResultRecipient } from '../endpoints';
 import { workspaceSendText as text } from './workspace-files.messages';
@@ -63,11 +63,12 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     if (!doc || !ownsFocus(doc.activeElement)) return;
     const listener = new AbortController();
     sendFocus.current = { phase, listener };
-    const releaseOnOutsideInteraction = (event: Event) => {
-      if (!ownsFocus(event.target)) releaseFocusClaim();
+    const releaseOnOutsideInteraction = (target: EventTarget | null) => {
+      if (!ownsFocus(target)) releaseFocusClaim();
     };
-    doc.addEventListener('focusin', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
-    doc.addEventListener('pointerdown', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
+    const stopListening = listenForFocusClaim(doc, releaseOnOutsideInteraction);
+    listener.signal.addEventListener('abort', stopListening, { once: true });
+    doc.addEventListener('pointerdown', event => releaseOnOutsideInteraction(event.target), { capture: true, signal: listener.signal });
   }
 
   function claimDismissal() {
