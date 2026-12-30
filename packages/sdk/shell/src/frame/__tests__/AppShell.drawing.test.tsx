@@ -1707,3 +1707,42 @@ it('keeps the promoted screen visible in the fallback if drawing the remaining d
   expect(side('s2').hidden).toBe(false);
   expect(side('s2').querySelector('input') === kept).toBe(true);
 });
+
+/** The one card that is worked in; the skip link goes there. */
+const workedIn = () => {
+  const card = [first(), ...document.querySelectorAll<HTMLElement>('[data-side-screen]')].filter(card => card.dataset.working === 'true');
+  act(() => { screen.getByRole('link', { name: '본문으로 건너뛰기' }).click(); });
+  return [card.map(({ id }) => id), document.activeElement?.id];
+};
+it('a request that keeps the focus where it is does not take the screen being worked in back from a later focus', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  const note = await within(first()).findByRole('textbox', { name: 'a note' });
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  act(() => { note.focus(); });
+  probe.holdList = true;
+  await act(async () => { shell.main.closeSide('s2'); });
+  expect(shell.main.focusRequest).toMatchObject({ place: 'main', focus: 'keep' });
+  act(() => { side('s1').focus(); });
+  await act(async () => { probe.holdList = false; probe.releaseList!(); });
+  await waitFor(() => { expect(shell.main.focusRequest).toBeNull(); });
+  expect(document.activeElement).toBe(side('s1'));
+  expect(workedIn()).toEqual([['platform-side-s1'], 'platform-side-s1']);
+});
+
+it.each([true, false])('a press on a tab that Firefox answers a frame later does not take the screen being worked in back from a later focus (focus moved: %s)', async moves => {
+  seed(split(group(['p0', 's2'], 'p0'), group(['s1'])), ['s1', 's2']);
+  const tab = await waitFor(() => { const at = dock()?.querySelector<HTMLElement>('[data-tab-panel-id="s2"]'); expect(at).toBeTruthy(); return at!; });
+  await waitFor(() => { expect(side('s1')).toBeVisible(); });
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Gecko/20100101 Firefox/140.0');
+  // A focus on that same screen writes nothing new, and is the later one all the same.
+  act(() => { side('s1').focus(); });
+  await userEvent.pointer({ keys: '[MouseLeft>]', target: tab });
+  expect(tab).toHaveFocus();
+  // The press waits for its frame.
+  expect(side('s2')).not.toBeVisible();
+  if (moves) act(() => { side('s1').focus(); });
+  await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
+  expect(side('s2')).toBeVisible();
+  const there = moves ? 'platform-side-s1' : 'platform-side-s2';
+  expect(workedIn()).toEqual([[there], there]);
+});

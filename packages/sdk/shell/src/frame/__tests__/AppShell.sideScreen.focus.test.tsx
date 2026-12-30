@@ -166,21 +166,28 @@ it.each(['stays', 'is gone'] as const)('gives the focus to the first screen when
 });
 
 const acted = () => act(async () => { await new Promise(done => { setTimeout(done, 5); }); });
-it.each([['side', 'main'], ['main', 'side']] as const)('a control of the %s screen that hands the focus on to the %s screen at once: what is lost there stays there', async (from, to) => {
+/** The focus goes to a control of one screen, which hands it on at once to the control that is given back, in the other one. */
+const handOver = async (from: string, to: string) => {
   handsOver = true;
   await show('passer', 'side');
+  const enter = await screen.findByRole('button', { name: `enter ${from}` });
   const work = await screen.findByRole('button', { name: `work ${to}` });
-  act(() => { screen.getByRole('button', { name: `enter ${from}` }).focus(); });
+  act(() => { enter.focus(); });
   expect(document.activeElement).toBe(work);
-  // That screen is the one being worked in, and the skip link goes there.
+};
+const ways = [['side', 'main'], ['main', 'side']] as const;
+it.each(ways)('a control of the %s screen that hands the focus on to the %s screen at once: what is lost there stays there', async (from, to) => {
+  await handOver(from, to);
+  act(() => { drop[to]!(); });
+  await acted();
+  expect(document.activeElement).toBe(to === 'main' ? main() : side());
+});
+it.each(ways)('a control of the %s screen that hands the focus on to the %s screen at once: that one is worked in, and the skip link goes there', async (from, to) => {
+  await handOver(from, to);
   const there = to === 'main' ? main() : side();
   expect([main(), side()].filter(card => card.dataset.working === 'true')).toEqual([there]);
   act(() => { screen.getByRole('link', { name: '본문으로 건너뛰기' }).click(); });
   expect(document.activeElement).toBe(there);
-  act(() => { work.focus(); });
-  act(() => { drop[to]!(); });
-  await acted();
-  expect(document.activeElement).toBe(to === 'main' ? main() : side());
 });
 
 it.each(['never', 'before'])('a control of the host beside the shell that goes away gives no screen the focus (a screen had it: %s)', async had => {
