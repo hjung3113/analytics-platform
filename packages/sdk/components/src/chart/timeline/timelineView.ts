@@ -146,6 +146,8 @@ export class TimelineViewStore implements TimelineView {
   #handHeight: number;
   readonly #escapes = new Set<EscapeTarget>();
   readonly #initialRows: ViewRows;
+  /** What `get` last gave: the same object until the time or a row value changes. */
+  #state: TimelineViewState;
   readonly steps = {
     canGoBack: () => this.#canGoBack(),
     subscribe: (listener: () => void) => {
@@ -167,6 +169,7 @@ export class TimelineViewStore implements TimelineView {
     };
     this.#rowsRevision = this.#time.revision;
     this.#rows = this.#initialRows = { rowHeight, topRowId };
+    this.#state = this.initial;
     this.#reported = this.#settled = this.#snapshot(this.get());
     this.#handHeight = rowHeight === 'all' ? DEFAULT_ROW : rowHeight;
   }
@@ -236,8 +239,9 @@ export class TimelineViewStore implements TimelineView {
     this.setMark(null);
   }
   get(): TimelineViewState {
-    const rows = this.#rowsAreCurrent() ? this.#rows : this.#initialRows;
-    return { ...rows, time: this.#time.time };
+    const rows = this.#rowsAreCurrent() ? this.#rows : this.#initialRows, time = this.#time.time, last = this.#state;
+    if (last.time === time && last.rowHeight === rows.rowHeight && last.topRowId === rows.topRowId) return last;
+    return this.#state = { ...rows, time };
   }
   #rowsAreCurrent(): boolean { return this.#rowsRevision.generation === this.#time.revision.generation; }
   get holding(): boolean { return this.#hold !== null; }
@@ -422,7 +426,9 @@ export class TimelineViewStore implements TimelineView {
     this.refreshSteps();
     this.#checkMarkDomain();
   }
-  #write({ time, ...rows }: TimelineViewState): void {
+  #write(state: TimelineViewState): void {
+    const { time, ...rows } = state;
+    this.#state = state;
     this.#time.time = time;
     this.#keepRows(rows);
   }

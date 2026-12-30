@@ -93,6 +93,7 @@ it('matches two sharing views to a model through 24 seeded histories', () => {
           views[index].get(),
           `seed ${seed}, event ${event}, mode ${index}`,
         ).toEqual({ time, ...rows[index] });
+        expect(views[index].get()).toBe(views[index].get());
         expect(
           views[index].steps.canGoBack(),
           `seed ${seed}, event ${event}, mode ${index}`,
