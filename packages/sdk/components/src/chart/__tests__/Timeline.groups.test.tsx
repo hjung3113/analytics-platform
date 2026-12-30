@@ -103,6 +103,22 @@ const many = (count: number, size: number): TimelineRows => ({
 });
 
 describe('the heading of a group', () => {
+  it('draws the plot note only while open and keeps the median and full heading name when folded', () => {
+    const note = '2 of 3 · elapsed median 9 s', median = 'Median 3 s';
+    shown({ rows: grouped, rowPresentation: { plotNotes: new Map([['group:pm', note], ['group:ll', 'Other note']]) },
+      rowValues: { name: 'Duration', of: new Map([['group:pm', { text: median }]]) } });
+    const texts = () => [...logs.values()].flat().filter(([op]) => op === 'fillText').map(([, text]) => text);
+    expect(texts()).toEqual(expect.arrayContaining([note, median, 'Other note']));
+    logs.forEach(log => { log.length = 0; });
+    press('PM');
+    expect(button('PM').getAttribute('aria-label')).toBe(`PM 그룹 펼치기 · ${note} · ${median}`);
+    expect(texts()).toEqual(expect.arrayContaining([median, 'Other note']));
+    expect(texts()).not.toContain(note);
+    logs.forEach(log => { log.length = 0; });
+    press('PM');
+    expect(texts()).toContain(note);
+  });
+
   it('is a row with a button, the name and the row count, and folds to that row', () => {
     shown({ rows: grouped });
     expect(names().map(({ name }) => name)).toEqual(['PM', 'PM1', 'PM2', 'LL', 'LL1', 'LL2', 'VTM1']); expect(names().every(({ high }) => high === 24)).toBe(true);
@@ -2048,7 +2064,7 @@ describe('kept Timeline row', () => {
     expect(t.scroll().scrollTop).toBe(10 * 24);
     t.hide(); t.show(); flush();
     undo();
-    expect(t.view.get()).toEqual({ topRowId: 'r4', time: data.domain, rowHeight: 24 });
+    expect(t.view.get()).toEqual({ topRowId: 'r4', time: null, rowHeight: 24 });
     expect(screen.getByRole('button', { name: '보기 되돌리기' })).toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -2058,7 +2074,7 @@ describe('kept Timeline row', () => {
     act(() => { t.view.set({ time: [10 * S, 55 * S] }, { by: 'person' }); });
     t.top('r0'); t.hide(); t.ask();
     undo(); t.show(); flush();
-    expect(t.view.get()).toEqual({ time: data.domain, rowHeight: 24, topRowId: 'r6' });
+    expect(t.view.get()).toEqual({ time: null, rowHeight: 24, topRowId: 'r6' });
     t.resize(48);
     expect(t.scroll().scrollTop).toBe(6 * 24);
   });
@@ -2106,7 +2122,8 @@ describe('kept Timeline row', () => {
     if (end === 'discard') t.top('r0');
     if (end === 'undo while hidden') undo();
     t.show(); flush();
-    expect(t.view.get().time).toEqual(data.domain);
+    expect(t.view.get().time).toBeNull();
+    expect(t.view.movingTime).toEqual(data.domain);
     if (end === 'open') {
       expect(t.scroll().scrollTop).toBe(144);
       undo();
@@ -2246,7 +2263,8 @@ describe('kept Timeline row', () => {
     fireEvent.pointerDown(surface, { clientX: 196, clientY: 12, pointerId: 1, button: 0, buttons: 1, shiftKey: true });
     fireEvent.pointerMove(surface, { clientX: 341, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true });
     flush();
-    expect(t.view.get().time).toEqual(data.domain);
+    expect(t.view.get().time).toBeNull();
+    expect(t.view.movingTime).toEqual(data.domain);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
@@ -2612,7 +2630,9 @@ describe('kept Timeline row', () => {
     t.leave();
     if (when === 'after') t.top('r7');
     act(() => { vi.advanceTimersByTime(150); });
-    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: told }));
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ topRowId: told }), when === 'before' ? [0, 424_000] : null,
+    );
     t.remount(); flush();
     expect(t.view.get().topRowId).toBe('r7');
   });
@@ -2801,7 +2821,7 @@ describe('kept Timeline row', () => {
     expect.soft(readsOfScroll()).toBe(1);
     box.reads.mockClear();
     flush();
-    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }));
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }), [0, 424_000]);
     expect.soft(strokesAtNotice).toEqual([0]);
     expect.soft(readsAtNotice).toBe(1);
     expect.soft(box.reads.mock.contexts.filter(target => target === scroll)).toHaveLength(readsAtNotice);
@@ -3087,7 +3107,7 @@ describe('the history of the view and folded groups', () => {
     act(() => { view.set({ topRowId: 'n25' }); }); flush();
     act(() => { view.set({ topRowId: 'n5', time: [50 * S, 200 * S] }, { by: 'person' }); }); flush();
     rerender(tree({ view, rows, collapsedGroups: new Set(['g2']) })); flush(); expect(view.get().topRowId).toBe('n5');
-    undo(); expect(view.get()).toEqual({ time: [0, 424 * S], topRowId: 'group:g2', rowHeight: 24 });
+    undo(); expect(view.get()).toEqual({ time: null, topRowId: 'group:g2', rowHeight: 24 });
   });
   it('fits a bar pressed twice on its row of now, also before the fold is drawn', () => {
     const view = new TimelineViewStore({ rowHeight: 48 }), rows: TimelineRows = { ...many(60, 10), placements: new Map([['k', { row: Uint32Array.of(0, 0, 0, 45) }]]) };
@@ -3343,6 +3363,91 @@ it('keeps the resting scale over a hidden panel and releases it on unmount', () 
 function displayedCanvas(on: HTMLCanvasElement) {
   return new DOMRect(0.125, 0.375, Number.parseFloat(on.style.width), Number.parseFloat(on.style.height));
 }
+
+it.each([1, 1.25, 1.5, 2])('shares the raster edge with the value column at a fractional width and DPR %s', dpr => {
+  vi.stubGlobal('devicePixelRatio', dpr);
+  const width = 600.55;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(601);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(601);
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('overflow-y-auto') ? new DOMRect(0, 0, width, 100) : bounds.call(this);
+  });
+  const edge = (Math.floor(width * dpr) - 144 * dpr) / dpr;
+  const left = Math.round(GUTTER * dpr) / dpr, span = edge - left;
+  const { revision, domain } = data;
+  const atEnd = { ...chunk, start: Float64Array.of(domain[1] - 800), end: Float64Array.of(domain[1]) };
+  const onSelectBar = vi.fn(), onBarMenu = vi.fn();
+  shown({ data: { revision, domain, chunks: [atEnd] }, rows: oneRow(1), overview: true, onSelectBar, onBarMenu, range: domain,
+    rowValues: { name: 'Score', of: new Map([['r0', { text: 'Value' }]]) },
+    ticks: () => [{ time: domain[1], text: 'End' }] });
+  const on = canvas() as HTMLCanvasElement;
+  expect.soft(on.width).toBe(Math.floor(width * dpr));
+  expect.soft(ops(on)).toContainEqual(['rect', left, 0, expect.closeTo(span), expect.any(Number)]);
+  expect.soft(ops(on)).toContainEqual(['fillRect', edge, 0, 1 / dpr, expect.any(Number)]);
+  expect.soft(overlayOps()).toContainEqual(['fillRect', left, 0, expect.closeTo(span), expect.any(Number)]);
+  expect.soft([...logs.values()].flat()).toContainEqual(['fillText', 'Score', edge + 24, 14, 112]);
+  const track = screen.getByRole('slider').querySelector('[data-timeline-track]')!;
+  expect.soft(parseFloat(track.parentElement!.style.getPropertyValue('--timeline-plot-width'))).toBeCloseTo(span);
+  expect.soft(track.querySelector('canvas')?.width).toBe(Math.round(span * dpr));
+  const last = { clientX: edge - 0.25 / dpr, clientY: 12, pointerId: 1, button: 0 };
+  fireEvent.pointerMove(on, last);
+  expect(screen.getByRole('tooltip').textContent).toContain('Rest');
+  fireEvent.contextMenu(on, last);
+  expect(onBarMenu).toHaveBeenCalledWith('a', expect.any(Object));
+  fireEvent.pointerDown(on, last); fireEvent.pointerUp(on, last);
+  expect(onSelectBar).toHaveBeenCalledWith('a');
+  const right = { ...last, clientX: edge };
+  fireEvent.pointerMove(on, right);
+  expect(screen.getByRole('tooltip').textContent).toBe('Score · Value');
+  fireEvent.contextMenu(on, right);
+  fireEvent.pointerDown(on, right); fireEvent.pointerUp(on, right);
+  expect(onBarMenu).toHaveBeenCalledTimes(1);
+  expect(onSelectBar).toHaveBeenCalledTimes(1);
+});
+
+it('puts natural names and values on the moving window picture without repainting bars for labels', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const planner = moving.createTimelineMoving(1), plans = vi.spyOn(planner, 'plan');
+  vi.spyOn(moving, 'createTimelineMoving').mockReturnValue(planner);
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  const colors = { ...sampledPaint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
+  const bars = { ...edgeChunk, from: 0, to: 471, start: Float64Array.of(15, 235), end: Float64Array.of(235, 455) };
+  const view = new TimelineViewStore({ rowHeight: 48 });
+  samplePlot = true;
+  shown({ data: { ...edgeData, domain: [0, 471], chunks: [bars] }, rows: oneRow(2), paint: colors, view,
+    height: 80, selectedBarId: 'a', barLabels: ['Left', 'Right'], rowValues: { name: 'Score', of: new Map([['r0', { text: 'Value', share: 0.5 }]]) } });
+  const on = canvas() as HTMLCanvasElement;
+  act(() => { vi.advanceTimersByTime(30); }); flush();
+  ops(on).length = 0; blits.delete(on);
+  const draws = vi.spyOn(strips, 'drawStrip');
+  width.mockReturnValue(637);
+  fireEvent.resize(window); flush();
+  const plan = plans.mock.results.at(-1)?.value;
+  expect(plan?.kind).toBe('windows');
+  const pixels = drawnPixels(on);
+  const plotEdge = 637 - 144;
+  for (const [name, color] of [['Left', sampledRed[1]], ['Right', sampledRed[2]]] as const) {
+    const text = ops(on).find(([op, value]) => op === 'fillText' && value === name);
+    expect.soft(text?.[1]).toBe(name);
+    if (!text) continue;
+    const y = Math.floor(Number(text[3]));
+    const columns = Array.from({ length: plotEdge - GUTTER }, (_, i) => i + GUTTER).filter(x => pixels[y * on.width + x] === color);
+    expect(columns.length).toBeGreaterThan(40);
+    expect.soft(text[2]).toBe((columns[0]! + columns.at(-1)! + 1) / 2);
+    expect.soft(text).toHaveLength(4);
+    if (name === 'Left') {
+      const outline = overlayOps().filter(([op]) => op === 'strokeRect').at(-1);
+      // The selection stroke is inset by one CSS pixel from the painted bar.
+      expect.soft(outline?.[1]).toBe(columns[0]! + 1);
+      expect.soft(Number(outline?.[1]) + Number(outline?.[3])).toBe(columns.at(-1));
+    }
+  }
+  expect(ops(on)).toContainEqual(['fillText', 'Value', plotEdge + 24, 24, 112]);
+  expect(ops(on)).toContainEqual(['fillRect', plotEdge, 0, 72, 48]);
+  const turns = draws.mock.results.reduce((sum, result) => sum + (result.type === 'return' ? result.value.weighed : 0), 0);
+  expect(turns).toBe(plan.weighed);
+});
 
 it.each([1, 1.1, 1.25, 1.5, 1.75, 2, 2.2])('matches every backing column over 40 widths at DPR %s', dpr => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });

@@ -2,11 +2,32 @@ import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
 import { itemAt } from '../../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../../chartMarks';
-import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, rowBars, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
+import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, rowBars, rowBox, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
 import { foldPlacements, foldRows } from '../timelineFold';
 import { layoutTimeline, MOST_COLORS, type TimelineLayout } from '../timelineLayout';
 import { firstFocus } from '../timelineFocus';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
+
+it.each([1, 1.25, 1.5, 2])('preserves dense rows and adds monotonic spacing at DPR %s', dpr => {
+  const gaps = Array.from({ length: 466 }, (_, i) => {
+    const rowHeight = 1.5 + i / 10;
+    const { height } = rowBox({ rowHeight, scroll: 0, dpr }, 0);
+    const gap = Math.round(rowHeight * dpr) - height;
+    if (rowHeight * dpr < 8 || rowHeight === 24 || rowHeight === 32) {
+      expect(gap).toBe(2 * Math.round(timelineRowInset(rowHeight) * dpr));
+    } else expect(gap).toBeGreaterThan(0);
+    return { gap, height };
+  });
+  expect(gaps.every(({ gap, height }, i) => i === 0 ||
+    (gap >= gaps[i - 1]!.gap && height >= gaps[i - 1]!.height - (gap <= 2 ? 1 : 2)))).toBe(true);
+  expect(gaps.every((_, i) => {
+    const rowHeight = 1.5 + i / 10;
+    const before = rowBox({ rowHeight, scroll: 0, dpr }, 0);
+    const after = rowBox({ rowHeight: Math.min(48, rowHeight * 1.15), scroll: 0, dpr }, 0);
+    return after.height >= before.height;
+  })).toBe(true);
+  if (dpr === 1) expect(rowBox({ rowHeight: 10, scroll: 0, dpr }, 0)).toMatchObject({ top: 1, height: 8 });
+});
 
 /** Palette-order painter for Rule 5, with the same minimum span at both edges. */
 function oldDrawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame): Strip {
@@ -16,7 +37,9 @@ function oldDrawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: Strip
   let pixels = new Uint8Array((last - first) * width);
   const box = (row: number, line: number, count: number) => {
     const inset = Math.round(timelineRowInset(frame.rowHeight) * frame.dpr);
-    const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset, height = Math.max(1, Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset - top);
+    const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset;
+    const bottomInset = frame.rowHeight * frame.dpr >= 8 ? Math.max(1, inset) : inset;
+    const height = Math.max(1, Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - bottomInset - top);
     if (count === 1) return { top, height };
     const from = Math.round(height * line / count), to = Math.round(height * (line + 1) / count);
     return { top: top + from, height: Math.max(1, to - from - (line + 1 < count ? 1 : 0)) };
@@ -608,7 +631,8 @@ describe('bars that share a pixel', () => {
     expect(idAt(rows, 50, 5.0, f1)).toBe('r1');
 
     const f2 = frame({ rowHeight: 4.25, dpr: 2, height: 12 });
-    expect(idAt(rows, 50, 4.25, f2)).toBe('r0');
+    expect(idAt(rows, 50, 3.75, f2)).toBe('r0');
+    expect(idAt(rows, 50, 4.25, f2)).toBeNull();
     expect(idAt(rows, 50, 4.5, f2)).toBe('r1');
 
     const scrolled = frame({ rowHeight: 4.5, dpr: 1, scroll: 4.4, height: 12 });

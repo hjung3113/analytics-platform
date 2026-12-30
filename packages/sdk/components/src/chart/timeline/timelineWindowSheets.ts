@@ -8,21 +8,21 @@ export function createWindowSheets() {
   const sameColors = (a: Colors, b: Colors) => a === b
     || (a.ground === b.ground && a.bars.length === b.bars.length && a.bars.every((color, i) => color === b.bars[i]));
   type Sheet = { canvas: HTMLCanvasElement; key: string; colors: Colors };
-  type Geometry = { rowHeight: number; scroll: number; dpr: number; bands: Band[]; key: string };
+  type Geometry = { rowHeight: number; scroll: number; dpr: number; rowStretches: StripFrame['rowStretches']; bands: Band[]; key: string };
   type Kept = { geometry?: Geometry; sheets: [Sheet?, Sheet?] };
   const kept = new Map<MovingWindow['records'], Kept>();
 
   function geometryOf(records: MovingWindow['records'], frame: StripFrame): Geometry {
-    const { rowHeight, scroll, dpr } = frame;
+    const { rowHeight, scroll, dpr, rowStretches } = frame;
     const old = kept.get(records)?.geometry;
-    if (old?.rowHeight === rowHeight && old.scroll === scroll && old.dpr === dpr) return old;
+    if (old?.rowHeight === rowHeight && old.scroll === scroll && old.dpr === dpr && old.rowStretches === rowStretches) return old;
     const rows = [...records].sort(([a], [b]) => a - b), bands: Band[] = [], keys: string[] = [];
     for (const [row, record] of rows) {
       const rowBands = bandsOf(record.lines.map(({ line, count }) => ({ row, line, count, ...lineBox(frame, row, line, count) })));
       bands.push(...rowBands);
       keys.push(rowBands.map(band => band.lines.join(',')).join('/'));
     }
-    return { rowHeight, scroll, dpr, bands, key: keys.join(';') };
+    return { rowHeight, scroll, dpr, rowStretches, bands, key: keys.join(';') };
   }
 
   function draw(ctx: CanvasRenderingContext2D, origin: number, strip: StripFrame, windows: readonly MovingWindow[], colors: Colors, from: number, to: number, alpha: boolean) {

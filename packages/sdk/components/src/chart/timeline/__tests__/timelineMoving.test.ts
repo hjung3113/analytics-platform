@@ -349,7 +349,8 @@ const HALF = 1e-6;
 function referenceRaster(lines: ReferenceLine[], view: readonly [number, number], width: number, dpr: number, row: number, frame: StripFrame, flags: readonly boolean[], halfDown = false) {
   const inset = Math.round(frame.rowHeight * 0.05 * frame.dpr);
   const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset;
-  const bottom = Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset;
+  const bottomGap = Math.max(inset, frame.rowHeight * frame.dpr >= 8 ? 1 : 0);
+  const bottom = Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - bottomGap;
   const height = Math.max(1, bottom - top);
   const least = Math.max(1, Math.round(1.5 * dpr));
   const scale = width / (view[1] - view[0]);

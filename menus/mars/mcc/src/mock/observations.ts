@@ -1,6 +1,7 @@
 import { MockRequestError } from '@ap/mock-server';
 import {
   mccChunkEnd,
+  orderWaferRoute,
   MCC_VISIT_MOTIONS_MAX_ROWS,
   type MccBarRow,
   type MccVisitMotionRow,
@@ -107,35 +108,50 @@ export function publishVisitMotions(
   for (const { row, lock, bars } of visits) {
     const { visitId, enteredAt, leftAt } = row;
     const first = bars[0];
-    let lastModule = enteredAt === null ? null : lock;
-    let lastEnd = enteredAt ?? -Infinity;
-    const hole = (start: number, end: number) => {
-      if (start < end) append({ visitId, type: 'unknown', id: null, start, end, moduleId: null, motion: null, fromId: null, toId: null });
-    };
-    const observe = (atStart: string | null, start: number, atEnd: string | null, end: number) => {
-      if (lastModule !== null && lastModule !== atStart) hole(lastEnd, start);
-      if (end >= lastEnd) {
-        lastModule = atEnd;
-        lastEnd = end;
-      }
-    };
     for (const bar of bars) {
       for (const module of [bar.moduleId, bar.fromId, bar.toId]) if (module !== null) modules.add(module);
       append({ ...bar, type: 'bar', visitId });
     }
-    // Facts of one moment are taken along the route: what happens where the wafer is, then the move that leaves, then the rest.
-    const rank = (bar: MccBarRow) => (bar.fromId ?? bar.moduleId) !== lastModule ? 2 : bar.fromId === null ? 0 : 1;
-    const waiting = [...bars];
-    while (waiting[0]) {
-      const { start } = waiting[0];
-      let next = 0;
-      for (let i = 1; waiting[i]?.start === start; i++) if (rank(waiting[i]!) < rank(waiting[next]!)) next = i;
-      const [bar] = waiting.splice(next, 1);
-      if (bar) observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
+    let agreedHoles: { start: number; end: number }[] | undefined;
+    let endOfVisit = -Infinity;
+    const { orders, unknownFrom } = orderWaferRoute(bars);
+    // A known entry can constrain the first move when reporting holes. Use the same search
+    // and cutoff as the comparison, whose visit reply does not carry the entry module.
+    const fromEntry = unknownFrom === null && enteredAt !== null && orders.length > 1
+      ? orders.filter(order => order.find(bar => bar.start === order[0]?.start &&
+        bar.fromId !== null && bar.toId !== null)?.fromId === lock)
+      : [];
+    for (const order of fromEntry.length ? fromEntry : orders) {
+      let lastModule = enteredAt === null ? null : lock;
+      let lastEnd = enteredAt ?? -Infinity;
+      const holes: { start: number; end: number }[] = [];
+      const observe = (atStart: string | null, start: number, atEnd: string | null, end: number) => {
+        if (lastModule !== null && lastModule !== atStart && lastEnd < start) holes.push({ start: lastEnd, end: start });
+        if (end >= lastEnd) {
+          lastModule = atEnd;
+          lastEnd = end;
+        }
+      };
+      for (const bar of order) {
+        if (unknownFrom !== null && bar.start >= unknownFrom) break;
+        observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
+      }
+      if (unknownFrom !== null) {
+        const end = bars.reduce((last, bar) => Math.max(last, bar.end), leftAt ?? unknownFrom);
+        holes.push({ start: unknownFrom, end });
+        lastEnd = end;
+      } else if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
+      endOfVisit = Math.max(endOfVisit, lastEnd);
+      agreedHoles = agreedHoles === undefined ? holes : agreedHoles.flatMap(a => holes.flatMap(b => {
+        const start = Math.max(a.start, b.start), end = Math.min(a.end, b.end);
+        return start < end ? [{ start, end }] : [];
+      }));
     }
-    if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
+    for (const { start, end } of agreedHoles ?? []) {
+      append({ visitId, type: 'unknown', id: null, start, end, moduleId: null, motion: null, fromId: null, toId: null });
+    }
     from = Math.min(from, enteredAt ?? first?.start ?? Infinity);
-    to = Math.max(to, leftAt ?? (first ? lastEnd : -Infinity));
+    to = Math.max(to, leftAt ?? (first ? endOfVisit : -Infinity));
   }
 
   if (from < to) {

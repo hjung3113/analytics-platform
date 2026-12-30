@@ -1,7 +1,7 @@
 import { CircleGauge } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import { screenModule, type MenuEntry } from '@ap/kernel';
-import { MCC_CONTEXT, MCC_PERMISSION, MCC_REQUIRED_CONTEXT } from './endpoints';
+import { MCC_CONTEXT, MCC_PERMISSION, MCC_REQUIRED_CONTEXT } from './permission';
 import { MCC_BASIS_KEY } from './basis';
 
 export const manifests: MenuEntry[] = [

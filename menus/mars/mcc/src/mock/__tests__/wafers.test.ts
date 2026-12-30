@@ -14,6 +14,10 @@ import {
 import { baseChunkVersion } from '../version';
 import { completeOrdinaryLots, generateOrdinaryVisitMotions, ORDINARY_OBSERVED_THROUGH } from '../ordinaryStory';
 import { compareBars, publishVisitMotions } from '../observations';
+// eslint-disable-next-line ap/no-menu-mock-import -- This fixture follows the published visit into the comparison consumer.
+import { buildCompareRow } from '../../compare/rows';
+// eslint-disable-next-line ap/no-menu-mock-import -- Assert the comparison value of the visit that the mock published.
+import { compareValueOfRow } from '../../compare/values';
 
 const at = (text: string) => Date.parse(`${text}Z`);
 const DAY = 24 * 3_600_000;
@@ -153,6 +157,36 @@ describe('synthetic wafer story', () => {
       bar('pumping', 'LL1', 'Pumping', 10, 20), bar(get, 'VTM1', 'Get', 30, 30, 'LL1', 'PM1'), bar(process, 'PM1', 'Process', 30, 40),
     ].sort(compareBars);
     expect(publishVisitMotions([{ row, lock: 'LL1', bars }], () => []).filter(motion => motion.type === 'unknown')).toEqual([]);
+  });
+
+  it.each([['a', 'b'], ['b', 'a']])('follows the moves recorded at one moment before it looks for a hole (%s, %s)', (one, two) => {
+    const bar = (id: string, moduleId: string, motion: string, start: number, end: number, fromId: string | null = null, toId: string | null = null) =>
+      ({ type: 'bar' as const, id, moduleId, motion, start, end, fromId, toId });
+    const row = { visitId: 'v', enteredAt: 10, leftAt: null, enteredState: 'known' as const, leftState: 'unknown' as const, lotId: null, waferName: null };
+    const holes = (...bars: ReturnType<typeof bar>[]) => publishVisitMotions([
+      { row, lock: 'LL1', bars: [bar('pumping', 'LL1', 'Pumping', 10, 20), ...bars].sort(compareBars) },
+    ], () => []).filter(motion => motion.type === 'unknown').map(({ start, end }) => [start, end]);
+    // Back from a chamber nobody saw it enter.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar(two, 'LL1', 'Vent', 30, 40))).toEqual([[20, 30]]);
+    // Back and out again at once.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar(two, 'VTM1', 'Get', 30, 30, 'LL1', 'PM2'), bar('z', 'PM2', 'Process', 40, 50)))
+      .toEqual([[20, 30]]);
+    // Out and back at once: the wafer is where it was.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'LL1', 'PM1'), bar(two, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar('z', 'LL1', 'Vent', 40, 50)))
+      .toEqual([]);
+    const published = publishVisitMotions([{ row, lock: 'LL1', bars: [
+      bar('pumping', 'LL1', 'Pumping', 10, 20), bar(one, 'VTM1', 'Get', 30, 30, 'LL1', 'PM1'),
+      bar(two, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar('z', 'LL1', 'Vent', 40, 50),
+    ].sort(compareBars) }], () => []);
+    const compared = buildCompareRow({
+      ...row, leftAt: 60, leftState: 'known',
+      bars: published.flatMap(fact => fact.id !== null && fact.moduleId !== null && fact.motion !== null
+        ? [{ ...fact, id: fact.id, moduleId: fact.moduleId, motion: fact.motion }] : []),
+      holes: published.filter(fact => fact.type === 'unknown').map(fact => ({ from: fact.start, to: fact.end })),
+    }, [], { LL1: 'LL', PM1: 'PM', VTM1: 'VTM' });
+    const vent = { moduleType: 'LL', visit: 2, motion: 'Vent', occurrence: 1 };
+    expect(compared.bars.find(fact => fact.id === 'z')?.place).toEqual(vent);
+    expect(compareValueOfRow(compared, vent, 'same-place')).toEqual({ kind: 'value', ms: 10, count: 1 });
   });
 
   it('reads only the rows of the named Modules from the measuring source', () => {

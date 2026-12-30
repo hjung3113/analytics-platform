@@ -45,8 +45,9 @@ const ALPHA_SHIFT = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1 ? 24 : 0;
 const RGB_MASK = ~(255 << ALPHA_SHIFT);
 
 export type OverviewScratch = { image?: ImageData; pixels?: Uint32Array<ArrayBuffer> };
+export type OverviewInk = { colors: readonly number[]; fallback: number; alphaFloors: Uint8Array };
 
-export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, colors: readonly number[], fallback: number, scratch: OverviewScratch = {}) {
+export function paintOverview(context: CanvasRenderingContext2D, counts: OverviewCounts, width: number, { colors, fallback, alphaFloors }: OverviewInk, scratch: OverviewScratch = {}) {
   const { cells, size: { height, ratio } } = counts;
   const length = width * height;
   if (!scratch.pixels || scratch.pixels.length < length) {
@@ -74,7 +75,8 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
     }
     const rgba = colors[color] ?? fallback;
     const opacity = rgba >>> ALPHA_SHIFT & 255;
-    const alpha = opacity && Math.max(1, Math.round(strength * opacity));
+    const floor = alphaFloors[color] ?? 0;
+    const alpha = opacity && Math.max(1, Math.round(floor + strength * (opacity - floor)));
     pixels[top + x] = (rgba & RGB_MASK) | (alpha << ALPHA_SHIFT);
   });
   repeatLine();

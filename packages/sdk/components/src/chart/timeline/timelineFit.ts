@@ -5,6 +5,7 @@ import type { BarPlace } from './timelineStrip';
 import { MOST_ROW, type TimelineViewState } from './timelineView';
 
 export const NAME_PITCH = 16;
+export const NAME_PAIR_HEIGHT = 2 * NAME_PITCH;
 
 function padded([from, to]: AxisRange, minimum = 0): [number, number] {
   const span = to - from;

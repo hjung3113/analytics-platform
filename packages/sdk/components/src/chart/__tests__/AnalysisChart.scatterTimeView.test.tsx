@@ -507,7 +507,8 @@ it('lines up on the first frame and holds the pointer time on the first wheel tu
     await act(async () => { rerender(<Pair showTimeline />); });
 
     // On the very first frame (before any settle wait): exact domain [T0, T0 + 6h], aligned grid, no fade.
-    expect(view.get().time).toEqual([T0, T0 + 6 * HOUR]);
+    expect(view.get().time).toBeNull();
+    expect(view.movingTime).toEqual([T0, T0 + 6 * HOUR]);
     expect(liveAxis(instance, 'xAxis')).toEqual([T0, T0 + 6 * HOUR]);
     const aligned = liveGrid(instance);
     expect(aligned.option.containLabel).toBe(false);
