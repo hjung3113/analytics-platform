@@ -32,7 +32,7 @@ export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
 export { canTakeFocus, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from './focusHome';
 export { useFocusHome } from './useFocusHome';
-export { useRowFocus } from './useRowFocus';
+export { useRowRemoval } from './useRowRemoval';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).
 // `useDetailPanelContent` is the content registrant of the same slot; the feature screens' `DetailPanelSlotContext` is not moved (ADR-0047).

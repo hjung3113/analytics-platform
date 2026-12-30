@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea, useRowFocus } from '@ap/ui';
+import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea, useRowRemoval } from '@ap/ui';
 import { itemCreate, type CreateInput, type Origin, type Target } from '../endpoints';
 import { createErrors, formatTarget, mapCreateFieldErrors, targetKey, type CreateFieldKey } from '../model';
 import { originContextTooLarge, originSubjectKeys, suggestedTargets } from '../origin';
@@ -101,7 +101,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
   // «분석 출처 제외» and «다시 시도» end with their press, so each hands on the focus it holds (#4784); focus anywhere else is left alone.
   const saveButton = useRef<HTMLButtonElement>(null), excludedByFocus = useRef(false);
   const keyInput = useRef<HTMLInputElement>(null);
-  const removeTargetFocus = useRowFocus(keyInput);
+  const removal = useRowRemoval(keyInput);
   const holdsFocus = (event: MouseEvent<HTMLButtonElement>) => event.currentTarget === document.activeElement;
   useEffect(() => {
     if (origin !== null || !excludedByFocus.current) return;
@@ -170,7 +170,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
         <FormField id={`${uid}-action`} label={c.action} error={fieldErrors.action}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" rows={2} maxLength={2000} value={action} onChange={e => { setAction(e.target.value); clearFieldError('action'); }} />}</FormField>
         <section aria-label={c.savedTargets} className="space-y-2"><h3 className="text-sm font-semibold">{c.savedTargets}</h3>
           {suggestions.length > 50 && <p className="text-xs text-text-secondary">{c.targetSuggestionLimit}</p>}
-          <ul className="max-h-40 space-y-1 overflow-y-auto">{targets.map((t, i) => { const k = targetKey(t); const err = targetErrors[k]; return <li key={k} className="space-y-1 text-sm"><div className="flex items-center justify-between gap-2"><span className="min-w-0 flex-1 break-all">{formatTarget(t, c)}</span><DraftButton ref={removeTargetFocus} id={`${uid}-target-${i}`} locked={locked} variant="ghost" size="sm" aria-label={`${formatTarget(t, c)} ${c.remove}`} aria-invalid={err ? true : undefined} aria-describedby={err ? `${uid}-target-${i}-error` : undefined} onClick={() => removeTarget(i)}>{c.remove}</DraftButton></div>{err && <p id={`${uid}-target-${i}-error`} className="text-xs text-text-danger-label break-keep">{err}</p>}</li>; })}</ul>
+          <ul className="max-h-40 space-y-1 overflow-y-auto">{targets.map((t, i) => { const k = targetKey(t); const err = targetErrors[k]; return <li key={k} className="space-y-1 text-sm"><div className="flex items-center justify-between gap-2"><span className="min-w-0 flex-1 break-all">{formatTarget(t, c)}</span><DraftButton ref={removal.control(k)} id={`${uid}-target-${i}`} locked={locked} variant="ghost" size="sm" aria-label={`${formatTarget(t, c)} ${c.remove}`} aria-invalid={err ? true : undefined} aria-describedby={err ? `${uid}-target-${i}-error` : undefined} onClick={() => removeTarget(i)}>{c.remove}</DraftButton></div>{err && <p id={`${uid}-target-${i}-error`} className="text-xs text-text-danger-label break-keep">{err}</p>}</li>; })}</ul>
           {targets.length === 0 && <p className="text-sm text-text-secondary">{c.noTarget}</p>}
           <Button type="button" variant="ghost" size="sm" aria-expanded={targetOpen} aria-controls={`${uid}-targets`} onClick={() => setTargetOpen(!targetOpen)}>{c.target} · {targets.length || c.noTarget}<ChevronDown className={targetOpen ? 'size-4 rotate-180' : 'size-4'} aria-hidden /></Button>
           <div id={`${uid}-targets`} hidden={!targetOpen} className="space-y-3">

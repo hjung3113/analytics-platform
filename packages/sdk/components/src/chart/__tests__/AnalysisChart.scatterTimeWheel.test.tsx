@@ -1,5 +1,5 @@
-import { Profiler } from 'react';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { Profiler, StrictMode } from 'react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { CustomChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
@@ -161,7 +161,7 @@ async function keepZooming(dom: HTMLElement, rect: ReturnType<typeof gridRect>) 
   advanceTime(TURN_INTERVAL_MS);
 }
 
-async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number; chartKeys?: JsonValue } = {}) {
+async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number; chartKeys?: JsonValue; overview?: boolean } = {}) {
   stubCanvas2d();
   const view = options.view ?? new TimelineViewStore();
   const tl = makeTimeline();
@@ -175,13 +175,14 @@ async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number
     setPref = value => { controller?.set('chartKeys', value); };
     return null;
   }
-  const rendered = render(
+  const pair = (overview: boolean | undefined) => (
     <Wrapper>
       {options.chartKeys !== undefined && <Probe />}
-      <Timeline ariaLabel="Motions" data={tl.data} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} />
+      <Timeline ariaLabel="Motions" data={tl.data} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} overview={overview} />
       <AnalysisChart chartId="tv-wheel" title="Runs" unit="ms" spec={makeSpec(view)} />
-    </Wrapper>,
+    </Wrapper>
   );
+  const rendered = render(pair(options.overview));
   await act(() => vi.dynamicImportSettled());
   await waitFor(() => { expect(state.instances.length).toBe(1); });
   if (options.chartKeys !== undefined) {
@@ -196,7 +197,7 @@ async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number
   const rect = gridRect(record.instance);
   // Wait for Timeline's first rAF so drawn frame is ready.
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
-  return { ...rendered, view, record, canvas, rect, tl };
+  return { ...rendered, view, record, canvas, rect, tl, removeOverview: () => rendered.rerender(pair(false)) };
 }
 
 beforeEach(() => {
@@ -212,6 +213,208 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('moves the paired scatter axis during an overview drag, before release', async () => {
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 3 * HOUR] });
+  const { getByRole, record } = await mountPair({ view, overview: true });
+  const slider = getByRole('slider', { name: /^전체 기간/u });
+  const track = slider.querySelector<HTMLElement>('[data-timeline-track]')!;
+  const window = track.querySelector<HTMLElement>('[data-timeline-window]')!;
+  const width = Number.parseFloat(track.parentElement!.style.getPropertyValue('--timeline-plot-width'));
+  expect(width).toBeGreaterThan(0);
+  mockDomBox(track, { left: 0, width });
+  const start = width / 3;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fireEvent.pointerDown(window, { clientX: start, button: 0, buttons: 1 });
+  fireEvent.pointerMove(track, { clientX: start + width / 6, buttons: 1 });
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  expect(liveX(record.instance)).toEqual([T0 + 2 * HOUR, T0 + 4 * HOUR]);
+  expect(view.steps.canGoBack()).toBe(false);
+  fireEvent.pointerUp(track, { clientX: start + width / 6 });
+});
+
+it.each(['plot wheel', 'scatter wheel', 'second touch', 'scatter touch', 'scatter primary', 'window blur', 'hidden document', 'remove overview'] as const)(
+  'keeps the painted timeline and scatter periods together across %s',
+  async input => {
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {
+      readonly pointerId: number;
+      readonly isPrimary: boolean;
+      constructor(type: string, init: PointerEventInit) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 0;
+        this.isPrimary = init.isPrimary ?? true;
+      }
+    });
+    const origin = [T0 + HOUR, T0 + 3 * HOUR] as const;
+    const view = new TimelineViewStore({ time: origin });
+    const { getByRole, record, canvas, rect, removeOverview } = await mountPair({ view, overview: true });
+    const slider = getByRole('slider');
+    const track = slider.querySelector<HTMLElement>('[data-timeline-track]')!;
+    const windowGrip = track.querySelector('[data-timeline-window]')!;
+    const width = Number.parseFloat(track.parentElement!.style.getPropertyValue('--timeline-plot-width'));
+    mockDomBox(track, { left: 0, width });
+    const captured = new Set<number>();
+    Object.assign(track, {
+      setPointerCapture: (id: number) => captured.add(id),
+      hasPointerCapture: (id: number) => captured.has(id),
+      releasePointerCapture: (id: number) => captured.delete(id),
+    });
+    const painted = vi.fn();
+    const stop = view.subscribe(painted, { when: 'frame' });
+    const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+    const point = { pointerId: 7, pointerType: 'touch', button: 0, buttons: 1, clientX: width / 3 };
+    const moved = { ...point, clientX: width / 2 };
+    const key = { key: 'ArrowRight', code: 'ArrowRight' };
+    if (input === 'remove overview') fireEvent.keyDown(slider, key);
+    else {
+      fireEvent.pointerDown(windowGrip, point);
+      fireEvent.pointerMove(track, moved);
+      expect(captured.has(7)).toBe(true);
+    }
+    await frame();
+    const draft = input === 'remove overview'
+      ? [T0 + 1.5 * HOUR, T0 + 3.5 * HOUR] : [T0 + 2 * HOUR, T0 + 4 * HOUR];
+    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: draft }));
+    expect(liveX(record.instance)).toEqual(draft);
+    expect(view.steps.canGoBack()).toBe(false);
+
+    if (input === 'plot wheel' || input === 'scatter wheel') {
+      const onPlot = input === 'plot wheel';
+      fireEvent.wheel(onPlot ? canvas : record.dom, { shiftKey: true, deltaY: 100,
+        clientX: onPlot ? 300 : rect.x + rect.width / 2, clientY: onPlot ? 25 : rect.y + rect.height / 2 });
+      await frame();
+      expect(captured.has(7)).toBe(true);
+      expect(view.get().time).toEqual(draft);
+      expect(liveX(record.instance)).toEqual(draft);
+      fireEvent.pointerUp(track, { ...moved, buttons: 0 });
+      expect(view.steps.canGoBack()).toBe(true);
+      fireEvent.keyDown(slider, { ctrlKey: true, code: 'KeyZ', key: 'z' });
+    } else if (input === 'second touch' || input === 'scatter touch' || input === 'scatter primary') {
+      fireEvent.pointerDown(input === 'second touch' ? canvas : record.dom, {
+        ...point, clientX: 300, isPrimary: input === 'scatter primary', pointerId: 8,
+      });
+    } else if (input === 'hidden document') {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      fireEvent(document, new Event('visibilitychange'));
+    } else if (input === 'window blur') {
+      fireEvent.blur(window);
+    } else {
+      removeOverview();
+      fireEvent.keyUp(window, key);
+    }
+    await frame();
+    if (input === 'plot wheel' || input === 'scatter wheel') {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, SETTLED_MS)); });
+    }
+    expect(captured.size).toBe(0);
+    expect(view.get().time).toEqual(origin);
+    expect(painted).toHaveBeenLastCalledWith(expect.objectContaining({ time: origin }));
+    expect(liveX(record.instance)).toEqual(origin);
+    expect(view.steps.canGoBack()).toBe(false);
+    stop();
+  },
+);
+
+const stripWheelCases: { chartKeys: JsonValue; key: string; ctrlKey: boolean }[] = [
+  { chartKeys: { v: 1, set: 'letters', own: {} }, key: 'KeyZ', ctrlKey: false },
+  { chartKeys: { v: 1, set: 'ctrl', own: { 'both.zoom': 'Mod+Wheel' } }, key: '', ctrlKey: true },
+];
+
+it.each((['plot', 'axis', 'names', 'strip key'] as const).flatMap(surface =>
+  [true, false].map(primary => [surface, primary] as const),
+))('cancels %s when the scatter receives another press (primary=%s)', async (surface, isPrimary) => {
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  });
+  const origin = [T0 + HOUR, T0 + 3 * HOUR] as const;
+  const view = new TimelineViewStore({ time: origin });
+  const { canvas, getByRole, record } = await mountPair({ view, overview: true });
+  const root = getByRole('region', { name: 'Motions' });
+  const on = surface === 'axis' ? root.querySelector('canvas[aria-hidden]')! : canvas;
+  const add = vi.spyOn(window, 'addEventListener'), remove = vi.spyOn(window, 'removeEventListener');
+  const held = new Set<number>();
+  Object.assign(on, {
+    setPointerCapture: (id: number) => held.add(id),
+    hasPointerCapture: (id: number) => held.has(id),
+    releasePointerCapture: (id: number) => held.delete(id),
+  });
+  const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  const at = { clientX: surface === 'names' ? 20 : 280, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+  if (surface === 'strip key') fireEvent.keyDown(getByRole('slider'), { key: 'ArrowRight', code: 'ArrowRight' });
+  else {
+    fireEvent.pointerDown(on, at);
+    fireEvent.pointerMove(on, { ...at, clientX: at.clientX + 40, clientY: 52 });
+  }
+  expect(view.get()).not.toMatchObject({ time: origin, rowHeight: 24 });
+  fireEvent.pointerDown(record.dom, { pointerId: 8, buttons: 1, isPrimary });
+  fireEvent.pointerUp(on, { ...at, buttons: 0 });
+  await frame();
+  expect(view.get()).toMatchObject({ time: origin, rowHeight: 24 });
+  expect(liveX(record.instance)).toEqual(origin);
+  expect(view.steps.canGoBack()).toBe(false);
+  expect(held.size).toBe(0);
+  const installed = add.mock.calls.filter(([, , options]) => options === true);
+  expect(installed.length).toBeGreaterThan(0);
+  expect(remove.mock.calls).toEqual(expect.arrayContaining(installed));
+});
+
+it.each([false, true])('keeps the shared scatter period through local strip moves after handover (StrictMode=%s)', async strict => {
+  stubCanvas2d();
+  const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 3 * HOUR] });
+  const tl = makeTimeline();
+  const pair = (newer: boolean) => {
+    const content = <I18nProvider>
+      <Timeline ariaLabel="Older" {...tl} view={view} height={180} overview />
+      {newer && <Timeline ariaLabel="Newer" {...tl} view={view} height={180} overview />}
+      <AnalysisChart chartId="tv-handover" title="Runs" unit="ms" spec={makeSpec(view)} />
+    </I18nProvider>;
+    return strict ? <StrictMode>{content}</StrictMode> : content;
+  };
+  const app = render(pair(false));
+  await act(() => vi.dynamicImportSettled());
+  const frame = () => act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  await frame();
+  app.rerender(pair(true)); await frame();
+  const older = within(app.getByRole('region', { name: 'Older' })), strip = older.getByRole('slider');
+  const undo = older.getByRole('button', { name: '보기 되돌리기' });
+  const all = older.getByRole('button', { name: '모든 행 보기' });
+  const record = state.instances.find(instance => !instance.instance.isDisposed())!;
+  const before = view.get(), period = liveX(record.instance);
+  const value = () => Number(strip.getAttribute('aria-valuenow'));
+  const key = { code: 'ArrowRight', key: 'ArrowRight' };
+  for (const newer of [true, false]) {
+    if (!newer) { app.rerender(pair(false)); await frame(); }
+    const at = value();
+    fireEvent.keyDown(strip, key);
+    fireEvent.keyUp(strip, key); await frame();
+    expect(value()).toBe(at + HOUR / 2);
+    fireEvent.wheel(strip, { shiftKey: true, deltaX: 40 }); await frame();
+    expect(value()).toBeGreaterThan(at + HOUR / 2);
+    fireEvent.click(undo); await frame();
+    expect(value()).toBe(at + HOUR / 2);
+    fireEvent.click(all); await frame();
+    expect(all).toHaveAttribute('aria-pressed', String(newer));
+    expect(view.get()).toEqual(before);
+    expect(view.steps.canGoBack()).toBe(false);
+    expect(liveX(record.instance)).toEqual(period);
+  }
+});
+it.each(stripWheelCases)('uses the time part of combined zoom over the strip ($chartKeys.set)', async ({ chartKeys, key, ctrlKey }) => {
+  const { getByRole, view } = await mountPair({ chartKeys, overview: true });
+  if (key) fireEvent.keyDown(window, { code: key });
+  const wheel = fireWheel(getByRole('slider'), { ctrlKey, deltaY: -100 });
+  expect(wheel.defaultPrevented).toBe(true);
+  const { time, rowHeight } = view.get();
+  expect(time![1] - time![0]).toBeCloseTo((DOMAIN[1] - DOMAIN[0]) * Math.exp(-0.2), 1);
+  expect(rowHeight).toBe(24);
 });
 
 it('zooms and pans the shared view over the scatter plot with the same step and keeps the pointer time in place', async () => {

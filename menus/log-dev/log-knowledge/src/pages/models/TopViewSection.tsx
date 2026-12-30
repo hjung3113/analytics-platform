@@ -1,8 +1,8 @@
 import { shortId, type FieldError } from '@ap/contracts';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type RefCallback } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useFocusHome, useRowFocus, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useFocusHome, useRowRemoval, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -103,7 +103,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
   </Dialog>;
 }
 
-function UnlinkDialog({ id, modelId, item, onClose, onDone }: { id: string; modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void }) {
+function UnlinkDialog({ id, modelId, item, onClose, onDone, confirmationRef }: { id: string; modelId: string; item: TopViewLinkItem; onClose: () => void; onDone: () => void; confirmationRef: RefCallback<HTMLDivElement> }) {
   const { toast } = usePlatform();
   const { t, tx, lang } = useI18n();
   const unlink = useMenuAction(unlinkTopView);
@@ -118,7 +118,7 @@ function UnlinkDialog({ id, modelId, item, onClose, onDone }: { id: string; mode
   };
   return <AlertDialog open onOpenChange={open => { if (!open && !unlink.pending) onClose(); }}>
     {/* After a successful unlink the trigger row is gone: the list moves focus itself, so the dialog must not. */}
-    <AlertDialogContent id={id} onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
+    <AlertDialogContent id={id} ref={confirmationRef} onCloseAutoFocus={e => { if (succeeded.current) e.preventDefault(); }}>
       <AlertDialogHeader><AlertDialogTitle>{startLabel(item.fromSoftwareVersion, lang)}{tx(m.unlinkQuestion)}</AlertDialogTitle>
         <AlertDialogDescription className="break-keep">{tx(m.unlinkLead)}<span className="font-mono break-all">{item.layoutId}</span>{tx(m.unlinkTail)}</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter><Button asChild size="toolbar" variant="secondary"><AlertDialogCancel disabled={unlink.pending}>{t('cancel')}</AlertDialogCancel></Button><Button type="button" size="toolbar" disabled={unlink.pending} onClick={confirm}>{unlink.pending ? tx(m.unlinking) : tx(m.unlink)}</Button></AlertDialogFooter>
@@ -132,13 +132,13 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
   const [unlinking, setUnlinking] = useState<TopViewLinkItem | null>(null);
   const dialogId = useId();
   const addButton = useRef<HTMLButtonElement>(null);
-  const removeFocus = useRowFocus(addButton);
+  const removal = useRowRemoval(addButton);
   return <div className="grid gap-1 border-t border-border-subtle pt-2">
     <div className="flex items-center justify-between gap-2"><h3 className="break-keep text-xs font-semibold text-text-secondary">{tx(m.linkList)}</h3><Button ref={addButton} type="button" size="toolbar" variant="secondary" onClick={() => setLinking(true)}>{tx(m.topViewLinkTitle)}</Button></div>
     {links.length === 0 ? <p className="break-keep py-1 text-xs text-text-muted">{tx(m.noLinks)}</p> : <ul>
       {links.map(l => <li key={l.linkId} className="flex min-h-8 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
         <span className="min-w-0 break-keep text-xs text-text-secondary"><span className="font-medium text-text-primary">{startLabel(l.fromSoftwareVersion, lang)}</span>{' · Layout '}<span className="font-mono break-all" title={l.layoutId}>{shortId(l.layoutId)}</span>{' · '}<span className="font-mono" title={l.revision}>{shortRevision(l.revision)}</span></span>
-        <Button ref={removeFocus} aria-controls={unlinking?.linkId === l.linkId ? dialogId : undefined} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={event => {
+        <Button ref={removal.control(l.linkId)} aria-controls={unlinking?.linkId === l.linkId ? dialogId : undefined} type="button" size="toolbar" variant="secondary" className="shrink-0" onClick={event => {
           // A press may leave the button without the focus; the dialog gives the focus back to what had it.
           event.currentTarget.focus();
           setUnlinking(l);
@@ -146,7 +146,7 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
       </li>)}
     </ul>}
     {linking && <LinkDialog modelId={modelId} software={software} links={links} onClose={() => setLinking(false)} onDone={onDone} />}
-    {unlinking && <UnlinkDialog id={dialogId} modelId={modelId} item={unlinking} onClose={() => setUnlinking(null)} onDone={onDone} />}
+    {unlinking && <UnlinkDialog id={dialogId} modelId={modelId} item={unlinking} onClose={() => setUnlinking(null)} onDone={onDone} confirmationRef={removal.confirmation(unlinking.linkId)} />}
   </div>;
 }
 

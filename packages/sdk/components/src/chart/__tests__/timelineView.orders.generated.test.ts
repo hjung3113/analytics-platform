@@ -217,7 +217,8 @@ function play(seed: number, frames: Map<number, FrameRequestCallback>, observed:
       expect(view.limits?.domain).toEqual(current?.state.data.domain);
       expect(view.revision).toBe(attachments.length ? revision : null);
       expect(observed).toEqual(new Set([...mounted].map(({ elements }) => elements.scroll)));
-      expect(listeners.size).toBe(scatterListeners + 3 * mounted.size);
+      const held = [...mounted].some(({ renderer }) => renderer.dragging());
+      expect(listeners.size).toBe(scatterListeners + 3 * mounted.size + Number(held));
       expect(frames.size).toBe(0);
       for (const channel of CHANNELS) {
         const [first, second] = events[channel];

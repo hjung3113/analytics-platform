@@ -129,8 +129,8 @@ it.each([
   await wait(() => {
     expect(read.mock.calls[0]?.[0].endpoint).toBe('mcc.summary');
     expect(read.mock.calls[1]?.[0]).toMatchObject({ endpoint: 'mcc.bars', params: { from: firstChunk } });
-    const overview = host.querySelector('[role="img"][aria-label^="전체 기간"]');
-    expect(overview?.getAttribute('aria-label') ?? '', host.textContent ?? '').toContain(` · 2026-09-25 ${visibleFrom} –`);
+    const overview = host.querySelector('[role="slider"][aria-label^="전체 기간"]');
+    expect(overview?.getAttribute('aria-valuetext') ?? '', host.textContent ?? '').toContain(`2026-09-25 ${visibleFrom} –`);
   });
 });
 
@@ -419,7 +419,7 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   await wait(() => expect(drawn()).toBe(true));
   key('ArrowRight');
   key('Enter');
-  const overview = () => host.querySelector('[role="img"][aria-label^="전체 기간"]')?.getAttribute('aria-label');
+  const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]')?.getAttribute('aria-valuetext');
   const initial = overview();
   expect(namedButton('확대')).toBeDefined();
   act(() => namedButton('확대')?.click());
@@ -601,13 +601,13 @@ it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles t
     }
     return fixture(req);
   }, [EQ], { reload: kind === 'forbidden' || kind === 'removed' });
-  const overview = () => host.querySelector('[role="img"][aria-label^="전체 기간"]')?.getAttribute('aria-label');
+  const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]')?.getAttribute('aria-valuetext');
   const chosen = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
   const press = (name: string) => act(async () => { const button = namedButton(name); expect(button).toBeDefined(); button?.focus(); button?.click(); });
   await wait(() => {
     expect(drawn()).toBe(true);
     expect(namedButton('기간 요약 다시 읽기')).toBeDefined();
-    expect(host.querySelector('[aria-label^="전체 기간"] .bg-chart-remainder')?.getAttribute('style')).toContain('66.666');
+    expect(host.querySelector<HTMLElement>('[aria-label^="전체 기간"] .border-dashed')?.style.getPropertyValue('--timeline-start')).toContain('66.666');
   });
   const initial = overview();
   await press('전체 시간');
@@ -647,7 +647,10 @@ it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles t
     expect(document.activeElement === result).toBe(true);
   });
   if (kind === 'removed') {
-    const fullyLoaded = () => expect(host.querySelector('[aria-label^="전체 기간"] .bg-chart-remainder')?.getAttribute('style')).toContain('--timeline-span: 100%');
+    const fullyLoaded = () => {
+      expect(host.querySelector('[role="slider"][aria-label^="전체 기간"]') === null).toBe(false);
+      expect(host.querySelector('[aria-label^="전체 기간"] :is(.border-dotted, .border-dashed)') === null).toBe(true);
+    };
     await wait(fullyLoaded);
     await press('Refresh fixture summary');
     await wait(() => {
@@ -828,7 +831,7 @@ it.each(['module-motion', 'type-motion'])('merges an all-Module gap across chunk
   act(() => namedButton('전체 시간')?.click());
   await wait(() => {
     const overview = host.querySelector('[aria-label^="전체 기간"]');
-    expect(overview?.getAttribute('aria-label')).toContain(' · 2026-09-25 09:00 –');
+    expect(overview?.getAttribute('aria-valuetext')).toContain('2026-09-25 09:00 –');
   });
   const canvas = plot()?.querySelector('canvas[role="img"]');
   act(() => canvas?.dispatchEvent(new MouseEvent('pointermove', { clientX: 402, clientY: 12, bubbles: true })));

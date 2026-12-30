@@ -3,7 +3,7 @@ import { Bookmark, X } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMessages, usePlatform } from '@ap/kernel';
 import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
-import { Button, Input, useRowFocus } from '@ap/ui';
+import { Button, Input, useRowRemoval } from '@ap/ui';
 import { deleteViewOnce, useDeletedViews } from './deleted-views';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
@@ -25,7 +25,7 @@ export default function SavedViews() {
   const { route, page, registry, linkTo, navigate, toast } = usePlatform();
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const removeFocus = useRowFocus(inputRef);
+  const removal = useRowRemoval(inputRef);
   const { data, isPending, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
   const deleted = useDeletedViews();
   const views = (data?.items ?? NO_VIEWS).filter(view => !deleted.has(view.id));
@@ -84,7 +84,7 @@ export default function SavedViews() {
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
         <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
       </button>
-      <button ref={removeFocus} type="button" aria-label={m('remove', { name: view.name })} onClick={() => remove(view)}
+      <button ref={removal.control(view.id)} type="button" aria-label={m('remove', { name: view.name })} onClick={() => remove(view)}
         className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100">
         <X className="size-3.5" aria-hidden />
       </button>

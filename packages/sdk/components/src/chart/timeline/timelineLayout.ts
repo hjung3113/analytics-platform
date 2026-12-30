@@ -60,13 +60,24 @@ function splitMissing(missing: readonly Span[], failed: TimelineData['failed'] =
   return { loading: waits, failed: gone };
 }
 
+export function timelineAvailability(data: TimelineData, available: (chunk: TimelineChunk) => boolean): Pick<TimelineLayout, 'loading' | 'failed'> {
+  const missing: Span[] = [];
+  let reached = data.domain[0];
+  for (const chunk of data.chunks) {
+    if (!available(chunk)) continue;
+    if (chunk.from > reached) missing.push([reached, chunk.from]);
+    reached = Math.max(reached, chunk.to);
+  }
+  if (reached < data.domain[1]) missing.push([reached, data.domain[1]]);
+  return splitMissing(missing, data.failed);
+}
+
 /**
  * Pairs the chunks with their rows. A carried bar is drawn by the chunk it started in or, while that one is missing or has no rows yet,
  * by the first chunk that carries it.
  */
 export function layoutTimeline(data: TimelineData, rows: TimelineRows): TimelineLayout {
-  const chunks: PlacedChunk[] = [], missing: Span[] = [], drawn = new Set<string>();
-  let reached = data.domain[0];
+  const chunks: PlacedChunk[] = [], drawn = new Set<string>();
   for (const chunk of data.chunks) {
     const placement = rows.placements.get(chunk.key);
     if (!placement) continue;
@@ -74,11 +85,8 @@ export function layoutTimeline(data: TimelineData, rows: TimelineRows): Timeline
     for (let i = 0; i < chunk.carried; i++) { const id = chunk.barId(i); if (drawn.has(id)) elsewhere.add(i); else drawn.add(id); }
     for (const id of leavingIds(chunk)) drawn.add(id);
     chunks.push({ chunk, placement, index: rowIndex(chunk, placement, rows.rows.length), elsewhere });
-    if (chunk.from > reached) missing.push([reached, chunk.from]);
-    reached = Math.max(reached, chunk.to);
   }
-  if (reached < data.domain[1]) missing.push([reached, data.domain[1]]);
-  return { rows: rows.rows, chunks, ...splitMissing(missing, data.failed) };
+  return { rows: rows.rows, chunks, ...timelineAvailability(data, chunk => rows.placements.has(chunk.key)) };
 }
 
 /** Visits the bars of one row that touch `from`–`to`. Returns true if the visitor stops the search with false. */

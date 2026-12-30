@@ -232,7 +232,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
           onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
-          fill overview showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
+          fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}

@@ -113,6 +113,23 @@ describe('GroupedSelectionList', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Beta' })).toBeChecked());
     expect(screen.getByRole('radio', { name: 'Blocked' })).toBeDisabled();
   });
+  it('keeps focus on an item checkbox when unchecking removes its chip', async () => {
+    function WithChips() {
+      const [value, onChange] = useState(['a', 'b']);
+      return <GroupedSelectionList mode="multiple" selectionSummary="chips" groups={groups} value={value} onChange={onChange} aria-label="Choices" />;
+    }
+    const user = userEvent.setup();
+    render(<WithChips />);
+    const checkbox = screen.getByRole('checkbox', { name: 'Alpha' });
+    const chip = screen.getByRole('button', { name: 'Alpha 선택 해제' });
+
+    await user.click(checkbox);
+
+    expect(checkbox).not.toBeChecked();
+    expect(chip).not.toBeInTheDocument();
+    expect(checkbox).toHaveFocus();
+  });
+
   it('uses checkbox keyboard interaction', async () => {
     const user = userEvent.setup();
     render(<Multiple />);

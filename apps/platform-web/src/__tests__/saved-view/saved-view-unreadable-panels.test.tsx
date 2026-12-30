@@ -10,6 +10,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 
 // The real shell buttons and menu screens over the app's own mock store (#4493): the stored text is read back, not the request.
+// `settle` waits until every call is answered, so the mock's delay is only waiting. A test of a waiting state holds the reply itself.
+vi.stubEnv('VITE_MOCK_LATENCY', '0');
 await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 // `main` registers the panels one menu lends another; the host it would start is replaced by the mount below.
 vi.mock('@ap/app-host', async original => {

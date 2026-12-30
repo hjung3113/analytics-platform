@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { lazy } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { lazy, useLayoutEffect, type ReactNode } from 'react';
 import { PenTool } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { NO_FEATURES, contextCapabilities, groupId, menuPermission, spaceId, type ActionResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
 import { manifests } from '../../index';
+import { modelTopViewEndpoint } from '../../endpoints';
 import { setModelTopView } from '../../model-topview-slot';
 import { TopViewSection } from './TopViewSection';
 import { ok } from './test-support';
@@ -46,7 +47,7 @@ let actionResult: Record<string, unknown> = { outcome: 'ok', data: { linkId: 'l1
 let optionsAnswer: () => unknown = () => ok({ rows: revisionRows });
 const revisionRows = [{ layoutId: 'demo-layout', revision: REV, publishedAt: '2026-10-05T00:00:00.000Z' }];
 
-function mount(opts: { perms?: string[]; studio?: boolean; canEdit?: boolean; modelId?: string } = {}) {
+function mount(opts: { perms?: string[]; studio?: boolean; canEdit?: boolean; modelId?: string; extra?: ReactNode; actionAnswer?: Promise<Record<string, unknown>> } = {}) {
   const session = testSession((opts.perms ?? ['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view']) as Parameters<typeof testSession>[0], { user: { id: 'u', name: 'u', title: { ko: '사용자', en: 'User' } } });
   const adapter = testAdapter({
     session: () => session,
@@ -56,11 +57,11 @@ function mount(opts: { perms?: string[]; studio?: boolean; canEdit?: boolean; mo
       if (req.endpoint === 'logKnowledge.topViewRevisionOptions') return optionsAnswer() as never;
       return ok({ rows: [], total: 0 });
     },
-    menuAction: async (req: MenuAction) => { writes.push(req); return { correlationId: 'tv', ...actionResult } as unknown as ActionResponse<never>; },
+    menuAction: async (req: MenuAction) => { writes.push(req); return { correlationId: 'tv', ...(opts.actionAnswer ? await opts.actionAnswer : actionResult) } as unknown as ActionResponse<never>; },
   });
   window.history.replaceState(null, '', `/logDev/log-knowledge-model/${opts.modelId ?? MODEL}?v=1`);
   return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registryWith(opts.studio ?? true)}>
-    <TopViewSection modelId={opts.modelId ?? MODEL} canEdit={opts.canEdit ?? true} /></PlatformProvider></I18nProvider>);
+    {opts.extra}<TopViewSection modelId={opts.modelId ?? MODEL} canEdit={opts.canEdit ?? true} /></PlatformProvider></I18nProvider>);
 }
 // The applied line contains styled ID/hash spans; match its complete paragraph text.
 const appliedText = (text: string | RegExp) => (_: string, node: Element | null) =>
@@ -480,6 +481,39 @@ describe('focus after a successful unlink', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[1]), slow);
+  });
+
+  it('hands focus to the next link at close when the confirmed row leaves while unlink is pending', async () => {
+    let refresh!: () => void;
+    function Refresher() {
+      const { refetch } = useMenuQuery(modelTopViewEndpoint, { modelId: MODEL });
+      useLayoutEffect(() => {
+        refresh = refetch;
+      }, [refetch]);
+      return null;
+    }
+    let finish!: (data: Record<string, unknown>) => void;
+    const actionAnswer = new Promise<Record<string, unknown>>(resolve => { finish = resolve; });
+    answer = () => linked({ links: three });
+    mount({ extra: <Refresher />, actionAnswer });
+    const [, removed, next] = await screen.findAllByRole('button', { name: '해제' }, slow);
+    fireEvent.click(removed!);
+    const dialog = await screen.findByRole('alertdialog');
+    // End the trigger's act, then act inside the confirmation.
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(within(dialog).getByRole('button', { name: '해제' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+
+    answer = () => linked({ links: [three[0]!, three[2]!] });
+    // Refresh as another write would, without an outside DOM act after confirmation.
+    await act(async () => { refresh(); });
+    await waitFor(() => expect(removed?.isConnected).toBe(false), slow);
+    expect(dialog.isConnected).toBe(true);
+    expect(document.activeElement).not.toBe(next);
+
+    finish(actionResult);
+    await waitFor(() => expect(dialog.isConnected).toBe(false), slow);
+    await waitFor(() => expect(document.activeElement).toBe(next), slow);
   });
 });
 
