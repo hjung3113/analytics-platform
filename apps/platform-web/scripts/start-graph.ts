@@ -125,13 +125,12 @@ const GROUPS_AT_LAST_CUT_KB: Record<string, number> = {
 
 const REPOSITORY = `${resolve(import.meta.dirname, '../../..')}/`;
 
-/** The package a module belongs to, read below the repository's own folder. Menus, platform features and npm packages are one group each. */
+/** The package a module belongs to. Only the path below the repository counts. Menus, platform features and npm packages are one group each. */
 function startGroup(id: string, repository: string): string {
-  const path = id.replaceAll('\\', '/');
-  if (path.includes('/node_modules/')) return 'npm';
-  const root = repository.replaceAll('\\', '/');
-  if (!path.startsWith(root)) return 'other';
-  return /^(packages\/[^/]+\/[^/]+|apps\/[^/]+|menus|platform)\//.exec(path.slice(root.length))?.[1] ?? 'other';
+  const [path, root] = [id, repository].map(text => text.replaceAll('\\', '/')) as [string, string];
+  const local = path.startsWith(root) ? path.slice(root.length) : path;
+  if (/(^|\/)node_modules\//.test(local)) return 'npm';
+  return /^(packages\/[^/]+\/[^/]+|apps\/[^/]+|menus|platform)\//.exec(local)?.[1] ?? 'other';
 }
 
 /** One line for each group, largest first, with its change since the last cut. */
