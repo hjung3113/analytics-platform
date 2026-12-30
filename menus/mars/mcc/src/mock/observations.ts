@@ -123,15 +123,21 @@ export function publishVisitMotions(
       for (const module of [bar.moduleId, bar.fromId, bar.toId]) if (module !== null) modules.add(module);
       append({ ...bar, type: 'bar', visitId });
     }
-    // Facts of one moment are taken along the route: what happens where the wafer is, then the move that leaves, then the rest.
-    const rank = (bar: MccBarRow) => (bar.fromId ?? bar.moduleId) !== lastModule ? 2 : bar.fromId === null ? 0 : 1;
-    const waiting = [...bars];
-    while (waiting[0]) {
-      const { start } = waiting[0];
-      let next = 0;
-      for (let i = 1; waiting[i]?.start === start; i++) if (rank(waiting[i]!) < rank(waiting[next]!)) next = i;
-      const [bar] = waiting.splice(next, 1);
-      if (bar) observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
+    // Facts of one moment are taken along the route: first an arrival, then what it leads to; else what happens where the wafer is, then the move that leaves.
+    const placeOf = (bar: MccBarRow) => bar.fromId ?? bar.moduleId;
+    for (let i = 0; i < bars.length;) {
+      let end = i;
+      while (bars[end]?.start === bars[i]?.start) end++;
+      const waiting = bars.slice(i, end);
+      const rank = (bar: MccBarRow) =>
+        (waiting.some(other => other !== bar && other.toId !== null && other.start === other.end && other.toId === placeOf(bar)) ? 3 : 0) +
+        (placeOf(bar) !== lastModule ? 2 : bar.fromId === null ? 0 : 1);
+      while (waiting.length > 0) {
+        const ranks = waiting.map(rank);
+        const [bar] = waiting.splice(ranks.indexOf(Math.min(...ranks)), 1);
+        if (bar) observe(placeOf(bar), bar.start, bar.toId ?? bar.moduleId, bar.end);
+      }
+      i = end;
     }
     if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
     from = Math.min(from, enteredAt ?? first?.start ?? Infinity);

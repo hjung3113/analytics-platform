@@ -155,6 +155,23 @@ describe('synthetic wafer story', () => {
     expect(publishVisitMotions([{ row, lock: 'LL1', bars }], () => []).filter(motion => motion.type === 'unknown')).toEqual([]);
   });
 
+  it.each([['a', 'b'], ['b', 'a']])('follows the moves recorded at one moment before it looks for a hole (%s, %s)', (one, two) => {
+    const bar = (id: string, moduleId: string, motion: string, start: number, end: number, fromId: string | null = null, toId: string | null = null) =>
+      ({ type: 'bar' as const, id, moduleId, motion, start, end, fromId, toId });
+    const row = { visitId: 'v', enteredAt: 10, leftAt: null, enteredState: 'known' as const, leftState: 'unknown' as const, lotId: null, waferName: null };
+    const holes = (...bars: ReturnType<typeof bar>[]) => publishVisitMotions([
+      { row, lock: 'LL1', bars: [bar('pumping', 'LL1', 'Pumping', 10, 20), ...bars].sort(compareBars) },
+    ], () => []).filter(motion => motion.type === 'unknown').map(({ start, end }) => [start, end]);
+    // Back from a chamber nobody saw it enter.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar(two, 'LL1', 'Vent', 30, 40))).toEqual([[20, 30]]);
+    // Back and out again at once.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar(two, 'VTM1', 'Get', 30, 30, 'LL1', 'PM2'), bar('z', 'PM2', 'Process', 40, 50)))
+      .toEqual([[20, 30]]);
+    // Out and back at once: the wafer is where it was.
+    expect(holes(bar(one, 'VTM1', 'Get', 30, 30, 'LL1', 'PM1'), bar(two, 'VTM1', 'Get', 30, 30, 'PM1', 'LL1'), bar('z', 'LL1', 'Vent', 40, 50)))
+      .toEqual([]);
+  });
+
   it('reads only the rows of the named Modules from the measuring source', () => {
     const from = at('2026-09-25T09:00:00'), to = from + 10 * 60_000, modules = new Set(['PM1']);
     const all = mccWaferSource.generateBars(MCC_MEASURING_EQUIPMENT, from, to);
