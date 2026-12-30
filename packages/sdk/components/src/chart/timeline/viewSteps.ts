@@ -1,58 +1,83 @@
-import type { TimelineViewState } from './timelineView';
+import { itemAt } from '../../itemAt';
+import type { TimelineViewState, ViewRun } from './timelineView';
 
-function sameTime(a: TimelineViewState['time'], b: TimelineViewState['time']) {
+type Time = TimelineViewState['time'];
+export type ViewRows = Omit<TimelineViewState, 'time'>;
+export type ViewStep<Owner> = {
+  time?: Time;
+  rows?: { owner: Owner; before: ViewRows };
+};
+
+function sameTime(a: Time, b: Time) {
   if (!a || !b) return a === b;
   const tolerance = Math.max((a[1] - a[0]) * 1e-6, 1e-3);
-  return Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance;
+  return (
+    Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance
+  );
 }
 
-export function changed(before: TimelineViewState, after: TimelineViewState, trackTop: boolean, domain: TimelineViewState['time'] = null) {
-  return !sameTime(before.time ?? domain, after.time ?? domain) || before.rowHeight !== after.rowHeight || (trackTop && before.topRowId !== after.topRowId);
+export function timeChanged(before: Time, now: Time, domain: Time = null) {
+  return !sameTime(before ?? domain, now ?? domain);
 }
 
-export class ViewSteps {
-  #steps: TimelineViewState[] = [];
-  #available = false;
-  #listeners = new Set<() => void>();
+export function rowsChanged(
+  before: ViewRows,
+  now: ViewRows,
+  trackTop: boolean,
+) {
+  return (
+    before.rowHeight !== now.rowHeight ||
+    (trackTop && before.topRowId !== now.topRowId)
+  );
+}
 
-  canGoBack = () => this.#available;
-  subscribe = (listener: () => void) => {
-    this.#listeners.add(listener);
-    return () => { this.#listeners.delete(listener); };
+export function stepFor<Owner>(
+  owner: Owner,
+  before: TimelineViewState,
+  now: TimelineViewState,
+  kind: ViewRun,
+  domain: Time = null,
+  effectiveBefore = before,
+): ViewStep<Owner> | undefined {
+  const time = timeChanged(effectiveBefore.time, now.time, domain);
+  const trackTop = kind === 'move' || kind === 'reveal';
+  if (!time && !rowsChanged(effectiveBefore, now, trackTop)) return;
+  return {
+    ...(time && { time: before.time }),
+    ...(rowsChanged(effectiveBefore, now, trackTop || kind === 'drag') && {
+      rows: {
+        owner,
+        before: { rowHeight: before.rowHeight, topRowId: before.topRowId },
+      },
+    }),
   };
+}
 
-  refresh(differs: (saved: TimelineViewState) => boolean, provisional = false) {
-    let available = provisional;
-    for (let index = this.#steps.length - 1; !available && index >= 0; index--) {
-      const step = this.#steps[index];
-      available = step !== undefined && differs(step);
-    }
-    if (this.#available === available) return;
-    this.#available = available;
-    for (const listener of this.#listeners) listener();
+export class ViewSteps<Owner> {
+  #steps: ViewStep<Owner>[] = [];
+
+  has(visible: (step: ViewStep<Owner>) => boolean) {
+    return this.#steps.some(visible);
   }
 
-  record(before: TimelineViewState) {
-    this.#steps.push(before);
+  record(step: ViewStep<Owner>) {
+    this.#steps.push(step);
     if (this.#steps.length > 30) this.#steps.shift();
   }
 
-  back(differs: (saved: TimelineViewState) => boolean): TimelineViewState | undefined {
-    while (this.#steps.length) {
-      const before = this.#steps.pop();
-      if (before && differs(before)) return before;
+  back(
+    classify: (step: ViewStep<Owner>) => 'visible' | 'hidden' | 'unchanged',
+  ): ViewStep<Owner> | undefined {
+    for (let index = this.#steps.length - 1; index >= 0; index--) {
+      const step = itemAt(this.#steps, index);
+      const kind = classify(step);
+      if (kind === 'hidden') continue;
+      this.#steps.splice(index, 1);
+      if (kind === 'visible') return step;
     }
   }
 
   clear() {
     this.#steps = [];
   }
-}
-
-export function difference(before: TimelineViewState, now: TimelineViewState, domain: TimelineViewState['time'] = null): Partial<TimelineViewState> {
-  return {
-    ...(!sameTime(before.time ?? domain, now.time ?? domain) && { time: before.time }),
-    ...(before.rowHeight !== now.rowHeight && { rowHeight: before.rowHeight }),
-    ...(before.topRowId !== now.topRowId && { topRowId: before.topRowId }),
-  };
 }

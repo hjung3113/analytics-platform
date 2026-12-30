@@ -1023,6 +1023,107 @@ it.each(['arrives', 'moved', 'missing', 'cleared', 'closed'])('waits to jump to 
   });
 });
 
+it.each(['time only', 'time across a hidden height step'] as const)('undoes Lot %s from wafer', async history => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  const zoom = () => key(compare(), '=', 'Equal');
+  const back = () => act(() => undo()?.click());
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.pitch()).toBe('40px');
+  });
+  zoom();
+  await available(true);
+  expect(frames.pitch()).toBe('40px');
+  if (history !== 'time only') {
+    act(() => {
+      for (const event of ['keydown', 'keyup']) {
+        compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+      }
+    });
+    await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeCloseTo(46));
+  }
+  click('wafer 비교');
+  await wait(() => expect(frames.pitch()).toBe('80px'));
+  await available(true);
+  if (history !== 'time only') {
+    zoom(); back();
+    await available(true);
+  }
+  back();
+  await available(false);
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.pitch()).toBe('80px');
+  });
+  click('Lot 비교');
+  await available(history !== 'time only');
+  if (history !== 'time only') back();
+  await wait(() => {
+    expect(frames.labels()).toContain('30초');
+    expect(frames.pitch()).toBe('40px');
+  });
+  await available(false);
+});
+
+it.each(['rows only', 'rows and time'] as const)('undoes a Lot step with %s in its owning mode', async parts => {
+  const frames = recordCompareFrames();
+  load(); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  await wait(() => expect(frames.pitch()).toBe('40px'));
+  if (parts === 'rows only') {
+    act(() => {
+      for (const event of ['keydown', 'keyup']) {
+        compare()?.dispatchEvent(new KeyboardEvent(event, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true }));
+      }
+    });
+  } else {
+    key(compare(), 'ArrowRight');
+    key(compare(), 'Enter');
+    key(compare(), 'Enter');
+  }
+  await available(true);
+  await wait(() => expect(parseFloat(frames.pitch() ?? '')).toBeGreaterThan(40));
+  click('wafer 비교');
+  await available(parts === 'rows and time');
+  if (parts === 'rows and time') act(() => undo()?.click());
+  await wait(() => expect(frames.pitch()).toBe('80px'));
+  click('Lot 비교');
+  await available(parts === 'rows only');
+  if (parts === 'rows only') act(() => undo()?.click());
+  await wait(() => {
+    expect(frames.pitch()).toBe('40px');
+    expect(frames.labels()).toContain('30초');
+  });
+});
+
+it('keeps the shared zoom and its step when the summary is read again', async () => {
+  const frames = recordCompareFrames();
+  let version = 'v1';
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => req.endpoint === 'mcc.summary'
+    ? accepted([{ ...pm, moduleName: 'PM1', moduleType: 'PM', from, to, version, motion: 'Purge', started: 3, busyMs: 9000 }])
+    : reply(req));
+  load(read, true); await open(); await selected();
+  const undo = () => [...compare()!.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.includes('되돌리기'));
+  const available = (enabled: boolean) => wait(() => expect(undo()?.getAttribute('aria-disabled')).toBe(String(!enabled)));
+  click('wafer 비교');
+  key(compare(), '=', 'Equal');
+  await available(true);
+  version = 'v2';
+  click('Reload synthetic summary');
+  await wait(() => expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.visitMotions')).toHaveLength(2));
+  await selected();
+  await available(true);
+  click('Lot 비교');
+  await available(true);
+  act(() => undo()?.click());
+  await available(false);
+  await wait(() => expect(frames.labels()).toContain('30초'));
+});
+
 it('starts each time basis whole and restores its own undo history', async () => {
   const frames = recordCompareFrames();
   load(); await open(); await selected();
