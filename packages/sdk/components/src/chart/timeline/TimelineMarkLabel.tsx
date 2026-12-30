@@ -73,7 +73,8 @@ export function TimelineMark({ ref, root, view, domain, input, watchGroup }: {
     const left = raster.origin / ratio, right = (raster.origin + raster.columns) / ratio;
     const x = (raster.origin + (column ?? Math.floor(raster.columns / 2))) / ratio;
     const middle = x + 0.5 / ratio;
-    const clearOnRight = middle - left <= right - middle;
+    // On the right wherever both fit there, so that it changes side only near the end.
+    const clearOnRight = Math.max(left, middle - LABEL_WIDTH / 2) + LABEL_WIDTH + BUTTON_WIDTH <= right;
     const labelLeft = Math.max(left + (clearOnRight ? 0 : BUTTON_WIDTH),
       Math.min(right - LABEL_WIDTH - (clearOnRight ? BUTTON_WIDTH : 0), middle - LABEL_WIDTH / 2));
     box.style.transform = `translateX(${labelLeft}px)`;
