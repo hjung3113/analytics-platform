@@ -197,8 +197,8 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
   const [lotNotice, setLotNotice] = useState<LotNotice>(null);
-  const retireLotNotice = () => setLotNotice(null);
-  const [jump, setJump] = useState<{ id: string; start: number; trigger: HTMLElement } | null>(null);
+  const retireLotNotice = useCallback(() => setLotNotice(null), []);
+  const [jump, setJump] = useState<{ id: string; lotSeed: string; start: number; trigger: HTMLElement } | null>(null);
   const currentJump = useRef<typeof jump>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
   const retireJump = useCallback(() => {
@@ -309,6 +309,10 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   }), [view, retireJump]);
   useLayoutEffect(() => {
     if (!jump) return;
+    if (!compare.lots.includes(jump.lotSeed)) {
+      retireJump();
+      return;
+    }
     // The workspace reveals and focuses its tab before the plot takes focus.
     const frame = requestAnimationFrame(() => {
       if (currentJump.current !== jump) return;
@@ -334,7 +338,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, m, parts, retireJump, setSelected, summary, view]);
+  }, [jump, compare.lots, m, parts, retireJump, setSelected, summary, view]);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
@@ -420,10 +424,9 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                 source={anchor ? firstSource : source} opening={!!anchor && firstSource.status === 'loading'}
                 sameLot={lotNotice === 'duplicate'}
                 summary={summary} owner={owner} domain={domain} onReloadSummary={refresh}
-                onChoose={() => { retireLotNotice(); retireJump(); }}
+                onChoose={retireJump}
                 onCompareAction={retireLotNotice}
                 onRemoveLot={seed => {
-                  retireLotNotice();
                   setCompare(current => withCompareLots(current, current.lots.filter(id => id !== seed)));
                 }}
                 onAdd={(id, barId) => {
@@ -443,8 +446,8 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                   });
                 }}
                 onJump={(bar, trigger) => {
+                  if (!compare.chosen || !('lotSeed' in compare.chosen)) return;
                   if (bar.end < domain[0] || bar.start >= domain[1]) return;
-                  retireLotNotice();
                   const target = Math.max(bar.start, domain[0]);
                   panels.show('timeline', { focus: true, restoreHidden: true, exitMaximize: true });
                   retireJump();
@@ -453,7 +456,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
                     const half = (to - from) / 2;
                     view.set({ time: [target - half, target + half] }, { by: 'person' });
                   }
-                  const intent = { id: bar.id, start: target, trigger };
+                  const intent = { id: bar.id, lotSeed: compare.chosen.lotSeed, start: target, trigger };
                   currentJump.current = intent;
                   setJump(intent);
                 }} />

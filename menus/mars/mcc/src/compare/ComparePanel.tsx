@@ -80,6 +80,9 @@ export default function ComparePanel({
   const views = { elapsed: { lot: elapsedLot, wafer: elapsedWafer }, aligned: { lot: alignedLot, wafer: alignedWafer } };
   const axisViews = views[align ? 'aligned' : 'elapsed'];
   const view = axisViews[mode];
+  useLayoutEffect(() => view.onMove(move => {
+    if (move.phase === 'start' && move.by === 'person') onCompareAction();
+  }), [view, onCompareAction]);
   const focusHome = useFocusHome<HTMLDivElement>();
   const chips = useRef<HTMLDivElement>(null);
   const addField = useRef<HTMLButtonElement>(null);
@@ -192,7 +195,6 @@ export default function ComparePanel({
   }, [cards, out]);
 
   const field = <K extends keyof CompareState>(name: K, value: CompareState[K]) => {
-    onCompareAction();
     setState(current => ({ ...current, [name]: value }));
   };
   const changeMode = (next: CompareState['mode']) => {
@@ -335,7 +337,6 @@ export default function ComparePanel({
   const outside = selectedBar && (selectedBar.end < domain[0] || selectedBar.start >= domain[1]);
   const firstOnly = rows.some(row => row.row) && !rows.some(row => row.row?.originIsEntry);
   const setWaferIncluded = (id: string, included: boolean) => {
-    onCompareAction();
     setState(current => {
       const next = new Set(current.out);
       if (included) next.delete(id);
@@ -369,7 +370,7 @@ export default function ComparePanel({
   const primaryResult = [leadResult, waferResult].filter(Boolean).join(' · ');
   const trailingResult = [entryNote, chosenExtreme, ...extremes.map(extreme => extreme.text)].filter(Boolean).join(' · ');
   const fullResult = [primaryResult, trailingResult].filter(Boolean).join(' · ');
-  return <div className="@container flex h-full min-h-0 flex-col" {...focusHome}>
+  return <div className="@container flex h-full min-h-0 flex-col" onClickCapture={onCompareAction} {...focusHome}>
     <div data-compare-controls className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-2 @max-[1100px]:flex-wrap @max-[1100px]:overflow-visible">
       <SegmentedRadio label={m('title')} value={mode} onChange={changeMode}
         options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
@@ -377,14 +378,10 @@ export default function ComparePanel({
       <SegmentedRadio label={m('timeBasis')} value={align ? 'align' : 'elapsed'} onChange={value => changeAxis(value === 'align')}
         options={(['elapsed', 'align'] as const).map(value => ({ value, label: m(value) }))} />
       <PanelOptions options={viewOptions} values={{ minMax }} onChange={(_, value) => field('minMax', value === true)} collapsed />
-      <div ref={chips} className="ms-auto flex min-w-0 items-center gap-1 @max-[1100px]:ms-0 @max-[1100px]:max-w-full @max-[1100px]:flex-wrap">
-        {mode === 'lot' ? cards.map(({ seed, label, rows: lotRows, lot }) => <Button key={seed} data-compare-chip={seed}
-          type="button" size="toolbar" variant="outline" className="min-w-0 shrink @max-[1100px]:max-w-full"
-          aria-label={m('remove', { name: label })} aria-description={lot.loading ? m('loading') : undefined}
-          title={label} onClick={() => onChip(seed, () => onRemoveLot(seed))}>
-          <span className="truncate @max-[1100px]:whitespace-normal @max-[1100px]:break-words">{lot.loading ? `${label} · ${m('loading')}` : lot.failed || lot.limited ? label :
-            m('lotCount', { lot: label, count: lotRows.filter(row => !out.has(row.id)).length })}</span> ×
-        </Button>) : <>
+      <div ref={chips} className={mode === 'lot'
+        ? 'ms-auto flex min-w-0 items-center gap-1 @max-[1100px]:ms-0 @max-[1100px]:max-w-full @max-[1100px]:flex-wrap'
+        : 'ms-auto flex min-w-0 items-center gap-1 overflow-x-auto @max-[1100px]:ms-0 @max-[1100px]:basis-full'}>
+        {mode === 'wafer' && <>
           {visible.slice(0, 2).map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
             type="button" size="toolbar" variant="outline" className="min-w-0 shrink @max-[1100px]:max-w-full"
             aria-label={m('remove', { name: label })} title={label} aria-description={missing ? m('readMissing') : undefined}
@@ -404,6 +401,16 @@ export default function ComparePanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </>}
+        {cards.filter(({ lot }) => mode === 'lot' || lot.loading).map(({ seed, label, rows: lotRows, lot }) => <Button
+          key={seed} data-compare-chip={seed} type="button" size="toolbar" variant="outline"
+          className={mode === 'lot' ? 'min-w-0 shrink @max-[1100px]:max-w-full' : 'shrink-0'}
+          aria-label={m('remove', { name: label })} aria-description={lot.loading ? m('loading') : undefined}
+          title={label} onClick={() => onChip(seed, () => onRemoveLot(seed))}>
+          <span className={mode === 'lot' ? 'truncate @max-[1100px]:whitespace-normal @max-[1100px]:break-words' : 'whitespace-nowrap'}>
+            {lot.loading ? `${label} · ${m('loading')}` : lot.failed || lot.limited ? label :
+              m('lotCount', { lot: label, count: lotRows.filter(row => !out.has(row.id)).length })}
+          </span> ×
+        </Button>)}
         {canAddSelection && <Button ref={mode === 'lot' ? addField : undefined} type="button" variant="outline"
           size="toolbar" onClick={() => onAdd(source.visit.visitId, source.barId)}>{m(addLotKey)}</Button>}
         {knownVisits.length > 0 && <Popover open={findOpen} onOpenChange={setFindOpen}>
@@ -501,7 +508,11 @@ export default function ComparePanel({
           {layers.outOfOrder.size > 0 && <> · {m('otherOrder', { count: layers.outOfOrder.size })}</>}
           {layers.omitted > 0 && <> · {m('omittedBars', { count: layers.omitted })}</>}
         </>}
-        onSelectBar={id => choose(id === null ? null : readCompareTimelineId(id))}
+        onSelectBar={id => {
+          // Timeline also selects bars directly from the keyboard.
+          onCompareAction();
+          choose(id === null ? null : readCompareTimelineId(id));
+        }}
         formatTick={seconds} formatTimes={align ? () => '' : (from, to) => `${seconds(from)} – ${seconds(to)}`}
         ticks={ticks} rowHeader={!align && m(firstOnly ? 'fromFirst' : 'fromEntry')}
         describeBar={id => {

@@ -1052,7 +1052,7 @@ it('names both Lots immediately and shows which Lot is still reading Motions', a
   await wait(() => expect(!!finish).toBe(true));
   await wait(() => {
     expect(named('Lot A · L1 제거')?.textContent).toContain('Lot A · L1');
-    expect(named('Lot B · L2 제거')?.textContent).toContain('L2 · 읽는 중');
+    expect(named('Lot B · L2 제거')?.textContent ?? '').toContain('L2 · 읽는 중');
     headingHas('Lot A · L1', '중앙 2초 (1/2)');
   });
   await act(async () => finish?.());
@@ -1226,3 +1226,93 @@ it('names the Timeline table’s wafer column and identifies both Lots only when
       .toEqual(['Lot A · L1 · W1', 'Lot A · L1 · W2', 'Lot B · L2 · W3']);
   });
 });
+
+it('shows the pending Lot in wafer mode through separate name and Motion reads', async () => {
+  const frames = recordCompareFrames();
+  let finishNames: (() => void) | undefined;
+  let finishMotions: (() => void) | undefined;
+  load(req => {
+    if (req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third') {
+      return new Promise(resolve => { finishNames = () => { void reply(req).then(resolve); }; });
+    }
+    if (req.endpoint === 'mcc.visitMotions' && (req.params as { visitIds: string[] }).visitIds.includes('third')) {
+      return new Promise(resolve => { finishMotions = () => { void reply(req).then(resolve); }; });
+    }
+    return reply(req);
+  });
+  await open(); await selected(); click('wafer 비교');
+  await wait(() => expect(frames.positions('2초').length).toBeGreaterThan(0));
+  const row = frames.positions('2초')[0];
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  const pending = () => {
+    expect(named('Lot B · L2 제거')?.textContent ?? '').toContain('Lot B · L2 · 읽는 중');
+    seen('W1 · 2초');
+    expect(frames.positions('2초')).toContain(row);
+  };
+  await wait(() => { expect(!!finishNames).toBe(true); pending(); });
+  expect(!!finishMotions).toBe(false);
+  await act(async () => finishNames?.());
+  await wait(() => { expect(!!finishMotions).toBe(true); pending(); });
+  click('다음 Motion');
+  await wait(() => seen('PM 1번째 방문 · Purge 2번째'));
+  await act(async () => finishMotions?.());
+  await wait(() => {
+    expect(!!named('Lot B · L2 제거')).toBe(false);
+    expect(frames.positions('2초')).toContain(row);
+    seen('wafer 3장');
+  });
+});
+
+it.each(['table', 'fold', 'zoom', 'pan', 'pending table', 'pending fold', 'pending zoom', 'pending pan'] as const)(
+  'retires a duplicate Lot action on comparison %s',
+  async action => {
+    const notice = '이미 넣은 Lot입니다.';
+    const pending = action.startsWith('pending');
+    let finish: (() => void) | undefined;
+    recordCompareFrames();
+    load(req => {
+      if (pending && req.endpoint === 'mcc.lotVisits' && (req.params as { visitId: string }).visitId === 'third') {
+        return new Promise(resolve => {
+          finish = () => resolve(accepted(packColumnarRows([visits[0]!, { ...visits[2]!, lotId: 'L1' }], {
+            dictionary: MCC_WAFER_VISITS_DICTIONARY,
+          })));
+        });
+      }
+      return reply(req);
+    });
+    await open(); await selected();
+    if (action.endsWith('pan')) key(compare(), '=', 'Equal');
+    if (pending) {
+      await chooseLastInTimeline(); await addLotFromTimeline();
+      await wait(() => expect(!!finish).toBe(true));
+      expect(host.textContent?.includes(notice)).toBe(false);
+    } else {
+      chooseFirstLotAgain();
+      await wait(() => seen(notice));
+    }
+    if (action.endsWith('table')) {
+      act(() => host.querySelector<HTMLButtonElement>('button:not([disabled])[aria-label="표로 보기"]')?.click());
+      await wait(() => expect(!!compare()?.querySelector('table')).toBe(true));
+    } else if (action.endsWith('fold')) {
+      const heading = [...compare()!.querySelectorAll<HTMLButtonElement>('button[aria-expanded="true"]')]
+        .find(button => button.getAttribute('aria-label')?.includes('L1'));
+      expect(!!heading).toBe(true);
+      act(() => heading?.click());
+      await wait(() => expect(heading?.getAttribute('aria-expanded')).toBe('false'));
+    } else if (action.endsWith('zoom')) {
+      key(compare(), '=', 'Equal');
+    } else {
+      const wheel = new WheelEvent('wheel', { shiftKey: true, deltaY: 100, bubbles: true, cancelable: true });
+      act(() => compare()?.querySelector('canvas[role="img"]')?.dispatchEvent(wheel));
+      expect(wheel.defaultPrevented).toBe(true);
+    }
+    if (pending) {
+      await act(async () => finish?.());
+      await wait(() => expect(!!named('L1 제거')).toBe(true));
+    }
+    await wait(() => expect(host.textContent?.includes(notice)).toBe(false));
+    await chooseLastInTimeline();
+    chooseFirstLotAgain();
+    await wait(() => seen(notice));
+  },
+);
