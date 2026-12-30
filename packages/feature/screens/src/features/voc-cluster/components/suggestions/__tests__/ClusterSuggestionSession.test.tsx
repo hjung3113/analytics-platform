@@ -1,3 +1,4 @@
+import { setLastFocusHolder } from '@ap/ui';
 import { type HostNotice, type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import {
   confirmVocClusterSuggestionRequestSchema,
@@ -451,6 +452,53 @@ it('focuses a restored row only after it arrives in a subsequent read', async ()
     await client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
   });
   expect(await screen.findByRole('button', { name: /VOC-12/ })).toHaveFocus();
+});
+
+it('keeps an already-focused hold after a press while a restored row is pending', async () => {
+  const { client } = mount();
+  postResponse = async (path) => {
+    items = [];
+    return path.endsWith('/discard')
+      ? json({
+          id: pair.id,
+          revision: 4,
+          discarded_at: new Date().toISOString(),
+          undo_until: new Date(Date.now() + 300000).toISOString(),
+        })
+      : json({ id: pair.id, revision: 5 });
+  };
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /VOC-12/ }));
+    fireEvent.click(screen.getByRole('button', { name: '기각' }));
+    const undo = await screen.findByRole('button', { name: '되돌리기' });
+    undo.focus();
+    // jsdom skips blur when React detaches the focused row.
+    const list = undo.parentElement?.parentElement;
+    if (!list) throw new Error('The undo row must be mounted in the suggestion list');
+    const removeChild = list.removeChild.bind(list);
+    const detach = vi.spyOn(list, 'removeChild').mockImplementation(node => {
+      if (node.contains(undo)) undo.blur();
+      return removeChild(node);
+    });
+    fireEvent.click(undo);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument(),
+    );
+    detach.mockRestore();
+    await waitFor(() => expect(outside).toHaveFocus());
+    fireEvent.mouseDown(outside);
+    items = [{ ...pair, revision: 5 }];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
+    });
+    await screen.findByRole('button', { name: /VOC-12/ });
+    expect(outside).toHaveFocus();
+  } finally {
+    remove();
+    outside.remove();
+  }
 });
 
 it('expires while restore is pending and uses a bounded focus fallback if the restored row stays absent', async () => {

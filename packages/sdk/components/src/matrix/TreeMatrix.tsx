@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { MatrixCell, MatrixColumn, MatrixEmphasisRule, MatrixNode, MatrixWindow } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { Button, cn, useHorizontalOverflow, useImeEnterGuard } from '@ap/ui';
+import { Button, cn, useHorizontalOverflow, useImeEnterGuard, listenForFocusClaim } from '@ap/ui';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useRegisterPageBound } from '../pageFlow';
 import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize } from '../table/tableSize';
@@ -189,11 +189,10 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
   useEffect(() => { requested.current = null; }, [offset, generation, nodes]);
   useEffect(() => {
     if (!pending) return;
-    const cancelOutsideFocus = (event: FocusEvent) => {
-      if (event.target instanceof Node && !viewport.current?.contains(event.target)) setPending(null);
+    const cancelOutsideFocus = (target: Element) => {
+      if (!viewport.current?.contains(target)) setPending(null);
     };
-    document.addEventListener('focusin', cancelOutsideFocus);
-    return () => document.removeEventListener('focusin', cancelOutsideFocus);
+    return listenForFocusClaim(document, cancelOutsideFocus);
   }, [pending]);
   useEffect(() => {
     if (!pending) return;

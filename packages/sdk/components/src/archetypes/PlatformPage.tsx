@@ -297,7 +297,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       }
       const active = document.activeElement;
-      yieldFocus.current = active instanceof HTMLElement && !isFocusUnclaimed() ? active : null;
+      yieldFocus.current = active instanceof HTMLElement && !isFocusUnclaimed() && band.contains(active) ? active : null;
       setHeaderYield(next.yielded);
     };
     measureRef.current = measure;

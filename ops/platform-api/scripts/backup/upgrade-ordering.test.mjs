@@ -17,8 +17,8 @@ import {
   COMPOSE_TAKEN,
   LIB,
   MIGRATE_RUN,
-  OPS,
   RAISE,
+  RELEASE_COMPOSE,
   RESTORE,
   ROLE_SECRET,
   SECRET,
@@ -84,7 +84,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.ok(!r.err.includes(RAISE), 'no printed command carries it');
     }
     // backup.sh and restore.sh start services too; the compose files would hand it to every start.
-    for (const file of [BACKUP, RESTORE, LIB, COMPOSE, join(OPS, 'docker-compose.release.yml')])
+    for (const file of [BACKUP, RESTORE, LIB, COMPOSE, RELEASE_COMPOSE])
       assert.ok(!readFileSync(file, 'utf8').includes(RAISE), file);
   });
   test('a job queue schema the migration moved: the going-back output names the statement for the previous backend', () => {

@@ -1,3 +1,4 @@
+import { setLastFocusHolder } from '@ap/ui';
 import { act, cleanup, fireEvent, render as renderBase, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -215,6 +216,35 @@ describe('log lifecycle screens', () => {
     expect(status).toBeVisible();
     expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
     expect(screen.getByRole('button', { name: '개발 건 관리' })).toHaveFocus();
+  });
+
+  it.each(['hold', 'move'])('preserves kickoff recovery only while outside focus is a %s', async kind => {
+    let resolveWrite!: (result: WriteResult) => void;
+    run.mockReturnValueOnce(new Promise<WriteResult>(resolve => { resolveWrite = resolve; }));
+    const registered: Project = { ...project, stage: 'registered', openRound: null, version: '7' };
+    const kickoff: Project = { ...registered, stage: 'kickoff', version: '8' };
+    const navigate = vi.fn();
+    const workspace = (current: Project, pending = false) => {
+      const viewProps = props({ roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } });
+      viewProps.api.useAction = () => ({ pending, run });
+      return <MenuQueryHost navigate={navigate}><ProjectScreen {...viewProps} projectId={ID} /></MenuQueryHost>;
+    };
+    const outside = document.body.appendChild(document.createElement('button'));
+    const remove = setLastFocusHolder(() => outside);
+    try {
+      const view = renderBase(workspace(registered));
+      const start = screen.getByRole('button', { name: '착수 시작' });
+      start.focus();
+      await userEvent.setup().keyboard('{Enter}');
+      if (kind === 'hold') {
+        start.blur();
+        view.rerender(workspace(registered, true));
+        await waitFor(() => expect(outside).toHaveFocus());
+      } else outside.focus();
+      await act(async () => { resolveWrite({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' }); });
+      view.rerender(workspace(kickoff));
+      expect(kind === 'hold' ? screen.getByRole('button', { name: '개발 건 관리' }) : outside).toHaveFocus();
+    } finally { remove(); outside.remove(); }
   });
 
   it('returns focus to the workspace if a successful kickoff cannot refresh it', async () => {
