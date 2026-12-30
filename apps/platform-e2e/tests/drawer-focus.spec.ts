@@ -269,7 +269,7 @@ test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초�
     for (const goes of [false, true]) test(`읽는 동안 가려진 본문의 컨트롤이 ${goes ? '사라져도' : '남아도'} 답이 오면 선택된 탭이 받는다`, async ({ page }) => {
       await page.getByRole('button', { name: '본문 동작', exact: true }).focus();
       await press(page, '조회 전환');
-      await expect(page.locator('body')).toBeFocused();
+      await expect(page.getByRole('dialog')).toBeFocused();
       if (goes) await press(page, '본문 동작 전환');
       await press(page, '조회 전환');
       await expect(page.getByRole('tab', { selected: true })).toBeFocused();
