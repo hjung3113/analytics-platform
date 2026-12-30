@@ -463,3 +463,52 @@ it('keeps the value of identical simultaneous occurrences without assigning eith
       .toEqual([{ kind: 'value', ms: 10, count: 1 }, { kind: 'value', ms: 10, count: 1 }]);
   }
 });
+
+describe('route search budget', () => {
+  const visit = { visitId: 'bounded', waferName: null, lotId: null, enteredAt: 0, enteredState: 'known',
+    leftAt: 500, leftState: 'known' } as const;
+  const pumping = { id: 'prefix', start: 10, end: 20, moduleId: 'LL1', motion: 'Pumping',
+    fromId: null, toId: null, type: 'bar' as const };
+  const motion = { id: 'suffix', start: 480, end: 490, moduleId: 'LL1', motion: 'Vent',
+    fromId: null, toId: null, type: 'bar' as const };
+  const legs = [['LL1', 'PM1'], ['PM1', 'LL1'], ['LL1', 'PM2'], ['PM2', 'LL1']] as const;
+  function cycles(count: number) {
+    return [pumping, ...Array.from({ length: count }, (_, i) => legs.map(([fromId, toId], j) => ({
+      id: `leg-${i}-${j}`, start: 30 + i, end: 30 + i, moduleId: 'VTM1', motion: 'Get',
+      fromId, toId, type: 'bar' as const,
+    }))).flat(), motion];
+  }
+  const pumpingPlace = { moduleType: 'LL', visit: 1, motion: 'Pumping', occurrence: 1 };
+  function check(count: number, cutoff: number | null) {
+    const facts = cycles(count);
+    for (const records of [facts, facts.map((fact, i) => ({ ...fact, id: `reverse-${facts.length - i}` })).reverse()]) {
+      const published = publishVisitMotions([{ row: visit, lock: 'LL1', bars: records }], () => []);
+      const holes = published.flatMap(fact => fact.type === 'unknown' ? [{ from: fact.start, to: fact.end }] : []);
+      expect(holes).toEqual(cutoff === null ? [] : [{ from: cutoff, to: 500 }]);
+      for (const row of [buildRow({ ...visit, bars: records, holes: [] }, [], MODULE_TYPES),
+        buildRow({ ...visit, bars: records, holes }, [], MODULE_TYPES)]) {
+        expect(row.bars.find(bar => bar.start === 10)?.place).toEqual(pumpingPlace);
+        expect(compareValueOfRow(row, pumpingPlace, 'same-place')).toEqual({ kind: 'value', ms: 10, count: 1 });
+        if (cutoff !== null) expect(row.bars.filter(bar => bar.start >= cutoff).every(bar => bar.place === null)).toBe(true);
+        expect(compareValueOfRow(row, { ...pumpingPlace, visit: 3, motion: 'Vent' }, 'same-place'))
+          .toEqual(cutoff === null ? { kind: 'value', ms: 10, count: 1 } : { kind: 'unknown' });
+      }
+    }
+  }
+  it('keeps the facts agreed by two complete routes', () => check(1, null));
+  it('keeps the known prefix and publishes uncertainty from the first ambiguous moment when route choices multiply', () => check(11, 30));
+});
+
+it('bounds candidate scans when 200 simultaneous transfers cannot form a complete route', () => {
+  let reads = 0;
+  const bars = Array.from({ length: 200 }, (_, i) => ({
+    id: `dead-end-${i}`, start: 30, end: 31, moduleId: 'VTM1', motion: 'Get',
+    get fromId() { reads++; return 'LL1'; },
+    toId: `PM${i}`,
+  }));
+  const row = buildRow({ visitId: 'dead-ends', lotId: null, enteredAt: 0, enteredState: 'known',
+    leftAt: 40, leftState: 'known', bars, holes: [] }, [], MODULE_TYPES);
+  expect(reads).toBeLessThan(10_000);
+  expect(row.gaps).toEqual([{ from: 30, to: 40 }]);
+  expect(row.bars.every(bar => bar.place === null)).toBe(true);
+});

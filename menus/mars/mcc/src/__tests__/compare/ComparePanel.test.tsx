@@ -1117,3 +1117,42 @@ it('uses the same Motion and timeline wording in the comparison controls', async
   click('시작 맞춤');
   await wait(() => seen('동작 시간만 표시 · 이동·대기 제외 · 빈칸은 시작 위치를 맞춘 간격'));
 });
+
+it('puts the result and jump in one lane and opens the complete result from either input', async () => {
+  load(); await open(); await selected();
+  const result = host.querySelector<HTMLButtonElement>('[data-compare-result] button');
+  const jump = named('시간선에서 보기');
+  expect(result?.closest('[data-compare-result]')?.parentElement).toBe(jump?.parentElement);
+  expect(jump?.parentElement).not.toBe(host.querySelector('[data-compare-motion]'));
+  act(() => result?.click());
+  await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toBe(result?.title));
+  key(document.querySelector<HTMLElement>('[role="dialog"]'), 'Escape');
+  await wait(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  act(() => result?.focus());
+  // jsdom does not activate native buttons from a dispatched key event.
+  expect(document.activeElement).toBe(result);
+  expect(result?.getAttribute('aria-label')).toBe(result?.title);
+});
+
+it('names the Timeline table’s wafer column and identifies both Lots only when present', async () => {
+  recordCompareFrames();
+  load(); await open(); await selected();
+  const table = () => compare()?.querySelector('table');
+  const tableToggle = () => host.querySelector<HTMLButtonElement>('button:not([disabled])[aria-label="표로 보기"]');
+  await wait(() => expect(tableToggle()).toBeTruthy());
+  act(() => tableToggle()?.click());
+  await wait(() => {
+    expect(table()?.tHead?.rows[0]?.cells[0]?.textContent).toBe('wafer');
+    expect([...table()?.tBodies[0]?.rows ?? []].map(row => row.cells[0]?.textContent)).toEqual(['W1', 'W2']);
+  });
+  await chooseLastInTimeline(); await addLotFromTimeline();
+  await wait(() => {
+    expect([...table()?.tBodies[0]?.rows ?? []].map(row => row.cells[0]?.textContent))
+      .toEqual(['Lot A · L1 · W1', 'Lot A · L1 · W2', 'Lot B · L2 · W3']);
+  });
+  click('wafer 비교');
+  await wait(() => {
+    expect([...table()?.tBodies[0]?.rows ?? []].map(row => row.cells[0]?.textContent).sort())
+      .toEqual(['Lot A · L1 · W1', 'Lot A · L1 · W2', 'Lot B · L2 · W3']);
+  });
+});

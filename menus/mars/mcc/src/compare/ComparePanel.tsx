@@ -105,6 +105,9 @@ export default function ComparePanel({
     return [{ seed, group, letter, name, label, lot, rows }];
   }), [visibleSeeds, lots, knownVisits, m]);
   const all = useMemo(() => cards.flatMap(card => card.rows), [cards]);
+  const tableRowLabels = useMemo(() => cards.length === 2 ? new Map(cards.flatMap(card =>
+    card.rows.map(row => [compareTimelineRowId(row.id), m('waferInLot', { lot: card.label, wafer: row.label })] as const),
+  )) : undefined, [cards, m]);
   const byId = useMemo(() => new Map(all.map(row => [row.id, row])), [all]);
   const activeLot = chosen && 'lotSeed' in chosen ? cards.find(card => card.seed === chosen.lotSeed) : undefined;
   const selectedRow = chosen && 'visitId' in chosen ? activeLot?.rows.find(row => row.id === chosen.visitId) : undefined;
@@ -437,30 +440,32 @@ export default function ComparePanel({
             </DropdownMenuSub>)}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {fullResult && <div data-compare-result className="min-w-min flex-1 @max-[1100px]:w-full @max-[1100px]:min-w-0 @max-[1100px]:flex-none">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="toolbar" className="w-full justify-start @max-[1100px]:h-auto @max-[1100px]:min-h-7"
-                title={fullResult} aria-label={fullResult}>
-                <span className="flex min-w-0 flex-1 items-center @max-[1100px]:flex-wrap">
-                  {primaryResult && <span className="shrink-0 whitespace-nowrap text-xs @max-[1100px]:max-w-full @max-[1100px]:whitespace-normal @max-[1100px]:break-words @max-[1100px]:text-start">
-                    {leadResult && <strong>{leadResult}</strong>}
-                    {leadResult && waferResult && ' · '}{waferResult}
-                  </span>}
-                  {trailingResult && <span className="@container min-w-0 flex-1">
-                    <span className="hidden truncate ps-1 text-start text-xs @min-[2rem]:block">
-                      {primaryResult && ' · '}{trailingResult}
-                    </span>
-                  </span>}
-                </span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" aria-label={m('fullResult')}><p className="break-words text-xs">{fullResult}</p></PopoverContent>
-          </Popover>
+        {(fullResult || selectedBar || outside) && <div className="flex min-w-min flex-1 items-center gap-1 @max-[1100px]:min-w-0 @max-[1100px]:basis-full">
+          {fullResult && <div data-compare-result className="min-w-min flex-1 @max-[1100px]:min-w-0">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="toolbar" className="w-full justify-start"
+                  title={fullResult} aria-label={fullResult}>
+                  <span className="flex min-w-0 flex-1 items-center">
+                    {primaryResult && <span className="shrink-0 whitespace-nowrap text-xs @max-[1100px]:max-w-full @max-[1100px]:truncate @max-[1100px]:text-start">
+                      {leadResult && <strong>{leadResult}</strong>}
+                      {leadResult && waferResult && ' · '}{waferResult}
+                    </span>}
+                    {trailingResult && <span className="@container min-w-0 flex-1">
+                      <span className="hidden truncate ps-1 text-start text-xs @min-[2rem]:block">
+                        {primaryResult && ' · '}{trailingResult}
+                      </span>
+                    </span>}
+                  </span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" aria-label={m('fullResult')}><p className="break-words text-xs">{fullResult}</p></PopoverContent>
+            </Popover>
+          </div>}
+          {selectedBar && !outside && <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
+            onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
+          {outside && <span className="ms-auto">{m('outside')}</span>}
         </div>}
-        {selectedBar && !outside && <Button type="button" className="ms-auto shrink-0" variant="link" size="toolbar"
-          onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
-        {outside && <span className="ms-auto">{m('outside')}</span>}
       </div>
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{m(sourceMessage[source.status])}
         {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
@@ -507,7 +512,7 @@ export default function ComparePanel({
           return [row?.label, module, name, !rowValueRepeatsDuration && time, exact !== time && m('exactDuration', { time: exact })]
             .filter(Boolean).join(' · ');
         }} describeBarAsName leastSpan={1_000} fill
-        showBarTable={place ? { rowValuesHeading: placeText(place) } : false} showSelectionSummary={false} />
+        showBarTable={place ? { rowValuesHeading: placeText(place), rowHeading: m('waferHeading'), rowLabels: tableRowLabels } : false} showSelectionSummary={false} />
     </div>}
     {!rows.length && lots.some(lot => lot.loading) && <LoadingBlock />}
   </div>;

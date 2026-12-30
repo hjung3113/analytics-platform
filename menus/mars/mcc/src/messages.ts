@@ -76,6 +76,8 @@ export const MCC_COMPARE_MESSAGES = {
   lotLimited: { ko: '이 Lot에 비교할 기록이 너무 많습니다.', en: 'This Lot has too many records to compare.' },
   retry: { ko: '다시 시도', en: 'Retry' },
   lotUnknown: { ko: 'Lot 모름', en: 'Unknown Lot' },
+  waferHeading: { ko: 'wafer', en: 'Wafer' },
+  waferInLot: { ko: '{lot} · {wafer}', en: '{lot} · {wafer}' },
   waferUnknown: { ko: 'wafer 이름 모름', en: 'Unknown wafer name' },
   entryUnknown: { ko: '들어온 시각 모름', en: 'Entry time unknown' },
   entryUnknownShort: { ko: '시각 모름', en: 'Time unknown' },

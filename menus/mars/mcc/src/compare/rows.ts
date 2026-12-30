@@ -174,9 +174,8 @@ export function buildCompareRow(
   input: CompareWaferInput, notKnown: readonly CompareNotKnownInterval[],
   moduleTypeOf: Readonly<Record<string, string>>,
 ): CompareRow {
-  const orders = orderWaferRoute([...new Map(input.bars.map(bar => [bar.id, bar])).values()]);
-  const first = buildOrderedRow(input, orders.next().value ?? [], notKnown, moduleTypeOf);
-  const next = orders.next();
+  const { orders, unknownFrom } = orderWaferRoute([...new Map(input.bars.map(bar => [bar.id, bar])).values()]);
+  const first = buildOrderedRow(input, orders[0] ?? [], notKnown, moduleTypeOf, unknownFrom);
   // Identical records can fill known occurrences, but no observable fact assigns either ID to one of them.
   const firstByFact = new Map<string, string>();
   const interchangeable = new Set<string>();
@@ -193,13 +192,9 @@ export function buildCompareRow(
       interchangeable.add(bar.id);
     }
   }
-  if (next.done && !interchangeable.size) return first;
+  if (orders.length === 1 && !interchangeable.size) return first;
 
-  const interpretations = [first];
-  if (!next.done) {
-    interpretations.push(buildOrderedRow(input, next.value, notKnown, moduleTypeOf));
-    for (const order of orders) interpretations.push(buildOrderedRow(input, order, notKnown, moduleTypeOf));
-  }
+  const interpretations = [first, ...orders.slice(1).map(order => buildOrderedRow(input, order, notKnown, moduleTypeOf))];
   const places = interpretations.map(row => new Map(row.bars.map(bar => [bar.id, bar.place && placeKey(bar.place)])));
   const bars = first.bars.map(bar => {
     if (!bar.place) return bar;
@@ -220,7 +215,7 @@ export function buildCompareRow(
 
 function buildOrderedRow(
   input: CompareWaferInput, bars: readonly CompareBarInput[], notKnown: readonly CompareNotKnownInterval[],
-  moduleTypeOf: Readonly<Record<string, string>>,
+  moduleTypeOf: Readonly<Record<string, string>>, unknownFrom: number | null = null,
 ): CompareRow {
   const entry = input.enteredState === 'known' ? input.enteredAt : null;
   const exit = input.leftState === 'known' ? input.leftAt : null;
@@ -232,7 +227,9 @@ function buildOrderedRow(
   for (const hole of input.holes) {
     if (hole.from < hole.to) uncertain.push({ ...hole, kind: 'unknown', moduleId: null });
   }
-  const { stays: draft, brokenAt } = splitStays(bars, from, to, exit !== null);
+  if (unknownFrom !== null) uncertain.push({ from: unknownFrom, to: endMs ?? unknownFrom, kind: 'unknown', moduleId: null });
+  const confirmed = unknownFrom === null ? bars : bars.filter(bar => bar.start < unknownFrom);
+  const { stays: draft, brokenAt } = splitStays(confirmed, from, to, exit !== null && unknownFrom === null);
   const { stayed, cutoff, gaps, hiddenMotions } = waferUncertainty(draft, brokenAt, uncertain, {
     from: Math.min(entry ?? Infinity, bars[0]?.start ?? Infinity), to: endMs ?? -Infinity,
   });

@@ -4518,3 +4518,29 @@ it('uses a thicker solid outline to distinguish a maximum even on an 8 px row', 
   expect(marks?.filter(([op]) => op === '=lineWidth')).toEqual([['=lineWidth', 1], ['=lineWidth', 2], ['=lineWidth', 1]]);
   expect(marks).toContainEqual(['setLineDash', [4, 3]]);
 });
+
+it.each([
+  { selectedBarId: 'b', offset: 12, shrunk: 48 },
+  { selectedBarId: 'b', offset: 76, shrunk: 76 },
+  { selectedBarId: null, offset: 12, shrunk: 12 },
+])('preserves the vertical place across repeated viewport changes ($selectedBarId at $offset)', ({ selectedBarId, offset, shrunk }) => {
+  const basis: TimelineRows = {
+    rows: Array.from({ length: 8 }, (_, i) => ({ id: 'r' + i, label: 'Row ' + i })),
+    placements: new Map([['k', { row: Uint32Array.of(0, 2, 7) }]]),
+  };
+  const view = new TimelineViewStore();
+  const props = { view, rows: basis, selectedBarId, keepSelectedRowOnResize: true };
+  const { rerender } = shown({ ...props, height: HEADER_HEIGHT + 72 });
+  const scroller = region().querySelector('.overflow-y-auto')!;
+  scroller.scrollTop = offset;
+  fireEvent.scroll(scroller);
+  flush();
+  const resize = (height: number, expected: number) => {
+    rerender(tree({ ...props, height: HEADER_HEIGHT + height }));
+    flush();
+    expect(scroller.scrollTop).toBe(expected);
+  };
+  resize(24, shrunk);
+  resize(72, shrunk);
+  resize(24, shrunk);
+});

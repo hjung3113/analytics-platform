@@ -96,7 +96,7 @@ export type TimelineProps = {
   /** Optional text inside bars, indexed by the paint palette. Omit an entry to leave those bars unlabelled. */
   barLabels?: readonly (string | undefined)[];
   /** Expose the accessible table in the toolbar. Pass a heading to show one entry per Timeline row, using the full row value. Defaults to the bar table. */
-  showBarTable?: boolean | { rowValuesHeading: string };
+  showBarTable?: boolean | { rowValuesHeading: string; rowHeading?: string; rowLabels?: ReadonlyMap<string, string> };
   /** When the plot shrinks, keep the selected row visible if its bar was visible before the resize. */
   keepSelectedRowOnResize?: boolean;
   formatTick?: (time: number) => string;
@@ -407,7 +407,8 @@ export function Timeline(props: TimelineProps) {
     if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
   }
 
-  const rowValuesHeading = typeof props.showBarTable === 'object' ? props.showBarTable.rowValuesHeading : undefined;
+  const valueTable = typeof props.showBarTable === 'object' ? props.showBarTable : undefined;
+  const rowValuesHeading = valueTable?.rowValuesHeading;
   const rowsInTable = useMemo(() => table && rowValuesHeading !== undefined ? rows.rows.filter(row => !row.spacer) : [],
     [table, rowValuesHeading, rows.rows]);
   // The bars and the times without them, by start: what the picture shows is all in here.
@@ -421,14 +422,14 @@ export function Timeline(props: TimelineProps) {
     const found: (TimelineBar | EmptyTime)[] = bars;
     return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
   }, [table, rowValuesHeading, layout, empty, fold]);
-  const columns = rowValuesHeading !== undefined ? [{ label: m('timelineRow') }, { label: rowValuesHeading }] : [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
+  const columns = rowValuesHeading !== undefined ? [{ label: valueTable?.rowHeading ?? m('timelineRow') }, { label: rowValuesHeading }] : [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
     { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true },
   ]), { label: m('timelineCategory') }, ...(!props.formatTimes ? [{ label: m('intervalColLength'), numeric: true, nowrap: true }] : [])];
   const tableTimes = (from: number, to: number) => props.formatTimes ? [timesText(from, to)] : [timeText(from), timeText(to)];
   const tableRows = (from: number, to: number) => rowValuesHeading !== undefined
     ? rowsInTable.slice(from, to).map(({ id, label }) => {
       const value = props.rowValues?.of.get(id);
-      return { key: id, cells: [label, value ? [value.text, value.annotation?.text].filter(Boolean).join(' · ') : '—'] };
+      return { key: id, cells: [valueTable?.rowLabels?.get(id) ?? label, value ? [value.text, value.annotation?.text].filter(Boolean).join(' · ') : '—'] };
     })
     : lines.slice(from, to).map((line, place) => {
       if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), ...tableTimes(line.from, line.to), emptyNames[line.kind], ...(!props.formatTimes ? [durationText(line.to - line.from)] : [])] };

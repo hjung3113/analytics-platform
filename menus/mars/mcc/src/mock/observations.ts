@@ -114,7 +114,14 @@ export function publishVisitMotions(
     }
     let agreedHoles: { start: number; end: number }[] | undefined;
     let endOfVisit = -Infinity;
-    for (const order of orderWaferRoute(bars, enteredAt === null ? null : lock)) {
+    const { orders, unknownFrom } = orderWaferRoute(bars);
+    // A known entry can constrain the first move when reporting holes. Use the same search
+    // and cutoff as the comparison, whose visit reply does not carry the entry module.
+    const fromEntry = unknownFrom === null && enteredAt !== null && orders.length > 1
+      ? orders.filter(order => order.find(bar => bar.start === order[0]?.start &&
+        bar.fromId !== null && bar.toId !== null)?.fromId === lock)
+      : [];
+    for (const order of fromEntry.length ? fromEntry : orders) {
       let lastModule = enteredAt === null ? null : lock;
       let lastEnd = enteredAt ?? -Infinity;
       const holes: { start: number; end: number }[] = [];
@@ -125,8 +132,15 @@ export function publishVisitMotions(
           lastEnd = end;
         }
       };
-      for (const bar of order) observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
-      if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
+      for (const bar of order) {
+        if (unknownFrom !== null && bar.start >= unknownFrom) break;
+        observe(bar.fromId ?? bar.moduleId, bar.start, bar.toId ?? bar.moduleId, bar.end);
+      }
+      if (unknownFrom !== null) {
+        const end = bars.reduce((last, bar) => Math.max(last, bar.end), leftAt ?? unknownFrom);
+        holes.push({ start: unknownFrom, end });
+        lastEnd = end;
+      } else if (leftAt !== null) observe(lock, leftAt, lock, leftAt);
       endOfVisit = Math.max(endOfVisit, lastEnd);
       agreedHoles = agreedHoles === undefined ? holes : agreedHoles.flatMap(a => holes.flatMap(b => {
         const start = Math.max(a.start, b.start), end = Math.min(a.end, b.end);
