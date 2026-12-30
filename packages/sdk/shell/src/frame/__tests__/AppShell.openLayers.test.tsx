@@ -16,9 +16,10 @@ const registry = createRegistry({
     requiresScope: false, context: noContext, pageType: 'overview' as const, features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }],
 });
 
-type Case = { drawn: 'inside' | 'from outside'; hosted?: boolean; opener?: boolean; together?: boolean; stays?: boolean };
+type Case = { drawn: 'inside' | 'from outside'; hosted?: boolean; opener?: boolean; together?: boolean; stays?: boolean; role?: 'group' };
 /** `from outside`: the query editor and the page conditions draw the content of their popover through a portal, so the popover is no React parent of it. */
-function Screen({ drawn, opener = true, together = false, stays = false }: Case) {
+function Screen({ drawn, opener = true, together = false, stays = false, role }: Case) {
+  const [beside, setBeside] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [popover, setPopover] = useState(true);
   const [dialog, setDialog] = useState(false);
@@ -48,9 +49,13 @@ function Screen({ drawn, opener = true, together = false, stays = false }: Case)
   return <>
     {shown('own', <button type="button" onClick={() => { setGone('own'); }}>own</button>)}
     <div role="dialog" aria-modal="false" aria-label="drawer">{shown('drawn', <button type="button" onClick={() => { setGone('drawn'); }}>drawn</button>)}</div>
+    <button type="button" onClick={() => { setBeside(true); }}>show beside</button>
+    <Popover open={beside}><PopoverTrigger>beside trigger</PopoverTrigger>
+      <PopoverContent data-testid="beside" onOpenAutoFocus={event => { event.preventDefault(); }} onInteractOutside={event => { event.preventDefault(); }}>beside</PopoverContent>
+    </Popover>
     <Popover open={popover} onOpenChange={setPopover}>
       <PopoverTrigger>trigger</PopoverTrigger>
-      <PopoverContent data-testid="popover" onInteractOutside={event => { if (stays || owned.has(event.detail.originalEvent)) event.preventDefault(); }}>
+      <PopoverContent data-testid="popover" {...(role && { role })} onCloseAutoFocus={event => { if (together) event.preventDefault(); }} onInteractOutside={event => { if (stays || owned.has(event.detail.originalEvent)) event.preventDefault(); }}>
         {drawn === 'inside' ? content : <div ref={setHost} />}
       </PopoverContent>
     </Popover>
@@ -125,31 +130,56 @@ describe.each(['inside', 'from outside'] as const)('a popover whose content is d
     await mount({ drawn, together: true, opener: false });
     await press(button('opener'));
     await press(button('apply'));
-    expect(popoverOpen()).toBe(false);
-    expect(['platform-main', 'trigger']).toContain(at());
+    expect([popoverOpen(), at()]).toEqual([false, 'platform-main']);
   });
 });
 
-it('the front one that is still open takes the focus, not an older one or a closing one', async () => {
-  await mount({ drawn: 'from outside', opener: false });
-  const layer = (state: string) => {
-    const node = document.createElement('div');
-    node.setAttribute('role', 'dialog');
-    node.dataset.state = state;
-    node.dataset.testid = state;
-    node.tabIndex = -1;
-    return node;
-  };
-  // Portals follow each other in the body. A closing one stays while it fades out.
-  const older = layer('open');
-  const closing = layer('closed');
-  document.body.prepend(older);
-  document.body.append(closing);
+it('a popover of another role takes the focus too', async () => {
+  await mount({ drawn: 'from outside', opener: false, role: 'group' });
+  await press(button('opener'));
+  await press(button('apply'));
+  expect([popoverOpen(), at()]).toEqual([true, 'popover']);
+});
+
+it.each(['an older one', 'a covered one', 'a closing one'])('the front popover that can take the focus takes it, not %s', async other => {
+  const Other = () => <Popover open><PopoverTrigger>other trigger</PopoverTrigger><PopoverContent data-testid="other" onOpenAutoFocus={event => { event.preventDefault(); }}>other</PopoverContent></Popover>;
+  const older = other === 'an older one' ? render(<Other />) : null;
+  await mount({ drawn: 'from outside', opener: false, stays: true });
+  // Portals follow each other in the body.
+  const later = other === 'a covered one' ? render(<Other />) : null;
+  await settle();
+  if (later) screen.getByTestId('other').parentElement!.hidden = true;
+  const closing = document.createElement('div');
+  if (other === 'a closing one') {
+    // It stays while it fades out, as a popover does.
+    Object.assign(closing, { role: 'dialog', tabIndex: -1 }).dataset.state = 'closed';
+    closing.dataset.popoverLayer = '';
+    document.body.append(closing);
+  }
   try {
     await press(button('opener'));
     await press(button('apply'));
     expect(at()).toBe('popover');
-  } finally { older.remove(); closing.remove(); }
+  } finally { closing.remove(); older?.unmount(); later?.unmount(); }
+});
+
+it('a focus that the screen held after a window closed is lost in the screen, not in the window', async () => {
+  await mount({ drawn: 'from outside', opener: false, together: true });
+  await press(button('opener'));
+  await press(button('apply'));
+  const main = document.getElementById('platform-main')!;
+  // The shell holds it here: no person put it on the screen.
+  expect(document.activeElement === main).toBe(true);
+  fireEvent.click(button('show beside'));
+  await settle();
+  expect(document.activeElement === main).toBe(true);
+  const next = main.cloneNode(false) as HTMLElement;
+  next.dataset.testid = 'next screen';
+  const parent = main.parentElement!;
+  act(() => { main.id = ''; main.hidden = true; parent.append(next); main.blur(); });
+  await settle();
+  expect(at()).toBe('next screen');
+  act(() => { next.remove(); main.id = 'platform-main'; main.hidden = false; });
 });
 
 it('takes the focus as a window of the host over it closes', async () => {
@@ -162,4 +192,25 @@ it.each([['the screen', 'own'], ['a drawer', 'drawn']])('a popover that stays op
   await mount({ drawn: 'from outside', stays: true });
   await press(button(control));
   expect([popoverOpen(), at()]).toEqual([true, 'platform-main']);
+});
+
+it('a window that is covered at the loss takes the focus once it is uncovered, while the screens stay covered', async () => {
+  await mount({ drawn: 'inside', together: true });
+  const under = Object.assign(document.createElement('div'), { role: 'dialog', tabIndex: -1 });
+  under.dataset.state = 'open';
+  under.dataset.testid = 'window under';
+  under.setAttribute('aria-hidden', 'true');
+  document.body.append(under);
+  const root = document.getElementById('platform-main')!.closest<HTMLElement>('body > *')!;
+  const control = button('own');
+  try {
+    act(() => { control.focus(); });
+    root.setAttribute('aria-hidden', 'true');
+    act(() => { control.blur(); control.hidden = true; });
+    await settle();
+    expect(document.activeElement === document.body).toBe(true);
+    under.removeAttribute('aria-hidden');
+    await settle();
+    expect(at()).toBe('window under');
+  } finally { under.remove(); root.removeAttribute('aria-hidden'); }
 });

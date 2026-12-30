@@ -1,11 +1,11 @@
 import { cloneElement, createElement, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type Place, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
-import { listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
+import { canTakeFocus, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { useLatestRef } from '../latestRef';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
-import { ALONE, heirOf, LAYER, OPEN_LAYER, OPEN_WINDOW, pairPlaces } from './settled';
+import { ALONE, heirOf, LAYER, OPEN_POPOVER, OPEN_WINDOW, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, revealPane, sideSplit } from './sideSplit';
 import { focusedPane } from './useSideFocus';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
@@ -251,7 +251,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     // A control that handed the focus on as it got it: the event of the one that has it came first.
     if (target !== document.activeElement || place.current.event === nativeEvent) return;
     const card = pane === undefined ? null : recordPlace(first, pane === MAIN_PANE ? 'main' : sidePlace(pane));
-    place.current = { owner, tab, at: target, layered: place.current.layered, event: nativeEvent, panes: card === null ? dockPlace(target) ?? [] : [card] };
+    place.current = { owner, tab, at: target, layered: target.closest(LAYER) !== null, event: nativeEvent, panes: card === null ? dockPlace(target) ?? [] : [card] };
     if (card !== null) onWork?.(card);
   };
   /** The card for a focus that nobody nearer takes; null while the arrangement is not final. A review stands in the place of the first screen. */
@@ -260,7 +260,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     if (!panes) return null;
     // A window open over the screens stands in front of all of them. A popover does only for a focus lost in a popover or window: its content can be drawn from
     // outside through a portal, so no home says that they belong together, and a focus on the screen would close it.
-    const over = [...document.querySelectorAll<HTMLElement>(layered ? OPEN_LAYER : OPEN_WINDOW)].at(-1);
+    const over = [...document.querySelectorAll<HTMLElement>(layered ? `${OPEN_WINDOW}, ${OPEN_POPOVER}` : OPEN_WINDOW)]
+      .filter(layer => layer.matches(OPEN_WINDOW) || canTakeFocus(layer)).at(-1);
     if (over) return over;
     // The screen that is asked for takes the focus once it has its place.
     if (request?.focus === 'give' && sideFocus?.get() === request) return null;
