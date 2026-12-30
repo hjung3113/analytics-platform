@@ -226,18 +226,18 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByText('Review the other candidate task')).toBeNull();
     expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
   });
-  it('retires mounted queue and dashboard pages independently when only the unfiltered summary reports role loss', async () => {
+  it('withdraws the refused summary and retains an independent Dashboard answer while the role stays the same', async () => {
     const server = makeServer();
     const client = createFeatureQueryClient();
     client.setDefaultOptions({ queries: { retry: false } });
     const starts = new Map<string, number>();
-    let downgraded = false;
+    let summaryRefused = false;
     server.setListResponse((url) => {
       const size = url.searchParams.get('limit');
       const reviewer = url.searchParams.get('reviewer');
       const reader = size === '1' ? reviewer === null ? 'summary' : 'filtered' : size === '4' ? 'dashboard' : 'pages';
       starts.set(reader, (starts.get(reader) ?? 0) + 1);
-      if (downgraded) {
+      if (summaryRefused) {
         if (reader === 'summary') {
           return json({ code: 'permission.denied', message: 'Role required', detail: { reason: 'role_required' } }, 403);
         }
@@ -257,17 +257,23 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await screen.findByText(/Visible dashboard request/);
     await waitFor(() => expect([...starts.keys()].sort()).toEqual(['dashboard', 'filtered', 'pages', 'summary']));
 
-    downgraded = true;
-    await act(() => client.refetchQueries({ queryKey: ['task-requests', undefined, 'summary'], exact: true }));
-    await waitFor(() => {
-      expect(screen.queryByText('Review the other candidate task')).not.toBeInTheDocument();
-      expect(screen.queryByText(/Visible dashboard request/)).not.toBeInTheDocument();
-      expect(starts.get('filtered')).toBe(2);
-      expect(starts.get('pages')).toBe(2);
-      expect(starts.get('dashboard')).toBe(2);
-    });
+    const summaryKey = ['task-requests', undefined, 'summary'] as const;
+    summaryRefused = true;
+    await act(() => client.refetchQueries({ queryKey: summaryKey, exact: true }));
+    expect(client.getQueryState(summaryKey)?.status).toBe('error');
+    expect(client.getQueryData(summaryKey)).toBeUndefined();
+    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
+    expect(starts.get('filtered')).toBe(1);
+    expect(starts.get('pages')).toBe(1);
+    expect(starts.get('dashboard')).toBe(1);
+
+    await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
+    await act(() => client.refetchQueries({ queryKey: ['home-pending-task-requests'] }));
     expect(client.getQueriesData({ queryKey: ['task-requests', undefined, 'filtered-summary'] })[0]?.[1])
       .toMatchObject({ page: { total: 0 } });
+    expect(starts.get('pages')).toBe(2);
+    expect(starts.get('dashboard')).toBe(2);
+    expect(screen.getByText(/Visible dashboard request/)).toBeVisible();
   });
 
   it('closes reviewer assignment after a temporary queue reread failure and reopens it after recovery', async () => {

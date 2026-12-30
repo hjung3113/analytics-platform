@@ -111,10 +111,7 @@ export function ClusterSuggestionSession({
     return rows;
   }, [items, undos]);
   const item = items.find((candidate) => candidate.id === selectedId) ?? null;
-  const reviewed = item && !readError && !blocked.has(reviewedFingerprint(item))
-    ? fromConfirmed({ query }, ({ query: confirmed }) =>
-        confirmed.items.find((candidate) => reviewedFingerprint(candidate) === reviewedFingerprint(item)))
-    : undefined;
+  const confirmed = query.confirmed;
 
   useEffect(() => {
     alive.current = true;
@@ -419,32 +416,36 @@ export function ClusterSuggestionSession({
       )}
     </div>
   );
-  const panel = useMemo(
-    () =>
-      item || notice ? (
-        <ClusterSuggestionPanel
-          item={readDenied ? null : item}
-          notice={notice}
-          noticeId={noticeId}
-          fallbackRef={listNode}
-          pending={item ? pending.has(item.id) : false}
-          blocked={!reviewed}
-          onConfirm={() => {
-            if (reviewed) void actOn('confirm', reviewed);
-          }}
-          onDiscard={() => {
-            if (reviewed) void actOn('discard', reviewed);
-          }}
-          onClose={() => {
-            setSelectedId(null);
-            setNotice(null);
-            setFocus({ kind: 'list', id: '' });
-          }}
-          onReload={() => void refetch()}
-        />
-      ) : null,
-    [item, notice, noticeId, readDenied, pending, reviewed, actOn, refetch, setNotice],
-  );
+  const panel = useMemo(() => {
+    if (!item && !notice) return null;
+    const fingerprint = item && reviewedFingerprint(item);
+    const reviewed = fingerprint && !readError && !blocked.has(fingerprint)
+      ? fromConfirmed({ suggestions: { confirmed } }, ({ suggestions }) =>
+          suggestions.items.find((candidate) => reviewedFingerprint(candidate) === fingerprint))
+      : undefined;
+    return (
+      <ClusterSuggestionPanel
+        item={readDenied ? null : item}
+        notice={notice}
+        noticeId={noticeId}
+        fallbackRef={listNode}
+        pending={item ? pending.has(item.id) : false}
+        blocked={!reviewed}
+        onConfirm={() => {
+          if (reviewed) void actOn('confirm', reviewed);
+        }}
+        onDiscard={() => {
+          if (reviewed) void actOn('discard', reviewed);
+        }}
+        onClose={() => {
+          setSelectedId(null);
+          setNotice(null);
+          setFocus({ kind: 'list', id: '' });
+        }}
+        onReload={() => void refetch()}
+      />
+    );
+  }, [item, notice, noticeId, readDenied, pending, confirmed, readError, blocked, actOn, refetch, setNotice]);
   const count = query.shown?.available === true && !readDenied
     ? items.filter((entry) => !undos.some((undo) => undo.item.id === entry.id)).length
     : undefined;

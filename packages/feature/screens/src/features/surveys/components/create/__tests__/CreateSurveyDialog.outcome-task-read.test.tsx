@@ -1084,7 +1084,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     await user.click(picker());
     await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
 
-    await waitFor(() => expect(exactReads).toBe(3));
+    await waitFor(() => expect(exactReads).toBe(2));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
     expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
     await act(async () => nextExactRead.resolve(json(refusal, 403)));
@@ -1092,6 +1092,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
     expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }))
       .not.toBeInTheDocument();
+    expect(exactReads).toBe(2);
   });
 
   it('asks for a new list page when reopening after clearing an unconfirmed Task', async () => {
