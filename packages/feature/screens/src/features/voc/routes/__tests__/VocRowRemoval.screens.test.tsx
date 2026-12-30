@@ -962,7 +962,7 @@ describe('focus stays in the screen when the element that had it leaves with the
     await screen.findByText('첫 번째 VOC 본문');
     const listBox = place === 'inbox row' ? screen.getByRole('region', { name: 'VOC 목록' }) : screen.getByRole('tabpanel');
     const focused = place === 'inbox row'
-      ? await within(listBox).findByRole('button', { name: '첫 번째 VOC' })
+      ? await within(listBox).findByRole('button', { name: /^첫 번째 VOC/ })
       : place === 'triage panel'
         ? within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: /확정/ })
         : (await within(listBox).findByText('첫 번째 VOC')).closest<HTMLElement>('[data-list-row]');

@@ -67,7 +67,7 @@ afterEach(() => {
 describe('VOC inbox list (#4765)', () => {
   it('names the open button by the number when the saved title is blank', () => {
     renderInbox([{ title: '   ' }]);
-    expect(within(dataRow()).getByRole('button', { name: 'VOC-001' })).toBeDefined();
+    expect(within(dataRow()).getByRole('button', { name: /\bVOC-001\b/ })).toBeDefined();
   });
 
   it.each([
@@ -166,7 +166,7 @@ describe('VOC inbox list (#4765)', () => {
 
   it.each(['{Enter}', ' '])('selects the focused row with key %j', async (key) => {
     renderInbox([{}]);
-    const opener = screen.getByRole('button', { name: VOC.title });
+    const opener = screen.getByRole('button', { name: (name) => name.startsWith(VOC.title) });
     opener.focus();
     expect(opener).toHaveFocus();
     await userEvent.setup().keyboard(key);
@@ -186,8 +186,8 @@ describe('VOC inbox list (#4765)', () => {
       </QueryClientProvider>
     );
     const view = render(tree([VOC, secondVoc]));
-    const first = screen.getByRole('button', { name: VOC.title });
-    const second = screen.getByRole('button', { name: secondVoc.title });
+    const first = screen.getByRole('button', { name: (name) => name.startsWith(VOC.title) });
+    const second = screen.getByRole('button', { name: (name) => name.startsWith(secondVoc.title) });
     await user.tab();
     expect(first).toHaveFocus();
     await user.tab();

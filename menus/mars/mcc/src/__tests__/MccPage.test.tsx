@@ -7,7 +7,7 @@ import { preloadWorkspaceEngines } from '@ap/components';
 import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
-import { MCC_BASES } from '../basis';
+import { MCC_MODULE_BASES } from '../basis';
 import {
   MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
   mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
@@ -367,7 +367,7 @@ it('reaches a bar by keyboard and reads the Module, Motion, times, duration and 
   for (const value of ['VTM1', 'Transfer', '09:05:00', '09:05:04', '4초', 'LL1 → PM1']) expect(text).toContain(value);
 });
 
-it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion => ({ basis, motion }))))(
+it.each(MCC_MODULE_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion => ({ basis, motion }))))(
   'reads each $motion bar detail once in the tooltip, selection and live status on the $basis basis',
   async ({ basis, motion }) => {
     load(async req => fixture(req, 'bars', { ...moduleInfo, motion }), [EQ], { to: SHORT_TO, basis });
@@ -381,13 +381,13 @@ it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion =>
     key('ArrowRight');
     key('Enter');
     const details = [
-      tooltip,
       plot()?.querySelector('[aria-label="선택 요약"]')?.textContent,
       plot()?.querySelector('[role="status"]')?.textContent,
     ];
-    expect(details).toEqual(Array(3).fill(
-      `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1 · 2026-09-25 09:05:00 – 09:05:04 · 4초`,
-    ));
+    const route = `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1`;
+    const time = '2026-09-25 09:05:00 – 09:05:04 · 4초';
+    expect(tooltip).toBe(`${route} · ${time}`);
+    expect(details).toEqual(Array(2).fill(`${route} · wafer 연결 읽는 중 · ${time}`));
     if (motion === 'Vent') expect([...plot()?.querySelectorAll('[data-legend-sample="rect"]') ?? []]
       .map(sample => sample.parentElement?.textContent)).toContain('Vent');
   },
@@ -441,7 +441,7 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   });
   press(trigger, 'ArrowDown');
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-  expect(items.map(item => item.textContent)).toEqual(['Module-Motion', 'Module 타입-Motion', 'Module']);
+  expect(items.map(item => item.textContent)).toEqual(['Module-Motion', 'Module 타입-Motion', 'Module', 'wafer']);
   expect(items[0]?.getAttribute('aria-checked')).toBe('true');
   press(items[2], 'Enter');
   await wait(() => {
@@ -950,9 +950,342 @@ it.each(['remove source', 'replace source', 'remove peer'])('keeps a pending com
   expect(expectedPending).toBe(action === 'remove peer');
 });
 
+it.each([
+  ...(['tab', 'maximized', 'stack'] as const).map(layout => ['remove source', layout] as const),
+  ...(['visible', 'tab', 'maximized', 'stack'] as const).map(layout => ['refuse peer', layout] as const),
+])('retires a pending Module jump on %s (%s)', async (action, layout) => {
+  const origin = wallClockEpochMs(FROM)!;
+  const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
+  const late = chunks.at(-1)!.fromMs + 15 * 60_000;
+  const motion = { type: 'bar', moduleId: 'pm', fromId: null, toId: null, motion: 'Purge' } as const;
+  const early = { ...motion, id: 'early', motion: 'Vent', start: origin + 2_000, end: origin + 3_000 };
+  const bars = ['a', 'b', 'c'].map((id, i) => ({
+    ...motion, id, start: late + i * 5_000, end: late + i * 5_000 + 2_000,
+  }));
+  const visits = bars.map(({ id }) => ({
+    visitId: id, waferName: `W-${id}`, lotId: id.toUpperCase(),
+    enteredAt: origin, leftAt: late + 30_000, enteredState: 'known', leftState: 'known',
+  }));
+  let finish: (() => void) | undefined;
+  let refusePeer: (() => void) | undefined;
+  await import('../compare/ComparePanel');
+  load(async req => {
+    switch (req.endpoint) {
+      case 'mcc.summary':
+        return good(chunks.map(chunk => ({
+          ...motion, from: chunk.from, to: chunk.to, version: 'fixture-v1', moduleName: 'PM1', moduleType: 'PM',
+          motion: chunk.from === FROM ? 'Vent' : 'Purge', started: chunk.from === FROM ? 1 : 3, busyMs: chunk.from === FROM ? 1_000 : 6_000,
+        })));
+      case 'mcc.bars':
+        if ((req.params as MccBarsParams).from === FROM) return new Promise(resolve => {
+          finish = () => resolve(good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
+        });
+        return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+      case 'mcc.waferVisits':
+        return good(packColumnarRows(visits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+      case 'mcc.waferLinks':
+        return good(packColumnarRows((req.params as MccBarsParams).from === FROM
+          ? [{ barId: early.id, visitId: action === 'refuse peer' ? 'a' : 'b', state: 'wafer' }]
+          : bars.map(({ id }) => ({ barId: id, visitId: id, state: 'wafer' })),
+        { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+      case 'mcc.lotVisits':
+        if (action === 'refuse peer' && (req.params as { visitId: string }).visitId === 'b') {
+          return new Promise(resolve => { refusePeer = () => resolve(answer('forbidden')); });
+        }
+        return good(packColumnarRows(visits.filter(({ visitId }) => visitId === (req.params as { visitId: string }).visitId),
+          { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+      case 'mcc.visitMotions': {
+        const [visitId] = (req.params as { visitIds: string[] }).visitIds;
+        const motions = [...visitId === (action === 'refuse peer' ? 'a' : 'b') ? [early] : [], ...bars.filter(({ id }) => id === visitId)];
+        return good(packColumnarRows(motions.map(bar => ({ ...bar, visitId })), { dictionary: MCC_VISIT_MOTIONS_DICTIONARY }));
+      }
+      default: throw new Error(req.endpoint);
+    }
+  }, [EQ], { basis: 'module' });
+  const press = (name: string) => act(() => {
+    const button = namedButton(name);
+    expect(!!button, name).toBe(true);
+    button?.click();
+  });
+  await wait(() => expect(drawn()).toBe(true));
+  if (layout === 'stack') {
+    act(() => namedButton('높이 방식')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const stack = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find(item => item.textContent?.trim() === '아래로 쌓기');
+    await wait(() => expect(stack()).toBeDefined());
+    act(() => stack()?.click());
+    await wait(() => expect(host.querySelector('[data-workspace-mode="stack"]')).toBeTruthy());
+  }
+  act(() => plot()?.focus());
+  key('ArrowRight'); key('Enter');
+  act(() => namedButton('패널 추가')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  const compareItem = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    .find(item => item.textContent?.trim() === 'wafer / Lot 비교');
+  await wait(() => expect(!!compareItem()).toBe(true));
+  act(() => compareItem()?.click());
+  await wait(() => expect(!!namedButton('시간선에서 보기')).toBe(true));
+  key('Home'); key('ArrowRight'); key('Enter');
+  await wait(() => expect(!!namedButton('Lot B 추가') && !namedButton('Lot B 추가')?.hasAttribute('aria-haspopup')).toBe(true));
+  press('Lot B 추가');
+  const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
+  const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]');
+  const view = () => ['aria-valuenow', 'aria-valuemax'].map(name => overview()?.getAttribute(name));
+  const loading = () => !!overview()?.querySelector('[data-timeline-status="loading"]');
+  const selection = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
+  let tabBody: HTMLElement | null = null;
+  const hideTimeline = async () => {
+    if (layout === 'maximized') {
+      press('wafer / Lot 비교 최대화');
+      await wait(() => expect(plot()?.closest('[aria-hidden="true"]')).toBeTruthy());
+    } else if (layout === 'tab') {
+      tabBody = plot()?.closest<HTMLElement>('[data-dock-panel]') ?? null;
+      expect(tabBody).toBeTruthy();
+      act(() => tabBody?.setAttribute('hidden', ''));
+    }
+  };
+  const showTimeline = () => {
+    if (layout === 'maximized') press('원래 크기로');
+    else act(() => tabBody?.removeAttribute('hidden'));
+  };
+  if (action === 'refuse peer') {
+    await wait(() => expect(refusePeer).toBeDefined());
+    press('이전 Motion');
+    press('시간선에서 보기');
+    await wait(() => expect(finding()).toBe(true));
+    await hideTimeline();
+    if (layout === 'tab' || layout === 'maximized') {
+      // The placement exists independently of the pending Lot read.
+      await act(async () => finish?.());
+      await wait(() => expect(loading()).toBe(false));
+    }
+    await act(async () => refusePeer?.());
+    await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+    await act(async () => finish?.());
+    showTimeline();
+    await wait(() => expect(finding()).toBe(false));
+    expect(selection()).toContain('Motion Purge');
+    expect(host.textContent).not.toContain('시간선에서 같은 Motion을 찾지 못했습니다.');
+    return;
+  }
+  await wait(() => expect(host.textContent?.includes('차이 없음')).toBe(true));
+  press('다음 wafer');
+  await wait(() => expect(host.textContent?.includes('W-b · 2초')).toBe(true));
+  press('이전 Motion');
+  await wait(() => expect(host.textContent?.includes('Vent 1번째')).toBe(true));
+
+  press('시간선에서 보기');
+  await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
+  await hideTimeline();
+  press('Lot B · B 제거');
+  expect(finding()).toBe(false);
+  showTimeline();
+  await wait(() => expect(loading()).toBe(true));
+  const before = view();
+  expect(before.every(value => value != null)).toBe(true);
+  await act(async () => finish?.());
+  await wait(() => expect(loading()).toBe(false));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(selection()).toContain('Motion Purge');
+  expect(selection()).not.toContain('Motion Vent');
+  expect(view()).toEqual(before);
+  expect(finding()).toBe(false);
+});
+
 it('enables the marked-time slider in the main Motion timeline', async () => {
   load(async req => fixture(req), [EQ], { to: SHORT_TO });
   await wait(() => expect(drawn()).toBe(true));
   const mark = plot()?.querySelector<HTMLElement>('[role="slider"][aria-label="시각 선"]');
   expect(mark?.getAttribute('aria-valuetext')).toBe('없음');
+});
+
+const visitRows = () => packColumnarRows([
+  { visitId: 'v1', waferName: 'W01', lotId: 'L01', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v2', waferName: 'W01', lotId: 'L01', enteredAt: wallClockEpochMs(FROM)! + 60_000, enteredState: 'known', leftAt: null, leftState: 'outside' },
+], { dictionary: MCC_WAFER_VISITS_DICTIONARY });
+const chunkLinks = (from: string) => packColumnarRows([
+  { barId: `${EQ}/${from}`, state: 'wafer', visitId: 'v1' },
+  { barId: `${EQ}/${from}`, state: 'wafer', visitId: 'v2' },
+], { dictionary: MCC_WAFER_LINKS_DICTIONARY });
+
+it('asks for one chunk of wafer links only after a bar is chosen on Module rows', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return fixture(req);
+  });
+  load(read, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const waferRequests = () => read.mock.calls.map(([req]) => req.endpoint).filter(endpoint => endpoint.startsWith('mcc.wafer'));
+  expect(waferRequests()).toEqual([]);
+  plot()?.focus();
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('wafer W01 · Lot L01'));
+  expect(waferRequests().sort()).toEqual(['mcc.waferLinks', 'mcc.waferVisits']);
+});
+
+it.each(['error', 'forbidden'] as const)('keeps the Module overview when wafer links return %s', async outcome => {
+  let publish: (() => void) | undefined;
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (!publish) await new Promise<void>(resolve => { publish = resolve; });
+      return answer(outcome);
+    }
+    return fixture(req);
+  });
+  load(read, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => {
+    expect(publish).toBeDefined();
+    expect(plot()?.textContent).toContain('W01 · L01');
+  });
+  await act(async () => publish?.());
+  const notice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함';
+  await wait(() => {
+    expect(host.textContent).toContain(notice);
+    if (outcome === 'error') expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+    expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] canvas')).toBeTruthy();
+    expect(host.querySelector('[role="slider"][aria-label^="전체 기간 띠"] .border-dashed')).toBeNull();
+  });
+  if (outcome === 'forbidden') await wait(() => expect(plot()?.textContent).not.toContain('W01'));
+  await chooseRows('wafer', 'Module');
+  expect(host.textContent).not.toContain(notice);
+  await chooseRows('Module', 'wafer');
+  await wait(() => expect(host.textContent).toContain(notice));
+  expect(host.querySelector('[aria-label^="전체 기간"] .surface-hatched')).toBeNull();
+});
+
+it('keeps visit rows while moving time and reuses a fully read day across basis switches', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return fixture(req);
+  });
+  load(read, [EQ], { basis: 'wafer' });
+  const rows = () => [...plot()?.querySelectorAll('[data-painted-text]') ?? []].map(node => node.previousElementSibling?.textContent);
+  await wait(() => {
+    expect(rows().slice(0, 2)).toEqual(['W01 · L01 · 2026-09-25 09:00:00', 'W01 · L01 · 2026-09-25 09:01:00']);
+    expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.waferLinks')).toHaveLength(3);
+    expect(plot()?.textContent).not.toContain('읽는 중');
+  });
+  const before = rows();
+  act(() => namedButton('전체 시간')?.click());
+  await wait(() => expect(host.querySelector('[role="slider"][aria-label^="전체 기간"]')?.getAttribute('aria-valuetext')).toContain('09:00 –'));
+  expect(rows()).toEqual(before);
+  const calls = read.mock.calls.length;
+  await chooseRows('wafer', 'Module');
+  await chooseRows('Module', 'wafer');
+  await wait(() => expect(rows()).toEqual(before));
+  expect(read).toHaveBeenCalledTimes(calls);
+});
+
+async function chooseRows(from: string, to: string) {
+  const trigger = namedButton(`행 기준: ${from}`);
+  expect(trigger).toBeDefined();
+  act(() => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+  const item = [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent === to);
+  expect(item).toBeDefined();
+  act(() => item?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await wait(() => expect(namedButton(`행 기준: ${to}`)).toBeDefined());
+}
+
+it('keeps the same timeline mounted when a selected Module bar loses wafer access', async () => {
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { finish = () => resolve(answer('forbidden')); });
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const timeline = plot();
+  timeline?.focus();
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(finish).toBeDefined());
+  await act(async () => finish?.());
+  await wait(() => expect(plot()?.textContent).toContain('wafer를 볼 권한 없음'));
+  expect(plot()).toBe(timeline);
+  expect(document.activeElement).toBe(timeline);
+});
+
+it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)('marks refused wafer time unreadable and retries %s', async endpoint => {
+  let allowed = false;
+  load(async req => {
+    if (req.endpoint === endpoint && !allowed) return answer('forbidden');
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks(FROM));
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+  allowed = true;
+  const retry = namedButton('다시 읽기');
+  expect(retry).toBeDefined();
+  act(() => retry?.click());
+  await wait(() => expect(plot()?.textContent).toContain('W01 · L01'));
+});
+
+it('uses an already read wafer chunk when a Module bar is chosen', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks(FROM));
+    return fixture(req);
+  });
+  load(read, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(plot()?.textContent).toContain('W01 · L01'));
+  await chooseRows('wafer', 'Module');
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  await wait(() => expect(plot()?.querySelector('[aria-label="선택 요약"]')?.textContent).toContain('wafer W01'));
+  expect(read.mock.calls.filter(([req]) => req.endpoint === 'mcc.waferLinks')).toHaveLength(1);
+});
+
+it('cancels the waiting first wafer move on a key inside the chart', async () => {
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(packColumnarRows([
+      { visitId: 'v1', waferName: 'Earlier', lotId: 'L01', enteredAt: null, enteredState: 'outside', leftAt: null, leftState: 'unknown' },
+      { visitId: 'v2', waferName: 'Later', lotId: 'L01', enteredAt: wallClockEpochMs(FROM)!, enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { finish = () => resolve(good(packColumnarRows([
+      { barId: `${EQ}/${FROM}`, state: 'wafer', visitId: 'v2' },
+    ], { dictionary: MCC_WAFER_LINKS_DICTIONARY }))); });
+    return fixture(req);
+  }, [EQ], { to: SHORT_TO, basis: 'wafer' });
+  await wait(() => expect(finish && drawn()).toBeTruthy());
+  const scroll = plot()?.querySelector<HTMLElement>('.overflow-y-auto');
+  expect(scroll).toBeDefined();
+  Object.defineProperties(scroll!, { clientHeight: { value: 24 }, scrollHeight: { value: 500 } });
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  await act(async () => finish?.());
+  await wait(() => expect(plot()?.textContent).toContain('Earlier'));
+  for (let frame = 0; frame < 5; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(scroll?.scrollTop).toBe(0);
+});
+
+it.each(['some', 'all'] as const)('keeps pending Module time pending in the strip after refusal, with %s bars held', async pending => {
+  let refuse: (() => void) | undefined;
+  load(async req => {
+    const from = (req.params as MccBarsParams).from;
+    if (req.endpoint === 'mcc.bars' && (pending === 'all' || from === FROM)) return new Promise(() => {});
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (from === FROM) return new Promise(resolve => { refuse = () => resolve(answer('forbidden')); });
+      return good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'wafer' });
+  const strip = () => host.querySelector('[role="slider"][aria-label^="전체 기간 띠"]');
+  await wait(() => {
+    expect(refuse).toBeDefined();
+    if (pending === 'some') expect(strip()?.querySelector('.border-dashed')).toBeNull();
+  });
+  await act(async () => refuse?.());
+  await wait(() => {
+    expect(host.textContent).toContain('wafer를 볼 권한 없음');
+    expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
+    expect(strip()?.querySelector('.border-dashed')).toBeNull();
+  });
 });

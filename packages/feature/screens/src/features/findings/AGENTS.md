@@ -9,6 +9,7 @@
 ## Rules
 
 - Finding list/detail selection uses the platform menu and host `selected` state.
+- The Finding list uses the shared two-line `ListTable` and its loading rows. Keep the layout independent of selection and follow the [Finding list layout](../../../docs/routes-and-layout.md#finding-list-layout-4765).
 - Finding detail is evidence-first and keeps execution links visible.
 - Cross-feature access to the Finding source-detail read and the Finding-owned Request Task draft host goes through `public.ts`. Exceptions:
   - The platform bridge (Task Request review; its Finding detail entry is `operator-screens/finding-detail`) reads through `hooks/useFindingDetail` directly.

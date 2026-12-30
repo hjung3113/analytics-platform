@@ -41,8 +41,10 @@ import {
   updateManagedSystem,
 } from '../../../lib/api/registry-writes';
 import { ApiError } from '../../../lib/api/types';
+import { captureApiSession } from '../../../lib/api/client';
 import { fromConfirmed } from '../../../lib/query/use-read';
 import { armWrite } from '../../../lib/query/armWrite';
+import type { SaveAttempt } from '../../../lib/query/use-save-frame';
 import { readableActorLabel } from '../../../lib/cross-system/actor-labels';
 import { ArchiveConfirmButton } from '../lib/ArchiveConfirmButton';
 import { envelopeMessage } from '../lib/envelopeMessage.js';
@@ -217,14 +219,18 @@ function OwnerSelect({
 function RegisterDialog({
   open,
   prefill,
+  isBlocked,
+  begin,
+  refresh,
   onOpenChange,
-  onSaved,
 }: {
   open: boolean;
   /** Archived row being re-registered under the same slug, if any. */
   prefill?: ManagedSystemDto | null;
+  isBlocked: (slug: string) => boolean;
+  begin: (slug: string) => SaveAttempt;
+  refresh: () => void;
   onOpenChange: (v: boolean) => void;
-  onSaved: () => Promise<void>;
 }) {
   const ime = useImeEnterGuard();
   const [slug, setSlug] = useState(prefill?.slug ?? '');
@@ -233,44 +239,67 @@ function RegisterDialog({
   const [owner, setOwner] = useState<OwnerSelection>({ kind: 'none' });
   const [reviewer, setReviewer] = useState<OwnerSelection>({ kind: 'none' });
   const [error, setError] = useState<string | null>(null);
+  const submitting = useRef(false);
+  const draft = useRef(0);
+
+  function changeOpen(next: boolean) {
+    if (!next) draft.current += 1;
+    onOpenChange(next);
+  }
 
   const mutation = useMutation({
-    mutationFn: async (body: RegisterManagedSystemBody) => registerManagedSystem(body),
-    onSuccess: async () => {
-      setSlug('');
-      setName('');
-      setExternalKey('');
-      setOwner({ kind: 'none' });
-      setReviewer({ kind: 'none' });
-      setError(null);
-      await onSaved();
+    mutationFn: async ({ body, attempt }: { body: RegisterManagedSystemBody; attempt: SaveAttempt }) => {
+      await registerManagedSystem(body);
+      if (!attempt.saved()) return false;
+      refresh();
+      return true;
     },
-    onError: (err) => {
-      const badSlug = slugFormatError(err);
-      const reservedKey = externalKeyFieldError(err);
-      // Field rejections go on their fields with the first one focused (#3173, #2574); anything else stays the dialog message.
-      register.setServerErrors({ ...defaultFieldErrors(err), ...(badSlug ? { slug: badSlug } : {}), ...(reservedKey ? { externalKey: reservedKey } : {}) });
-      setError(badSlug || reservedKey ? null : envelopeMessage(err));
-    },
+    onError: (_error, { attempt }) => attempt.failed(),
   });
+  const blocked = mutation.isPending || isBlocked(slug);
   const register = useValidatedSubmit<RegistryFormValues & { slug: string }>({
     validate: (values) => ({
       ...(values.slug.trim() ? {} : { slug: ADMIN_REGISTRY_COPY.slugRequired }),
       ...(values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     }),
     onValid: () => {
+      if (blocked || submitting.current) return;
       const body: RegisterManagedSystemBody = { slug, name };
       if (externalKey.length > 0) body.external_key = externalKey;
       if (owner.kind === 'actor') body.default_owner_actor_id = owner.id;
       if (owner.kind === 'team') body.default_owner_team_id = owner.id;
       if (reviewer.kind === 'actor') body.default_reviewer_actor_id = reviewer.id;
       if (reviewer.kind === 'team') body.default_reviewer_team_id = reviewer.id;
-      mutation.mutate(body);
+      const submittedDraft = draft.current;
+      const ownsSession = captureApiSession();
+      const ownsDraft = () => ownsSession() && draft.current === submittedDraft;
+      submitting.current = true;
+      mutation.mutate({ body, attempt: begin(body.slug) }, {
+        onSuccess: (saved) => {
+          if (!saved || !ownsDraft()) return;
+          setSlug('');
+          setName('');
+          setExternalKey('');
+          setOwner({ kind: 'none' });
+          setReviewer({ kind: 'none' });
+          setError(null);
+          changeOpen(false);
+        },
+        onError: (err) => {
+          if (!ownsDraft()) return;
+          const badSlug = slugFormatError(err);
+          const reservedKey = externalKeyFieldError(err);
+          // Field rejections go on their fields with the first one focused (#3173, #2574); anything else stays the dialog message.
+          register.setServerErrors({ ...defaultFieldErrors(err), ...(badSlug ? { slug: badSlug } : {}), ...(reservedKey ? { externalKey: reservedKey } : {}) });
+          setError(badSlug || reservedKey ? null : envelopeMessage(err));
+        },
+        onSettled: () => { submitting.current = false; },
+      });
     },
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent data-testid="ms-register-dialog">
         <DialogHeader>
           <DialogTitle>{prefill ? '보관된 시스템 재등록' : '시스템 등록'}</DialogTitle>
@@ -356,12 +385,12 @@ function RegisterDialog({
             <Button
               type="button"
               variant="secondary"
-              onClick={() => onOpenChange(false)}
+              onClick={() => changeOpen(false)}
               data-testid="create-cancel"
             >
               취소
             </Button>
-            <Button type="submit" disabled={mutation.isPending} data-testid="create-submit">
+            <Button type="submit" disabled={blocked} data-testid="create-submit">
               등록
             </Button>
           </DialogFooter>

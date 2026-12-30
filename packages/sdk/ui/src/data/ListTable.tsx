@@ -51,6 +51,7 @@ const TableContext = React.createContext<TableLayout | null>(null);
 interface RowLayout {
   id: string;
   opener?: {
+    labelledBy: string | undefined;
     ref: React.Ref<HTMLButtonElement>;
     open: () => void;
   };
@@ -70,7 +71,7 @@ interface ListTableProps {
   /** Pass the loading row group's name while loading. */
   busyLabel?: string | undefined;
   columns: readonly ListTableColumn[];
-  /** Title column for rows with onSelect. Each title cell must be visible at every width and contain plain, non-empty title text without controls or headings. Neither the cell nor its column placement may set CSS positioning. */
+  /** Title column for rows with onSelect. The cell holds the button, which shares the row's accessible name. Each title cell must be visible at every width and contain only plain title text. Neither the cell nor its column placement may set CSS positioning. */
   openColumn?: string;
   /** Complete grid track utilities, including any named container variants. */
   gridClassName: string;
@@ -178,8 +179,9 @@ export const ListTableRow = React.forwardRef<HTMLElement, ListTableRowProps>(fun
     if (index === undefined) throw new Error(`ListTable row name uses an undeclared column: ${column}`);
     const valueId = pressable && column === openColumn ? `${id}-${index}-title` : `${id}-${index}`;
     return includeLabel ? [`${tableId}-${index}`, valueId] : [valueId];
-  }).join(' ');
+  }).join(' ') || undefined;
   const opener = pressable ? {
+    labelledBy,
     ref: setOpener,
     open() {
       openerRef.current?.focus({ preventScroll: true });
@@ -192,7 +194,7 @@ export const ListTableRow = React.forwardRef<HTMLElement, ListTableRowProps>(fun
       <div
         ref={pressable ? undefined : ref as React.Ref<HTMLDivElement>}
         role="row"
-        aria-labelledby={labelledBy || undefined}
+        aria-labelledby={labelledBy}
         aria-selected={pressable ? selected : undefined}
         data-list-row=""
         data-selected={pressable && selected ? '' : undefined}
@@ -288,7 +290,7 @@ export function ListTableCell({ column, layout = 'column', textSize = 'inherit',
           <button
             ref={opener.ref}
             type="button"
-            aria-labelledby={titleId}
+            aria-labelledby={opener.labelledBy}
             className="pointer-events-none absolute inset-x-0 top-0 -bottom-px focus-visible:-outline-offset-2"
             onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
             onClick={(event) => { if (!event.defaultPrevented) opener.open(); }}
