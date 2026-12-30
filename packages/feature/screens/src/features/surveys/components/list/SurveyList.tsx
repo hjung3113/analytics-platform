@@ -24,6 +24,7 @@ import * as React from 'react';
 import type { Survey, SurveyStatus } from '../../types';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
+import { SurveyTable, SurveyTableLoadingRow, SurveyTableRow } from './SurveyTable';
 const tabs: Array<{ label: string; value: SurveyStatus | 'all' }> = [
   { label: GLOSSARY.all, value: 'all' },
   { label: SURVEY_STATUS_LABELS.open, value: 'open' },
@@ -79,7 +80,12 @@ export function SurveyList({
       `${survey.display_id} ${survey.title}`.toLowerCase().includes(search.toLowerCase()),
   );
   if (isLoading)
-    return (
+    return viewMode === 'list' ? (
+      <SurveyTable busy>
+        <SurveyTableLoadingRow />
+        <SurveyTableLoadingRow />
+      </SurveyTable>
+    ) : (
       <div className="space-y-2 p-4" data-testid="survey-list-skeleton">
         <SkeletonRows count={2} size="regular" />
       </div>
@@ -253,15 +259,21 @@ export function SurveyList({
               }
             />
           )
+        ) : viewMode === 'list' ? (
+          <SurveyTable>
+            {visible.map((survey) => (
+              <SurveyTableRow
+                key={survey.id}
+                survey={survey}
+                selected={selectedId === survey.id}
+                onSelect={() => onSelect(survey.id)}
+                managedSystemNamesById={managedSystemNamesById}
+                actorNamesById={actorNamesById}
+              />
+            ))}
+          </SurveyTable>
         ) : (
-          <div
-            className={
-              viewMode === 'list'
-                ? 'divide-y divide-border-subtle'
-                : 'grid grid-cols-1 gap-3 p-4 md:grid-cols-2'
-            }
-            data-testid={viewMode === 'list' ? 'survey-list-rows' : 'survey-list-cards'}
-          >
+          <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2" data-testid="survey-list-cards">
             {visible.map((survey) => {
               const operatorLookupPending =
                 survey.operator_actor_id !== null && actorNamesById === undefined;
@@ -277,7 +289,7 @@ export function SurveyList({
                   key={survey.id}
                   type="button"
                   onClick={() => onSelect(survey.id)}
-                  className={`flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-card ${viewMode === 'card' ? 'rounded border border-border-subtle' : ''} ${selectedId === survey.id ? 'bg-surface-detail' : ''}`}
+                  className={`flex w-full items-center gap-3 rounded border border-border-subtle px-4 py-3 text-left hover:bg-surface-card ${selectedId === survey.id ? 'bg-surface-detail' : ''}`}
                   data-testid={`survey-row-${survey.id}`}
                 >
                   <span className="min-w-0 flex-1">
