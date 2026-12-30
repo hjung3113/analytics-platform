@@ -40,35 +40,6 @@ export function revealChosenTab(tab: HTMLElement): void {
   if (tab === document.activeElement) showFocused(tab);
 }
 
-/**
- * Shows what the browser's own Tab step focuses in the dock. The browser has scrolled when the focus arrives. It listens from the Tab to that arrival
- * only, so a focus that no Tab moved stays as it is.
- */
-export function showBrowserSteps(layout: HTMLElement): () => void {
-  const page = layout.ownerDocument;
-  let stop: (() => void) | undefined;
-  const end = () => {
-    stop?.();
-    stop = undefined;
-    page.removeEventListener('pointerdown', end, true);
-  };
-  const onKey = (event: KeyboardEvent) => {
-    end();
-    if (event.key !== 'Tab') return;
-    page.addEventListener('pointerdown', end, true);
-    stop = listenForFocusClaim(page, target => {
-      end();
-      if (target instanceof HTMLElement && layout.contains(target)) showFocused(target);
-    });
-  };
-  // Capture on the document: the read-only preview stops keys before they reach the dock, and a step can come from outside it.
-  page.addEventListener('keydown', onKey, true);
-  return () => {
-    end();
-    page.removeEventListener('keydown', onKey, true);
-  };
-}
-
 type FocusOutcome = 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled';
 
 /**
