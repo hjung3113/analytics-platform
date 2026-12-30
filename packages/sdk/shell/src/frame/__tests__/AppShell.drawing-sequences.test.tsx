@@ -1,9 +1,11 @@
 import { address, drawingLog, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useContext } from 'react';
 import { expect, it, vi } from 'vitest';
 import * as shell from '../../tabs/__tests__/test-support';
 import { reloadApp } from '../reload';
+import { LoseFocusContext, type LoseFocus } from '../sideSplit';
 import { tabDockModule } from '../usePanes';
 
 vi.mock('../reload', () => ({ reloadApp: vi.fn() }));
@@ -69,6 +71,7 @@ const named: { name: string; start: Start; path: Step[] }[] = [
   { name: 'C14', start: 'cold', path: ['recover', 'group'] },
   { name: 'C15', start: 'warm', path: ['three', 'throw', 'open', 'one', 'three', 'one', 'three', 'close', 'open', 'one', 'three', 'close'] },
   { name: 'concealed destination', start: 'warm', path: ['open', 'three', 'throw', 'recover', 'close'] },
+  { name: 'remaining cards fill the failed dock after a close', start: 'warm', path: ['three', 'throw', 'group'] },
   { name: 'renewal keeps the plain pair after a grouped dock download failure', start: 'download', path: ['plain', 'group', 'revision'] },
   { name: 'renewal keeps the plain pair after a three-screen dock download failure', start: 'download', path: ['plain', 'three', 'revision'] },
 ];
@@ -82,11 +85,15 @@ const front = (picture: Address, target: Address) => [
 const cardTargets: Readonly<Partial<Record<string, string>>> = { p0: 'platform-main', s1: 'platform-side-s1', s2: 'platform-side-s2' };
 const handleTargets = ['platform-main platform-side-s1', 'platform-side-s1 platform-side-s2'];
 
-function cardBoxes(picture: Address, width: number): number[][] {
+function cardBoxes(picture: Address, width: number, target: Address): number[][] {
   // The fixture is 700px tall, with an 8px frame, 8px gaps and a 40px grouped tab strip.
   if (picture === 'group') return [[9, 49, width - 18, 642]];
   if (picture !== 'three') return [];
   const inner = width - 16;
+  if (target === 'group') {
+    const half = Math.round(inner / 2);
+    return [[8, 8, half - 4, 684], [8 + half + 4, 8, inner - half - 4, 684]];
+  }
   const third = Math.round(inner / 3);
   const gap = 8 / 3;
   return [
@@ -113,7 +120,6 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
     [group(['p0', 's1']), split(group(['p0']), group(['s2']))], 'p0', true, addresses[model.target]);
   let close: HTMLElement | undefined;
   let width = 1208;
-  let goodWidth = width;
   let reloads = 0;
   let visited = name;
   const check = () => {
@@ -129,8 +135,7 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
     expect(current?.visibleNotice, visited).toBe(!model.review && model.failed);
     const cards = current.cards.filter(card => !card.hidden);
     expect(cards.map(card => card.id), visited).toEqual(model.review ? [] : front(picture, model.target));
-    if (!model.review && !model.failed) goodWidth = width;
-    const boxes = cardBoxes(picture, goodWidth);
+    const boxes = cardBoxes(picture, width, model.target);
     cards.forEach(({ box }, index) => {
       if (!boxes.length) expect(box, visited).toEqual(['', '', '', '']);
       else expect(box.map(value => Number.parseFloat(value)), visited)
@@ -278,6 +283,72 @@ it.each([
   release();
   await waitFor(() => expect(cover()).not.toBeInTheDocument());
   expect(pressElsewhere ? document.body : firstInFront ? first() : side('s1')).toHaveFocus();
+});
+
+it.each(['pointer while loading', 'pointer on a drawn dock'])('the skip link shows a card outside the area: %s', async when => {
+  const release = when === 'pointer while loading' ? holdDock() : () => {};
+  seed(split(group(['s1']), group(['s2']), group(['p0'])), addresses.three);
+  if (when === 'pointer while loading') await waitFor(() => expect(cover()).toBeInTheDocument());
+  else await waitFor(() => expect(side('s1')).toBeVisible());
+  const area = first().parentElement!;
+  Object.defineProperties(area, { clientWidth: { value: 850 }, scrollWidth: { value: 1020 } });
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this === first() ? new DOMRect(680 - area.scrollLeft, 0, 330, 700) : new DOMRect(0, 0, geometry.width, 700);
+  });
+  resize(850);
+  fireEvent.pointerDown(skipLink());
+  fireEvent.click(skipLink());
+  if (when === 'pointer while loading') {
+    expect(cover()).toHaveFocus();
+    expect(area.scrollLeft).toBe(0);
+  }
+  release();
+  await waitFor(() => expect(first()).toHaveFocus());
+  expect(area.scrollLeft).toBe(160);
+});
+
+/** Two tabs with a dock each, the second in front and the first one entry back. */
+async function onSecondTab() {
+  seed(split(group(['s1']), group(['s2']), group(['p0'])), addresses.three, undefined, 'p0', true);
+  await act(async () => { shell.main.open('other', '/mars/a?v=1', { side: shell.main.sides }); });
+  await waitFor(() => expect(shell.main.tab).toBe('other'));
+  const area = first().parentElement!;
+  Object.defineProperties(area, { clientWidth: { value: 850 }, scrollWidth: { value: 1020 } });
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this === first() ? new DOMRect(680 - area.scrollLeft, 0, 330, 700) : new DOMRect(0, 0, geometry.width, 700);
+  });
+  resize(850);
+  return area;
+}
+
+it('a skip pressed while one tab loads leaves the focus and the scroll of the tab that Back shows', async () => {
+  const release = holdDock();
+  const area = await onSecondTab();
+  await waitFor(() => expect(cover()).toBeInTheDocument());
+  fireEvent.pointerDown(skipLink());
+  fireEvent.click(skipLink());
+  expect(cover()).toHaveFocus();
+  await shell.go(() => { history.back(); });
+  expect(shell.main.tab).toBe('tab');
+  release();
+  await waitFor(() => expect(cover()).not.toBeInTheDocument());
+  expect(first()).toBeVisible();
+  expect(area.contains(document.activeElement)).toBe(false);
+  expect(area.scrollLeft).toBe(0);
+});
+
+it('a tab change that loses the focus itself gives it to the first card of the new tab', async () => {
+  let loseFocus: LoseFocus = () => {};
+  function Loser() { loseFocus = useContext(LoseFocusContext); return null; }
+  shell.inPage.draw = name => name === 'a' && <Loser />;
+  const release = holdDock();
+  const area = await onSecondTab();
+  await waitFor(() => expect(cover()).toBeInTheDocument());
+  await shell.go(() => { loseFocus(); history.back(); });
+  expect(shell.main.tab).toBe('tab');
+  release();
+  await waitFor(() => expect(first()).toHaveFocus());
+  expect(area.scrollLeft).toBe(0);
 });
 
 it('skips to the working card of a drawn dock', async () => {

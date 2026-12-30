@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -10,10 +10,29 @@ import { SHELL_MESSAGES } from '../messages';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing';
+import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
-export { draw };
+export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
+
+/** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
+export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
+  if (area.scrollWidth <= area.clientWidth || pane.hidden) return;
+  const room = area.clientWidth;
+  const card = pane.getBoundingClientRect();
+  if (card.width === 0) return;
+  const { left, right, width } = card.width > room && focused !== pane ? focused.getBoundingClientRect() : card;
+  if (width === 0) return;
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + room;
+  if (width > room) {
+    // Keep any visible part of an oversized target. Otherwise show its nearest edge.
+    if (right <= start) area.scrollLeft += Math.floor(right - end);
+    else if (left >= end) area.scrollLeft += Math.ceil(left - start);
+  } else if (left <= start - 1) area.scrollLeft += Math.floor(left - start);
+  else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
+}
+
 export function needsConfirmation(sheet: Sheet, pane: string) {
   const base = effectiveTree(sheet);
   return activateInTree(base, pane === MAIN_PANE ? sheet.panes[0].id : pane) !== base;
@@ -66,7 +85,10 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
       });
     };
   }, [pane]);
-  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={() => { onMaximized(on ? null : pane); }}>
+  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={event => {
+    event.currentTarget.focus({ preventScroll: true });
+    onMaximized(on ? null : pane);
+  }}>
     {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
 }
 
@@ -84,12 +106,13 @@ export function sizeButton({ sheet, layout }: Drawing, change: (cells: readonly 
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaximized, onArrange, onWork, onClose, onShown }: {
+export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, onClose, onShown }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
   drawing: Drawing;
   menus: readonly { pane: string; menuId: string }[];
   working: string; hidden: boolean;
+  restoreFocus: RefObject<string | null>;
   onMaximized: (cells: readonly string[] | null) => void;
   onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
   onWork: (pane: string) => void;
@@ -118,18 +141,17 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
   const canMaximize = !narrow && groupsOf(tree).length > 1;
   const maximized = enlargedPanel(tree, enlarged);
   const loseFocus = useContext(LoseFocusContext);
-  const restored = useRef(false);
-  const was = useRef<string | null>(null);
   // Runs after the dock's own effect, which gives a lost focus, and one in the dock, to the pane's tab.
   useEffect(() => {
-    const before = was.current;
-    was.current = maximized;
-    if (before === null || maximized !== null) return;
-    const byPerson = restored.current;
-    restored.current = false;
-    const pane = before === first ? MAIN_PANE : before;
-    if (byPerson && canMaximize) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
-  }, [maximized, canMaximize, first]);
+    const pane = restoreFocus.current;
+    restoreFocus.current = null;
+    if (pane === null || maximized !== null || !canMaximize) return;
+    const card = document.getElementById(paneElementId(pane === first ? MAIN_PANE : pane));
+    const button = card?.querySelector<HTMLElement>('[data-pane-maximize]');
+    const area = root.current?.parentElement;
+    button?.focus({ preventScroll: true });
+    if (area && card && button && document.activeElement === button) revealPane(area, card, button);
+  }, [maximized, canMaximize, first, restoreFocus]);
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => id === first ? MAIN_PANE : id;
     return {
@@ -184,7 +206,9 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
     };
   }, [isShown, loseFocus]);
 
-  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
+  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden}
+    style={drawing.layout.scrolls ? { '--pane-dock-width': `${drawing.layout.width}px` } as CSSProperties : undefined}
+    className={cn('absolute inset-2', hidden && 'hidden', drawing.layout.scrolls && 'w-(--pane-dock-width)',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',
@@ -202,7 +226,6 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
         onClose(id, () => { closing.current = id; });
       }}
       maximizedPanelId={maximized} onMaximizedChange={id => {
-        restored.current = id === null;
         const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));
         onMaximized(group ? group.panes.map(cellOf) : null);
       }}
