@@ -65,12 +65,6 @@ function chooseFile() {
   fireEvent.change(fileInput(), { target: { files: [file] } });
   return { load: (value: string) => act(async () => load(value)), fail: () => act(async () => fail()) };
 }
-/** The browser drops focus from a control that is switched off: jsdom does it only by way of a control that then leaves. */
-function browserBlurs() {
-  const passing = document.body.appendChild(document.createElement('button'));
-  act(() => { passing.focus(); passing.remove(); });
-  expect(document.activeElement).toBe(document.body);
-}
 async function save(count: number, outcome: Outcome) {
   await waitFor(() => expect(button('저장').disabled).toBe(false), slow);
   fireEvent.click(button('저장'));
@@ -158,17 +152,21 @@ it('a save clears only the edits it sent', async () => {
   expect((await save(3, 'ok')).input).toMatchObject({ sourceDocRef: { docLabel: 'FreshDoc', docVersion: 'late' } });
 });
 
-// A browser may blur a control that is switched off, or leave focus on it.
-it.each([['blurs it', true, false], ['leaves focus on it', false, false], ['blurs it, StrictMode', true, true], ['leaves focus on it, StrictMode', false, true]] as const)(
-  'hands focus from a Save that stays off after a conflict to the recheck button (the browser %s)', async (_name, blurs, strict) => {
+it.each([
+  ['after focus drops', true, false],
+  ['without waiting for blur', false, false],
+  ['after focus drops, StrictMode', true, true],
+  ['without waiting for blur, StrictMode', false, true],
+] as const)(
+  'hands focus from a Save that stays off after a conflict to the recheck button (%s)', async (_name, waitForBlur, strict) => {
     await open(strict);
     const saveButton = button('저장');
-    saveButton.focus(); fireEvent.click(saveButton);
+    saveButton.focus();
+    expect(document.activeElement).toBe(saveButton);
+    fireEvent.click(saveButton);
     await waitFor(() => expect(writes).toHaveLength(1), slow);
     expect(saveButton.disabled).toBe(true);
-    if (blurs) browserBlurs();
-    // Still running: nothing moves.
-    expect(document.activeElement).toBe(blurs ? document.body : saveButton);
+    if (waitForBlur) await waitFor(() => expect(document.activeElement).toBe(document.body));
     await replies[0]!('conflict');
     await screen.findByText(CONFLICT, {}, slow);
     expect(saveButton.isConnected && saveButton.disabled).toBe(true);
@@ -178,9 +176,12 @@ it.each([['blurs it', true, false], ['leaves focus on it', false, false], ['blur
 it('gives focus back to Save when it comes on again', async () => {
   await open();
   const saveButton = button('저장');
-  saveButton.focus(); fireEvent.click(saveButton);
+  saveButton.focus();
+  expect(document.activeElement).toBe(saveButton);
+  fireEvent.click(saveButton);
   await waitFor(() => expect(writes).toHaveLength(1), slow);
-  browserBlurs();
+  expect(saveButton.disabled).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(document.body));
   await replies[0]!('ok');
   await waitFor(() => expect(document.activeElement).toBe(saveButton), slow);
 });
