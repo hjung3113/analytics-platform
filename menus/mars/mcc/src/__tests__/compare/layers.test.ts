@@ -1,13 +1,31 @@
 import { expect, it } from 'vitest';
 import { buildCompareRow } from '../../compare/rows';
 import { summarizeCompare } from '../../compare/values';
-import { buildCompareLayers, compareOverlays, compareTimelineId, compareValueColumn, readCompareTimelineId } from '../../compare/layers';
+import { buildCompareLayers, compareOverlays, compareTimelineId, compareValueColumn, readCompareTimelineId, withRouteGroups } from '../../compare/layers';
 
 const bar = { id: 'shared', start: 12_000, end: 12_200, moduleId: 'pm', motion: 'Purge', fromId: null, toId: null };
 const row = (visitId: string, enteredAt: number) => buildCompareRow({
   visitId, lotId: 'same name', enteredAt, enteredState: 'known', leftAt: 13_000, leftState: 'known',
   bars: [bar], holes: [],
 }, [], { pm: 'PM' });
+
+it('groups whole routes by stay types and puts all open routes last', () => {
+  const known = row('known', 12_100);
+  const noEntry = buildCompareRow({ ...known.input, visitId: 'no-entry', enteredAt: null, enteredState: 'unknown' }, [], { pm: 'PM' });
+  const other = buildCompareRow({ ...known.input, visitId: 'other', bars: [{ ...bar, moduleId: 'cl' }] }, [], { cl: 'CL' });
+  const open = { ...known, whole: false };
+  const decorated = withRouteGroups([
+    { label: 'Open PM', id: 'open-pm', row: open },
+    { label: 'Known CL', id: 'other', row: other },
+    { label: 'No entry', id: 'no-entry', row: noEntry },
+    { label: 'Known PM', id: 'known', row: known },
+    { label: 'Open CL', id: 'open-cl', row: { ...other, whole: false } },
+  ], (types, count) => `${types?.join(',') ?? 'Unknown'} ${count}`);
+  expect(decorated.map(row => row.spacer ? 'spacer' : [row.id, row.gutterLabel])).toEqual([
+    ['known', 'PM 2'], ['no-entry', undefined], 'spacer', ['other', 'CL 1'],
+    'spacer', ['open-cl', 'Unknown 2'], ['open-pm', undefined],
+  ]);
+});
 
 it('places shared bars at each wafer’s elapsed time with independently reversible IDs', () => {
   const layers = buildCompareLayers([
@@ -60,13 +78,13 @@ it('outlines all and only the selected Motion places, with tied extremes marked 
   const stats = summarizeCompare(compared, place, 'same-place', row => Number(row.input.visitId) < 2 ? 'pass-a' : 'pass-b');
   expect(stats.lotMedians.map(lot => lot.medianMs)).toEqual([250, 350]);
   const values = compareValueColumn(rows, stats, new Set(), {
-    value: cell => cell.kind === 'value' ? String(cell.ms) : cell.kind, seconds: String,
-    loading: 'Loading', missing: 'Unreadable', entryUnknown: 'Entry unknown', otherOrder: 'Out of order',
+    value: cell => cell.kind === 'value' ? String(cell.ms) : cell.kind, median: String,
+    loading: 'Loading', missing: 'Unreadable', entryUnknown: 'Entry unknown', entryUnknownShort: 'Time unknown', otherOrder: 'Out of order',
   });
   expect(values.max).toBe(400);
   expect(values.of.get('visit:0')?.share).toBe(0.25);
-  expect(values.of.get('group:pass-a')?.share).toBe(0.625);
-  expect(values.of.get('group:pass-b')?.share).toBe(0.875);
+  expect(values.of.get('group:pass-a')).toEqual({ text: '250' });
+  expect(values.of.get('group:pass-b')).toEqual({ text: '350' });
   expect(compareOverlays(rows, place, 'same-place', stats, true, false)).toMatchObject([
     { id: 'match', segmentIds: ['["3","shared"]'], style: 'outline' },
     { id: 'largest', segmentIds: ['["1","shared"]', '["2","shared"]'], style: 'outline' },

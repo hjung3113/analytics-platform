@@ -32,6 +32,12 @@ const median = (numbers: number[]) => {
   return numbers.length % 2 === 0 ? ((numbers[middle - 1] ?? upper) + upper) / 2 : upper;
 };
 
+export function summarizeVisitTimes(rows: readonly CompareRow[]) {
+  const numbers = rows.flatMap(({ totalMs }) => totalMs === null ? [] : [totalMs]);
+  const middle = median(numbers);
+  return { count: numbers.length, middle, min: numbers[0], max: numbers.at(-1) };
+}
+
 export function summarizeCompare(
   rows: readonly CompareRow[], place: ComparePlace, mode: CompareValueMode,
   lotOf: (row: CompareRow) => string | null = row => row.input.lotId,

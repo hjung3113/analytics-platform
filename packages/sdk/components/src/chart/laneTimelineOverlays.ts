@@ -75,7 +75,7 @@ export function resolveOverlays<Mark>(overlays: readonly ValidOverlay[], lanes: 
 
 export type OverlayBox = { x: number; y: number; width: number; height: number; corners?: number[] };
 /** `row` is the height of a row and what its marks leave free at the top and bottom; `boxes` are the places of a segment that are in sight. */
-export type OverlayFrame<Mark> = TimelineFrame & { row: { height: number; inset: number }; boxes: (mark: Mark) => readonly OverlayBox[]; resolve: (token: ThemeColorToken) => string; font: string };
+export type OverlayFrame<Mark> = TimelineFrame & { row: { height: number; inset: number }; boxes: (mark: Mark) => readonly OverlayBox[]; resolve: (token: ThemeColorToken) => string; font: string; thinSegments?: boolean };
 const dashOf = (dash: boolean | number[] | undefined) => {
   if (Array.isArray(dash)) { const clean = dash.filter(n => Number.isFinite(n) && n >= 0); return clean.length ? clean : DEFAULT_DASH; }
   return dash ? DEFAULT_DASH : [];
@@ -95,7 +95,7 @@ function drawItems<Mark>(ctx: CanvasRenderingContext2D, resolved: ResolvedOverla
     if (overlay.kind === 'segments') {
       ctx.save();
       ctx.strokeStyle = ctx.fillStyle = frame.resolve(overlay.colorToken ?? MARK_TOKEN);
-      const strokeWidth = row.height < 16 ? 1 : 2;
+      const strokeWidth = frame.thinSegments || row.height < 16 ? 1 : 2;
       if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = strokeWidth;
       if (overlay.style === 'outline' && overlay.dash !== undefined) ctx.setLineDash(dashOf(overlay.dash));
       for (const mark of marks) for (const { x: left, y: top, width, height: high, corners } of frame.boxes(mark)) {

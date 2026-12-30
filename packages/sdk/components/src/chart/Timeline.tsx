@@ -96,6 +96,8 @@ export type TimelineProps = {
   formatTick?: (time: number) => string;
   /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
   rowValues?: RowValues;
+  /** Optional row gap, resting gutter labels, plot notes, and tick guides. All row maps use displayed row IDs. */
+  rowPresentation?: TimelineState['rowPresentation'];
   /** Replaces the time span and automatic elapsed duration in text. Return an empty string to omit both. */
   formatTimes?: (from: number, to: number) => string;
   /** Named places along the axis. The last start before the view can label its left edge. */
@@ -272,10 +274,13 @@ export function Timeline(props: TimelineProps) {
     onPlotWidth: props.overview ? setPlotWidth : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
-    headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
+    headings: fold?.headings ?? noHeadings, headingTexts: heading => ({
+      count: countOf(heading),
+      toggle: [groupToggleName(heading.label, heading.folded, lang), props.rowPresentation?.plotNotes?.get(`group:${heading.groupId}`)].filter(Boolean).join(' · '),
+    }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place), props.rowValues ? [place.row] : []), formatTick: props.formatTick, describeTimes: timesText,
-    rowValues: props.rowValues, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
+    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
     gestureOf: (event, part) => {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
@@ -450,16 +455,17 @@ export function Timeline(props: TimelineProps) {
           <div className={cn(props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
             {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
             <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
-            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
+            <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
                 onDoubleClick={event => {
                   const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
                   if (place) at?.showBar(place);
                 }}
-                onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
+                onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
                 onPointerMove={event => {
+                  engine.current?.pointRow(event.clientX, event.clientY);
                   const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
-                  const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
+                  const hit = inNames ? engine.current?.nameAt(event.clientY, event.clientX) : null;
                   event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
                   showGutterName(event.currentTarget, hit?.name, hit?.drawn);
                 }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>

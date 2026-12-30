@@ -36,7 +36,7 @@ export function foldRows(rows: Rows, runs: readonly GroupRun[], folded: Readonly
   const open = (to: number) => { for (; next < to; next++) { shownOf[next] = shown.length; shown.push(itemAt(rows, next)); given.push(next); } };
   for (const { id, label, from, to } of runs) {
     open(from);
-    const heading: GroupHeading = { groupId: id, label, rows: rows.slice(from, to), folded: folded.has(id) };
+    const heading: GroupHeading = { groupId: id, label, rows: rows.slice(from, to).filter(row => !row.spacer), folded: folded.has(id) };
     if (heading.folded) { shownOf.fill(shown.length, from, to); next = to; }
     headings.push(shown.length); shown.push({ id: `group:${id}`, label, group: id, heading }); given.push(TIMELINE_NO_ROW);
     open(to);
@@ -91,7 +91,7 @@ export function foldEmptyTimes({ rows }: RowFold, times: readonly EmptyTime[]): 
   });
   for (const { id, heading } of rows) {
     // A row without gaps of its own leaves the heading those of every row, which are in here already.
-    if (!heading?.rows.every(row => ofRow.has(row.id))) continue;
+    if (!heading?.rows.length || !heading.rows.every(row => ofRow.has(row.id))) continue;
     const shared = heading.rows.map(row => joined([...ofAll, ...ofRow.get(row.id) ?? []])).reduce(inBoth);
     shown.push(...shared.map(({ from, to }): EmptyTime => ({ kind: 'gap', from, to, rowIds: [id] })));
   }

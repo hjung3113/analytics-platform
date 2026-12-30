@@ -185,6 +185,60 @@ describe('compared rows', () => {
     expect(read()).toContain('Score · Half');
   });
 
+  it.each([8, 16, 32])('keeps row identity and full value text at %s px', rowHeight => {
+    const rowValues = { ...values, of: new Map(values.of).set('r1', {
+      text: 'Entry time is unknown', shortText: 'Time unknown', mark: 'none',
+    }) };
+    shown({ view: new TimelineViewStore({ rowHeight }), rowValues, selectedBarId: 'a',
+      rowPresentation: rowHeight < 16 ? { restingNames: new Map() } : undefined });
+    const words = () => [...logs.values()].flatMap(ops => ops.filter(([op]) => op === 'fillText').map(([, text]) => text));
+    expect(words()).toContain('Half');
+    expect(words().includes('Unknown')).toBe(rowHeight >= 16);
+    expect(words().includes('Time unknown')).toBe(rowHeight >= 16);
+    const clearInk = () => { logs.forEach(ops => { ops.length = 0; }); };
+    clearInk();
+    fireEvent.pointerMove(canvas(), { clientX: 465, clientY: rowHeight * 1.5 });
+    flush();
+    expect(screen.queryByRole('tooltip')?.textContent).toBe('Score · Entry time is unknown');
+    if (rowHeight < 16) {
+      expect(words()).toEqual(expect.arrayContaining(['Row 0', 'Half', 'Row 1', 'Time unknown']));
+      expect([...logs.values()].flat()).toContainEqual(['moveTo', 488, 12]);
+      arrow('ArrowDown');
+      clearInk();
+      fireEvent.pointerMove(canvas(), { clientX: 170, clientY: rowHeight * 2.5 });
+      flush();
+      expect(canvas().title).toBe('Row 2');
+      expect(words()).toEqual(expect.arrayContaining(['Row 0', 'Half', 'Row 1', 'Time unknown', 'Row 2', 'Unknown']));
+      fireEvent.pointerMove(canvas(), { clientX: 500, clientY: 40 });
+      expect(screen.queryByRole('tooltip')?.textContent).toBe('Score · Unknown');
+    } else arrow('ArrowDown');
+    expect(read()).toContain('Entry time is unknown');
+  });
+
+  it('draws an 8 px bar and leaves two free pixels in a 10 px row', () => {
+    shown({ view: new TimelineViewStore({ rowHeight: 10 }), rowValues: values, selectedBarId: 'a',
+      rowPresentation: { gap: 2, tickLines: true, restingNames: new Map() } });
+    expect(logs.get(plot())).toContainEqual(['fillRect', 456, 1, 16, 8]);
+    const overlay = logs.get(plot().nextElementSibling as HTMLCanvasElement);
+    expect(overlay).toContainEqual(['fillRect', 456, 1, 16, 8]);
+    expect(logs.get(plot())?.some(([op, x, y, w, h]) =>
+      op === 'fillRect' && Number(x) >= GUTTER && Number(x) < 456 && y === 0 && w === 1 && h === 320)).toBe(true);
+    fireEvent.pointerMove(canvas(), { clientX: 190, clientY: 0 });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerMove(canvas(), { clientX: 190, clientY: 4 });
+    expect(screen.queryByRole('tooltip')?.textContent).toContain('Row 0');
+  });
+
+  it('keeps the thin match outline around the heavier selected outline on tall rows', () => {
+    shown({ view: new TimelineViewStore({ rowHeight: 32 }), selectedBarId: 'a',
+      rowPresentation: { gap: 2, thinSegments: true },
+      overlays: [{ kind: 'segments', id: 'match', segmentIds: ['a'], style: 'outline' }] });
+    const strokes = logs.get(plot().nextElementSibling as HTMLCanvasElement)?.filter(([op]) => op === 'strokeRect');
+    expect(strokes?.map(([, , y]) => y)).toEqual([1.5, 3]);
+    expect(logs.get(plot().nextElementSibling as HTMLCanvasElement)?.filter(([op]) => op === '=lineWidth'))
+      .toEqual([['=lineWidth', 1], ['=lineWidth', 2]]);
+  });
+
   it('moves the same plot edge for the axis and whole-period strip as the column fits', () => {
     let width = 600;
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);

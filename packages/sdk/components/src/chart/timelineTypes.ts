@@ -63,7 +63,7 @@ export type TimelinePlacement =
 
 /** Layer 2 (rows): row definitions and per-chunk placements keyed by `TimelineChunk.key`. */
 export type TimelineRows = {
-  rows: readonly { id: string; label: string; group?: string }[];
+  rows: readonly { id: string; label: string; group?: string; spacer?: boolean }[];
   /**
    * Names the groups of `rows[].group`, whose rows must follow each other. Each group then has a heading row (id `group:<id>`) that folds it.
    * Omitted, a group is only marked by a line over it. If a row names an unknown group, a group's rows are parted, or a heading id `group:<id>`

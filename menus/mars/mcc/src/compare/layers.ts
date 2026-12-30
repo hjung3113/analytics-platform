@@ -2,7 +2,7 @@ import type { TimelineChunk, TimelineProps } from '@ap/components';
 import type { MccSummary } from '../summary';
 import type { motionPalette } from '../timelineLayers';
 import { alignCompareRows } from './lanes';
-import { placeKey, type ComparePlace, type CompareRow } from './rows';
+import { compareCodeUnits, placeKey, type ComparePlace, type CompareRow } from './rows';
 import type { CompareCellValue, CompareValueMode, summarizeCompare } from './values';
 
 export type CompareBarRef = { visitId: string; barId: string };
@@ -20,10 +20,42 @@ export type CompareLayerRow = {
   id: string;
   label: string;
   group?: string;
+  spacer?: boolean;
+  gutterLabel?: string;
   row?: CompareRow;
   missing?: boolean;
   gaps?: readonly { from: number; to: number }[];
 };
+
+type RoutesText = (types: readonly string[] | null, count: number, routes: readonly (readonly string[])[]) => string;
+
+/** Route groups are a flat run of real rows with a blank divider inside their existing Lot. */
+export function withRouteGroups(rows: readonly CompareLayerRow[], label: RoutesText): CompareLayerRow[] {
+  const entry = ({ row }: CompareLayerRow) => row?.input.enteredState === 'known' ? row.input.enteredAt ?? Infinity : Infinity;
+  const groups = new Map<string, { types: string[] | null; rows: CompareLayerRow[] }>();
+  const pending: CompareLayerRow[] = [];
+  for (const row of rows) {
+    if (!row.row && !row.missing) { pending.push(row); continue; }
+    const types = row.row?.whole ? row.row.stays.filter(stay => !stay.transfer).map(stay => stay.moduleType) : null;
+    const key = JSON.stringify(types);
+    const group = groups.get(key) ?? { types, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  const ordered = [...groups].sort(([a, first], [b, second]) =>
+    Number(first.types === null) - Number(second.types === null) || second.rows.length - first.rows.length || compareCodeUnits(a, b));
+  const known = ordered.flatMap(([, group]) => group.types ? [group.types] : []);
+  const visible = ordered.flatMap(([key, group], i) => {
+    const groupId = group.rows[0]?.group;
+    const gutterLabel = label(group.types, group.rows.length, known);
+    const sorted = group.rows.sort((a, b) => entry(a) - entry(b) || compareCodeUnits(a.id, b.id));
+    return [
+      ...(i > 0 ? [{ id: JSON.stringify(['route-space', groupId, key]), label: '', group: groupId, spacer: true }] : []),
+      ...sorted.map((row, at) => at === 0 ? { ...row, gutterLabel } : row),
+    ];
+  });
+  return [...visible, ...pending];
+}
 
 type Options = {
   revision: string;
@@ -39,10 +71,11 @@ type Placed = { id: string; row: number; start: number; end: number; motion: str
 type Summary = ReturnType<typeof summarizeCompare>;
 type ColumnLabels = {
   value: (value: CompareCellValue) => string;
-  seconds: (ms: number) => string;
+  median: (ms: number) => string;
   loading: string;
   missing: string;
   entryUnknown: string;
+  entryUnknownShort: string;
   otherOrder: string;
 };
 
@@ -126,7 +159,9 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
   const keys = new Map(placed.flatMap(bar => bar.place ? [[bar.id, placeKey(bar.place)] as const] : []));
   const timeline = {
     data: { revision: options.revision, domain: [from, to], chunks: [chunk], gaps },
-    rows: { rows: rows.map(({ id, label, group }) => ({ id: compareTimelineRowId(id), label, group })), groups: options.groups,
+    rows: { rows: rows.map(({ id, label, group, spacer }) => ({
+      id: spacer ? `space:${id}` : compareTimelineRowId(id), label, group, ...(spacer && { spacer }),
+    })), groups: options.groups,
       placements: new Map([[key, { row: Uint32Array.from(placed, bar => bar.row) }]]) },
     paint: { palette, colorOf: new Map([[key, Uint8Array.from(placed, bar => color.get(bar.motion) ?? remainder)]]) },
     rowKey: (id: string) => keys.get(id),
@@ -135,25 +170,29 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
 }
 
 export function compareValueColumn(
-  rows: readonly CompareLayerRow[], comparison: Summary | null, outOfOrder: ReadonlySet<string>, labels: ColumnLabels,
+  rows: readonly CompareLayerRow[], comparison: Summary | null, outOfOrder: ReadonlySet<string>, labels: ColumnLabels, bars = true,
 ) {
   const max = comparison ? [...comparison.values.values()].reduce((largest, value) =>
     value.kind === 'value' ? Math.max(largest, value.ms) : largest, 0) : 0;
-  const of = new Map<string, { text: string; share?: number; mark?: 'none' | 'unknown' }>();
+  const of = new Map<string, { text: string; shortText?: string; share?: number; mark?: 'none' | 'unknown' }>();
   for (const row of rows) {
+    if (row.spacer) continue;
     const value = comparison?.values.get(row.id);
-    const status = row.missing ? labels.missing : !row.row ? labels.loading : !row.row.originIsEntry ? labels.entryUnknown : undefined;
-    const text = [value && labels.value(value), status, outOfOrder.has(row.id) && labels.otherOrder].filter(Boolean).join(' · ');
+    const entryUnknown = row.row && !row.row.originIsEntry;
+    const status = row.missing ? labels.missing : !row.row ? labels.loading : entryUnknown ? labels.entryUnknown : undefined;
+    const amount = value && labels.value(value), order = outOfOrder.has(row.id) && labels.otherOrder;
+    const text = [amount, status, order].filter(Boolean).join(' · ');
     if (!text) continue;
     of.set(compareTimelineRowId(row.id), {
       text,
-      ...(value?.kind === 'value' ? { share: max ? value.ms / max : 0 }
+      ...(entryUnknown && !row.missing && { shortText: [amount, labels.entryUnknownShort, order].filter(Boolean).join(' · ') }),
+      ...(value?.kind === 'value' ? bars && { share: max ? value.ms / max : 0 }
         : { mark: value?.kind ?? (row.missing ? 'unknown' : undefined) }),
     });
   }
   for (const group of comparison?.lotMedians ?? []) {
     if (group.medianMs !== null) of.set(`group:${group.lotId}`, {
-      text: labels.seconds(group.medianMs), share: max ? group.medianMs / max : 0,
+      text: labels.median(group.medianMs),
     });
   }
   return { of, max };
@@ -181,7 +220,7 @@ export function compareOverlays(
   // Canvas resolves these theme tokens by name.
   /* eslint-disable shadcn/no-raw-colors -- Timeline receives canvas theme token names, not CSS color literals. */
   const overlays: NonNullable<TimelineProps['overlays']> = [
-    { kind: 'segments', id: 'match', segmentIds: matched, style: 'outline', colorToken: 'accent-primary' },
+    { kind: 'segments', id: 'match', segmentIds: matched, style: 'outline', colorToken: 'text-primary' },
     { kind: 'segments', id: 'largest', segmentIds: most, style: 'outline', colorToken: 'accent-danger' },
     { kind: 'segments', id: 'smallest', segmentIds: least, style: 'outline', colorToken: 'accent-primary', dash: true },
   ];
