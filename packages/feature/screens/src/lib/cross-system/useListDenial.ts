@@ -96,6 +96,8 @@ function classifyPermissionBlock(data: PermissionCheckResponse, capability: stri
 
 type Drawer = {
   selectedId: string | null;
+  /** A separately read selection can outlive the older answers behind a scoped empty-list denial. */
+  preserveSelection?: boolean;
   /** Omit when the host's DetailDrawer closes itself via isInList. */
   close?: () => void;
   /** A later explicit selection may start an independently authorized detail read. */
@@ -152,6 +154,7 @@ export function useListDenial({
   const pending = useRef<{ selectedId: string; list: ListIdentity } | null>(null);
   const selectedId = drawer?.selectedId ?? null;
   const closeOn = drawer?.closeOn;
+  const preserveSelection = drawer?.preserveSelection === true && permissionError === null;
   const closeDrawer = useEffectEvent(() => drawer?.close?.());
   const handleDenial = useEffectEvent(() => onDenied?.());
 
@@ -168,13 +171,13 @@ export function useListDenial({
       activeDenial.current = list;
       handleDenial();
     }
-    if (selectedId === null) return;
+    if (selectedId === null || preserveSelection) return;
     if (closeOn === 'denial' && !newDenial) return;
     const previous = pending.current;
     if (previous?.selectedId === selectedId && previous.list === list) return;
     pending.current = { selectedId, list };
     closeDrawer();
-  }, [closeOn, denied, identity, keptSystemId, selectedId]);
+  }, [closeOn, denied, identity, keptSystemId, preserveSelection, selectedId]);
 
   useDenialFocusReturn(denied, deniedRef);
 

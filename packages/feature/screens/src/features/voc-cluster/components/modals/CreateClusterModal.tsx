@@ -1,6 +1,7 @@
 // CreateClusterModal reports the new cluster's selection and scope to its host.
 
 import { useCreateVocCluster } from '../../hooks/useCreateVocCluster';
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
@@ -35,10 +36,12 @@ export function CreateClusterModal({
   open,
   onClose,
   onCreated,
+  onAcknowledged,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated: (id: string, managedSystemId: string) => void;
+  onAcknowledged?: (id: string, managedSystemId: string, acknowledged: number | undefined) => void;
 }): React.ReactElement {
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -85,6 +88,7 @@ export function CreateClusterModal({
   }
 
   function submit() {
+    if (mutation.isPending) return;
     setError(null);
     if (!title.trim()) return;
     if (selectedSystemId === '') {
@@ -98,13 +102,17 @@ export function CreateClusterModal({
       primary_managed_system_id: selectedSystemId,
       ...(summary.trim() ? { summary } : {}),
     };
+    const ownsSession = captureApiSession();
     mutation.mutate(body, {
-      onSuccess: (cluster) => {
+      onSuccess: (cluster, _body, context) => {
+        if (!ownsSession()) return;
+        onAcknowledged?.(cluster.id, body.primary_managed_system_id, context?.acknowledged);
         surface.markSaved();
         closeAndReset();
-        onCreated(cluster.id, cluster.primary_managed_system_id);
+        onCreated(cluster.id, body.primary_managed_system_id);
       },
       onError: (err: ApiError) => {
+        if (!ownsSession()) return;
         const permissionDenied: boolean = isPermissionDenied(err);
         const message = permissionDenied
           ? CLUSTER_CREATE_COPY.denied

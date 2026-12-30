@@ -51,6 +51,7 @@ import { PermissionGate } from '../permissions/permission-gate.js';
 
 import { EditDialog, RegisterDialog } from './ManagedSystemsDialogs.js';
 import { useManagedSystemsRegistry, useManagedSystemsRequestsCount } from './useManagedSystemsRegistry.js';
+import { useSaveFrame } from '../../../lib/query/use-save-frame';
 
 const SUBTITLE =
   '시스템은 권한과 집계의 기준 단위입니다. 기본 담당자·검토자, 분석 영역 매핑, 활성 상태를 관리합니다.';
@@ -129,7 +130,10 @@ function ManagedSystemsBody({
     listQuery,
     diagnosticsQuery,
     invalidate,
+    refreshRegistration,
   } = useManagedSystemsRegistry(includeArchived);
+  const registration = useSaveFrame<undefined>();
+  const registering = registration.on(listQuery.data);
   const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
   const confirmedEditTarget = listQuery.isSuccess ? shownEditTarget : undefined;
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);
@@ -305,14 +309,12 @@ function ManagedSystemsBody({
         key={reregisterFrom?.id ?? 'blank'}
         open={registerOpen}
         prefill={reregisterFrom}
+        isBlocked={(slug) => registering.some(({ id }) => id === slug)}
+        begin={(slug) => registration.begin(slug, undefined)}
+        refresh={refreshRegistration}
         onOpenChange={(open) => {
           setRegisterOpen(open);
           if (!open) setReregisterFrom(null);
-        }}
-        onSaved={async () => {
-          setRegisterOpen(false);
-          setReregisterFrom(null);
-          await invalidate();
         }}
       />
       <EditDialog

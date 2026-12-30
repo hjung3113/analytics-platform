@@ -38,10 +38,28 @@ export function withdrawsRecord(error: unknown): boolean {
 
 type ReadRequest = {
   page: boolean;
+  started: number;
   previousUpdate: number | undefined;
 };
 
-const retentionByClient = new WeakMap<QueryClient, WeakMap<Query, number>>();
+type ReadRetention = {
+  confirmedUpdates: WeakMap<Query, number>;
+  starts: WeakMap<object, number>;
+  revision: number;
+  subscribers: Set<() => void>;
+};
+
+const retentionByClient = new WeakMap<QueryClient, ReadRetention>();
+let order = 0;
+
+/** Read starts and write acknowledgements can occur in the same clock tick. */
+export function nextReadOrder(): number {
+  return ++order;
+}
+
+export function readProvenance(client: QueryClient) {
+  return retentionByClient.get(client);
+}
 
 export function ownsReadRetention(client: QueryClient): boolean {
   return retentionByClient.has(client);
@@ -52,16 +70,19 @@ export function hasFetchedAnswer(client: QueryClient, hash: string): boolean {
   const retention = retentionByClient.get(client);
   if (!retention) return true;
   const query = client.getQueryCache().get(hash);
-  return query !== undefined && retention.get(query) === query.state.dataUpdateCount;
+  return query !== undefined && retention.confirmedUpdates.get(query) === query.state.dataUpdateCount;
 }
 
 /** Retire a refused response at the cache, for all readers of the key and future mounts. */
 export function retireRefusedAnswers(client: QueryClient): void {
+  if (ownsReadRetention(client)) return;
   const cache = client.getQueryCache();
   const requests = new WeakMap<Query, ReadRequest>();
   const confirmedUpdates = new WeakMap<Query, number>();
+  const fullStarts = new WeakMap<Query, number>();
   const errors = new WeakMap<Query, Error>();
-  retentionByClient.set(client, confirmedUpdates);
+  const retention: ReadRetention = { confirmedUpdates, starts: new WeakMap(), revision: 0, subscribers: new Set() };
+  retentionByClient.set(client, retention);
 
   cache.subscribe((event) => {
     const { query } = event;
@@ -71,11 +92,27 @@ export function retireRefusedAnswers(client: QueryClient): void {
     if (action.type === 'fetch') {
       requests.set(query, {
         page: Boolean(query.state.fetchMeta?.fetchMore),
+        started: nextReadOrder(),
         previousUpdate: confirmedUpdates.get(query),
       });
       return;
     }
     if (action.type === 'success') {
+      const { data } = query.state;
+      if (!action.manual) {
+        requests.delete(query);
+        if (request && !request.page) fullStarts.set(query, request.started);
+      }
+      const start = fullStarts.get(query);
+      if (start !== undefined && typeof data === 'object' && data !== null) {
+        const previous = retention.starts.get(data);
+        retention.starts.set(data, start);
+        // Structural sharing can keep the previous object after a successful full read.
+        if (!action.manual && previous !== start) {
+          retention.revision += 1;
+          for (const notify of retention.subscribers) notify();
+        }
+      }
       if (action.manual) {
         confirmedUpdates.delete(query);
         const error = errors.get(query);
@@ -91,6 +128,8 @@ export function retireRefusedAnswers(client: QueryClient): void {
       return;
     }
 
+    if (action.type === 'error') requests.delete(query);
+    if (action.type === 'setState' && 'data' in action.state && action.state.data === undefined) fullStarts.delete(query);
     const error = action.type === 'error' || action.type === 'failed' ? action.error
       : action.type === 'setState' && action.state.status === 'error' ? action.state.error : undefined;
     if (isCancelledError(error)) {

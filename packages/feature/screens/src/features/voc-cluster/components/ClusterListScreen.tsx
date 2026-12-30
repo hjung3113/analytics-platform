@@ -14,6 +14,7 @@ import { useHostNavigate, useHostSearch } from '../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { searchHref } from '../../../lib/host/search';
 import { parseRouteSearch } from '../../../lib/host/search-fields';
+import { refreshSaveRead, useSaveFrame } from '../../../lib/query/use-save-frame';
 import { Button, type FormExitRef } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import * as React from 'react';
@@ -56,10 +57,12 @@ export function ClusterListScreen({
     latest.current = { search, navigate };
   });
   const selectedId = search.selected ?? null;
+  const creates = useSaveFrame<{ system: string | undefined; actor: string | undefined }>();
   const managedSystemId = search.managedSystem === 'all' ? undefined : search.managedSystem;
   // Shared with the shell's identical call — react-query dedupes by key.
   const listQuery = useVocClusterList(managedSystemId);
   const { data: me } = useMeBridge();
+  const actor = clusterSuggestionActorContext(me);
   const canCreate = me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer';
 
   const selectCluster = React.useCallback((id: string): void => {
@@ -111,6 +114,8 @@ export function ClusterListScreen({
     <>
       <VocClusterListShell
         selectedId={selectedId}
+        keepsCreatedSelection={(list, scope) => creates.on(list, scope).some(({ id, target }) =>
+          id === selectedId && target.system === managedSystemId && target.actor === actor)}
         onSelect={selectCluster}
         onCloseDetail={closeDetail}
         defaultToFirst={false}
@@ -147,12 +152,20 @@ export function ClusterListScreen({
         <CreateClusterModal
           open={createOpen}
           onClose={() => setCreateOpen(false)}
+          onAcknowledged={(id, createdSystemId, acknowledged) => {
+            if (!movesVocClusterScope(managedSystemId, createdSystemId)) {
+              creates.begin(id, { system: managedSystemId, actor }).saved(acknowledged);
+            }
+          }}
           onCreated={(id, createdSystemId) => {
             setCreateOpen(false);
+            if (latest.current.search.managedSystem !== search.managedSystem ||
+                latest.current.search.selected !== search.selected) return;
+            appliedDefaultRef.current = true;
             if (movesVocClusterScope(managedSystemId, createdSystemId)) {
               const queryKeys = [
                 vocClusterListKey(createdSystemId),
-                clusterListScopeKey(clusterSuggestionActorContext(me)),
+                clusterListScopeKey(actor),
                 permissionCheckQueryKey({
                   capability: CLUSTER_LIST_CAPABILITY,
                   managedSystemId: createdSystemId.toLowerCase(),
@@ -160,6 +173,12 @@ export function ClusterListScreen({
               ];
               for (const queryKey of queryKeys) queryClient.removeQueries({ queryKey, exact: true });
               setResetTabFor(id);
+            } else {
+              refreshSaveRead(
+                queryClient,
+                clusterListScopeKey(actor),
+                permissionCheckQueryKey({ capability: CLUSTER_LIST_CAPABILITY, managedSystemId: createdSystemId.toLowerCase() }),
+              );
             }
             onCreated(id, createdSystemId);
           }}
