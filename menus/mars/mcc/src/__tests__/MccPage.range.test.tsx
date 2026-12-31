@@ -518,14 +518,51 @@ describe('wrong links and context reset', () => {
     expect(urlRange()).toBeNull();
   });
 
-  it('writes nothing when settling the same range again', async () => {
-    load(async req => fixture(req), { range: SETTLED_RANGE });
-    await waitPlotReady();
+  it('the same drag again writes nothing, also when its ends are fractions of a millisecond', async () => {
+    load(async req => fixture(req));
+    const canvas = await waitPlotReady();
     const pushSpy = vi.spyOn(window.history, 'pushState');
-    act(() => { rangeButton()!.click(); });
-    commitInput(findInputByLabel('시작')!, '2026-09-25 10:12:00.000');
-    expect(pushSpy).not.toHaveBeenCalled();
+    for (let time = 0; time < 2; time++) {
+      startDrag(canvas, 41, 143);
+      act(() => { window.dispatchEvent(new PointerEvent('pointerup', { clientX: GUTTER + 143, clientY: 12, button: 0, buttons: 0, pointerId: 1, bubbles: true })); });
+      expect(urlRange()).not.toBeNull();
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+    }
   });
+
+  it.each((['drag', 'held key'] as const).flatMap(hand => (['release', 'Escape'] as const).map(end => [hand, end] as const)))(
+    'Back during a %s keeps the range it brought: later input and %s change nothing', async (hand, end) => {
+      load(async req => fixture(req), { range: SETTLED_RANGE });
+      const canvas = await waitPlotReady();
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const key = (type: string, code: string, repeat = false) => act(() => {
+        plot()!.dispatchEvent(new KeyboardEvent(type, { key: code, code, shiftKey: code !== 'Escape', repeat, bubbles: true, cancelable: true }));
+      });
+      const address = (range: string) => {
+        window.history.replaceState(null, '', `/mars/mcc?v=1&scopeId=${scopeId}&from=${FROM}&to=${TO}&selectedEquipmentIds=${EQ}&range=${range}`);
+        act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+      };
+      const settled = summaryRegion()!.textContent;
+      if (hand === 'drag') startDrag(canvas); else key('keydown', 'ArrowRight');
+      expect(summaryRegion()!.textContent).not.toBe(settled);
+
+      address(SECOND_RANGE);
+      const brought = summaryRegion()!.textContent;
+      expect(brought).toContain('10:14:00');
+      if (hand === 'drag') act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: GUTTER + 220, clientY: 12, buttons: 1, pointerId: 1, bubbles: true })); });
+      else key('keydown', 'ArrowRight', true);
+      if (end === 'Escape') key('keydown', 'Escape');
+      if (hand === 'drag') act(() => { window.dispatchEvent(new PointerEvent('pointerup', { clientX: GUTTER + 220, clientY: 12, button: 0, buttons: 0, pointerId: 1, bubbles: true })); });
+      else key('keyup', 'ArrowRight');
+      expect(summaryRegion()!.textContent).toBe(brought);
+      expect(urlRange()).toBe(SECOND_RANGE);
+      expect(pushSpy).not.toHaveBeenCalled();
+
+      // Forward: the range that was settled, not the draft that was left on it.
+      address(SETTLED_RANGE);
+      expect(summaryRegion()!.textContent).toBe(settled);
+    },
+  );
 });
 
 describe('RangeControl popover and typed times', () => {
@@ -554,16 +591,6 @@ describe('RangeControl popover and typed times', () => {
     commitInput(startInput, '2026-09-25 08:00:00.000');
     expect(document.body.textContent).toContain('조회한 시간 안에서 입력하세요.');
 
-    // IME composition Enter is ignored
-    setInputValue(startInput, '2026-09-25 10:12:00.123');
-    act(() => {
-      startInput.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-      startInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, bubbles: true }));
-      startInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-    });
-    expect(urlRange()).toBeNull();
-    act(() => { vi.advanceTimersByTime(100); });
-
     // Valid start kept as draft (no URL write yet)
     commitInput(startInput, '2026-09-25 10:12:00.123');
     expect(urlRange()).toBeNull();
@@ -572,6 +599,16 @@ describe('RangeControl popover and typed times', () => {
     commitInput(endInput, '2026-09-25 10:12:00.500');
     expect(document.body.textContent).toContain('시작보다 뒤여야 합니다.');
     expect(urlRange()).toBeNull();
+
+    // The Enter that ends a composition is not the Enter that commits
+    setInputValue(endInput, '2026-09-25 10:15:00.456');
+    act(() => {
+      endInput.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      endInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, bubbles: true }));
+      endInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(urlRange()).toBeNull();
+    act(() => { vi.advanceTimersByTime(100); });
 
     // Valid end (exact ms, no snapping) -> commits to URL, timeline shows it, popover stays open, trigger accessible name includes range
     commitInput(endInput, '2026-09-25 10:15:00.456');
@@ -595,6 +632,35 @@ describe('RangeControl popover and typed times', () => {
     await wait(() => expect(findInputByLabel('시작')).toBeNull());
     expect(urlRange()).toBe('2026-09-25T10:12:00.123~2026-09-25T10:15:00.456');
     expect(document.activeElement).toBe(rangeButton());
+  });
+
+  it('an emptied field holds nothing unseen: no start without a range, the time again with one', async () => {
+    load(async req => fixture(req));
+    await waitPlotReady();
+    act(() => { rangeButton()!.click(); });
+    const start = () => findInputByLabel('시작')!, end = () => findInputByLabel('끝')!;
+    commitInput(start(), '2026-09-25 10:12:00.123');
+    commitInput(start(), '', 'blur');
+    commitInput(end(), '2026-09-25 10:15:00.456');
+    expect(urlRange()).toBeNull();
+    expect(document.body.textContent).toContain('시작을 먼저 입력하세요.');
+
+    commitInput(start(), '2026-09-25 10:12:00.123');
+    commitInput(end(), '2026-09-25 10:15:00.456');
+    const settled = urlRange();
+    expect(settled).not.toBeNull();
+    commitInput(end(), '', 'blur');
+    expect(end().value).toBe('2026-09-25 10:15:00.456');
+    expect(urlRange()).toBe(settled);
+  });
+
+  it('«구간 해제» hands the focus to the start field, since the button goes away', async () => {
+    load(async req => fixture(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { rangeButton()!.click(); });
+    clickButton('구간 해제');
+    expect(urlRange()).toBeNull();
+    expect(document.activeElement).toBe(findInputByLabel('시작'));
   });
 
   it('forgets a start without an end once a range comes from elsewhere', async () => {

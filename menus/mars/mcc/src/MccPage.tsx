@@ -262,8 +262,8 @@ function MccTimeline({
   const rawRange = usePageParam(MCC_RANGE_KEY);
   const settledRange = useMemo(() => (rawRange ? parseMccRange(rawRange) : null), [rawRange]);
   const [rangePreview, setRangePreview] = useState<{ of: string | null; range: AxisRange } | null>(null);
-  const preview = rangePreview?.of === rawRange ? rangePreview.range : null;
-  const activeRange = preview ?? settledRange;
+  if (rangePreview && rangePreview.of !== rawRange) setRangePreview(null);
+  const activeRange = rangePreview?.of === rawRange ? rangePreview.range : settledRange;
   const handleRangeChange = (next: AxisRange | null) => {
     if (!next || (settledRange && next[0] === settledRange[0] && next[1] === settledRange[1])) {
       setRangePreview(null);
@@ -275,7 +275,6 @@ function MccTimeline({
     setRangePreview(null);
     const encoded = next ? formatMccRange(next) : null;
     if (next && encoded === null) return;
-    if (encoded === rawRange) return;
     setPage({ [MCC_RANGE_KEY]: encoded });
   };
   const waferOn = basis === 'wafer';

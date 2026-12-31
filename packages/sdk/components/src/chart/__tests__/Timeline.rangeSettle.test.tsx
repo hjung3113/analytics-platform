@@ -100,11 +100,14 @@ function renderControlled(options: { initialRange?: AxisRange | null; rangeSnap?
   const onRangeChange = vi.fn<(range: AxisRange | null) => void>();
   const onRangeSettle = vi.fn<(range: AxisRange | null) => void>();
   let capturedView: TimelineView | null = null;
+  let shownRange: AxisRange | null = null;
+  let give: (range: AxisRange | null) => void = () => {};
 
   function Harness() {
     const view = useTimelineView();
     capturedView = view;
     const [range, setRange] = useState<AxisRange | null>(options.initialRange ?? null);
+    shownRange = range; give = setRange;
     const props: TimelineProps = {
       ariaLabel: 'Settle timeline',
       data: baseData,
@@ -130,7 +133,7 @@ function renderControlled(options: { initialRange?: AxisRange | null; rangeSnap?
   vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 176));
   flush();
   const root = rendered.container.querySelector<HTMLElement>('section[role="region"][tabindex="0"]')!;
-  return { rendered, root, dataCanvas, onRangeChange, onRangeSettle, view: () => capturedView! };
+  return { rendered, root, dataCanvas, onRangeChange, onRangeSettle, view: () => capturedView!, range: () => shownRange, setRange: (next: AxisRange | null) => give(next) };
 }
 
 describe('Timeline onRangeSettle', () => {
@@ -172,17 +175,71 @@ describe('Timeline onRangeSettle', () => {
     },
   );
 
-  it.each(['its release', 'focus leaving the timeline'] as const)('a held Shift+arrow previews each step and settles once at %s', end => {
+  const shift = (on: Element | Window, type: 'keyDown' | 'keyUp', code: string, more = {}) =>
+    fireEvent[type](on, { key: code, code, shiftKey: true, ...more });
+  const pointer = (type: string, x: number, on: Element | Window = window) => act(() => {
+    on.dispatchEvent(new PointerEvent(type, { clientX: GUTTER + x, clientY: 12, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, bubbles: true }));
+  });
+
+  it('a held Shift+arrow previews each step and settles once, when that key is let go', () => {
     const { root, onRangeChange, onRangeSettle } = renderControlled();
-    for (let step = 0; step < 4; step++) fireEvent.keyDown(root, { key: 'ArrowRight', code: 'ArrowRight', shiftKey: true, repeat: step > 0 });
+    for (let step = 0; step < 4; step++) shift(root, 'keyDown', 'ArrowRight', { repeat: step > 0 });
     expect(onRangeChange).toHaveBeenCalledTimes(4);
+    shift(root, 'keyUp', 'KeyQ');
+    shift(root, 'keyUp', 'ShiftLeft');
     expect(onRangeSettle).not.toHaveBeenCalled();
     const last = onRangeChange.mock.lastCall![0];
-    if (end === 'its release') fireEvent.keyUp(root, { key: 'ArrowRight', code: 'ArrowRight', shiftKey: true });
-    else fireEvent.blur(root, { relatedTarget: document.body });
-    fireEvent.keyUp(root, { key: 'Shift', code: 'ShiftLeft' });
+    shift(root, 'keyUp', 'ArrowRight');
     expect(onRangeSettle.mock.calls).toEqual([[last]]);
   });
+
+  it.each(['Escape', 'focus leaving', 'window blur', 'a press'] as const)('%s gives back the range from before a held key', end => {
+    const initial: AxisRange = [10 * S, 20 * S];
+    const { root, dataCanvas, onRangeChange, onRangeSettle } = renderControlled({ initialRange: initial });
+    act(() => root.focus());
+    shift(root, 'keyDown', 'ArrowRight');
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    if (end === 'Escape') fireEvent.keyDown(root, { key: 'Escape', code: 'Escape' });
+    else if (end === 'focus leaving') act(() => root.blur());
+    else if (end === 'window blur') fireEvent.blur(window);
+    else pointer('pointerdown', 50, dataCanvas);
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true });
+    shift(root, 'keyUp', 'ArrowRight');
+    expect(onRangeChange.mock.calls.slice(1)).toEqual([[initial]]);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it('a key pressed during a drag changes and settles nothing', () => {
+    const { root, dataCanvas, onRangeChange, onRangeSettle } = renderControlled();
+    pointer('pointerdown', 50, dataCanvas);
+    pointer('pointermove', 100);
+    shift(root, 'keyDown', 'ArrowRight');
+    shift(root, 'keyUp', 'ArrowRight');
+    expect(onRangeChange.mock.calls).toEqual([[[50 * S, 100 * S]]]);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+    pointer('pointermove', 140);
+    pointer('pointerup', 140);
+    expect(onRangeSettle.mock.calls).toEqual([[[50 * S, 140 * S]]]);
+  });
+
+  it.each((['drag', 'key'] as const).flatMap(hand => (['release', 'Escape'] as const).map(end => [hand, end] as const)))(
+    'a range from elsewhere ends a %s: its later moves and %s do nothing', (hand, end) => {
+      const { root, dataCanvas, onRangeChange, onRangeSettle, setRange, range } = renderControlled({ initialRange: [10 * S, 20 * S] });
+      const go = (first: boolean) => {
+        if (hand === 'key') shift(root, 'keyDown', 'ArrowRight', { repeat: !first });
+        else { if (first) pointer('pointerdown', 50, dataCanvas); pointer('pointermove', first ? 100 : 120); }
+      };
+      go(true);
+      expect(onRangeChange).toHaveBeenCalledTimes(1);
+      act(() => setRange([200 * S, 300 * S]));
+      go(false);
+      if (end === 'Escape') fireEvent.keyDown(root, { key: 'Escape', code: 'Escape' });
+      if (hand === 'key') shift(root, 'keyUp', 'ArrowRight'); else pointer('pointerup', 120);
+      expect(range()).toEqual([200 * S, 300 * S]);
+      expect(onRangeChange).toHaveBeenCalledTimes(1);
+      expect(onRangeSettle).not.toHaveBeenCalled();
+    },
+  );
 
   it('a step that changes nothing settles nothing', () => {
     const { root, onRangeSettle } = renderControlled({ initialRange: [0, 424 * S] });
@@ -209,6 +266,8 @@ describe('TimelineView.showRange', () => {
     act(() => { shown = v.showRange?.([100 * S, 200 * S]) ?? false; });
     expect(shown).toBe(true);
     expect(v.get().time).toEqual([95 * S, 205 * S]);
+    act(() => { shown = v.showRange?.([100 * S, 200 * S]) ?? true; });
+    expect(shown).toBe(false);
     act(() => { expect(v.undo?.()).toBe(true); });
     expect(v.get().time).toBeNull();
   });

@@ -914,6 +914,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       try { run(); } finally { owner?.end(kind); }
     });
   }
+  /** Whether that moved anything. */
+  function showRange(range: AxisRange): boolean {
+    const before = read();
+    move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true));
+    const after = read();
+    return String(before.time) !== String(after.time) || before.rowHeight !== after.rowHeight || before.topRowId !== after.topRowId;
+  }
   function apply(next: Partial<TimelineViewState>, exactHeight = false) {
     if (next.rowHeight !== undefined) setRowHeight(exactHeight || next.rowHeight === 'all' ? next.rowHeight : handRowHeight(next.rowHeight), 0);
     if (next.topRowId !== undefined) {
@@ -1195,7 +1202,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         });
       },
       revealBar,
-      showRange: range => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
+      showRange,
       goBack, read, effective,
       ...(plotNote && { activityChanged: host.inspectSoon }),
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
@@ -1458,7 +1465,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     madeFor: (other: TimelineView) => other === initialView,
     goBack,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
-    showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
+    showRange,
     showBar: (place: BarPlace | ChosenPlace) => {
       const found = copiesOn(state.layout, place.chunk.barId(place.bar), 'chosenRow' in place ? place.chosenRow : undefined);
       if (!found) return;
@@ -1597,6 +1604,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
+    /** Ends a drag without giving back what was there before it. */
+    letDragGo: () => view.during(host.letDragGo),
     destroy() {
       plotNote?.clear();
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);

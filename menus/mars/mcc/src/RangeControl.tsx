@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type Ref } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { formatPeriodLength } from '@ap/contracts';
 import type { AxisRange } from '@ap/components';
@@ -17,12 +17,17 @@ function TimeField({
   sample,
   fits,
   onTime,
+  onEmpty,
+  field,
 }: {
   label: string;
   value: number | null;
   sample: string;
   fits: (time: number) => string | null;
   onTime: (time: number) => void;
+  /** Without it an emptied field shows its time again. */
+  onEmpty?: () => void;
+  field?: Ref<HTMLInputElement>;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const formatted = value === null ? '' : formatMccRangeInput(value);
@@ -38,7 +43,13 @@ function TimeField({
   }
 
   const commit = () => {
-    if (!text.trim() || (value !== null && text === formatted)) {
+    if (!text.trim()) {
+      setError(null);
+      setText(formatted);
+      onEmpty?.();
+      return;
+    }
+    if (value !== null && text === formatted) {
       setError(null);
       return;
     }
@@ -53,6 +64,7 @@ function TimeField({
       <Label className="flex items-center">
         <span className="w-10 shrink-0 text-text-secondary">{label}</span>
         <Input
+          ref={field}
           value={text}
           placeholder={sample}
           aria-invalid={error !== null}
@@ -87,6 +99,7 @@ export function RangeControl({
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
   const [draftStart, setDraftStart] = useState<number | null>(null);
+  const startField = useRef<HTMLInputElement>(null);
   // A range from anywhere takes the place of a start that waits for its end.
   if (range && draftStart !== null) setDraftStart(null);
   const [from, to] = domain;
@@ -128,6 +141,8 @@ export function RangeControl({
                 size="toolbar"
                 variant="ghost"
                 onClick={() => {
+                  // This button goes away with the range.
+                  startField.current?.focus();
                   onRange(null);
                 }}
               >
@@ -136,6 +151,7 @@ export function RangeControl({
             )}
           </div>
           <TimeField
+            field={startField}
             label={m('rangeStart')}
             value={start}
             sample={sample}
@@ -144,6 +160,7 @@ export function RangeControl({
               if (range) onRange([time, range[1]], true);
               else setDraftStart(time);
             }}
+            onEmpty={range ? undefined : () => setDraftStart(null)}
           />
           <TimeField
             label={m('rangeEnd')}

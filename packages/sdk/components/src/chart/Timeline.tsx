@@ -26,6 +26,7 @@ import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { VIEW_UNDO_BINDING } from './input/chartBinding';
 import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent } from './input/chartKeymap';
+import { holdKey, type HeldHand } from './input/heldHand';
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { altFreesSnap, timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
@@ -89,11 +90,11 @@ export type TimelineProps = {
   selectionActions?: ReactNode;
   /** Optional control placed right after the title in the timeline header row. */
   toolbarStart?: ReactNode;
-  /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
+  /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. During a drag or a held key, a range other than those `onRangeChange` gave ends that gesture. */
   range?: AxisRange | null;
-  /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
+  /** Called while a drag or a held key moves it too; when that is cancelled, with the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
-  /** Called once when a gesture is over: a drag ends with a range, a key that moved the range is let go, or the summary's button clears it. Not called for a cancelled drag. */
+  /** Called once when a person has picked: a drag or a held key that moved the range is let go, or the summary's button clears it. Not called when the gesture is cancelled. */
   onRangeSettle?: (range: AxisRange | null) => void;
   /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free, unless Alt is part of the person's own range drag. */
   rangeSnap?: 'bars';
@@ -366,13 +367,35 @@ export function Timeline(props: TimelineProps) {
   }, [layout.rows, props.rowStretches]);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
-  const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
-  /** The range from before the key that is still down: a held key settles once, when it is let go. */
-  const beforeKey = useRef<{ range: AxisRange | null } | null>(null);
-  function settleKey() {
-    const held = beforeKey.current; beforeKey.current = null;
-    if (held && (held.range?.[0] !== brush.range?.[0] || held.range?.[1] !== brush.range?.[1])) props.onRangeSettle?.(brush.range);
+  /** The range gesture under way: what it began with, and every range it has given out. */
+  const picking = useRef<{ before: AxisRange | null; said: Set<string> } | null>(null);
+  const pickingKey = useRef<{ code: string; hand: HeldHand } | null>(null);
+  const brush = useRangeBrush({
+    value: props.range, minSpan: LEAST_RANGE_MS,
+    onChange: next => { picking.current?.said.add(String(next)); props.onRangeChange?.(next); },
+  });
+  function beginPick() { picking.current ??= { before: brush.range, said: new Set([String(brush.range)]) }; }
+  function putRange(range: AxisRange | null) { if (range) brush.select(range[0], range[1]); else brush.clear(); }
+  /** Only a release settles. Any other end gives back the range from before, unless another one has taken its place. */
+  function endPick(settled: boolean) {
+    const pick = picking.current; picking.current = null;
+    if (!pick) return;
+    if (!settled) putRange(pick.before);
+    else if (String(pick.before) !== String(brush.range)) props.onRangeSettle?.(brush.range);
   }
+  const endKeyPick = useRef(endPick);
+  useLayoutEffect(() => { endKeyPick.current = endPick; });
+  useLayoutEffect(() => {
+    const pick = picking.current;
+    if (!pick) return;
+    if (!pickingKey.current && !engine.current?.dragging()) { picking.current = null; return; }
+    if (pick.said.has(String(brush.range))) return;
+    // A range from elsewhere took the place of this one: the gesture ends, and neither its draft nor its start comes back.
+    picking.current = null;
+    pickingKey.current?.hand.cancel();
+    engine.current?.letDragGo();
+  });
+  useEffect(() => () => { pickingKey.current?.hand.cancel(); }, []);
   const [localBar, setLocalBar] = useState<string | null>(null);
   const { barActions } = props;
   type BarMenuKey =
@@ -504,8 +527,11 @@ export function Timeline(props: TimelineProps) {
       barMenu.openMenu({ kind: 'choose-select', bars: places, openedAt: Date.now() }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     },
     onFocus: setFocusTarget,
-    onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); },
-    onRangeSettle: range => { props.onRangeSettle?.(range); },
+    onRange: range => {
+      if (engine.current?.dragging()) { beginPick(); putRange(range); }
+      else endPick(false);
+    },
+    onRangeSettle: range => { picking.current = null; props.onRangeSettle?.(range); },
     onHover: setHover, onUnavailable: markUnavailable,
   };
   const handOver = (): TimelineState => {
@@ -634,7 +660,18 @@ export function Timeline(props: TimelineProps) {
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
     if (props.timeMark && attachedStore.holding) return;
-    if (brush.keyDown(event, at.view())) { beforeKey.current ??= { range: brush.range }; return; }
+    if (event.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      event.preventDefault();
+      if (!pickingKey.current) {
+        const hand = holdKey(currentTarget, native, () => {}, up => { pickingKey.current = null; endKeyPick.current(up !== undefined); });
+        if (!hand) return;
+        pickingKey.current = { code, hand };
+        picking.current = null;
+        beginPick();
+      }
+      if (pickingKey.current.code === code) brush.keyDown(event, at.view());
+      return;
+    }
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
       const place = at.activePlace();
@@ -768,7 +805,7 @@ export function Timeline(props: TimelineProps) {
   );
   const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { settleKey(); if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) { settleKey(); engine.current?.letGo(); } }} onContextMenu={onContextMenu}
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
     {dockToolbar
       ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
