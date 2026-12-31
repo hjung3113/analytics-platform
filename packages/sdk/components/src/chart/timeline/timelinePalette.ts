@@ -16,9 +16,8 @@ export function timelineOverviewAlphaFloors(palette: TimelinePaint['palette']) {
   return Uint8Array.from(palette, entry => soft.has(inkKey(entry)) && solid.has(inkKey(entry)) ? floor : 0);
 }
 
-export function timelinePaletteCss({ colorToken, colorVariable, soft }: Entry) {
-  const channels = `var(--${colorToken})`;
-  const color = `rgb(${colorVariable ? `var(${colorVariable}, ${channels})` : channels})`;
+export function timelinePaletteCss({ colorToken, soft }: Entry, resolved?: string) {
+  const color = resolved ?? `rgb(var(--${colorToken}))`;
   return soft ? `color-mix(in srgb, ${color}, rgb(var(--${TIMELINE_SURFACE})) ${SOFT_SURFACE_PERCENT}%)` : color;
 }
 

@@ -78,7 +78,7 @@ export type TimelineScene = {
   /** Named labels must fit at their natural width. */
   naturalTicks?: () => boolean;
   /** Drops what was made from resolved colours or the size. */
-  restyle: (color: (token: ThemeColorToken) => string, ratio: number, appearanceChanged: boolean) => void;
+  restyle: (color: TimelineColor, ratio: number, appearanceChanged: boolean) => void;
   /** Draws in the axis band under the tick labels; null when the axis has no 2d context. */
   drawHeader: (ctx: CanvasRenderingContext2D | null, frame: TimelineFrame) => void;
   /** Draws the rows, clipped to the plot. Returns whether what it shows differs from its last frame for another reason than `frame`. */
@@ -181,7 +181,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const cached = resolved.get(key);
     if (cached) return cached;
     const channels = variable && /^(\d+)\s+(\d+)\s+(\d+)$/u.exec(getComputedStyle(root).getPropertyValue(variable).trim());
-    const value = channels ? `rgb(${channels.slice(1).join(',')})` : readColorToken(token, root);
+    const rgb = channels && channels.slice(1).map(Number);
+    const value = rgb && rgb.every(channel => channel <= 255) ? `rgb(${rgb.join(',')})` : readColorToken(token, root);
     resolved.set(key, value);
     return value;
   };
@@ -189,7 +190,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   let fontNow: string | null = null;
   /** The font of the canvas texts, read once per theme/resize: reading it after the page changed makes the browser work out all styles there and then. */
   const font = () => fontNow ??= canvasFont(getComputedStyle(root));
-  function restyle(appearanceChanged: boolean) { resolved = new Map(); fontNow = null; scene.restyle(color, size?.ratio ?? sharp(), appearanceChanged); schedule(); }
+  function restyle(appearanceChanged: boolean) { resolved = new Map(); fontNow = null; scene.restyle(paletteColor, size?.ratio ?? sharp(), appearanceChanged); schedule(); }
   /** `data` redraws axis, data layer and overlay layer; otherwise only the overlay layer. One frame serves both. */
   function schedule(data = true) {
     if (data) axisDirty = dataDirty = true; else overlayDirty = true;

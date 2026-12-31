@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
@@ -46,17 +46,35 @@ function ChartActionChoice({ action }: { action: ChartMenuChoice }) {
 
 function ChartActionGroup({ action }: { action: ChartMenuGroup }) {
   const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLDivElement>(null);
+  const [triggerRevision, setTriggerRevision] = useState(0);
+  const returnFocus = useRef(false);
+  const trigger = useCallback((node: HTMLDivElement | null) => {
+    if (!node || !returnFocus.current) return;
+    returnFocus.current = false;
+    node.focus({ preventScroll: true });
+  }, []);
   const heading = useId();
+  const dismiss = () => {
+    // Unmount the Radix trigger to cancel its private hover timer.
+    returnFocus.current = true;
+    setOpen(false);
+    setTriggerRevision(revision => revision + 1);
+  };
   return <DropdownMenuSub open={open} onOpenChange={setOpen}>
-    <DropdownMenuSubTrigger ref={trigger}>{action.label}</DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger key={triggerRevision} ref={trigger}>{action.label}</DropdownMenuSubTrigger>
     <DropdownMenuPortal>
       <DropdownMenuSubContent aria-labelledby={heading}
         className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-96 overflow-y-auto"
         onEscapeKeyDown={event => {
           event.preventDefault();
-          setOpen(false);
-          trigger.current?.focus();
+          dismiss();
+        }}
+        onKeyDown={event => {
+          if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+          const closeKey = event.currentTarget.dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+          if (event.key !== closeKey) return;
+          event.preventDefault();
+          dismiss();
         }}>
         <DropdownMenuLabel id={heading}>{action.title}</DropdownMenuLabel>
         {action.items.map(item => <ChartActionChoice key={item.id} action={item} />)}

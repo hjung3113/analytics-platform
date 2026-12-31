@@ -8,6 +8,7 @@ import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
 import * as detachFocus from '../../state/useDetachFocusFallback';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
@@ -55,10 +56,12 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerType: string;
     readonly pointerId: number;
     readonly isPrimary: boolean;
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
+      this.pointerType = init.pointerType ?? '';
       this.pointerId = init.pointerId ?? 0;
       this.isPrimary = init.isPrimary ?? true;
     }
@@ -756,10 +759,44 @@ describe('the menu of a bar', () => {
   });
 
   it('shows an outlined highlight trigger with a decorative icon', () => {
-    shown({ selectedBarId: 'a', barActions: { label: 'Highlight', title: id => id, items: () => [] } });
+    shown({ selectedBarId: 'a', barActions: { label: 'Highlight', title: id => id, items: () => [{ id: 'mark', label: 'Mark', onSelect: vi.fn() }] } });
     const trigger = screen.getByRole('button', { name: 'Highlight' });
     expect(trigger).toHaveClass('border-border-default');
     expect(trigger.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
+  it('only exposes a summary trigger for its own available menu', () => {
+    const actions = { label: 'Highlight', title: (id: string) => id };
+    const { rerender } = shown({ selectedBarId: 'a', barActions: { ...actions, items: () => [] } });
+    expect(screen.queryByRole('button', { name: 'Highlight' })).not.toBeInTheDocument();
+    rerender(tree({ selectedBarId: 'a', barActions: { ...actions, items: () => [{ id: 'mark', label: 'Mark', onSelect: vi.fn() }] } }));
+    const trigger = screen.getByRole('button', { name: 'Highlight' });
+    fireEvent.contextMenu(canvas(), point(60));
+    expect(screen.getByRole('menu', { name: 'b' })).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it.each(['wafer', 'Lot'])('discards a queued %s hover when Escape dismisses the clicked submenu', field => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      shown({ barActions: { label: 'Highlight', title: () => 'Bar', items: () => [
+        { id: field, label: field, title: `Choose ${field}`, items: [{ id: 'one', label: 'One', onSelect: vi.fn() }] },
+      ] } });
+      fireEvent.contextMenu(canvas(), point(20));
+      const trigger = screen.getByRole('menuitem', { name: field });
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+      fireEvent.click(trigger);
+      fireEvent.keyDown(screen.getByRole('menu', { name: `Choose ${field}` }), { key: 'Escape' });
+      expect(screen.queryByRole('menu', { name: `Choose ${field}` })).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(150));
+      expect(screen.queryByRole('menu', { name: `Choose ${field}` })).not.toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: field })).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps focus on the current action when choices arrive and returns from the submenu', async () => {
@@ -785,8 +822,9 @@ describe('the menu of a bar', () => {
     expect(within(choices).getByRole('menuitem', { name: 'W1' })).toBeInTheDocument();
     fireEvent.keyDown(choices, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: 'Choose wafer' })).not.toBeInTheDocument();
-    expect(wafer).toHaveFocus();
-    fireEvent.keyDown(wafer, { key: 'Escape' });
+    const dismissedTrigger = screen.getByRole('menuitem', { name: 'Wafer' });
+    expect(dismissedTrigger).toHaveFocus();
+    fireEvent.keyDown(dismissedTrigger, { key: 'Escape' });
     await waitFor(() => expect(region()).toHaveFocus());
     expect(choose).not.toHaveBeenCalled();
   });
@@ -5520,4 +5558,29 @@ describe('plot notes', () => {
     fireEvent.click(go);
     expect(move.mock.calls).toHaveLength(2);
   });
+});
+
+it.each([
+  ['0 180 255', 'rgb(0,180,255)'],
+  ['0 180.5 255', undefined],
+  ['0 180 256', undefined],
+  ['0, 180, 255', undefined],
+])('uses one RGB variable grammar for the legend and the canvas: %s', (channels, color) => {
+  const variable = '--timeline-test-palette';
+  const entry = { ...itemAt(paint.palette, 0), colorVariable: variable } satisfies TimelinePaint['palette'][number];
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+    style.getPropertyValue = name => name === variable ? channels : resolve(name);
+    return style;
+  });
+  const samples: number[][] = [];
+  plotUpload = image => samples.push(Array.from(image.data.subarray(11 * 4, 12 * 4)));
+  shown({ paint: { ...paint, palette: [entry, ...paint.palette.slice(1)] } });
+  const swatch = screen.getByText(entry.label).querySelector<HTMLElement>('[data-legend-sample]');
+  const expected = document.createElement('span');
+  const ink = color ?? readColorToken(entry.colorToken, region());
+  expected.style.backgroundColor = ink;
+  expect(swatch?.style.backgroundColor).toBe(expected.style.backgroundColor);
+  expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });

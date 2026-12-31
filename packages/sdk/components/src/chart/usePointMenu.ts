@@ -5,7 +5,7 @@ import { useContextState } from './useContextState';
 
 type MenuRect = Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>;
 export type PointMenuAnchor =
-  | { kind: 'pointer'; left: number; top: number; plot: MenuRect }
+  | { kind: 'pointer'; summary?: true; left: number; top: number; plot: MenuRect }
   | ({ kind: 'point' } & MenuRect);
 
 export function sameMenuRect(a: MenuRect, b: MenuRect) {

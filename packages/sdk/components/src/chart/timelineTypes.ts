@@ -86,7 +86,7 @@ export type TimelinePaint = {
    */
   palette: readonly {
     colorToken: ThemeColorToken;
-    /** Optional consumer CSS variable containing an RGB channel triple. `colorToken` is the fallback. */
+    /** Optional consumer CSS variable containing three whitespace-separated integers from 0 to 255. `colorToken` is the fallback. */
     colorVariable?: `--${string}`;
     label: string;
     emphasis: boolean;

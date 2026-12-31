@@ -77,6 +77,7 @@ export type ShownPlotNote = {
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
+  onPaletteColors?: (colors: readonly (string | undefined)[]) => void;
   /** The name of a row as it fits the gutter; another function when the names are fitted anew. */
   nameOf: (row: number) => string;
   /** The numbers of the rows that head a group, and what they say beside its name. */
@@ -927,7 +928,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: ticksFor,
     naturalTicks: () => state.ticks !== undefined,
-    restyle: (_color, ratio, appearanceChanged) => {
+    restyle: (color, ratio, appearanceChanged) => {
+      if (appearanceChanged) publishPaletteColors(color);
       needsSwatches = true;
       colors = null;
       sheets.clear();
@@ -1070,6 +1072,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const row = nearestRow(bar, { height, scroll: offset });
     if ((row + 1) * high > offset && row * high < offset + height) return state.layout.rows[row]?.id;
   }
+  function publishPaletteColors(color: typeof host.paletteColor) {
+    state.onPaletteColors?.(state.paint.palette.map(entry =>
+      entry.colorVariable ? color(entry.colorToken, entry.colorVariable) : undefined));
+  }
   function update(next: TimelineState) {
     const last = state;
     const rowsChanged = next.layout.rows !== last.layout.rows, heightChanged = plotHeight(next.height) !== plotHeight(last.height);
@@ -1154,6 +1160,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.stand(); fine = undefined;
     }
     if (next.paint !== last.paint) { needsSwatches = true; colors = null; host.schedule(); }
+    if (next.paint.palette !== last.paint.palette) publishPaletteColors(host.paletteColor);
     if (next.onMarkFrame !== last.onMarkFrame || next.markPanelShown !== last.markPanelShown) {
       if (next.onMarkFrame && next.markPanelShown !== false) host.schedule();
       else {
@@ -1179,6 +1186,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // It follows its bar and its row, whose name can be another, and may be gone.
     sayFocus();
   }
+  publishPaletteColors(host.paletteColor);
   return {
     overview: {
       time: host.view,

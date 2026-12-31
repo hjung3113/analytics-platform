@@ -22,7 +22,8 @@ import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource }
 import { highlightChunks, linkedVisits, waferTargetId, type HighlightTarget } from './barHighlight';
 import { MCC_LINK_STATE } from './waferLinks';
 
-type ActiveHighlight = { target: HighlightTarget; at: string; undo?: () => void };
+type ActiveHighlight = { id: symbol; target: HighlightTarget; at: string; sourceChunk: string };
+type HighlightState = ActiveHighlight | { interrupted: 'denied'; retryChunk: string } | { interrupted: 'changed' };
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
@@ -256,19 +257,24 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
-  const [highlight, setHighlight] = useState<ActiveHighlight>();
-  const [highlightRead, setHighlightRead] = useState<string>();
+  const [highlightState, setHighlight] = useState<HighlightState>();
+  const highlight = highlightState && 'id' in highlightState ? highlightState : undefined;
+  const interruption = highlightState && 'interrupted' in highlightState ? highlightState : undefined;
+  const retryChunk = interruption?.interrupted === 'denied' ? interruption.retryChunk : undefined;
+  const [menuRead, setMenuRead] = useState<string>();
+  const openMenuRead = useCallback(({ chunk }: { chunk: TimelineChunk }) => setMenuRead(chunk.key), []);
+  const closeMenuRead = useCallback(() => setMenuRead(undefined), []);
   const [highlightOwner, setHighlightOwner] = useState(waferIdentity);
   if (highlightOwner !== waferIdentity) {
     setHighlightOwner(waferIdentity);
     setHighlight(undefined);
-    setHighlightRead(undefined);
+    setMenuRead(undefined);
   }
   const highlightUsesLinks = highlight?.target.field === 'wafer' || highlight?.target.field === 'Lot';
-  const visits = useCompareVisits(waferOn || !refused && !!(highlightRead || highlightUsesLinks || selected || opening || (compareOpen && compare.lots.length)),
+  const visits = useCompareVisits(waferOn || !refused && !!(menuRead || retryChunk || highlightUsesLinks || selected || opening || (compareOpen && compare.lots.length)),
     readKey, waferIdentity);
   const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity, domain,
-    candidate?.chunk.key, opening?.chunk.key, highlightUsesLinks || highlightRead);
+    candidate?.chunk.key, opening?.chunk.key, menuRead ?? retryChunk, highlightUsesLinks);
   const source = useCompareSource(candidate, visits, wafer);
   const original = useCompareSource(opening?.id === candidate?.id ? undefined : opening, visits, wafer);
   const { chunks: waferChunks, denied: waferDenied } = wafer;
@@ -299,8 +305,19 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const denied = !!wafer.denied || lotDenied;
   const highlightAllowed = !denied && !refused && !wafer.versionChanged.size &&
     !layers.failures.some(({ response }) => response.message === 'chunk_version_changed');
-  if (!highlightAllowed && highlight) setHighlight(undefined);
+  if (!highlightAllowed && highlight) {
+    if (highlightUsesLinks && wafer.denied) setHighlight({ interrupted: 'denied', retryChunk: highlight.sourceChunk });
+    else if (highlightUsesLinks && wafer.versionChanged.size) setHighlight({ interrupted: 'changed' });
+    else setHighlight(undefined);
+  } else if (retryChunk && waferChunks.get(retryChunk)?.status === 'ready') {
+    setHighlight(undefined);
+  }
   const highlightSignal = useRef<AbortController>(null);
+  const currentHighlight = useRef<ActiveHighlight | undefined>(undefined);
+  const highlightControls = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    currentHighlight.current = highlight;
+  }, [highlight]);
   useLayoutEffect(() => {
     const lifetime = new AbortController();
     highlightSignal.current = lifetime;
@@ -357,6 +374,15 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const { rows } = layers.timeline;
   const rowIds = useMemo(() => new Set(rows.rows.map(row => row.id)), [rows.rows]);
   const modules = useMemo(() => new Map(summary.modules.map(module => [module.id, module])), [summary.modules]);
+  const restoreHighlight = (id: symbol, before?: ActiveHighlight) => {
+    if (currentHighlight.current?.id !== id) return;
+    const focus = highlightControls.current?.ownerDocument.activeElement;
+    if (!before && focus && highlightControls.current?.contains(focus)) {
+      timelinePlot()?.focus({ preventScroll: true });
+    }
+    currentHighlight.current = before;
+    setHighlight(before);
+  };
   const activeTarget = highlightAllowed ? highlight?.target : undefined;
   const highlighted = useMemo(() => {
     if (!activeTarget) return;
@@ -387,7 +413,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const moduleName = (id: string) => modules.get(id)?.name ?? id;
   const barActions: TimelineProps['barActions'] = highlightAllowed ? {
     label: m('highlight'), revision: JSON.stringify([waferIdentity, basis]),
-    onOpen: ({ chunk }) => setHighlightRead(chunk.key),
+    onOpen: openMenuRead, onClose: closeMenuRead,
     title: (id, location) => {
       const kind = barKind(location);
       return kind ? `${moduleName(kind.moduleId)} · ${kind.motion}` : id;
@@ -400,9 +426,12 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         id: target.field, label: target.name ? m('highlightValue', target) : m('highlightField', target),
         disabledReason, onSelect: () => {
           const signal = highlightSignal.current?.signal;
-          if (!signal || signal.aborted || disabledReason || (highlight?.target.field === target.field && highlight.target.value === target.value)) return;
-          const undo = view.recordUndo?.(() => setHighlight(highlight), signal);
-          setHighlight({ target, at: id, undo });
+          const before = currentHighlight.current;
+          if (!signal || signal.aborted || disabledReason || (before?.target.field === target.field && before.target.value === target.value)) return;
+          const next: ActiveHighlight = { id: Symbol(), target, at: id, sourceChunk: chunk.key };
+          view.recordUndo?.(() => restoreHighlight(next.id, before), signal, next.id);
+          currentHighlight.current = next;
+          setHighlight(next);
         },
       });
       const link = waferChunks.get(chunk.key);
@@ -484,14 +513,38 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     setHighlight({ ...highlight, at: id });
     setSelected({ id, revision: summary.revision });
   };
-  const highlightLine = activeTarget && highlight && <span className="flex flex-wrap items-center gap-1">
+  const retryAction = (action: () => void, label = m('retryWafer')) =>
+    <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
+  const retryAccess = () => {
+    if (compareOpen) setAnchor(selected);
+    setRefused(false);
+    wafer.retryAccess();
+  };
+  const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryAccess)}</p>;
+  const linkRefused = !!wafer.denied;
+  const linkChanged = interruption?.interrupted === 'changed' || wafer.needsSummary || wafer.versionChanged.size > 0;
+  const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
+  const showWaferNotice = waferOn || highlightUsesLinks || interruption !== undefined;
+  const waferNotice = !showWaferNotice ? null : linkRefused ? m('waferDenied')
+    : visits.status === 'visits-failed' ? m('waferVisitsFailed')
+    : linkChanged || linkFailed ? m('waferLinksFailed') : null;
+  const retryLinks = visits.status === 'visits-failed' ? visits.read.retry : () => wafer.retry(wafer.lost);
+  const waferRecovery = linkRefused ? retryAction(retryAccess) : <>
+    {linkFailed && retryAction(retryLinks, highlightUsesLinks ? c('retry') : m('retryWafer'))}
+    {linkChanged && retryAction(refresh, m('refreshSummary'))}
+  </>;
+  const highlightLine = activeTarget && highlight && <span ref={highlightControls} className="flex flex-wrap items-center gap-1">
     <span role="status">{m('highlightValue', activeTarget)} · {m('highlightCount', { count: formatNumber(matches.length, lang) })}
       {matchPending && <> · {m('highlightLoading')}</>}
       {matchFailed && <> · {m('highlightPartial')}</>}</span>
     <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={matchIndex <= 0} onClick={() => walk(-1)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
     <span>{formatNumber(matches.length ? matchIndex + 1 : 0, lang)}/{formatNumber(matches.length, lang)}</span>
     <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={matchIndex + 1 >= matches.length} onClick={() => walk(1)}><ChevronRight className="size-3.5" aria-hidden /></Button>
-    <Button type="button" variant="ghost" size="toolbar" onClick={() => { timelinePlot()?.focus({ preventScroll: true }); highlight.undo?.(); }}>{m('highlightUndo')}</Button>
+    <Button type="button" variant="ghost" size="toolbar" onClick={() => {
+      if (currentHighlight.current?.id !== highlight.id) return;
+      if (!view.undoRecorded?.(highlight.id)) restoreHighlight(highlight.id);
+    }}>{m('highlightUndo')}</Button>
+    {highlightUsesLinks && waferNotice && waferRecovery}
   </span>;
   useEffect(() => {
     if (!complete || !selected || selected.revision === summary.revision) return;
@@ -528,17 +581,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   </div>;
   const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
   if (loading && !compareOpen) return <>{status}<LoadingBlock /></>;
-  const retryAction = (action: () => void, label = m('retryWafer')) =>
-    <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
-  const retryAccess = () => {
-    if (compareOpen) setAnchor(selected);
-    setRefused(false);
-    wafer.retryAccess();
-  };
-  const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryAccess)}</p>;
-  const waferNotice = !waferOn ? null : wafer.denied ? m('waferDenied')
-    : visits.status === 'visits-failed' ? m('waferVisitsFailed')
-    : wafer.lost.length || wafer.needsSummary ? m('waferLinksFailed') : null;
   const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
     renderTimeline={pending => loading ? <LoadingBlock /> : empty && !waferOn
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
@@ -569,11 +611,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         </WindowDisclosure>
       </div>;
     })}
-    {waferNotice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
-      title={waferNotice} action={wafer.denied ? retryAction(retryAccess)
-        : <>{visits.status === 'visits-failed' ? retryAction(visits.read.retry)
-          : wafer.lost.length > 0 && retryAction(() => wafer.retry(wafer.lost))}
-          {wafer.needsSummary && retryAction(refresh, m('refreshSummary'))}</>} />}
+    {waferNotice && !(highlightUsesLinks && highlightLine) && <StateMessage compact tone="warning"
+      icon={<TriangleAlert className="size-4" aria-hidden />} title={waferNotice} action={waferRecovery} />}
   </MccChart>;
   return <>
     {status}

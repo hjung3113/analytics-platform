@@ -80,6 +80,8 @@ export type TimelineProps = {
     label: string;
     revision?: string;
     onOpen?: (location: { chunk: TimelineChunk; index: number }) => void;
+    /** Releases work for the menu on dismissal, replacement or unmount. */
+    onClose?: () => void;
     title: (id: string, location: { chunk: TimelineChunk; index: number }) => string;
     items: (id: string, location: { chunk: TimelineChunk; index: number }) => readonly ChartMenuItem[];
   };
@@ -344,9 +346,19 @@ export function Timeline(props: TimelineProps) {
   const { barActions } = props;
   const barMenu = usePointMenu<TimelineBar>('', JSON.stringify([data.revision, barActions?.revision]));
   const menuBar = barMenu.target?.key;
+  const menuLifecycle = useRef(barActions);
+  useLayoutEffect(() => { menuLifecycle.current = barActions; }, [barActions]);
   const barItemArgs = (bar: TimelineBar) => [bar.chunk.barId(bar.bar), { chunk: bar.chunk, index: bar.bar }] as const;
   const menuItems = menuBar && data.chunks.includes(menuBar.chunk) ? barActions?.items(...barItemArgs(menuBar)) : undefined;
   const { close: closeBarMenu } = barMenu;
+  const hasMenuItems = !!menuItems?.length;
+  useLayoutEffect(() => {
+    if (!barMenu.target || !hasMenuItems) return;
+    const { key: bar } = barMenu.target;
+    const lifecycle = menuLifecycle.current;
+    lifecycle?.onOpen?.({ chunk: bar.chunk, index: bar.bar });
+    return lifecycle?.onClose;
+  }, [barMenu.target, hasMenuItems]);
   useLayoutEffect(() => {
     if (menuBar && !menuItems?.length) closeBarMenu();
   }, [menuBar, menuItems, closeBarMenu]);
@@ -397,8 +409,10 @@ export function Timeline(props: TimelineProps) {
     }
   }, [data.chunks, selectedId, chosen]);
   const chosenBar = chosen ?? unplacedBar;
+  const [paletteColors, setPaletteColors] = useState<readonly (string | undefined)[]>([]);
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    onPaletteColors: paint.palette.some(entry => entry.colorVariable) ? setPaletteColors : undefined,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
     onMarkFrame: props.timeMark ? paintMark : undefined,
@@ -540,10 +554,9 @@ export function Timeline(props: TimelineProps) {
       if (id === selectedId) at.showBar(place); else select(id);
     }
   }
-  function openBarActions(bar: TimelineBar, point: { x: number; y: number }, opener: HTMLElement | null) {
+  function openBarActions(bar: TimelineBar, point: { x: number; y: number }, opener: HTMLElement | null, summary?: true) {
     if (!barActions?.items(...barItemArgs(bar)).length || !root.current) return false;
-    barActions.onOpen?.(barItemArgs(bar)[1]);
-    barMenu.openMenu(bar, opener, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
+    barMenu.openMenu(bar, opener, { kind: 'pointer', summary, left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     return true;
   }
 
@@ -621,7 +634,7 @@ export function Timeline(props: TimelineProps) {
       : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry)} />{entry.label}</span>)}
+      {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />{entry.label}</span>)}
       {!unavailable && (['gap', 'failed', 'loading'] as const)
         .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
         .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
@@ -674,10 +687,11 @@ export function Timeline(props: TimelineProps) {
         </span>}
         {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
       </section>
-      {barActions && chosenBar && <Button type="button" size="toolbar" variant="outline" className="ml-auto" aria-haspopup="menu"
-        aria-expanded={Boolean(menuItems?.length)} onClick={event => {
+      {barActions && chosenBar && !!barActions.items(...barItemArgs(chosenBar)).length && <Button type="button" size="toolbar" variant="outline" className="ml-auto" aria-haspopup="menu"
+        aria-expanded={hasMenuItems && barMenu.target?.anchor?.kind === 'pointer' && !!barMenu.target.anchor.summary &&
+          menuBar?.chunk === chosenBar.chunk && menuBar.bar === chosenBar.bar} onClick={event => {
           const opener = event.currentTarget, { left, bottom } = opener.getBoundingClientRect();
-          openBarActions(chosenBar, { x: left, y: bottom }, opener);
+          openBarActions(chosenBar, { x: left, y: bottom }, opener, true);
         }}>{barActions.label} <ChevronDown className="size-3.5" aria-hidden /></Button>}
       {props.selectionActions}
     </div>}

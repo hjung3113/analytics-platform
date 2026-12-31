@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import fc from 'fast-check';
 import { createRoot, type Root } from 'react-dom/client';
 import { CircleGauge } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -1421,4 +1422,249 @@ it.each(['some', 'all'] as const)('keeps pending Module time pending in the stri
     expect(plot()?.querySelector('.border-dashed')).toBeTruthy();
     expect(strip()?.querySelector('.border-dashed')).toBeNull();
   });
+});
+
+const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  .find(item => item.textContent === label);
+const pressMcc = (name: string) => {
+  const button = namedButton(name);
+  expect(Boolean(button)).toBe(true);
+  act(() => button?.click());
+};
+const chooseHighlight = (label: string) => {
+  pressMcc('강조');
+  const item = menuItem(label);
+  expect(Boolean(item)).toBe(true);
+  act(() => item?.click());
+};
+const ctrlZFromFocus = () => act(() => {
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }),
+  );
+  vi.advanceTimersToNextFrame();
+});
+const timeReadout = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]')?.getAttribute('aria-valuetext');
+const moveView = (index: number) => {
+  pressMcc(index % 2 ? '축소' : '확대');
+  act(() => vi.advanceTimersToNextFrame());
+};
+const hasHighlight = (name: string) => contains('[role="status"]', `${name} 강조 ·`);
+
+async function selectForHighlight(to = SHORT_TO) {
+  load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars' ? fixture(req) : answer('empty'), [EQ], { to });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+}
+
+it.each([29, 30, 31])('undoes its own highlight independently of %i view moves', async moves => {
+  await selectForHighlight();
+  chooseHighlight('Module VTM1 강조');
+  for (let index = 0; index < moves; index++) moveView(index);
+  const before = timeReadout();
+  act(() => namedButton('되돌리기')?.focus());
+  pressMcc('되돌리기');
+  expect(hasHighlight('Module VTM1')).toBe(false);
+  expect(timeReadout()).toBe(before);
+  expect(document.activeElement === plot()).toBe(true);
+  ctrlZFromFocus();
+  expect(timeReadout()).not.toBe(before);
+});
+
+it.each([
+  ['button', 'button'], ['button', 'key'], ['key', 'button'], ['key', 'key'], ['repeat', 'button'],
+] as const)('restores an expired predecessor with %s then uses %s', async (firstUndo, secondUndo) => {
+  await selectForHighlight();
+  chooseHighlight('Module VTM1 강조');
+  for (let index = 0; index < 29; index++) moveView(index);
+  chooseHighlight('Motion Transfer 강조');
+  const button = namedButton('되돌리기');
+  const before = timeReadout();
+  act(() => button?.focus());
+  if (firstUndo === 'key') ctrlZFromFocus();
+  else act(() => {
+    button?.click();
+    if (firstUndo === 'repeat') button?.click();
+  });
+  expect(hasHighlight('Module VTM1')).toBe(true);
+  expect(document.activeElement === button).toBe(true);
+  expect(timeReadout()).toBe(before);
+  if (secondUndo === 'button') {
+    pressMcc('되돌리기');
+    expect(hasHighlight('Module VTM1')).toBe(false);
+    expect(timeReadout()).toBe(before);
+  } else {
+    ctrlZFromFocus();
+    expect(hasHighlight('Module VTM1')).toBe(true);
+    expect(timeReadout()).not.toBe(before);
+  }
+});
+
+it('hands focus back from the removed walk control so consecutive Ctrl+Z also undoes zoom', async () => {
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint !== 'mcc.bars') return answer('empty');
+    const origin = wallClockEpochMs(FROM)!;
+    return good(packColumnarRows([1, 2, 3].map(index => ({
+      ...moduleInfo, type: 'bar', id: `bar-${index}`, start: origin + 330_000 + index * 1000, end: origin + 330_000 + index * 1000 + 900,
+    } satisfies MccBarRow)), { dictionary: MCC_BARS_DICTIONARY }));
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  const initial = timeReadout();
+  moveView(0);
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  const zoomed = timeReadout();
+  chooseHighlight('Module VTM1 강조');
+  await wait(() => expect(namedButton('다음 강조 막대')?.disabled).toBe(false));
+  const next = namedButton('다음 강조 막대');
+  act(() => { next?.focus(); next?.click(); });
+  ctrlZFromFocus();
+  expect(hasHighlight('Module VTM1')).toBe(false);
+  expect(document.activeElement === plot()).toBe(true);
+  expect(timeReadout()).toBe(zoomed);
+  ctrlZFromFocus();
+  await wait(() => expect(timeReadout()).toBe(initial));
+});
+
+it.each(['Module VTM1', 'Motion Transfer', 'dismiss', 'reopen'] as const)('releases a menu read on %s', async action => {
+  let menuSignal: AbortSignal | undefined;
+  let visitsSignal: AbortSignal | undefined;
+  let complete: (() => void) | undefined;
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async (req, signal) => {
+    if (req.endpoint === 'mcc.waferVisits') {
+      visitsSignal = signal;
+      return new Promise(resolve => { complete = () => resolve(good(visitRows())); });
+    }
+    if (req.endpoint === 'mcc.waferLinks') {
+      menuSignal = signal;
+      return action === 'reopen' ? good(chunkLinks((req.params as MccBarsParams).from)) : new Promise(() => {});
+    }
+    return fixture(req);
+  });
+  load(read, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuSignal && complete)).toBe(true));
+  if (action === 'reopen') {
+    await act(async () => complete?.());
+    await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  }
+  if (action === 'dismiss' || action === 'reopen') {
+    act(() => document.querySelector('[role="menu"]')?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ));
+  } else act(() => menuItem(`${action} 강조`)?.click());
+  expect(document.querySelector('[role="menu"]') === null).toBe(true);
+  if (action === 'reopen') {
+    act(() => plot()?.focus());
+    key('ContextMenu');
+    await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  } else {
+    await wait(() => {
+      expect(menuSignal?.aborted).toBe(true);
+      expect(visitsSignal?.aborted).toBe(true);
+    });
+  }
+  for (const endpoint of ['mcc.waferLinks', 'mcc.waferVisits']) {
+    expect(read.mock.calls.filter(([req]) => req.endpoint === endpoint)).toHaveLength(1);
+  }
+});
+
+it.each([...MCC_MODULE_BASES, 'wafer'].flatMap(basis =>
+  (['error', 'changed', 'forbidden'] as const).map(outcome => ({ basis, outcome })),
+))('recovers linked highlight reads on $basis rows after $outcome', async ({ basis, outcome }) => {
+  let finish: (() => void) | undefined;
+  let recovered = false;
+  let recoveredLinks = 0;
+  const field = basis === 'module-motion' || basis === 'wafer' ? 'wafer W01' : 'Lot L01';
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (recovered) recoveredLinks++;
+      if (from === FROM || recovered) return good(chunkLinks(from));
+      if (from !== '2026-09-25T09:30:00') return good(chunkLinks(from));
+      return new Promise(resolve => { finish = () => resolve(outcome === 'changed'
+        ? { ...answer('error'), message: 'chunk_version_changed' } : answer(outcome)); });
+    }
+    return fixture(req);
+  }, [EQ], { basis });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem(`${field} 강조`))).toBe(true));
+  act(() => menuItem(`${field} 강조`)?.click());
+  await wait(() => expect(Boolean(finish)).toBe(true));
+  expect(hasHighlight(field)).toBe(true);
+  await act(async () => finish?.());
+  if (outcome === 'error') {
+    await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
+    const retry = namedButton('다시 시도');
+    expect(retry?.parentElement?.textContent).toContain(`${field} 강조`);
+    recovered = true;
+    pressMcc('다시 시도');
+    await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(false));
+  } else if (outcome === 'changed') {
+    await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
+  } else {
+    await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+    expect(hasHighlight(field)).toBe(false);
+    recovered = true;
+    pressMcc('다시 읽기');
+    await wait(() => expect(recoveredLinks).toBeGreaterThan(0));
+    await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
+    expect(hasHighlight(field)).toBe(false);
+  }
+});
+
+it('follows a single bounded history across generated view and highlight actions', async () => {
+  const targets = ['Module VTM1', 'Motion Transfer'] as const;
+  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('move', 'pick', 'button', 'key'), { minLength: 40, maxLength: 60 }),
+    async generated => {
+      await selectForHighlight();
+      let active: { id: number; name: typeof targets[number] } | undefined;
+      let nextId = 0;
+      let zoomed = false;
+      const history: ({ zoomed: boolean } | { id: number; before: typeof active })[] = [];
+      try {
+        // Guarantee an eviction and an explicit undo before exploring arbitrary interleavings.
+        for (const action of ['pick', ...Array<string>(30).fill('move'), 'button', ...generated]) {
+          if (action === 'pick') {
+            const before = active;
+            const name = active?.name === targets[0] ? targets[1] : targets[0];
+            active = { id: nextId++, name };
+            history.push({ id: active.id, before });
+            chooseHighlight(`${name} 강조`);
+          } else if (action === 'move') {
+            moveView(zoomed ? 1 : 0);
+            history.push({ zoomed });
+            zoomed = !zoomed;
+          } else if (action === 'button' && active) {
+            const id = active.id;
+            const index = history.findIndex(step => 'id' in step && step.id === id);
+            const step = index < 0 ? undefined : history.splice(index, 1)[0];
+            active = step && 'id' in step ? step.before : undefined;
+            pressMcc('되돌리기');
+          } else if (action === 'key') {
+            const step = history.pop();
+            if (step && 'id' in step) active = step.before;
+            if (step && 'zoomed' in step) zoomed = step.zoomed;
+            act(() => plot()?.focus());
+            ctrlZFromFocus();
+          }
+          if (history.length > 30) history.shift();
+          for (const name of targets) expect(hasHighlight(name)).toBe(active?.name === name);
+        }
+      } finally {
+        // Give each generated run its own query and chart history.
+        act(() => root.unmount());
+        root = createRoot(host);
+      }
+    }), { numRuns: 5 });
 });
