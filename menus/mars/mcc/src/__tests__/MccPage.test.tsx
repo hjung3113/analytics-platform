@@ -2109,7 +2109,7 @@ it('keeps Module underneath when wafer is refused and undoes both before zoom', 
   await wait(() => expect(Boolean(denySecond)).toBe(true));
   await act(async () => denySecond?.());
   await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
-  expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
+  expect(contains('span', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
   expect(timeReadout()).toBe(t1);
   // Ctrl+Z undoes wafer W01 (revealing Module VTM1), then Module VTM1, then zoom back to t0.
   act(() => plot()?.focus());
@@ -2308,7 +2308,7 @@ it.each(['forbidden', 'changed'] as const)('keeps focus on Remove when %s keeps 
   await act(async () => failSecond?.());
   if (outcome === 'forbidden') {
     await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
-    expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
+    expect(contains('span', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
   } else {
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
     expect(hasHighlight('wafer W01')).toBe(true);

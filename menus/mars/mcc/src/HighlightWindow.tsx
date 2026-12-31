@@ -618,7 +618,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
         {notices.map(({ kind, text, action }) => (
           <div key={kind} className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
-            <span role={kind === 'reading' ? 'status' : 'alert'} className="min-w-0 break-words">{text}</span>
+            <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
             {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
           </div>
         ))}

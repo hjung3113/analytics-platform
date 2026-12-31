@@ -30,7 +30,6 @@ export type WaferSurfaceRead = {
   readonly retryable: readonly string[];
   readonly tooLarge: readonly string[];
   readonly changed: boolean;
-  readonly changedKeys: readonly string[];
 };
 
 export const EMPTY_WAFER_SURFACE_READ: WaferSurfaceRead = {
@@ -39,7 +38,6 @@ export const EMPTY_WAFER_SURFACE_READ: WaferSurfaceRead = {
   retryable: noKeys,
   tooLarge: noKeys,
   changed: false,
-  changedKeys: noKeys,
 };
 
 function sameChunkMap(a: ReadonlyMap<string, WaferLinkState>, b: ReadonlyMap<string, WaferLinkState>): boolean {
@@ -166,7 +164,7 @@ export function useWaferRows(
     const lost: string[] = [];
     const retryable: string[] = [];
     const tooLarge: string[] = [];
-    const changedKeys: string[] = [];
+    let changed = false;
     const seen = new Set<string>();
     for (const key of keys) {
       if (seen.has(key)) continue;
@@ -175,7 +173,7 @@ export function useWaferRows(
       const changedKey = versionChanged.has(key);
       let isLost = false;
       if (changedKey) {
-        changedKeys.push(key);
+        changed = true;
       } else if (link?.status === 'failed') {
         isLost = true;
       }
@@ -184,7 +182,7 @@ export function useWaferRows(
         const result = join(bar, link, changedKey);
         chunks.set(key, result);
         if (result.status === 'missing-visit') {
-          if (!changedKey) changedKeys.push(key);
+          changed = true;
         } else if (result.status === 'links-failed' && !changedKey) {
           isLost = true;
         }
@@ -198,7 +196,7 @@ export function useWaferRows(
         }
       }
     }
-    return { chunks, lost, retryable, tooLarge, changed: changedKeys.length > 0, changedKeys };
+    return { chunks, lost, retryable, tooLarge, changed };
   }, [bars, join, linkParts, versionChanged]);
 
   const retry = (keys: readonly string[]) => {

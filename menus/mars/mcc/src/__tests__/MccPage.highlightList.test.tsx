@@ -391,7 +391,7 @@ it.each([
 
   paintedPixels = [];
   await act(async () => refuseSecond?.());
-  await wait(() => expect(contains('[role="status"]', `${field} 강조 · wafer를 볼 권한 없음`)).toBe(true));
+  await wait(() => expect(contains('span', `${field} 강조 · wafer를 볼 권한 없음`)).toBe(true));
   // Refused wafer/Lot line shows NO name, NO count, NO colour, NO legend entry; Module line stays coloured and in legend.
   expect(hasHighlight(label)).toBe(false);
   expect(host.textContent).not.toContain(name);
@@ -935,7 +935,7 @@ it.each(['visits', 'links'] as const)('says once on the chart that the data chan
   act(() => [...floating()!.querySelectorAll('button')].find(button => button.textContent?.trim() === '다시 읽기')?.click());
   await wait(() => expect(floating()?.textContent).toContain('기간 요약 다시 읽기'));
   const under = (text: string) => [...host.querySelectorAll('*')]
-    .filter(node => !node.children.length && node.textContent?.trim() === text && !floating()?.contains(node));
+    .filter(node => !node.children.length && !node.classList.contains('sr-only') && node.textContent?.trim() === text && !floating()?.contains(node));
   expect(under('다시 읽기')).toHaveLength(1);
   expect(under('기간 요약 다시 읽기')).toHaveLength(1);
   const sentence = '일부 시간의 데이터가 바뀌었습니다.', said = (node: Element | null) => (node?.textContent?.split(sentence).length ?? 1) - 1;

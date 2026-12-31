@@ -444,3 +444,11 @@ describe('useOutcomeLabel (#3764)', () => {
     expect(screen.getAllByRole('status').map(node => node.textContent)).toEqual(['none', 'none']);
   });
 });
+
+it('stays out of the live regions when the page says the words elsewhere', () => {
+  const { container } = render(<I18nProvider><StateMessage live={false} tone="warning" icon={null} title="quiet words" /><StateMessage tone="danger" icon={null} title="spoken words" /></I18nProvider>);
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('spoken words');
+  expect(screen.getByText('quiet words')).toBeVisible();
+});
+

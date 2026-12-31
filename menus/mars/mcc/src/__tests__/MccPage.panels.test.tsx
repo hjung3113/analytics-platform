@@ -834,7 +834,8 @@ describe('MCC range panels — specific contracts', () => {
     await openPanel('막대 목록');
     await wait(() => {
       const region = listRegion()!;
-      expect(region.querySelector('[role="alert"]')).not.toBeNull();
+      expect(region.textContent).toContain('wafer 방문이 너무 많습니다. 조회 기간을 줄이세요.');
+      expect(accessibleLiveNodes().some(node => node.textContent?.includes('wafer 방문이 너무 많습니다. 조회 기간을 줄이세요.'))).toBe(true);
       const retryBtn = [...region.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'));
       expect(retryBtn).toBeUndefined();
     });
@@ -1069,5 +1070,162 @@ describe('MCC range panels — specific contracts', () => {
     act(() => { row1.click(); });
     await wait(() => { expect(chosenRows()).toEqual(['b-1-1']); });
     expect(scrollToSpy).toHaveBeenCalled();
+  });
+
+  function mockDesktopViewport() {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const h = this.getAttribute('role') === 'row' ? 32 : 900;
+      return new DOMRect(0, 0, 1440, h);
+    });
+  }
+
+  function accessibleLiveNodes(root: HTMLElement = host): HTMLElement[] {
+    const isAccessible = (el: HTMLElement): boolean => {
+      let cur: HTMLElement | null = el;
+      while (cur && cur !== root.parentElement) {
+        const inert = cur.getAttribute('inert');
+        if (cur.getAttribute('aria-hidden') === 'true' || (inert !== null && inert !== 'false') || cur.hasAttribute('hidden')) return false;
+        const style = getComputedStyle(cur);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    };
+    return [...root.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')].filter(isAccessible);
+  }
+
+  it('announces a list-window failure in the accessible tree when the list is maximized (C10)', async () => {
+    mockDesktopViewport();
+    let failSecondChunk: (() => void) | undefined;
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === NEXT_TO) {
+        return new Promise(resolve => { failSecondChunk = () => resolve(answer('error', null)); });
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => { expect(Boolean(failSecondChunk)).toBe(true); });
+    expect(host.querySelector<HTMLElement>('[data-dock-panel="timeline"]')?.getAttribute('aria-hidden')).toBeNull();
+
+    const maxBtn = host.querySelector<HTMLButtonElement>('button[aria-label="막대 목록 최대화"]');
+    expect(maxBtn, 'maximize list button').toBeTruthy();
+    act(() => { maxBtn!.click(); });
+    await wait(() => {
+      const timelineHost = host.querySelector<HTMLElement>('[data-dock-panel="timeline"]');
+      expect(timelineHost?.getAttribute('aria-hidden')).toBe('true');
+    });
+
+    await act(async () => { failSecondChunk?.(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('wafer 연결을 읽지 못함');
+    });
+
+    const announced = accessibleLiveNodes().filter(node => node.textContent?.includes('wafer 연결을 읽지 못함'));
+    expect(announced).toHaveLength(1);
+    expect(announced[0]?.getAttribute('role')).toBe('status');
+    expect(listRegion()!.querySelector('[role="alert"], [role="status"]')?.textContent).not.toContain('wafer 연결을 읽지 못함');
+  });
+
+  it('announces a shared failure once when both timeline and Highlight window are open (C10)', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === NEXT_TO) {
+        return answer('error', null);
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+    expect(trigger, 'highlight trigger').toBeTruthy();
+    act(() => { trigger!.click(); });
+    await wait(() => {
+      expect(host.querySelector('[aria-label="강조 목록"]')).toBeTruthy();
+    });
+    // Add a Lot highlight line so Highlight window also surfaces the wafer link failure.
+    const search = host.querySelector<HTMLInputElement>('input[role="combobox"]');
+    expect(search, 'highlight search').toBeTruthy();
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      set?.call(search, 'L-SYN-1');
+      search!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { search!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await wait(() => {
+      const floating = host.querySelector<HTMLElement>('[data-floating-window]');
+      expect(floating?.textContent).toContain('wafer 연결을 읽지 못함');
+    });
+
+    const announced = accessibleLiveNodes().filter(node => node.textContent?.includes('wafer 연결을 읽지 못함'));
+    expect(announced).toHaveLength(1);
+    expect(announced[0]?.getAttribute('role')).toBe('status');
+  });
+
+  it('announces a shared failure once in the accessible tree when list and timeline are both open (C10)', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === NEXT_TO) {
+        return answer('error', null);
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('wafer 연결을 읽지 못함');
+    });
+
+    const announced = accessibleLiveNodes().filter(node => node.textContent?.includes('wafer 연결을 읽지 못함'));
+    expect(announced).toHaveLength(1);
+    expect(announced[0]?.getAttribute('role')).toBe('status');
+  });
+
+  it('announces version change once when a bar window changed and a link window also changed (C10)', async () => {
+    mockDesktopViewport();
+    const changed = { ...answer('error', null), message: 'chunk_version_changed' };
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.bars' && (req.params as MccBarsParams).from === FROM) return changed;
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === NEXT_TO) return changed;
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
+      const announced = accessibleLiveNodes().filter(node => node.textContent?.includes('일부 시간의 데이터가 바뀌었습니다.'));
+      expect(announced).toHaveLength(1);
+    });
+  });
+
+  it('announces wafer refusal once when timeline, Highlight window and list are all open (C10)', async () => {
+    mockDesktopViewport();
+    const base = makeFixture({ refuseLinks: true });
+    load(base, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+    act(() => { trigger!.click(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('wafer를 볼 권한 없음');
+      const floating = host.querySelector<HTMLElement>('[data-floating-window]');
+      expect(floating?.textContent).toContain('wafer를 볼 권한 없음');
+    });
+
+    const announced = accessibleLiveNodes().filter(node => node.textContent?.includes('wafer를 볼 권한 없음'));
+    expect(announced).toHaveLength(1);
+    expect(announced[0]?.getAttribute('role')).toBe('status');
   });
 });

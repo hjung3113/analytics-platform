@@ -32,7 +32,7 @@ import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, t
 import { MAX_HIGHLIGHT_LINES } from './highlightList';
 import {
   projectHighlightLineContent, projectHighlightLineWalk, waferProblems,
-  type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData, type WaferProblem,
+  type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
 import {
@@ -43,7 +43,6 @@ import { MCC_LINK_STATE } from './waferLinks';
 
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
 const EMPTY_WAFER_CHUNKS: ReadonlyMap<string, WaferLinkState> = new Map();
-const NO_CHUNK_KEYS: readonly string[] = [];
 const WAFER_NOTE = {
   above: 'waferAwayAbove', below: 'waferAwayBelow', none: 'waferAwayNone', unknown: 'waferAwayUnknown', empty: 'waferAwayEmpty',
 } as const;
@@ -389,8 +388,11 @@ function MccTimeline({
   const comparisonLots = useMemo(() => duplicate ? [firstLot] : [firstLot, secondLot], [duplicate, firstLot, secondLot]);
   const lotDenied = !!firstLot.denied || !!secondLot.denied;
   const denied = !!wafer.denied || lotDenied;
+  const chunkKeys = useMemo(() => summary.chunks.map(chunk => chunk.key), [summary.chunks]);
+  // A wafer or Lot highlight reads every window of the period, so the bar menu's surface spans all period windows for version changes.
+  const periodRead = useMemo(() => readWaferSurface(chunkKeys), [readWaferSurface, chunkKeys]);
   const barsChanged = layers.failures.some(({ response }) => response.message === 'chunk_version_changed');
-  const linkBlocked = !!wafer.denied || wafer.versionChanged.size > 0;
+  const linkBlocked = !!wafer.denied || periodRead.changed;
   if (menuRead && linkBlocked && !waferNoticeChunk) setWaferNoticeChunk(menuRead);
   else if (waferNoticeChunk && !linkBlocked && waferChunks.get(waferNoticeChunk)?.status === 'ready') setWaferNoticeChunk(undefined);
   const focusedControl = useRef<HTMLElement | null>(null);
@@ -558,7 +560,7 @@ function MccTimeline({
       };
       const link = !linkBlocked ? waferChunks.get(chunk.key) : undefined;
       const related = link?.status === 'ready' ? linkedVisits(link.links, index, visits.visits) : [];
-      const reason = wafer.denied ? m('waferDenied') : wafer.versionChanged.size ? m('waferLinksFailed')
+      const reason = wafer.denied ? m('waferDenied') : linkBlocked ? m('waferLinksFailed')
         : link?.status === 'ready' ? m(link.links.state[index] === MCC_LINK_STATE.none ? 'waferNone' : 'waferLinkUnknown')
         : m(!link || link.status === 'loading' ? 'waferLoading' : 'waferLinksFailed');
       const wafers = new Map(related.filter(visit => visit.waferName !== null).map(visit => [waferTargetId(visit), visit]));
@@ -629,20 +631,14 @@ function MccTimeline({
     setAskedLineId(lineId);
     chooseBar(barId);
   };
-  const chunkKeys = useMemo(() => summary.chunks.map(chunk => chunk.key), [summary.chunks]);
-  const highlightKeys = highlightUsesLinks ? chunkKeys : NO_CHUNK_KEYS;
-  const highlightRead = useMemo(() => readWaferSurface(highlightKeys), [readWaferSurface, highlightKeys]);
-  const timelineKeys = useMemo(() => {
-    if (waferOn || highlightUsesLinks) return chunkKeys;
-    const keys: string[] = [];
-    if (menuRead) keys.push(menuRead);
-    if (waferNoticeChunk) {
-      keys.push(waferNoticeChunk);
-      for (const key of wafer.versionChanged) keys.push(key);
-    }
-    return keys;
-  }, [waferOn, highlightUsesLinks, chunkKeys, menuRead, waferNoticeChunk, wafer.versionChanged]);
-  const timelineRead = useMemo(() => readWaferSurface(timelineKeys), [readWaferSurface, timelineKeys]);
+  const highlightRead = highlightUsesLinks ? periodRead : EMPTY_WAFER_SURFACE_READ;
+  const menuKeys = useMemo(() => [menuRead, waferNoticeChunk].filter((key): key is string => key !== undefined), [menuRead, waferNoticeChunk]);
+  const menuReadSurface = useMemo(() => readWaferSurface(menuKeys), [readWaferSurface, menuKeys]);
+  const timelineRead = waferOn || highlightUsesLinks
+    ? periodRead
+    : waferNoticeChunk && periodRead.changed && !menuReadSurface.changed
+      ? { ...menuReadSurface, changed: true }
+      : menuReadSurface;
   const listRead = useMemo(
     () => (listChunkKeys?.length ? readWaferSurface(listChunkKeys) : EMPTY_WAFER_SURFACE_READ),
     [listChunkKeys, readWaferSurface],
@@ -873,22 +869,12 @@ function MccTimeline({
   const besideLine = currentLineUsesLinks && !loading && !noMotions;
   // On the chart the failed bar windows already say that the data changed, with the same button.
   const chartNotices = showWaferNotice ? timelineNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
-  const overlaps = (a: readonly string[], b: readonly string[]) => {
-    if (!a.length || !b.length) return false;
-    const set = new Set(b);
-    return a.some(key => set.has(key));
-  };
-  const timelineAnnounces = (kind: WaferProblem['kind']) => {
-    const onChart = chartNotices.some(notice => notice.kind === kind);
-    if (kind === 'denied') return onChart;
-    if (kind === 'failed') return onChart && (visitsProblem === 'failed' || overlaps(listRead.retryable, timelineRead.retryable));
-    if (kind === 'too-large') return onChart && (visitsProblem === 'too-large' || overlaps(listRead.tooLarge, timelineRead.tooLarge));
-    if (barsChanged && listRead.changedKeys.some(key => layers.failures.some(f => f.key === key && f.response.message === 'chunk_version_changed'))) return true;
-    return onChart && overlaps(listRead.changedKeys, timelineRead.changedKeys);
-  };
-  const listNotices = listChunkKeys?.length
-    ? noticesOf(listRead).map(notice => ({ ...notice, announce: !timelineAnnounces(notice.kind) }))
-    : undefined;
+  const listNotices = listChunkKeys?.length ? noticesOf(listRead) : undefined;
+  const waferAnnouncement = Array.from(new Set(
+    [...chartNotices, ...(highlightOpen ? highlightNotices : []), ...(listNotices ?? [])]
+      .filter(({ kind }) => kind !== 'changed' || !barsChanged)
+      .map(({ text }) => text),
+  )).join(' ');
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
@@ -901,7 +887,7 @@ function MccTimeline({
       if (left) focusedControl.current = null;
     }}>
     {currentLineView.status === 'refused' ? (
-      <span role="status">{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+      <span role={currentLineView.line.off ? 'status' : undefined}>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
     ) : currentLineView.count === 0 ? (
       <span role="status">{currentLineLabel} · {
         currentLineView.status === 'reading' ? m('highlightLoading')
@@ -923,7 +909,7 @@ function MccTimeline({
     <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
     {besideLine && chartNotices.map(({ kind, text, action }) => <Fragment key={kind}>
       {/* A refused line says so itself. */}
-      {currentLineView.status !== 'refused' && <span role="status">{text}</span>}
+      {currentLineView.status !== 'refused' && <span>{text}</span>}
       {noticeAction(action)}
     </Fragment>)}
   </span>;
@@ -1059,11 +1045,13 @@ function MccTimeline({
         </WindowDisclosure>
       </div>;
     })}
-    {!besideLine && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning"
+    {!besideLine && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning" live={false}
       icon={<TriangleAlert className="size-4" aria-hidden />} title={text} action={noticeAction(action)} />)}
   </MccChart>;
   return <>
     {status}
+    {/* The one voice of the wafer read notices: a panel can be hidden by a maximized one, and two can show the same failure. */}
+    <div role="status" className="sr-only">{waferAnnouncement}</div>
     <DeclaredWorkspace {...declaredWorkspace({
       key: 'mcc-timeline', label: MCC_MESSAGES.timeline, mode: 'fit',
       primary: 'timeline', roles: { timeline: { title: MCC_MESSAGES.timeline, render: () => chart } },

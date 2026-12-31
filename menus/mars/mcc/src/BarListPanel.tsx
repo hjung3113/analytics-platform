@@ -31,7 +31,6 @@ export type BarListWaferNotice = {
   readonly kind: string;
   readonly text: string;
   readonly action: { readonly label: string; readonly run: () => void } | null;
-  readonly announce?: boolean;
 };
 
 export type BarListPanelProps = {
@@ -243,9 +242,9 @@ export const BarListPanel = memo(function BarListPanel({
         )}
         {notes.length > 0 && <span>· {notes.join(' · ')}</span>}
       </div>
-      {waferNotices?.map(({ kind, text, action, announce }) => (
+      {waferNotices?.map(({ kind, text, action }) => (
         <div key={kind} className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-sunken px-2.5 py-1 text-xs text-text-warning-label">
-          <span role={announce === false ? undefined : 'alert'} className="min-w-0 break-words">{text}</span>
+          <span className="min-w-0 break-words">{text}</span>
           {action && <Button type="button" variant="outline" size="toolbar" className="shrink-0" onClick={action.run}>{action.label}</Button>}
         </div>
       ))}
