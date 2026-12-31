@@ -346,9 +346,8 @@ export function Timeline(props: TimelineProps) {
   const { barActions } = props;
   type BarMenuKey =
     | { kind: 'actions'; bar: TimelineBar }
-    | { kind: 'choose-select'; bars: readonly TimelineBarPlace[] }
-    | { kind: 'choose-actions'; bars: readonly TimelineBarPlace[] }
-    | { kind: 'choose-menu'; bars: readonly TimelineBarPlace[]; point: { x: number; y: number } };
+    | { kind: 'choose-select'; bars: readonly TimelineBarPlace[]; openedAt: number }
+    | { kind: 'choose-context'; bars: readonly TimelineBarPlace[]; point: { x: number; y: number }; openedAt: number };
   const barMenu = usePointMenu<BarMenuKey>('', JSON.stringify([data.revision, barActions?.revision]));
   const [submenuBar, setSubmenuBar] = useState<{ target: typeof barMenu.target; bar: TimelineBar } | null>(null);
   const menuKey = barMenu.target?.key;
@@ -361,19 +360,18 @@ export function Timeline(props: TimelineProps) {
   const chooserValid = menuKey && menuKey.kind !== 'actions'
     ? menuKey.bars.every(bar => data.chunks.includes(bar.chunk))
     : false;
-  const chooserActionBars = menuKey?.kind === 'choose-actions' && chooserValid && barActions
-    ? menuKey.bars.filter(bar => barActions.items(...barItemArgs(bar)).length > 0)
-    : undefined;
+  const chooserHasActions = menuKey?.kind === 'choose-context' && chooserValid
+    ? Boolean(onBarMenu || (barActions && menuKey.bars.some(bar => barActions.items(...barItemArgs(bar)).length > 0)))
+    : false;
   const { close: closeBarMenu } = barMenu;
   const hasMenuItems = !!menuItems?.length;
   const activeActionBar = menuKey?.kind === 'actions' && hasMenuItems ? menuBar ?? null
-    : menuKey?.kind === 'choose-actions' && chooserValid && openSubmenuBar && data.chunks.includes(openSubmenuBar.chunk)
+    : menuKey?.kind === 'choose-context' && chooserValid && openSubmenuBar && data.chunks.includes(openSubmenuBar.chunk)
       && !!barActions?.items(...barItemArgs(openSubmenuBar)).length ? openSubmenuBar
     : null;
   const barMenuOpen = menuKey?.kind === 'actions' ? hasMenuItems
     : menuKey?.kind === 'choose-select' ? chooserValid && menuKey.bars.length > 0
-    : menuKey?.kind === 'choose-actions' ? Boolean(chooserActionBars?.length)
-    : menuKey?.kind === 'choose-menu' ? chooserValid && !!onBarMenu && menuKey.bars.length > 0
+    : menuKey?.kind === 'choose-context' ? chooserHasActions && menuKey.bars.length > 0
     : false;
   useLayoutEffect(() => {
     if (!activeActionBar) return;
@@ -458,7 +456,7 @@ export function Timeline(props: TimelineProps) {
     onSelect: select,
     onChooseBar: (places, point) => {
       if (!root.current) return;
-      barMenu.openMenu({ kind: 'choose-select', bars: places }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
+      barMenu.openMenu({ kind: 'choose-select', bars: places, openedAt: Date.now() }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     },
     onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
@@ -626,16 +624,11 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     if (!root.current) return;
+    const hasActions = Boolean(onBarMenu || (barActions && places.some(bar => barActions.items(...barItemArgs(bar)).length > 0)));
+    if (!hasActions) return;
     const anchor = { kind: 'pointer' as const, left: point.x, top: point.y, plot: root.current.getBoundingClientRect() };
-    const withActions = barActions ? places.filter(bar => barActions.items(...barItemArgs(bar)).length > 0) : [];
-    if (withActions.length > 0) {
-      event.preventDefault(); at.clearHover(); setHover(null);
-      barMenu.openMenu({ kind: 'choose-actions', bars: places }, opener, anchor);
-      return;
-    }
-    if (!onBarMenu) return;
     event.preventDefault(); at.clearHover(); setHover(null);
-    barMenu.openMenu({ kind: 'choose-menu', bars: places, point }, opener, anchor);
+    barMenu.openMenu({ kind: 'choose-context', bars: places, point, openedAt: Date.now() }, opener, anchor);
   }
 
   const valueTable = typeof props.showBarTable === 'object' ? props.showBarTable : undefined;
@@ -770,7 +763,7 @@ export function Timeline(props: TimelineProps) {
       }
       if (!chooserValid) return null;
       const chooserTitle = m('timelineBarChooserTitle');
-      const bars = menuKey.kind === 'choose-actions' ? chooserActionBars ?? [] : menuKey.bars;
+      const bars = menuKey.bars;
       const chooserNote = formatText(CHART_MESSAGES.timelineBarChooserNote, lang, { count: formatNumber(bars.length, lang) });
       const chooserActions: ChartMenuEntry[] = menuKey.kind === 'choose-select'
         ? bars.map(bar => ({
@@ -779,27 +772,35 @@ export function Timeline(props: TimelineProps) {
           note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
           onSelect: () => { engine.current?.choosePlace(bar); },
         }))
-        : menuKey.kind === 'choose-actions' && barActions
-          ? bars.map(bar => ({
-            id: bar.chunk.barId(bar.bar),
-            label: chooserLabel(bar),
-            note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
-            title: barActions.title(...barItemArgs(bar)),
-            items: barActions.items(...barItemArgs(bar)),
-            onOpenChange: open => {
-              setSubmenuBar(prev => open ? { target: barMenu.target, bar } : prev?.bar === bar ? null : prev);
-            },
-          }))
-          : menuKey.kind === 'choose-menu'
-            ? bars.map(bar => ({
-              id: bar.chunk.barId(bar.bar),
-              label: chooserLabel(bar),
-              note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
-              onSelect: () => { onBarMenu?.(bar.chunk.barId(bar.bar), menuKey.point); },
-            }))
-            : [];
+        : bars.map(bar => {
+          const id = bar.chunk.barId(bar.bar);
+          const label = chooserLabel(bar);
+          const note = timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar));
+          const items = barActions?.items(...barItemArgs(bar));
+          if (barActions && items?.length) {
+            return {
+              id, label, note,
+              title: barActions.title(...barItemArgs(bar)),
+              items,
+              onOpenChange: open => {
+                setSubmenuBar(prev => open ? { target: barMenu.target, bar } : prev?.bar === bar ? null : prev);
+              },
+            };
+          }
+          if (onBarMenu) {
+            return { id, label, note, onSelect: () => { onBarMenu(id, menuKey.point); } };
+          }
+          return { id, label, note, disabled: true, onSelect: () => {} };
+        });
       return <ChartAnchoredActionMenu anchor={anchor} open={barMenuOpen} close={closeBarMenu} label={chooserTitle}>
         <ChartActionMenuContent anchor={anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
+          onPointerDownOutside={event => {
+            if (anchor.kind !== 'pointer') return;
+            const { clientX, clientY } = event.detail.originalEvent;
+            if (Math.hypot(clientX - anchor.left, clientY - anchor.top) <= 4 && Date.now() - menuKey.openedAt <= 500) {
+              event.preventDefault();
+            }
+          }}
           title={chooserTitle} note={chooserNote} actions={chooserActions} />
       </ChartAnchoredActionMenu>;
     })()}

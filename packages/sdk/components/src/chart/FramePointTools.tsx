@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useCallback, useId, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
@@ -95,15 +95,16 @@ function ChartActionGroup({ action }: { action: ChartMenuEntryGroup }) {
     </DropdownMenuPortal>
   </DropdownMenuSub>;
 }
-export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, actions, title, note }: {
+export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, onPointerDownOutside, actions, title, note }: {
   anchor?: PointMenuAnchor; contentRef: Ref<HTMLDivElement>; onCloseAutoFocus: (event: Event) => void;
+  onPointerDownOutside?: ComponentPropsWithoutRef<typeof DropdownMenuContent>['onPointerDownOutside'];
   actions: readonly ChartMenuEntry[]; title?: string; note?: string;
 }) {
   const heading = useId();
   return <DropdownMenuContent ref={contentRef} align={anchor ? 'start' : 'end'} side={anchor?.kind === 'point' ? 'right' : 'bottom'}
     sideOffset={anchor?.kind === 'pointer' ? 0 : undefined} collisionPadding={anchor ? 8 : undefined}
     className={title ? 'max-h-(--radix-dropdown-menu-content-available-height) max-w-96 overflow-y-auto' : undefined}
-    {...(title && { 'aria-labelledby': heading })} onCloseAutoFocus={onCloseAutoFocus}>
+    {...(title && { 'aria-labelledby': heading })} onCloseAutoFocus={onCloseAutoFocus} onPointerDownOutside={onPointerDownOutside}>
     {title && <DropdownMenuLabel className="max-w-96 break-words"><span id={heading}>{title}</span>
       {note && <span className="block text-xs font-normal text-text-secondary">{note}</span>}
     </DropdownMenuLabel>}

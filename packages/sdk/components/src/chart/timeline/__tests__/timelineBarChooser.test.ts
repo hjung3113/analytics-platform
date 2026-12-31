@@ -4,7 +4,7 @@ import { itemAt } from '../../../itemAt';
 import { foldPlacements, foldRows, groupRuns } from '../timelineFold';
 import { layoutTimeline } from '../timelineLayout';
 import { createTimelineMoving } from '../timelineMoving';
-import { barAtColumn, barsAtColumn, drawStrip, type StripFrame } from '../timelineStrip';
+import { barAtColumn, barsAtColumn, drawStrip, firstAt, rowBars, type StripFrame } from '../timelineStrip';
 import type { TimelineChunk, TimelinePaint, TimelineRows } from '../../timelineTypes';
 
 type Bar = [id: string, start: number, end: number, color?: number, row?: number];
@@ -130,6 +130,44 @@ describe('barsAtColumn', () => {
     }
   });
 
+  it('stops at the first start past viewTo so skipped carried bars cannot be hit on lit or empty columns (C1)', () => {
+    const chunk1: TimelineChunk = {
+      key: 'c1', from: 0, to: 100, carried: 0,
+      start: Float64Array.of(1, 30),
+      end: Float64Array.of(10, 40),
+      barId: i => (i === 0 ? 'drawn' : 'later'),
+    };
+    const chunk3: TimelineChunk = {
+      key: 'c3', from: 200, to: 240, carried: 1,
+      start: Float64Array.of(5),
+      end: Float64Array.of(230),
+      barId: () => 'carried',
+    };
+    const layout = layoutTimeline(
+      { revision: 'r', domain: [0, 240], chunks: [chunk1, chunk3] },
+      {
+        rows: [{ id: 'r0', label: 'R0' }],
+        placements: new Map([
+          ['c1', { row: Uint32Array.of(0, 0) }],
+          ['c3', { row: Uint32Array.of(0) }],
+        ]),
+      },
+    );
+    const paint: TimelinePaint = {
+      palette: [],
+      colorOf: new Map([
+        ['c1', Uint8Array.of(0, 0)],
+        ['c3', Uint8Array.of(1)],
+      ]),
+    };
+    const at = makeFrame({ view: [0, 20], width: 20, dpr: 1, rowHeight: 7, height: 14 });
+    const strip = drawStrip(layout, paint, at);
+    expect(barAtColumn(strip, 6, 3)?.chunk.barId(barAtColumn(strip, 6, 3)!.bar)).toBe('drawn');
+    expect(barsAtColumn(strip, 6, 3).map(p => p.chunk.barId(p.bar))).toEqual(['drawn']);
+    expect(barAtColumn(strip, 12, 3)).toBeNull();
+    expect(barsAtColumn(strip, 12, 3)).toEqual([]);
+  });
+
   it('equals the bars whose own drawing alone lights that pixel, and the bar the painter put on top (fast-check property)', () => {
     fc.assert(fc.property(
       fc.double({ min: -1_000, max: 1_000, noNaN: true, noDefaultInfinity: true }),
@@ -138,34 +176,87 @@ describe('barsAtColumn', () => {
       fc.integer({ min: 40, max: 200 }),
       fc.array(
         fc.tuple(
-          fc.double({ min: -0.1, max: 1.1, noNaN: true, noDefaultInfinity: true }),
-          fc.double({ min: 0, max: 0.3, noNaN: true, noDefaultInfinity: true }),
+          fc.double({ min: -0.1, max: 1.5, noNaN: true, noDefaultInfinity: true }),
+          fc.double({ min: 0, max: 0.4, noNaN: true, noDefaultInfinity: true }),
         ),
-        { minLength: 1, maxLength: 12 },
+        { minLength: 1, maxLength: 10 },
       ),
-      (origin, span, dpr, width, specs) => {
+      fc.array(
+        fc.tuple(
+          fc.double({ min: -0.1, max: 1.1, noNaN: true, noDefaultInfinity: true }),
+          fc.double({ min: 2.0, max: 2.5, noNaN: true, noDefaultInfinity: true }),
+        ),
+        { minLength: 0, maxLength: 4 },
+      ),
+      (origin, span, dpr, width, firstSpecs, carriedSpecs) => {
         const view: [number, number] = [origin, origin + span];
-        const bars: Bar[] = specs.map(([offset, len], i) => {
+        const firstBars: Bar[] = firstSpecs.map<Bar>(([offset, len], i) => {
           const s = origin + offset * span;
-          return [`b${String(i).padStart(2, '0')}`, s, s + len * span, 0, 0];
-        });
+          return [`a${String(i).padStart(2, '0')}`, s, s + len * span, 0, 0];
+        }).sort((a, b) => a[1] - b[1]);
+        const carriedBars: Bar[] = carriedSpecs.map<Bar>(([offset, endOffset], i) => {
+          const s = origin + offset * span;
+          const e = origin + endOffset * span;
+          return [`c${String(i).padStart(2, '0')}`, s, Math.max(s, e), 1, 0];
+        }).sort((a, b) => a[1] - b[1]);
+        const chunk1: TimelineChunk = {
+          key: 'c1', from: origin - span, to: origin + 1.6 * span, carried: 0,
+          start: Float64Array.from(firstBars, b => b[1]),
+          end: Float64Array.from(firstBars, b => b[2]),
+          barId: i => firstBars[i]![0],
+        };
+        const chunk3: TimelineChunk = {
+          key: 'c3', from: origin + 2.0 * span, to: origin + 3.0 * span, carried: carriedBars.length,
+          start: Float64Array.from(carriedBars, b => b[1]),
+          end: Float64Array.from(carriedBars, b => b[2]),
+          barId: i => carriedBars[i]![0],
+        };
+        const chunks = carriedBars.length ? [chunk1, chunk3] : [chunk1];
+        const placements = new Map<string, { row: Uint32Array }>([['c1', { row: new Uint32Array(firstBars.length) }]]);
+        const colorOf = new Map<string, Uint8Array>([['c1', new Uint8Array(firstBars.length)]]);
+        if (carriedBars.length) {
+          placements.set('c3', { row: new Uint32Array(carriedBars.length) });
+          colorOf.set('c3', new Uint8Array(carriedBars.length).fill(1));
+        }
+        const layout = layoutTimeline(
+          { revision: 'r', domain: [chunk1.from, chunk3.to], chunks },
+          { rows: [{ id: 'a', label: 'A' }], placements },
+        );
+        const paint: TimelinePaint = { palette: [], colorOf };
         // Use an unsplit row height so each bar is drawn on the same single line alone and together.
         const at = makeFrame({ view, width, dpr, rowHeight: 7, height: 14 });
-        const all = makeTimeline(...bars);
-        const strip = drawStrip(all.layout, all.paint, at);
+        const strip = drawStrip(layout, paint, at);
+        // Determine the exact entries the painter visited (from firstAt(viewFrom) until first start > viewTo).
+        const row = rowBars(layout, 0);
+        const visited: Bar[] = [];
+        for (let i = firstAt(row, view[0], 0); i < row.count; i++) {
+          const s = itemAt(row.start, i);
+          if (s > view[1]) break;
+          const e = itemAt(row.end, i);
+          const ch = itemAt(layout.chunks, itemAt(row.chunk, i)).chunk;
+          visited.push([ch.barId(itemAt(row.bar, i)), s, e, 0, 0]);
+        }
         const y = 3;
         const sampleColumns = [0, 1, Math.floor(at.columns / 3), Math.floor(at.columns / 2), at.columns - 2, at.columns - 1]
           .filter(px => px >= 0 && px < at.columns);
         for (const px of sampleColumns) {
           const winner = barAtColumn(strip, px, y), top = winner && winner.chunk.barId(winner.bar);
-          const expected = bars
+          const actual = barsAtColumn(strip, px, y).map(place => place.chunk.barId(place.bar));
+          if (top === null) {
+            expect(actual).toEqual([]);
+            continue;
+          }
+          const seen = new Set<string>();
+          const expected = visited
             .filter(([id, s, e]) => {
+              if (seen.has(id)) return false;
               const single = makeTimeline([id, s, e, 0, 0]);
-              return id === top || barAtColumn(drawStrip(single.layout, single.paint, at), px, y) !== null;
+              const ok = id === top || barAtColumn(drawStrip(single.layout, single.paint, at), px, y) !== null;
+              if (ok) seen.add(id);
+              return ok;
             })
             .sort((a, b) => a[1] - b[1] || a[2] - b[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
             .map(b => b[0]);
-          const actual = barsAtColumn(strip, px, y).map(place => place.chunk.barId(place.bar));
           expect(actual).toEqual(expected);
         }
       },

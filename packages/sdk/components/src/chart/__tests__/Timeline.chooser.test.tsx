@@ -217,6 +217,71 @@ describe('Timeline bar chooser', () => {
     expect(onBarMenu).toHaveBeenCalledWith('s2', { x: GUTTER + 10, y: 12 });
   });
 
+  it('Case 5 (C4): right-click lists every hit bar; a bar without barActions calls onBarMenu or is disabled without onOpen', () => {
+    const onOpen = vi.fn();
+    const onAct = vi.fn();
+    const onBarMenu = vi.fn();
+
+    // Without onBarMenu: bar with empty items is shown as a disabled entry, count includes all hit bars.
+    const { rerender, makeTree } = renderTimeline({
+      describeBar: id => `Desc ${id}`,
+      describeBarAsName: true,
+      barActions: {
+        label: '강조',
+        onOpen,
+        title: id => `Actions ${id}`,
+        items: id => (id === 's1' ? [{ id: 'hi', label: `Highlight ${id}`, onSelect: () => onAct(id) }] : []),
+      },
+    });
+    fireEvent.contextMenu(canvas(), pt(10));
+    const menu = screen.getByRole('menu', { name: '막대 선택' });
+    expect(within(menu).getByText('막대 2개 겹침')).toBeInTheDocument();
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(2);
+    const s1Item = within(menu).getByRole('menuitem', { name: /Desc s1/ });
+    const s2Item = within(menu).getByRole('menuitem', { name: /Desc s2/ });
+    expect(s1Item).toHaveAttribute('aria-haspopup', 'menu');
+    expect(s2Item).not.toHaveAttribute('aria-haspopup', 'menu');
+    expect(s2Item).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(s2Item);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu', { name: 'Actions s2' })).not.toBeInTheDocument();
+
+    // With onBarMenu: bar without barActions items calls onBarMenu instead of opening a submenu.
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    rerender(makeTree({
+      describeBar: id => `Desc ${id}`,
+      describeBarAsName: true,
+      onBarMenu,
+      barActions: {
+        label: '강조',
+        onOpen,
+        title: id => `Actions ${id}`,
+        items: id => (id === 's1' ? [{ id: 'hi', label: `Highlight ${id}`, onSelect: () => onAct(id) }] : []),
+      },
+    }));
+    fireEvent.contextMenu(canvas(), pt(10));
+    const menuWithFallback = screen.getByRole('menu', { name: '막대 선택' });
+    expect(within(menuWithFallback).getByText('막대 2개 겹침')).toBeInTheDocument();
+    const fallbackItem = within(menuWithFallback).getByRole('menuitem', { name: /Desc s2/ });
+    expect(fallbackItem).not.toHaveAttribute('aria-haspopup', 'menu');
+    expect(fallbackItem).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(fallbackItem);
+    expect(onBarMenu).toHaveBeenCalledWith('s2', { x: GUTTER + 10, y: 12 });
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // If no bar has items and there is no onBarMenu, nothing opens.
+    rerender(makeTree({
+      barActions: {
+        label: '강조',
+        onOpen,
+        title: id => `Actions ${id}`,
+        items: () => [],
+      },
+    }));
+    fireEvent.contextMenu(canvas(), pt(10));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+  });
+
   it('Case 6: Escape from open submenu returns focus to the list item, second Escape closes chooser and returns focus', async () => {
     renderTimeline({
       describeBar: id => `Desc ${id}`,
@@ -322,18 +387,44 @@ describe('Timeline bar chooser', () => {
     expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
   });
 
-  it('Case 11: double-click on a shared pixel leaves the list open, with no zoom and no selection', () => {
+  it('Case 11: double-click on a shared pixel leaves the list open across both presses, with no zoom and no selection, while a later or other outside press closes it', async () => {
+    let now = 1_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
     const view = new TimelineViewStore();
     const onSelectBar = vi.fn();
     renderTimeline({ view, onSelectBar });
     const plotCanvas = canvas();
+
+    // First press opens the chooser.
     pressAt(10);
     expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    // Second press of a double-click at the same point within 500 ms hits outside the menu and must not close it.
+    now += 150;
+    fireEvent.pointerDown(document.body, pt(10));
+    fireEvent.pointerUp(document.body, pt(10));
     fireEvent.doubleClick(plotCanvas, pt(10));
     flush();
     expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
     expect(view.get().time).toBeNull();
     expect(onSelectBar).not.toHaveBeenCalled();
+
+    // A later press (> 500 ms after opening) at the same point does close the chooser.
+    now += 400;
+    fireEvent.pointerDown(document.body, pt(10));
+    fireEvent.pointerUp(document.body, pt(10));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+    expect(onSelectBar).not.toHaveBeenCalled();
+
+    // An outside press at another point (> 4 px away) within 500 ms closes immediately.
+    pressAt(10);
+    expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    now += 100;
+    fireEvent.pointerDown(document.body, pt(20));
+    fireEvent.pointerUp(document.body, pt(20));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
   });
 
   it('Case 12: press that becomes a drag or press on empty pixel behaves as today', () => {

@@ -1011,10 +1011,12 @@ it('C1: opens the menu on the only copy in sight also when it owns nothing', () 
   };
   const colors = { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
   const onBarMenu = vi.fn();
-  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu, describeBar: (id: string) => id, describeBarAsName: true });
   scrollTo(16);
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^b · /);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
-  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
+  fireEvent.click(within(screen.getByRole('menu', { name: '막대 선택' })).getByRole('menuitem', { name: /^b\b/ }));
   expect(onBarMenu).toHaveBeenCalledWith('b', expect.any(Object));
   onBarMenu.mockClear();
   fireEvent.contextMenu(region());
@@ -1041,10 +1043,12 @@ it('opens the menu of a covered bar on its copy in sight also after a scroll cut
     placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1, 1), row: Uint32Array.of(0, 1, 0, 1) }]]),
   };
   const onBarMenu = vi.fn();
-  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, height: 100, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, height: 100, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu, describeBar: (id: string) => id, describeBarAsName: true });
   scrollTo(2);
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 4, clientY: 4 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^b · /);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 4 });
-  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
+  fireEvent.click(within(screen.getByRole('menu', { name: '막대 선택' })).getByRole('menuitem', { name: /^b\b/ }));
   expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
   onBarMenu.mockClear(); fireEvent.contextMenu(region());
   // The middle of the visible part of r0, the first copy in drawn order.
@@ -1059,7 +1063,7 @@ it('hands the menu of a pressed copy that is covered since to the copy that stil
     placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(0, 1, 1) }]]),
   };
   const view = new TimelineViewStore({ time: edgeTime, rowHeight: 24 }), onBarMenu = vi.fn();
-  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, view, onBarMenu });
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, view, onBarMenu, describeBar: (id: string) => id, describeBarAsName: true });
   const own = Array.from({ length: 24 }, (_, y) => 24.5 + y).find(y => {
     fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: y });
     return onBarMenu.mock.lastCall?.[0] === 'a';
@@ -1067,8 +1071,10 @@ it('hands the menu of a pressed copy that is covered since to the copy that stil
   fireEvent.pointerDown(canvas(), { clientX: GUTTER + 4, clientY: own, pointerId: 1, button: 0 });
   fireEvent.pointerUp(canvas(), { clientX: GUTTER + 4, clientY: own, pointerId: 1, button: 0 }); flush();
   act(() => { view.set({ rowHeight: 4 }); }); flush();
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 4, clientY: 6 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^b · /);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 6 });
-  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
+  fireEvent.click(within(screen.getByRole('menu', { name: '막대 선택' })).getByRole('menuitem', { name: /^b\b/ }));
   expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
   onBarMenu.mockClear(); fireEvent.contextMenu(region());
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 4, y: 2 });
@@ -1308,9 +1314,11 @@ it('moves time to reveal a left-edge sliver and begins keyboard focus at the bar
 
 it('opens the menu on the pixel the left-clipped bar wins inside its rounded span', () => {
   const onBarMenu = vi.fn();
-  shown({ data: edgeData, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), selectedBarId: 'a', onBarMenu });
+  shown({ data: edgeData, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), selectedBarId: 'a', onBarMenu, describeBar: (id: string) => id, describeBarAsName: true });
+  fireEvent.pointerMove(canvas(), point(0.5));
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^a · /);
   fireEvent.contextMenu(canvas(), point(0.5));
-  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 0));
+  fireEvent.click(within(screen.getByRole('menu', { name: '막대 선택' })).getByRole('menuitem', { name: /^a\b/ }));
   expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: GUTTER + 0.5, y: 12 });
   onBarMenu.mockClear();
   fireEvent.contextMenu(region());
@@ -1330,9 +1338,11 @@ it('moves the menu to the nearest pixel of the focused bar when an emphasis cove
     colorOf: new Map([['k', Uint8Array.of(1, 0)]]),
   };
   const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
-  shown({ data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: overlapPaint, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu });
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: overlapPaint, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu, describeBar: (id: string) => id, describeBarAsName: true });
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^b · /);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
-  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
+  fireEvent.click(within(screen.getByRole('menu', { name: '막대 선택' })).getByRole('menuitem', { name: /^b\b/ }));
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('b', { x: GUTTER + 4, y: 2 });
   onBarMenu.mockClear();
   fireEvent.keyDown(region(), { key: 'ArrowRight' });

@@ -453,6 +453,8 @@ export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
   if (px < 0 || px >= strip.width || y < 0 || y >= height || py >= Math.round(height * dpr)) return [];
   const band = strip.bands[firstBand(strip, py)];
   if (!band || py < band.top || !band.lines.length) return [];
+  const top = barAtColumn(strip, px, y);
+  if (!top) return [];
   const sampled = strip.sample ? strip.sample(px) : { frame: strip.frame, px };
   if (!sampled) return [];
   const { frame: hitFrame, px: hitPx } = sampled;
@@ -484,15 +486,16 @@ export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
   const found: { place: BarPlace; start: number; end: number; id: string }[] = [];
   const seen = new Set<string>();
   for (let i = firstAt(bars, minTime, viewOrigin); i < count; i++) {
-    const rawStart = itemAt(starts, i), relStart = rawStart - viewOrigin;
+    const rawStart = starts[i] ?? 0, relStart = rawStart - viewOrigin;
+    if (relStart > viewTo) break;
     if (relStart > maxTime) {
       if (!maxStart) break;
       continue;
     }
-    const rawEnd = itemAt(ends, i);
-    if (rawEnd - viewOrigin < viewFrom) continue;
-    const share = itemAt(shares, i);
-    const key = splits && isSplit(pitch, share) ? share * 256 + itemAt(lineOf, i) : 256;
+    const rawEnd = ends[i] ?? 0;
+    if (rawEnd - viewOrigin < minTime) continue;
+    const share = shares[i] ?? 1;
+    const key = splits && isSplit(pitch, share) ? share * 256 + (lineOf[i] ?? 0) : 256;
     if (singleKey >= 0 ? key !== singleKey : !lineKeys?.has(key)) continue;
     const hit = barSpan(hitFrame, rawStart, rawEnd);
     if (!hit || hitPx < hit.from || hitPx >= hit.to) continue;
@@ -504,8 +507,8 @@ export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
     found.push({ place: { row, chunk, bar }, start: rawStart, end: rawEnd, id });
   }
   // The painter can put a bar's sub-pixel edge over a neighbour, outside its own span: what the picture names is always in the list.
-  const top = barAtColumn(strip, px, y), topId = top && top.chunk.barId(top.bar);
-  if (top && topId !== null && !seen.has(topId)) found.push({ place: top, start: itemAt(top.chunk.start, top.bar), end: itemAt(top.chunk.end, top.bar), id: topId });
+  const topId = top.chunk.barId(top.bar);
+  if (!seen.has(topId)) found.push({ place: top, start: itemAt(top.chunk.start, top.bar), end: itemAt(top.chunk.end, top.bar), id: topId });
   found.sort((a, b) => a.start - b.start || a.end - b.end || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return found.map(entry => entry.place);
 }
