@@ -1,11 +1,10 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ApiResponse, ColumnarRows } from '@ap/contracts';
 import {
   INITIAL_WAFER_ACCESS,
-  effectiveOwedLinks,
   reduceWaferAccess,
-  requiredWaferReads,
+  waferAccessRecovery,
   type WaferAccessEvent,
   type WaferAccessState,
 } from '../waferAccess';
@@ -29,24 +28,19 @@ const deniedB: ApiResponse<ColumnarRows> = {
 const refusedVisits = (overrides: Partial<Extract<WaferAccessState, { status: 'refused' }>> = {}): WaferAccessState => ({
   status: 'refused',
   response: deniedA,
-  visitsOwed: true,
-  linksOwed: [],
-  linksSettled: [],
+  visits: true,
+  links: false,
   awaiting: false,
   needsSummaryRefresh: false,
   epoch: 1,
   ...overrides,
 });
 
-const refusedLinks = (
-  linksOwed: readonly string[] = ['w1', 'w2'],
-  overrides: Partial<Extract<WaferAccessState, { status: 'refused' }>> = {},
-): WaferAccessState => ({
+const refusedLinks = (overrides: Partial<Extract<WaferAccessState, { status: 'refused' }>> = {}): WaferAccessState => ({
   status: 'refused',
   response: deniedA,
-  visitsOwed: false,
-  linksOwed,
-  linksSettled: [],
+  visits: false,
+  links: true,
   awaiting: false,
   needsSummaryRefresh: false,
   epoch: 1,
@@ -55,182 +49,203 @@ const refusedLinks = (
 
 describe('waferAccess state table', () => {
   const cases: readonly (readonly [string, WaferAccessState, WaferAccessEvent, WaferAccessState])[] = [
-    ['open + refuse-visits -> refused(visits)', INITIAL_WAFER_ACCESS, { type: 'refuse-visits', response: deniedA }, refusedVisits()],
-    ['open + refuse-links -> refused(links)', INITIAL_WAFER_ACCESS, { type: 'refuse-links', response: deniedA, askedKeys: ['w1', 'w2'] }, refusedLinks(['w1', 'w2'])],
-    ['open + retry -> open', INITIAL_WAFER_ACCESS, { type: 'retry' }, INITIAL_WAFER_ACCESS],
-    ['open + refresh -> open', INITIAL_WAFER_ACCESS, { type: 'refresh' }, INITIAL_WAFER_ACCESS],
-    ['open + answer-visits -> open', INITIAL_WAFER_ACCESS, { type: 'answer-visits', summaryKeys: ['w1'] }, INITIAL_WAFER_ACCESS],
-    ['open + fail-visits -> open', INITIAL_WAFER_ACCESS, { type: 'fail-visits' }, INITIAL_WAFER_ACCESS],
-    ['open + answer-link -> open', INITIAL_WAFER_ACCESS, { type: 'answer-link', key: 'w1', summaryKeys: ['w1'] }, INITIAL_WAFER_ACCESS],
-    ['open + fail-link -> open', INITIAL_WAFER_ACCESS, { type: 'fail-link', key: 'w1', versionChanged: false, summaryKeys: ['w1'] }, INITIAL_WAFER_ACCESS],
+    ['open + refuse(visits) -> refused(visits)', INITIAL_WAFER_ACCESS, { type: 'refuse', read: 'visits', response: deniedA }, refusedVisits()],
+    ['open + refuse(links) -> refused(links)', INITIAL_WAFER_ACCESS, { type: 'refuse', read: 'links', response: deniedA }, refusedLinks()],
+    ['open + ask(retry) -> open', INITIAL_WAFER_ACCESS, { type: 'ask', kind: 'retry' }, INITIAL_WAFER_ACCESS],
+    ['open + ask(refresh) -> open', INITIAL_WAFER_ACCESS, { type: 'ask', kind: 'refresh' }, INITIAL_WAFER_ACCESS],
+    ['open + answer(visits) -> open', INITIAL_WAFER_ACCESS, { type: 'answer', read: 'visits' }, INITIAL_WAFER_ACCESS],
+    ['open + answer(links) -> open', INITIAL_WAFER_ACCESS, { type: 'answer', read: 'links' }, INITIAL_WAFER_ACCESS],
+    ['open + fail(visits) -> open', INITIAL_WAFER_ACCESS, { type: 'fail', read: 'visits', versionChanged: false }, INITIAL_WAFER_ACCESS],
+    ['open + fail(links) -> open', INITIAL_WAFER_ACCESS, { type: 'fail', read: 'links', versionChanged: false }, INITIAL_WAFER_ACCESS],
 
-    ['refused(visits) + retry -> awaiting, epoch+1', refusedVisits(), { type: 'retry' }, refusedVisits({ awaiting: true, epoch: 2 })],
-    ['refused(visits, awaiting) + retry -> unchanged', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'retry' }, refusedVisits({ awaiting: true, epoch: 2 })],
-    ['refused(visits) + refresh -> stays refused, awaiting, epoch+1', refusedVisits(), { type: 'refresh' }, refusedVisits({ awaiting: true, epoch: 2 })],
-    ['refused(visits, awaiting) + fail-visits -> awaiting false', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'fail-visits' }, refusedVisits({ awaiting: false, epoch: 2 })],
-    ['refused(visits, awaiting) + refuse-visits -> awaiting false, epoch+1', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'refuse-visits', response: deniedB }, refusedVisits({ response: deniedB, awaiting: false, epoch: 3 })],
-    ['refused(visits) + refuse-links -> both owed', refusedVisits(), { type: 'refuse-links', response: deniedB, askedKeys: ['w2'] }, refusedVisits({ response: deniedB, linksOwed: ['w2'], epoch: 2 })],
-    ['refused(visits) + answer-visits -> open', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'answer-visits', summaryKeys: ['w1'] }, { status: 'open', epoch: 2 }],
-    ['refused(visits+links) + answer-visits -> links owed, awaiting, epoch+1', refusedVisits({ linksOwed: ['w2'], awaiting: true, epoch: 2 }), { type: 'answer-visits', summaryKeys: ['w1', 'w2'] }, refusedLinks(['w2'], { awaiting: true, epoch: 3 })],
-    ['refused(visits+links) + answer-link -> ignored while visits owed', refusedVisits({ linksOwed: ['w2'], awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w2', summaryKeys: ['w1', 'w2'] }, refusedVisits({ linksOwed: ['w2'], awaiting: true, epoch: 2 })],
+    ['refused(visits) + ask(retry) -> awaiting, epoch+1', refusedVisits(), { type: 'ask', kind: 'retry' }, refusedVisits({ awaiting: true, epoch: 2 })],
+    ['refused(visits, awaiting) + ask(retry) -> unchanged', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'ask', kind: 'retry' }, refusedVisits({ awaiting: true, epoch: 2 })],
+    ['refused(visits) + ask(refresh) -> awaiting, epoch+1', refusedVisits(), { type: 'ask', kind: 'refresh' }, refusedVisits({ awaiting: true, epoch: 2 })],
+    ['refused(visits, awaiting) + ask(refresh) -> stays awaiting, epoch+1', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'ask', kind: 'refresh' }, refusedVisits({ awaiting: true, epoch: 3 })],
+    ['refused(visits, awaiting) + fail(visits) -> awaiting false', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'fail', read: 'visits', versionChanged: false }, refusedVisits({ awaiting: false, epoch: 2 })],
+    ['refused(visits, awaiting) + refuse(visits) -> awaiting false, epoch+1', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'refuse', read: 'visits', response: deniedB }, refusedVisits({ response: deniedB, awaiting: false, epoch: 3 })],
+    ['refused(visits) + refuse(links) -> both owed, epoch+1', refusedVisits(), { type: 'refuse', read: 'links', response: deniedB }, refusedVisits({ response: deniedB, links: true, epoch: 2 })],
+    ['refused(visits, !awaiting) + answer(visits) -> ignored', refusedVisits(), { type: 'answer', read: 'visits' }, refusedVisits()],
+    ['refused(visits, awaiting) + answer(visits) -> open', refusedVisits({ awaiting: true, epoch: 2 }), { type: 'answer', read: 'visits' }, { status: 'open', epoch: 2 }],
+    ['refused(visits+links, awaiting) + answer(visits) -> links owed, awaiting, epoch+1', refusedVisits({ links: true, awaiting: true, epoch: 2 }), { type: 'answer', read: 'visits' }, refusedLinks({ awaiting: true, epoch: 3 })],
+    ['refused(visits+links, awaiting) + answer(links) -> ignored while visits owed', refusedVisits({ links: true, awaiting: true, epoch: 2 }), { type: 'answer', read: 'links' }, refusedVisits({ links: true, awaiting: true, epoch: 2 })],
 
-    ['refused(links) + refuse-links -> merges owed keys', refusedLinks(['w1']), { type: 'refuse-links', response: deniedB, askedKeys: ['w1', 'w2'] }, refusedLinks(['w1', 'w2'], { response: deniedB, epoch: 2 })],
-    ['refused(links) + retry -> awaiting, clears settled, epoch+1', refusedLinks(['w1', 'w2'], { linksSettled: ['w1'] }), { type: 'retry' }, refusedLinks(['w1', 'w2'], { linksSettled: [], awaiting: true, epoch: 2 })],
-    ['refused(links) + refresh -> awaiting, clears settled and version flag, epoch+1', refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], needsSummaryRefresh: true }), { type: 'refresh' }, refusedLinks(['w1', 'w2'], { linksSettled: [], awaiting: true, needsSummaryRefresh: false, epoch: 2 })],
-    ['refused(links) + answer-link(non-owed) -> unchanged', refusedLinks(['w2'], { awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w1', summaryKeys: ['w1', 'w2'] }, refusedLinks(['w2'], { awaiting: true, epoch: 2 })],
-    ['refused(links) + answer-link(partial) -> records settled', refusedLinks(['w1', 'w2'], { awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w1', summaryKeys: ['w1', 'w2'] }, refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: true, epoch: 2 })],
-    ['refused(links) + answer-link(last) -> open', refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w2', summaryKeys: ['w1', 'w2'] }, { status: 'open', epoch: 2 }],
-    ['refused(links) + answer-link(fallback first when owed gone) -> open', refusedLinks(['old'], { awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w1', summaryKeys: ['w1', 'w2'] }, { status: 'open', epoch: 2 }],
-    ['refused(links) + answer-link(empty summary) -> stays refused', refusedLinks(['w1'], { awaiting: true, epoch: 2 }), { type: 'answer-link', key: 'w1', summaryKeys: [] }, refusedLinks(['w1'], { awaiting: true, epoch: 2 })],
-    ['refused(links) + fail-link(ordinary) -> awaiting false, keeps needsSummaryRefresh false', refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: true, epoch: 2 }), { type: 'fail-link', key: 'w2', versionChanged: false, summaryKeys: ['w1', 'w2'] }, refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: false, needsSummaryRefresh: false, epoch: 2 })],
-    ['refused(links) + fail-link(versionChanged) -> awaiting false, needsSummaryRefresh true', refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: true, epoch: 2 }), { type: 'fail-link', key: 'w2', versionChanged: true, summaryKeys: ['w1', 'w2'] }, refusedLinks(['w1', 'w2'], { linksSettled: ['w1'], awaiting: false, needsSummaryRefresh: true, epoch: 2 })],
+    ['refused(links) + refuse(links) -> stays refused(links), epoch+1', refusedLinks(), { type: 'refuse', read: 'links', response: deniedB }, refusedLinks({ response: deniedB, epoch: 2 })],
+    ['refused(links) + ask(retry) -> awaiting, clears version flag, epoch+1', refusedLinks({ needsSummaryRefresh: true }), { type: 'ask', kind: 'retry' }, refusedLinks({ awaiting: true, needsSummaryRefresh: false, epoch: 2 })],
+    ['refused(links) + ask(refresh) -> awaiting, clears version flag, epoch+1', refusedLinks({ needsSummaryRefresh: true }), { type: 'ask', kind: 'refresh' }, refusedLinks({ awaiting: true, needsSummaryRefresh: false, epoch: 2 })],
+    ['refused(links, !awaiting) + answer(links) -> ignored', refusedLinks(), { type: 'answer', read: 'links' }, refusedLinks()],
+    ['refused(links, awaiting) + answer(links) -> open', refusedLinks({ awaiting: true, epoch: 2 }), { type: 'answer', read: 'links' }, { status: 'open', epoch: 2 }],
+    ['refused(links, awaiting) + fail(links, pending: true) -> keeps awaiting', refusedLinks({ awaiting: true, epoch: 2 }), { type: 'fail', read: 'links', versionChanged: false, pending: true }, refusedLinks({ awaiting: true, epoch: 2 })],
+    ['refused(links, awaiting) + fail(links, pending: false) -> awaiting false', refusedLinks({ awaiting: true, epoch: 2 }), { type: 'fail', read: 'links', versionChanged: false, pending: false }, refusedLinks({ awaiting: false, epoch: 2 })],
+    ['refused(links, awaiting) + fail(links, versionChanged, pending: false) -> awaiting false, needsSummaryRefresh true', refusedLinks({ awaiting: true, epoch: 2 }), { type: 'fail', read: 'links', versionChanged: true, pending: false }, refusedLinks({ awaiting: false, needsSummaryRefresh: true, epoch: 2 })],
+    ['refused(links, awaiting) + fail(links, versionChanged, pending: true) -> keeps awaiting, needsSummaryRefresh true', refusedLinks({ awaiting: true, epoch: 2 }), { type: 'fail', read: 'links', versionChanged: true, pending: true }, refusedLinks({ awaiting: true, needsSummaryRefresh: true, epoch: 2 })],
   ];
 
   it.each(cases)('%s', (_name, initial, event, expected) => {
     expect(reduceWaferAccess(initial, event)).toEqual(expected);
   });
+
+  it('waferAccessRecovery builds one shared recovery object for open, refused, busy, and stale-version states', () => {
+    const onRetry = vi.fn();
+    const onRefreshSummary = vi.fn();
+    const base = { message: 'denied', retryLabel: 'Retry', refreshLabel: 'Refresh', onRetry, onRefreshSummary };
+
+    expect(waferAccessRecovery(INITIAL_WAFER_ACCESS, base)).toBeNull();
+    expect(waferAccessRecovery(refusedLinks(), base)).toEqual({
+      message: 'denied',
+      busy: false,
+      retryLabel: 'Retry',
+      onRetry,
+    });
+    expect(waferAccessRecovery(refusedLinks({ awaiting: true }), base)).toEqual({
+      message: 'denied',
+      busy: true,
+      retryLabel: 'Retry',
+      onRetry,
+    });
+    expect(waferAccessRecovery(refusedLinks({ needsSummaryRefresh: true }), base)).toEqual({
+      message: 'denied',
+      busy: false,
+      retryLabel: 'Retry',
+      onRetry,
+      refreshLabel: 'Refresh',
+      onRefreshSummary,
+    });
+    expect(waferAccessRecovery(refusedLinks({ needsSummaryRefresh: true }), { ...base, summaryRefreshing: true })?.busy).toBe(true);
+  });
 });
 
-describe('waferAccess invariants (fast-check)', () => {
+describe('waferAccess epoch & window model (fast-check)', () => {
   type Step =
-    | { readonly kind: 'refuse-visits' }
-    | { readonly kind: 'refuse-links'; readonly keys: readonly string[] }
+    | { readonly kind: 'ask-window'; readonly window: string }
+    | { readonly kind: 'refuse'; readonly read: 'visits' | 'links' }
     | { readonly kind: 'retry' }
-    | { readonly kind: 'answer-visits' }
-    | { readonly kind: 'fail-visits' }
-    | { readonly kind: 'answer-link'; readonly key: string }
-    | { readonly kind: 'fail-link'; readonly key: string; readonly versionChanged: boolean }
-    | { readonly kind: 'refresh'; readonly nextSummary: readonly string[] }
-    | { readonly kind: 'toggle-line' }
-    | { readonly kind: 'undo' };
+    | { readonly kind: 'refresh' }
+    | { readonly kind: 'deliver-visits'; readonly outcome: 'ok' | 'too_large' | 'error'; readonly fromEpochOffset: number }
+    | { readonly kind: 'deliver-link'; readonly window: string; readonly outcome: 'ok' | 'too_large' | 'error' | 'changed'; readonly fromEpochOffset: number };
 
-  const keyArb = fc.constantFrom('w1', 'w2', 'w3', 'w4');
-  const summaryArb = fc.uniqueArray(keyArb, { minLength: 1, maxLength: 4 });
+  const winArb = fc.constantFrom('w1', 'w2', 'w3');
   const stepArb: fc.Arbitrary<Step> = fc.oneof(
-    fc.constant<Step>({ kind: 'refuse-visits' }),
-    fc.uniqueArray(keyArb, { minLength: 1, maxLength: 3 }).map((keys): Step => ({ kind: 'refuse-links', keys })),
+    winArb.map((window): Step => ({ kind: 'ask-window', window })),
+    fc.constantFrom<'visits' | 'links'>('visits', 'links').map((read): Step => ({ kind: 'refuse', read })),
     fc.constant<Step>({ kind: 'retry' }),
-    fc.constant<Step>({ kind: 'answer-visits' }),
-    fc.constant<Step>({ kind: 'fail-visits' }),
-    keyArb.map((key): Step => ({ kind: 'answer-link', key })),
-    fc.record({ kind: fc.constant<'fail-link'>('fail-link'), key: keyArb, versionChanged: fc.boolean() }),
-    summaryArb.map((nextSummary): Step => ({ kind: 'refresh', nextSummary })),
-    fc.constant<Step>({ kind: 'toggle-line' }),
-    fc.constant<Step>({ kind: 'undo' }),
+    fc.constant<Step>({ kind: 'refresh' }),
+    fc.record({
+      kind: fc.constant<'deliver-visits'>('deliver-visits'),
+      outcome: fc.constantFrom<'ok' | 'too_large' | 'error'>('ok', 'too_large', 'error'),
+      fromEpochOffset: fc.constantFrom(0, 1),
+    }),
+    fc.record({
+      kind: fc.constant<'deliver-link'>('deliver-link'),
+      window: winArb,
+      outcome: fc.constantFrom<'ok' | 'too_large' | 'error' | 'changed'>('ok', 'too_large', 'error', 'changed'),
+      fromEpochOffset: fc.constantFrom(0, 1),
+    }),
   );
 
-  it('never opens with unsettled obligations, always opens once all owed succeed, and button always leads to a new read or refresh', () => {
+  it('never shows data from an old epoch, never closes after both endpoints succeed in the current epoch, and never opens without', () => {
     fc.assert(fc.property(
-      summaryArb,
-      fc.array(stepArb, { minLength: 1, maxLength: 60 }),
-      (initialSummary, steps) => {
+      fc.array(stepArb, { minLength: 1, maxLength: 80 }),
+      steps => {
         let state: WaferAccessState = INITIAL_WAFER_ACCESS;
-        let summaryKeys: readonly string[] = initialSummary;
-        let lineOn = true;
-        const undoStack: boolean[] = [];
-
+        // Epoch of the last refusal (-1 before any refusal)
+        let lastRefusalEpoch = -1;
+        // Tracks which window was answered in which epoch
+        const answeredWindowEpoch = new Map<string, number>();
+        // Tracks which windows are currently pending in the current epoch
+        let pendingLinks = new Set<string>();
+        // Independent model of endpoint debt
         let modelVisitsOwed = false;
-        let modelLinksOwed: string[] = [];
-        let modelLinksSettled = new Set<string>();
+        let modelLinksOwed = false;
+        let modelAwaiting = false;
+
+        const visibleWindows = () => {
+          if (state.status === 'refused') return [];
+          return [...answeredWindowEpoch.entries()]
+            .filter(([, epoch]) => epoch === state.epoch)
+            .map(([win]) => win);
+        };
 
         for (const step of steps) {
-          if (step.kind === 'toggle-line') {
-            undoStack.push(lineOn);
-            lineOn = !lineOn;
-          } else if (step.kind === 'undo') {
-            if (undoStack.length) lineOn = undoStack.pop()!;
-          } else if (step.kind === 'refuse-visits') {
-            state = reduceWaferAccess(state, { type: 'refuse-visits', response: deniedA });
-            modelVisitsOwed = true;
-            modelLinksSettled.clear();
-          } else if (step.kind === 'refuse-links') {
-            const asked = step.keys.filter(k => summaryKeys.includes(k));
-            const effectiveAsked = asked.length ? asked : [summaryKeys[0]!];
-            state = reduceWaferAccess(state, { type: 'refuse-links', response: deniedB, askedKeys: effectiveAsked });
-            for (const k of effectiveAsked) {
-              if (!modelLinksOwed.includes(k)) modelLinksOwed.push(k);
+          if (step.kind === 'ask-window') {
+            // Between refusal and press, nothing is asked; while open, windows can be asked.
+            if (state.status === 'open') {
+              pendingLinks.add(step.window);
             }
-            modelLinksSettled.clear();
-          } else if (step.kind === 'retry') {
+          } else if (step.kind === 'refuse') {
+            state = reduceWaferAccess(state, { type: 'refuse', read: step.read, response: deniedA });
+            lastRefusalEpoch = state.epoch;
+            pendingLinks = new Set();
+            if (step.read === 'visits') modelVisitsOwed = true;
+            else modelLinksOwed = true;
+            modelAwaiting = false;
+          } else if (step.kind === 'retry' || step.kind === 'refresh') {
             const before = state;
-            state = reduceWaferAccess(state, { type: 'retry' });
-            if (before.status === 'refused' && !before.awaiting) {
-              expect(state.status).toBe('refused');
-              if (state.status === 'refused') {
-                expect(state.awaiting).toBe(true);
-                expect(state.epoch).toBeGreaterThan(before.epoch);
-                const req = requiredWaferReads(state, summaryKeys);
-                expect(req.visits || req.links.length > 0).toBe(true);
-              }
-              modelLinksSettled.clear();
+            state = reduceWaferAccess(state, { type: 'ask', kind: step.kind });
+            if (before.status === 'refused' && (step.kind === 'refresh' || !before.awaiting)) {
+              modelAwaiting = true;
+              pendingLinks = !modelVisitsOwed && modelLinksOwed ? new Set(['w1', 'w2']) : new Set();
             }
-          } else if (step.kind === 'refresh') {
-            const before = state;
-            summaryKeys = step.nextSummary;
-            state = reduceWaferAccess(state, { type: 'refresh' });
-            if (before.status === 'refused') {
-              expect(state.status).toBe('refused');
-              if (state.status === 'refused') {
-                expect(state.awaiting).toBe(true);
-                expect(state.epoch).toBeGreaterThan(before.epoch);
-              }
-              modelLinksSettled.clear();
-            }
-          } else if (step.kind === 'answer-visits') {
-            state = reduceWaferAccess(state, { type: 'answer-visits', summaryKeys });
-            if (modelVisitsOwed) {
-              modelVisitsOwed = false;
-              modelLinksSettled.clear();
-            }
-          } else if (step.kind === 'fail-visits') {
-            state = reduceWaferAccess(state, { type: 'fail-visits' });
-            if (state.status === 'refused' && state.visitsOwed) {
-              expect(state.awaiting).toBe(false);
-            }
-          } else if (step.kind === 'answer-link') {
-            state = reduceWaferAccess(state, { type: 'answer-link', key: step.key, summaryKeys });
-            if (!modelVisitsOwed && modelLinksOwed.length > 0) {
-              const eff = effectiveOwedLinks(modelLinksOwed, summaryKeys);
-              if (eff.includes(step.key)) {
-                modelLinksSettled.add(step.key);
-                if (eff.every(k => modelLinksSettled.has(k))) {
-                  modelLinksOwed = [];
-                  modelLinksSettled.clear();
+          } else if (step.kind === 'deliver-visits') {
+            const answerEpoch = state.epoch - step.fromEpochOffset;
+            // Old-epoch answers are retired before reaching the reducer
+            if (answerEpoch !== state.epoch) continue;
+            if (state.status === 'refused' && state.awaiting && state.visits) {
+              if (step.outcome === 'ok' || step.outcome === 'too_large') {
+                state = reduceWaferAccess(state, { type: 'answer', read: 'visits' });
+                modelVisitsOwed = false;
+                if (modelLinksOwed) {
+                  pendingLinks = new Set(['w1', 'w2']);
+                } else {
+                  modelAwaiting = false;
                 }
+              } else {
+                state = reduceWaferAccess(state, { type: 'fail', read: 'visits', versionChanged: false });
+                modelAwaiting = false;
               }
             }
-          } else if (step.kind === 'fail-link') {
-            state = reduceWaferAccess(state, {
-              type: 'fail-link',
-              key: step.key,
-              versionChanged: step.versionChanged,
-              summaryKeys,
-            });
-            if (!modelVisitsOwed && modelLinksOwed.length > 0) {
-              const eff = effectiveOwedLinks(modelLinksOwed, summaryKeys);
-              if (eff.includes(step.key)) {
-                modelLinksSettled.delete(step.key);
-                expect(state.status).toBe('refused');
-                if (state.status === 'refused') {
-                  expect(state.awaiting).toBe(false);
-                  if (step.versionChanged) expect(state.needsSummaryRefresh).toBe(true);
-                }
+          } else if (step.kind === 'deliver-link') {
+            const answerEpoch = state.epoch - step.fromEpochOffset;
+            // Old-epoch answers are retired by readId epoch before reaching the reducer or display
+            if (answerEpoch !== state.epoch) continue;
+            if (state.status === 'open') {
+              if (step.outcome === 'ok') {
+                answeredWindowEpoch.set(step.window, answerEpoch);
+              }
+              pendingLinks.delete(step.window);
+            } else if (state.awaiting && !state.visits && state.links && pendingLinks.has(step.window)) {
+              pendingLinks.delete(step.window);
+              if (step.outcome === 'ok' || step.outcome === 'too_large') {
+                if (step.outcome === 'ok') answeredWindowEpoch.set(step.window, answerEpoch);
+                state = reduceWaferAccess(state, { type: 'answer', read: 'links' });
+                modelLinksOwed = false;
+                modelAwaiting = false;
+              } else {
+                state = reduceWaferAccess(state, {
+                  type: 'fail',
+                  read: 'links',
+                  versionChanged: step.outcome === 'changed',
+                  pending: pendingLinks.size > 0,
+                });
+                if (pendingLinks.size === 0) modelAwaiting = false;
               }
             }
           }
 
-          const modelHasOwed = modelVisitsOwed || modelLinksOwed.length > 0;
-          if (modelHasOwed) {
+          // Invariant 1: nothing from an old epoch (at or before the last refusal) is ever shown.
+          for (const win of visibleWindows()) {
+            const winEpoch = answeredWindowEpoch.get(win)!;
+            expect(winEpoch).toBeGreaterThan(lastRefusalEpoch);
+            expect(winEpoch).toBe(state.epoch);
+          }
+
+          // Invariant 2: access is never closed after both endpoints have succeeded; never open while either owes.
+          if (modelVisitsOwed || modelLinksOwed) {
             expect(state.status).toBe('refused');
             if (state.status === 'refused') {
-              const req = requiredWaferReads(state, summaryKeys);
-              if (modelVisitsOwed) {
-                expect(req.visits).toBe(true);
-                expect(req.links).toEqual([]);
-              } else {
-                expect(req.visits).toBe(false);
-                expect(req.links.length).toBeGreaterThan(0);
-              }
+              expect(state.visits).toBe(modelVisitsOwed);
+              expect(state.links).toBe(modelLinksOwed);
+              expect(state.awaiting).toBe(modelAwaiting);
             }
           } else {
             expect(state.status).toBe('open');

@@ -13,6 +13,7 @@ import {
 } from '../endpoints';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
+import * as barHighlight from '../barHighlight';
 import MccPage from '../MccPage';
 
 const FROM = '2026-09-25T09:00:00';
@@ -845,7 +846,7 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   act(() => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 });
 
-it('C1 probe 2: turning off the only Lot mid-retry does not let another chunk settle the refused chunk', async () => {
+it('C1 probe 2: turning off the only Lot mid-retry keeps access refused until the fallback window succeeds in the current epoch', async () => {
   type Deferred = { from: string; resolve: (res: MenuQueryResponse<unknown>) => void };
   let phase: 'initial' | 'defer' = 'initial';
   const pendingLinks: Deferred[] = [];
@@ -884,32 +885,21 @@ it('C1 probe 2: turning off the only Lot mid-retry does not let another chunk se
   act(() => retryBtn?.click());
   await wait(() => expect(pendingLinks.some(p => p.from === '2026-09-25T09:00:00')).toBe(true));
 
-  // Turn off the only Lot while retry is pending
+  // Turn off the only Lot while retry is pending -> stays refused while fallback first window is pending
   const lotRow = host.querySelector<HTMLElement>('li[data-rule-id]');
   act(() => lotRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')?.click());
-
-  // Answer ONLY 09:00 (not 09:30!) -> must stay masked!
-  await act(async () => {
-    const rest: Deferred[] = [];
-    for (const p of pendingLinks.splice(0)) {
-      if (p.from === '2026-09-25T09:00:00') p.resolve(good(chunkLinks(p.from)));
-      else rest.push(p);
-    }
-    pendingLinks.push(...rest);
-  });
   await act(async () => { vi.advanceTimersToNextFrame(); });
   expect(host.textContent).not.toContain('L01');
   expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음');
 
-  // Now answer remaining owed windows (including 09:30) -> access opens!
-  await wait(() => expect(pendingLinks.length).toBeGreaterThan(0));
-  while (pendingLinks.length > 0) {
-    await act(async () => {
-      for (const p of pendingLinks.splice(0)) p.resolve(good(chunkLinks(p.from)));
-      vi.advanceTimersToNextFrame();
-    });
-  }
+  // Answer the fallback first window (09:00) in the current epoch -> pays links endpoint and opens access!
+  await act(async () => {
+    for (const p of pendingLinks.splice(0)) {
+      if (p.from === '2026-09-25T09:00:00') p.resolve(good(chunkLinks(p.from)));
+    }
+  });
   await wait(() => expect(host.textContent).toContain('Lot L01'));
+  expect(host.textContent).not.toContain('볼 권한 없음');
 });
 
 it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed during retry and settles after refresh', async () => {
@@ -924,7 +914,7 @@ it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed d
       if (linksMode === 'forbid-second' && from === '2026-09-25T09:30:00') {
         return new Promise(resolve => { resolveForbid = () => resolve(answer('forbidden')); });
       }
-      if (linksMode === 'version-changed' && from === '2026-09-25T09:30:00') {
+      if (linksMode === 'version-changed') {
         return { ...answer('error'), message: 'chunk_version_changed' };
       }
       return good(chunkLinks(from));
@@ -981,7 +971,7 @@ it('opens again when an owed window is let through but too large to send', async
       if (linksMode === 'forbid-second' && from === '2026-09-25T09:30:00') {
         return new Promise(resolve => { resolveForbid = () => resolve(answer('forbidden')); });
       }
-      if (linksMode === 'too-large' && from === '2026-09-25T09:30:00') {
+      if (linksMode === 'too-large') {
         return answer('too_large');
       }
       return good(chunkLinks(from));
@@ -1070,11 +1060,46 @@ it('C9 probe 5: adding a second line from another bar keeps the first line start
   await wait(() => expect(rows().find(r => r.dataset.rule === 'Motion Transfer')?.textContent).toContain('2/2'));
   expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('1/2');
 
-  // Re-pick already-on Module VTM1 from bar 2 (vtm-only) -> VTM1 is already on, so its start stays 1/2 (unchanged!)
+  // Re-pick already-on Module VTM1 from bar 2 (vtm-only) -> shows VTM1 under the chart and starts its walk at bar 2 (2/2).
   act(() => plot()?.focus());
   key('ArrowUp');
   key('ContextMenu');
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   act(() => menuItem('Module VTM1 강조')?.click());
-  expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('1/2');
+  await wait(() => expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('2/2'));
+  expect(hasHighlight('Module VTM1')).toBe(true);
+});
+
+it('Q1: keeps the exact same paint object after a step, a press on a bar, and an Escape', async () => {
+  const spy = vi.spyOn(barHighlight, 'paintHighlights');
+  try {
+    await selectSharedBar();
+    chooseHighlight('Module VTM1 강조');
+    await wait(() => expect(hasHighlight('Module VTM1')).toBe(true));
+    const paintBefore = spy.mock.results.at(-1)?.value?.paint;
+    expect(paintBefore).toBeDefined();
+    const callsBefore = spy.mock.calls.length;
+
+    // Step Next
+    const summaryNext = namedButton('다음 강조 막대') as HTMLButtonElement | undefined;
+    act(() => summaryNext?.click());
+    await wait(() => expect(summaryNext?.previousElementSibling?.textContent?.trim()).toBe('2/2'));
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    // Press on a bar (ArrowDown + Enter)
+    act(() => plot()?.focus());
+    key('ArrowDown');
+    key('Enter');
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    // Press Escape
+    act(() => plot()?.focus());
+    key('Escape');
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(spy.mock.calls.length).toBe(callsBefore);
+    expect(spy.mock.results.at(-1)?.value?.paint).toBe(paintBefore);
+  } finally {
+    spy.mockRestore();
+  }
 });

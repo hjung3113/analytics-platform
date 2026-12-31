@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { TimelinePlacement } from '@ap/components';
 import type { HighlightMatch, HighlightMatchedBar, HighlightTarget } from '../barHighlight';
 import type { HighlightLine } from '../highlightList';
-import { projectHighlightLine, resolveHighlightTargetName, type HighlightLineProjectionData } from '../highlightLineView';
+import {
+  projectHighlightLine, projectHighlightLineContent, projectHighlightLineWalk, resolveHighlightTargetName,
+  type HighlightLineProjectionData,
+} from '../highlightLineView';
 import type { MccSummary } from '../summary';
 import type { MccChunkPart } from '../timelineLayers';
 import type { MccWaferVisits } from '../waferLinks';
@@ -223,6 +226,25 @@ describe('projectHighlightLine (Rule 1)', () => {
     expect(offHalf.count).toBe(1);
   });
 
+  it('C8: marks an off line with pending base bar windows as partial, never reading', () => {
+    const bar: HighlightMatchedBar = { id: 'b1', start: 100, chunks: ['c1'] };
+    const modOff = projectHighlightLine(makeLine({ field: 'Module', value: 'm1', name: 'VTM1' }, true), makeMatch([bar]), baseData({
+      chunkKeys: ['c1', 'c2'],
+      parts: new Map([['c1', readyBarPart], ['c2', readingBarPart]]),
+    }));
+    expect(modOff.status).toBe('partial');
+    expect(modOff.count).toBe(1);
+
+    const lotOff = projectHighlightLine(makeLine({ field: 'Lot', value: 'L01', name: 'L01' }, true), makeMatch([bar]), baseData({
+      chunkKeys: ['c1', 'c2'],
+      parts: new Map([['c1', readyBarPart], ['c2', readingBarPart]]),
+      waferChunks: new Map([['c1', readyWaferChunk]]),
+      waferLinkStatuses: new Map([['c1', 'ready']]),
+    }));
+    expect(lotOff.status).toBe('partial');
+    expect(lotOff.count).toBe(1);
+  });
+
   it('C9 probe: does not wrap nextBarId to the first match when a nonmatching chosen bar is past every match', () => {
     const bars: HighlightMatchedBar[] = [
       { id: 'b1', start: 100, chunks: ['c1'] },
@@ -236,5 +258,31 @@ describe('projectHighlightLine (Rule 1)', () => {
     expect(view.position).toBeNull();
     expect(view.previousBarId).toBe('b2');
     expect(view.nextBarId).toBeUndefined();
+  });
+
+  it('Q1: projectHighlightLineContent for a Module line needs only bar data and projectHighlightLineWalk extends it', () => {
+    const bars: HighlightMatchedBar[] = [
+      { id: 'b1', start: 100, chunks: ['c1'] },
+      { id: 'b2', start: 200, chunks: ['c1'] },
+    ];
+    const barData = {
+      chunkKeys: ['c1'],
+      modules: new Map([['m1', { id: 'm1', name: 'VTM1', type: 'VTM' } as MccSummary['modules'][number]]]),
+      parts: new Map([['c1', readyBarPart]]),
+      barsFailed: false,
+    };
+    const content = projectHighlightLineContent(makeLine({ field: 'Module', value: 'm1', name: 'VTM1' }), makeMatch(bars), barData);
+    expect(content.label).toBe('Module VTM1');
+    expect(content.status).toBe('complete');
+    expect(content.count).toBe(2);
+
+    const walk1 = projectHighlightLineWalk(content, { placements: new Map([['c1', dummyPlacement]]), selectedBarId: 'b1', chosenStart: 100 });
+    const walk2 = projectHighlightLineWalk(content, { placements: new Map([['c1', dummyPlacement]]), selectedBarId: 'b2', chosenStart: 200 });
+    expect(walk1.position).toBe(1);
+    expect(walk1.nextBarId).toBe('b2');
+    expect(walk2.position).toBe(2);
+    expect(walk2.previousBarId).toBe('b1');
+    expect(walk1.match).toBe(content.match);
+    expect(walk2.match).toBe(content.match);
   });
 });

@@ -17,6 +17,7 @@ import {
   findHighlightCandidates, HIGHLIGHT_WINDOW_MIN, suggestHighlightCandidates, type HighlightCandidate,
 } from './highlightSearch';
 import { MCC_MESSAGES } from './messages';
+import type { WaferAccessRecovery } from './waferAccess';
 
 const SPLIT = /[,，\r\n]+/;
 const MAX_CANDIDATES = 40;
@@ -65,8 +66,7 @@ export type HighlightWindowProps = {
   grey: boolean;
   candidates: readonly HighlightCandidate[];
   waferDenied: boolean;
-  retryingAccess?: boolean;
-  accessNeedsSummary?: boolean;
+  accessRecovery?: WaferAccessRecovery | null;
   visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
   visitsTooLarge: boolean;
   linksFailed?: boolean;
@@ -74,7 +74,6 @@ export type HighlightWindowProps = {
   onRetryVisits: () => void;
   onRetryLinks?: () => void;
   onRefreshSummary?: () => void;
-  onRetryAccess: () => void;
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
   onRecolor: (id: string, color: HighlightColor) => void;
@@ -412,9 +411,9 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    draft, onDraftChange, lines, grey, candidates, waferDenied, retryingAccess = false, accessNeedsSummary = false,
+    draft, onDraftChange, lines, grey, candidates, waferDenied, accessRecovery = null,
     visitsStatus, visitsTooLarge, linksFailed = false, linksVersionChanged = false,
-    onRetryVisits, onRetryLinks, onRefreshSummary, onRetryAccess,
+    onRetryVisits, onRetryLinks, onRefreshSummary,
     onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
@@ -563,9 +562,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
     }
   }
 
-  const showBanner = waferDenied || visitsStatus === 'denied' || visitsStatus === 'visits-failed'
+  const isDeniedBanner = Boolean(accessRecovery) || waferDenied || visitsStatus === 'denied';
+  const showBanner = isDeniedBanner || visitsStatus === 'visits-failed'
     || visitsStatus === 'loading' || linksFailed || linksVersionChanged;
-  const isDeniedBanner = waferDenied || visitsStatus === 'denied';
+  const retryingAccess = Boolean(accessRecovery?.busy);
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
   return <div ref={windowBoxRef} onKeyDown={handleWindowKeyDown}>
@@ -593,7 +593,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
             className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
             <span role={!isDeniedBanner && visitsStatus === 'loading' ? 'status' : 'alert'} className="min-w-0 truncate">
               {isDeniedBanner
-                ? m('waferDenied')
+                ? (accessRecovery?.message ?? m('waferDenied'))
                 : visitsStatus === 'visits-failed'
                   ? m('waferVisitsFailed')
                   : linksVersionChanged
@@ -602,14 +602,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       ? m('waferLinksFailed')
                       : m('highlightVisitsLoading')}
             </span>
-            {isDeniedBanner ? (
+            {isDeniedBanner && accessRecovery ? (
               <span className="flex shrink-0 items-center gap-1">
-                <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRetryAccess}>
-                  {m('retryWafer')}
+                <Button type="button" size="toolbar" variant="outline" disabled={accessRecovery.busy} onClick={accessRecovery.onRetry}>
+                  {accessRecovery.retryLabel}
                 </Button>
-                {accessNeedsSummary && onRefreshSummary && (
-                  <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRefreshSummary}>
-                    {m('refreshSummary')}
+                {accessRecovery.onRefreshSummary && accessRecovery.refreshLabel && (
+                  <Button type="button" size="toolbar" variant="outline" disabled={accessRecovery.busy} onClick={accessRecovery.onRefreshSummary}>
+                    {accessRecovery.refreshLabel}
                   </Button>
                 )}
               </span>

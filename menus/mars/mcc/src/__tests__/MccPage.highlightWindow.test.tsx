@@ -993,5 +993,36 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(ruleRows()[0]?.textContent).toContain('3건');
     expect(ruleRows()[0]?.textContent).not.toContain('읽는 중');
     expect([...(floatingWindow()?.querySelectorAll('button') ?? [])].some(b => b.textContent?.includes('다시 읽기'))).toBe(false);
+    // Q2: The line under the chart also says «꺼짐» for an off line.
+    const chartStatus = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('Lot L398'));
+    expect(chartStatus?.textContent).toContain('꺼짐');
+  });
+
+  it('C8: off line shows partial count (never reading) when a base bar window is still pending', async () => {
+    let holdSecondBars = false;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      if (req.endpoint === 'mcc.bars' && (req.params as MccBarsParams).from === '2026-09-25T09:30:00') {
+        holdSecondBars = true;
+        return new Promise(() => {});
+      }
+      return baseFixture(req);
+    }, { to: '2026-09-25T10:00:00' });
+    await wait(() => expect(drawn()).toBe(true));
+    await wait(() => expect(holdSecondBars).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
+
+    const eyeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    act(() => eyeBtn?.click());
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('일부를 읽지 못함'));
+    expect(ruleRows()[0]?.textContent).toContain('3건');
+    expect(ruleRows()[0]?.textContent).not.toContain('읽는 중');
   });
 });

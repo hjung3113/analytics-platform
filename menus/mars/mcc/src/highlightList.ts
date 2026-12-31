@@ -44,21 +44,13 @@ function pickColor(lines: readonly HighlightLine[]): HighlightColor {
 }
 
 export function addHighlight(list: HighlightList, target: HighlightTarget): AddHighlightResult {
-  const existing = list.lines.find(
-    line => line.target.field === target.field && line.target.value === target.value,
-  );
-  if (existing) {
-    if (!existing.off) return { status: 'existing', list, line: existing };
-    const line: HighlightLine = { ...existing, off: false };
-    return {
-      status: 'shown',
-      list: { ...list, lines: list.lines.map(item => item.id === existing.id ? line : item) },
-      line,
-    };
-  }
-  if (list.lines.length >= MAX_HIGHLIGHT_LINES) return { status: 'full', list };
-  const line: HighlightLine = { id: createLineId(), target, color: pickColor(list.lines), off: false };
-  return { status: 'added', list: { ...list, lines: [line, ...list.lines] }, line };
+  const result = addHighlights(list, [target]);
+  if (result.full) return { status: 'full', list };
+  const line = result.lines[0];
+  if (!line) return { status: 'full', list };
+  if (result.added.length) return { status: 'added', list: result.list, line };
+  if (result.shown.length) return { status: 'shown', list: result.list, line };
+  return { status: 'existing', list, line };
 }
 
 export function addHighlights(list: HighlightList, targets: readonly HighlightTarget[]): AddHighlightsResult {

@@ -2323,9 +2323,8 @@ it('asks a refused Lot comparison again from its own Retry only, not from the ti
   await wait(() => expect(lotReads).toBeGreaterThan(refusedReads));
 });
 
-it('keeps a refused comparison masked while an owed window from a closed highlight menu stays refused, and opens once all owed windows succeed', async () => {
+it('restarts a refused comparison from the chosen bar while the window of a closed highlight menu stays refused', async () => {
   let lotAllowed = false;
-  let menuAllowed = false;
   let chosenWindow: string | undefined;
   const reads: string[] = [];
   const lateRefusals: Array<() => void> = [];
@@ -2335,7 +2334,6 @@ it('keeps a refused comparison masked while an owed window from a closed highlig
       const from = (req.params as MccBarsParams).from;
       chosenWindow ??= from;
       if (from === chosenWindow) return good(chunkLinks(from));
-      if (menuAllowed) return good(chunkLinks(from));
       return lotAllowed ? new Promise(resolve => { lateRefusals.push(() => resolve(answer('forbidden'))); }) : answer('forbidden');
     }
     reads.push(req.endpoint);
@@ -2359,21 +2357,169 @@ it('keeps a refused comparison masked while an owed window from a closed highlig
 
   lotAllowed = true;
   reads.length = 0;
-  const comparisonRetry = () => [...host.querySelectorAll('button')]
+  const comparisonRetry = [...host.querySelectorAll('button')]
     .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
-  await act(async () => comparisonRetry()?.click());
-  // While the owed window from the menu refusal is still pending or refused, access stays refused.
-  await wait(() => expect(lateRefusals.length).toBeGreaterThan(0));
-  expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.');
-  await act(async () => lateRefusals.splice(0).forEach(refuse => refuse()));
-  await act(async () => { vi.advanceTimersToNextFrame(); });
-  expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.');
-
-  // Once the owed window also succeeds on retry, access opens and comparison restarts.
-  menuAllowed = true;
-  await act(async () => comparisonRetry()?.click());
+  await act(async () => comparisonRetry?.click());
   await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
   await wait(() => expect(reads).toEqual(expect.arrayContaining(['mcc.lotVisits', 'mcc.visitMotions'])));
+  // A refusal of the menu's window that still arrives belongs to a question nobody asks any more.
+  await act(async () => lateRefusals.forEach(refuse => refuse()));
+  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
+  expect(host.textContent).not.toContain('wafer를 볼 권한 없음');
+});
+
+it('C15: offers summary refresh in comparison-only refusal after chunk_version_changed and asks each wanted window once per retry', async () => {
+  let version = 'v1';
+  let linksMode: 'forbid' | 'changed' | 'ok' = 'forbid';
+  const linkReads: string[] = [];
+  let summaryReads = 0;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      summaryReads++;
+      const res = fixture(req);
+      const data = Array.isArray(res.data)
+        ? (res.data as MccSummaryRow[]).map(row => ({ ...row, version }))
+        : res.data;
+      return { ...res, data };
+    }
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      linkReads.push(`${from}@${(req.params as MccBarsParams).version}`);
+      if (linksMode === 'forbid') return answer('forbidden');
+      if (linksMode === 'changed') return { ...answer('error'), message: 'chunk_version_changed' };
+      return good(chunkLinks(from));
+    }
+    if (req.endpoint === 'mcc.lotVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+    return fixture(req);
+  }, [EQ], { basis: 'module', to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  await openComparePanel();
+  await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+
+  // Retry returns chunk_version_changed: must issue exactly ONE link request, and offer «기간 요약 다시 읽기» in comparison.
+  linksMode = 'changed';
+  linkReads.length = 0;
+  const alertBox = () => host.querySelector('[role="alert"]');
+  const retryBtn = () => [...(alertBox()?.querySelectorAll('button') ?? [])].find(b => b.textContent === '다시 읽기');
+  await act(async () => retryBtn()?.click());
+  await wait(() => expect(alertBox()?.textContent).toContain('기간 요약 다시 읽기'));
+  expect(linkReads).toHaveLength(1);
+
+  // Clicking «기간 요약 다시 읽기» reloads summary and recovers comparison.
+  version = 'v2';
+  linksMode = 'ok';
+  const summariesBefore = summaryReads;
+  const refreshBtn = () => [...(alertBox()?.querySelectorAll('button') ?? [])].find(b => b.textContent === '기간 요약 다시 읽기');
+  await act(async () => refreshBtn()?.click());
+  await wait(() => expect(summaryReads).toBeGreaterThan(summariesBefore));
+  await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
+});
+
+it('C1: never shows a retained pre-refusal menu window until asked and answered again, asks nothing before Retry, and asks once on Retry', async () => {
+  const latest = '2026-09-25T10:00:00', oldest = '2026-09-25T09:00:00';
+  let oldestMode: 'forbid' | 'ok' = 'forbid';
+  let latestMode: 'ok' | 'hold' = 'ok';
+  let resolveLatest: (() => void) | undefined;
+  const linkRequests: string[] = [];
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      linkRequests.push(from);
+      if (from === oldest) return oldestMode === 'forbid' ? answer('forbidden') : good(chunkLinks(from));
+      if (from === latest && latestMode === 'hold') {
+        return new Promise(resolve => { resolveLatest = () => resolve(good(chunkLinks(from))); });
+      }
+      return good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Open latest (10:00) bar menu -> completes with W01, then close it.
+  act(() => plot()?.focus());
+  key('End');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  closeHighlightMenu();
+
+  // Move to oldest (09:00) bar menu -> refused, then close it.
+  act(() => plot()?.focus());
+  key('Home');
+  for (let frame = 0; frame < 30; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  key('ArrowLeft');
+  key('ContextMenu');
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  closeHighlightMenu();
+
+  // Between refusal and Retry, nothing is asked even if we wait frames.
+  linkRequests.length = 0;
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(linkRequests).toEqual([]);
+
+  // Retry: oldest is allowed; latest is NOT wanted while its menu is closed, so only 1 request (first window / notice window) is issued, ONCE.
+  oldestMode = 'ok';
+  latestMode = 'hold';
+  await act(async () => namedButton('다시 읽기')?.click());
+  await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
+  expect(linkRequests).toEqual([oldest]);
+
+  // Now reopen latest (10:00) bar menu: its pre-refusal data MUST NOT show until asked and answered in the new epoch!
+  act(() => plot()?.focus());
+  key('End');
+  for (let frame = 0; frame < 30; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  key('ContextMenu');
+  await wait(() => expect(Boolean(resolveLatest)).toBe(true));
+  expect(menuItem('wafer W01 강조')).toBeUndefined();
+  expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결 읽는 중');
+
+  // Once the new-epoch answer arrives, W01 appears.
+  await act(async () => resolveLatest?.());
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  closeHighlightMenu();
+});
+
+it('C1: ignores an old-epoch link answer arriving late after refusal and Retry', async () => {
+  const middle = '2026-09-25T09:30:00', latest = '2026-09-25T10:00:00';
+  let phase: 'initial' | 'retry' = 'initial';
+  let refuseMiddle: (() => void) | undefined;
+  let resolveOldLatest: (() => void) | undefined;
+  const retryResolvers: Array<() => void> = [];
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (phase === 'initial') {
+        if (from === middle) return new Promise(resolve => { refuseMiddle = () => resolve(answer('forbidden')); });
+        if (from === latest) return new Promise(resolve => { resolveOldLatest = () => resolve(good(chunkLinks(from))); });
+        return good(chunkLinks(from));
+      }
+      return new Promise(resolve => { retryResolvers.push(() => resolve(good(chunkLinks(from)))); });
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'wafer' });
+  await wait(() => expect(Boolean(refuseMiddle && resolveOldLatest)).toBe(true));
+
+  // Refuse 09:30 while 10:00 is still pending.
+  await act(async () => refuseMiddle?.());
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+
+  // Press Retry (new epoch), then deliver the OLD 10:00 answer -> must stay refused!
+  phase = 'retry';
+  await act(async () => namedButton('다시 읽기')?.click());
+  await wait(() => expect(retryResolvers.length).toBeGreaterThan(0));
+  await act(async () => resolveOldLatest?.());
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(host.textContent).toContain('wafer를 볼 권한 없음');
+
+  // Delivering a new-epoch answer opens access.
+  await act(async () => retryResolvers.shift()?.());
+  await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
 });
 
 it('retries a refused Lot without asking again for the failed windows of an active wafer highlight', async () => {

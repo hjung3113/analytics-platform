@@ -11,7 +11,7 @@ import type { WaferLinkState } from './waferRows';
 
 export type HighlightLineStatus = 'reading' | 'refused' | 'failed' | 'partial' | 'complete';
 
-export type HighlightLineView = {
+export type HighlightLineContent = {
   readonly id: string;
   readonly line: HighlightLine;
   readonly field: HighlightTarget['field'];
@@ -23,19 +23,25 @@ export type HighlightLineView = {
   readonly match: HighlightMatch;
   readonly matches: readonly HighlightMatchedBar[];
   readonly count: number;
+  readonly detail?: string;
+};
+
+export type HighlightLineView = HighlightLineContent & {
   /** 1-based position in `matches` of the bar the walk stands on, or null when that is no bar of this line. */
   readonly position: number | null;
   readonly previousBarId: string | undefined;
   readonly nextBarId: string | undefined;
-  readonly detail?: string;
   readonly summary?: HighlightLineSummary;
 };
 
-export type HighlightLineProjectionData = {
+export type BarLineProjectionData = {
   readonly chunkKeys: readonly string[];
   readonly modules: ReadonlyMap<string, MccSummary['modules'][number]>;
   readonly parts: ReadonlyMap<string, MccChunkPart> | undefined;
   readonly barsFailed: boolean;
+};
+
+export type WaferLineProjectionData = {
   readonly visits: MccWaferVisits | null;
   readonly visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
   readonly waferDenied: boolean;
@@ -43,12 +49,17 @@ export type HighlightLineProjectionData = {
   readonly waferLinkStatuses?: ReadonlyMap<string, 'waiting' | 'reading' | 'ready' | 'failed'>;
   readonly waferLost: readonly string[];
   readonly waferNeedsSummary: boolean;
+  readonly waferDetailByValue?: ReadonlyMap<string, string>;
+};
+
+export type HighlightLineWalkData = {
   readonly placements: ReadonlyMap<string, TimelinePlacement>;
   /** The bar the line's walk stands on: the chosen bar, or the bar whose menu added the line. */
   readonly selectedBarId: string | null;
   readonly chosenStart: number | undefined;
-  readonly waferDetailByValue?: ReadonlyMap<string, string>;
 };
+
+export type HighlightLineProjectionData = BarLineProjectionData & WaferLineProjectionData & HighlightLineWalkData;
 
 const EMPTY_MATCHES: readonly HighlightMatchedBar[] = [];
 const EMPTY_MATCH: HighlightMatch = { byChunk: new Map(), bars: EMPTY_MATCHES };
@@ -82,20 +93,21 @@ export function resolveHighlightTargetName(
 }
 
 /**
- * Pure projection of one highlight line for every surface (window row, chart summary line,
- * legend/paint label, covered text, spoken text, and both pairs of step buttons).
+ * First part of the line projection: what a line is (name, label, status, match, count).
+ * Paint and legend read this part only; it does not depend on the chosen bar, starts or placements.
+ * A Module/Motion line reads only `barData` and ignores `waferData`.
  */
-export function projectHighlightLine(
+export function projectHighlightLineContent(
   line: HighlightLine,
   match: HighlightMatch | undefined,
-  data: HighlightLineProjectionData,
-  summary?: HighlightLineSummary,
-): HighlightLineView {
+  barData: BarLineProjectionData,
+  waferData?: WaferLineProjectionData,
+): HighlightLineContent {
   const { field, value } = line.target;
   const usesWafer = highlightUsesWaferData(field);
-  const refused = usesWafer && data.waferDenied;
+  const waferDenied = usesWafer && Boolean(waferData?.waferDenied);
 
-  if (refused) {
+  if (waferDenied) {
     return {
       id: line.id,
       line,
@@ -106,40 +118,43 @@ export function projectHighlightLine(
       match: EMPTY_MATCH,
       matches: EMPTY_MATCHES,
       count: 0,
-      position: null,
-      previousBarId: undefined,
-      nextBarId: undefined,
     };
   }
 
-  const name = resolveHighlightTargetName(line.target, data.modules, data.visits, data.waferDenied);
+  const name = resolveHighlightTargetName(
+    line.target,
+    barData.modules,
+    usesWafer ? (waferData?.visits ?? null) : null,
+    waferDenied,
+  );
   const label = name === null ? null : `${field} ${name}`;
 
   let barPending = false;
-  let barFailed = data.barsFailed;
+  let barMissing = false;
+  let barFailed = barData.barsFailed;
   let barReadyCount = 0;
   let linkPending = false;
   let linkFailed = false;
   let linkMissing = false;
   let linkReadyCount = 0;
 
-  if (usesWafer) {
-    if (data.visitsStatus === 'visits-failed' || data.waferLost.length > 0 || data.waferNeedsSummary) {
+  if (usesWafer && waferData) {
+    if (waferData.visitsStatus === 'visits-failed' || waferData.waferLost.length > 0 || waferData.waferNeedsSummary) {
       linkFailed = true;
     }
-    if (data.visitsStatus === 'loading') {
+    if (waferData.visitsStatus === 'loading') {
       if (line.off) linkMissing = true;
       else linkPending = true;
     }
   }
 
-  for (const key of data.chunkKeys) {
-    const barStatus = data.parts?.get(key)?.status;
+  for (const key of barData.chunkKeys) {
+    const barStatus = barData.parts?.get(key)?.status;
     if (barStatus === 'ready') {
       barReadyCount++;
-      if (usesWafer) {
-        const waferChunk = data.waferChunks.get(key);
-        const rawLinkStatus = data.waferLinkStatuses?.get(key);
+      if (usesWafer && waferData) {
+        const waferChunk = waferData.waferChunks.get(key);
+        const rawLinkStatus = waferData.waferLinkStatuses?.get(key);
         if (waferChunk?.status === 'ready') {
           linkReadyCount++;
         } else if (
@@ -150,22 +165,24 @@ export function projectHighlightLine(
         ) {
           linkFailed = true;
         } else if (!line.off) {
-          // On-line awaits links for ready bar chunks unless visits already failed.
-          if (data.visitsStatus !== 'visits-failed') linkPending = true;
+          if (waferData.visitsStatus !== 'visits-failed') linkPending = true;
         } else {
-          // Completeness is a fact about the data: an off line with unread chunks is partial, never reading.
           linkMissing = true;
         }
       }
     } else if (barStatus === 'failed') {
       barFailed = true;
+    } else if (line.off) {
+      // An off line is never reading, even while base bar windows are pending.
+      barMissing = true;
     } else {
       barPending = true;
     }
   }
 
-  const hasReading = barPending || linkPending;
+  const hasReading = !line.off && (barPending || linkPending);
   const hasFailure = barFailed || linkFailed;
+  const hasMissing = barMissing || linkMissing;
   const hasSomeReady = usesWafer ? linkReadyCount > 0 : barReadyCount > 0;
 
   let status: HighlightLineStatus;
@@ -173,7 +190,7 @@ export function projectHighlightLine(
     status = 'reading';
   } else if (hasFailure) {
     status = hasSomeReady ? 'partial' : 'failed';
-  } else if (linkMissing) {
+  } else if (hasMissing) {
     status = 'partial';
   } else {
     status = 'complete';
@@ -181,10 +198,44 @@ export function projectHighlightLine(
 
   const resolvedMatch = match ?? EMPTY_MATCH;
   const matches = resolvedMatch.bars;
-  const count = matches.length;
-  const isPlaced = (bar: HighlightMatchedBar) => bar.chunks.some(key => data.placements.has(key));
 
-  const activeIndex = data.selectedBarId ? matches.findIndex(bar => bar.id === data.selectedBarId) : -1;
+  return {
+    id: line.id,
+    line,
+    field,
+    name,
+    label,
+    status,
+    match: resolvedMatch,
+    matches,
+    count: matches.length,
+    detail: field === 'wafer' ? waferData?.waferDetailByValue?.get(value) : undefined,
+  };
+}
+
+/**
+ * Second part of the line projection: extends `HighlightLineContent` with the walk
+ * (1-based position, previous and next placed bars, and paint summary).
+ */
+export function projectHighlightLineWalk(
+  content: HighlightLineContent,
+  walk: HighlightLineWalkData,
+  summary?: HighlightLineSummary,
+): HighlightLineView {
+  if (content.status === 'refused') {
+    return {
+      ...content,
+      position: null,
+      previousBarId: undefined,
+      nextBarId: undefined,
+      summary,
+    };
+  }
+
+  const { matches, count } = content;
+  const isPlaced = (bar: HighlightMatchedBar) => bar.chunks.some(key => walk.placements.has(key));
+
+  const activeIndex = walk.selectedBarId ? matches.findIndex(bar => bar.id === walk.selectedBarId) : -1;
   const position = activeIndex >= 0 ? activeIndex + 1 : null;
 
   let previousBarId: string | undefined;
@@ -200,14 +251,14 @@ export function projectHighlightLine(
         const bar = matches[i];
         if (bar && isPlaced(bar)) { nextBarId = bar.id; break; }
       }
-    } else if (data.chosenStart !== undefined) {
+    } else if (walk.chosenStart !== undefined) {
       for (let i = count - 1; i >= 0; i--) {
         const bar = matches[i];
-        if (bar && bar.start < data.chosenStart && isPlaced(bar)) { previousBarId = bar.id; break; }
+        if (bar && bar.start < walk.chosenStart && isPlaced(bar)) { previousBarId = bar.id; break; }
       }
       for (let i = 0; i < count; i++) {
         const bar = matches[i];
-        if (bar && bar.start > data.chosenStart && isPlaced(bar)) { nextBarId = bar.id; break; }
+        if (bar && bar.start > walk.chosenStart && isPlaced(bar)) { nextBarId = bar.id; break; }
       }
     } else {
       nextBarId = matches.find(isPlaced)?.id;
@@ -215,19 +266,27 @@ export function projectHighlightLine(
   }
 
   return {
-    id: line.id,
-    line,
-    field,
-    name,
-    label,
-    status,
-    match: resolvedMatch,
-    matches,
-    count,
+    ...content,
     position,
     previousBarId,
     nextBarId,
-    detail: field === 'wafer' ? data.waferDetailByValue?.get(value) : undefined,
     summary,
   };
+}
+
+/**
+ * Pure projection of one highlight line for every surface (window row, chart summary line,
+ * legend/paint label, covered text, spoken text, and both pairs of step buttons).
+ */
+export function projectHighlightLine(
+  line: HighlightLine,
+  match: HighlightMatch | undefined,
+  data: HighlightLineProjectionData,
+  summary?: HighlightLineSummary,
+): HighlightLineView {
+  return projectHighlightLineWalk(
+    projectHighlightLineContent(line, match, data, data),
+    data,
+    summary,
+  );
 }
