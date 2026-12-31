@@ -1209,6 +1209,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         owner?.keep(read(offset));
         const next = owner?.back();
         if (!next) return false;
+        if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
         move('person', () => {
           const topRowId = topForUndo(next.topRowId);
           if (topRowId === undefined) delete next.topRowId;

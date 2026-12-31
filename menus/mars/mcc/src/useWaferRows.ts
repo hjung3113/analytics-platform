@@ -33,15 +33,16 @@ export function useWaferRows(
   domain: readonly [number, number],
   choice?: string,
   anchor?: string,
+  highlightRead?: string | true,
 ) {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
   const keep = completed?.identity === identity ? completed.keys : noKeys;
   const visitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
   const descriptors = useMemo(() => visitDenial ? [] : summary.chunks
-    .filter(({ key }) => enabled || key === choice || key === anchor || keep.includes(key))
+    .filter(({ key }) => enabled || key === choice || key === anchor || highlightRead === true || key === highlightRead || keep.includes(key))
     .map(({ key, params }) => ({ key, params, readId: JSON.stringify([identity, key, attempts.get(key) ?? 0]) })),
-  [visitDenial, summary.chunks, enabled, choice, anchor, keep, attempts, identity]);
+  [visitDenial, summary.chunks, enabled, choice, anchor, highlightRead, keep, attempts, identity]);
   const linkRead = useProtectedChunks(mcc.waferLinks, {
     chunks: descriptors.map(({ readId: key, params }) => ({ key, params })), first, decode: data => data, empty: emptyColumns,
     alsoInvalidatedBy: [mcc.summary.id],
@@ -90,7 +91,7 @@ export function useWaferRows(
     const lost: string[] = [];
     let needsSummary = false;
     for (const { key } of descriptors) {
-      if (!enabled && key !== choice && key !== anchor) continue;
+      if (!enabled && key !== choice && key !== anchor && highlightRead !== true && key !== highlightRead) continue;
       const bar = bars?.get(key);
       if (bar?.status !== 'ready') continue;
       const link = linkParts.get(key);
@@ -108,7 +109,7 @@ export function useWaferRows(
       }
     }
     return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost };
-  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice, versionChanged]);
+  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice, highlightRead, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.

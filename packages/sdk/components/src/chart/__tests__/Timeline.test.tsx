@@ -6,7 +6,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
 import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import * as detachFocus from '../../state/useDetachFocusFallback';
@@ -707,6 +707,54 @@ describe('the time range', () => {
 });
 
 describe('the menu of a bar', () => {
+  it.each(['pointer', 'keyboard', 'button'] as const)('opens the same bar actions via %s and returns focus', async entry => {
+    const onSelect = vi.fn(), onRangeChange = vi.fn();
+    shown({
+      selectedBarId: entry === 'button' ? 'a' : undefined, range: [100 * S, 200 * S], onRangeChange,
+      barActions: { label: 'Highlight', title: id => id, items: () => [{ id: 'mark', label: 'Mark this bar', onSelect }] },
+    });
+    let opener = region();
+    opener.focus();
+    if (entry === 'pointer') {
+      expect(fireEvent.contextMenu(canvas(), point(120))).toBe(true);
+      fireEvent.contextMenu(canvas(), point(20));
+    } else if (entry === 'keyboard') {
+      fireEvent.keyDown(region(), { key: 'ArrowRight' });
+      fireEvent.keyDown(region(), { key: 'F10', shiftKey: true });
+    } else {
+      opener = screen.getByRole('button', { name: 'Highlight' });
+      opener.focus();
+      fireEvent.click(opener);
+    }
+    const menu = screen.getByRole('menu', { name: 'a' });
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(onRangeChange).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each(['append', 'replace', 'revision'] as const)('binds actions to the original bar through %s', change => {
+    const onSelect = vi.fn();
+    const barActions: NonNullable<TimelineProps['barActions']> = {
+      label: 'Highlight', title: id => id, revision: 'v1', items: () => [{ id: 'mark', label: 'Mark this bar', onSelect }],
+    };
+    const result = shown({ barActions });
+    fireEvent.contextMenu(canvas(), point(20));
+    expect(screen.getByRole('menuitem', { name: 'Mark this bar' })).toBeInTheDocument();
+    const extra = { ...chunk, key: 'other' };
+    const next = change === 'append' ? { ...data, chunks: [chunk, extra] }
+      : change === 'replace' ? { ...data, chunks: [{ ...chunk }] } : data;
+    result.rerender(tree({ data: next, barActions: { ...barActions, revision: change === 'revision' ? 'v2' : 'v1' } }));
+    if (change === 'append') {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Mark this bar' }));
+      expect(onSelect).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
+    }
+  });
+
   it('opens for the bar under the pointer, and nowhere else', () => {
     const onBarMenu = vi.fn(); shown({ onBarMenu });
     expect(fireEvent.contextMenu(canvas(), point(60))).toBe(false);

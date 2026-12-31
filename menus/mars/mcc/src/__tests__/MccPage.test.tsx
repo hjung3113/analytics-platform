@@ -115,6 +115,40 @@ const namedButton = (name: string) => [...host.querySelectorAll('button')].find(
 const resultHome = () => plot()?.closest('[aria-busy]')?.parentElement;
 const panelHome = () => plot()?.closest('[role="tabpanel"]');
 
+it('undoes replacement highlights before a view move and retires the highlight on equipment change', async () => {
+  load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
+    ? fixture(req) : answer('empty'), [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => namedButton('확대')?.click());
+  await wait(() => expect(namedButton('보기 되돌리기')?.getAttribute('aria-disabled')).toBe('false'));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+
+  const pick = (label: string) => {
+    act(() => namedButton('강조 ▾')?.click());
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
+    expect(entry !== undefined).toBe(true);
+    act(() => entry?.click());
+  };
+  const undo = () => act(() => plot()?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true }),
+  ));
+  pick('Module VTM1 강조');
+  expect(contains('[role="status"]', 'Module VTM1 강조 · 1건')).toBe(true);
+  pick('Motion Transfer 강조');
+  expect(contains('[role="status"]', 'Motion Transfer 강조 · 1건')).toBe(true);
+  undo();
+  expect(contains('[role="status"]', 'Module VTM1 강조 · 1건')).toBe(true);
+  undo();
+  expect(contains('[role="status"]', 'Module VTM1 강조')).toBe(false);
+  expect(namedButton('보기 되돌리기')?.getAttribute('aria-disabled')).toBe('false');
+  pick('Module VTM1 강조');
+  await act(async () => update({ selection: [NEXT_EQ] }));
+  await wait(() => expect(drawn()).toBe(true));
+  expect(contains('[role="status"]', 'Module VTM1 강조')).toBe(false);
+});
+
 it.each([[[]], [[EQ, NEXT_EQ]]])('prompts for exactly one equipment and sends no read with %j', (equipment) => {
   const read = vi.fn(async req => fixture(req));
   load(read, equipment);

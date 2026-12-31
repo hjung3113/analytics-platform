@@ -1,8 +1,8 @@
-import type { CSSProperties } from 'react';
+import { useId, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@ap/ui';
 import type { CHART_MESSAGES } from './messages';
 import { PanelListRows } from '../workspace/PanelListRows';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
@@ -15,7 +15,7 @@ import type { PointMenuAnchor, usePointMenu } from './usePointMenu';
 
 type Messages = ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
 type MenuProps = {
-  menu: ReturnType<typeof usePointMenu>;
+  menu: ReturnType<typeof usePointMenu<string>>;
   menuAnchor: PointMenuAnchor | undefined;
   menuActions: readonly ChartPointAction[];
   pointMenuOpen: boolean;
@@ -23,16 +23,34 @@ type MenuProps = {
 };
 
 function FramePointMenuContent({ menu, menuAnchor, menuActions, pointMenuOpen, menuPoint }: MenuProps) {
-  return <DropdownMenuContent ref={menu.contentRef} align={menuAnchor ? 'start' : 'end'} side={menuAnchor?.kind === 'point' ? 'right' : 'bottom'}
-    sideOffset={menuAnchor?.kind === 'pointer' ? 0 : undefined} collisionPadding={menuAnchor ? 8 : undefined} onCloseAutoFocus={menu.onCloseAutoFocus}>
-    {menuActions.map(action => {
+  return <ChartActionMenuContent anchor={menuAnchor} contentRef={menu.contentRef} onCloseAutoFocus={menu.onCloseAutoFocus}
+    actions={menuActions.map(action => ({ ...action, onSelect: () => {
+      if (!pointMenuOpen || !menuPoint) return;
+      if (action.keepsFocus) menu.stayOnChart();
+      action.onSelect(menuPoint);
+    } }))} />;
+}
+
+type ChartMenuItem = { id: string; label: string; note?: string; disabled?: boolean; disabledReason?: string; onSelect: () => void };
+export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, actions, title, note }: {
+  anchor?: PointMenuAnchor; contentRef: Ref<HTMLDivElement>; onCloseAutoFocus: (event: Event) => void;
+  actions: readonly ChartMenuItem[]; title?: string; note?: string;
+}) {
+  const heading = useId();
+  return <DropdownMenuContent ref={contentRef} align={anchor ? 'start' : 'end'} side={anchor?.kind === 'point' ? 'right' : 'bottom'}
+    sideOffset={anchor?.kind === 'pointer' ? 0 : undefined} collisionPadding={anchor ? 8 : undefined}
+    className={title ? 'max-h-(--radix-dropdown-menu-content-available-height) max-w-96 overflow-y-auto' : undefined}
+    {...(title && { 'aria-labelledby': heading })} onCloseAutoFocus={onCloseAutoFocus}>
+    {title && <DropdownMenuLabel className="max-w-96 break-words"><span id={heading}>{title}</span>
+      {note && <span className="block text-xs font-normal text-text-secondary">{note}</span>}
+    </DropdownMenuLabel>}
+    {actions.map(action => {
       if (action.disabledReason) return <PanelListRows key={action.id} presentation="named-menu"
         rows={[{ id: action.id, label: action.label, reason: action.disabledReason }]} />;
-      return <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring" onSelect={() => {
-        if (!pointMenuOpen || !menuPoint) return;
-        if (action.keepsFocus) menu.stayOnChart();
-        action.onSelect(menuPoint);
-      }}>{action.label}</DropdownMenuItem>;
+      return <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+        onSelect={action.onSelect}>{action.note ? <span className="min-w-0 break-words">{action.label}
+          <span className="block text-xs text-text-secondary">{action.note}</span>
+        </span> : action.label}</DropdownMenuItem>;
     })}
   </DropdownMenuContent>;
 }
@@ -41,18 +59,26 @@ export function FrameAnchoredPointMenu({ menu, menuAnchor, menuActions, pointMen
   closePointMenu: ReturnType<typeof usePointMenu>['close'];
   m: Messages;
 }) {
-  return menuAnchor && <DropdownMenu open={pointMenuOpen} onOpenChange={open => { if (!open) closePointMenu(); }}>
+  return menuAnchor && <ChartAnchoredActionMenu anchor={menuAnchor} open={pointMenuOpen} close={closePointMenu} label={m('chartPointActions')}>
+    <FramePointMenuContent {...{ menu, menuAnchor, menuActions, pointMenuOpen, menuPoint }} />
+  </ChartAnchoredActionMenu>;
+}
+
+export function ChartAnchoredActionMenu({ anchor, open, close, label, children }: {
+  anchor: PointMenuAnchor; open: boolean; close: () => void; label: string; children: ReactNode;
+}) {
+  return <DropdownMenu open={open} onOpenChange={next => { if (!next) close(); }}>
     {createPortal(<DropdownMenuTrigger asChild>
       <span className="pointer-events-none fixed left-(--point-menu-left) top-(--point-menu-top) h-(--point-menu-height) w-(--point-menu-width)"
         style={{
-          '--point-menu-left': `${menuAnchor.left}px`, '--point-menu-top': `${menuAnchor.top}px`,
-          '--point-menu-width': `${menuAnchor.kind === 'point' ? menuAnchor.width : 0}px`,
-          '--point-menu-height': `${menuAnchor.kind === 'point' ? menuAnchor.height : 0}px`,
+          '--point-menu-left': `${anchor.left}px`, '--point-menu-top': `${anchor.top}px`,
+          '--point-menu-width': `${anchor.kind === 'point' ? anchor.width : 0}px`,
+          '--point-menu-height': `${anchor.kind === 'point' ? anchor.height : 0}px`,
         } as CSSProperties}>
-        <span className="sr-only">{m('chartPointActions')}</span>
+        <span className="sr-only">{label}</span>
       </span>
     </DropdownMenuTrigger>, document.body)}
-    <FramePointMenuContent {...{ menu, menuAnchor, menuActions, pointMenuOpen, menuPoint }} />
+    {children}
   </DropdownMenu>;
 }
 

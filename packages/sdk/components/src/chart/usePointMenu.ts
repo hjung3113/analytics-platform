@@ -15,19 +15,19 @@ export function sameMenuRect(a: MenuRect, b: MenuRect) {
 /**
  * The menu owns its opening point. Its focus session survives closing until Radix releases focus.
  */
-export function usePointMenu(url: string, owner: string) {
-  const [target, setTarget] = useContextState<{ key: string; anchor?: PointMenuAnchor } | null>(owner, null);
+export function usePointMenu<Key = string>(url: string, owner: string) {
+  const [target, setTarget] = useContextState<{ key: Key; anchor?: PointMenuAnchor } | null>(owner, null);
   const chartRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const session = useRef<{ opener: HTMLElement | null; url: string; stay: boolean } | null>(null);
   const currentUrl = useRef(url);
   useLayoutEffect(() => { currentUrl.current = url; }, [url]);
-  const openMenu = useCallback((key: string, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
+  const openMenu = useCallback((key: Key, opener: HTMLElement | null, anchor?: PointMenuAnchor) => {
     session.current = { opener, url, stay: false };
     setTarget({ key, anchor });
   }, [url, setTarget]);
-  const movePointAnchor = useCallback((key: string, anchor: Extract<PointMenuAnchor, { kind: 'point' }>) => {
+  const movePointAnchor = useCallback((key: Key, anchor: Extract<PointMenuAnchor, { kind: 'point' }>) => {
     setTarget(previous => previous?.key === key && previous.anchor?.kind === 'point' ? { key, anchor } : previous);
   }, [setTarget]);
   /** The chosen action changes the URL but stays on this chart (06 §16): close focus returns to the opener, not to the drill destination. */

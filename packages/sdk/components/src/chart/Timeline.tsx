@@ -50,6 +50,8 @@ import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
+import { ChartActionMenuContent, ChartAnchoredActionMenu } from './FramePointTools';
+import { usePointMenu } from './usePointMenu';
 
 export type TimelineProps = {
   /** Lets a person mark a time shared with the overview and time scatter. Off by default. */
@@ -73,6 +75,18 @@ export type TimelineProps = {
   onSelectBar?: (barId: string | null) => void;
   /** A right click on a bar, or the menu key on the one the keyboard is at; `at` is in client px. Omitted, the browser's own menu opens. */
   onBarMenu?: (barId: string, at: { x: number; y: number }) => void;
+  /** Actions on a bar. A changed revision retires an open menu, even if its bar still exists. */
+  barActions?: {
+    label: string;
+    revision?: string;
+    onOpen?: (location: { chunk: TimelineChunk; index: number }) => void;
+    title: (id: string, location: { chunk: TimelineChunk; index: number }) => string;
+    items: (id: string, location: { chunk: TimelineChunk; index: number }) => readonly {
+      id: string; label: string; note?: string; disabledReason?: string; onSelect: () => void;
+    }[];
+  };
+  /** Additional controls in the selection summary. */
+  selectionActions?: ReactNode;
   /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
@@ -329,6 +343,16 @@ export function Timeline(props: TimelineProps) {
   const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
   const [localBar, setLocalBar] = useState<string | null>(null);
+  const { barActions } = props;
+  const barMenu = usePointMenu<TimelineBar>('', JSON.stringify([data.revision, barActions?.revision]));
+  const menuBar = barMenu.target?.key;
+  const barItemArgs = (bar: TimelineBar) => [bar.chunk.barId(bar.bar), { chunk: bar.chunk, index: bar.bar }] as const;
+  const menuItems = menuBar && data.chunks.includes(menuBar.chunk) ? barActions?.items(...barItemArgs(menuBar)) : undefined;
+  const { close: closeBarMenu } = barMenu;
+  useLayoutEffect(() => {
+    if (menuBar && !menuItems?.length) closeBarMenu();
+  }, [menuBar, menuItems, closeBarMenu]);
+  useEffect(() => attached.onMove(({ phase }) => { if (phase === 'start') closeBarMenu(); }), [attached, closeBarMenu]);
   const selectedId = props.selectedBarId === undefined ? localBar : props.selectedBarId;
   const select = (id: string | null) => { setLocalBar(id); props.onSelectBar?.(id); };
   const [hover, setHover] = useState<string | null>(null);
@@ -461,6 +485,11 @@ export function Timeline(props: TimelineProps) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
+    if (onPlot && barActions && (key === 'ContextMenu' || (key === 'F10' && event.shiftKey))) {
+      const place = at.activePlace(), point = place && at.pointOf(place);
+      if (place && point && openBarActions(place, point, currentTarget)) { event.preventDefault(); event.stopPropagation(); }
+      return;
+    }
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
     if (key === 'Escape' && (onPlot || onMarkStop)) {
       const handled = props.timeMark
@@ -513,15 +542,26 @@ export function Timeline(props: TimelineProps) {
       if (id === selectedId) at.showBar(place); else select(id);
     }
   }
-  /** The menu key sends the same event as a right click, to the element that has the focus. */
+  function openBarActions(bar: TimelineBar, point: { x: number; y: number }, opener: HTMLElement | null) {
+    if (!barActions?.items(...barItemArgs(bar)).length || !root.current) return false;
+    barActions.onOpen?.(barItemArgs(bar)[1]);
+    barMenu.openMenu(bar, opener, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
+    return true;
+  }
+
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
     const at = engine.current; if (!at) return;
     at.dropDrag();
-    if (!onBarMenu) return;
+    if (!onBarMenu && !barActions) return;
     const byKey = event.target === event.currentTarget;
     const place = byKey ? at.activePlace() : event.target === canvas.current ? at.barAtPoint(event.clientX, event.clientY) : null;
     const point = place && (byKey ? at.pointOf(place) : { x: event.clientX, y: event.clientY });
-    if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
+    if (!place || !point) return;
+    const active = document.activeElement;
+    const opened = openBarActions(place, point, active instanceof HTMLElement && !isFocusUnclaimed() ? active : root.current);
+    if (!opened && !onBarMenu) return;
+    event.preventDefault(); at.clearHover(); setHover(null);
+    if (!opened) onBarMenu?.(place.chunk.barId(place.bar), point);
   }
 
   const valueTable = typeof props.showBarTable === 'object' ? props.showBarTable : undefined;
@@ -627,14 +667,28 @@ export function Timeline(props: TimelineProps) {
       </div>
     </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
-    {(props.showSelectionSummary !== false || range) && <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
-      {range && <span className="flex flex-wrap items-center gap-1">
-        <span>{t('selectedRange')}{rangeWords && <>: {wholeDays(rangeWords)}</>}</span>
-        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
-        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
-      </span>}
-      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
-    </section>}
+    {(props.showSelectionSummary !== false || range) && <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
+      <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+        {range && <span className="flex flex-wrap items-center gap-1">
+          <span>{t('selectedRange')}{rangeWords && <>: {wholeDays(rangeWords)}</>}</span>
+          <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
+          <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
+        </span>}
+        {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
+      </section>
+      {barActions && chosenBar && <Button type="button" size="toolbar" variant="ghost" className="ml-auto" aria-haspopup="menu"
+        aria-expanded={Boolean(menuItems?.length)} onClick={event => {
+          const opener = event.currentTarget, { left, bottom } = opener.getBoundingClientRect();
+          openBarActions(chosenBar, { x: left, y: bottom }, opener);
+        }}>{barActions.label} <span aria-hidden>▾</span></Button>}
+      {props.selectionActions}
+    </div>}
+    {barActions && menuBar && barMenu.target?.anchor && <ChartAnchoredActionMenu anchor={barMenu.target.anchor}
+      open={Boolean(menuItems?.length)} close={closeBarMenu} label={barActions.label}>
+      <ChartActionMenuContent anchor={barMenu.target.anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
+        title={barActions.title(...barItemArgs(menuBar))} note={timesText(itemAt(menuBar.chunk.start, menuBar.bar), itemAt(menuBar.chunk.end, menuBar.bar))}
+        actions={menuItems ?? []} />
+    </ChartAnchoredActionMenu>}
     {table && (rowValuesHeading === undefined
       ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}
           page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
