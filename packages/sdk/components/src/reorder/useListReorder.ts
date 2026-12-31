@@ -153,6 +153,9 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     commitMove(id, toIndex);
   };
 
+  // A commit that hides or removes the list does not run the effect below: the plan ends with the list.
+  useLayoutEffect(() => () => { focusPlan.current = null; }, []);
+
   // Focus comes back only if this very commit moved the row and took focus from the control that asked for it.
   useLayoutEffect(() => {
     const plan = focusPlan.current;

@@ -592,6 +592,20 @@ describe('useListReorder', () => {
     expect(document.body).toHaveFocus();
   });
 
+  it('drops the plan of a move that hides the list in the same commit', () => {
+    function Hiding({ shown }: { shown: boolean }) {
+      const [hidden, setHidden] = useState(false);
+      return <Activity mode={hidden && !shown ? 'hidden' : 'visible'}><ReorderHarness onMoveSpy={() => setHidden(true)} /></Activity>;
+    }
+    const { rerender } = render(<Hiding shown={false} />);
+    act(() => screen.getByRole('button', { name: 'up b' }).focus());
+    fireEvent.click(screen.getByRole('button', { name: 'up b' }));
+    act(() => (document.activeElement as HTMLElement).blur());
+    rerender(<Hiding shown />);
+    expect(screen.getByRole('button', { name: 'up b' })).toBeDisabled();
+    expect(document.body).toHaveFocus();
+  });
+
   it('leaves focus where a caller put it when it declines the move', () => {
     render(<ReorderHarness externalIds={['a', 'b', 'c']} onMoveSpy={() => { (document.activeElement as HTMLElement).blur(); }} />);
     act(() => screen.getByRole('button', { name: 'down a' }).focus());
