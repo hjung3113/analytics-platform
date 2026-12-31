@@ -93,7 +93,7 @@ export type TimelineProps = {
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
-  /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free. */
+  /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free, unless Alt is part of the person's own range drag. */
   rangeSnap?: 'bars';
   /**
    * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`

@@ -284,7 +284,7 @@ describe('Timeline rangeSnap', () => {
   });
 
   /** A timeline of a person who set their own chart keys. */
-  async function withKeys(own: Record<string, string>) {
+  async function withKeys(own: Record<string, string | null>) {
     const onRangeChange = vi.fn();
     const registry = createRegistry({
       spaces: [testSpace({ homeMenuId: 'first' })],
@@ -329,7 +329,8 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10, { altKey: true });
     pointer(dataCanvas, 'pointermove', GUTTER + 153, 10, { altKey: true });
     expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_START]);
-    fireEvent.keyUp(window, { key: 'Alt' });
+    // Alt is the person's own key here: the drag neither listens to it nor takes it from the browser.
+    expect(fireEvent.keyUp(window, { key: 'Alt', cancelable: true })).toBe(true);
     pointer(dataCanvas, 'pointerup', GUTTER + 153, 10);
     expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_START]);
   });
@@ -343,6 +344,8 @@ describe('Timeline rangeSnap', () => {
     const { container } = await withKeys({ 'range.pick': 'Alt+Drag' });
     expect(container.textContent).toContain(attaches);
     expect(container.textContent).not.toContain(freely);
+    cleanup();
+    expect((await withKeys({ 'range.pick': null })).container.textContent).not.toContain(attaches);
   });
 
   it('keyboard range (Shift+ArrowRight) and controlled range do not attach', () => {

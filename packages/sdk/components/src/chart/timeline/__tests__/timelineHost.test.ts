@@ -477,7 +477,7 @@ it.each([false, true])('C6: ends hover once when the plot resizes during a held 
   expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
 });
 
-it('C2: snap session keeps last valid draft when returning to press point, and returns null when released with no valid draft', () => {
+it('snap session keeps last valid draft when returning to press point, and returns null when released with no valid draft', () => {
   const shown: Array<[string | null, string | null]> = [];
   const points = new Map<number, SnapPoint<string>>([
     [150, { rawTime: 150_000, hit: { time: 150_000, mark: 'b-start' } }],
@@ -503,7 +503,7 @@ it('C2: snap session keeps last valid draft when returning to press point, and r
   emptySession.end();
 });
 
-it('C4: destroying a host during a snap drag clears the overlay immediately and requests no frame', () => {
+it('destroying a host during a snap drag clears the overlay immediately and requests no frame', () => {
   const shown: Array<[unknown, unknown]> = [];
   const view = new TimelineViewStore();
   const owner = view.attach({

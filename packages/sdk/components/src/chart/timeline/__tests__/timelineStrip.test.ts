@@ -975,7 +975,7 @@ const shows = (strip: Strip, place: { chunk: TimelineChunk; bar: number; row: nu
   const columns = edgeColumns(strip.frame, place.chunk.start[place.bar]!, place.chunk.end[place.bar]!, edge);
   return columns !== null && ownsAnyOf(strip, place, columns);
 };
-it('C5: an edge is shown where its bar owns one of its columns, in exact and window pictures, rejects interior-only and cut edges', () => {
+it('an edge is shown where its bar owns one of its columns, in exact and window pictures, rejects interior-only and cut edges', () => {
   // 1. Exact picture: narrow [100800, 101400] beside [101700, 140000] in 4px row at 1000 ms/px.
   const narrowChunk: TimelineChunk = {
     key: 'k', from: 0, to: 424_000, carried: 0,

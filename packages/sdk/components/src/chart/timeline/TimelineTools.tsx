@@ -24,7 +24,7 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark, 
   const groups = [
     { heading: m('timelineHelpMouse'), lines: [
       line('time.zoom'), line('rows.zoom'), line('both.zoom'), line('time.pan'), line('range.pick', 'view.drag'),
-      rangeSnap ? [m('timelineHelpSnap'), altFreesSnap(keymap) ? m('timelineHelpSnapAlt') : ''].filter(Boolean).join(' · ') : '',
+      rangeSnap && keymap.bindings.get('range.pick') ? [m('timelineHelpSnap'), altFreesSnap(keymap) ? m('timelineHelpSnapAlt') : ''].filter(Boolean).join(' · ') : '',
       m('timelineHelpTimeAxis'), timeMark ? m('timelineMarkMouse') : '', m('timelineHelpRowNames'), m('timelineHelpDoubleClick'),
       overview ? m('timelineOverviewMouse', { strip: m('timelineOverview') }) : '',
     ] },
