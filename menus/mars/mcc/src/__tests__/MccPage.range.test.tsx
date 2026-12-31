@@ -589,6 +589,7 @@ describe('RangeControl popover and typed times', () => {
     // End without start -> error
     commitInput(endInput, '2026-09-25 10:20:00.000');
     expect(document.body.textContent).toContain('시작을 먼저 입력하세요.');
+    commitInput(endInput, '');
 
     // Invalid format on blur -> error
     commitInput(startInput, 'not-a-time', 'blur');
@@ -659,6 +660,35 @@ describe('RangeControl popover and typed times', () => {
     commitInput(end(), '', 'blur');
     expect(end().value).toBe('2026-09-25 10:15:00.456');
     expect(urlRange()).toBe(settled);
+  });
+
+  it('reads both fields as they are shown: a later range typed start first is that range, in one entry', async () => {
+    load(async req => fixture(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { rangeButton()!.click(); });
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    commitInput(findInputByLabel('시작')!, '2026-09-25 10:26:00.000', 'blur');
+    expect(document.body.textContent).toContain('끝보다 앞이어야 합니다.');
+    expect(urlRange()).toBe(SETTLED_RANGE);
+    commitInput(findInputByLabel('끝')!, '2026-09-25 10:28:00.000', 'blur');
+    expect(urlRange()).toBe('2026-09-25T10:26:00.000~2026-09-25T10:28:00.000');
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('gives no range while one of the two shown times is wrong, and gives it once that is mended', async () => {
+    load(async req => fixture(req));
+    await waitPlotReady();
+    act(() => { rangeButton()!.click(); });
+    const start = () => findInputByLabel('시작')!, end = () => findInputByLabel('끝')!;
+    commitInput(start(), '2026-09-25 10:12:00.000');
+    commitInput(start(), '2026-09-25 08:00:00.000');
+    commitInput(end(), '2026-09-25 10:20:00.000');
+    expect(urlRange()).toBeNull();
+    expect(start().value).toBe('2026-09-25 08:00:00.000');
+    expect(document.body.textContent).toContain('조회한 시간 안에서 입력하세요.');
+    commitInput(start(), '2026-09-25 10:14:00.000');
+    expect(urlRange()).toBe('2026-09-25T10:14:00.000~2026-09-25T10:20:00.000');
   });
 
   it('«구간 해제» hands the focus to the start field, since the button goes away', async () => {

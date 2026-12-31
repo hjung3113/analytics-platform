@@ -11,79 +11,72 @@ const HOUR_MS = 3_600_000;
 const LEAST_TYPED_RANGE_MS = 1_000;
 const QUICK_HOURS = [1, 4] as const;
 
-function TimeField({
-  label,
-  value,
-  sample,
-  fits,
-  onTime,
-  onEmpty,
-  field,
-}: {
-  label: string;
-  value: number | null;
-  sample: string;
-  fits: (time: number) => string | null;
-  onTime: (time: number) => void;
-  /** Without it an emptied field shows its time again. */
-  onEmpty?: () => void;
-  field?: Ref<HTMLInputElement>;
+/**
+ * The two times are one entry: leaving either field, or Enter in it, reads both as they are shown, and a range is given only when
+ * both make one. A range from anywhere takes the place of what was typed.
+ */
+function RangeFields({ range, domain, onRange, startField }: {
+  range: AxisRange | null;
+  domain: readonly [number, number];
+  onRange: (range: AxisRange) => void;
+  startField: Ref<HTMLInputElement>;
 }) {
   const m = useMessages(MCC_MESSAGES);
-  const formatted = value === null ? '' : formatMccRangeInput(value);
-  const [text, setText] = useState(formatted);
-  const [sourceValue, setSourceValue] = useState(value);
-  const [error, setError] = useState<string | null>(null);
   const ime = useImeEnterGuard();
+  const [from, to] = domain;
+  const sample = formatMccRangeInput(from).slice(0, 19);
+  const shown = (of: AxisRange | null) => [of ? formatMccRangeInput(of[0]) : '', of ? formatMccRangeInput(of[1]) : ''] as const;
+  const fresh = { of: String(range), texts: shown(range), errors: [null, null] as readonly (string | null)[] };
+  const [entry, setEntry] = useState(fresh);
+  if (entry.of !== fresh.of) setEntry(fresh);
 
-  if (sourceValue !== value) {
-    setSourceValue(value);
-    setText(formatted);
-    setError(null);
-  }
-
-  const commit = () => {
-    if (!text.trim()) {
-      setError(null);
-      setText(formatted);
-      onEmpty?.();
-      return;
+  const commit = (left: 0 | 1) => {
+    // An emptied field of a range shows its time again. A time that was not touched keeps the fraction its text does not show.
+    const resting = shown(range);
+    const texts = entry.texts.map((text, at) => (text.trim() ? text : resting[at === 0 ? 0 : 1]));
+    const times = texts.map((text, at) => (range && text === resting[at === 0 ? 0 : 1] ? range[at === 0 ? 0 : 1] : parseMccRangeInput(text)));
+    const errors = times.map((time, at) => {
+      if (!texts[at]) return null;
+      if (time === null) return m('rangeFormatError', { sample });
+      return time < from || time > to ? m('rangeOutsideError') : null;
+    });
+    const [start = null, end = null] = times;
+    if (end !== null && !texts[0]) errors[1] ??= m('rangeStartFirstError');
+    if (start !== null && end !== null && !errors[0] && !errors[1]) {
+      if (end - start < LEAST_TYPED_RANGE_MS) errors[left] = m(left === 0 ? 'rangeStartAfterEndError' : 'rangeEndBeforeStartError');
+      else if (start !== range?.[0] || end !== range[1]) onRange([start, end]);
     }
-    if (value !== null && text === formatted) {
-      setError(null);
-      return;
-    }
-    const time = parseMccRangeInput(text);
-    const problem = time === null ? m('rangeFormatError', { sample }) : fits(time);
-    setError(problem);
-    if (time !== null && !problem) onTime(time);
+    setEntry({ of: fresh.of, texts: [texts[0] ?? '', texts[1] ?? ''], errors });
   };
 
-  return (
-    <div className="grid gap-1">
+  return ([0, 1] as const).map(at => (
+    <div key={at} className="grid gap-1">
       <Label className="flex items-center">
-        <span className="w-10 shrink-0 text-text-secondary">{label}</span>
+        <span className="w-10 shrink-0 text-text-secondary">{m(at === 0 ? 'rangeStart' : 'rangeEnd')}</span>
         <Input
-          ref={field}
-          value={text}
+          ref={at === 0 ? startField : undefined}
+          value={entry.texts[at]}
           placeholder={sample}
-          aria-invalid={error !== null}
+          aria-invalid={entry.errors[at] !== null}
           inputSize="toolbar"
           onCompositionStart={ime.onCompositionStart}
           onCompositionEnd={ime.onCompositionEnd}
-          onChange={event => { setText(event.target.value); }}
-          onBlur={commit}
+          onChange={event => {
+            const { value } = event.target;
+            setEntry(old => ({ ...old, texts: at === 0 ? [value, old.texts[1]] : [old.texts[0], value] }));
+          }}
+          onBlur={() => { commit(at); }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !ime.isComposingEnter(event)) {
               event.preventDefault();
-              commit();
+              commit(at);
             }
           }}
         />
       </Label>
-      {error && <p role="alert" className="pl-10 text-text-danger-label">{error}</p>}
+      {entry.errors[at] && <p role="alert" className="pl-10 text-text-danger-label">{entry.errors[at]}</p>}
     </div>
-  );
+  ));
 }
 
 export function RangeControl({
@@ -98,17 +91,11 @@ export function RangeControl({
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
-  const [draftStart, setDraftStart] = useState<number | null>(null);
   const startField = useRef<HTMLInputElement>(null);
-  // A range from anywhere takes the place of a start that waits for its end.
-  if (range && draftStart !== null) setDraftStart(null);
   const [from, to] = domain;
   const periodLength = to - from;
-  const start = range?.[0] ?? draftStart;
-  const sample = formatMccRangeInput(from).slice(0, 19);
   const quickHours = QUICK_HOURS.filter(hours => hours * HOUR_MS <= periodLength);
 
-  const inside = (time: number) => (time < from || time > to ? m('rangeOutsideError') : null);
   const accessibleName = range
     ? m('rangeSet', { from: formatMccRangeInput(range[0]), to: formatMccRangeInput(range[1]) })
     : undefined;
@@ -150,34 +137,7 @@ export function RangeControl({
               </Button>
             )}
           </div>
-          <TimeField
-            field={startField}
-            label={m('rangeStart')}
-            value={start}
-            sample={sample}
-            fits={time => inside(time) ?? (range && time > range[1] - LEAST_TYPED_RANGE_MS ? m('rangeStartAfterEndError') : null)}
-            onTime={time => {
-              if (range) onRange([time, range[1]], true);
-              else setDraftStart(time);
-            }}
-            onEmpty={range ? undefined : () => setDraftStart(null)}
-          />
-          <TimeField
-            label={m('rangeEnd')}
-            value={range?.[1] ?? null}
-            sample={sample}
-            fits={time =>
-              inside(time) ??
-              (start === null
-                ? m('rangeStartFirstError')
-                : time < start + LEAST_TYPED_RANGE_MS
-                  ? m('rangeEndBeforeStartError')
-                  : null)
-            }
-            onTime={time => {
-              if (start !== null) onRange([start, time], true);
-            }}
-          />
+          <RangeFields range={range} domain={domain} startField={startField} onRange={next => { onRange(next, true); }} />
           {quickHours.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {quickHours.map(hours => (
