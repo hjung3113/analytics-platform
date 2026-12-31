@@ -1,0 +1,625 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CircleGauge } from 'lucide-react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preloadWorkspaceEngines } from '@ap/components';
+import {
+  groupId, packColumnarRows, spaceId, wallClockEpochMs,
+  type MenuQueryResponse, type PlatformAdapter,
+} from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
+import { testAdapter, testSession } from '@ap/kernel/testing';
+import {
+  MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
+  mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
+  type MccWaferLinkRow, type MccWaferVisitRow,
+} from '../endpoints';
+import { manifests } from '../index';
+import { MCC_PERMISSION } from '../permission';
+import { MCC_RANGE_KEY, parseMccRange } from '../range';
+import { BAR_LIST_LIMIT, BAR_SCATTER_LIMIT } from '../rangeBars';
+import MccPage from '../MccPage';
+
+/*
+ * State × Event transition table for MCC range panels («막대 목록» and «산점도»):
+ *
+ * | State \ Event       | drag | settle | clear | zoom | press row | press point | choose on timeline | highlight | refresh | basis change | new period | close & open |
+ * | ------------------- | ---- | ------ | ----- | ---- | --------- | ----------- | ------------------ | --------- | ------- | ------------ | ---------- | ------------ |
+ * | no range            | YES  | N/A    | N/A   | YES  | YES       | YES         | YES                | YES       | YES     | YES          | YES        | YES          |
+ * | range set           | YES  | N/A    | YES   | YES  | YES       | YES         | YES                | YES       | YES     | YES          | YES        | YES          |
+ * | dragging            | YES  | YES    | N/A   | N/A  | N/A       | N/A         | N/A                | N/A       | YES     | N/A          | YES        | N/A          |
+ * | chunks reading      | YES  | N/A    | N/A   | YES  | YES       | YES         | YES                | YES       | YES     | YES          | YES        | YES          |
+ * | chunk failed        | YES  | N/A    | N/A   | YES  | YES       | YES         | YES                | YES       | YES     | YES          | YES        | YES          |
+ * | links refused       | YES  | N/A    | N/A   | YES  | YES       | YES         | YES                | YES       | YES     | YES          | YES        | YES          |
+ * | over a limit        | YES  | N/A    | N/A   | YES  | YES       | N/A (0 pts) | YES                | YES       | YES     | YES          | YES        | YES          |
+ *
+ * Unreachable cells (N/A):
+ * - settle when not dragging: pointer release without an active drag does not settle a range.
+ * - clear when no range is set: the clear-range control is absent.
+ * - clear / zoom / press row / press point / choose on timeline / highlight / basis change / close & open while dragging:
+ *   pointer capture owns the drag until release or cancel.
+ * - press point when over a limit (> 8,000 scatter points): the scatter renders no points and shows the over-limit message.
+ */
+
+
+const FROM = '2026-09-25T09:00:00';
+const TO = '2026-09-25T10:00:00';
+const NEXT_TO = '2026-09-25T09:30:00';
+const EQ = 'SYNTH01';
+const scopeId = 'MEM';
+const SETTLED_RANGE = '2026-09-25T09:30:00.000~2026-09-25T10:00:00.000';
+const GUTTER = 176;
+const OVER = BAR_SCATTER_LIMIT + 10;
+const LATER = 20 * 60_000;
+
+const registry = createRegistry({
+  spaces: [{ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, description: { ko: 'MARS', en: 'MARS' }, homeMenuId: 'mcc' }],
+  groups: [{ id: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' }, icon: CircleGauge, space: spaceId('mars') }],
+  permissions: [MCC_PERMISSION],
+  menus: manifests,
+});
+
+const answer = (outcome: MenuQueryResponse<unknown>['outcome'], data: unknown = null): MenuQueryResponse<unknown> =>
+  ({ outcome, data, assessments: [], trust: null, correlationId: 'fixture' });
+const assessment = [{ kind: 'collection' as const, state: 'clear' as const }, { kind: 'coverage' as const, state: 'clear' as const }];
+const good = (data: unknown) => ({ ...answer('ok', data), assessments: assessment });
+const modPM1 = { moduleId: 'pm1', moduleName: 'PM1', moduleType: 'PM', motion: 'Process', fromId: null, toId: null };
+const modVTM = { moduleId: 'vtm1', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Get', fromId: 'll1', toId: 'pm1' };
+
+type FixtureMode = {
+  pendingChunk?: number;
+  failedChunk?: number;
+  refuseLinks?: boolean;
+  overLimit?: boolean;
+  gapChunk?: number;
+  version?: string;
+  onQuery?: (req: Parameters<PlatformAdapter['menuQuery']>[0]) => void;
+};
+
+function makeFixture(mode: FixtureMode = {}): PlatformAdapter['menuQuery'] {
+  return async req => {
+    mode.onQuery?.(req);
+    const from = String(req.context.from);
+    const to = String(req.context.to);
+    const chunks = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+    const ver = mode.version ?? 'v1';
+
+    if (req.endpoint === 'mcc.summary') {
+      return good(chunks.flatMap<MccSummaryRow>((chunk, idx) => {
+        const stamp = { from: chunk.from, to: chunk.to, version: ver };
+        if (mode.gapChunk === idx) {
+          return [
+            { ...stamp, ...modPM1, started: 0, busyMs: 0 },
+            { ...stamp, ...modVTM, started: 0, busyMs: 0 },
+            { ...stamp, moduleId: 'll1', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
+          ];
+        }
+        const started = mode.overLimit && idx === 0 ? OVER : 2;
+        const busyMs = mode.overLimit && idx === 0 ? started * 50 : 9000;
+        return [
+          { ...stamp, ...modPM1, started, busyMs },
+          { ...stamp, ...modVTM, started: mode.overLimit && idx === 0 ? 0 : 1, busyMs: mode.overLimit && idx === 0 ? 0 : 2000 },
+          { ...stamp, moduleId: 'll1', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
+        ];
+      }));
+    }
+
+    if (req.endpoint === 'mcc.bars') {
+      const p = req.params as MccBarsParams;
+      const idx = chunks.findIndex(part => part.from === p.from);
+      const chunk = chunks[idx]!;
+      if (mode.pendingChunk === idx) return new Promise(() => {});
+      if (mode.failedChunk === idx) return answer('error', null);
+      if (mode.gapChunk === idx) {
+        const gapRow: MccBarRow = {
+          type: 'gap', id: null, start: chunk.fromMs, end: chunk.toMs,
+          moduleId: null, motion: null, fromId: null, toId: null,
+        };
+        return good(packColumnarRows([gapRow], { dictionary: MCC_BARS_DICTIONARY }));
+      }
+      if (mode.overLimit && idx === 0) {
+        const count = OVER;
+        const rows: MccBarRow[] = Array.from({ length: count }, (_, i) => ({
+          ...modPM1,
+          type: 'bar',
+          id: `over-${i}`,
+          start: chunk.fromMs + i * 100,
+          end: chunk.fromMs + i * 100 + 50,
+        }));
+        return good(packColumnarRows(rows, { dictionary: MCC_BARS_DICTIONARY }));
+      }
+      // The page opens on the last 20 minutes: the later bars stand in it.
+      const at = chunk.fromMs + idx * LATER;
+      const rows: MccBarRow[] = [
+        { ...modPM1, type: 'bar', id: `b-${idx}-0`, start: at + 60_000, end: at + 64_000 },
+        { ...modVTM, type: 'bar', id: `b-${idx}-1`, start: at + 120_000, end: at + 122_000 },
+        { ...modPM1, type: 'bar', id: `b-${idx}-2`, start: at + 180_000, end: at + 185_000 },
+      ];
+      return good(packColumnarRows(rows, { dictionary: MCC_BARS_DICTIONARY }));
+    }
+
+    if (req.endpoint === 'mcc.waferVisits') {
+      if (mode.refuseLinks) return answer('forbidden', null);
+      const visits: MccWaferVisitRow[] = [
+        { visitId: 'v-1', waferName: 'W-SYN-01', lotId: 'L-SYN-1', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
+      ];
+      return good(packColumnarRows(visits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+
+    if (req.endpoint === 'mcc.waferLinks') {
+      if (mode.refuseLinks) return answer('forbidden', null);
+      const p = req.params as MccBarsParams;
+      const idx = chunks.findIndex(part => part.from === p.from);
+      if (mode.overLimit && idx === 0) {
+        const count = OVER;
+        const links: MccWaferLinkRow[] = Array.from({ length: count }, (_, i) => ({
+          barId: `over-${i}`,
+          state: 'none',
+          visitId: null,
+        }));
+        return good(packColumnarRows(links, { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+      }
+      const links: MccWaferLinkRow[] = [
+        { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-1' },
+        { barId: `b-${idx}-1`, state: 'none', visitId: null },
+        { barId: `b-${idx}-2`, state: 'unknown', visitId: null },
+      ];
+      return good(packColumnarRows(links, { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+    }
+
+    return answer('empty', null);
+  };
+}
+
+let root: Root;
+let host: HTMLDivElement;
+let setGlobalRef: ReturnType<typeof useTestGlobal>;
+let setPageRef: ReturnType<typeof useTestPage>;
+function useTestGlobal() { return usePlatformSelector(platform => platform.setGlobal); }
+function useTestPage() { return usePlatformSelector(platform => platform.setPage); }
+function Controls() {
+  setGlobalRef = useTestGlobal();
+  setPageRef = useTestPage();
+  return null;
+}
+function SummaryReload() {
+  const { refetch } = useMenuQuery(mcc.summary, {});
+  return <button type="button" onClick={refetch}>Refresh fixture summary</button>;
+}
+
+const session = testSession([MCC_PERMISSION], { scopes: [{ id: scopeId, label: scopeId, grantedRooms: 1, totalRooms: 1 }] });
+
+beforeAll(async () => { await preloadWorkspaceEngines(); });
+
+const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() { return (this as Element).getAttribute('role') === 'row' ? 32 : 420; },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() { return (this as Element).getAttribute('role') === 'row' ? 32 : 420; },
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const h = this.getAttribute('role') === 'row' ? 32 : 420;
+    return new DOMRect(0, 0, 600, h);
+  });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerType: string;
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerType = init.pointerType ?? '';
+      this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new Proxy({}, {
+    get: (_, key) => key === 'measureText' ? (value: string) => ({ width: value.length * 6 }) : key === 'getImageData' ? () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }) : () => {},
+  }) as never);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
+  if (originalClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function load(
+  menuQuery: PlatformAdapter['menuQuery'],
+  extras: { from?: string; to?: string; range?: string; reload?: boolean } = {},
+) {
+  const params = new URLSearchParams({ v: '1', scopeId, from: extras.from ?? FROM, to: extras.to ?? TO });
+  params.append('selectedEquipmentIds', EQ);
+  if (extras.range !== undefined) params.set(MCC_RANGE_KEY, extras.range);
+  window.history.replaceState(null, '', `/mars/mcc?${params}`);
+  const adapter = testAdapter({ menuQuery, session: () => session });
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <Controls />
+    {extras.reload && <SummaryReload />}
+    <MccPage />
+  </PlatformProvider></I18nProvider>));
+}
+
+async function wait(check: () => void) {
+  // The real clock: the page is also ready late on a busy machine.
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    await new Promise(resolve => setImmediate(resolve));
+    await act(async () => { vi.advanceTimersByTime(16); });
+    try { check(); return; } catch (error) { if (Date.now() >= deadline) throw error; }
+  }
+}
+
+const plot = () => host.querySelector<HTMLElement>('section[role="region"][tabindex="0"][aria-label="Motion 시간선"]');
+const plotCanvas = () => plot()?.querySelector<HTMLCanvasElement>('canvas[role="img"]') ?? null;
+const urlRange = () => new URLSearchParams(window.location.search).get(MCC_RANGE_KEY);
+
+async function waitPlotReady() {
+  await wait(() => {
+    const canvas = plotCanvas();
+    expect(canvas && Number(canvas.getAttribute('width')) > 0).toBe(true);
+  });
+  const canvas = plotCanvas()!;
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 176));
+  const scroll = plot()!.querySelector<HTMLDivElement>('div.overflow-y-auto')!;
+  Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 600 });
+  Object.defineProperty(scroll, 'offsetWidth', { configurable: true, value: 600 });
+  vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 176));
+  await act(async () => { vi.advanceTimersByTime(16); });
+  return canvas;
+}
+
+async function openPanel(label: '막대 목록' | '산점도') {
+  const addBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    btn => btn.textContent?.includes('패널 추가') || btn.getAttribute('aria-label')?.includes('패널 추가'),
+  );
+  expect(addBtn, 'add panel button').toBeTruthy();
+  act(() => { addBtn!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  await wait(() => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes(label));
+    expect(item, `panel menu item ${label}`).toBeTruthy();
+    act(() => { item!.click(); });
+  });
+  await wait(() => {
+    expect(host.textContent).toContain(label);
+  });
+}
+
+async function closePanel(label: '막대 목록' | '산점도') {
+  const tab = [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(el => el.textContent?.includes(label));
+  expect(tab, `tab ${label}`).toBeTruthy();
+  act(() => {
+    tab!.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    tab!.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    tab!.click();
+  });
+  let menuBtn: HTMLButtonElement | undefined;
+  await wait(() => {
+    menuBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      b => b.getAttribute('aria-label') === `${label} 동작`,
+    );
+    expect(menuBtn, `actions button for ${label}`).toBeTruthy();
+  });
+  act(() => { menuBtn!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  await wait(() => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      el => el.textContent?.trim() === '숨기기' || el.textContent?.trim() === '닫기',
+    );
+    expect(item, `hide menu item for ${label}`).toBeTruthy();
+    act(() => { item!.click(); });
+  });
+}
+
+function startDrag(canvas: HTMLCanvasElement, fromOffset = 40, toOffset = 140) {
+  act(() => {
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: GUTTER + fromOffset, clientY: 12, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: GUTTER + toOffset, clientY: 12, buttons: 1, pointerId: 1, bubbles: true }));
+  });
+}
+
+function listRegion() {
+  return host.querySelector<HTMLElement>('[data-mcc-list-panel]');
+}
+
+const caption = (region: HTMLElement | null) => region?.textContent ?? '';
+const listIds = () => [...listRegion()?.querySelectorAll('[role="row"][data-row-id]') ?? []].map(row => row.getAttribute('data-row-id')!);
+const chosenRows = () => [...listRegion()?.querySelectorAll('[role="row"][data-row-id][aria-current="true"]') ?? []].map(row => row.getAttribute('data-row-id')!);
+
+function scatterRegion() {
+  return host.querySelector<HTMLElement>('[data-mcc-scatter-panel]');
+}
+
+describe('MCC range panels — State × Event matrix', () => {
+  type State = 'no range' | 'range set' | 'dragging' | 'chunks reading' | 'chunk failed' | 'links refused' | 'over a limit';
+  type Event =
+    | 'drag' | 'settle' | 'clear' | 'zoom'
+    | 'press row' | 'press point' | 'choose on the timeline'
+    | 'highlight' | 'refresh' | 'row basis change'
+    | 'new period' | 'close and open the panel';
+
+  const reachableCells: readonly (readonly [State, Event])[] = [
+    // no range
+    ['no range', 'drag'],
+    ['no range', 'zoom'],
+    ['no range', 'press row'],
+    ['no range', 'press point'],
+    ['no range', 'choose on the timeline'],
+    ['no range', 'highlight'],
+    ['no range', 'refresh'],
+    ['no range', 'row basis change'],
+    ['no range', 'new period'],
+    ['no range', 'close and open the panel'],
+    // range set
+    ['range set', 'drag'],
+    ['range set', 'clear'],
+    ['range set', 'zoom'],
+    ['range set', 'press row'],
+    ['range set', 'press point'],
+    ['range set', 'choose on the timeline'],
+    ['range set', 'highlight'],
+    ['range set', 'refresh'],
+    ['range set', 'row basis change'],
+    ['range set', 'new period'],
+    ['range set', 'close and open the panel'],
+    // dragging
+    ['dragging', 'drag'],
+    ['dragging', 'settle'],
+    ['dragging', 'refresh'],
+    ['dragging', 'new period'],
+    // chunks reading
+    ['chunks reading', 'drag'],
+    ['chunks reading', 'zoom'],
+    ['chunks reading', 'press row'],
+    ['chunks reading', 'press point'],
+    ['chunks reading', 'choose on the timeline'],
+    ['chunks reading', 'highlight'],
+    ['chunks reading', 'refresh'],
+    ['chunks reading', 'row basis change'],
+    ['chunks reading', 'new period'],
+    ['chunks reading', 'close and open the panel'],
+    // chunk failed
+    ['chunk failed', 'drag'],
+    ['chunk failed', 'zoom'],
+    ['chunk failed', 'press row'],
+    ['chunk failed', 'press point'],
+    ['chunk failed', 'choose on the timeline'],
+    ['chunk failed', 'highlight'],
+    ['chunk failed', 'refresh'],
+    ['chunk failed', 'row basis change'],
+    ['chunk failed', 'new period'],
+    ['chunk failed', 'close and open the panel'],
+    // links refused
+    ['links refused', 'drag'],
+    ['links refused', 'zoom'],
+    ['links refused', 'press row'],
+    ['links refused', 'press point'],
+    ['links refused', 'choose on the timeline'],
+    ['links refused', 'highlight'],
+    ['links refused', 'refresh'],
+    ['links refused', 'row basis change'],
+    ['links refused', 'new period'],
+    ['links refused', 'close and open the panel'],
+    // over a limit
+    ['over a limit', 'drag'],
+    ['over a limit', 'zoom'],
+    ['over a limit', 'press row'],
+    ['over a limit', 'choose on the timeline'],
+    ['over a limit', 'highlight'],
+    ['over a limit', 'refresh'],
+    ['over a limit', 'row basis change'],
+    ['over a limit', 'new period'],
+    ['over a limit', 'close and open the panel'],
+  ];
+
+  it.each(reachableCells)('(%s) × (%s)', async (state, event) => {
+    const mode: FixtureMode =
+      state === 'chunks reading' ? { pendingChunk: 0 }
+      : state === 'chunk failed' ? { failedChunk: 0 }
+      : state === 'links refused' ? { refuseLinks: true }
+      : state === 'over a limit' ? { overLimit: true }
+      : {};
+    load(makeFixture(mode), {
+      range: state === 'range set' ? SETTLED_RANGE : undefined,
+      reload: event === 'refresh',
+    });
+    const canvas = await waitPlotReady();
+    await openPanel('막대 목록');
+    await openPanel('산점도');
+
+    const over = state === 'over a limit';
+    /** The bars of the fixture that belong to a range of a period, by the chunks that were read. */
+    const barsIn = (range: readonly [number, number] | null, chunkCount = 2) => Array.from({ length: chunkCount }, (_, chunk) => chunk)
+      .filter(chunk => !(chunk === 0 && (state === 'chunks reading' || state === 'chunk failed')))
+      .flatMap(chunk => [60_000, 120_000, 180_000].map((offset, index) => ({ id: `b-${chunk}-${index}`, at: wallClockEpochMs(FROM)! + chunk * (30 * 60_000 + LATER) + offset })))
+      .filter(bar => !range || (bar.at >= range[0] && bar.at < range[1])).map(bar => bar.id);
+    const partial = state === 'chunks reading' || state === 'chunk failed' ? ' (읽은 것만)' : '';
+    /** Both panels show these bars, and mark this one as chosen. */
+    const shows = async (ids: readonly string[], chosen: string | null, total = ids.length) => wait(() => {
+      expect(caption(listRegion())).toContain(`${total.toLocaleString('ko-KR')}건${partial}`);
+      expect(caption(scatterRegion())).toContain(`${total.toLocaleString('ko-KR')}건${partial}`);
+      if (over) {
+        expect(listIds()[0]).toBe('over-0');
+        expect(caption(listRegion())).toContain(`앞의 ${BAR_LIST_LIMIT.toLocaleString('ko-KR')}건`);
+        expect(scatterRegion()?.textContent).toContain(`구간을 줄여 ${BAR_SCATTER_LIMIT.toLocaleString('ko-KR')}건 이하`);
+      } else expect(listIds()).toEqual(ids);
+      expect(chosenRows()).toEqual(chosen === null ? [] : [chosen]);
+      if (state === 'links refused') {
+        expect(listRegion()?.textContent).toContain('권한 없음');
+        expect(listRegion()?.textContent).not.toContain('W-SYN-01');
+      }
+    });
+    const whole = barsIn(null);
+    const wholeTotal = over ? OVER + 3 : whole.length;
+    const ranged = state === 'range set' ? barsIn([wallClockEpochMs(NEXT_TO)!, wallClockEpochMs(TO)!]) : whole;
+    const before = state === 'range set' ? SETTLED_RANGE : null;
+    await shows(ranged, null, over ? wholeTotal : ranged.length);
+
+    if (state === 'dragging') startDrag(canvas, 225, 262);
+
+    if (event === 'drag') {
+      if (state === 'dragging') {
+        act(() => {
+          window.dispatchEvent(new PointerEvent('pointermove', { clientX: GUTTER + 280, clientY: 12, buttons: 1, pointerId: 1, bubbles: true }));
+        });
+      } else startDrag(canvas, 225, 262);
+      // Until the hand lets go, the timeline's own summary says the draft and the panels stay with what is settled.
+      expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('선택 구간');
+      expect(urlRange()).toBe(before);
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    } else if (event === 'settle') {
+      act(() => {
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: GUTTER + 262, clientY: 12, button: 0, buttons: 0, pointerId: 1, bubbles: true }));
+      });
+      const settled = parseMccRange(urlRange()!)!;
+      const ids = barsIn(settled);
+      expect(ids).toEqual(['b-1-0', 'b-1-1']);
+      await shows(ids, null);
+    } else if (event === 'clear') {
+      const clearBtn = listRegion()!.querySelector<HTMLButtonElement>('button[aria-label="구간 해제"]');
+      act(() => { clearBtn!.click(); });
+      expect(urlRange()).toBeNull();
+      await shows(whole, null);
+    } else if (event === 'zoom') {
+      const shown = plot()!.textContent;
+      act(() => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: GUTTER + 100, clientY: 20, bubbles: true, cancelable: true }));
+      });
+      await act(async () => { vi.advanceTimersByTime(250); });
+      expect(plot()!.textContent).not.toBe(shown);
+      expect(urlRange()).toBe(before);
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    } else if (event === 'press row') {
+      const id = listIds()[1]!;
+      act(() => { listRegion()!.querySelector<HTMLElement>(`[role="row"][data-row-id="${id}"]`)!.click(); });
+      await shows(ranged, id, over ? wholeTotal : ranged.length);
+      expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('PM1');
+      expect(urlRange()).toBe(before);
+    } else if (event === 'press point') {
+      const tableBtn = scatterRegion()!.querySelector<HTMLButtonElement>('button[aria-label="표로 보기"]');
+      act(() => { tableBtn!.click(); });
+      const boxes = () => [...scatterRegion()!.querySelectorAll<HTMLElement>('table [role="checkbox"], table input[type="checkbox"]')];
+      await wait(() => expect(boxes().length).toBeGreaterThan(0));
+      act(() => { boxes()[0]!.click(); });
+      await wait(() => expect(chosenRows()).toHaveLength(1));
+      await shows(ranged, chosenRows()[0]!, ranged.length);
+      expect(urlRange()).toBe(before);
+    } else if (event === 'choose on the timeline') {
+      act(() => { plot()!.focus(); });
+      act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true })); });
+      act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })); });
+      // The key chooses the first bar in view, which is beyond the list's limit when that is passed.
+      if (over) await wait(() => expect(caption(listRegion())).toContain('선택한 막대만 표시'));
+      else await shows(ranged, 'b-1-0');
+      expect(urlRange()).toBe(before);
+    } else if (event === 'highlight') {
+      act(() => { host.querySelector<HTMLButtonElement>('[data-highlight-trigger]')!.click(); });
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    } else if (event === 'refresh') {
+      act(() => { [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Refresh fixture summary')!.click(); });
+      await waitPlotReady();
+      expect(urlRange()).toBe(before);
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    } else if (event === 'row basis change') {
+      act(() => { setPageRef({ basis: 'module' }); });
+      expect(urlRange()).toBe(before);
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    } else if (event === 'new period') {
+      act(() => { setGlobalRef({ from: FROM, to: NEXT_TO }); });
+      expect(urlRange()).toBeNull();
+      // As in every menu, panels nobody pinned close with the query they were opened on. Opened again, they show the new one only.
+      await wait(() => { expect(listRegion()).toBeNull(); expect(scatterRegion()).toBeNull(); });
+      if (state === 'chunks reading') return;
+      await waitPlotReady();
+      await openPanel('막대 목록');
+      await openPanel('산점도');
+      const first = barsIn(null, 1);
+      await shows(first, null, over ? OVER : first.length);
+    } else if (event === 'close and open the panel') {
+      await closePanel('막대 목록');
+      await wait(() => expect(listRegion()).toBeNull());
+      await openPanel('막대 목록');
+      await shows(ranged, null, over ? wholeTotal : ranged.length);
+    }
+  });
+});
+
+describe('MCC range panels — specific contracts', () => {
+  it('reads waferLinks only for chunks of listed rows and only while BarList is open', async () => {
+    const linkCalls: string[] = [];
+    load(makeFixture({
+      onQuery: req => {
+        if (req.endpoint === 'mcc.waferLinks') linkCalls.push((req.params as MccBarsParams).from);
+      },
+    }), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    // Before opening BarList, no waferLinks read
+    expect(linkCalls).toHaveLength(0);
+
+    // Opening Scatter alone does not read waferLinks
+    await openPanel('산점도');
+    await act(async () => { vi.advanceTimersByTime(50); });
+    expect(linkCalls).toHaveLength(0);
+
+    // Opening BarList reads waferLinks ONLY for the second chunk (09:30~10:00)
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()?.textContent).toContain('W-SYN-01');
+      expect(listRegion()?.textContent).toContain('L-SYN-1');
+    });
+    expect(linkCalls).toEqual(['2026-09-25T09:30:00']);
+    // Distinguishes wafer, none, and unknown in the same list
+    expect(listRegion()?.textContent).toContain('없음');
+    expect(listRegion()?.textContent).toContain('연결 모름');
+  });
+
+  it('marks no row for a chosen bar outside the range, and marks it again once the range is gone', async () => {
+    load(makeFixture(), { range: '2026-09-25T09:00:00.000~2026-09-25T09:30:00.000' });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    act(() => { plot()!.focus(); });
+    for (const key of ['ArrowRight', 'Enter']) act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true })); });
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('PM1'));
+    expect(listIds()).toEqual(['b-0-0', 'b-0-1', 'b-0-2']);
+    expect(chosenRows()).toEqual([]);
+    act(() => { listRegion()!.querySelector<HTMLButtonElement>('button[aria-label="구간 해제"]')!.click(); });
+    await wait(() => expect(chosenRows()).toEqual(['b-1-0']));
+  });
+
+  it('tells apart source gap (데이터 없음) from empty time', async () => {
+    load(makeFixture({ gapChunk: 1 }), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await openPanel('산점도');
+    await wait(() => {
+      expect(listRegion()?.textContent).toContain('데이터 없음');
+      expect(scatterRegion()?.textContent).toContain('데이터 없음');
+    });
+  });
+
+  it('has no second selection summary under the scatter panel', async () => {
+    load(makeFixture(), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('산점도');
+    await wait(() => {
+      expect(scatterRegion()).not.toBeNull();
+    });
+    expect(scatterRegion()!.querySelector('section[aria-label="선택 요약"]')).toBeNull();
+  });
+});

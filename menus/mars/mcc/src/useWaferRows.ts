@@ -35,13 +35,15 @@ export function useWaferRows(
   anchor?: string,
   menu?: string,
   linkedHighlight = false,
+  extraChunks?: readonly string[],
 ) {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
   const keep = completed?.identity === identity ? completed.keys : noKeys;
   const visitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
+  const extraSet = useMemo(() => new Set(extraChunks), [extraChunks]);
   const wantedId = summary.chunks
-    .filter(({ key }) => enabled || linkedHighlight || key === choice || key === anchor || key === menu)
+    .filter(({ key }) => enabled || linkedHighlight || key === choice || key === anchor || key === menu || extraSet.has(key))
     .map(({ key }) => key)
     .join('\0');
   const wanted = useMemo(() => new Set(wantedId ? wantedId.split('\0') : []), [wantedId]);

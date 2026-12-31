@@ -1,9 +1,10 @@
 import type { ComponentType } from 'react';
 import { mount } from './test-support';
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ChartSpec } from '../AnalysisChart';
+import { I18nProvider } from '@ap/kernel';
+import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 import { itemAt } from '../../itemAt';
@@ -37,6 +38,51 @@ describe('AnalysisChart scatter', () => {
     expect(screen.getByRole('table')).toHaveTextContent('Time (s)');
     expect(screen.getByRole('table')).toHaveTextContent('미측정');
     expect(screen.queryByRole('button', { name: '상세' })).toBeNull();
+  });
+
+  it('hides the selection summary when showSelectionSummary is false and reports clicked point ids via onSelectedChange', async () => {
+    const onSelectedChange = vi.fn();
+    render(
+      <I18nProvider>
+        <AnalysisChart
+          chartId="scatter-no-summary"
+          title="Scatter"
+          unit="s"
+          showSelectionSummary={false}
+          spec={{
+            kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+            selectedId: 'a',
+            onSelectedChange,
+            points: [
+              { id: 'a', x: 1, y: 2, group: 'A' },
+              { id: 'b', x: 4, y: 5, group: 'B' },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+    await screen.findByRole('img');
+    expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 1, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenCalledWith('b');
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenCalledWith('a');
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+    expect(onSelectedChange).toHaveBeenCalledWith(null);
+  });
+
+  it('keeps explicit group colors past four scatter groups without diagnostic', async () => {
+    const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tokens = ['chart-series-1', 'chart-series-2', 'chart-series-5', 'chart-series-4', 'chart-series-3'] as const;
+    mount({
+      kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's', density: 'quiet',
+      groups: tokens.map((color, i) => ({ id: String(i), label: `G${i}`, color })),
+      points: tokens.map((_, i) => ({ id: `p${i}`, group: String(i), x: i + 1, y: i + 1 })),
+    });
+    await screen.findByRole('img');
+    const option = plot.option as { series: { data: { itemStyle: { color: string } }[] }[] };
+    expect(option.series[4]?.data[0]?.itemStyle.color).toBe(readColorToken('chart-series-3'));
+    expect(diagnostic).not.toHaveBeenCalled();
   });
 });
 

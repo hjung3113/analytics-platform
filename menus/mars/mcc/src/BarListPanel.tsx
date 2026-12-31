@@ -1,0 +1,263 @@
+import { memo, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
+import { formatDateTime, formatNumber } from '@ap/contracts';
+import { PlatformDataTable, type PlatformColumn } from '@ap/components';
+import { useI18n, useMessages } from '@ap/kernel';
+import { Button } from '@ap/ui';
+import { MCC_MESSAGES } from './messages';
+import { BAR_LIST_LIMIT, type RangeBarRef, type RangeBarsResult } from './rangeBars';
+import type { MccSummary } from './summary';
+import { MCC_LINK_STATE, type MccWaferVisits } from './waferLinks';
+import type { WaferLinkState } from './waferRows';
+
+type BarListRow = {
+  readonly id: string;
+  readonly startMs: number;
+  readonly startText: string;
+  readonly module: string;
+  readonly motion: string;
+  readonly durationMs: number;
+  readonly durationText: string;
+  readonly wafer: string;
+  readonly waferEmpty: boolean;
+  readonly lot: string;
+  readonly lotEmpty: boolean;
+  readonly ref: RangeBarRef;
+};
+
+export type BarListPanelProps = {
+  readonly result: RangeBarsResult;
+  readonly hasRange: boolean;
+  readonly domain: readonly [number, number];
+  readonly summary: MccSummary;
+  readonly modules: ReadonlyMap<string, MccSummary['modules'][number]>;
+  readonly waferChunks: ReadonlyMap<string, WaferLinkState>;
+  readonly waferDenied: boolean;
+  readonly visits: MccWaferVisits | null;
+  readonly visitsStatus: 'denied' | 'loading' | 'ready' | 'visits-failed';
+  readonly selectedBarId: string | null;
+  readonly ownerKey: string;
+  readonly onSelectBar: (bar: RangeBarRef) => void;
+  readonly onClearRange?: () => void;
+};
+
+function formatClock(ms: number, onlyDay: boolean): string {
+  const iso = new Date(Math.round(ms)).toISOString();
+  return onlyDay ? iso.slice(11, 23) : iso.slice(5, 23).replace('T', ' ');
+}
+
+function formatEdge(ms: number, onlyDay: boolean): string {
+  const iso = new Date(Math.round(ms)).toISOString();
+  return onlyDay ? iso.slice(11, 19) : iso.slice(5, 19).replace('T', ' ');
+}
+
+type MccMessageFn = ReturnType<typeof useMessages<keyof typeof MCC_MESSAGES>>;
+
+function formatDuration(ms: number, m: MccMessageFn, lang: 'ko' | 'en'): string {
+  if (ms >= 60_000) {
+    const minutes = Math.floor(ms / 60_000);
+    const seconds = Math.round((ms % 60_000) / 1000);
+    return m('durationMinutesSeconds', { minutes: formatNumber(minutes, lang), seconds: formatNumber(seconds, lang) });
+  }
+  const sec = ms / 1000;
+  const text = ms > 0 && ms < 1000 ? sec.toFixed(1) : formatNumber(Math.round(sec), lang);
+  return m('durationSeconds', { value: text });
+}
+
+function resolveWaferCells(
+  ref: RangeBarRef,
+  waferChunks: ReadonlyMap<string, WaferLinkState>,
+  waferDenied: boolean,
+  visits: MccWaferVisits | null,
+  visitsStatus: 'denied' | 'loading' | 'ready' | 'visits-failed',
+  m: MccMessageFn,
+): { wafer: string; lot: string; waferEmpty: boolean; lotEmpty: boolean } {
+  if (waferDenied) {
+    const text = m('barCellRefused');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  const state = waferChunks.get(ref.chunkKey);
+  if (state?.status === 'denied') {
+    const text = m('barCellRefused');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  if (!state || state.status === 'loading') {
+    const text = m('barCellLoading');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  if (state.status !== 'ready') {
+    const text = m('barCellFailed');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  const { links } = state;
+  const code = links.state[ref.index];
+  if (code === MCC_LINK_STATE.none) {
+    const text = m('barCellNone');
+    return { wafer: text, lot: text, waferEmpty: true, lotEmpty: true };
+  }
+  if (code === MCC_LINK_STATE.unknown) {
+    const text = m('barCellUnknown');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  if (!visits) {
+    const text = visitsStatus === 'visits-failed' ? m('barCellFailed') : m('barCellLoading');
+    return { wafer: text, lot: text, waferEmpty: false, lotEmpty: false };
+  }
+  const start = links.visitOffset[ref.index] ?? 0;
+  const end = links.visitOffset[ref.index + 1] ?? start;
+  const waferNames = new Set<string>();
+  const lotIds = new Set<string>();
+  let hasUnknownName = false;
+  let hasUnknownLot = false;
+  for (let i = start; i < end; i++) {
+    const visit = visits.visits[links.visitOf[i] ?? -1];
+    if (!visit) continue;
+    if (visit.waferName !== null) waferNames.add(visit.waferName);
+    else hasUnknownName = true;
+    if (visit.lotId !== null) lotIds.add(visit.lotId);
+    else hasUnknownLot = true;
+  }
+  const waferParts = [...waferNames];
+  if (hasUnknownName) waferParts.push(m('barCellNameUnknown'));
+  const lotParts = [...lotIds];
+  if (hasUnknownLot) lotParts.push(m('waferLotUnknown'));
+  return {
+    wafer: waferParts.join(', ') || m('barCellNone'),
+    lot: lotParts.join(', ') || m('barCellNone'),
+    waferEmpty: waferParts.length === 0,
+    lotEmpty: lotParts.length === 0,
+  };
+}
+
+export const BarListPanel = memo(function BarListPanel({
+  result,
+  hasRange,
+  domain,
+  summary,
+  modules,
+  waferChunks,
+  waferDenied,
+  visits,
+  visitsStatus,
+  selectedBarId,
+  ownerKey,
+  onSelectBar,
+  onClearRange,
+}: BarListPanelProps) {
+  const m = useMessages(MCC_MESSAGES);
+  const { lang } = useI18n();
+  const [pressed, setPressed] = useState<{ owner: string; id: string } | null>(null);
+  if (pressed !== null && (pressed.owner !== ownerKey || pressed.id !== selectedBarId)) {
+    setPressed(null);
+  }
+
+  const onlyDay = useMemo(
+    () => formatDateTime(new Date(domain[0])).slice(0, 10) === formatDateTime(new Date(domain[1] - 1)).slice(0, 10),
+    [domain],
+  );
+
+  const columns = useMemo<PlatformColumn<BarListRow>[]>(() => [
+    { id: 'start', header: m('barListColStart'), size: 128, value: row => row.startMs, cell: row => row.startText },
+    { id: 'module', header: m('barListColModule'), size: 104 },
+    { id: 'motion', header: m('barListColMotion'), size: 148 },
+    { id: 'length', header: m('barListColLength'), size: 120, align: 'right', value: row => row.durationMs, cell: row => row.durationText },
+    { id: 'wafer', header: m('barListColWafer'), size: 120, isCellEmpty: row => row.waferEmpty },
+    { id: 'lot', header: m('barListColLot'), size: 100, isCellEmpty: row => row.lotEmpty },
+  ], [m]);
+
+  const rows = useMemo<BarListRow[]>(() => {
+    const listed = result.extraSelected ? [...result.listBars, result.extraSelected] : result.listBars;
+    const modName = (id: string) => modules.get(id)?.name ?? id;
+    return listed.map(ref => {
+      const kind = summary.kinds[ref.kind];
+      const moduleText = kind ? modName(kind.moduleId) : '';
+      const motionText = kind
+        ? kind.route
+          ? `${kind.motion} (${modName(kind.route.fromId)} → ${modName(kind.route.toId)})`
+          : kind.motion
+        : '';
+      const durationMs = Math.max(0, ref.end - ref.start);
+      const linked = resolveWaferCells(ref, waferChunks, waferDenied, visits, visitsStatus, m);
+      return {
+        id: ref.id,
+        startMs: ref.start,
+        startText: formatClock(ref.start, onlyDay),
+        module: moduleText,
+        motion: motionText,
+        durationMs,
+        durationText: formatDuration(durationMs, m, lang),
+        wafer: linked.wafer,
+        waferEmpty: linked.waferEmpty,
+        lot: linked.lot,
+        lotEmpty: linked.lotEmpty,
+        ref,
+      };
+    });
+  }, [result.listBars, result.extraSelected, summary.kinds, modules, waferChunks, waferDenied, visits, visitsStatus, onlyDay, m, lang]);
+
+  const countText = useMemo(() => {
+    const count = formatNumber(result.total, lang);
+    if (hasRange) {
+      const from = formatEdge(result.range[0], onlyDay);
+      const to = formatEdge(result.range[1], onlyDay);
+      return m(result.partial ? 'barPanelRangePartialCount' : 'barPanelRangeCount', { from, to, count });
+    }
+    return m(result.partial ? 'barPanelWholePeriodPartial' : 'barPanelWholePeriod', { count });
+  }, [result.total, result.partial, result.range, hasRange, onlyDay, m, lang]);
+
+  const notes: string[] = [];
+  if (result.readingChunks > 0) notes.push(m('barPanelReadingShort'));
+  if (result.failedChunks > 0) notes.push(m('barPanelFailedShort'));
+  if (result.hasGap) notes.push(m('barPanelHasGap'));
+  if (result.listTruncated) {
+    const limit = formatNumber(BAR_LIST_LIMIT, lang);
+    notes.push(m(result.extraSelected ? 'barListLimitWithSelected' : 'barListLimitNote', { limit }));
+  }
+
+  const emptyText = result.readingChunks > 0
+      ? m('barPanelReading')
+      : result.failedChunks > 0
+        ? m('barPanelFailed')
+        : result.hasGap
+          ? m('barPanelGapEmpty')
+          : m('barPanelEmpty');
+
+  return (
+    <div data-mcc-list-panel="" className="flex h-full min-h-0 flex-col">
+      <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border-subtle px-2.5 py-1 text-xs text-text-secondary">
+        <span className="tabular-nums">{countText}</span>
+        {hasRange && onClearRange && (
+          <Button type="button" variant="ghost" size="icon-xs" aria-label={m('rangeClear')} onClick={onClearRange}>
+            <X className="size-3" aria-hidden />
+          </Button>
+        )}
+        {notes.map((note, idx) => (
+          <span key={idx}>· {note}</span>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">
+        <PlatformDataTable
+          key={ownerKey}
+          title={m('barListTitle')}
+          hideTitle
+          compact
+          ariaLabel={m('barListTitle')}
+          columns={columns}
+          rows={rows}
+          getRowId={row => row.id}
+          preferenceKey="mcc-range-bars"
+          pageSize={BAR_LIST_LIMIT + 1}
+          fill
+          pageOwnedToolbar={{}}
+          activeRowId={selectedBarId}
+          revealRowId={pressed?.id === selectedBarId ? null : selectedBarId}
+          onRowOpen={row => {
+            setPressed({ owner: ownerKey, id: row.id });
+            onSelectBar(row.ref);
+          }}
+          emptyText={emptyText}
+        />
+      </div>
+    </div>
+  );
+});

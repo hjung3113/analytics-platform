@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4922) | @ap/components | `AnalysisChart`에 선택 속성 `showSelectionSummary?: boolean`(기본 `true`)을, `ScatterSpec`에 `onSelectedChange?: (id: string \| null) => void`를 추가하고, 5개 이상 묶음에 명시한 `groups[].color`를 유지한다. | 기존 소비자 변경 없음. 생략하면 이전과 같다. |

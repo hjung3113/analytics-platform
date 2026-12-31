@@ -57,8 +57,8 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     return { point, group };
   });
   const groups = [...groupByKey.values()];
-  if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
-  const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
+  if (groups.length > 4 && groups.slice(4).some(g => g.color === undefined)) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
+  const legend = groups.map((g, i) => ({ label: g.label, color: g.color ?? (i > 3 ? 'chart-remainder' as const : itemAt(fills, i)), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const xNumber = timed ? exactTime : valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
   const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
   const xText = (v: number | null) => v === null ? unknown : valueWithUnit(xNumber(v), spec.xUnit);

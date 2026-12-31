@@ -12,6 +12,9 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, Drop
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
 import { MCC_RANGE_KEY, formatMccRange, parseMccRange } from './range';
 import { RangeControl } from './RangeControl';
+import { BarListPanel } from './BarListPanel';
+import { BarScatterPanel } from './BarScatterPanel';
+import { selectRangeBars } from './rangeBars';
 import { mccKindRowId } from './rowBases';
 import type { CompareBarInput } from './compare/rows';
 import { mcc, type MccSummaryRow } from './endpoints';
@@ -42,7 +45,7 @@ const WAFER_NOTE = {
 } as const;
 const LAST_TWENTY_MINUTES = 20 * 60_000;
 const ComparePanel = lazy(() => import('./compare/ComparePanel'));
-const MCC_PANELS = panelSlots({ source: { role: 'timeline', saved: 'always' }, keep: { query: 'pinned' }, panels: { compare: {} } });
+const MCC_PANELS = panelSlots({ source: { role: 'timeline', saved: 'always' }, keep: { query: 'pinned' }, panels: { compare: {}, bars: {}, scatter: {} } });
 const initialCompare = (): CompareState => ({
   lots: [], out: new Set(), chosen: null, count: 'same-place', sort: null, align: false, minMax: false, mode: 'lot',
 });
@@ -261,11 +264,11 @@ function MccTimeline({
   const setPage = usePlatformSelector(platform => platform.setPage);
   const rawRange = usePageParam(MCC_RANGE_KEY);
   const settledRange = useMemo(() => (rawRange ? parseMccRange(rawRange) : null), [rawRange]);
-  const commitRange = (next: AxisRange | null) => {
+  const commitRange = useCallback((next: AxisRange | null) => {
     const encoded = next ? formatMccRange(next) : null;
     if ((next && encoded === null) || encoded === rawRange) return;
     setPage({ [MCC_RANGE_KEY]: encoded });
-  };
+  }, [rawRange, setPage]);
   const waferOn = basis === 'wafer';
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
@@ -281,6 +284,8 @@ function MccTimeline({
     },
   });
   const compareOpen = panels.open.some(panel => panel.panel === 'compare');
+  const listOpen = panels.open.some(panel => panel.panel === 'bars');
+  const scatterOpen = panels.open.some(panel => panel.panel === 'scatter');
   const [wasOpen, setWasOpen] = useState(compareOpen);
   if (wasOpen !== compareOpen) {
     setWasOpen(compareOpen);
@@ -324,10 +329,24 @@ function MccTimeline({
     setMenuOwner(waferIdentity); setWaferNoticeChunk(undefined); setMenuRead(undefined);
   }
   const highlightUsesLinks = highlights.list.lines.some(line => !line.off && highlightUsesWaferData(line.target.field));
+  const rangeBars = useMemo(
+    () => (listOpen || scatterOpen
+      ? selectRangeBars(summary, parts, settledRange ?? domain, {
+        domainEnd: domain[1],
+        selectedBarId: selected?.id ?? null,
+        selectedLocation: chosen ?? null,
+        collectList: listOpen,
+        collectScatter: scatterOpen,
+      })
+      : null),
+    [listOpen, scatterOpen, summary, parts, settledRange, domain, selected?.id, chosen],
+  );
+  const listChunkKeys = listOpen ? rangeBars?.listChunkKeys : undefined;
   const visits = useCompareVisits(waferOn || highlightOpen || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
+    (listOpen && (listChunkKeys?.length ?? 0) > 0) ||
     (!refused && !!(selected || opening || (compareOpen && compare.lots.length))), readKey, waferIdentity);
   const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity, domain,
-    candidate?.chunk.key, opening?.chunk.key, menuRead ?? waferNoticeChunk, highlightUsesLinks);
+    candidate?.chunk.key, opening?.chunk.key, menuRead ?? waferNoticeChunk, highlightUsesLinks, listChunkKeys);
   const source = useCompareSource(candidate, visits, wafer);
   const original = useCompareSource(opening?.id === candidate?.id ? undefined : opening, visits, wafer);
   const { chunks: waferChunks, denied: waferDenied } = wafer;
@@ -889,7 +908,44 @@ function MccTimeline({
       </li>)}
     </WindowDisclosure>}
   </div>;
-  if (loading && !compareOpen) return <>{status}<LoadingBlock /></>;
+  const jumpToBar = useCallback((
+    bar: { id: string; start: number; end: number },
+    options?: { visitId?: string; row?: string; focusTimeline?: boolean },
+  ) => {
+    retireLotNotice();
+    const focusTimeline = options?.focusTimeline ?? true;
+    const focusIsInTimeline = timelinePlot() && chartHome.current?.contains(document.activeElement);
+    // A focused reveal supersedes the saved stack scroll. If focus is already here, skip its tab handoff.
+    flushSync(() => panels.show('timeline', {
+      ...(focusTimeline && !focusIsInTimeline && { focus: true }),
+      restoreHidden: true, exitMaximize: true,
+    }));
+    const row = options?.row;
+    if (!view.revealBar(bar.id, { by: 'person', step: true, ...(row !== undefined && { row }) })) {
+      const [from, to] = view.get().time ?? domain;
+      const half = (to - from) / 2;
+      const middle = (bar.start + bar.end) / 2;
+      // Match Timeline's reveal threshold for a bar whose placement is still unread.
+      const inView = Math.min(bar.end, to) - Math.max(bar.start, from) >= Math.min(bar.end - bar.start, (to - from) / 50);
+      view.set({ ...(row !== undefined && { topRowId: row }), ...(inView ? {} : { time: [middle - half, middle + half] as const }) }, { by: 'person' });
+    }
+    setBarChoice({
+      bar: {
+        id: bar.id,
+        revision: summary.revision,
+        start: Math.max(bar.start, domain[0]),
+        ...(options?.visitId !== undefined && { visitId: options.visitId }),
+      },
+      lineStarts: new Map(),
+    });
+    if (focusTimeline) timelinePlot()?.focus();
+  }, [panels, view, domain, summary.revision, setBarChoice]);
+  const selectBarFromPanel = useCallback(
+    (bar: { id: string; start: number; end: number }) => jumpToBar(bar, { focusTimeline: false }),
+    [jumpToBar],
+  );
+  const clearPanelRange = useCallback(() => commitRange(null), [commitRange]);
+  if (loading && !compareOpen && !listOpen && !scatterOpen) return <>{status}<LoadingBlock /></>;
   const chart = <MccChart home={setChartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
     renderTimeline={pending => loading ? <LoadingBlock /> : noMotions
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
@@ -897,7 +953,7 @@ function MccTimeline({
           paint={painted?.paint ?? layers.timeline.paint} toolbarStart={toolbarStart} barActions={barActions} selectionActions={highlightLine}
           range={settledRange} onRangeSettle={commitRange} rangeSnap="bars"
           onSelectBar={chooseBar}
-          keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
+          keepSelectedRowOnResize={compareOpen || listOpen || scatterOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
     {highlightOpen && <HighlightWindow
       area={panelArea}
       geometry={highlightGeometry}
@@ -989,26 +1045,40 @@ function MccTimeline({
                 jumpRow={jumpRow}
                 missingRowReason={waferOn && visits.status !== 'ready'
                   ? (visits.status === 'visits-failed' ? m('waferVisitsFailed') : c('loading')) : c('jumpMissing')}
-                onJump={(bar, visitId, row) => {
-                  retireLotNotice();
-                  const focusIsInTimeline = timelinePlot() && chartHome.current?.contains(document.activeElement);
-                  // A focused reveal supersedes the saved stack scroll. If focus is already here, skip its tab handoff.
-                  flushSync(() => panels.show('timeline', {
-                    ...(!focusIsInTimeline && { focus: true }),
-                    restoreHidden: true, exitMaximize: true,
-                  }));
-                  if (!view.revealBar(bar.id, { by: 'person', step: true, row })) {
-                    const [from, to] = view.get().time ?? domain;
-                    const half = (to - from) / 2;
-                    const middle = (bar.start + bar.end) / 2;
-                    // Match Timeline's reveal threshold for a bar whose placement is still unread.
-                    const inView = Math.min(bar.end, to) - Math.max(bar.start, from) >= Math.min(bar.end - bar.start, (to - from) / 50);
-                    view.set({ topRowId: row, ...(inView ? {} : { time: [middle - half, middle + half] as const }) }, { by: 'person' });
-                  }
-                  setBarChoice({ bar: { id: bar.id, revision: summary.revision, start: Math.max(bar.start, domain[0]), visitId }, lineStarts: new Map() });
-                  timelinePlot()?.focus();
-                }} />
+                onJump={(bar, visitId, row) => jumpToBar(bar, { visitId, row, focusTimeline: true })} />
             </Suspense>,
+      },
+      bars: {
+        title: MCC_MESSAGES.barListTitle, placement: { below: 45 },
+        render: () => rangeBars && <BarListPanel
+          result={rangeBars}
+          hasRange={settledRange !== null}
+          domain={domain}
+          summary={summary}
+          modules={modules}
+          waferChunks={waferChunks}
+          waferDenied={denied || refused}
+          visits={visits.visits}
+          visitsStatus={visits.status}
+          selectedBarId={selected?.id ?? null}
+          ownerKey={`${owner}:${readKey}`}
+          onSelectBar={selectBarFromPanel}
+          onClearRange={clearPanelRange}
+        />,
+      },
+      scatter: {
+        title: MCC_MESSAGES.scatterTitle, placement: { below: 45 },
+        render: () => rangeBars && <BarScatterPanel
+          result={rangeBars}
+          hasRange={settledRange !== null}
+          domain={domain}
+          summary={summary}
+          modules={modules}
+          paint={layers.timeline.paint}
+          view={view}
+          selectedBarId={selected?.id ?? null}
+          onSelectBar={selectBarFromPanel}
+        />,
       } },
     })} />
   </>;

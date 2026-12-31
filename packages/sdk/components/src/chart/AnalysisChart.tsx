@@ -25,6 +25,7 @@ import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImag
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapSlots, heatmapVisibleReading, type ChartRow } from './analysisChartData';
+import { rowKey } from './analysisChartShared';
 import { AbsentKey } from './AbsentKey';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
@@ -139,6 +140,8 @@ export type ScatterSpec = ChartReferenceOptions & {
   /** Display text for a non-null y reading, without its unit. The x reading and the bounds keep the chart's own digits; status and CSV stay raw. */
   valueFormat?: (v: number) => string;
   selectedId?: string | null;
+  /** Selection only, separate from Details. Clicking a point reports its id; Reset reports null. */
+  onSelectedChange?: (id: string | null) => void;
   /** Opt-in calmer dense scatter; table, CSV and summary remain unchanged. */
   density?: 'default' | 'quiet';
   groups?: { id: string; label: string; color?: ThemeColorToken }[];
@@ -239,6 +242,8 @@ export type AnalysisChartProps = ChartChromeOptions & {
   height?: number; size?: ChartSize; emptyText?: string; spec: Exclude<ChartSpec, ScatterSpec> | (ScatterSpec & { xType?: undefined }) | TimeScatterSpec;
   /** Overrides the default empty text in the plot body and hides the legend while shown. */
   emptyContent?: ReactNode;
+  /** Shows the selection summary strip below the chart (default true). Pass false when an owning surface already summarizes the selection. */
+  showSelectionSummary?: boolean;
   /**
    * Controls the displayed selection. Keep the opaque keys from onChange and return them unchanged.
    * Omit keys to follow the spec's initial selection, or pass [] to clear it. A set with a missing mark
@@ -508,7 +513,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     changeSelection(() => []);
     setTablePick(TABLE_PICK_NONE);
     if (brushable) clearBrush(chart.current, { silent: bound });
-    if (spec.kind === 'donut') spec.onSelectedChange?.(null);
+    if (spec.kind === 'donut' || spec.kind === 'scatter') spec.onSelectedChange?.(null);
   };
   const toggle = (key: string, source: 'plot' | 'table', commit?: NonNullable<AnalysisChartProps['markSelection']>['onChange']) => {
     if (spec.kind === 'heatmap') setTablePick(source === 'table' && canPreferTableSelection ? TABLE_PICK_PENDING : TABLE_PICK_NONE);
@@ -516,6 +521,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       const next = activeSet.has(key) ? [] : [key];
       changeSelection(() => next);
       spec.onSelectedChange?.(next.length ? spec.slices.find(slice => JSON.stringify(['slice', slice.id]) === key)?.id ?? null : null);
+      return;
+    }
+    if (spec.kind === 'scatter' && spec.onSelectedChange) {
+      const pointId = spec.points.find(point => rowKey('scatter', point.id) === key)?.id ?? null;
+      if (spec.selectedId === undefined) changeSelection(() => (pointId === null ? [] : [key]));
+      spec.onSelectedChange(pointId);
       return;
     }
     changeSelection(previous => {
@@ -892,8 +903,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {hasKeys && chrome === 'minimal' && kindLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
+  const showSelectionSummary = p.showSelectionSummary !== false;
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
-  return <section ref={chartRoot} {...fillChosen(size === 'fill' && chrome === 'standard' && !nothingSelected)} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
+  return <section ref={chartRoot} {...fillChosen(size === 'fill' && chrome === 'standard' && showSelectionSummary && !nothingSelected)} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
@@ -1008,7 +1020,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       </ChartLegendLayout>
       {roundingNote && <p className="px-2 py-0.5 text-xs text-text-secondary">{roundingNote}</p>}
       <ChartGestureHint compact={compactChrome} hint={gestureHint} hidden={fit?.hints === 0} />
-      {!preview && selectionEnabled && !followingEmptyChart && <section {...(nothingSelected ? fillPart('quiet') : !inlineSummaryDetail && summaryDetails.length > 0 ? fillPart('extra-host') : undefined)} onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(nothingSelected && fit?.quiet === false) && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'), nothingSelected && fit?.quiet === false && 'sr-only')}>
+      {!preview && showSelectionSummary && selectionEnabled && !followingEmptyChart && <section {...(nothingSelected ? fillPart('quiet') : !inlineSummaryDetail && summaryDetails.length > 0 ? fillPart('extra-host') : undefined)} onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(nothingSelected && fit?.quiet === false) && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'), nothingSelected && fit?.quiet === false && 'sr-only')}>
         {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
           : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key} {...fillPart('extra')} hidden={fit?.extra === false}>{content}</p>)}</>}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}

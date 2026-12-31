@@ -50,7 +50,8 @@ boxPlot은 호출자가 계산한 통계를 받으며 min/max는 수염 끝점�
 
 **sankey (Decided, #4525):** [생키 옵션](16-05-sankey-options.md)이 입력 형식, 값의 규칙, 나누기·묶기·접기, 선택을 정한다.
 
-- `ScatterSpec.selectedId`: 그려진 점 선택. 클릭·초기화·Brush 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지.
+- `ScatterSpec.selectedId`: 그려진 점 선택. 클릭·초기화·Brush 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지. `onSelectedChange?: (id: string | null) => void`를 넘기면 점 클릭은 해당 `id`를, 초기화는 `null`을 알리고 `selectedId`가 주어진 동안 외부 선택을 그대로 따른다. 5개 이상 묶음이라도 `groups[].color`를 명시하면 그 색을 유지하고 진단 경고를 내지 않는다.
+- `AnalysisChartProps.showSelectionSummary?: boolean`: 기본 `true`. 상위 표면이 이미 선택 요약을 보여 줄 때 `false`로 차트 아래 선택 요약 줄을 숨긴다.
 - `BoxPlotSpec.selectedId`: 그려진 그룹 선택. 클릭·초기화 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지.
 - `ParetoSpec.selectedId`: 그려진 원본 항목 선택. 클릭·초기화 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지.
 - `HistogramSpec.yMax` fixes the count-axis maximum when the bins describe a subset of a common population. Set `markContinuity` with stable bin edges to retain marks between snapshots. Counts draw at their final value on the next paint. A changed bin series or zoom policy uses the ordinary chart replacement rules.
