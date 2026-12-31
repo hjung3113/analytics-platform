@@ -2,7 +2,7 @@
 // paging control itself can hold focus. With focus it stays there, unavailable, until focus leaves it; without focus it
 // leaves at once.
 import { fromConfirmed } from '../../../../../lib/query/use-read';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const peers = vi.hoisted(() => {
@@ -75,5 +75,22 @@ describe('AddVocModal paging control (#5131)', () => {
       expect(done === null).toBe(true);
       expect(more.isConnected).toBe(false);
     }
+  });
+
+  it('does not keep the place of a finished pager for another search', async () => {
+    const props = { open: true, clusterId: 'cluster-1', writeTarget: fromConfirmed({}, () => 'cluster-1'), onClose: vi.fn() };
+    const { rerender } = render(<AddVocModal {...props} />);
+    const place = () => screen.getByTestId('add-voc-modal').querySelector('div[aria-hidden="true"]');
+    screen.getByRole('button', { name: '더 불러오기' }).focus();
+    peers.hasNextPage = false;
+    rerender(<AddVocModal {...props} />);
+    const search = screen.getByRole('searchbox');
+    act(() => { search.focus(); });
+    expect(place()).not.toBeNull();
+
+    fireEvent.change(search, { target: { value: '없는 제목' } });
+
+    await waitFor(() => expect(place()).toBeNull());
+    expect(search).toHaveFocus();
   });
 });

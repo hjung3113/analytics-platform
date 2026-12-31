@@ -231,6 +231,7 @@ test('마지막 쪽까지 불러온 뒤 처음 누른 «추가»가 헛눌리지
   await drawer.getByRole('button', { name: 'VOC 추가', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'VOC 추가' });
   const more = dialog.getByRole('button', { name: '더 불러오기' });
+  const button = (await more.elementHandle())!;
   await more.click();
   await expect(dialog.getByText('샘플 후보 25', { exact: false })).toHaveCount(1);
   await expect(more).toBeFocused();
@@ -245,6 +246,6 @@ test('마지막 쪽까지 불러온 뒤 처음 누른 «추가»가 헛눌리지
   await page.mouse.up();
 
   await expect.poll(() => added).toEqual([CANDIDATES[2].voc_id]);
-  await expect(more).toHaveCount(0);
+  expect(await button.evaluate(node => node.isConnected)).toBe(false);
   await evidence(page, testInfo, 'load-more-first-press');
 });
