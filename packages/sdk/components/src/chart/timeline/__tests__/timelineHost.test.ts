@@ -485,6 +485,7 @@ it('C2: snap session keeps last valid draft when returning to press point, and r
   ]);
   const snap = {
     enabled: () => true,
+    altFrees: () => true,
     point: (x: number) => points.get(x) ?? null,
     show: (a: string | null, m: string | null) => { shown.push([a, m]); },
   };
@@ -518,6 +519,7 @@ it('C4: destroying a host during a snap drag clears the overlay immediately and 
       beginWheel: () => owner.begin('wheel') ?? false, endWheel: () => owner.end('wheel'), endKey: owner.endKey,
       snap: {
         enabled: () => true,
+        altFrees: () => true,
         point: x => ({ rawTime: x * 10, hit: { time: x * 10, mark: `m-${x}` } }),
         show: (a, m) => { shown.push([a, m]); },
       },
@@ -529,7 +531,6 @@ it('C4: destroying a host during a snap drag clears the overlay immediately and 
   point('pointermove', 260);
   flush();
   expect(overlay.hidden).toBe(false);
-  expect(host.snapping()).toBe(true);
 
   queue.clear();
   host.destroy();

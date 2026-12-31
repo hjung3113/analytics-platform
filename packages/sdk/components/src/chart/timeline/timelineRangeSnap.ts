@@ -25,6 +25,8 @@ export type SnapDraft<M> = { range: [number, number]; marks: readonly [M | null,
 /** What the scene gives the host for bar-edge snapping; `M` stays opaque to the host. */
 export type TimelineRangeSnap<M = unknown> = {
   enabled: () => boolean;
+  /** Whether holding Alt lets the ends go free: not where Alt is part of the range drag itself. */
+  altFrees: () => boolean;
   /** Resolves one pointer position from the single current drawn frame. Returns null if no frame is drawn. */
   point: (clientX: number, clientY: number, snap: boolean) => SnapPoint<M> | null;
   show: (anchor: M | null, moving: M | null) => void;
@@ -54,7 +56,6 @@ export function resolveSnapDraft<M>(anchor: SnapAnchor<M>, moving: SnapPoint<M>)
 }
 
 export type SnapSession<M> = {
-  readonly anchorTime: number;
   move: (clientX: number, clientY: number, altHeld: boolean) => [number, number] | null;
   release: (clientX: number, clientY: number, altHeld: boolean) => [number, number] | null;
   end: () => void;
@@ -66,7 +67,8 @@ export function createSnapSession<M>(
   onDraft: (range: [number, number]) => void,
   during: <T>(run: () => T) => T,
 ): SnapSession<M> | null {
-  const first = snap.point(press.clientX, press.clientY, !press.altHeld);
+  const altFrees = snap.altFrees();
+  const first = snap.point(press.clientX, press.clientY, !(altFrees && press.altHeld));
   if (!first) return null;
   const anchor: SnapAnchor<M> = {
     rawTime: first.rawTime,
@@ -81,7 +83,7 @@ export function createSnapSession<M>(
   let ended = false;
 
   function apply(clientX: number, clientY: number, alt: boolean): [number, number] | null {
-    const moving = snap.point(clientX, clientY, !alt);
+    const moving = snap.point(clientX, clientY, !(altFrees && alt));
     if (!moving) return null;
     const next = resolveSnapDraft(anchor, moving);
     if (!next) return null;
@@ -105,11 +107,12 @@ export function createSnapSession<M>(
     }
   }
 
-  window.addEventListener('keydown', onAlt, true);
-  window.addEventListener('keyup', onAlt, true);
+  if (altFrees) {
+    window.addEventListener('keydown', onAlt, true);
+    window.addEventListener('keyup', onAlt, true);
+  }
 
   return {
-    anchorTime: anchor.time,
     move(clientX, clientY, alt) {
       moved = true;
       lastX = clientX;

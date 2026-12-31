@@ -24,7 +24,7 @@ function stateOf(revision: string, domain: Period, row = 'row'): TimelineState {
   const data: TimelineState['data'] = { revision, domain: [...domain], chunks: [] };
   return {
     data, layout: layoutTimeline(data, { rows: [{ id: row, label: 'Row' }], placements: new Map() }),
-    paint: { palette: [], colorOf: new Map() }, nameOf: () => 'Row', headings: [],
+    paint: { palette: [], colorOf: new Map() }, nameOf: () => 'Row', snapLabels: { start: 'Start', end: 'End' }, altFreesSnap: true, headings: [],
     headingTexts: () => ({ count: '', toggle: '' }), onFold: () => {},
     selectedId: null, range: null, overlays: [], height: 120, leastSpan: undefined,
     emptyTimes: [], emptyNames: { loading: '', gap: '', failed: '' },

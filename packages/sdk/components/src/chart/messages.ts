@@ -282,6 +282,11 @@ export const CHART_MESSAGES = {
     ko: 'Shift+←→: 구간 끝 이동',
     en: 'Shift+←→: Move range end',
   },
+  timelineHelpSnap: {
+    ko: '구간을 끌면 양끝이 가까운 막대의 시작이나 끝에 붙음',
+    en: 'A dragged range attaches to a nearby bar start or end',
+  },
+  timelineHelpSnapAlt: { ko: 'Alt를 누르고 있으면 붙지 않음', en: 'Hold Alt to drag freely' },
   timelineHelpEscape: {
     ko: 'Esc: 끌기 취소 또는 막대 선택 해제',
     en: 'Esc: Cancel drag or clear bar selection',

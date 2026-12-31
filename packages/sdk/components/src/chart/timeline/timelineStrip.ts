@@ -178,12 +178,13 @@ export function lineBox(frame: StripFrame, row: number, line: number, lines: num
 /** Split a group only while each line can keep its minimum height. */
 export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHeight / lines >= LEAST_LINE;
 
+/** Device px for 1 ms. A place is always `(time - from) * scale`: another order of the same sum can fall in the column beside it. */
+const scaleOf = ([from, to]: readonly [number, number], columns: number) => columns / (to - from);
+
 /**
  * The device px a bar covers inside the plot; `to` is not included. At either edge a touching bar keeps the least width of a mark.
  * One wide enough ends a px early so that the next is seen to begin.
  */
-/** Device px for 1 ms. A place is always `(time - from) * scale`: another order of the same sum can fall in the column beside it. */
-const scaleOf = ([from, to]: readonly [number, number], columns: number) => columns / (to - from);
 export function barSpan({ view, columns: plot, dpr, viewOrigin = 0 }: StripFrame, start: number, end: number) {
   start -= viewOrigin; end -= viewOrigin;
   if (start > view[1] || end < view[0]) return null;

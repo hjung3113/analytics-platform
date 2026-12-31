@@ -578,7 +578,6 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
         );
         if (session) {
           held.snap = session;
-          held.time = session.anchorTime;
         }
       }
       if (ownsView(held)) {
@@ -771,8 +770,6 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     savedTime: () => savedTime,
     /** Whether a drag is under way. */
     dragging: () => drag !== null,
-    /** Whether a snap session is active. */
-    snapping: () => drag?.snap !== undefined,
     showAll: () => setView(null),
     setBrush(next: TimelineBrush | null) {
       const last = brush; brush = next;

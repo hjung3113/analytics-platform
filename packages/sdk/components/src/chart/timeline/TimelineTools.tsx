@@ -7,12 +7,12 @@ import { CHART_MESSAGES } from '../messages';
 import { chartActionById, type ChartActionId } from '../input/chartActions';
 import { bindingLabel, VIEW_UNDO_BINDING } from '../input/chartBinding';
 import type { ChartKeymap } from '../input/chartKeymap';
-import { overviewKeyLabels } from './timelineKeys';
+import { altFreesSnap, overviewKeyLabels } from './timelineKeys';
 
 type ToolAction = 'time.zoomIn' | 'time.zoomOut' | 'view.all' | 'rows.taller' | 'rows.shorter' | 'undo';
 type Language = 'ko' | 'en';
 
-export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark }: { keymap: ChartKeymap; lang: Language; descriptionId: string; overview: boolean; timeMark?: boolean }) {
+export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark, rangeSnap }: { keymap: ChartKeymap; lang: Language; descriptionId: string; overview: boolean; timeMark?: boolean; rangeSnap?: 'bars' }) {
   const m = useMessages(CHART_MESSAGES);
   const line = (...ids: ChartActionId[]) => ids.flatMap(id => {
     const binding = keymap.bindings.get(id);
@@ -24,6 +24,7 @@ export function TimelineHelp({ keymap, lang, descriptionId, overview, timeMark }
   const groups = [
     { heading: m('timelineHelpMouse'), lines: [
       line('time.zoom'), line('rows.zoom'), line('both.zoom'), line('time.pan'), line('range.pick', 'view.drag'),
+      rangeSnap ? [m('timelineHelpSnap'), altFreesSnap(keymap) ? m('timelineHelpSnapAlt') : ''].filter(Boolean).join(' · ') : '',
       m('timelineHelpTimeAxis'), timeMark ? m('timelineMarkMouse') : '', m('timelineHelpRowNames'), m('timelineHelpDoubleClick'),
       overview ? m('timelineOverviewMouse', { strip: m('timelineOverview') }) : '',
     ] },

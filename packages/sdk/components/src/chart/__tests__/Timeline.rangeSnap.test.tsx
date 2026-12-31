@@ -171,7 +171,7 @@ function overlayTexts(overlay: HTMLCanvasElement) {
 }
 
 describe('Timeline rangeSnap', () => {
-  it('Rule 1: omitted rangeSnap preserves existing unsnapped behaviour and adds no button', () => {
+  it('omitted rangeSnap preserves existing unsnapped behaviour and adds no button', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay, container } = renderTimeline({ onRangeChange });
     expect(container.querySelectorAll('button').length).toBeGreaterThan(0);
@@ -186,7 +186,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
   });
 
-  it('Rule 3 & 5: snaps within 8 CSS px to exact unrounded bar numbers, not beyond 8 px or outside rows', () => {
+  it('snaps within 8 CSS px to exact unrounded bar numbers, not beyond 8 px or outside rows', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -212,7 +212,7 @@ describe('Timeline rangeSnap', () => {
     expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_A_END]);
   });
 
-  it('Rule 3: does not attach in the right rowValues column', () => {
+  it('does not attach in the right rowValues column', () => {
     const onRangeChange = vi.fn();
     const rowValues = { name: 'Total', of: new Map([['r0', { text: '10' }], ['r1', { text: '20' }]]) };
     // With 144px right column: plotWidth = 600 - 176 - 144 = 280px.
@@ -225,7 +225,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', 500, 10);
   });
 
-  it('Rule 4: anchor is fixed at press in pressed row; moving end follows hovered row; short press stays plain press', () => {
+  it('anchor is fixed at press in pressed row; moving end follows hovered row; short press stays plain press', () => {
     const onRangeChange = vi.fn();
     const onSelectBar = vi.fn();
     const { dataCanvas, overlay } = renderTimeline({ rangeSnap: 'bars', onRangeChange, onSelectBar });
@@ -249,7 +249,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 153, 10);
   });
 
-  it('Rule 5: if both ends would become the same time, moving end keeps pointer time', () => {
+  it('if both ends would become the same time, moving end keeps pointer time', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -260,7 +260,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 45, 10);
   });
 
-  it('Rule 6: Alt disables snap at press and mid-drag without pointer move, prevents menu bar, and respects Alt+Drag binding', () => {
+  it('Alt disables snap at press and mid-drag without pointer move, prevents menu bar, and respects Alt+Drag binding', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -283,7 +283,8 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 153, 10, { altKey: true });
   });
 
-  it('Rule 6: does not take over a user binding on Alt+Drag', async () => {
+  /** A timeline of a person who set their own chart keys. */
+  async function withKeys(own: Record<string, string>) {
     const onRangeChange = vi.fn();
     const registry = createRegistry({
       spaces: [testSpace({ homeMenuId: 'first' })],
@@ -291,7 +292,7 @@ describe('Timeline rangeSnap', () => {
       menus: [testMenu({ id: 'first', path: '/mars/first' })],
     });
     const session = testSession(['platform:view']);
-    const values = { chartKeys: { v: 1, set: 'ctrl', own: { 'view.drag': 'Alt+Drag' } } };
+    const values = { chartKeys: { v: 1, set: 'ctrl', own } };
     const adapter = testAdapter({
       session: () => session,
       readPreferences: async () => ({ outcome: 'ok', data: { values, importedAt: '2026-11-01T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' }),
@@ -312,13 +313,39 @@ describe('Timeline rangeSnap', () => {
       });
     }
     flush();
+    return { onRangeChange, dataCanvas, container: rendered.container };
+  }
+
+  it('does not take over a user binding on Alt+Drag', async () => {
+    const { onRangeChange, dataCanvas } = await withKeys({ 'view.drag': 'Alt+Drag' });
     pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10, { altKey: true });
     pointer(dataCanvas, 'pointermove', GUTTER + 153, 10, { altKey: true });
     pointer(dataCanvas, 'pointerup', GUTTER + 153, 10, { altKey: true });
     expect(onRangeChange).not.toHaveBeenCalled();
   });
 
-  it('Rule 7: keyboard range (Shift+ArrowRight) and controlled range do not attach', () => {
+  it('attaches both ends where Alt+Drag itself is the range drag, whether or not Alt is still down', async () => {
+    const { onRangeChange, dataCanvas } = await withKeys({ 'range.pick': 'Alt+Drag' });
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10, { altKey: true });
+    pointer(dataCanvas, 'pointermove', GUTTER + 153, 10, { altKey: true });
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_START]);
+    fireEvent.keyUp(window, { key: 'Alt' });
+    pointer(dataCanvas, 'pointerup', GUTTER + 153, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_START]);
+  });
+
+  it('the help says that a range attaches and how to drag freely, only where that holds', async () => {
+    const attaches = '구간을 끌면 양끝이 가까운 막대의 시작이나 끝에 붙음', freely = 'Alt를 누르고 있으면 붙지 않음';
+    expect(renderTimeline().container.textContent).not.toContain(attaches);
+    cleanup();
+    expect(renderTimeline({ rangeSnap: 'bars' }).container.textContent).toContain(`${attaches} · ${freely}`);
+    cleanup();
+    const { container } = await withKeys({ 'range.pick': 'Alt+Drag' });
+    expect(container.textContent).toContain(attaches);
+    expect(container.textContent).not.toContain(freely);
+  });
+
+  it('keyboard range (Shift+ArrowRight) and controlled range do not attach', () => {
     const onRangeChange = vi.fn();
     const { container } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
     const plot = container.querySelector('section[tabindex="0"]') as HTMLElement;
@@ -329,7 +356,7 @@ describe('Timeline rangeSnap', () => {
     expect(to).toBeCloseTo(424 * S / 20, 3);
   });
 
-  it('Rule 8: shows both «시작»/«끝» (ko & en) on overlay inside plot, clears on end, and does not redraw data layer', () => {
+  it('shows both «시작»/«끝» (ko & en) on overlay inside plot, clears on end, and does not redraw data layer', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay } = renderTimeline({ rangeSnap: 'bars', onRangeChange }, { lang: 'ko' });
     const dataDrawsBefore = (logs.get(dataCanvas) ?? []).length;
@@ -397,7 +424,7 @@ describe('Timeline rangeSnap', () => {
     expect(overlayTexts(overlay)).toHaveLength(0);
   });
 
-  it('Rule 8 (en): renders English Start / End snap labels', () => {
+  it('renders English Start / End snap labels', () => {
     const { dataCanvas, overlay } = renderTimeline({ rangeSnap: 'bars' }, { lang: 'en' });
     pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
     logs.get(overlay)!.length = 0;
@@ -407,7 +434,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 223, 10);
   });
 
-  it('Rule 9: when data arrives during drag, first end keeps its time and its outline goes when its bar is gone', () => {
+  it('when data arrives during drag, first end keeps its time and its outline goes when its bar is gone', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay, rerender } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -482,7 +509,7 @@ describe('Timeline rangeSnap', () => {
     expect(overlayTexts(overlay)).toHaveLength(0);
   });
 
-  it('Rule 8: clamps snap edge labels inside plot bounds at extreme left, right, and top edges', () => {
+  it('clamps snap edge labels inside plot bounds at extreme left, right, and top edges', () => {
     const edgeChunk: TimelineChunk = {
       key: 'edge',
       from: 0,
@@ -513,7 +540,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 422, 4);
   });
 
-  it('C1: stationary release commits the last preview draft even after data updates under the pointer', () => {
+  it('stationary release commits the last preview draft even after data updates under the pointer', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, rerender } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -549,7 +576,7 @@ describe('Timeline rangeSnap', () => {
     expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
   });
 
-  it('C2: threshold-crossing drag never publishes an empty range when raw moving time equals snapped anchor', () => {
+  it('threshold-crossing drag never publishes an empty range when raw moving time equals snapped anchor', () => {
     const onRangeChange = vi.fn();
     const exactChunk: TimelineChunk = {
       key: 'k',
@@ -588,7 +615,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 40, 10);
   });
 
-  it('C3: uses the single drawn frame for time, reach, rows and bars after a mid-drag zoom', () => {
+  it('uses the single drawn frame for time, reach, rows and bars after a mid-drag zoom', () => {
     const onRangeChange = vi.fn();
     let handle!: TimelineView;
     function Harness() {
@@ -641,7 +668,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 220, 10);
   });
 
-  it('C4: controlled rerender mid-drag still clears snap overlay on release, and prop change counts from next press', () => {
+  it('controlled rerender mid-drag still clears snap overlay on release, and prop change counts from next press', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay, rerender } = renderTimeline({
       rangeSnap: 'bars',
@@ -692,7 +719,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
   });
 
-  it('C5: occluded bar in a 4px row does not attach when another bar owns its edge pixels', () => {
+  it('occluded bar in a 4px row does not attach when another bar owns its edge pixels', () => {
     const onRangeChange = vi.fn();
     const occChunk: TimelineChunk = {
       key: 'occ',
@@ -762,7 +789,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 78, 4);
   });
 
-  it('C6: missing anchor plus selectedId does not rescan the dataset on every pointer move', () => {
+  it('missing anchor plus selectedId does not rescan the dataset on every pointer move', () => {
     const count = 400;
     let idCalls = 0;
     const makeChunk = (includeAnchor: boolean): TimelineChunk => {
@@ -833,7 +860,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 180, 10);
   });
 
-  it('C7: AltGraph key event is not consumed as bare Alt and does not alter the range', () => {
+  it('AltGraph key event is not consumed as bare Alt and does not alter the range', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
 
@@ -850,7 +877,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
   });
 
-  it('C8: two snap tags at the plot border never overlap each other or leave the plot', () => {
+  it('two snap tags at the plot border never overlap each other or leave the plot', () => {
     const tinyChunk: TimelineChunk = {
       key: 'tiny',
       from: 0,
@@ -892,7 +919,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 6, 10);
   });
 
-  it('C2: returning to the exact press point keeps the last valid draft, and releasing with no valid draft publishes nothing', () => {
+  it('returning to the exact press point keeps the last valid draft, and releasing with no valid draft publishes nothing', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay } = renderTimeline({
       rangeSnap: 'bars',
@@ -927,7 +954,7 @@ describe('Timeline rangeSnap', () => {
     expect(onRangeChange).not.toHaveBeenCalled();
   });
 
-  it('C5: narrow subpixel bar [100800, 101400] beside 101700 in 4px row owns its visible end edge', () => {
+  it('narrow subpixel bar [100800, 101400] beside 101700 in 4px row owns its visible end edge', () => {
     const onRangeChange = vi.fn();
     const narrowChunk: TimelineChunk = {
       key: 'n',
@@ -979,7 +1006,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 180, 2);
   });
 
-  it('C5: adding an emphasized cover over a held bar hides its retained marks while keeping the chosen range', () => {
+  it('adding an emphasized cover over a held bar hides its retained marks while keeping the chosen range', () => {
     const onRangeChange = vi.fn();
     const shortChunk: TimelineChunk = {
       key: 'c',
@@ -1096,7 +1123,7 @@ describe('Timeline rangeSnap', () => {
     };
   }
 
-  it('C5: a start whose place is a column to the last bit goes by the same sum as the painter', () => {
+  it('a start whose place is a column to the last bit goes by the same sum as the painter', () => {
     const { onRangeChange, data, hold, tags } = lowRow({ span: 1078, bars: [[535, 536, 0], [539, 600, 0], [540, 620, 1]] });
     flush();
     for (const covered of [true, false]) {
@@ -1143,7 +1170,7 @@ describe('Timeline rangeSnap', () => {
     expect(Number(outline![1]) + Number(outline![3]) + 1).toBeLessThanOrEqual(GUTTER + 424);
   });
 
-  it('C5: a start painted before its rounded column attaches, and keeps its mark when a cover comes over the rest', () => {
+  it('a start painted before its rounded column attaches, and keeps its mark when a cover comes over the rest', () => {
     const onRangeChange = vi.fn();
     const shortChunk: TimelineChunk = {
       key: 'c',
@@ -1229,7 +1256,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 70, 2);
   });
 
-  it('C5: bar cut by the left plot border attaches only to its visible end edge', () => {
+  it('bar cut by the left plot border attaches only to its visible end edge', () => {
     const onRangeChange = vi.fn();
     const cutChunk: TimelineChunk = {
       key: 'cut',
@@ -1281,7 +1308,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 50, 10);
   });
 
-  it('C10: without rangeSnap, a controlled range update during a drag paints the controlled range immediately', () => {
+  it('without rangeSnap, a controlled range update during a drag paints the controlled range immediately', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay, rerender } = renderTimeline({
       range: [10_000, 20_000],
@@ -1326,7 +1353,7 @@ describe('Timeline rangeSnap', () => {
     expect(onRangeChange).toHaveBeenLastCalledWith([44 * S, 203 * S]);
   });
 
-  it('C9: active snap session keeps its translated tags even after rangeSnap is turned off mid-drag', () => {
+  it('active snap session keeps its translated tags even after rangeSnap is turned off mid-drag', () => {
     const onRangeChange = vi.fn();
     const { dataCanvas, overlay, rerender } = renderTimeline({
       rangeSnap: 'bars',
@@ -1360,7 +1387,7 @@ describe('Timeline rangeSnap', () => {
     pointer(dataCanvas, 'pointerup', GUTTER + 152, 10);
   });
 
-  it.each(['bars', undefined] as const)('C4: replacing Timeline.view during a drag with rangeSnap %s clears at once only what the snap drew', rangeSnap => {
+  it.each(['bars', undefined] as const)('replacing Timeline.view during a drag with rangeSnap %s clears at once only what the snap drew', rangeSnap => {
     const onRangeChange = vi.fn();
     function Harness({ second }: { second: boolean }) {
       const viewA = useTimelineView();

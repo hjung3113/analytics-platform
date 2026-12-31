@@ -108,7 +108,8 @@ export type TimelineState = {
   keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null;
   rangeSnap?: 'bars';
-  snapLabels?: { start: string; end: string };
+  /** The words on the ends of a snapped range. */ snapLabels: { start: string; end: string };
+  /** Alt lets the ends of a snapped range go free. */ altFreesSnap: boolean;
   overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
   formatTick: ((time: number) => string) | undefined;
@@ -646,31 +647,30 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const own = window ? null : edgeColumns(frame, itemAt(place.chunk.start, place.bar), itemAt(place.chunk.end, place.bar), edge);
     return (window ? window.edgeColumns(place, edge) : own ? [own] : []).find(each => ownsAnyOf(picture, place, each));
   }
+  /** A snapped edge in this picture; null when its bar, time or row is gone, or another bar covers it. */
+  function findSnap(picture: DrawnPicture, snap: RangeSnapTarget): LiveSnap | null {
+    const { layout, frame: strip, exact, window: win } = picture;
+    if (snap.time < strip.view[0] || snap.time > strip.view[1]) return null;
+    let { chunk, bar } = snap, part = layout.chunks.find(entry => entry.chunk === chunk);
+    if (!part || bar >= chunk.start.length || part.elsewhere.has(bar) || chunk.barId(bar) !== snap.barId) {
+      const found = findBars(layout, [snap.barId]).get(snap.barId);
+      if (!found) return null;
+      ({ chunk, bar } = found);
+      part = layout.chunks.find(entry => entry.chunk === chunk);
+    }
+    if (itemAt(snap.edge === 'start' ? chunk.start : chunk.end, bar) !== snap.time) return null;
+    const row = rowNumber(snap.rowId, layout);
+    if (row === undefined || !placedRows(part?.placement, bar, layout.rows.length).includes(row)) return null;
+    const strips = exact ?? win?.row(row), columns = strips && shownEdge(picture, strips, { chunk, bar, row }, snap.edge);
+    return columns ? { ...snap, chunk, bar, liveRow: row, columns } : null;
+  }
+  /** `findSnap` once for each picture: the same marks are drawn again on every pointer move. */
   function liveSnap(snap: RangeSnapTarget | null): LiveSnap | null {
     if (!snap || !drawn) return null;
-    const { layout, frame: strip, exact, window: win } = drawn;
-    if (snap.time < strip.view[0] || snap.time > strip.view[1]) return null;
     if (snapCache?.drawn !== drawn) snapCache = { drawn, entries: new WeakMap() };
-    if (snapCache.entries.has(snap)) return snapCache.entries.get(snap) ?? null;
-    let { chunk, bar } = snap;
-    const direct = layout.chunks.find(entry => entry.chunk === chunk);
-    if (!direct || bar >= chunk.start.length || direct.elsewhere.has(bar) || chunk.barId(bar) !== snap.barId) {
-      const found = findBars(layout, [snap.barId]).get(snap.barId);
-      if (!found) { snapCache.entries.set(snap, null); return null; }
-      chunk = found.chunk; bar = found.bar;
-    }
-    const edgeTime = snap.edge === 'start' ? itemAt(chunk.start, bar) : itemAt(chunk.end, bar);
-    if (edgeTime !== snap.time) { snapCache.entries.set(snap, null); return null; }
-    const row = rowNumber(snap.rowId, layout);
-    if (row === undefined) { snapCache.entries.set(snap, null); return null; }
-    const part = layout.chunks.find(entry => entry.chunk === chunk);
-    if (!part || !placedRows(part.placement, bar, layout.rows.length).includes(row)) { snapCache.entries.set(snap, null); return null; }
-    const picture = exact ?? win?.row(row);
-    const columns = picture && shownEdge(drawn, picture, { chunk, bar, row }, snap.edge);
-    if (!columns) { snapCache.entries.set(snap, null); return null; }
-    const resolved: LiveSnap = { ...snap, chunk, bar, liveRow: row, columns };
-    snapCache.entries.set(snap, resolved);
-    return resolved;
+    let live = snapCache.entries.get(snap);
+    if (live === undefined) snapCache.entries.set(snap, live = findSnap(drawn, snap));
+    return live;
   }
   function drawSnap(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const a = liveSnap(snapAnchor);
@@ -697,7 +697,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         }
         const box = boxes[0];
         if (!box) continue;
-        const text = snap.edge === 'start' ? state.snapLabels?.start ?? 'Start' : state.snapLabels?.end ?? 'End';
+        const text = snap.edge === 'start' ? state.snapLabels.start : state.snapLabels.end;
         const w = Math.min(Math.max(0, plotRight - plotLeft - 2), ctx.measureText(text).width + SNAP_TAG_PAD_X * 2);
         const h = Math.min(SNAP_TAG_HEIGHT, Math.max(0, frame.height - 2));
         if (w <= 0 || h <= 0) continue;
@@ -1093,6 +1093,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       onViewChange: offset => { owner?.keep(read(offset)); },
       snap: {
         enabled: () => state.rangeSnap === 'bars',
+        altFrees: () => state.altFreesSnap,
         point: (clientX, clientY, snap) => snapPoint(clientX, clientY, snap),
         show: (anchor, moving) => {
           snapAnchor = anchor;
@@ -1588,7 +1589,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       take: (release: () => void) => owner?.takeMark(release),
       set: (time: number | null) => owner?.setMark(time),
     },
-    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding, snapping: host.snapping,
+    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       plotNote?.clear();

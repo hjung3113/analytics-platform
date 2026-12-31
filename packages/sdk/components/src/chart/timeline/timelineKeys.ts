@@ -1,6 +1,6 @@
 import { actionOf, type ChartKeymap } from '../input/chartKeymap';
 import { MARK_KEYS, OVERVIEW_KEYS } from '../input/chartActions';
-import { bindingLabel } from '../input/chartBinding';
+import { bindingLabel, parseBinding } from '../input/chartBinding';
 import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
 import { markStep, roundMark, stepMark, type MarkGeometry } from './timelineMark';
 import { isPlainAlt } from './timelineRangeSnap';
@@ -41,6 +41,9 @@ export function overviewKeyLabels(lang: 'ko' | 'en') {
     [OVERVIEW_KEYS[grip].earlier[0], OVERVIEW_KEYS[grip].later[0]].map(key => bindingLabel(key, lang)).join(' / ');
   return { start: label('start'), end: label('end') };
 }
+
+/** Whether Alt can let the ends of a snapped range go free: not where the person made Alt part of the range drag. */
+export const altFreesSnap = (keymap: ChartKeymap) => parseBinding(keymap.bindings.get('range.pick') ?? '')?.alt !== true;
 
 export function timelineGesture(
   event: WheelEvent | PointerEvent,
