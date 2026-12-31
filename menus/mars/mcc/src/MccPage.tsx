@@ -777,7 +777,7 @@ function MccTimeline({
     linksChanged: linkChanged,
   }).map(({ kind, names }) => ({
     kind, action: waferActionOf[kind],
-    text: [names.map(name => m(name)).join(' '), ...(kind === 'too-large' ? [t('stateTooLarge')] : [])].join(' · '),
+    text: names.map(name => m(name)).join(' '),
   }));
   const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
   const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
@@ -878,8 +878,8 @@ function MccTimeline({
       grey={highlights.list.grey}
       candidates={highlightCandidates}
       namesKnown={visits.status === 'ready' && !isWaferDenied}
-      notices={waferNotices.length > 0 ? waferNotices.map(notice => ({ ...notice, reading: false }))
-        : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), reading: true, action: null }] : []}
+      notices={waferNotices.length > 0 ? waferNotices
+        : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), action: null }] : []}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
         if (result.lines[0]) setAskedLineId(result.lines[0].id);

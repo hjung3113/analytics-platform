@@ -1918,11 +1918,11 @@ it('says once that the data changed when both bar and link windows changed versi
 
 it.each([
   ['a changed and an oversized link window beside changed bars', { bars: true, links: ['changed', 'too_large'], visits: 'ok' },
-    ['wafer 연결을 읽지 못함 · 조회 범위가 너무 큽니다'], 0],
+    ['wafer 연결이 너무 많습니다. 조회 기간을 줄이세요.'], 0],
   ['a failed and an oversized link window', { bars: false, links: ['error', 'too_large'], visits: 'ok' },
-    ['wafer 연결을 읽지 못함', 'wafer 연결을 읽지 못함 · 조회 범위가 너무 큽니다'], 1],
+    ['wafer 연결을 읽지 못함', 'wafer 연결이 너무 많습니다. 조회 기간을 줄이세요.'], 1],
   ['oversized visits', { bars: false, links: ['ok', 'ok'], visits: 'too_large' },
-    ['wafer 방문 목록을 읽지 못했습니다. · 조회 범위가 너무 큽니다'], 0],
+    ['wafer 방문이 너무 많습니다. 조회 기간을 줄이세요.'], 0],
 ] as const)('names each reason beside what can be done about it: %s', async (_name, state, words, retries) => {
   const changed = { ...answer('error'), message: 'chunk_version_changed' };
   load(async req => {

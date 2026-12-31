@@ -327,7 +327,7 @@ describe('projectHighlightLine (Rule 1)', () => {
       const said = waferProblems(state).flatMap(({ kind, names }) => names.map(name => `${kind}:${name}`));
       expect(said).toEqual([
         ...(visits === 'failed' ? ['failed:waferVisitsFailed'] : []), ...(state.linksFailed ? ['failed:waferLinksFailed'] : []),
-        ...(visits === 'too-large' ? ['too-large:waferVisitsFailed'] : []), ...(state.linksTooLarge ? ['too-large:waferLinksFailed'] : []),
+        ...(visits === 'too-large' ? ['too-large:waferVisitsTooLarge'] : []), ...(state.linksTooLarge ? ['too-large:waferLinksTooLarge'] : []),
         ...(state.linksChanged ? ['changed:changedChunk'] : []),
       ]);
       const kinds = waferProblems(state).map(({ kind }) => kind);

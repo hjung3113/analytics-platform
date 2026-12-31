@@ -1027,7 +1027,8 @@ async function lotWithChangedLinks(after: (req: Parameters<PlatformAdapter['menu
 it('keeps the visit failure and its Retry above the chart when the refreshed period has no Motion to draw', async () => {
   const { floating, buttons, refresh } = await lotWithChangedLinks(async req => req.endpoint === 'mcc.waferVisits' ? answer('error')
     : req.endpoint === 'mcc.summary' ? good(splitMccChunks(wallClockEpochMs(String(req.context.from))!, wallClockEpochMs(String(req.context.to))!)
-      .map<MccSummaryRow>(({ from, to }) => ({ from, to, version: 'v2', moduleId: 'pm1', moduleName: 'PM1', moduleType: 'PM', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 })))
+      .flatMap(({ from, to }) => ([['robot', 'VTM1', 'VTM'], ['target', 'PM1', 'PM'], ['source', 'LL1', 'LL']] as const).map<MccSummaryRow>(([moduleId, moduleName, moduleType]) =>
+        ({ from, to, version: 'v2', moduleId, moduleName, moduleType, motion: null, fromId: null, toId: null, started: 0, busyMs: 0 }))))
     : good(packColumnarRows([], { dictionary: req.endpoint === 'mcc.bars' ? MCC_BARS_DICTIONARY : MCC_WAFER_LINKS_DICTIONARY })));
   act(() => floating()?.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')?.click());
   expect(floating()).toBeNull();

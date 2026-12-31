@@ -65,7 +65,7 @@ export type WaferReadState = {
 export type WaferProblem = {
   readonly kind: 'denied' | 'failed' | 'too-large' | 'changed';
   /** The reads it is about, by the message that names each. */
-  readonly names: readonly ('waferDenied' | 'waferVisitsFailed' | 'waferLinksFailed' | 'changedChunk')[];
+  readonly names: readonly ('waferDenied' | 'waferVisitsFailed' | 'waferLinksFailed' | 'waferVisitsTooLarge' | 'waferLinksTooLarge' | 'changedChunk')[];
 };
 
 /**
@@ -74,11 +74,9 @@ export type WaferProblem = {
  */
 export function waferProblems({ denied, visits, linksFailed, linksTooLarge, linksChanged }: WaferReadState): readonly WaferProblem[] {
   if (denied) return [{ kind: 'denied', names: ['waferDenied'] }];
-  const named = (visitsToo: boolean, linksToo: boolean): WaferProblem['names'] =>
-    [...(visitsToo ? ['waferVisitsFailed'] as const : []), ...(linksToo ? ['waferLinksFailed'] as const : [])];
   const all: readonly WaferProblem[] = [
-    { kind: 'failed', names: named(visits === 'failed', linksFailed) },
-    { kind: 'too-large', names: named(visits === 'too-large', linksTooLarge) },
+    { kind: 'failed', names: [...(visits === 'failed' ? ['waferVisitsFailed'] as const : []), ...(linksFailed ? ['waferLinksFailed'] as const : [])] },
+    { kind: 'too-large', names: [...(visits === 'too-large' ? ['waferVisitsTooLarge'] as const : []), ...(linksTooLarge ? ['waferLinksTooLarge'] as const : [])] },
     { kind: 'changed', names: linksChanged ? ['changedChunk'] : [] },
   ];
   return all.filter(({ names }) => names.length > 0);
