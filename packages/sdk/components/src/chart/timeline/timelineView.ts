@@ -34,6 +34,7 @@ export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?
 export type ViewTarget = {
   apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
   revealBar: (barId: string, by: MovedBy, step: boolean, row?: string) => boolean;
+  showRange?: (range: readonly [number, number]) => boolean;
   goBack?: () => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
@@ -109,6 +110,8 @@ export type TimelineView = {
   set: (next: Partial<TimelineViewState>, options?: ViewSetOptions) => void;
   /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. With `row`, only that row’s copy qualifies. With `step: true`, a change by a person gets its own undo step. */
   revealBar: (barId: string, options?: RevealOptions) => boolean;
+  /** Fits the mounted timeline to the given time range (with 5% padding and a person undo step). False when no timeline is mounted or it already stands there. */
+  showRange?: (range: readonly [number, number]) => boolean;
   /** Records a consumer action in view history. Its direct undo can expire or be cancelled. Abort when its data owner ends. */
   recordUndo?: (undo: () => void, signal: AbortSignal, id?: symbol) => () => void;
   /** Consumes a live action by identity without taking other steps. Returns false when the step is unavailable. */
@@ -141,6 +144,7 @@ class SharingView implements TimelineView {
   get() { return this.store.readRows(this.key); }
   set(next: Partial<TimelineViewState>, options?: ViewSetOptions) { this.store.writeRows(this.key, next, options); }
   revealBar(barId: string, options?: RevealOptions) { return this.store.revealBar(barId, options, this.key); }
+  showRange(range: readonly [number, number]) { return this.store.showRange(range, this.key); }
   recordUndo(undo: () => void, signal: AbortSignal, id?: symbol) { return this.store.recordUndo(undo, signal, id); }
   undoRecorded(id: symbol) { return this.store.undoRecorded(id); }
   undo() { return this.store.undo(); }
@@ -509,6 +513,9 @@ export class TimelineViewStore implements TimelineView {
   }
   revealBar(barId: string, { by = 'code', step = false, row }: RevealOptions = {}, key = this.#own): boolean {
     return key === this.#shown && (this.#target?.revealBar(barId, by, step, row) ?? false);
+  }
+  showRange(range: readonly [number, number], key = this.#own): boolean {
+    return key === this.#shown && (this.#target?.showRange?.(range) ?? false);
   }
   onMove(listener: (move: TimelineMove) => void): () => void { return this.#moves.subscribe(listener); }
   /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */

@@ -1877,7 +1877,7 @@ const sourceCases = [
   ['both failed', 'error', 'error', 'wafer 연결을 읽지 못했습니다.'],
   ['failed links with empty visits', 'error', 'empty', 'wafer 연결을 읽지 못했습니다.'],
   ['large links', 'too_large', 'ok', 'wafer 연결이 너무 많습니다.'],
-  ['large visits', 'ok', 'too_large', 'wafer 연결이 너무 많습니다.'],
+  ['large visits', 'ok', 'too_large', 'wafer 방문이 너무 많습니다.'],
   ['refused links', 'forbidden', 'ok', '비교 데이터를 볼 권한이 없습니다.'],
   ['refused visits', 'ok', 'forbidden', '비교 데이터를 볼 권한이 없습니다.'],
   ['malformed links', 'malformed', 'ok', 'wafer 연결을 읽지 못했습니다.'],
@@ -1911,7 +1911,7 @@ it.each(MCC_MODULE_BASES.flatMap(basis => sourceCases.flatMap(test =>
       ? ['mcc.waferVisits', 'mcc.waferLinks'] as const : ['mcc.waferLinks', 'mcc.waferVisits'] as const;
     const firstOutcome = visitsFirst ? visitOutcome : linkOutcome;
     const firstMessage = firstOutcome === 'forbidden' ? '비교 데이터를 볼 권한이 없습니다.'
-      : firstOutcome === 'too_large' ? 'wafer 연결이 너무 많습니다.'
+      : firstOutcome === 'too_large' ? (visitsFirst ? 'wafer 방문이 너무 많습니다.' : 'wafer 연결이 너무 많습니다.')
       : firstOutcome === 'error' ? 'wafer 연결을 읽지 못했습니다.'
       : firstOutcome === 'empty' && !visitsFirst ? '받은 wafer 연결이 없습니다.'
       : 'wafer 연결 확인 중';

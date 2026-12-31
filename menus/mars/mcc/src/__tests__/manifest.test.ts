@@ -10,7 +10,8 @@ it('opens MCC as a scoped, applied analysis screen with a row-basis address', ()
     requiresScope: true,
     context: MCC_CONTEXT,
     query: { mode: 'apply', required: { context: MCC_REQUIRED_CONTEXT } },
-    pageKeys: ['basis'],
+    pageKeys: ['basis', 'range'],
+    contextResetKeys: ['range'],
     features: { savedView: false },
   });
   expect(menu?.component).toBeDefined();

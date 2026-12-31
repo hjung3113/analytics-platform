@@ -329,7 +329,7 @@ export default function ComparePanel({
   }
   const sourceMessage = {
     choose: 'chooseBar', loading: 'linkLoading', failed: 'linkFailed', none: 'linkNone', unknown: 'linkUnknown',
-    empty: 'linkEmpty', limited: 'linkLimited',
+    empty: 'linkEmpty',
   } as const;
   const stepButtons = [
     { id: 'prevMotion', target: motionStep(-1) },
@@ -487,7 +487,7 @@ export default function ComparePanel({
                 onClick={() => { if (jumpTarget && selectedRow) onJump(selectedBar, selectedRow.id, jumpTarget); }}>{m('jump')}</Button>)}
         </div>}
       </div>
-      {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : m(sourceMessage[source.status])}
+      {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : source.status === 'limited' ? mainText(source.kind === 'visits' ? 'waferVisitsTooLarge' : 'waferLinksTooLarge') : m(sourceMessage[source.status])}
         {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
         {source.status === 'version-changed' && <> <Button type="button" variant="link" size="toolbar"
           onClick={onReloadSummary}>{mainText('refreshSummary')}</Button></>}

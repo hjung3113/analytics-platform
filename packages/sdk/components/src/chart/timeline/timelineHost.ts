@@ -50,6 +50,8 @@ export type TimelineScene<H = string, S = unknown> = {
     during: <T>(run: () => T) => T;
     /** The range under a drag while it moves, and the earlier one when the drag is cancelled. */
     onRange: (range: AxisRange | null) => void;
+    /** Called once when a range drag finishes with a range; not called while moving or on cancel. */
+    onRangeSettle?: (range: AxisRange) => void;
     rowHeight: () => number;
     /** Another row height; the row at `y` of the plot stays there. */
     resizeRows: (height: number, y: number) => void;
@@ -534,6 +536,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
   const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
+  const settle = ([a, b]: readonly [number, number]) => analysis?.onRangeSettle?.([Math.min(a, b), Math.max(a, b)]);
   const publishRangeDraft = (next: [number, number]) => {
     brushDraft = next;
     schedule(false);
@@ -647,11 +650,12 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
   }
   function finishDrag(held: Drag, event: PointerEvent) {
     if (held.moved && held.gesture === 'range.pick') {
-      if (held.snap) {
-        const range = held.snap.release(event.clientX, event.clientY, isPlainAlt(event));
-        if (range) pick(range);
-      } else {
-        pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      const range = held.snap
+        ? held.snap.release(event.clientX, event.clientY, isPlainAlt(event))
+        : [held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)] as const;
+      if (range) {
+        pick(range);
+        settle(range);
       }
     } else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
@@ -697,6 +701,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
   }
   /** The gesture under way belongs to a query or a timeline that ends: what it moved stays, and only the end of the move is said. */
   function letDragGo() { dropDrag(false); }
+  function letRangeGo() { if (drag?.gesture === 'range.pick') letDragGo(); }
   /** The pointer or the keys may be let go in another window, and then nothing else would end what they do. */
   function blur() {
     if (analysis) { analysis.endWheel(); analysis.endKey(); }
@@ -764,7 +769,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     resize, openBox,
     /** Whether the box could be seen when it was last looked at. */
     boxOpen: () => boxOpen,
-    setView, inBounds, zoom, clearHover, closeTooltip, setTooltipText, dropDrag, letDragGo,
+    setView, inBounds, zoom, clearHover, closeTooltip, setTooltipText, dropDrag, letDragGo, letRangeGo,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     savedTime: () => savedTime,

@@ -39,7 +39,7 @@ describe('workspace assembly (#260)', () => {
     expect(entry).toMatchObject({
       group: 'mcc', path: '/mars/mcc', aliases: ['/mcc'], label: { ko: 'MCC', en: 'MCC' },
       description: { ko: '설비 사이클 분석', en: 'Equipment cycle analysis' },
-      permission: 'analytics:view', requiresScope: true, pageKeys: ['basis'], query: { mode: 'apply' },
+      permission: 'analytics:view', requiresScope: true, pageKeys: ['basis', 'range'], contextResetKeys: ['range'], query: { mode: 'apply' },
     });
     expect(entry.component).toBeDefined();
     expect(entry.moduleScreen).toBeUndefined();

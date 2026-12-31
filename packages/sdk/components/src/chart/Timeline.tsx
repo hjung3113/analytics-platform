@@ -26,6 +26,7 @@ import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { VIEW_UNDO_BINDING } from './input/chartBinding';
 import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent } from './input/chartKeymap';
+import { holdKey, type HeldHand } from './input/heldHand';
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { altFreesSnap, timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
@@ -89,10 +90,12 @@ export type TimelineProps = {
   selectionActions?: ReactNode;
   /** Optional control placed right after the title in the timeline header row. */
   toolbarStart?: ReactNode;
-  /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
+  /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. With `onRangeSettle` it is the settled range only: a change of it ends a drag or a held key that is picking one. */
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
+  /** Called once when a person has picked another range: the drag or the held key is let go, or the summary's button clears it. A cancelled gesture is not told. With it, `onRangeChange` carries only drafts and the range that a cancel gives back; `range` need not follow them. */
+  onRangeSettle?: (range: AxisRange | null) => void;
   /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free, unless Alt is part of the person's own range drag. */
   rangeSnap?: 'bars';
   /**
@@ -364,7 +367,40 @@ export function Timeline(props: TimelineProps) {
   }, [layout.rows, props.rowStretches]);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
-  const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
+  // With `onRangeSettle`, `range` is only what is settled and the draft of a gesture stays here. So whenever `range` changes under a gesture, it
+  // came from elsewhere and wins. Without it, the consumer gives every range back, drafts too.
+  const settles = props.onRangeSettle !== undefined;
+  const [ownRange, setOwnRange] = useState<AxisRange | null>(null);
+  const settledRange = props.range === undefined ? ownRange : props.range;
+  const rangeOwner = `${data.revision}|${String(settledRange)}`;
+  const [draft, setDraft] = useState<{ owner: string; range: AxisRange | null } | null>(null);
+  if (draft && draft.owner !== rangeOwner) setDraft(null);
+  const brush = useRangeBrush({
+    value: settles ? (draft ? draft.range : settledRange) : props.range, minSpan: LEAST_RANGE_MS,
+    onChange: next => { if (settles) setDraft({ owner: rangeOwner, range: next }); props.onRangeChange?.(next); },
+  });
+  function settleRange(next: AxisRange | null) {
+    setDraft(null);
+    if (String(next) === String(settledRange)) return;
+    setOwnRange(next);
+    props.onRangeSettle?.(next);
+  }
+  function dropDraft() { setDraft(null); props.onRangeChange?.(settledRange); }
+  const rangeKey = useRef<{ code: string; hand: HeldHand } | null>(null);
+  /** The key whose pick ended before it was let go: its repeats do nothing until it is pressed again. */
+  const spentKey = useRef<string | null>(null);
+  const endRangeKey = useRef<(settled: boolean) => void>(() => {});
+  useLayoutEffect(() => { endRangeKey.current = settled => { if (!draft) return; if (settled) settleRange(draft.range); else dropDraft(); }; });
+  /** Ends a held key without a word: its range has another owner now, or nobody is there for it any more. */
+  const letRangeKeyGo = useCallback(() => {
+    const held = rangeKey.current; if (!held) return;
+    rangeKey.current = null; spentKey.current = held.code;
+    held.hand.cancel();
+  }, []);
+  useLayoutEffect(() => {
+    if (settles) engine.current?.letRangeGo();
+    return letRangeKeyGo;
+  }, [settles, rangeOwner, letRangeKeyGo]);
   const [localBar, setLocalBar] = useState<string | null>(null);
   const { barActions } = props;
   type BarMenuKey =
@@ -495,7 +531,13 @@ export function Timeline(props: TimelineProps) {
       if (!root.current) return;
       barMenu.openMenu({ kind: 'choose-select', bars: places, openedAt: Date.now() }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     },
-    onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
+    onFocus: setFocusTarget,
+    onRange: range => {
+      if (settles && !engine.current?.dragging()) dropDraft();
+      else if (range) brush.select(range[0], range[1]); else brush.clear();
+    },
+    onRangeSettle: range => { if (settles) settleRange(range); },
+    onHover: setHover, onUnavailable: markUnavailable,
   };
   const handOver = (): TimelineState => {
     return props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
@@ -531,7 +573,12 @@ export function Timeline(props: TimelineProps) {
   useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
 
   /** The button goes away with the range. */
-  function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
+  function clearRange() {
+    root.current?.focus({ preventScroll: true });
+    if (!settles) { brush.clear(); return; }
+    letRangeKeyGo(); engine.current?.letRangeGo();
+    if (settledRange) settleRange(null); else dropDraft();
+  }
   function toggleAllRows() {
     const { rowHeight } = attached.get();
     engine.current?.setRowHeight(rowHeight === 'all' ? attachedStore.handHeight : 'all');
@@ -571,13 +618,19 @@ export function Timeline(props: TimelineProps) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
+    if (spentKey.current === code) {
+      if (event.repeat) { event.preventDefault(); return; }
+      spentKey.current = null;
+    }
+    // The key that picks a range is the range's until it is let go, also once Shift is up.
+    if (rangeKey.current?.code === code) { event.preventDefault(); brush.keyDown(event, at.view()); return; }
     if (onPlot && barActions && (key === 'ContextMenu' || (key === 'F10' && event.shiftKey))) {
       const place = at.activePlace(), point = place && at.pointOf(place);
       if (place && point && openBarActions(place, point, currentTarget)) { event.preventDefault(); event.stopPropagation(); }
       return;
     }
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
-    if (key === 'Escape' && (onPlot || onMarkStop)) {
+    if (key === 'Escape' && (onPlot || onMarkStop || at.dragging())) {
       const handled = props.timeMark
         ? event.repeat ? escapeHandled.current : attachedStore.escape(escapeTarget.current)
         : endDrag() || endPlace();
@@ -618,6 +671,17 @@ export function Timeline(props: TimelineProps) {
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
     if (props.timeMark && attachedStore.holding) return;
+    if (settles && event.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      event.preventDefault();
+      const hand = holdKey(currentTarget, native, () => {}, up => {
+        if (!rangeKey.current) return;
+        rangeKey.current = null;
+        if (!up) spentKey.current = code;
+        endRangeKey.current(up !== undefined);
+      });
+      if (!hand) return;
+      rangeKey.current = { code, hand };
+    }
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
