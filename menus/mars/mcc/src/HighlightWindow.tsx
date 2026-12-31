@@ -460,10 +460,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
     node?.focus({ preventScroll: true });
   }, []);
 
-  const applyPendingDeleteFocus = useCallback((clear = true) => {
+  /** Focus after a delete. The closing menu can drop it again, so a later turn repeats it unless the person has gone elsewhere since. */
+  const applyPendingDeleteFocus = useCallback((later = true) => {
     const plan = pendingFocusAfterDelete.current;
     if (!plan) return;
-    if (clear) pendingFocusAfterDelete.current = null;
+    if (later) {
+      pendingFocusAfterDelete.current = null;
+      if (!isFocusUnclaimed(document) && !document.activeElement?.closest('[role="menu"][data-state="closed"]')) return;
+    }
     if (plan.kind === 'line') focusRow(plan.id);
     else searchInputRef.current?.focus({ preventScroll: true });
   }, [focusRow]);
@@ -582,14 +586,13 @@ export function HighlightWindow(props: HighlightWindowProps) {
     denied: isDeniedBanner,
     visitsFailed: visitsStatus === 'visits-failed',
     visitsTooLarge,
-    linksFailed,
+    linksRetryable: Boolean(onRetryLinks),
     linksVersionChanged,
   });
   const canRetryVisits = visitsStatus === 'visits-failed' && !visitsTooLarge;
-  const canRetryRead = recovery.retryRead && (canRetryVisits || Boolean(onRetryLinks));
   const retryFailedRead = () => {
     if (canRetryVisits) onRetryVisits();
-    if (linksFailed) onRetryLinks?.();
+    onRetryLinks?.();
   };
   const rowLabel = (item: HighlightLineView, index: number) =>
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
@@ -628,14 +631,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       ? m('waferLinksFailed')
                       : m('highlightVisitsLoading')}
             </span>
-            {((recovery.retryAccess && onRetryAccess) || canRetryRead || (recovery.refreshSummary && onRefreshSummary)) && (
+            {((recovery.retryAccess && onRetryAccess) || recovery.retryRead || (recovery.refreshSummary && onRefreshSummary)) && (
               <span className="flex shrink-0 items-center gap-1">
                 {recovery.retryAccess && onRetryAccess && (
                   <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>
                     {m('retryWafer')}
                   </Button>
                 )}
-                {canRetryRead && (
+                {recovery.retryRead && (
                   <Button type="button" size="toolbar" variant="outline" onClick={retryFailedRead}>
                     {m('retryWafer')}
                   </Button>

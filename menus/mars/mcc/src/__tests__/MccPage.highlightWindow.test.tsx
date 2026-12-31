@@ -1236,4 +1236,56 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => refreshBtn?.click());
     await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
   });
+
+  it.each([['ok', 0], ['error', 1]] as const)('C23: with visits %s and links over the size limit, both surfaces offer Retry only for what may answer differently', async (visitsMode, retries) => {
+    const reads: string[] = [];
+    let refuseLinks: (() => void) | undefined, refused = false;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferVisits') { reads.push('visits'); return refused && visitsMode === 'error' ? answer('error') : good(packVisits()); }
+      if (req.endpoint === 'mcc.waferLinks') {
+        reads.push('links');
+        return refused ? answer('too_large') : new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(Boolean(refuseLinks)).toBe(true));
+    refused = true;
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    act(() => [...floatingWindow()!.querySelectorAll('button')].find(button => button.textContent?.trim() === '다시 읽기')?.click());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('일부를 읽지 못함'));
+    const retryIn = (inWindow: boolean) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .filter(button => /^(다시 읽기|다시 시도)$/.test(button.textContent?.trim() ?? '') && Boolean(floatingWindow()?.contains(button)) === inWindow);
+    for (const inWindow of [true, false]) {
+      expect(retryIn(inWindow)).toHaveLength(retries);
+      reads.length = 0;
+      for (const button of retryIn(inWindow)) act(() => button.click());
+      await wait(() => expect(reads).toHaveLength(retries));
+      expect(reads).not.toContain('links');
+    }
+  });
+
+  it('C24: a deleted line does not take focus back from where the person went next', async () => {
+    await openStandard(() => undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, Transfer');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    const more = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
+    act(() => {
+      more?.focus();
+      more?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('지우기'))?.click());
+    expect(ruleRows()).toHaveLength(1);
+    const elsewhere = highlightTrigger()!;
+    act(() => elsewhere.focus());
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(document.activeElement).toBe(elsewhere);
+  });
 });

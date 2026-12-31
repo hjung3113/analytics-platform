@@ -120,7 +120,12 @@ export function useWaferRows(
         }
       }
     }
-    return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost };
+    /** The lost windows that may answer differently: one over the size limit stays lost but is not asked again. */
+    const retryable = lost.filter(key => {
+      const link = linkParts.get(key);
+      return !(link?.status === 'failed' && link.response.outcome === 'too_large');
+    });
+    return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost, retryable };
   }, [bars, join, linkParts, descriptors, model, denied, domain, wanted, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
@@ -130,7 +135,8 @@ export function useWaferRows(
       if (versionChanged.has(key)) continue;
       const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
-      if (part?.status === 'failed' && part.response.outcome !== 'too_large') linkRead.retry(id);
+      // The Kernel does not ask again for a window over the size limit, and a rebind must not go round that.
+      if (part?.status === 'failed') linkRead.retry(id);
       else reread.push(key);
     }
     if (reread.length) setAttempts(current => {

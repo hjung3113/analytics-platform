@@ -319,23 +319,23 @@ describe('projectHighlightLine (Rule 1)', () => {
 
   it('C15: waferRecoveryActions keeps refusal exclusive and offers side-by-side actions for combined ordinary causes', () => {
     expect(waferRecoveryActions({
-      denied: true, visitsFailed: true, linksFailed: true, linksVersionChanged: true,
+      denied: true, visitsFailed: true, linksRetryable: true, linksVersionChanged: true,
     })).toEqual({ retryAccess: true, retryRead: false, refreshSummary: false });
 
     expect(waferRecoveryActions({
-      denied: false, visitsFailed: true, linksFailed: false, linksVersionChanged: true,
+      denied: false, visitsFailed: true, linksRetryable: false, linksVersionChanged: true,
     })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
 
     expect(waferRecoveryActions({
-      denied: false, visitsFailed: true, visitsTooLarge: true, linksFailed: false, linksVersionChanged: true,
+      denied: false, visitsFailed: true, visitsTooLarge: true, linksRetryable: false, linksVersionChanged: true,
     })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: true });
 
     expect(waferRecoveryActions({
-      denied: false, visitsFailed: false, linksFailed: true, linksVersionChanged: true,
+      denied: false, visitsFailed: false, linksRetryable: true, linksVersionChanged: true,
     })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
 
     expect(waferRecoveryActions({
-      denied: false, visitsFailed: false, linksFailed: false, linksVersionChanged: false,
+      denied: false, visitsFailed: false, linksRetryable: false, linksVersionChanged: false,
     })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: false });
   });
 

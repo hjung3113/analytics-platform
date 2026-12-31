@@ -58,7 +58,7 @@ export type WaferRecoveryInput = {
   readonly denied: boolean;
   readonly visitsFailed: boolean;
   readonly visitsTooLarge?: boolean;
-  readonly linksFailed: boolean;
+  readonly linksRetryable: boolean;
   readonly linksVersionChanged: boolean;
 };
 
@@ -73,7 +73,7 @@ export function waferRecoveryActions({
   denied,
   visitsFailed,
   visitsTooLarge = false,
-  linksFailed,
+  linksRetryable,
   linksVersionChanged,
 }: WaferRecoveryInput): WaferRecoveryActions {
   if (denied) {
@@ -81,7 +81,7 @@ export function waferRecoveryActions({
   }
   return {
     retryAccess: false,
-    retryRead: (visitsFailed && !visitsTooLarge) || linksFailed,
+    retryRead: (visitsFailed && !visitsTooLarge) || linksRetryable,
     refreshSummary: linksVersionChanged,
   };
 }

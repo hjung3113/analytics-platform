@@ -771,12 +771,12 @@ function MccTimeline({
     denied: linkRefused,
     visitsFailed: visits.status === 'visits-failed',
     visitsTooLarge,
-    linksFailed: wafer.lost.length > 0,
+    linksRetryable: wafer.retryable.length > 0,
     linksVersionChanged: linkChanged,
   });
   const retryFailedRead = () => {
     if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
-    if (wafer.lost.length > 0) wafer.retry(wafer.lost);
+    wafer.retry(wafer.retryable);
   };
   const waferRecovery = recovery.retryAccess ? retryAction(retryWaferAccess) : <>
     {recovery.retryRead && retryAction(retryFailedRead, highlightUsesLinks ? c('retry') : m('retryWafer'))}
@@ -876,7 +876,7 @@ function MccTimeline({
       linksFailed={wafer.lost.length > 0}
       linksVersionChanged={linkChanged}
       onRetryVisits={visits.read.retry}
-      onRetryLinks={() => wafer.retry(wafer.lost)}
+      onRetryLinks={wafer.retryable.length > 0 ? () => wafer.retry(wafer.retryable) : undefined}
       onRefreshSummary={refresh}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
