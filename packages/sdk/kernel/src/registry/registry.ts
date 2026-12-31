@@ -504,6 +504,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     }
     const missingCarried = (menuCarrySet?.pageKeys ?? []).find(k => !m.pageKeys.includes(k));
     if (missingCarried) fail(`Menu "${m.id}" does not declare carry set "${menuCarrySet?.id}" page key "${missingCarried}" in pageKeys`);
+    if (m.chartKeys !== undefined && m.chartKeys !== true) fail(`Menu "${m.id}" chartKeys must be true when present`);
     if (m.navTree !== undefined) {
       if (m.module !== undefined || m.navHidden || m.navViews !== undefined) fail(`Menu "${m.id}" navTree cannot coexist with module, navHidden or navViews`);
       if (typeof m.navTree.label?.ko !== 'string' || !m.navTree.label.ko.trim() || typeof m.navTree.label?.en !== 'string' || !m.navTree.label.en.trim()) fail(`Menu "${m.id}" navTree needs nonempty ko and en labels`);

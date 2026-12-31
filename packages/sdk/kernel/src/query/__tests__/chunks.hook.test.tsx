@@ -598,7 +598,7 @@ describe('useProtectedChunks', () => {
     expect(failedState.status).toBe('open');
     if (failedState.status === 'open') {
       expect(failedState.parts.get('c0')).toEqual({ status: 'failed', response: r3 });
-      expect(failedState.parts.get('c1')).toEqual({ status: 'failed', response: r3 });
+      expect(failedState.parts.get('c1')).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
     }
     expect(h.calls).toHaveLength(4);
 
@@ -940,7 +940,7 @@ describe('useProtectedChunks', () => {
     const st = h.state();
     expect(st.status).toBe('open');
     if (st.status === 'open') {
-      expect(st.parts.get('c0')).toEqual({ status: 'failed', response: r3 });
+      expect(st.parts.get('c0')).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
       expect(st.parts.get('c1')).toEqual({ status: 'failed', response: r3 });
     }
   });
@@ -990,7 +990,7 @@ describe('useProtectedChunks', () => {
     expect(st.status).toBe('open');
     if (st.status === 'open') {
       expect(st.parts.get('c0')).toEqual({ status: 'failed', response: r3 });
-      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: r3 });
+      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
     }
   });
 
@@ -1038,7 +1038,7 @@ describe('useProtectedChunks', () => {
     expect(st.status).toBe('open');
     if (st.status === 'open') {
       expect(st.parts.get('c0')).toEqual({ status: 'failed', response: r3 });
-      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: r3 });
+      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
     }
   });
 
@@ -1082,7 +1082,7 @@ describe('useProtectedChunks', () => {
     expect(st.status).toBe('open');
     if (st.status === 'open') {
       expect(st.parts.get('c0')).toEqual({ status: 'failed', response: r3 });
-      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: r3 });
+      expect(st.parts.get('c1')).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
     }
   });
 

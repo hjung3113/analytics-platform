@@ -111,7 +111,7 @@ async function sendEnvelope<T>(context: CallContext, request: Omit<SendRequest, 
   if (failed) {
     const result = converted(raw.kind === 'timeout' ? 'timeout' : 'error', failed.code, failed.correlationId);
     const transient = raw.kind === 'timeout' || raw.kind === 'network'
-      || (raw.kind === 'response' && (raw.status === 504 || (raw.status === 503 && raw.retryAfterSeconds !== undefined)));
+      || (raw.kind === 'response' && (raw.status === 429 || raw.status === 504 || (raw.status === 503 && raw.retryAfterSeconds !== undefined)));
     const capacity = includeRateLimitCapacity && raw.kind === 'response' && raw.status === 429
       ? { reason: 'rate_limit' as const, ...(raw.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: raw.retryAfterSeconds }) }
       : undefined;

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSt
 import { usePreferenceController, usePreferenceState } from './platform/preferenceContext';
 
 export type Lang = 'ko' | 'en';
-import type { QueryRecovery, Text } from '@ap/contracts';
+import { readQueryRecovery, type QueryRecovery, type Text } from '@ap/contracts';
 
 export type { Text };
 
@@ -198,8 +198,9 @@ const dict = {
   stateError: { ko: '데이터를 불러오지 못했습니다', en: 'Unable to load data' },
   stateQueryBlocked: { ko: '조회 조건 때문에 조회하지 않았습니다', en: 'Not queried because of the query conditions' },
   stateErrorCause: { ko: '서버가 데이터를 보내지 못했습니다.', en: 'The server could not return the data.' },
-  stateErrorAction: { ko: '다시 시도하세요. 문제가 계속되면 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retry. If the problem persists, share the Trace ID below with your system administrator.' },
-  stateErrorFinalAction: { ko: '다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retrying will not help. Share the Trace ID below with your system administrator.' },
+  stateErrorAction: { ko: '다시 시도하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'Retry. If the problem persists, share the Trace ID with your system administrator.' },
+  stateErrorReportAction: { ko: '관리자에게 추적 번호를 전달하세요.', en: 'Share the Trace ID with your system administrator.' },
+  stateErrorFinalAction: { ko: '다시 시도해도 결과가 같습니다. 관리자에게 추적 번호를 전달하세요.', en: 'Retrying will not help. Share the Trace ID with your system administrator.' },
   contractViolationCause: { ko: '받은 데이터의 형식을 확인할 수 없습니다.', en: 'The format of the received data could not be verified.' },
   contractViolationAction: { ko: '조회 조건이 있으면 확인하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'If this query has conditions, check them. If the problem persists, share the Trace ID with your system administrator.' },
   declarationsStaleCause: { ko: '화면과 서버의 버전이 다릅니다.', en: 'This page and the server are different versions.' },
@@ -429,7 +430,8 @@ export type ErrorGuidance = { code: string | null; cause: Key; action: Key; labe
 
 /**
  * Classify a server `message` by its leading code, before a colon or a middle-dot segment. With the reply's `recovery`, a general error
- * the server marks `retryable: false` does not ask for a retry (#4702); every other sentence follows the message alone.
+ * asks to retry only when `retryable: true` without equipment/period recovery overrides, says retrying will not help when `retryable: false` (#4702),
+ * and otherwise reports the Trace ID without asking to retry; every other sentence follows the message alone.
  */
 export function errorGuidance(message: string | undefined, recovery?: QueryRecovery): ErrorGuidance {
   const code = message?.split(' · ', 1)[0]?.split(':', 1)[0]?.trim() ?? '';
@@ -438,7 +440,10 @@ export function errorGuidance(message: string | undefined, recovery?: QueryRecov
     return { code, cause: guide.cause, action: guide.action, label: guide.label, blocked: guide.blocked };
   }
   const general = Object.hasOwn(GENERAL_ERROR_CAUSES, code) ? GENERAL_ERROR_CAUSES[code as keyof typeof GENERAL_ERROR_CAUSES] : undefined;
-  const generalAction = recovery?.retryable === false ? 'stateErrorFinalAction' : 'stateErrorAction';
+  const reply = readQueryRecovery(recovery);
+  const generalAction = reply?.retryable === true && !reply.affectedEquipmentIds && !reply.authorizedEquipmentIds && reply.maxHours === undefined
+    ? 'stateErrorAction'
+    : reply?.retryable === false ? 'stateErrorFinalAction' : 'stateErrorReportAction';
   return { code: null, cause: general?.cause ?? 'stateErrorCause', action: general?.action ?? generalAction, label: 'sharedOutcomeError', blocked: false };
 }
 

@@ -107,14 +107,22 @@ export function isTransientReadError(error: unknown): boolean {
   return error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'NetworkError');
 }
 
+export function errorMessage(error: unknown): string {
+  try {
+    return String(error);
+  } catch {
+    // Thrown values can raise another exception during conversion.
+    return 'Unknown error';
+  }
+}
+
 export function errorEnvelope(error: unknown): ApiResponse<never> {
-  let message = 'Unknown error';
+  const message = errorMessage(error);
   let retryable = false;
   try {
-    message = String(error);
     retryable = isTransientReadError(error);
   } catch {
-    // Thrown values can raise another exception during conversion or inspection.
+    // Thrown values can raise another exception during inspection.
   }
   return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message,
     ...(retryable ? { recovery: { retryable: true } } : {}) };

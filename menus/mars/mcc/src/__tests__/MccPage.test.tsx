@@ -871,6 +871,20 @@ it('names two Trust buttons with the same warning by their own times', async () 
   });
 });
 
+it('shows each differing chunk answer trace number in the quality list', async () => {
+  load(async req => req.endpoint === 'mcc.summary' ? fixture(req) : {
+    ...fixture(req),
+    correlationId: 'synthetic-chunk-quality-trace',
+    assessments: [{ kind: 'collection', state: 'clear' },
+      { kind: 'coverage', state: 'confirmed', statusSource: 'synthetic', observedAt: '2026-09-25T09:10:00Z' }],
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(namedButton('시간별 데이터 신뢰')).toBeDefined());
+  act(() => namedButton('시간별 데이터 신뢰')?.click());
+  await wait(() => {
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('추적 번호 synthetic-chunk-quality-trace');
+  });
+});
+
 it.each(['module-motion', 'type-motion'])('merges an all-Module gap across chunks and discloses the missing-only Module on %s', async basis => {
   const minute = (offset: number) => wallClockEpochMs(FROM)! + offset * 60_000;
   load(async req => {

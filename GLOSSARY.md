@@ -842,7 +842,7 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).
 
 **차트 조작 목록** (조작 목록, en `Chart action list`):
-차트의 휠·끌기·키 조작과 기본 키 묶음(`Ctrl 묶음`·`글자 묶음`), 입력 거부·충돌·핀치 규칙을 한곳에 선언한 내부 목록. `Timeline`은 개인 설정 키 `chartKeys`에서 묶음과 개별 변경을 읽는다. 개인 설정 창의 «차트 조작» 항목이 이 목록을 보이고 바꾸며, 아직 꺼 두었다([Chart §16 (16)](docs/contract/chart/16-16-chart-actions-and-keys.md#차트-조작-목록과-단축키-decided), [ADR-0098](docs/adr/0098-adapter-preferences-people-notices-ports.md)).
+차트의 휠·끌기·키 조작과 기본 키 묶음(`Ctrl 묶음`·`글자 묶음`), 입력 거부·충돌·핀치 규칙을 한곳에 선언한 내부 목록. `Timeline`은 개인 설정 키 `chartKeys`에서 묶음과 개별 변경을 읽는다. 개인 설정 창의 «차트 조작» 항목이 이 목록을 보이고 바꾼다([Chart §16 (16)](docs/contract/chart/16-16-chart-actions-and-keys.md#차트-조작-목록과-단축키-decided), [ADR-0098](docs/adr/0098-adapter-preferences-people-notices-ports.md)).
 
 **보기 되돌리기** (en `Undo view`):
 시간선에서 한 조작이 바꾼 부분만 직전 값으로 되돌리는 조작. 시간과 행을 모두 바꾼 조작은 한 걸음으로 둘 다 되돌린다. 행은 행 높이와 맨 위 행을 함께 기록한다. 단축키와 분석 선택 되돌리기에 키가 전달되는 조건은 [시간선의 고정 조작](docs/contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)을 따른다.

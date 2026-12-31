@@ -28,18 +28,19 @@ export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: 
   })}</>;
 }
 
-export function SearchOutcome({ response, onRetry, emptyText, restartFromFirstPage, children }: {
-  response: ApiResponse<KnowledgeSearchData>; onRetry: () => void; emptyText: string; restartFromFirstPage?: boolean; children: (data: KnowledgeSearchData) => ReactNode;
+export function SearchOutcome({ response, onRetry, restart, emptyText, children }: {
+  response: ApiResponse<KnowledgeSearchData>; onRetry: () => void; /** A continuation starts over instead of asking for a page the search refused. */ restart?: () => void; emptyText: string; children: (data: KnowledgeSearchData) => ReactNode;
 }) {
   const { t, tx } = useI18n();
-  const guide = errorGuidance(response.message, response.recovery);
   // The search service can reject a continuation cursor. Keep the established search recovery
   // for legacy errors without recovery metadata, including restarting without that cursor.
-  if (response.outcome === 'error' && response.recovery === undefined && !guide.blocked) {
+  // This card always offers another try, so only a failure whose words ask for one gets it.
+  const guide = errorGuidance(response.message, { retryable: true });
+  if (response.outcome === 'error' && response.recovery === undefined && guide.action === 'stateErrorAction') {
     return <StateMessage compact tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
-      body={restartFromFirstPage ? tx(s.restartNote) : `${t(guide.cause)} ${t(guide.action)}`}
+      body={restart ? tx(s.restartNote) : `${t(guide.cause)} ${t(guide.action)}`}
       correlationId={response.correlationId} detail={response.message}
-      action={<Button type="button" size="sm" variant="secondary" onClick={onRetry}>{restartFromFirstPage ? tx(s.restartSearch) : t('retry')}</Button>} />;
+      action={<Button type="button" size="sm" variant="secondary" onClick={restart ?? onRetry}>{restart ? tx(s.restartSearch) : t('retry')}</Button>} />;
   }
   return <OutcomeView response={response} onRetry={onRetry} emptyText={emptyText} compact>{children}</OutcomeView>;
 }
@@ -49,7 +50,7 @@ function Continuation({ params, cursor, restart }: { params: KnowledgeSearchPara
   const { tx } = useI18n(), query = useMenuQuery(searchEndpoint, { ...params, cursor });
   const response = query.response;
   if (!response) return <p role="status" className="p-4 text-sm text-text-secondary">{tx(s.searching)}</p>;
-  return <SearchOutcome response={response} onRetry={restart} emptyText={tx(s.noMoreMatches)} restartFromFirstPage>{data => data
+  return <SearchOutcome response={response} onRetry={query.refetch} restart={restart} emptyText={tx(s.noMoreMatches)}>{data => data
     && <><SearchRows items={data.items} lag={data.indexLag.lagSeconds !== null} /><SearchMore key={cursor} params={params} data={data} restart={restart} /></>}
   </SearchOutcome>;
 }

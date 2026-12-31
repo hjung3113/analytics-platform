@@ -159,6 +159,11 @@ describe('DataTrustIndicator shared Trust formatter (#2009, #2044)', () => {
     expect(screen.getByText('데이터 기준').nextElementSibling).toHaveTextContent('2026-10-28 08:00');
     expect(screen.getByText('svc · 10-28 08:30')).toBeTruthy();
   });
+  it('shows observedAt on an unconfirmed assessment when the answer provides it', () => {
+    render(<I18nProvider><DataTrustIndicator trust={trust} assessments={[{ kind: 'coverage', state: 'unknown', reason: 'check_failed', observedAt: '2026-10-27T23:30:00Z' }]} /></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰 · 일부 항목 미확인' }));
+    expect(screen.getByText('10-28 08:30')).toBeTruthy();
+  });
   it('shows 「—」 for an offset-less update time instead of crashing the screen', () => {
     render(<I18nProvider><DataTrustIndicator trust={{ ...trust, updatedAt: '2026-10-16T09:00:00' }} assessments={[]} /></I18nProvider>);
     fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }));

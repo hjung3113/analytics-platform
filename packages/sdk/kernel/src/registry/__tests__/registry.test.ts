@@ -453,6 +453,16 @@ describe('spaces (06 §9.1)', () => {
     expect(() => createRegistry({ spaces: [{ ...analyticsSpace, feedbackTracking: feedbackTracking as never }], groups, menus: [catalog] })).toThrow('Space "mars" feedbackTracking must be true when present');
   });
 
+  it.each([undefined, true] as const)('accepts chartKeys %s and keeps it on the menu', chartKeys => {
+    const m = chartKeys ? menu('catalog', '/metrics', { primary: true, chartKeys }) : catalog;
+    expect(createRegistry({ spaces: [analyticsSpace], groups, menus: [m] }).menus[0]?.chartKeys).toBe(chartKeys);
+  });
+
+  it.each([false, 'yes'])('rejects chartKeys %j', chartKeys => {
+    const m = menu('catalog', '/metrics', { primary: true, chartKeys: chartKeys as never });
+    expect(() => createRegistry({ spaces: [analyticsSpace], groups, menus: [m] })).toThrow('Menu "catalog" chartKeys must be true when present');
+  });
+
   it('accepts a default space with a Scope-requiring menu', () => {
     const scoped = menu('catalog', '/metrics', { primary: true, requiresScope: true });
     expect(() => createRegistry({ spaces: [{ ...analyticsSpace, scopePresentation: 'default' }], groups, menus: [scoped] })).not.toThrow();

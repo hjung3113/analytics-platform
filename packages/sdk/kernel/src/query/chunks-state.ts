@@ -1,6 +1,6 @@
 import type { ApiResponse, MenuQueryResponse } from '@ap/contracts';
 import { classifyProtectedRead } from './protected-read-result';
-import { errorEnvelope } from './query';
+import { errorEnvelope, errorMessage } from './query';
 
 /** At most this many chunk reads run at once under normal operation. */
 export const MAX_CONCURRENT_CHUNK_READS = 3;
@@ -34,7 +34,7 @@ export type ChunkPart<D, T> =
  * - 429 with no episode: chunk waits, `{ resumeAt: now + delay, refused: 1, probe: null, response }`.
  * - 429 of a non-probe read: chunk waits, `resumeAt` = later one, nothing else changes.
  * - 429 of the probe: `refused + 1`, `probe = null`, `resumeAt` = later one; at `RATE_LIMIT_MAX_REFUSALS`
- *   this chunk and every waiting chunk fail with this response, `refused` resets to 0, and `resumeAt` stays.
+ *   this chunk fails with this response and every waiting chunk with a copy without its trace number, `refused` resets to 0, and `resumeAt` stays.
  * - Any other answer or rejection of the probe ends the episode; of another read, no effect.
  */
 export type RateLimitEpisode<T> = {
@@ -244,11 +244,12 @@ function failWaitingEntries<P extends ChunkTimeParams, D, T>(
   response: ApiResponse<T>,
 ): ReadonlyMap<string, ChunkEntry<P, D, T>> {
   let changed = false;
+  const unsentResponse: ApiResponse<T> = { ...response, correlationId: '' };
   const next = new Map<string, ChunkEntry<P, D, T>>();
   for (const [key, entry] of entries) {
     if (entry.part.status === 'waiting') {
       changed = true;
-      next.set(key, { ...entry, part: { status: 'failed', response }, readId: null, failure: 'other' });
+      next.set(key, { ...entry, part: { status: 'failed', response: unsentResponse }, readId: null, failure: 'other' });
     } else {
       next.set(key, entry);
     }
@@ -407,7 +408,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
           const decoded = event.decode(rawData, entry.params);
           nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null, failure: null });
         } catch (error) {
-          const failure = { ...response, outcome: 'error' as const, data: null, message: errorEnvelope(error).message };
+          const failure = { ...response, outcome: 'error' as const, data: null, message: errorMessage(error) };
           nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: failure }, readId: null, failure: 'other' });
         }
       } else {

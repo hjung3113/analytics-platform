@@ -140,7 +140,7 @@ envelope 메서드는 **reject하지 않는다**(체크리스트 §2). 실패는
 
 `message`는 짧은 코드 문자열이다(URL·응답 본문·스택을 싣지 않는다 — #101의 "자유 문장 금지"와 같은 이유). 선언 kind 검사(`contract_violation`)는 어댑터가 아니라 Kernel이 한다(체크리스트 §3 끝) — 어댑터는 envelope 모양만 본다. 어댑터가 만드는 코드(`http_503`·`network_error` 등)도 화면에 그대로 보이므로 같은 규칙을 지킨다. 서버가 구조상 올바른 envelope·ActionResponse·PortError 본문에 실어 보낸 `message`는 200자 이하이고 제어 문자·줄바꿈·`://`가 없을 때만 그대로 넘기고, 아니면 outcome과 나머지는 두고 `message`만 고정 코드 `server_message_redacted`로 바꾼다(`invalid_envelope`로 바꾸지 않는다).
 
-설비 복구 목록 필드가 있는 envelope의 `message`는 목록을 정규화하기 전에 확인해 알려진 집계 사유 코드만 남긴다. 어댑터는 자체 타임아웃, 네트워크 실패, HTTP 504, 지연 초 단위의 유효한 `Retry-After`가 있는 503에 `recovery.retryable: true`를 붙인다. HTTP 429 `menuQuery` 응답에는 `capacity: { reason: 'rate_limit', retryAfterSeconds? }`를 상태 코드와 `Retry-After` 헤더에서만 채워 붙이며(다른 envelope 메서드는 `ApiResponse` 그대로), 200 본문의 `capacity` 키는 무시한다(`base`가 다른 출처인 조립은 `Access-Control-Expose-Headers`에 `Retry-After`를 노출해야 브라우저가 지연을 읽을 수 있다). 판정된 200 envelope는 제공자의 유효한 복구 값을 전달한다.
+설비 복구 목록 필드가 있는 envelope의 `message`는 목록을 정규화하기 전에 확인해 알려진 집계 사유 코드만 남긴다. 어댑터는 자체 타임아웃, 네트워크 실패, HTTP 429와 504, 지연 초 단위의 유효한 `Retry-After`가 있는 503에 `recovery.retryable: true`를 붙인다. HTTP 429 `menuQuery` 응답에는 `capacity: { reason: 'rate_limit', retryAfterSeconds? }`를 상태 코드와 `Retry-After` 헤더에서만 채워 붙이며(다른 envelope 메서드는 `ApiResponse` 그대로), 200 본문의 `capacity` 키는 무시한다(`base`가 다른 출처인 조립은 `Access-Control-Expose-Headers`에 `Retry-After`를 노출해야 브라우저가 지연을 읽을 수 있다). 판정된 200 envelope는 제공자의 유효한 복구 값을 전달한다.
 
 ### 2.2 그 밖의 묶음
 

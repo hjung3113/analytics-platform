@@ -2,11 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ArrowLeft } from 'lucide-react';
 import { useTimelineView } from '@ap/components';
 import { escapeTimeline } from '@ap/components/host';
-import { useI18n, usePreferenceController, type PreferenceController } from '@ap/kernel';
+import { useI18n, usePlatform, usePreferenceController, type PreferenceController } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { screenPart } from '../frame/screenPart';
 import { ChartKeysItem } from './ChartKeysItem';
-import { CHART_KEYS_SHOWN } from './chartKeysShown';
 import { LanguageItem, MotionItem } from './GeneralItems';
 import { Preview } from './Preview';
 import { Setting } from './Setting';
@@ -21,9 +20,11 @@ const ChartKeyTryOut = screenPart(() => import('./ChartKeyTryOut'));
 
 /** The body of the window: the items on the left, real parts in the theme in use on the right. */
 export default function SettingsWindow({ escapeFirst }: { escapeFirst: EscapeFirst }) {
-  // Only an account holds the chart keys.
+  // Only an account holds the chart keys, and only when the person can open a menu that declares them.
+  const { registry, canOpen } = usePlatform();
   const account = usePreferenceController();
-  return CHART_KEYS_SHOWN && account ? <WithChartKeys account={account} escapeFirst={escapeFirst} /> : <Columns escapeFirst={escapeFirst} />;
+  const shown = registry.menus.some(menu => menu.chartKeys && canOpen(menu.id));
+  return shown && account ? <WithChartKeys account={account} escapeFirst={escapeFirst} /> : <Columns escapeFirst={escapeFirst} />;
 }
 
 /** `instead` takes the place of both columns. The items stay mounted under it: one of them can still be telling a failed save. */

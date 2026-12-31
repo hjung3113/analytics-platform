@@ -61,11 +61,12 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, e
 }) {
   const i18n = useI18n();
   const { t } = i18n;
+  const preview = usePanelPreview();
   const icon = 'size-4';
   const recovery = useOutcomeRecovery(response, onRetry, { busy, current: !outcomeIsBlocked(response) && current !== false, emptyAction });
   if (response.outcome === 'ok') return <>{children(response.data as T)}</>;
   const detail = outcomeDiagnostic(response);
-  const state = outcomePresentation(response, i18n);
+  const state = outcomePresentation(response, i18n, preview);
   if (state && hasDeclaredEmptyText(response, emptyText)) {
     const evidence = recovery.evidence && <p className={cn('break-words', emptyBody && 'mt-1')}>{recovery.evidence}</p>;
     return <OutcomeStateMessage widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}

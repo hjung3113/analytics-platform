@@ -13,6 +13,7 @@ it('opens MCC as a scoped, applied analysis screen with a row-basis address', ()
     pageKeys: ['basis', 'range'],
     contextResetKeys: ['range'],
     features: { savedView: false },
+    chartKeys: true,
   });
   expect(menu?.component).toBeDefined();
 });

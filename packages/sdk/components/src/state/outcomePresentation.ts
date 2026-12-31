@@ -38,15 +38,20 @@ export function outcomeTone(response: OutcomeToneInput): 'neutral' | 'danger' | 
   return 'neutral';
 }
 
-function fixedEquipmentGuidance({ outcome, message }: ApiResponse<unknown>, lang: ReturnType<typeof useI18n>['lang']) {
+function fixedEquipmentGuidance({ outcome, message }: ApiResponse<unknown>, lang: ReturnType<typeof useI18n>['lang'], inert = false) {
   const overage = parseFixedEquipmentLimit(message);
   if (!overage || overage.kind !== (outcome === 'too_large' ? 'selected' : 'remaining')) return undefined;
   const { kind, count, limit } = overage;
-  const text = kind === 'selected' ? COMPONENTS_MESSAGES.outcomeFixedEquipmentLimit : COMPONENTS_MESSAGES.outcomeExcludeFixedEquipmentLimit;
-  return formatText(text, lang, { count, limit });
+  if (kind === 'selected') return formatText(COMPONENTS_MESSAGES.outcomeFixedEquipmentLimit, lang, { count, limit });
+  const cause = formatText(COMPONENTS_MESSAGES.outcomeExcludeFixedEquipmentLimit, lang, { count, limit });
+  return inert ? cause : `${cause} ${COMPONENTS_MESSAGES.outcomeExcludeFixedEquipmentAction[lang]}`;
 }
 
-export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }: ReturnType<typeof useI18n>) {
+/** The general sentences that ask for the trace number, so they need a number the place shows. */
+const ASKS_FOR_TRACE = new Set<string>(['stateErrorAction', 'stateErrorReportAction', 'stateErrorFinalAction']);
+
+/** `inert`: the place offers no action and shows no number, so a failure gives its cause only. */
+export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }: ReturnType<typeof useI18n>, inert = false) {
   switch (response.outcome) {
     case 'empty': return { ...emptyOutcomeText(emptyCauses(response), t), label: t('sharedOutcomeEmpty'), Icon: Inbox };
     case 'forbidden': return { title: t('stateForbidden'), body: t('stateForbiddenBody'), label: t('sharedOutcomeForbidden'), Icon: Ban };
@@ -54,13 +59,13 @@ export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }:
       const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
       return { title: t('stateTooLarge'), body: fixedEquipmentReason ?? t('stateTooLargeBody'), fixedEquipmentReason, label: t('sharedOutcomeTooLarge'), Icon: Maximize2 };
     }
-    case 'timeout': return { title: t('stateTimeout'), body: t('stateTimeoutBody'), label: t('sharedOutcomeTimeout'), Icon: Clock };
+    case 'timeout': return { title: t('stateTimeout'), body: inert ? undefined : t('stateTimeoutBody'), label: t('sharedOutcomeTimeout'), Icon: Clock };
     case 'error': {
       const guide = errorGuidance(response.message, response.recovery);
-      const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
+      const fixedEquipmentReason = fixedEquipmentGuidance(response, lang, inert);
       return {
         title: t(guide.blocked ? 'stateQueryBlocked' : 'stateError'),
-        body: fixedEquipmentReason ?? `${t(guide.cause)} ${t(guide.action)}`,
+        body: fixedEquipmentReason ?? (inert || (!response.correlationId && ASKS_FOR_TRACE.has(guide.action)) ? t(guide.cause) : `${t(guide.cause)} ${t(guide.action)}`),
         fixedEquipmentReason,
         label: t(guide.label),
         Icon: guide.blocked ? SlidersHorizontal : ServerCrash,
