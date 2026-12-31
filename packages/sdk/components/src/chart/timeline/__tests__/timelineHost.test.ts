@@ -37,12 +37,13 @@ function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScen
     hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {}, ...more,
   };
   const canvas = document.createElement('canvas');
-  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip: document.createElement('div') }, scene, brush);
+  const tooltip = document.createElement('div');
+  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip }, scene, brush);
   const held = new Set<number>();
   Object.assign(canvas, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
   const point = (type: string, clientX: number, pointerId = 1) => canvas.dispatchEvent(new PointerEvent(type, { clientX, clientY: 10, pointerId, button: 0 }));
   const wheel = (init: WheelEventInit) => { const event = new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init }); canvas.dispatchEvent(event); return event; };
-  return { host, frames, held, pressed, point, wheel, setDomain: (next: [number, number]) => { domain = next; } };
+  return { host, frames, held, pressed, point, wheel, tooltip, setDomain: (next: [number, number]) => { domain = next; } };
 }
 
 it('leaves a plain wheel to the page and zooms with Ctrl', () => {
@@ -59,6 +60,14 @@ it('C44 closes a LaneTimeline tooltip on a wheel zoom at the full range', () => 
   wheel({ ctrlKey: true, deltaY: 400 }); flush();
   expect(host.view()).toEqual([0, 1000]);
   expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
+it('opens at the pointer when a press lands before the text of the tooltip is committed', () => {
+  const { host, point, tooltip } = timeline(null, { externalTooltipText: true, hoverAt: () => ({ text: 'bar', ofFrame: false }) }); flush();
+  point('pointermove', 300); point('pointerdown', 300);
+  host.setTooltipText('Words');
+  expect(tooltip.hidden).toBe(false);
+  expect([tooltip.style.left, tooltip.style.top]).toEqual(['312px', '22px']);
 });
 
 it('takes no press or zoom between other data and its first frame', () => {

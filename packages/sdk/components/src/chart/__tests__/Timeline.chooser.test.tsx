@@ -493,4 +493,141 @@ describe('Timeline bar chooser', () => {
     expect(within(menu).getByText('막대 2개 겹침')).toBeInTheDocument();
     expect(within(menu).getAllByRole('menuitem')).toHaveLength(2);
   });
+
+  it('Case 15: keeps chooser row fallback bound to row ID after rows swap and closes if an entry disappears', () => {
+    const base = makeSharedData();
+    const blankPaint: TimelinePaint = {
+      ...base.paint,
+      palette: base.paint.palette.map(entry => ({ ...entry, label: '' })),
+    };
+    const { rerender, makeTree } = renderTimeline({ paint: blankPaint }, base);
+    pressAt(10);
+    const menu = screen.getByRole('menu', { name: '막대 선택' });
+    for (const item of within(menu).getAllByRole('menuitem')) {
+      expect(item.textContent).toContain('Row 0');
+      expect(item.textContent).not.toContain('Row 1');
+    }
+
+    // Swap Row 0 and Row 1 while updating placements so s1 and s2 remain on Row 0 (now at index 1).
+    const swappedRows: TimelineRows = {
+      rows: [base.rows.rows[1]!, base.rows.rows[0]!],
+      placements: new Map([['k', { row: Uint32Array.of(1, 1, 1) }]]),
+    };
+    rerender(makeTree({ paint: blankPaint, rows: swappedRows }));
+    for (const item of within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem')) {
+      expect(item.textContent).toContain('Row 0');
+      expect(item.textContent).not.toContain('Row 1');
+    }
+
+    // Removing s2's copy on r0 closes the chooser.
+    const withoutS2: TimelineRows = {
+      rows: swappedRows.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 2), row: Uint32Array.of(1, 1) }]]),
+    };
+    rerender(makeTree({ paint: blankPaint, rows: withoutS2 }));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+  });
+
+  it('Case 16: closes press and right-click choosers when the source chunk is replaced even if the same IDs return', () => {
+    const base = makeSharedData();
+    const onSelectBar = vi.fn();
+    const actions = {
+      label: '강조',
+      title: (id: string) => `Actions ${id}`,
+      items: (id: string) => [{ id: 'act', label: `Act ${id}`, onSelect: vi.fn() }],
+    };
+    const { rerender, makeTree } = renderTimeline({ onSelectBar, barActions: actions }, base);
+
+    const makeReplacement = (): TimelineChunk => {
+      const ids = ['s1', 's2', 'lone'];
+      return {
+        key: 'k', from: 0, to: 424 * S, carried: 0,
+        start: Float64Array.of(10 * S, 10.4 * S, 100 * S),
+        end: Float64Array.of(10.3 * S, 10.8 * S, 130 * S),
+        barId: i => itemAt(ids, i),
+      };
+    };
+
+    // Press chooser closes when its source chunk is replaced, even with identical IDs.
+    pressAt(10);
+    expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+    const chunk2 = makeReplacement();
+    rerender(makeTree({ onSelectBar, barActions: actions, data: { ...base.data, chunks: [chunk2] } }));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+    expect(onSelectBar).not.toHaveBeenCalled();
+
+    // Right-click chooser also closes when its source chunk is replaced with identical IDs.
+    flush();
+    fireEvent.contextMenu(canvas(), pt(10));
+    expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+    const chunk3 = makeReplacement();
+    rerender(makeTree({ onSelectBar, barActions: actions, data: { ...base.data, chunks: [chunk3] } }));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+  });
+
+  it('Case 17: calls barActions.onClose once when Escape closes a chooser submenu', () => {
+    const onOpen = vi.fn();
+    const onClose = vi.fn();
+    renderTimeline({
+      describeBar: id => `Desc ${id}`,
+      describeBarAsName: true,
+      barActions: {
+        label: '강조',
+        title: id => `Actions ${id}`,
+        items: id => [{ id: 'hi', label: `Highlight ${id}`, onSelect: vi.fn() }],
+        onOpen,
+        onClose,
+      },
+    });
+    fireEvent.contextMenu(canvas(), pt(10));
+    const menu = screen.getByRole('menu', { name: '막대 선택' });
+    const trigger = within(menu).getByRole('menuitem', { name: /Desc s1/ });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowRight' });
+    const sub = screen.getByRole('menu', { name: 'Actions s1' });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(0);
+
+    fireEvent.keyDown(sub, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Actions s1' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Case 18: reads zero bar IDs when a 360,000-bar chunk is replaced under an open chooser', () => {
+    const count = 360_000;
+    const makeBigChunk = (onRead?: () => void): TimelineChunk => {
+      const start = new Float64Array(count);
+      const end = new Float64Array(count);
+      start.fill(200 * S);
+      end.fill(201 * S);
+      start[count - 2] = 10 * S; end[count - 2] = 10.3 * S;
+      start[count - 1] = 10.4 * S; end[count - 1] = 10.8 * S;
+      return {
+        key: 'k', from: 0, to: 424 * S, carried: 0,
+        start, end,
+        barId: i => { onRead?.(); return `b-${i}`; },
+      };
+    };
+    const chunk1 = makeBigChunk();
+    const bigData: TimelineData = { revision: 'v-big', domain: [0, 424 * S], chunks: [chunk1] };
+    const bigRows: TimelineRows = {
+      rows: [{ id: 'r0', label: 'Row 0' }],
+      placements: new Map([['k', { row: new Uint32Array(count) }]]),
+    };
+    const bigPaint: TimelinePaint = {
+      palette: [{ colorToken: 'chart-series-1', label: 'Work', emphasis: false }],
+      colorOf: new Map([['k', new Uint8Array(count)]]),
+    };
+    const { rerender, makeTree } = renderTimeline({}, { data: bigData, rows: bigRows, paint: bigPaint, chunk: chunk1 });
+
+    pressAt(10);
+    expect(screen.getByRole('menu', { name: '막대 선택' })).toBeInTheDocument();
+
+    let replacedIdReads = 0;
+    const chunk2 = makeBigChunk(() => { replacedIdReads += 1; });
+    rerender(makeTree({ data: { ...bigData, chunks: [chunk2] } }));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+    expect(replacedIdReads).toBe(0);
+  });
 });

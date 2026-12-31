@@ -5146,6 +5146,570 @@ it('refreshes an open bar tooltip without resetting the keyboard place or folded
   expect(view.get()).toEqual(before);
 });
 
+describe('live bar description in the first commit', () => {
+  type CommitSnapshot = { tooltip: string | null; status: string };
+  function Probe({ onCommit, version }: { onCommit: (snapshot: CommitSnapshot) => void; version: number }) {
+    useLayoutEffect(() => {
+      onCommit({
+        tooltip: screen.queryByRole('tooltip')?.textContent ?? null,
+        status: screen.getByRole('status').textContent ?? '',
+      });
+    }, [onCommit, version]);
+    return null;
+  }
+
+  it.each([false, true])('updates tooltip and live text on different bars in the first commit after describeBar changes (StrictMode: %s)', strict => {
+    const snapshots: CommitSnapshot[] = [];
+    const onRender = vi.fn();
+    let version = 0;
+    const wrap = (extra: Partial<TimelineProps>) => {
+      const content = (
+        <Profiler id="timeline" onRender={onRender}>
+          {tree(extra)}
+          <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+        </Profiler>
+      );
+      return strict ? <StrictMode>{content}</StrictMode> : content;
+    };
+    const { rerender } = render(wrap({ describeBar: id => `old ${id}` }));
+    flush();
+
+    // Keyboard focuses bar a (10..40s on row 0); pointer hovers bar b (50..90s on row 0).
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('old b');
+    expect(screen.getByRole('status').textContent).toContain('old a');
+
+    snapshots.length = 0;
+    onRender.mockClear();
+    version += 1;
+    rerender(wrap({ describeBar: id => id === 'a' ? 'corrected a' : 'refused b' }));
+
+    expect(snapshots[0]?.tooltip).toContain('refused b');
+    expect(snapshots[0]?.tooltip).not.toContain('old b');
+    expect(snapshots[0]?.tooltip).not.toContain('corrected a');
+    expect(snapshots[0]?.status).toContain('corrected a');
+    expect(snapshots[0]?.status).not.toContain('old a');
+    expect(snapshots[0]?.status).not.toContain('refused b');
+    // No second render caused by a passive effect after props changed.
+    expect(onRender).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('clears tooltip and live text in the first commit when a bar or its data is removed (StrictMode: %s)', strict => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const wrap = (extra: Partial<TimelineProps>) => {
+      const content = (
+        <>
+          {tree(extra)}
+          <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+        </>
+      );
+      return strict ? <StrictMode>{content}</StrictMode> : content;
+    };
+    const describeBar = (id: string) => `desc ${id}`;
+    const { rerender } = render(wrap({ describeBar }));
+    flush();
+
+    // Keyboard focuses bar a; pointer hovers bar b.
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('desc b');
+    expect(screen.getByRole('status').textContent).toContain('desc a');
+
+    // Remove only bar b from placements while bar a remains.
+    snapshots.length = 0;
+    version += 1;
+    const withoutB: TimelineRows = {
+      ...rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 2), row: Uint32Array.of(0, 1) }]]),
+    };
+    rerender(wrap({ describeBar, rows: withoutB }));
+    expect(snapshots[0]?.tooltip).toBeNull();
+    expect(snapshots[0]?.status).toContain('desc a');
+
+    // Remove all chunk data: keyboard live text also clears in the first commit.
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ describeBar, rows: withoutB, data: { ...data, chunks: [] } }));
+    expect(snapshots[0]?.tooltip).toBeNull();
+    expect(snapshots[0]?.status).toBe('');
+  });
+
+  it('does not trigger additional React renders while the pointer moves over one bar', () => {
+    const onRender = vi.fn();
+    render(
+      <Profiler id="timeline-hover" onRender={onRender}>
+        {tree({ describeBar: id => `desc ${id}` })}
+      </Profiler>,
+    );
+    flush();
+    onRender.mockClear();
+
+    // First entry onto bar b renders once to show the tooltip.
+    fireEvent.pointerMove(canvas(), point(55, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('desc b');
+    const rendersOnEnter = onRender.mock.calls.length;
+    expect(rendersOnEnter).toBeGreaterThanOrEqual(1);
+
+    // Moving across the same bar triggers zero additional renders.
+    onRender.mockClear();
+    for (let second = 56; second <= 65; second++) {
+      fireEvent.pointerMove(canvas(), point(second, 0));
+    }
+    expect(onRender).toHaveBeenCalledTimes(0);
+
+    // Moving off the bar renders to hide the tooltip; further moves over empty space render zero times.
+    fireEvent.pointerMove(canvas(), point(2, 0));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(onRender.mock.calls.length).toBeGreaterThanOrEqual(1);
+    onRender.mockClear();
+    for (let second = 3; second <= 7; second++) {
+      fireEvent.pointerMove(canvas(), point(second, 0));
+    }
+    expect(onRender).toHaveBeenCalledTimes(0);
+  });
+
+  it('C1a: re-hits a resting pointer after a same-revision chunk replaces the hovered bar with another bar at that pixel', () => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <>
+        {tree(extra)}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const describeBar = (id: string) => `desc ${id}`;
+    const { rerender } = render(wrap({ describeBar }));
+    flush();
+
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('desc b');
+
+    // Replace chunk 'k' (same key and revision) with a chunk that has bar 'd' at 50..90s instead of 'b'.
+    const replacedIds = ['a', 'd', 'c'];
+    const replacedChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(10 * S, 50 * S, 20 * S),
+      end: Float64Array.of(40 * S, 90 * S, 60 * S),
+      barId: i => replacedIds[i]!,
+    };
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ describeBar, data: { ...data, chunks: [replacedChunk] } }));
+    // First commit hides the retired bar 'b' without losing the resting pointer.
+    expect(snapshots[0]?.tooltip).toBeNull();
+    // Next exact frame re-hits the resting pixel and shows the replacement bar 'd'.
+    flush();
+    expect(screen.getByRole('tooltip').textContent).toContain('desc d');
+    expect(screen.getByRole('tooltip').textContent).not.toContain('desc b');
+  });
+
+  it('C1b: keeps an empty bar description hidden across pointer moves and shows it when text arrives', () => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const blankRows: TimelineRows = {
+      ...rows,
+      rows: rows.rows.map(row => ({ ...row, label: '' })),
+    };
+    const blankPaint: TimelinePaint = {
+      ...paint,
+      palette: paint.palette.map(entry => ({ ...entry, label: '' })),
+    };
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <>
+        {tree({ rows: blankRows, paint: blankPaint, formatTimes: () => '', ...extra })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap({ describeBar: () => '' }));
+    flush();
+
+    // First and second move over the same bar with empty text must never expose an empty tooltip box.
+    fireEvent.pointerMove(canvas(), point(55, 0));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // When non-empty text arrives for that resting bar, it appears in the first commit.
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ describeBar: () => 'arrived text' }));
+    expect(snapshots[0]?.tooltip).toContain('arrived text');
+    expect(screen.getByRole('tooltip').textContent).toContain('arrived text');
+  });
+
+  it('C2: live text is right or empty in the first commit and right after effects across moved row, copy removal, fold/reopen, and chunk replacement', () => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const threeRows: TimelineRows = {
+      rows: [
+        { id: 'r0', label: 'Row 0', group: 'g1' },
+        { id: 'r1', label: 'Row 1', group: 'g1' },
+        { id: 'r2', label: 'Row 2' },
+      ],
+      groups: [{ id: 'g1', label: 'Group 1' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(0, 2, 0) }]]),
+    };
+    const rowValues = {
+      name: 'Val',
+      of: new Map([
+        ['r0', { text: 'v-r0' }],
+        ['r1', { text: 'v-r1' }],
+        ['r2', { text: 'v-r2' }],
+        ['r-top', { text: 'v-top' }],
+        ['group:g1', { text: 'v-g1' }],
+      ]),
+    };
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <>
+        {tree({ rows: threeRows, rowValues, describeBar: id => `bar ${id}`, ...extra })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap({}));
+    flush();
+
+    // Focus bar 'a' on r0 and hover bar 'a' on r0.
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    // Row 0 is index 1 (below heading Group 1 at index 0).
+    fireEvent.pointerMove(canvas(), point(20, 1));
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('tooltip').textContent).toContain('Row 0');
+
+    // 0. Moved row (prepended row shifts r0 to index 2 while r0 stays shown as itself): right in first commit and after effects.
+    snapshots.length = 0;
+    version += 1;
+    const shiftedRows: TimelineRows = {
+      rows: [{ id: 'r-top', label: 'Top' }, ...threeRows.rows],
+      groups: threeRows.groups,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(1, 3, 1) }]]),
+    };
+    rerender(wrap({ rows: shiftedRows }));
+    expect(snapshots[0]?.status).toContain('Row 0');
+    expect(snapshots[0]?.status).toContain('v-r0');
+    expect(snapshots[0]?.status).not.toContain('Top');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-r0');
+    // Restore original rows before next checks.
+    rerender(wrap({ rows: threeRows }));
+    flush();
+    fireEvent.pointerMove(canvas(), point(20, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('Row 0');
+
+    // 1. Copy of 'a' on r0 removed (only r2 survives): first commit is empty (never Row 0), right after effects is Row 2; pointer hides vanished r0 copy.
+    snapshots.length = 0;
+    version += 1;
+    const onlyR2: TimelineRows = {
+      ...threeRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(2, 0) }]]),
+    };
+    rerender(wrap({ rows: onlyR2 }));
+    expect(snapshots[0]?.status).toBe('');
+    expect(snapshots[0]?.tooltip).toBeNull();
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 2');
+    expect(screen.getByRole('status').textContent).not.toContain('Row 0');
+
+    // 2. Bar 'a' moves back to r0 (child of g1), then g1 folds -> first commit is empty, right after effects announces folded heading & group value.
+    rerender(wrap({ rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) } }));
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({
+      rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) },
+      collapsedGroups: new Set(['g1']),
+    }));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-g1');
+
+    // 3. Reopen g1 -> first commit is empty, right after effects resolves back to child r0 and its value.
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({
+      rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) },
+      collapsedGroups: new Set(),
+    }));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-r0');
+    expect(screen.getByRole('status').textContent).not.toContain('v-g1');
+
+    // 4. Chunk replaced (same revision) with same bar ID 'a' at index 1 instead of 0 -> first commit is empty, right after effects announces 'bar a'.
+    const sameBarIds = ['z', 'a'];
+    const sameBarChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(5 * S, 10 * S),
+      end: Float64Array.of(8 * S, 40 * S),
+      barId: i => sameBarIds[i]!,
+    };
+    const sameBarRows: TimelineRows = {
+      ...threeRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(1, 0) }]]),
+    };
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ data: { ...data, chunks: [sameBarChunk] }, rows: sameBarRows, collapsedGroups: new Set() }));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('bar a');
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+
+    // 5. Chunk replaced (same revision) with another bar ID 'x' at index 1 (and no 'a') -> first commit and after effects are both empty, never 'bar x'.
+    const otherBarIds = ['z', 'x'];
+    const otherBarChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(5 * S, 10 * S),
+      end: Float64Array.of(8 * S, 40 * S),
+      barId: i => otherBarIds[i]!,
+    };
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ data: { ...data, chunks: [otherBarChunk] }, rows: sameBarRows, collapsedGroups: new Set() }));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('C4: reclamps a resting tooltip at the viewport edge when committed text grows after placement settled, and never reopens a closed tooltip', () => {
+    const originalInnerHeight = window.innerHeight;
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 100 });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 600 });
+    const onRender = vi.fn();
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <Profiler id="timeline-c4" onRender={onRender}>{tree(extra)}</Profiler>
+    );
+    try {
+      const { rerender } = render(wrap({ describeBar: () => 'short' }));
+      flush();
+
+      const tip = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+      Object.defineProperty(tip, 'offsetWidth', { configurable: true, get: () => 120 });
+      Object.defineProperty(tip, 'offsetHeight', {
+        configurable: true,
+        get: () => tip.textContent?.includes('overflows') ? 90 : 20,
+      });
+
+      // Hover at clientY=12 (row 0); let initial placeTooltip frame settle.
+      fireEvent.pointerMove(canvas(), { ...point(60, 0), clientY: 12 });
+      flush();
+      expect(screen.getByRole('tooltip').textContent).toContain('short');
+      expect(tip.style.top).toBe('24px');
+
+      // Grow committed text without moving pointer or resizing.
+      onRender.mockClear();
+      rerender(wrap({ describeBar: () => 'a much longer description that overflows the 100px viewport edge' }));
+      flush();
+      expect(screen.getByRole('tooltip').textContent).toContain('a much longer description');
+      // 100 - 90 - 8 = 2 -> clamped to Math.max(8, 2) = 8px.
+      expect(tip.style.top).toBe('8px');
+      expect(onRender).toHaveBeenCalledTimes(1);
+
+      // Closing the tooltip (pointerLeave) stays closed even when describeBar changes again.
+      fireEvent.pointerLeave(canvas());
+      expect(screen.queryByRole('tooltip')).toBeNull();
+      rerender(wrap({ describeBar: () => 'even newer text after leave' }));
+      flush();
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it('C3: moving a folded heading with 2,048 member rows stays linear in member-ID reads', () => {
+    const count = 2048;
+    let idReads = 0;
+    const memberRows = Array.from({ length: count }, (_, i) => {
+      const value = `m-${i}`;
+      return {
+        get id() { idReads += 1; return value; },
+        label: `M${i}`,
+        group: 'g',
+      };
+    });
+    const oneBarChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(10 * S),
+      end: Float64Array.of(90 * S),
+      barId: () => 'only',
+    };
+    const oneBarData: TimelineData = { revision: 'v-many', domain: [0, 100 * S], chunks: [oneBarChunk] };
+    const oneBarPaint: TimelinePaint = {
+      palette: [{ colorToken: 'chart-series-1', label: 'Work', emphasis: false }],
+      colorOf: new Map([['k', Uint8Array.of(0)]]),
+    };
+    const initialRows: TimelineRows = {
+      rows: memberRows,
+      groups: [{ id: 'g', label: 'Big Group' }],
+      placements: new Map([['k', {
+        bar: new Uint32Array(count),
+        row: Uint32Array.from({ length: count }, (_, i) => i),
+      }]]),
+    };
+    const { rerender } = render(tree({
+      data: oneBarData, rows: initialRows, paint: oneBarPaint,
+      collapsedGroups: new Set(['g']),
+      describeBar: () => 'many-bar',
+    }));
+    flush();
+
+    // Hover the folded heading at row 0.
+    fireEvent.pointerMove(canvas(), point(50, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('many-bar');
+
+    // Prepend one row so the folded heading shifts from index 0 to index 1.
+    const shiftedRows: TimelineRows = {
+      rows: [{ id: 'prepended', label: 'Prepended' }, ...memberRows],
+      groups: [{ id: 'g', label: 'Big Group' }],
+      placements: new Map([['k', {
+        bar: new Uint32Array(count),
+        row: Uint32Array.from({ length: count }, (_, i) => i + 1),
+      }]]),
+    };
+    idReads = 0;
+    rerender(tree({
+      data: oneBarData, rows: shiftedRows, paint: oneBarPaint,
+      collapsedGroups: new Set(['g']),
+      describeBar: () => 'many-bar',
+    }));
+    expect(screen.getByRole('tooltip').textContent).toContain('many-bar');
+    // Quadratic scan was > 2,000,000 reads; linear is O(count) (~4x count across layout/fold/index).
+    expect(idReads).toBeLessThan(count * 12);
+  });
+
+  it.each([null, 'a'])('stays silent while the focused bar moves, whatever other bar is selected (selected: %s)', selectedBarId => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    // 'a' is loaded but on no row; 'b' has the keyboard.
+    const onRow = (row: number): TimelineRows => ({
+      rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }],
+      placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(row) }]]),
+    });
+    const wrap = (rows: TimelineRows) => (
+      <>
+        {tree({ rows, selectedBarId, describeBar: id => `bar ${id}` })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap(onRow(0)));
+    flush();
+    const said = () => screen.getByRole('status').textContent ?? '';
+    if (selectedBarId) expect(said()).toContain('bar a');
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    expect(said()).toContain('bar b');
+
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap(onRow(1)));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(said()).toContain('Row 1');
+    expect(said()).toContain('bar b');
+  });
+
+  it('keeps the value of a child row while the frame drawn before its group folded is on screen', () => {
+    const grouped: TimelineRows = {
+      rows: [{ id: 'r0', label: 'Row 0', group: 'g1' }],
+      groups: [{ id: 'g1', label: 'Group 1' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(0) }]]),
+    };
+    const rowValues = { name: 'Val', of: new Map([['r0', { text: 'child-value' }], ['group:g1', { text: 'group-value' }]]) };
+    const { rerender } = render(tree({ rows: grouped, rowValues }));
+    flush();
+    fireEvent.pointerMove(canvas(), point(20, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('child-value');
+    rerender(tree({ rows: grouped, rowValues, collapsedGroups: new Set(['g1']) }));
+    fireEvent.pointerMove(canvas(), point(21, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('child-value');
+    expect(screen.getByRole('tooltip').textContent).not.toContain('group-value');
+  });
+
+  it('C2 (off-screen copies): never announces row 0 in the first commit when focus moves from row 7 to rows 0 and 9', () => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const tenRows = Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` }));
+    const oneBarChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(10 * S),
+      end: Float64Array.of(40 * S),
+      barId: () => 'a',
+    };
+    const oneBarData: TimelineData = { revision: 'v-ten', domain: [0, 100 * S], chunks: [oneBarChunk] };
+    const oneBarPaint: TimelinePaint = {
+      palette: [{ colorToken: 'chart-series-1', label: 'Work', emphasis: false }],
+      colorOf: new Map([['k', Uint8Array.of(0)]]),
+    };
+    const onRow7: TimelineRows = {
+      rows: tenRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(7) }]]),
+    };
+    const onRows0And9: TimelineRows = {
+      rows: tenRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 9) }]]),
+    };
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <>
+        {tree({ data: oneBarData, rows: onRow7, paint: oneBarPaint, height: 100, describeBar: id => `bar ${id}`, ...extra })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap({}));
+    flush();
+
+    // Focus the lone bar 'a' on row 7 so the viewport scrolls to row 7.
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 7');
+
+    // Move 'a' to rows 0 and 9 while the viewport stands at row 7.
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ rows: onRows0And9 }));
+    expect(snapshots[0]?.status).not.toContain('Row 0');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 9');
+    expect(screen.getByRole('status').textContent).not.toContain('Row 0');
+  });
+
+  it('clears an open bar tooltip when a palette failure switches the timeline to unavailable', () => {
+    const { rerender } = render(tree({ describeBar: id => `desc ${id}` }));
+    flush();
+
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('desc b');
+
+    const invalid: TimelinePaint = {
+      ...paint,
+      palette: [{ ...itemAt(paint.palette, 0), colorToken: 'invalid-token' as 'chart-remainder' }],
+    };
+    rerender(tree({ describeBar: id => `desc ${id}`, paint: invalid }));
+    flush();
+    expect(screen.getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+});
+
 it('clears an open gutter title and retired row text on the next frame', () => {
   const name = 'Wafer ' + 'long name '.repeat(35);
   const namedRows = { ...rows, rows: rows.rows.map((row, index) => index === 0 ? { ...row, label: name } : row) };

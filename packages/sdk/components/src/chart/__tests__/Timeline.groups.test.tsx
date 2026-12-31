@@ -3594,6 +3594,7 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   let width = 600;
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
   const draws = vi.spyOn(strips, 'drawStrip');
+  const hits = vi.spyOn(strips, 'barAtColumn');
   const time: [number, number] = [0, count * 10];
   const dense = { ...edgeChunk, to: time[1], from: 0, start: Float64Array.from({ length: count }, (_, i) => i * 10),
     end: Float64Array.from({ length: count }, (_, i) => (i + 1) * 10), barId: (i: number) => `bar-${i}` };
@@ -3606,14 +3607,15 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   expect(screen.getByRole('tooltip').textContent).toMatch(/^bar-/);
   for (const px of [601, 602, 601]) {
     width = px;
-    draws.mockClear(); describeBar.mockClear();
+    draws.mockClear(); hits.mockClear(); describeBar.mockClear();
     fireEvent(window, new Event('resize')); flush();
     const turns = draws.mock.results.reduce((sum, result) => sum + (result.type === 'return' ? result.value.weighed : 0), 0);
     expect.soft(turns).toBeLessThanOrEqual(40_000);
     if (count > 40_000) expect.soft(screen.queryByRole('tooltip')).toBeNull();
     else {
       expect(screen.getByRole('tooltip').textContent).toMatch(/^bar-/);
-      expect(describeBar).toHaveBeenCalledTimes(1);
+      expect(hits).toHaveBeenCalledTimes(1);
+      expect(describeBar).not.toHaveBeenCalled();
     }
   }
   describeBar.mockClear();
@@ -3622,6 +3624,17 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   if (count > 40_000) expect(describeBar).toHaveBeenCalledTimes(1);
   fireEvent.pointerMove(canvas(), at);
   expect(screen.getByRole('tooltip').textContent).toBe(restored);
+  if (count === 10) {
+    // When a resize shifts which bar occupies the resting pixel, the tooltip switches to that exact winning bar.
+    const beforeResize = screen.getByRole('tooltip').textContent;
+    width = 480;
+    fireEvent(window, new Event('resize')); flush();
+    const afterResize = screen.getByRole('tooltip').textContent;
+    expect(afterResize).toMatch(/^bar-/);
+    expect(afterResize).not.toBe(beforeResize);
+    // Plot width is 480 - 176 = 304; clientX 400 -> plot x = 224 -> 224/304 * 10 = 7.36 -> bar-7.
+    expect(afterResize).toContain('bar-7');
+  }
 });
 
 

@@ -23,7 +23,7 @@ import { createRowValueColumn, DENSE_NAME_LEADER_WIDTH, denseRowLabels, rowAtPix
 import { drawRowStretches } from './timelineRowStretches';
 import { timelineBarLabelPainter } from './timelineBarLabels';
 import { TIMELINE_SURFACE as GROUND, timelinePalettePixel } from './timelinePalette';
-import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlotNote } from '../timelineTypes';
+import type { TimelineData, TimelinePaint, TimelinePlotNote } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type MovedBy, type TimelineView, type TimelineViewState, type TimelineViewStore, type ViewTarget } from './timelineView';
 
 export type OverviewEnvironment = {
@@ -75,6 +75,17 @@ export type ShownPlotNote = {
 };
 
 export type TimelineBarPlace = BarPlace & { chosenRow: TimelineLayout['rows'][number] };
+export type TimelineBarTarget = TimelineBarPlace & { revision: TimelineData['revision'] };
+export type TimelineHoverTarget = { kind: 'bar'; target: TimelineBarTarget } | string;
+
+function sameBarTarget(a: TimelineBarTarget | null, b: TimelineBarTarget | null) {
+  return a === b || (a !== null && b !== null
+    && a.revision === b.revision && a.chunk === b.chunk && a.bar === b.bar && a.chosenRow.id === b.chosenRow.id);
+}
+function sameHoverTarget(a: TimelineHoverTarget, b: TimelineHoverTarget) {
+  if (typeof a === 'string' || typeof b === 'string') return a === b;
+  return sameBarTarget(a.target, b.target);
+}
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
@@ -89,9 +100,7 @@ export type TimelineState = {
   keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
-  describeBar?: (id: string, source: { chunk: TimelineChunk; index: number }) => string | undefined;
-  describeBarAsName?: boolean;
-  describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
+  formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
   rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
   barLabels?: readonly (string | undefined)[]; barLabelFont?: number;
   rowPresentation?: {
@@ -108,10 +117,10 @@ export type TimelineState = {
   };
   ticks?: NamedTicks; formatTimes?: (from: number, to: number) => string;
   gestureOf: GestureOf;
-  /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
+  /** Where the keyboard is, null without one. */ onFocus: (target: TimelineBarTarget | null) => void;
   onSelect: (id: string | null) => void;
   onChooseBar?: (places: readonly TimelineBarPlace[], point: { x: number; y: number }) => void;
-  onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+  onRange: (range: AxisRange | null) => void; onHover: (target: TimelineHoverTarget | null) => void;
   plotNote?: { read: TimelinePlotNote; publish: (note: ShownPlotNote | null) => void };
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
   markPanelShown?: boolean;
@@ -133,14 +142,20 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   type ChosenPlace = BarPlace & { chosenRow: ChosenRow };
   /** The row chosen by a press or key, including the children of a heading that may open. */
   let chosen: { id: string; row: ChosenRow } | null = null;
-  let said = '';
-  function sayFocus() { const text = focus ? state.describe(focus) : ''; if (text !== said) { said = text; state.onFocus(text); } }
+  let said: TimelineBarTarget | null = null;
+  function sayFocus() {
+    const chosenRow = focus ? state.layout.rows[focus.row] : undefined;
+    const next: TimelineBarTarget | null = focus && chosenRow
+      ? { ...focus, chosenRow, revision: state.data.revision }
+      : null;
+    if (!sameBarTarget(said, next)) { said = next; state.onFocus(next); }
+  }
   /** What the frame on screen was drawn from: hits, texts and heading boxes read it. */
   type DrawnHeading = { id: string; top: number; bottom: number; whole: string; short: string; folded: boolean };
   let drawn: {
-    layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
+    revision: TimelineData['revision']; layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
-    describe: TimelineState['describe']; describeBar: TimelineState['describeBar']; describeBarAsName: TimelineState['describeBarAsName']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
+    emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
     formatTimes: TimelineState['formatTimes']; rowValues: TimelineState['rowValues'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[];
   } | null = null;
@@ -328,13 +343,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return byId;
   }
   const rowNumber = (id: string, { rows } = state.layout) => rowIndex(rows).get(id);
-  function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
+  function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame): boolean {
     const last = drawn;
     let palette: ReturnType<typeof pixelColors>;
     try {
       palette = pixelColors();
     } catch (cause) {
-      host.stand(); drawn = null; fine = undefined; windowSheets.clear();
+      host.stand(); host.closeTooltip(); drawn = null; fine = undefined; windowSheets.clear();
       paintMarkFrame(null);
       publishOverviewFrame();
       reportChartUnavailable(cause);
@@ -409,15 +424,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       pointedRow = undefined; values.clearActive();
     }
     drawn = {
-      layout, paint, frame: at, raster, exact, window: plan.kind === 'windows' ? plan : undefined,
-      describe: state.describe, describeBar: state.describeBar, describeBarAsName: state.describeBarAsName, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
+      revision: data.revision, layout, paint, frame: at, raster, exact, window: plan.kind === 'windows' ? plan : undefined,
+      emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       formatTimes: state.formatTimes, rowValues: state.rowValues,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings,
     };
     host.prepare(plan.kind === 'windows' || moving.heavy());
     return last !== null && (last.layout !== layout || last.paint !== paint || last.window?.level !== drawn.window?.level
       || last.frame.rowStretches !== at.rowStretches || last.frame.rowHeight !== at.rowHeight || last.frame.dpr !== at.dpr || last.emptyTimes !== drawn.emptyTimes
-      || last.describeBar !== drawn.describeBar || last.describeBarAsName !== drawn.describeBarAsName
       || last.emptyNames.gap !== drawn.emptyNames.gap || last.formatTimes !== drawn.formatTimes || last.rowValues !== drawn.rowValues);
   }
 
@@ -646,8 +660,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     return places;
   }
-  function hoverAt(x: number, y: number): TimelineHover {
-    const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
+  function hoverAt(x: number, y: number): TimelineHover<TimelineHoverTarget> {
+    const place = placeAt(x, y); if (place && drawn) return { text: { kind: 'bar', target: { ...place, revision: drawn.revision } }, ofFrame: 'recheck' };
     if (!drawn) return { text: null, ofFrame: false };
     const { frame, layout, raster } = drawn, { view, dpr, columns, height } = frame;
     const column = plotColumn(x, raster, dpr);
@@ -913,7 +927,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     return { inspect, clear };
   }
-  const host = createTimelineHost(elements, {
+  const host = createTimelineHost<TimelineHoverTarget>(elements, {
     gutter: NAME_GUTTER, pixelPlot: true, ground: GROUND, gestureOf: (event, part) => state.gestureOf(event, part), leastSpan: () => state.leastSpan,
     right: {
       width: available => rowValuesWidth(available, state.rowValues),
@@ -959,7 +973,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
       drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; values.clear(); publishOverviewFrame();
-    }, drawMarks, drawSelection, hoverAt, exactHits: () => drawn?.exact !== undefined,
+    }, drawMarks, drawSelection, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
     press: (x, y) => {
       const places = placesAt(x, y);
@@ -1173,13 +1187,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.schedule();
     }
     if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
-    if (drawn?.layout === next.layout && drawn.paint === next.paint &&
-        (next.describeBar !== drawn.describeBar || next.describeBarAsName !== drawn.describeBarAsName)) {
-      drawn.describe = next.describe;
-      drawn.describeBar = next.describeBar;
-      drawn.describeBarAsName = next.describeBarAsName;
-      host.refreshTooltip();
-    }
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.layout !== last.layout || timeBoundsChanged) {
@@ -1416,7 +1423,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       take: (release: () => void) => owner?.takeMark(release),
       set: (time: number | null) => owner?.setMark(time),
     },
-    clearHover: host.clearHover, dragging: () => host.dragging() || view.holding,
+    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       plotNote?.clear();
