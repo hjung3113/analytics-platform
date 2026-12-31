@@ -6,6 +6,7 @@ import { canHold, holdPointer, type HeldHand } from '../input/heldHand';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 import { plainGesture, type GestureOf, type TimelineGesture, type TimelinePart } from './timelineGestures';
 import type { TimelineColor } from './timelinePalette';
+import { createSnapSession, isPlainAlt, type SnapSession, type TimelineRangeSnap } from './timelineRangeSnap';
 import type { ViewHold } from './timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
@@ -29,7 +30,7 @@ export type TimelineHover<H = string> = { text: H | null; ofFrame: boolean | 're
  * What a timeline shows. The host asks for everything at use, so a scene only keeps its latest values. `domain`, `contentHeight`,
  * `boxHeight` and `restyle` are called while the host is being created; the rest only from a later frame or event.
  */
-export type TimelineScene<H = string> = {
+export type TimelineScene<H = string, S = unknown> = {
   /** Width kept for the row names. */
   gutter: number;
   /** Aligns the plot clip and pointer boundary to the first raster column. */
@@ -59,6 +60,7 @@ export type TimelineScene<H = string> = {
     endWheel: () => void;
     endKey: () => void;
     onViewChange?: (offset?: number | null) => void;
+    snap?: TimelineRangeSnap<S>;
   };
   /** The shortest time the view goes to, 1 ms when omitted. A shorter one is widened around its middle. */
   leastSpan?: () => number | undefined;
@@ -156,7 +158,7 @@ export const canvasFont = (style: CSSStyleDeclaration) => `${style.fontSize || '
  * Owns the visible time, gestures, canvas sizes, theme colours, the time axis, the range band and frame scheduling. No React state, and
  * no knowledge of what a row or a bar is: the scene draws those.
  */
-export function createTimelineHost<H = string>({ root, canvas, overlay, axis, scroll, spacer, tooltip }: TimelineElements, scene: TimelineScene<H>, firstBrush: TimelineBrush | null) {
+export function createTimelineHost<H = string, S = unknown>({ root, canvas, overlay, axis, scroll, spacer, tooltip }: TimelineElements, scene: TimelineScene<H, S>, firstBrush: TimelineBrush | null) {
   let brush = firstBrush; const { gutter, analysis, gestureOf = plainGesture } = scene;
   // The range under an unfinished brush drag (time, in drag order); drawn instead of the committed range until the pointer lifts.
   let brushDraft: [number, number] | null = null;
@@ -175,6 +177,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     pointer: number; /** The canvas that holds the pointer. */ on: HTMLCanvasElement; part: TimelinePart; /** Decided when the pointer went down, by its keys. */ gesture: TimelineGesture;
     x: number; y: number; time: number; view: [number, number]; plotWidth: number; plotLeft: number; moved: boolean; axisPress: boolean;
     /** The range to go back to when the drag is cancelled. */ range: AxisRange | null; rowHeight: number; hold?: ViewHold;
+    snap?: SnapSession<S>;
   };
   let drag: Drag | null = null;
   let tooltipFrame: number | null = null;
@@ -531,6 +534,11 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
   const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
+  const publishRangeDraft = (next: [number, number]) => {
+    brushDraft = next;
+    schedule(false);
+    pick(next);
+  };
   const holds = ({ on, pointer }: Drag) => on.hasPointerCapture?.(pointer);
   let hand: HeldHand | undefined;
   function pointerDown(event: PointerEvent) {
@@ -545,7 +553,8 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     const on = part === 'axis' ? axis : canvas;
     const from = analysis ? view : drawn.view, plotWidth = drawn.plotWidth, plotLeft = drawn.gutter;
     const held: Drag = {
-      pointer: event.pointerId, on, part, gesture, x: event.clientX, y: event.clientY, time: timeAt(drawn.raster ? on : canvas, event.clientX, from, plotWidth, plotLeft), view: [...from], plotWidth, plotLeft, moved: false,
+      pointer: event.pointerId, on, part, gesture, x: event.clientX, y: event.clientY,
+      time: timeAt(drawn.raster ? on : canvas, event.clientX, from, plotWidth, plotLeft), view: [...from], plotWidth, plotLeft, moved: false,
       range, rowHeight: analysis?.rowHeight() ?? 0,
       axisPress: event.button === 0 && part === 'axis' && gesture === 'time.zoom' && scene.hasAxisPress?.() === true,
     };
@@ -560,6 +569,17 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
       if (!next) return;
       hand = next;
       drag = held;
+      if (gesture === 'range.pick' && analysis.snap?.enabled()) {
+        const session = createSnapSession(
+          analysis.snap,
+          { clientX: event.clientX, clientY: event.clientY, altHeld: isPlainAlt(event) },
+          nextRange => { if (drag === held) publishRangeDraft(nextRange); },
+          analysis.during,
+        );
+        if (session) {
+          held.snap = session;
+        }
+      }
       if (ownsView(held)) {
         const rowsBack = analysis.holdRows();
         const timeBack = savedTime;
@@ -588,7 +608,16 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     }
     if (analysis && gesture === 'press') return;
     if (held.hold && !held.hold.start()) return;
-    if (gesture === 'range.pick' || brush?.mode) { brushDraft = [held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]; schedule(false); if (gesture === 'range.pick') pick(brushDraft); return; }
+    if (gesture === 'range.pick') {
+      if (held.snap) {
+        const next = held.snap.move(event.clientX, event.clientY, isPlainAlt(event));
+        if (next) publishRangeDraft(next);
+      } else {
+        publishRangeDraft([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      }
+      return;
+    }
+    if (brush?.mode) { brushDraft = [held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]; schedule(false); return; }
     if (gesture === 'time.pan' || gesture === 'view.drag') { const offset = byX / Math.max(1, held.plotWidth) * (held.view[1] - held.view[0]); setView([held.view[0] - offset, held.view[1] - offset]); }
     // Right and down are nearer, as if the axis or the row were pulled longer.
     if (gesture === 'rows.zoom' || gesture === 'both.zoom') analysis?.resizeRows(held.rowHeight * Math.exp(byY * DRAG_ZOOM), held.y - canvas.getBoundingClientRect().top);
@@ -617,8 +646,14 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     finishDrag(drag, event);
   }
   function finishDrag(held: Drag, event: PointerEvent) {
-    if (held.moved && held.gesture === 'range.pick') pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
-    else if (brush?.mode) {
+    if (held.moved && held.gesture === 'range.pick') {
+      if (held.snap) {
+        const range = held.snap.release(event.clientX, event.clientY, isPlainAlt(event));
+        if (range) pick(range);
+      } else {
+        pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      }
+    } else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (held.moved && event.type === 'pointerup') brush.onSelect(held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft));
     } else if (!held.moved && held.axisPress && drawn && event.type === 'pointerup'
@@ -643,8 +678,18 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
   }
   function releaseDrag(held: Drag) {
     drag = null;
-    inspectSoon();
-    if (brushDraft) { brushDraft = null; schedule(false); }
+    const hadSnap = held.snap !== undefined;
+    if (held.snap) {
+      held.snap.end();
+      held.snap = undefined;
+    }
+    if (!destroyed) inspectSoon();
+    if (brushDraft || hadSnap) { brushDraft = null; if (!destroyed) schedule(false); }
+    // No frame follows to take the snap marks away.
+    if (destroyed && hadSnap) {
+      overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+      overlay.hidden = true;
+    }
     if (analysis) {
       hand?.cancel();
       hand = undefined;
@@ -728,7 +773,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     showAll: () => setView(null),
     setBrush(next: TimelineBrush | null) {
       const last = brush; brush = next;
-      if (!brush?.mode) brushDraft = null;
+      if (!brush?.mode && !drag?.snap) brushDraft = null;
       if (last?.mode !== brush?.mode || last?.range?.[0] !== brush?.range?.[0] || last?.range?.[1] !== brush?.range?.[1]) schedule(false);
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */

@@ -11,6 +11,7 @@ type PlacedChunk = { chunk: TimelineChunk; placement: TimelinePlacement; index: 
 type Span = readonly [number, number];
 export type TimelineLayout = { rows: readonly ShownRow[]; chunks: readonly PlacedChunk[]; /** Parts of the domain whose bars or rows have not arrived. */ loading: readonly Span[]; /** Those whose bars could not be read. */ failed: readonly Span[] };
 export type TimelineBar = { chunk: TimelineChunk; bar: number };
+export type TimelineBarEdge = TimelineBar & { edge: 'start' | 'end'; time: number };
 
 // Kept by the placement and the chunk, so a chunk that arrives later leaves the indexes of the others alone.
 const indexes = new WeakMap<TimelinePlacement, { chunk: TimelineChunk; rowCount: number; index: RowIndex }>();
@@ -103,6 +104,43 @@ export function barsInRow({ chunks }: TimelineLayout, row: number, from: number,
     }
   }
   return false;
+}
+
+/**
+ * Nearest start or end of a bar in `row` within `reachMs` of `time`, counting only edges inside `visible` and every lane of the row.
+ * Equally near edges pick the earlier time. Reads only through `barsInRow`.
+ */
+export function nearestBarEdge(
+  layout: TimelineLayout,
+  row: number,
+  time: number,
+  reachMs: number,
+  visible: readonly [number, number],
+  accept?: (candidate: TimelineBarEdge) => boolean,
+): TimelineBarEdge | null {
+  if (row < 0 || row >= layout.rows.length || !Number.isFinite(time) || !Number.isFinite(reachMs) || reachMs < 0) return null;
+  const [visFrom, visTo] = visible;
+  if (!Number.isFinite(visFrom) || !Number.isFinite(visTo) || visFrom > visTo) return null;
+  const searchFrom = Math.max(visFrom, time - reachMs);
+  const searchTo = Math.min(visTo, time + reachMs);
+  if (searchFrom > searchTo) return null;
+  let best: TimelineBarEdge | null = null;
+  let bestDist = Infinity;
+  const consider = (chunk: TimelineChunk, bar: number, edge: 'start' | 'end', edgeTime: number) => {
+    if (edgeTime < visFrom || edgeTime > visTo) return;
+    const dist = Math.abs(edgeTime - time);
+    if (dist > reachMs) return;
+    if (best && (dist > bestDist || (dist === bestDist && edgeTime >= best.time))) return;
+    const candidate: TimelineBarEdge = { chunk, bar, edge, time: edgeTime };
+    if (accept && !accept(candidate)) return;
+    bestDist = dist;
+    best = candidate;
+  };
+  barsInRow(layout, row, searchFrom, searchTo, (chunk, bar) => {
+    consider(chunk, bar, 'start', itemAt(chunk.start, bar));
+    consider(chunk, bar, 'end', itemAt(chunk.end, bar));
+  });
+  return best;
 }
 
 /** The shown bars that touch `from`–`to`, each once however many rows it is on, in start order. */

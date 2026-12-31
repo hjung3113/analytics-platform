@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barsIn, barsInRow, colorAt, layoutTimeline, placedRows, placesOf } from '../timelineLayout';
+import { barsIn, barsInRow, colorAt, layoutTimeline, nearestBarEdge, placedRows, placesOf } from '../timelineLayout';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows } from '../../timelineTypes';
 
 type Bar = [id: string, start: number, end: number];
@@ -109,5 +109,128 @@ describe('placedRows', () => {
     expect(placedRows(p, 2, 3)).toEqual([0, 1]);
     expect(placedRows(p, 5, 3)).toEqual([2]);
     expect(placedRows(p, 6, 3)).toEqual([]);
+  });
+});
+
+describe('nearestBarEdge', () => {
+  /** Plain reference search over every placed bar in the layout (no index). */
+  function referenceNearestEdge(
+    layout: ReturnType<typeof layoutTimeline>,
+    row: number,
+    time: number,
+    reachMs: number,
+    visible: readonly [number, number],
+  ) {
+    if (row < 0 || row >= layout.rows.length || reachMs < 0 || visible[0] > visible[1]) return null;
+    let best: { chunk: TimelineChunk; bar: number; edge: 'start' | 'end'; time: number; dist: number } | null = null;
+    for (const { chunk, placement, elsewhere } of layout.chunks) {
+      for (let bar = 0; bar < chunk.start.length; bar++) {
+        if (elsewhere.has(bar)) continue;
+        if (!placedRows(placement, bar, layout.rows.length).includes(row)) continue;
+        for (const edge of ['start', 'end'] as const) {
+          const edgeTime = edge === 'start' ? chunk.start[bar]! : chunk.end[bar]!;
+          if (edgeTime < visible[0] || edgeTime > visible[1]) continue;
+          const dist = Math.abs(edgeTime - time);
+          if (dist > reachMs) continue;
+          if (!best || dist < best.dist || (dist === best.dist && edgeTime < best.time)) {
+            best = { chunk, bar, edge, time: edgeTime, dist };
+          }
+        }
+      }
+    }
+    return best ? { chunk: best.chunk, bar: best.bar, edge: best.edge, time: best.time } : null;
+  }
+
+  it('picks the earlier time when two edges are equally near', () => {
+    const layout = layoutTimeline(
+      data(chunk(0, [['left', 10, 40], ['right', 60, 90]])),
+      rows({ k0: on(0, 0) }, 1),
+    );
+    const hit = nearestBarEdge(layout, 0, 50, 15, [0, 100]);
+    expect(hit).toMatchObject({ bar: 0, edge: 'end', time: 40 });
+  });
+
+  it('counts every overlapping lane of the row', () => {
+    const layout = layoutTimeline(
+      data(chunk(0, [['outer', 10, 90], ['inner', 35, 65]])),
+      rows({ k0: on(0, 0) }, 1),
+    );
+    const hit = nearestBarEdge(layout, 0, 37, 5, [0, 100]);
+    expect(hit).toMatchObject({ bar: 1, edge: 'start', time: 35 });
+  });
+
+  it('never counts an edge outside the visible time', () => {
+    const layout = layoutTimeline(
+      data(chunk(0, [['clip', 10, 90]])),
+      rows({ k0: on(0) }, 1),
+    );
+    expect(nearestBarEdge(layout, 0, 12, 5, [20, 80])).toBeNull();
+    expect(nearestBarEdge(layout, 0, 88, 5, [20, 80])).toBeNull();
+  });
+
+  it('matches a plain search over all bars across generated layouts and queries', () => {
+    let seed = 0x51a94922;
+    const next = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    for (let trial = 0; trial < 40; trial++) {
+      const rowCount = 1 + Math.floor(next() * 4);
+      const chunkCount = 1 + Math.floor(next() * 4);
+      const allBars: { id: string; start: number; end: number; rows: number[] }[] = [];
+      for (let i = 0; i < 30; i++) {
+        const start = Math.floor(next() * chunkCount * 100 * 10) / 10;
+        const duration = next() < 0.15 ? 0 : Math.floor(next() * 140 * 10) / 10;
+        const assigned: number[] = [];
+        const firstRow = Math.floor(next() * rowCount);
+        assigned.push(firstRow);
+        if (rowCount > 1 && next() < 0.25) {
+          const secondRow = (firstRow + 1) % rowCount;
+          assigned.push(secondRow);
+        }
+        allBars.push({ id: `t${trial}b${i}`, start, end: start + duration, rows: assigned });
+      }
+      const chunks: TimelineChunk[] = [];
+      const placements: Record<string, TimelinePlacement> = {};
+      for (let c = 0; c < chunkCount; c++) {
+        const from = c * 100;
+        const to = from + 100;
+        const inChunk = allBars.filter(b => b.start < to && b.end >= from);
+        const sorted = [...inChunk.filter(b => b.start < from), ...inChunk.filter(b => b.start >= from)];
+        const part: TimelineChunk = {
+          key: `k${from}`,
+          from,
+          to,
+          carried: inChunk.filter(b => b.start < from).length,
+          start: Float64Array.from(sorted, b => b.start),
+          end: Float64Array.from(sorted, b => b.end),
+          barId: i => sorted[i]!.id,
+        };
+        chunks.push(part);
+        const pairs: [number, number][] = [];
+        sorted.forEach((b, barIndex) => {
+          for (const r of b.rows) pairs.push([barIndex, r]);
+        });
+        placements[part.key] = list(...pairs);
+      }
+      const layout = layoutTimeline({ revision: `r${trial}`, domain: [0, chunkCount * 100], chunks }, rows(placements, rowCount));
+      for (let q = 0; q < 25; q++) {
+        const row = Math.floor(next() * (rowCount + 2)) - 1;
+        const visA = Math.floor(next() * chunkCount * 100);
+        const visB = visA + Math.floor(next() * 160);
+        const time = visA - 20 + next() * (visB - visA + 40);
+        const reach = next() * 20;
+        const got = nearestBarEdge(layout, row, time, reach, [visA, visB]);
+        const expected = referenceNearestEdge(layout, row, time, reach, [visA, visB]);
+        if (expected === null) {
+          expect(got).toBeNull();
+        } else {
+          expect(got).not.toBeNull();
+          expect(got!.time).toBe(expected.time);
+          expect(Math.abs(got!.time - time)).toBeCloseTo(Math.abs(expected.time - time), 9);
+          expect(got!.edge).toBe(expected.edge);
+        }
+      }
+    }
   });
 });

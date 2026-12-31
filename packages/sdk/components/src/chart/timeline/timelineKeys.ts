@@ -1,8 +1,9 @@
 import { actionOf, type ChartKeymap } from '../input/chartKeymap';
 import { MARK_KEYS, OVERVIEW_KEYS } from '../input/chartActions';
-import { bindingLabel } from '../input/chartBinding';
+import { bindingLabel, parseBinding } from '../input/chartBinding';
 import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
 import { markStep, roundMark, stepMark, type MarkGeometry } from './timelineMark';
+import { isPlainAlt } from './timelineRangeSnap';
 
 type SliderKey = Pick<KeyboardEvent, 'code'> & Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode'>>;
 
@@ -41,7 +42,16 @@ export function overviewKeyLabels(lang: 'ko' | 'en') {
   return { start: label('start'), end: label('end') };
 }
 
-export function timelineGesture(event: WheelEvent | PointerEvent, part: TimelinePart, keymap: ChartKeymap, held: string | null): TimelineGesture | null {
+/** Whether Alt can let the ends of a snapped range go free: not where the person made Alt part of the range drag. */
+export const altFreesSnap = (keymap: ChartKeymap) => parseBinding(keymap.bindings.get('range.pick') ?? '')?.alt !== true;
+
+export function timelineGesture(
+  event: WheelEvent | PointerEvent,
+  part: TimelinePart,
+  keymap: ChartKeymap,
+  held: string | null,
+  rangeSnap?: 'bars',
+): TimelineGesture | null {
   const { ctrlKey, metaKey, shiftKey, altKey, button } = event;
   const modifiers = { ctrlKey, metaKey, shiftKey, altKey };
   if (event.type === 'wheel') {
@@ -53,5 +63,10 @@ export function timelineGesture(event: WheelEvent | PointerEvent, part: Timeline
   if (part === 'axis') return 'time.zoom';
   if (part === 'names') return 'rows.zoom';
   const action = actionOf(keymap, { kind: 'drag', button, ...modifiers }, held);
-  return action === 'range.pick' || action === 'view.drag' ? action : 'press';
+  if (action === 'range.pick' || action === 'view.drag') return action;
+  if (rangeSnap === 'bars' && isPlainAlt(event) && action === null
+    && actionOf(keymap, { kind: 'drag', button, ...modifiers, altKey: false }, held) === 'range.pick') {
+    return 'range.pick';
+  }
+  return 'press';
 }

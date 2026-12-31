@@ -178,6 +178,9 @@ export function lineBox(frame: StripFrame, row: number, line: number, lines: num
 /** Split a group only while each line can keep its minimum height. */
 export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHeight / lines >= LEAST_LINE;
 
+/** Device px for 1 ms. A place is always `(time - from) * scale`: another order of the same sum can fall in the column beside it. */
+const scaleOf = ([from, to]: readonly [number, number], columns: number) => columns / (to - from);
+
 /**
  * The device px a bar covers inside the plot; `to` is not included. At either edge a touching bar keeps the least width of a mark.
  * One wide enough ends a px early so that the next is seen to begin.
@@ -185,12 +188,26 @@ export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHei
 export function barSpan({ view, columns: plot, dpr, viewOrigin = 0 }: StripFrame, start: number, end: number) {
   start -= viewOrigin; end -= viewOrigin;
   if (start > view[1] || end < view[0]) return null;
-  const scale = plot / (view[1] - view[0]), least = Math.round(1.5 * dpr);
+  const scale = scaleOf(view, plot), least = Math.round(1.5 * dpr);
   const at = Math.round((start - view[0]) * scale), length = Math.round((end - view[0]) * scale) - at;
   const left = Math.min(at, plot - least);
   const right = left + Math.max(least, length - pieceGapTrim(length / dpr) * dpr);
   // The drawing loop visits integer columns below the bound, including the column before a fractional end.
   return { from: Math.max(0, left), to: Math.min(plot, Math.max(least, Math.ceil(right))) };
+}
+/** Device columns, with an exclusive end. */
+export type Columns = { from: number; to: number };
+/**
+ * The columns that can show one edge of a bar: from the column its time falls in to the one its outline is rounded to. `paintRow` may give
+ * the bar any of them, and none beyond. `null` where the edge is out of view.
+ */
+export function edgeColumns(frame: StripFrame, start: number, end: number, edge: 'start' | 'end'): Columns | null {
+  const { view: [from, to], columns, viewOrigin = 0 } = frame, time = (edge === 'start' ? start : end) - viewOrigin;
+  const span = time < from || time > to ? null : barSpan(frame, start, end);
+  if (!span) return null;
+  const px = (time - from) * scaleOf(frame.view, columns);
+  const own = edge === 'start' ? Math.floor(px) : Math.ceil(px) - 1, rounded = edge === 'start' ? span.from : span.to - 1;
+  return { from: Math.max(0, Math.min(own, rounded)), to: Math.min(columns, Math.max(own, rounded) + 1) };
 }
 /** Enough of the bar is in view to leave the time alone on a move. */
 export function enoughInView(start: number, end: number, [from, to]: readonly [number, number]) {
@@ -252,7 +269,7 @@ function rasterOf(layout: TimelineLayout, paint: TimelinePaint, frame: StripFram
 
 function paintRow(bars: RowBars, row: number, rowHeight: number, raster: Raster, buffers: Buffers, add: (row: number, line: number, count: number) => number) {
   const { view: [viewFrom, viewTo], origin, width, gapAt, gap, least, colors, emphasis } = raster;
-  const scale = width / (viewTo - viewFrom), edge = width - least;
+  const scale = scaleOf(raster.view, width), edge = width - least;
   const first = firstAt(bars, viewFrom, origin);
   const whole = add(row, 0, 1), splits = rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
   let { pixels, scores, owners } = buffers;
@@ -513,24 +530,47 @@ export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
   return found.map(entry => entry.place);
 }
 
-/** The closest owned device column in the visible row, then the closest band by CSS y. */
-export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: number) {
+function visibleRowBands(strip: Strip, row: number) {
   const { dpr, height } = strip.frame, bottom = Math.min(height * dpr, Math.round(height * dpr));
-  const { top } = rowBox(strip.frame, place.row);
-  const bars = rowBars(strip.layout, place.row);
-  let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
+  const { top } = rowBox(strip.frame, row);
+  const bands: Band[] = [];
   for (let i = firstBand(strip, Math.max(0, top)); i < strip.bands.length; i++) {
     const band = itemAt(strip.bands, i);
-    if (band.top >= bottom || band.row > place.row) break;
-    if (band.row !== place.row) continue;
+    if (band.top >= bottom || band.row > row) break;
+    if (band.row !== row) continue;
+    if (Math.max(0, band.top) < Math.min(bottom, band.top + band.height)) bands.push(band);
+  }
+  return { bands, bottom };
+}
+
+function ownsColumn(strip: Strip, band: Band, px: number, bars: RowBars, place: BarPlace) {
+  const at = winningPixel(strip, band, px);
+  if (at < 0) return false;
+  const owner = itemAt(strip.owners, at);
+  return bars.bar[owner] === place.bar && strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk === place.chunk;
+}
+
+/** Whether `place` owns a painted pixel in one of these columns of `strip`, in any visible lane of its row. */
+export function ownsAnyOf(strip: Strip, place: BarPlace, { from, to }: Columns): boolean {
+  const bars = rowBars(strip.layout, place.row);
+  for (const band of visibleRowBands(strip, place.row).bands) {
+    for (let px = Math.max(0, from); px < Math.min(strip.width, to); px++) if (ownsColumn(strip, band, px, bars, place)) return true;
+  }
+  return false;
+}
+
+/** The closest owned device column in the visible row, then the closest band by CSS y. */
+export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: number) {
+  const { dpr } = strip.frame;
+  const { bands, bottom } = visibleRowBands(strip, place.row);
+  const bars = rowBars(strip.layout, place.row);
+  let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
+  for (const band of bands) {
     const fromY = Math.max(0, band.top), toY = Math.min(bottom, band.top + band.height);
     const sampleY = y * dpr >= fromY && y * dpr < toY ? y : (fromY + toY) / (2 * dpr);
     const distanceY = Math.abs(sampleY - y);
     for (let px = 0; px < strip.width; px++) {
-      const at = winningPixel(strip, band, px);
-      if (at < 0) continue;
-      const owner = itemAt(strip.owners, at);
-      if (bars.bar[owner] !== place.bar || strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk !== place.chunk) continue;
+      if (!ownsColumn(strip, band, px, bars, place)) continue;
       const centreX = px + 0.5, distanceX = Math.abs(centreX - x);
       if (distanceX < dx || (distanceX === dx && (best === null || px < best.x || (px === best.x && distanceY < dy)))) {
         best = { x: px, y: sampleY }; dx = distanceX; dy = distanceY;

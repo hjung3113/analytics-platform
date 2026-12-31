@@ -1,7 +1,7 @@
 import { itemAt } from '../../itemAt';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 import type { TimelineLayout } from './timelineLayout';
-import { bandsOf, barLineBox, barSpan, drawStrip, lineBox, rowBars, rowBox, rowClass, rowWeight, stripWeight, visibleRows, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { edgeColumns, bandsOf, barLineBox, barSpan, drawStrip, lineBox, rowBars, rowBox, rowClass, rowWeight, stripWeight, visibleRows, type BarPlace, type Strip, type StripFrame, type Columns } from './timelineStrip';
 import { atRestingScale, createWindows, edgeOf, levelFor, originOf, RESTING_LEVEL, restingOf, stepOf, WINDOW_EDGE, WINDOW_STEPS, windowsIn, windowTime, type WindowGrid, type WindowPlace } from './timelineWindows';
 
 const LIMIT = 40_000;
@@ -20,6 +20,8 @@ export type WindowPicture = {
   kind: 'windows'; level: number; weighed: number; windows: MovingWindow[]; row: (row: number) => Strip;
   nameRows: () => Iterable<Strip>;
   boxes: (place: BarPlace) => { x: number; y: number; width: number; height: number }[];
+  /** The shown columns that sample `edgeColumns` of the windows. */
+  edgeColumns: (place: BarPlace, edge: 'start' | 'end') => Columns[];
 };
 type Work = { place: WindowPlace; records: Records | null; rows: { row: number; weight: number }[] };
 const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, i) => value === b[i]);
@@ -231,6 +233,7 @@ export function createTimelineMoving(limit = LIMIT) {
         for (let row = visible.first; row < visible.last; row++) yield sampleRow(layout, hits, frame, shown, row, true);
       },
       boxes: place => windowBoxes(layout, frame, shown, place),
+      edgeColumns: (place, edge) => windowEdge(frame.columns, shown, place, edge),
     };
   }
   const wholeDomain = (view: StripFrame['view']) => view[1] - view[0] >= grid.domain[1] - grid.domain[0];
@@ -296,6 +299,19 @@ function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFra
   return { layout, paint, frame, width, lines, pixels, scores, owners, bands: bandsOf(lines), whole: true, sample, spare: null, spareScores: null, spareOwners: null };
 }
 
+/** The first shown column that samples this source column or a later one. */
+const shownAt = ({ left, right, edge }: MovingWindow, step: number) => Math.ceil(left + (step - edge) * (right - left) / WINDOW_STEPS - 0.5);
+
+function windowEdge(columns: number, windows: readonly ShownWindow[], place: BarPlace, edge: 'start' | 'end'): Columns[] {
+  const start = itemAt(place.chunk.start, place.bar), end = itemAt(place.chunk.end, place.bar);
+  return windows.flatMap(window => {
+    const source = edgeColumns(window.frame, start, end, edge);
+    if (!source) return [];
+    const from = Math.max(0, window.left, shownAt(window, source.from)), to = Math.min(columns, window.right, shownAt(window, source.to));
+    return from < to ? [{ from, to }] : [];
+  });
+}
+
 /** Project the marked bar's source span through the same nearest-neighbour sampling as its window. */
 function windowBoxes(layout: TimelineLayout, frame: StripFrame, windows: readonly ShownWindow[], place: BarPlace) {
   const { dpr, height, columns } = frame, row = rowBox(frame, place.row);
@@ -305,9 +321,8 @@ function windowBoxes(layout: TimelineLayout, frame: StripFrame, windows: readonl
   for (const window of windows) {
     const span = barSpan(window.frame, start, end);
     if (!span) continue;
-    const { left, right, edge } = window;
-    const at = (step: number) => Math.ceil(left + (step - edge) * (right - left) / WINDOW_STEPS - 0.5);
-    const from = Math.max(0, left, at(span.from)), to = Math.min(columns, right, at(span.to));
+    const { left, right } = window;
+    const from = Math.max(0, left, shownAt(window, span.from)), to = Math.min(columns, right, shownAt(window, span.to));
     if (from >= to) continue;
     const previous = spans.at(-1);
     if (previous?.right === from) previous.right = to;

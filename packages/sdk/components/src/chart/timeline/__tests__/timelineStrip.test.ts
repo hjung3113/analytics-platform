@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
 import { itemAt } from '../../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../../chartMarks';
-import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, rowBars, rowBox, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
+import { bandsOf, barAt, barBox, barSpan, drawStrip, edgeColumns, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, ownsAnyOf, rowBars, rowBox, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
+import { createTimelineMoving } from '../timelineMoving';
 import { foldPlacements, foldRows } from '../timelineFold';
 import { layoutTimeline, MOST_COLORS, type TimelineLayout } from '../timelineLayout';
 import { firstFocus } from '../timelineFocus';
@@ -967,5 +968,120 @@ it.each([1, 2])('C7: matches main at rest, including half-column bars, at DPR %s
     expect(barSpan(at, start, end)).toEqual({ from, to });
     const box = barBox(layout, at, { chunk: itemAt(layout.chunks, 0).chunk, row: 0, bar: 0 });
     expect(box).toMatchObject({ x: from / dpr, width: (to - from) / dpr });
+  }
+});
+
+const shows = (strip: Strip, place: { chunk: TimelineChunk; bar: number; row: number }, edge: 'start' | 'end') => {
+  const columns = edgeColumns(strip.frame, place.chunk.start[place.bar]!, place.chunk.end[place.bar]!, edge);
+  return columns !== null && ownsAnyOf(strip, place, columns);
+};
+it('an edge is shown where its bar owns one of its columns, in exact and window pictures, rejects interior-only and cut edges', () => {
+  // 1. Exact picture: narrow [100800, 101400] beside [101700, 140000] in 4px row at 1000 ms/px.
+  const narrowChunk: TimelineChunk = {
+    key: 'k', from: 0, to: 424_000, carried: 0,
+    start: Float64Array.of(100_800, 101_700),
+    end: Float64Array.of(101_400, 140_000),
+    barId: i => (i === 0 ? 'narrow' : 'neighbour'),
+  };
+  const narrowLayout = layoutTimeline(
+    { revision: 'n', domain: [0, 424_000], chunks: [narrowChunk] },
+    { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) },
+  );
+  const narrowPaint: TimelinePaint = {
+    palette: [{ colorToken: 'chart-blue', label: 'Run', emphasis: false }],
+    colorOf: new Map([['k', Uint8Array.of(0, 0)]]),
+  };
+  const exactFrame: StripFrame = { view: [0, 424_000], columns: 424, height: 160, scroll: 0, rowHeight: 4, dpr: 1 };
+  const exactStrip = drawStrip(narrowLayout, narrowPaint, exactFrame);
+  const narrowPlace = { chunk: narrowChunk, bar: 0, row: 0 };
+  const neighbourPlace = { chunk: narrowChunk, bar: 1, row: 0 };
+  expect(shows(exactStrip, narrowPlace, 'start')).toBe(true);
+  expect(shows(exactStrip, narrowPlace, 'end')).toBe(true);
+  expect(shows(exactStrip, neighbourPlace, 'start')).toBe(true);
+
+  // 2. Interior pixel alone never counts: [40000, 80000] covered on the right by emphasized [70000, 90000].
+  const partialChunk: TimelineChunk = {
+    key: 'p', from: 0, to: 424_000, carried: 0,
+    start: Float64Array.of(40_000, 70_000),
+    end: Float64Array.of(80_000, 90_000),
+    barId: i => (i === 0 ? 'base' : 'cover'),
+  };
+  const partialLayout = layoutTimeline(
+    { revision: 'p', domain: [0, 424_000], chunks: [partialChunk] },
+    { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['p', { row: Uint32Array.of(0, 0) }]]) },
+  );
+  const partialPaint: TimelinePaint = {
+    palette: [
+      { colorToken: 'chart-blue', label: 'Base', emphasis: false },
+      { colorToken: 'chart-status-critical', label: 'Cover', emphasis: true },
+    ],
+    colorOf: new Map([['p', Uint8Array.of(0, 1)]]),
+  };
+  const partialStrip = drawStrip(partialLayout, partialPaint, exactFrame);
+  const basePlace = { chunk: partialChunk, bar: 0, row: 0 };
+  expect(shows(partialStrip, basePlace, 'start')).toBe(true);
+  expect(shows(partialStrip, basePlace, 'end')).toBe(false);
+
+  // 3. Bar cut by left plot border [-5000, 6500]: start is out of view, end is owned.
+  const cutChunk: TimelineChunk = {
+    key: 'c', from: -10_000, to: 424_000, carried: 0,
+    start: Float64Array.of(-5_000),
+    end: Float64Array.of(6_500),
+    barId: () => 'cut',
+  };
+  const cutLayout = layoutTimeline(
+    { revision: 'c', domain: [-10_000, 424_000], chunks: [cutChunk] },
+    { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['c', { row: Uint32Array.of(0) }]]) },
+  );
+  const cutPaint: TimelinePaint = {
+    palette: [{ colorToken: 'chart-blue', label: 'Cut', emphasis: false }],
+    colorOf: new Map([['c', Uint8Array.of(0)]]),
+  };
+  const cutStrip = drawStrip(cutLayout, cutPaint, exactFrame);
+  const cutPlace = { chunk: cutChunk, bar: 0, row: 0 };
+  expect(shows(cutStrip, cutPlace, 'start')).toBe(false);
+  expect(shows(cutStrip, cutPlace, 'end')).toBe(true);
+
+  // 4. Window picture (through createTimelineMoving with low budget to force windows).
+  const moving = createTimelineMoving(0);
+  moving.update('p', [0, 424_000], partialLayout, partialPaint, exactFrame, true);
+  const planned = moving.plan(exactFrame, true);
+  expect(planned.kind).toBe('windows');
+  if (planned.kind === 'windows') {
+    const winStrip = planned.row(0);
+    expect(planned.edgeColumns(basePlace, 'start').some(each => ownsAnyOf(winStrip, basePlace, each))).toBe(true);
+    expect(planned.edgeColumns(basePlace, 'end').some(each => ownsAnyOf(winStrip, basePlace, each))).toBe(false);
+  }
+
+  // Window picture with bar cut by left border.
+  const cutMoving = createTimelineMoving(0);
+  cutMoving.update('c', [-10_000, 424_000], cutLayout, cutPaint, exactFrame, true);
+  const cutPlanned = cutMoving.plan(exactFrame, true);
+  expect(cutPlanned.kind).toBe('windows');
+  if (cutPlanned.kind === 'windows') {
+    const winStrip = cutPlanned.row(0);
+    expect(cutPlanned.edgeColumns(cutPlace, 'start').some(each => ownsAnyOf(winStrip, cutPlace, each))).toBe(false);
+    expect(cutPlanned.edgeColumns(cutPlace, 'end').some(each => ownsAnyOf(winStrip, cutPlace, each))).toBe(true);
+  }
+});
+
+it('the columns of an edge are those the painter can give the bar, from the first one to the last', () => {
+  let seed = 7; const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let turn = 0; turn < 6_000; turn++) {
+    const dpr = [1, 1.25, 1.5, 2][turn % 4] ?? 1;
+    // Whole times that fall on a column to within the last bit of the sum: [0, 1078] ms on 424 columns puts 539 at 212.
+    const whole = turn >= 4_000, span = whole ? 2 * (1 + Math.floor(random() * 2_000)) : 100_000, columns = whole ? 2 * (100 + Math.floor(random() * 400)) : Math.round(100 * dpr);
+    const start = whole ? span / 2 : random() * 110_000 - 5_000;
+    const end = start + (whole ? 1 + Math.floor(random() * span / 2) : (turn % 3 ? random() * 4_000 : random() * 60_000) + 1);
+    const only: TimelineChunk = { key: 'o', from: -10_000, to: 200_000, carried: 0, start: Float64Array.of(start), end: Float64Array.of(end), barId: () => 'only' };
+    const layout = layoutTimeline({ revision: 'o', domain: [-10_000, 200_000], chunks: [only] },
+      { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['o', { row: Uint32Array.of(0) }]]) });
+    const frame: StripFrame = { view: [0, span], columns, height: 20, scroll: 0, rowHeight: 20, dpr };
+    const { scores } = drawStrip(layout, { palette: [{ colorToken: 'chart-blue', label: 'Run', emphasis: false }], colorOf: new Map([['o', Uint8Array.of(0)]]) }, frame);
+    const given = Array.from({ length: columns }, (_, px) => px).filter(px => (scores[px] ?? 0) > 0);
+    const first = edgeColumns(frame, start, end, 'start'), last = edgeColumns(frame, start, end, 'end');
+    if (start >= 0 && start <= span) expect(first?.from, `start ${start}–${end} at ${dpr}`).toBe(given[0]); else expect(first).toBeNull();
+    if (end >= 0 && end <= span) expect(last && last.to - 1, `end ${start}–${end} at ${dpr}`).toBe(given.at(-1)); else expect(last).toBeNull();
+    for (const each of [first, last]) if (each) expect(each.to - each.from).toBeLessThanOrEqual(Math.ceil(2 * dpr) + 1);
   }
 });

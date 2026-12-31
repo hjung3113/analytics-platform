@@ -27,7 +27,7 @@ import type { TimelineOverlay } from './laneTimelineTypes';
 import { VIEW_UNDO_BINDING } from './input/chartBinding';
 import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent } from './input/chartKeymap';
 import { createHeldKeys, isEditable } from './input/heldKeys';
-import { timelineGesture } from './timeline/timelineKeys';
+import { altFreesSnap, timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
 import { TimelineMark, type TimelineMarkHandle } from './timeline/TimelineMarkLabel';
 import type { TimelineFrame } from './timeline/timelineHost';
@@ -93,6 +93,8 @@ export type TimelineProps = {
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
+  /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free, unless Alt is part of the person's own range drag. */
+  rangeSnap?: 'bars';
   /**
    * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`
    * to the timeline. Its rule uses chart key preferences on the plot and for the wheel on the names. Axis and names drags zoom time and rows respectively.
@@ -466,7 +468,8 @@ export function Timeline(props: TimelineProps) {
   const chosenBar = chosen ?? unplacedBar;
   const [paletteColors, setPaletteColors] = useState<readonly (string | undefined)[]>([]);
   const state: TimelineState = {
-    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    data, layout, paint, nameOf, selectedId, range: brush.range, rangeSnap: props.rangeSnap, snapLabels: { start: m('chartStart'), end: m('chartEnd') }, altFreesSnap: altFreesSnap(keymap),
+    overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPaletteColors: paint.palette.some(entry => entry.colorVariable) ? setPaletteColors : undefined,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
     onPlotWidth: props.overview || props.rowHeader ? setPlotSize : undefined,
@@ -485,7 +488,7 @@ export function Timeline(props: TimelineProps) {
     rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks,
     gestureOf: (event, part) => {
       const asked = props.gestureOf?.(event, part);
-      return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
+      return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held, props.rangeSnap) : asked;
     },
     onSelect: select,
     onChooseBar: (places, point) => {
@@ -494,7 +497,9 @@ export function Timeline(props: TimelineProps) {
     },
     onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
-  const handOver = (): TimelineState => props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+  const handOver = (): TimelineState => {
+    return props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+  };
   // One rule for the words the renderer writes or answers with: a commit that changes them draws at once, so the picture never speaks for rows
   // that are gone. Anything else waits for the next frame. A renderer of another view ends here for the same reason.
   useLayoutEffect(() => {
@@ -724,7 +729,7 @@ export function Timeline(props: TimelineProps) {
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
-    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} timeMark={props.timeMark} />
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} timeMark={props.timeMark} rangeSnap={props.rangeSnap} />
     <TimelineViewTools view={attached} keymap={keymap} lang={lang} toggleAllRows={toggleAllRows}
       table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
