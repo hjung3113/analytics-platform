@@ -39,7 +39,7 @@ export function useCompareVisits(enabled: boolean, revision: string, identity: s
 
 export function useCompareSource(
   source: CompareSource | undefined, { read: visitRead, visits }: ReturnType<typeof useCompareVisits>,
-  wafer: Pick<ReturnType<typeof useWaferRows>, 'linkParts' | 'chunks' | 'denied' | 'versionChanged' | 'retry'>,
+  wafer: Pick<ReturnType<typeof useWaferRows>, 'linkParts' | 'chunks' | 'denied' | 'versionChanged' | 'retryWindow'>,
 ) {
   if (wafer.denied) return { status: 'denied', response: wafer.denied } as const;
   if (!source) return { status: 'choose' } as const;
@@ -47,10 +47,7 @@ export function useCompareSource(
   if (wafer.versionChanged.has(key)) return { status: 'version-changed' } as const;
   const part = wafer.linkParts.get(key);
   const result = wafer.chunks.get(key);
-  const retry = () => {
-    if (!visits || result?.status === 'missing-visit') visitRead.retry();
-    wafer.retry([key]);
-  };
+  const retry = () => wafer.retryWindow(key);
   if ((part?.status === 'failed' && part.response.outcome === 'too_large') ||
       (visitRead.status === 'error' && visitRead.response.outcome === 'too_large')) return { status: 'limited' } as const;
   if (part?.status === 'ready' && part.response.outcome === 'empty') return { status: 'empty' } as const;

@@ -12,7 +12,7 @@ import {
 } from '@ap/ui';
 import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
-import { waferRecoveryActions, type HighlightLineView } from './highlightLineView';
+import { type HighlightLineView } from './highlightLineView';
 import {
   findHighlightCandidates, HIGHLIGHT_WINDOW_MIN, suggestHighlightCandidates, type HighlightCandidate,
 } from './highlightSearch';
@@ -51,6 +51,13 @@ function HighlightSwatch({ color, round = false, className }: { color: Highlight
     style={{ backgroundColor: `rgb(var(--mcc-highlight-${color}))` }} />;
 }
 
+/** What the wafer reads say above the list, with what may help. */
+export type HighlightNotice = {
+  readonly text: string;
+  readonly reading: boolean;
+  readonly actions: readonly { readonly label: string; readonly run: () => void }[];
+};
+
 export type HighlightWindowProps = {
   area: FloatingArea;
   geometry: FloatingGeometry;
@@ -64,15 +71,9 @@ export type HighlightWindowProps = {
   lines: readonly HighlightLineView[];
   grey: boolean;
   candidates: readonly HighlightCandidate[];
-  waferDenied: boolean;
-  onRetryAccess?: () => void;
-  visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
-  visitsTooLarge: boolean;
-  linksFailed?: boolean;
-  linksVersionChanged?: boolean;
-  onRetryVisits: () => void;
-  onRetryLinks?: () => void;
-  onRefreshSummary?: () => void;
+  /** The wafer and Lot names are read, so a name without a match does not exist in this query. */
+  namesKnown: boolean;
+  notice: HighlightNotice | null;
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
   onRecolor: (id: string, color: HighlightColor) => void;
@@ -125,7 +126,7 @@ function ColorChoice({
 }
 
 function AddNames({
-  inputRef, focusOnMount, onFocused, draft, onDraftChange, lines, candidates, onAddMany,
+  inputRef, focusOnMount, onFocused, draft, onDraftChange, lines, candidates, namesKnown, onAddMany,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   focusOnMount: boolean;
@@ -134,6 +135,7 @@ function AddNames({
   onDraftChange: (next: HighlightSearchDraft | ((prev: HighlightSearchDraft) => HighlightSearchDraft)) => void;
   lines: readonly HighlightLineView[];
   candidates: readonly HighlightCandidate[];
+  namesKnown: boolean;
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
 }) {
   const m = useMessages(MCC_MESSAGES);
@@ -170,6 +172,7 @@ function AddNames({
     [text, asked, candidates],
   );
   const missing = left.filter(each => !each.fits.length).map(each => each.name);
+  const found = left.filter(each => each.fits.length === 1).map(each => each.name);
   const several = left.filter(each => each.fits.length > 1);
   const currentSeveralKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -365,7 +368,17 @@ function AddNames({
         {m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) })}
       </p>
     )}
-    {missing.length > 0 && (
+    {missing.length > 0 && !namesKnown && (
+      <p role="status" title={missing.join(', ')} className="truncate text-xs text-text-secondary">
+        {m('highlightNotChecked', { names: missing.join(', ') })}
+      </p>
+    )}
+    {found.length > 0 && (
+      <p role="status" title={found.join(', ')} className="truncate text-xs text-text-secondary">
+        {m('highlightFound', { names: found.join(', ') })}
+      </p>
+    )}
+    {missing.length > 0 && namesKnown && (
       <p role="alert" data-missing title={missing.join(', ')} className="truncate text-xs text-text-danger-label">
         {m('highlightNotFound', { names: missing.join(', ') })}
       </p>
@@ -410,9 +423,7 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    draft, onDraftChange, lines, grey, candidates, waferDenied, onRetryAccess,
-    visitsStatus, visitsTooLarge, linksFailed = false, linksVersionChanged = false,
-    onRetryVisits, onRetryLinks, onRefreshSummary,
+    draft, onDraftChange, lines, grey, candidates, namesKnown, notice,
     onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
@@ -579,21 +590,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
     }
   }
 
-  const isDeniedBanner = waferDenied || visitsStatus === 'denied';
-  const showBanner = isDeniedBanner || visitsStatus === 'visits-failed'
-    || visitsStatus === 'loading' || linksFailed || linksVersionChanged;
-  const recovery = waferRecoveryActions({
-    denied: isDeniedBanner,
-    visitsFailed: visitsStatus === 'visits-failed',
-    visitsTooLarge,
-    linksRetryable: Boolean(onRetryLinks),
-    linksVersionChanged,
-  });
-  const canRetryVisits = visitsStatus === 'visits-failed' && !visitsTooLarge;
-  const retryFailedRead = () => {
-    if (canRetryVisits) onRetryVisits();
-    onRetryLinks?.();
-  };
   const rowLabel = (item: HighlightLineView, index: number) =>
     item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
@@ -616,38 +612,16 @@ export function HighlightWindow(props: HighlightWindowProps) {
     >
       <section aria-label={m('highlightPanelLabel')} className="scrollbar-panel flex h-full min-h-0 flex-col overflow-y-auto">
         <AddNames inputRef={searchInputRef} focusOnMount={focusSearchOnOpen} onFocused={onFocusedSearch}
-          draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} onAddMany={onAddMany} />
+          draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} namesKnown={namesKnown} onAddMany={onAddMany} />
 
-        {showBanner && (
+        {notice && (
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
-            <span role={!isDeniedBanner && visitsStatus === 'loading' ? 'status' : 'alert'} className="min-w-0 truncate">
-              {isDeniedBanner
-                ? m('waferDenied')
-                : visitsStatus === 'visits-failed'
-                  ? m('waferVisitsFailed')
-                  : linksVersionChanged
-                    ? m('changedChunk')
-                    : linksFailed
-                      ? m('waferLinksFailed')
-                      : m('highlightVisitsLoading')}
-            </span>
-            {((recovery.retryAccess && onRetryAccess) || recovery.retryRead || (recovery.refreshSummary && onRefreshSummary)) && (
+            <span role={notice.reading ? 'status' : 'alert'} className="min-w-0 truncate">{notice.text}</span>
+            {notice.actions.length > 0 && (
               <span className="flex shrink-0 items-center gap-1">
-                {recovery.retryAccess && onRetryAccess && (
-                  <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>
-                    {m('retryWafer')}
-                  </Button>
-                )}
-                {recovery.retryRead && (
-                  <Button type="button" size="toolbar" variant="outline" onClick={retryFailedRead}>
-                    {m('retryWafer')}
-                  </Button>
-                )}
-                {recovery.refreshSummary && onRefreshSummary && (
-                  <Button type="button" size="toolbar" variant="outline" onClick={onRefreshSummary}>
-                    {m('refreshSummary')}
-                  </Button>
-                )}
+                {notice.actions.map(({ label, run }) => (
+                  <Button key={label} type="button" size="toolbar" variant="outline" onClick={run}>{label}</Button>
+                ))}
               </span>
             )}
           </div>

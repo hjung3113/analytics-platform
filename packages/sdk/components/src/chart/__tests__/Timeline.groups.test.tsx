@@ -3716,3 +3716,23 @@ it('C4: TimelineView.undo steps back recorded consumer actions and view moves di
   expect(view.get()).toEqual(before);
   expect((view as { undo?: () => boolean }).undo?.()).toBe(false);
 });
+
+it('takes the names of rows and headings that went away off the page before the next frame, and leaves the others', () => {
+  const { rerender } = shown({ rows: grouped });
+  const kept = button('LL');
+  kept.focus();
+  const next: TimelineRows = {
+    ...grouped,
+    rows: grouped.rows.filter(row => row.id !== 'pm1').map(row => row.id === 'll1' ? { ...row, label: 'LL1 new' } : row),
+    groups: [{ id: 'pm', label: 'PM new' }, { id: 'll', label: 'LL' }],
+    placements: new Map([['k', { row: Uint32Array.of(0, 0, 0, 2) }]]),
+  };
+  const seen = () => names().map(({ name }) => name);
+  rerender(tree({ rows: next }));
+  expect(seen().filter(name => name !== '')).toEqual(['PM2', 'LL', 'LL2', 'VTM1']);
+  expect(region().querySelector('[aria-label^="PM 그룹"]')).toBeNull();
+  expect(document.activeElement).toBe(kept);
+  flush();
+  expect(seen()).toEqual(['PM new', 'PM2', 'LL', 'LL1 new', 'LL2', 'VTM1']);
+  expect(button('LL')).toBe(kept);
+});

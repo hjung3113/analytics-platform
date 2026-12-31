@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Highlighter, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
@@ -448,23 +448,19 @@ function MccTimeline({
     hasWaferLine ? waferChunks : EMPTY_WAFER_CHUNKS,
     waferLineDenied,
   );
-  const formatWaferDetail = useCallback((visit: { lotId: string | null; enteredAt: number | null }) =>
-    `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${visit.enteredAt === null
-      ? m('waferEntryUnknown') : m('highlightEntered', { time: timeText(visit.enteredAt).slice(11) })}`, [m]);
+  // The day is said unless it is the one day of the period: a wafer can have entered before it.
+  const onlyDay = timeText(domain[0]).slice(0, 10) === timeText(domain[1] - 1).slice(0, 10) ? timeText(domain[0]).slice(0, 10) : null;
+  const formatWaferDetail = useCallback((visit: { lotId: string | null; enteredAt: number | null }) => {
+    const entered = visit.enteredAt === null ? null : timeText(visit.enteredAt);
+    return `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${entered === null
+      ? m('waferEntryUnknown') : m('highlightEntered', { time: entered.slice(entered.slice(0, 10) === onlyDay ? 11 : 5).replace('T', ' ') })}`;
+  }, [m, onlyDay]);
   const highlightCandidates = useMemo(
     () => buildHighlightCandidates(summary, visits.visits, !!wafer.denied, formatWaferDetail),
     [summary, visits.visits, wafer.denied, formatWaferDetail],
   );
-  const waferDetailByValue = useMemo(() => {
-    const map = new Map<string, string>();
-    if (wafer.denied || !visits.visits) return map;
-    for (const visit of visits.visits.visits) {
-      if (visit.waferName === null) continue;
-      const value = waferTargetId(visit);
-      if (!map.has(value)) map.set(value, formatWaferDetail(visit));
-    }
-    return map;
-  }, [wafer.denied, visits.visits, formatWaferDetail]);
+  const waferDetailByValue = useMemo(() => new Map(highlightCandidates.flatMap(({ target, detail }) =>
+    target.field === 'wafer' && detail !== undefined ? [[target.value, detail] as const] : [])), [highlightCandidates]);
   const barKind = ({ chunk, index }: { chunk: TimelineChunk; index: number }) => {
     const part = parts?.get(chunk.key);
     return part?.status === 'ready' ? summary.kinds[part.data.columns.kind[index] ?? -1] : undefined;
@@ -762,11 +758,11 @@ function MccTimeline({
   const linkRefused = !!wafer.denied;
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
-  const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const waferNotice = !showWaferNotice ? null : linkRefused ? m('waferDenied')
+  const waferProblem = linkRefused ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
-    : linkChanged || linkFailed ? m('waferLinksFailed') : null;
+    : linkChanged || wafer.lost.length > 0 ? m('waferLinksFailed') : null;
+  const waferNotice = showWaferNotice ? waferProblem : null;
   const recovery = waferRecoveryActions({
     denied: linkRefused,
     visitsFailed: visits.status === 'visits-failed',
@@ -778,10 +774,12 @@ function MccTimeline({
     if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
     wafer.retry(wafer.retryable);
   };
-  const waferRecovery = recovery.retryAccess ? retryAction(retryWaferAccess) : <>
-    {recovery.retryRead && retryAction(retryFailedRead, highlightUsesLinks ? c('retry') : m('retryWafer'))}
-    {recovery.refreshSummary && retryAction(refresh, m('refreshSummary'))}
-  </>;
+  const waferActions = [
+    ...(recovery.retryAccess ? [{ label: m('retryWafer'), run: retryWaferAccess, inChart: undefined }] : []),
+    ...(recovery.retryRead ? [{ label: m('retryWafer'), run: retryFailedRead, inChart: highlightUsesLinks ? c('retry') : undefined }] : []),
+    ...(recovery.refreshSummary ? [{ label: m('refreshSummary'), run: refresh, inChart: undefined }] : []),
+  ];
+  const waferRecovery = waferActions.map(({ label, run, inChart }) => <Fragment key={label}>{retryAction(run, inChart ?? label)}</Fragment>);
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
@@ -869,15 +867,9 @@ function MccTimeline({
       lines={highlightLineViews}
       grey={highlights.list.grey}
       candidates={highlightCandidates}
-      waferDenied={isWaferDenied}
-      onRetryAccess={retryWaferAccess}
-      visitsStatus={visits.status}
-      visitsTooLarge={visitsTooLarge}
-      linksFailed={wafer.lost.length > 0}
-      linksVersionChanged={linkChanged}
-      onRetryVisits={visits.read.retry}
-      onRetryLinks={wafer.retryable.length > 0 ? () => wafer.retry(wafer.retryable) : undefined}
-      onRefreshSummary={refresh}
+      namesKnown={visits.status === 'ready' && !isWaferDenied}
+      notice={waferProblem !== null ? { text: waferProblem, reading: false, actions: waferActions }
+        : visits.status === 'loading' ? { text: m('highlightVisitsLoading'), reading: true, actions: [] } : null}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
         if (result.lines[0]) setAskedLineId(result.lines[0].id);

@@ -172,7 +172,7 @@ async function addHighlightInWindow(name: string) {
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
 }
 
-it('StrictMode: ignores a late visits answer from an older retry after a newer retry admits links', async () => {
+it('StrictMode: a second Retry asks only for the links that failed and keeps waiting for the visits already asked', async () => {
   type Deferred = (res: MenuQueryResponse<unknown>) => void;
   let visitsCount = 0;
   let linksCount = 0;
@@ -209,23 +209,19 @@ it('StrictMode: ignores a late visits answer from an older retry after a newer r
   await act(async () => retry1?.click());
   await wait(() => expect(heldVisits.length).toBeGreaterThanOrEqual(1));
   await wait(() => expect(host.textContent).toContain('다시 시도'));
-  const retry1Visits = heldVisits.shift()!;
+  const asked = visitsCount;
 
-  // Retry 2: starts a new visits read (held) and admits links.
+  // Retry 2: admits links. The visits of Retry 1 are still on their way, so they are not asked again.
   const retry2 = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '다시 시도');
   expect(retry2 !== undefined).toBe(true);
   await act(async () => retry2?.click());
-  await wait(() => expect(heldVisits.length).toBeGreaterThanOrEqual(1));
-
-  // Deliver the LATE visits answer from Retry 1 -> MUST NOT display W01 or L01!
-  await act(async () => retry1Visits(good(visitRows())));
+  await wait(() => expect(linksCount).toBe(3));
   await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(visitsCount).toBe(asked);
   expect(host.textContent).not.toContain('W01');
   expect(host.textContent).not.toContain('L01');
 
-  // Deliver the CURRENT visits answer from Retry 2 -> W01 appears.
-  const retry2Visits = heldVisits.pop()!;
-  await act(async () => retry2Visits(good(visitRows())));
+  await act(async () => { heldVisits.splice(0).forEach(resolve => resolve(good(visitRows()))); });
   await wait(() => expect(host.textContent).toContain('W01'));
 });
 
@@ -435,6 +431,33 @@ it('StrictMode: shows no wafer or Lot name on any surface in the very first refu
   expect(firstRefusalCommitText).not.toContain('W01');
   expect(firstRefusalCommitAria.join(' ')).not.toContain('L01');
   expect(firstRefusalCommitAria.join(' ')).not.toContain('W01');
+});
+
+it('StrictMode: takes the wafer row names off the timeline in the very first refusal commit', async () => {
+  let refuseSecond: (() => void) | undefined;
+  let first: string | null = null;
+  loadStrict(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (from === '2026-09-25T09:30:00') return new Promise(resolve => { refuseSecond = () => resolve(answer('forbidden')); });
+      return good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, {
+    to: TO,
+    basis: 'wafer',
+    onRender: () => {
+      const text = document.body.textContent ?? '';
+      if (first === null && text.includes('볼 권한 없음')) first = `${text} ${[...document.querySelectorAll('[title]')].map(el => el.getAttribute('title')).join(' ')}`;
+    },
+  });
+  await wait(() => expect(plot()?.textContent).toContain('W01'));
+  await wait(() => expect(refuseSecond !== undefined).toBe(true));
+  await act(async () => refuseSecond?.());
+  await wait(() => expect(first !== null).toBe(true));
+  expect(first).not.toContain('W01');
+  expect(first).not.toContain('L01');
 });
 
 it('StrictMode: hides saved wafer and Lot names while loading after Retry and on visits too_large, keeping Module unchanged', async () => {

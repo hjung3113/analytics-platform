@@ -1288,4 +1288,54 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => { vi.advanceTimersByTime(100); });
     expect(document.activeElement).toBe(elsewhere);
   });
+
+  const typeAndEnter = (name: string) => {
+    setInputValue(searchInput()!, name);
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  };
+
+  it('O1: says a name is not checked yet while the visit list is read, and found once it is there', async () => {
+    let answerVisits: (() => void) | undefined;
+    await openStandard(req => req.endpoint === 'mcc.waferVisits'
+      ? new Promise(resolve => { answerVisits = () => resolve(good(packVisits())); }) : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    await wait(() => expect(Boolean(answerVisits)).toBe(true));
+    typeAndEnter('W01, NOPE99');
+    expect(floatingWindow()?.textContent).toContain('아직 확인하지 못함: W01, NOPE99');
+    expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
+    await act(async () => answerVisits?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('찾음: W01'));
+    expect(floatingWindow()?.textContent).toContain('찾을 수 없음: NOPE99');
+    expect(floatingWindow()?.textContent).not.toContain('아직 확인하지 못함');
+    expect(ruleRows()).toHaveLength(0);
+    act(() => [...floatingWindow()!.querySelectorAll('button')].find(button => button.textContent === '추가')?.click());
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('wafer W01');
+    expect(floatingWindow()?.textContent).not.toContain('찾음:');
+  });
+
+  it.each(['error', 'too_large', 'forbidden'] as const)('O1: does not call a name missing when the visit list came back %s', async outcome => {
+    await openStandard(req => req.endpoint === 'mcc.waferVisits' ? answer(outcome) : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"]')).toBeTruthy());
+    typeAndEnter('W01');
+    expect(floatingWindow()?.textContent).toContain('아직 확인하지 못함: W01');
+    expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
+  });
+
+  it('O2, O3: a wafer that came back shows one entry time everywhere, with its day when it is not the day of the period', async () => {
+    const back = (visitId: string, enteredAt: string): MccWaferVisitRow => ({ ...defaultVisits[0]!, visitId, enteredAt: wallClockEpochMs(enteredAt) });
+    await openStandard(req => req.endpoint === 'mcc.waferVisits'
+      ? good(packVisits([back('v1', '2026-09-25T09:04:00'), back('v2', '2026-09-24T23:53:58')])) : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'W01');
+    await wait(() => expect(document.querySelector('[role="option"]')?.textContent).toContain('09-24 23:53:58 들어옴'));
+    typeAndEnter('W01');
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('09-24 23:53:58 들어옴');
+    expect(ruleRows()[0]?.textContent).not.toContain('09:04:00');
+  });
 });

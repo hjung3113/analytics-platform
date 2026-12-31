@@ -4,7 +4,6 @@ import {
   type HighlightLineSummary, type HighlightMatch, type HighlightMatchedBar, type HighlightTarget,
 } from './barHighlight';
 import type { HighlightLine } from './highlightList';
-import { MCC_MESSAGES } from './messages';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
 import type { MccWaferVisits } from './waferLinks';
@@ -51,7 +50,7 @@ export type WaferLineProjectionData = {
   readonly waferLost: readonly string[];
   readonly waferNeedsSummary: boolean;
   readonly waferDetailByValue?: ReadonlyMap<string, string>;
-  readonly unknownWaferLabel?: string;
+  readonly unknownWaferLabel: string;
 };
 
 export type WaferRecoveryInput = {
@@ -93,7 +92,6 @@ export type HighlightLineWalkData = {
   readonly chosenStart: number | undefined;
 };
 
-export type HighlightLineProjectionData = BarLineProjectionData & WaferLineProjectionData & HighlightLineWalkData;
 
 const EMPTY_MATCHES: readonly HighlightMatchedBar[] = [];
 const EMPTY_MATCH: HighlightMatch = { byChunk: new Map(), bars: EMPTY_MATCHES };
@@ -159,7 +157,7 @@ export function projectHighlightLineContent(
   const label = usesWafer && visitsAnswer === null
     ? null
     : name === null
-      ? (waferData?.unknownWaferLabel ?? MCC_MESSAGES.waferNameUnknown.ko)
+      ? (waferData?.unknownWaferLabel ?? null)
       : `${field} ${name}`;
 
   let barPending = false;
@@ -305,21 +303,4 @@ export function projectHighlightLineWalk(
     nextBarId,
     summary,
   };
-}
-
-/**
- * Pure projection of one highlight line for every surface (window row, chart summary line,
- * legend/paint label, covered text, spoken text, and both pairs of step buttons).
- */
-export function projectHighlightLine(
-  line: HighlightLine,
-  match: HighlightMatch | undefined,
-  data: HighlightLineProjectionData,
-  summary?: HighlightLineSummary,
-): HighlightLineView {
-  return projectHighlightLineWalk(
-    projectHighlightLineContent(line, match, data, data),
-    data,
-    summary,
-  );
 }

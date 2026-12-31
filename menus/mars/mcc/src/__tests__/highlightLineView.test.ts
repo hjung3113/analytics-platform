@@ -4,9 +4,10 @@ import type { TimelinePlacement } from '@ap/components';
 import type { HighlightMatch, HighlightMatchedBar, HighlightTarget } from '../barHighlight';
 import type { HighlightLine } from '../highlightList';
 import {
-  projectHighlightLine, projectHighlightLineContent, projectHighlightLineWalk, resolveHighlightTargetName,
-  waferRecoveryActions, type HighlightLineProjectionData,
+  projectHighlightLineContent, projectHighlightLineWalk, resolveHighlightTargetName,
+  waferRecoveryActions,
 } from '../highlightLineView';
+import { projectHighlightLine, type HighlightLineProjectionData } from './projectHighlightLine';
 import type { MccSummary } from '../summary';
 import type { MccChunkPart } from '../timelineLayers';
 import type { MccWaferVisits } from '../waferLinks';
@@ -35,6 +36,7 @@ function baseData(overrides: Partial<HighlightLineProjectionData> = {}): Highlig
     waferLinkStatuses: new Map([['c1', 'ready']]),
     waferLost: [],
     waferNeedsSummary: false,
+    unknownWaferLabel: 'wafer 이름 모름',
     placements: new Map([['c1', dummyPlacement]]),
     selectedBarId: null,
     chosenStart: undefined,

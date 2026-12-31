@@ -722,6 +722,7 @@ export function Timeline(props: TimelineProps) {
   // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
   const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);
+  useLayoutEffect(() => { engine.current?.retireNames(layout.rows); }, [layout.rows]);
   const { range } = brush;
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };

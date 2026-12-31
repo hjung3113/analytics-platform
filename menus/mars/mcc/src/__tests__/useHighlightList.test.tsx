@@ -21,7 +21,7 @@ import {
   type HighlightList,
 } from '../highlightList';
 import { useHighlightList, useHighlightMatcher } from '../useHighlightList';
-import { projectHighlightLine } from '../highlightLineView';
+import { projectHighlightLine } from './projectHighlightLine';
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 
@@ -363,6 +363,7 @@ describe('useHighlightList', () => {
         waferChunks,
         waferLost: [],
         waferNeedsSummary: false,
+        unknownWaferLabel: 'wafer 이름 모름',
         placements: new Map(),
         selectedBarId: null,
         chosenStart: undefined,
