@@ -1,9 +1,10 @@
 import { memo, useMemo } from 'react';
-import { formatDateTime, formatNumber } from '@ap/contracts';
+import { formatNumber } from '@ap/contracts';
 import { AnalysisChart, type TimeScatterSpec, type TimelinePaint, type TimelineView } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
 import { MCC_MESSAGES } from './messages';
 import { BAR_SCATTER_LIMIT, type RangeBarRef, type RangeBarsResult } from './rangeBars';
+import { rangeBarTime } from './rangeBarTime';
 import type { MccSummary } from './summary';
 
 export type BarScatterPanelProps = {
@@ -17,16 +18,6 @@ export type BarScatterPanelProps = {
   readonly selectedBarId: string | null;
   readonly onSelectBar: (bar: RangeBarRef) => void;
 };
-
-function formatClock(ms: number, onlyDay: boolean): string {
-  const iso = new Date(Math.round(ms)).toISOString();
-  return onlyDay ? iso.slice(11, 23) : iso.slice(5, 23).replace('T', ' ');
-}
-
-function formatEdge(ms: number, onlyDay: boolean): string {
-  const iso = new Date(Math.round(ms)).toISOString();
-  return onlyDay ? iso.slice(11, 19) : iso.slice(5, 19).replace('T', ' ');
-}
 
 export const BarScatterPanel = memo(function BarScatterPanel({
   result,
@@ -42,17 +33,12 @@ export const BarScatterPanel = memo(function BarScatterPanel({
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
 
-  const onlyDay = useMemo(
-    () => formatDateTime(new Date(domain[0])).slice(0, 10) === formatDateTime(new Date(domain[1] - 1)).slice(0, 10),
-    [domain],
-  );
-
   const caption = useMemo(() => {
     const count = formatNumber(result.total, lang);
     const parts: string[] = [];
     if (hasRange) {
-      const from = formatEdge(result.range[0], onlyDay);
-      const to = formatEdge(result.range[1], onlyDay);
+      const from = rangeBarTime(result.range[0], domain, 'seconds');
+      const to = rangeBarTime(result.range[1], domain, 'seconds');
       parts.push(m(result.partial ? 'barPanelRangePartialCount' : 'barPanelRangeCount', { from, to, count }));
     } else {
       parts.push(m(result.partial ? 'barPanelWholePeriodPartial' : 'barPanelWholePeriod', { count }));
@@ -69,7 +55,7 @@ export const BarScatterPanel = memo(function BarScatterPanel({
     return parts.join(' · ');
   }, [
     result.total, result.partial, result.range, result.readingChunks, result.failedChunks,
-    result.hasGap, result.carriedIn, result.cutAtDomainEnd, hasRange, onlyDay, m, lang,
+    result.hasGap, result.carriedIn, result.cutAtDomainEnd, hasRange, domain, m, lang,
   ]);
 
   const barById = useMemo(
@@ -94,7 +80,7 @@ export const BarScatterPanel = memo(function BarScatterPanel({
         x: ref.start,
         y: Math.max(0, ref.end - ref.start) / 1000,
         group: String(colorIdx),
-        label: kind ? `${mod} · ${motion} · ${formatClock(ref.start, onlyDay)}` : ref.id,
+        label: kind ? `${mod} · ${motion} · ${rangeBarTime(ref.start, domain, 'milliseconds')}` : ref.id,
       };
     });
     const groups = paint.palette.flatMap((entry, i) =>
@@ -117,7 +103,7 @@ export const BarScatterPanel = memo(function BarScatterPanel({
         if (ref) onSelectBar(ref);
       },
     };
-  }, [result.scatterBars, paint, summary.kinds, modules, onlyDay, view, m, selectedInScatter, barById, onSelectBar]);
+  }, [result.scatterBars, paint, summary.kinds, modules, domain, view, m, selectedInScatter, barById, onSelectBar]);
 
   if (result.scatterOverLimit) {
     return (

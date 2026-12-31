@@ -1,11 +1,12 @@
 import { memo, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { formatDateTime, formatNumber } from '@ap/contracts';
+import { formatNumber } from '@ap/contracts';
 import { PlatformDataTable, type PlatformColumn } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { MCC_MESSAGES } from './messages';
 import { BAR_LIST_LIMIT, type RangeBarRef, type RangeBarsResult } from './rangeBars';
+import { rangeBarTime } from './rangeBarTime';
 import type { MccSummary } from './summary';
 import { MCC_LINK_STATE, type MccWaferVisits } from './waferLinks';
 import type { WaferLinkState } from './waferRows';
@@ -40,16 +41,6 @@ export type BarListPanelProps = {
   readonly onSelectBar: (bar: RangeBarRef) => void;
   readonly onClearRange?: () => void;
 };
-
-function formatClock(ms: number, onlyDay: boolean): string {
-  const iso = new Date(Math.round(ms)).toISOString();
-  return onlyDay ? iso.slice(11, 23) : iso.slice(5, 23).replace('T', ' ');
-}
-
-function formatEdge(ms: number, onlyDay: boolean): string {
-  const iso = new Date(Math.round(ms)).toISOString();
-  return onlyDay ? iso.slice(11, 19) : iso.slice(5, 19).replace('T', ' ');
-}
 
 type MccMessageFn = ReturnType<typeof useMessages<keyof typeof MCC_MESSAGES>>;
 
@@ -151,11 +142,6 @@ export const BarListPanel = memo(function BarListPanel({
     setPressed(null);
   }
 
-  const onlyDay = useMemo(
-    () => formatDateTime(new Date(domain[0])).slice(0, 10) === formatDateTime(new Date(domain[1] - 1)).slice(0, 10),
-    [domain],
-  );
-
   const columns = useMemo<PlatformColumn<BarListRow>[]>(() => [
     { id: 'start', header: m('barListColStart'), size: 128, cellKind: 'instant-seconds', value: row => row.startMs, cell: row => row.startText },
     { id: 'module', header: m('barListColModule'), size: 104, cellKind: 'longText' },
@@ -181,7 +167,7 @@ export const BarListPanel = memo(function BarListPanel({
       return {
         id: ref.id,
         startMs: ref.start,
-        startText: formatClock(ref.start, onlyDay),
+        startText: rangeBarTime(ref.start, domain, 'milliseconds'),
         module: moduleText,
         motion: motionText,
         durationMs,
@@ -193,17 +179,17 @@ export const BarListPanel = memo(function BarListPanel({
         ref,
       };
     });
-  }, [result.listBars, result.extraSelected, summary.kinds, modules, waferChunks, waferDenied, visits, visitsStatus, onlyDay, m, lang]);
+  }, [result.listBars, result.extraSelected, summary.kinds, modules, waferChunks, waferDenied, visits, visitsStatus, domain, m, lang]);
 
   const countText = useMemo(() => {
     const count = formatNumber(result.total, lang);
     if (hasRange) {
-      const from = formatEdge(result.range[0], onlyDay);
-      const to = formatEdge(result.range[1], onlyDay);
+      const from = rangeBarTime(result.range[0], domain, 'seconds');
+      const to = rangeBarTime(result.range[1], domain, 'seconds');
       return m(result.partial ? 'barPanelRangePartialCount' : 'barPanelRangeCount', { from, to, count });
     }
     return m(result.partial ? 'barPanelWholePeriodPartial' : 'barPanelWholePeriod', { count });
-  }, [result.total, result.partial, result.range, hasRange, onlyDay, m, lang]);
+  }, [result.total, result.partial, result.range, hasRange, domain, m, lang]);
 
   const notes: string[] = [];
   if (result.readingChunks > 0) notes.push(m('barPanelReadingShort'));
@@ -224,16 +210,14 @@ export const BarListPanel = memo(function BarListPanel({
 
   return (
     <div data-mcc-list-panel="" className="flex h-full min-h-0 flex-col">
-      <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border-subtle px-2.5 py-1 text-xs text-text-secondary">
+      <div role="status" className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-1 border-b border-border-subtle px-2.5 text-xs text-text-secondary">
         <span className="tabular-nums">{countText}</span>
         {hasRange && onClearRange && (
           <Button type="button" variant="ghost" size="icon-xs" aria-label={m('rangeClear')} onClick={onClearRange}>
             <X className="size-3" aria-hidden />
           </Button>
         )}
-        {notes.map((note, idx) => (
-          <span key={idx}>· {note}</span>
-        ))}
+        {notes.length > 0 && <span>· {notes.join(' · ')}</span>}
       </div>
       <div className="min-h-0 flex-1">
         <PlatformDataTable
