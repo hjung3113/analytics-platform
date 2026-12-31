@@ -444,10 +444,9 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
   /** Marks, the range band, then the selection outline, on a canvas above the data layer: the outline is never covered by a later mark. */
   function drawOverlay(next: TimelineFrame & { canvas: CanvasSize }) {
     const band = brushDraft ?? brush?.range;
-    overlay.hidden = !band && scene.marked?.() === false;
-    if (overlay.hidden) { scene.complete?.(false); return; }
-    const top = setup(overlay, next.canvas, next.ratio);
-    if (!top) return;
+    const top = band || scene.marked?.() !== false ? setup(overlay, next.canvas, next.ratio) : null;
+    overlay.hidden = !top;
+    if (!top) { scene.complete?.(false); return; }
     scene.drawMarks(top, next);
     if (band) inPlot(top, next, () => {
       const x = timelineX(next);

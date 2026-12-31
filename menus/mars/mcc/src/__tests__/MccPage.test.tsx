@@ -13,6 +13,7 @@ import {
   MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
   mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
 } from '../endpoints';
+import { MCC_COMPARE_MESSAGES } from '../messages';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
@@ -925,7 +926,7 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
 });
 
 it.each(([undefined, 'wafer'] as const).flatMap(basis =>
-  ['remove source', 'replace source', 'remove peer'].map(action => [action, basis] as const),
+  ['remove source', 'replace source', 'remove peer', 'find a changed target'].map(action => [action, basis] as const),
 ))('keeps the timeline selection when its comparison Lot changes (%s, %s)', async (action, basis) => {
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
@@ -939,7 +940,7 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
     visitId: id, waferName: `W-${id}`, lotId: id.toUpperCase(),
     enteredAt: origin, leftAt: late + 30_000, enteredState: 'known', leftState: 'known',
   }));
-  let finish: (() => void) | undefined;
+  let finish: (() => void) | undefined, changed = false;
   await import('../compare/ComparePanel');
   load(async req => {
     switch (req.endpoint) {
@@ -950,7 +951,8 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
         })));
       case 'mcc.bars':
         if ((req.params as MccBarsParams).from === FROM) return new Promise(resolve => {
-          finish = () => resolve(good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
+          finish = () => resolve(changed ? { ...answer('error'), message: 'chunk_version_changed' }
+            : good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
         });
         return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
       case 'mcc.waferVisits':
@@ -998,6 +1000,15 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
   press('시간선에서 보기');
   const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
   await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
+  if (action === 'find a changed target') {
+    changed = true;
+    await act(async () => finish?.());
+    await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
+    await wait(() => expect(finding()).toBe(false));
+    expect(contains('[role="status"]', MCC_COMPARE_MESSAGES.jumpMissing.ko)).toBe(true);
+    expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1);
+    return;
+  }
   press(action === 'replace source' ? 'Lot B 바꾸기' : action === 'remove peer' ? 'Lot A · A 제거' : 'Lot B · B 제거');
   const expectedPending = finding();
   const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]');
@@ -1903,6 +1914,31 @@ it('says once that the data changed when both bar and link windows changed versi
   await act(async () => { vi.advanceTimersToNextFrame(); });
   await wait(() => expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1));
   expect(host.textContent?.split('일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(2);
+});
+
+it.each([
+  ['a changed and an oversized link window beside changed bars', { bars: true, links: ['changed', 'too_large'], visits: 'ok' },
+    ['wafer 연결을 읽지 못함 · 조회 범위가 너무 큽니다'], 0],
+  ['a failed and an oversized link window', { bars: false, links: ['error', 'too_large'], visits: 'ok' },
+    ['wafer 연결을 읽지 못함', 'wafer 연결을 읽지 못함 · 조회 범위가 너무 큽니다'], 1],
+  ['oversized visits', { bars: false, links: ['ok', 'ok'], visits: 'too_large' },
+    ['wafer 방문 목록을 읽지 못했습니다. · 조회 범위가 너무 큽니다'], 0],
+] as const)('names each reason beside what can be done about it: %s', async (_name, state, words, retries) => {
+  const changed = { ...answer('error'), message: 'chunk_version_changed' };
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint === 'mcc.waferVisits') return state.visits === 'ok' ? good(visitRows()) : answer(state.visits);
+    const { from } = req.params as MccBarsParams;
+    if (req.endpoint === 'mcc.bars') return state.bars && from === '2026-09-25T10:00:00' ? changed : fixture(req);
+    const link = from === FROM ? state.links[0] : from === '2026-09-25T09:30:00' ? state.links[1] : 'ok';
+    return link === 'ok' ? good(chunkLinks(from)) : link === 'changed' ? changed : answer(link);
+  }, [EQ], { basis: 'wafer' });
+  for (const text of words) {
+    await wait(() => expect([...host.querySelectorAll('*')].filter(node => node.textContent?.trim() === text).length).toBeGreaterThan(0));
+  }
+  const buttons = (label: string) => [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === label);
+  expect(buttons('다시 읽기')).toHaveLength(retries);
+  expect(buttons('기간 요약 다시 읽기')).toHaveLength(state.bars ? 1 : 0);
 });
 
 it('propagates a cached link version change to another chunk menu while keeping Module active', async () => {

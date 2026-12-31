@@ -3870,4 +3870,15 @@ describe('words of the last picture', () => {
     rest();
     expect(canvas().title).toBe('PM2');
   });
+
+  it('a title is read again also when the canvas above the rows cannot be drawn', () => {
+    const noted = (note: string) => ({ nameNotes: new Map([['pm1', note]]) });
+    const { rerender, container } = shown({ rows: plain, rowPresentation: noted('Old note'), selectedBarId: 'a' });
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    expect(canvas().title).toBe('PM1 · Old note');
+    // On this canvas alone: a spy here would change the shared one of the prototype.
+    Object.defineProperty(container.querySelectorAll('canvas')[2]!, 'getContext', { value: () => null });
+    rerender(tree({ rows: plain, rowPresentation: noted('New note'), selectedBarId: 'a' }));
+    expect(canvas().title).toBe('PM1 · New note');
+  });
 });

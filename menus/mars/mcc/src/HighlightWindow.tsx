@@ -55,7 +55,7 @@ function HighlightSwatch({ color, round = false, className }: { color: Highlight
 export type HighlightNotice = {
   readonly text: string;
   readonly reading: boolean;
-  readonly actions: readonly { readonly label: string; readonly run: () => void }[];
+  readonly action: { readonly label: string; readonly run: () => void } | null;
 };
 
 export type HighlightWindowProps = {
@@ -73,7 +73,7 @@ export type HighlightWindowProps = {
   candidates: readonly HighlightCandidate[];
   /** The wafer and Lot names are read, so a name without a match does not exist in this query. */
   namesKnown: boolean;
-  notice: HighlightNotice | null;
+  notices: readonly HighlightNotice[];
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
   onRecolor: (id: string, color: HighlightColor) => void;
@@ -424,7 +424,7 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    draft, onDraftChange, lines, grey, candidates, namesKnown, notice,
+    draft, onDraftChange, lines, grey, candidates, namesKnown, notices,
     onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
@@ -615,18 +615,12 @@ export function HighlightWindow(props: HighlightWindowProps) {
         <AddNames inputRef={searchInputRef} focusOnMount={focusSearchOnOpen} onFocused={onFocusedSearch}
           draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} namesKnown={namesKnown} onAddMany={onAddMany} />
 
-        {notice && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
-            <span role={notice.reading ? 'status' : 'alert'} className="min-w-0 truncate">{notice.text}</span>
-            {notice.actions.length > 0 && (
-              <span className="flex shrink-0 items-center gap-1">
-                {notice.actions.map(({ label, run }) => (
-                  <Button key={label} type="button" size="toolbar" variant="outline" onClick={run}>{label}</Button>
-                ))}
-              </span>
-            )}
+        {notices.map(({ text, reading, action }) => (
+          <div key={text} className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
+            <span role={reading ? 'status' : 'alert'} className="min-w-0 break-words">{text}</span>
+            {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
           </div>
-        )}
+        ))}
 
         <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative flex-1 border-t border-border-subtle"
           onFocus={event => {

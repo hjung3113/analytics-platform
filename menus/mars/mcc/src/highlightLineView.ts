@@ -53,36 +53,35 @@ export type WaferLineProjectionData = {
   readonly unknownWaferLabel: string;
 };
 
-export type WaferRecoveryInput = {
+export type WaferReadState = {
   readonly denied: boolean;
-  readonly visitsFailed: boolean;
-  readonly visitsTooLarge?: boolean;
-  readonly linksRetryable: boolean;
-  readonly linksVersionChanged: boolean;
+  readonly visits: 'ok' | 'failed' | 'too-large';
+  /** Some links failed and may answer differently, some are over the size limit, some belong to a changed version. */
+  readonly linksFailed: boolean;
+  readonly linksTooLarge: boolean;
+  readonly linksChanged: boolean;
 };
 
-export type WaferRecoveryActions = {
-  readonly retryAccess: boolean;
-  readonly retryRead: boolean;
-  readonly refreshSummary: boolean;
+export type WaferProblem = {
+  readonly kind: 'denied' | 'failed' | 'too-large' | 'changed';
+  /** The reads it is about, by the message that names each. */
+  readonly names: readonly ('waferDenied' | 'waferVisitsFailed' | 'waferLinksFailed' | 'changedChunk')[];
 };
 
-/** Decides which recovery actions to offer for wafer/link read states. While refused, only access retry is offered; otherwise each failure cause contributes its own action. */
-export function waferRecoveryActions({
-  denied,
-  visitsFailed,
-  visitsTooLarge = false,
-  linksRetryable,
-  linksVersionChanged,
-}: WaferRecoveryInput): WaferRecoveryActions {
-  if (denied) {
-    return { retryAccess: true, retryRead: false, refreshSummary: false };
-  }
-  return {
-    retryAccess: false,
-    retryRead: (visitsFailed && !visitsTooLarge) || linksRetryable,
-    refreshSummary: linksVersionChanged,
-  };
+/**
+ * What went wrong with the wafer reads, one entry for each thing a person can do about it, so that no cause loses its words to another and
+ * each action stands beside its reason. A refusal stands alone: nothing else can be asked before it.
+ */
+export function waferProblems({ denied, visits, linksFailed, linksTooLarge, linksChanged }: WaferReadState): readonly WaferProblem[] {
+  if (denied) return [{ kind: 'denied', names: ['waferDenied'] }];
+  const named = (visitsToo: boolean, linksToo: boolean): WaferProblem['names'] =>
+    [...(visitsToo ? ['waferVisitsFailed'] as const : []), ...(linksToo ? ['waferLinksFailed'] as const : [])];
+  const all: readonly WaferProblem[] = [
+    { kind: 'failed', names: named(visits === 'failed', linksFailed) },
+    { kind: 'too-large', names: named(visits === 'too-large', linksTooLarge) },
+    { kind: 'changed', names: linksChanged ? ['changedChunk'] : [] },
+  ];
+  return all.filter(({ names }) => names.length > 0);
 }
 
 export type HighlightLineWalkData = {

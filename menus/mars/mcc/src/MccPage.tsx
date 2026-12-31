@@ -23,7 +23,7 @@ import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource }
 import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, type HighlightTarget, type PaintHighlightLine } from './barHighlight';
 import { MAX_HIGHLIGHT_LINES } from './highlightList';
 import {
-  projectHighlightLineContent, projectHighlightLineWalk, waferRecoveryActions,
+  projectHighlightLineContent, projectHighlightLineWalk, waferProblems,
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
@@ -759,34 +759,30 @@ function MccTimeline({
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const waferCause = linkRefused ? 'waferDenied'
-    : visits.status === 'visits-failed' ? 'waferVisitsFailed'
-    : linkChanged ? 'changedChunk'
-    : wafer.lost.length > 0 ? 'waferLinksFailed' : null;
-  const waferProblem = waferCause && m(waferCause);
-  // Under the chart the failed bar windows own the words and the button for changed data. What is left here is what they do not say.
-  const linkChangeShown = linkChanged && !linkRefused && !barsChanged;
-  const chartProblem = barsChanged && waferCause === 'changedChunk'
-    ? wafer.retryable.length > 0 ? m('waferLinksFailed') : null
-    : waferProblem;
-  const waferNotice = showWaferNotice ? chartProblem : null;
-  const recovery = waferRecoveryActions({
-    denied: linkRefused,
-    visitsFailed: visits.status === 'visits-failed',
-    visitsTooLarge,
-    linksRetryable: wafer.retryable.length > 0,
-    linksVersionChanged: linkChanged,
-  });
   const retryFailedRead = () => {
     if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
     wafer.retry(wafer.retryable);
   };
-  const waferActions = [
-    ...(recovery.retryAccess ? [{ label: m('retryWafer'), run: retryWaferAccess }] : []),
-    ...(recovery.retryRead ? [{ label: m('retryWafer'), run: retryFailedRead }] : []),
-    ...(recovery.refreshSummary ? [{ label: m('refreshSummary'), run: refresh }] : []),
-  ];
-  const waferRecovery = waferActions.filter(({ run }) => !barsChanged || run !== refresh).map(({ label, run }) => <Fragment key={label}>{retryAction(run, label)}</Fragment>);
+  const waferActionOf = {
+    denied: { label: m('retryWafer'), run: retryWaferAccess },
+    failed: { label: m('retryWafer'), run: retryFailedRead },
+    'too-large': null,
+    changed: { label: m('refreshSummary'), run: refresh },
+  };
+  const waferNotices = waferProblems({
+    denied: linkRefused,
+    visits: visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed',
+    linksFailed: wafer.retryable.length > 0,
+    linksTooLarge: wafer.lost.length > wafer.retryable.length,
+    linksChanged: linkChanged,
+  }).map(({ kind, names }) => ({
+    kind, action: waferActionOf[kind],
+    text: [names.map(name => m(name)).join(' '), ...(kind === 'too-large' ? [t('stateTooLarge')] : [])].join(' · '),
+  }));
+  // Under the chart the failed bar windows already say that the data changed, with the same button.
+  const chartNotices = showWaferNotice ? waferNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
+  const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
+  const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
@@ -817,10 +813,11 @@ function MccTimeline({
         onClick={() => stepHighlightLine(currentLineView.id, currentLineView.nextBarId)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     </>}
     <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
-    {currentLineUsesLinks && waferNotice && <>
-      {linkChangeShown && <span role="status">{m('changedChunk')}</span>}
-      {waferRecovery}
-    </>}
+    {currentLineUsesLinks && chartNotices.map(({ kind, text, action }) => <Fragment key={kind}>
+      {/* A refused line says so itself. */}
+      {currentLineView.status !== 'refused' && <span role="status">{text}</span>}
+      {noticeAction(action)}
+    </Fragment>)}
   </span>;
   useEffect(() => {
     if (!complete || !selected || selected.revision === summary.revision) return;
@@ -878,8 +875,8 @@ function MccTimeline({
       grey={highlights.list.grey}
       candidates={highlightCandidates}
       namesKnown={visits.status === 'ready' && !isWaferDenied}
-      notice={waferProblem !== null ? { text: waferProblem, reading: false, actions: waferActions }
-        : visits.status === 'loading' ? { text: m('highlightVisitsLoading'), reading: true, actions: [] } : null}
+      notices={waferNotices.length > 0 ? waferNotices.map(({ text, action }) => ({ text, reading: false, action }))
+        : visits.status === 'loading' ? [{ text: m('highlightVisitsLoading'), reading: true, action: null }] : []}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
         if (result.lines[0]) setAskedLineId(result.lines[0].id);
@@ -893,7 +890,7 @@ function MccTimeline({
       onStep={stepHighlightLine}
     />}
     {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
-    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
+    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')}{!refreshOffered && <> <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></>}</p>}
     {failures.map(({ id, windows }) => {
       const first = windows[0];
       return <div key={id}>
@@ -911,8 +908,8 @@ function MccTimeline({
         </WindowDisclosure>
       </div>;
     })}
-    {waferNotice && !(currentLineUsesLinks && highlightLine) && <StateMessage compact tone="warning"
-      icon={<TriangleAlert className="size-4" aria-hidden />} title={waferNotice} action={waferRecovery} />}
+    {!(currentLineUsesLinks && highlightLine) && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning"
+      icon={<TriangleAlert className="size-4" aria-hidden />} title={text} action={noticeAction(action)} />)}
   </MccChart>;
   return <>
     {status}

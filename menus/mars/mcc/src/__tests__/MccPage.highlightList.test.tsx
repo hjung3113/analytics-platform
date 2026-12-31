@@ -939,6 +939,7 @@ it.each(['visits', 'links'] as const)('says once under the chart that the data c
   expect(under('기간 요약 다시 읽기')).toHaveLength(1);
   const sentence = '일부 시간의 데이터가 바뀌었습니다.', said = (node: Element | null) => (node?.textContent?.split(sentence).length ?? 1) - 1;
   expect(said(host) - said(floating())).toBe(1);
+  expect(under(failing === 'visits' ? 'wafer 방문 목록을 읽지 못했습니다.' : 'wafer 연결을 읽지 못함')).toHaveLength(1);
 });
 
 it('C1 probe 3: offers summary refresh the ordinary way on chunk_version_changed after retry and settles after refresh', async () => {

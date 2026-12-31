@@ -5,7 +5,7 @@ import type { HighlightMatch, HighlightMatchedBar, HighlightTarget } from '../ba
 import type { HighlightLine } from '../highlightList';
 import {
   projectHighlightLineContent, projectHighlightLineWalk, resolveHighlightTargetName,
-  waferRecoveryActions,
+  waferProblems,
 } from '../highlightLineView';
 import { projectHighlightLine, type HighlightLineProjectionData } from './projectHighlightLine';
 import type { MccSummary } from '../summary';
@@ -319,26 +319,20 @@ describe('projectHighlightLine (Rule 1)', () => {
     expect(missingView.label).toBe('wafer W99');
   });
 
-  it('C15: waferRecoveryActions keeps refusal exclusive and offers side-by-side actions for combined ordinary causes', () => {
-    expect(waferRecoveryActions({
-      denied: true, visitsFailed: true, linksRetryable: true, linksVersionChanged: true,
-    })).toEqual({ retryAccess: true, retryRead: false, refreshSummary: false });
-
-    expect(waferRecoveryActions({
-      denied: false, visitsFailed: true, linksRetryable: false, linksVersionChanged: true,
-    })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
-
-    expect(waferRecoveryActions({
-      denied: false, visitsFailed: true, visitsTooLarge: true, linksRetryable: false, linksVersionChanged: true,
-    })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: true });
-
-    expect(waferRecoveryActions({
-      denied: false, visitsFailed: false, linksRetryable: true, linksVersionChanged: true,
-    })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
-
-    expect(waferRecoveryActions({
-      denied: false, visitsFailed: false, linksRetryable: false, linksVersionChanged: false,
-    })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: false });
+  it('waferProblems keeps every cause and gives one entry for each thing to do, and a refusal stands alone', () => {
+    const fine = { denied: false, visits: 'ok', linksFailed: false, linksTooLarge: false, linksChanged: false } as const;
+    for (const visits of ['ok', 'failed', 'too-large'] as const) for (let bits = 0; bits < 8; bits++) {
+      const state = { ...fine, visits, linksFailed: Boolean(bits & 1), linksTooLarge: Boolean(bits & 2), linksChanged: Boolean(bits & 4) };
+      expect(waferProblems({ ...state, denied: true })).toEqual([{ kind: 'denied', names: ['waferDenied'] }]);
+      const said = waferProblems(state).flatMap(({ kind, names }) => names.map(name => `${kind}:${name}`));
+      expect(said).toEqual([
+        ...(visits === 'failed' ? ['failed:waferVisitsFailed'] : []), ...(state.linksFailed ? ['failed:waferLinksFailed'] : []),
+        ...(visits === 'too-large' ? ['too-large:waferVisitsFailed'] : []), ...(state.linksTooLarge ? ['too-large:waferLinksFailed'] : []),
+        ...(state.linksChanged ? ['changed:changedChunk'] : []),
+      ]);
+      const kinds = waferProblems(state).map(({ kind }) => kind);
+      expect(new Set(kinds).size).toBe(kinds.length);
+    }
   });
 
   it('Q1: projectHighlightLineContent for a Module line needs only bar data and projectHighlightLineWalk extends it', () => {
