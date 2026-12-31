@@ -31,6 +31,8 @@ export type Strip = {
   bands: Band[];
   /** What the lines were made from, and room for the next frame. */
   layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; spare: Uint8Array | null; spareScores: Int32Array | null; spareOwners: Uint32Array | null;
+  /** For a stretched moving strip, maps a screen device column to its source window frame and column. */
+  sample?: (px: number) => { frame: StripFrame; px: number } | null;
   /** Whether it has all rows in sight: a strip stopped before that goes on when it is handed back as `past`. */
   whole: boolean;
 };
@@ -443,6 +445,72 @@ export function barAtColumn(strip: Strip, px: number, y: number): BarPlace | nul
   if (!band || py < band.top) return null;
   const at = winningPixel(strip, band, px);
   return at < 0 ? null : placeOf(strip, band.row, at);
+}
+
+/** All drawn bars in a plot column at a CSS y coordinate, ordered by start, end, id, each bar listed once. */
+export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
+  const { dpr, height } = strip.frame, py = y * dpr;
+  if (px < 0 || px >= strip.width || y < 0 || y >= height || py >= Math.round(height * dpr)) return [];
+  const band = strip.bands[firstBand(strip, py)];
+  if (!band || py < band.top || !band.lines.length) return [];
+  const top = barAtColumn(strip, px, y);
+  if (!top) return [];
+  const sampled = strip.sample ? strip.sample(px) : { frame: strip.frame, px };
+  if (!sampled) return [];
+  const { frame: hitFrame, px: hitPx } = sampled;
+  const { row } = band;
+  const bars = rowBars(strip.layout, row);
+  if (!bars.count) return [];
+  const { view, columns: plot, dpr: hitDpr, viewOrigin = 0 } = hitFrame;
+  const [viewFrom, viewTo] = view;
+  const span = viewTo - viewFrom;
+  if (span <= 0) return [];
+  const scale = plot / span;
+  const least = Math.max(1, Math.round(1.5 * hitDpr));
+  // Only bars whose barSpan can reach `hitPx` need to be visited.
+  const minTime = hitPx < least ? viewFrom : viewFrom + (hitPx - least) / scale;
+  const maxTime = hitPx >= plot - least ? viewTo : viewFrom + (hitPx + 1) / scale;
+  const pitch = rowPitch(strip.frame, row);
+  const splits = pitch >= 2 * LEAST_LINE;
+  const firstLine = itemAt(strip.lines, itemAt(band.lines, 0));
+  const singleKey = band.lines.length === 1 ? firstLine.count * 256 + firstLine.line : -1;
+  let lineKeys: Set<number> | undefined;
+  if (singleKey < 0) {
+    lineKeys = new Set();
+    for (const index of band.lines) {
+      const line = itemAt(strip.lines, index);
+      lineKeys.add(line.count * 256 + line.line);
+    }
+  }
+  const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares, line: lineOf, maxStart } = bars;
+  const found: { place: BarPlace; start: number; end: number; id: string }[] = [];
+  const seen = new Set<string>();
+  for (let i = firstAt(bars, minTime, viewOrigin); i < count; i++) {
+    const rawStart = starts[i] ?? 0, relStart = rawStart - viewOrigin;
+    if (relStart > viewTo) break;
+    if (relStart > maxTime) {
+      if (!maxStart) break;
+      continue;
+    }
+    const rawEnd = ends[i] ?? 0;
+    if (rawEnd - viewOrigin < minTime) continue;
+    const share = shares[i] ?? 1;
+    const key = splits && isSplit(pitch, share) ? share * 256 + (lineOf[i] ?? 0) : 256;
+    if (singleKey >= 0 ? key !== singleKey : !lineKeys?.has(key)) continue;
+    const hit = barSpan(hitFrame, rawStart, rawEnd);
+    if (!hit || hitPx < hit.from || hitPx >= hit.to) continue;
+    const chunk = itemAt(strip.layout.chunks, itemAt(chunks, i)).chunk;
+    const bar = itemAt(numbers, i);
+    const id = chunk.barId(bar);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    found.push({ place: { row, chunk, bar }, start: rawStart, end: rawEnd, id });
+  }
+  // The painter can put a bar's sub-pixel edge over a neighbour, outside its own span: what the picture names is always in the list.
+  const topId = top.chunk.barId(top.bar);
+  if (!seen.has(topId)) found.push({ place: top, start: itemAt(top.chunk.start, top.bar), end: itemAt(top.chunk.end, top.bar), id: topId });
+  found.sort((a, b) => a.start - b.start || a.end - b.end || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return found.map(entry => entry.place);
 }
 
 /** The closest owned device column in the visible row, then the closest band by CSS y. */

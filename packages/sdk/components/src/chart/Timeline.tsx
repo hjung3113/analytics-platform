@@ -40,7 +40,7 @@ import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type ShownPlotNote, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type ShownPlotNote, type TimelineBarPlace, type TimelineState } from './timeline/timelineRenderer';
 import type { RowStretch } from './timeline/timelineStrip';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
@@ -50,7 +50,7 @@ import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
-import { ChartActionMenuContent, ChartAnchoredActionMenu, type ChartMenuItem } from './FramePointTools';
+import { ChartActionMenuContent, ChartAnchoredActionMenu, type ChartMenuEntry, type ChartMenuItem } from './FramePointTools';
 import { usePointMenu } from './usePointMenu';
 
 export type TimelineProps = {
@@ -344,24 +344,44 @@ export function Timeline(props: TimelineProps) {
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
   const [localBar, setLocalBar] = useState<string | null>(null);
   const { barActions } = props;
-  const barMenu = usePointMenu<TimelineBar>('', JSON.stringify([data.revision, barActions?.revision]));
-  const menuBar = barMenu.target?.key;
+  type BarMenuKey =
+    | { kind: 'actions'; bar: TimelineBar }
+    | { kind: 'choose-select'; bars: readonly TimelineBarPlace[]; openedAt: number }
+    | { kind: 'choose-context'; bars: readonly TimelineBarPlace[]; point: { x: number; y: number }; openedAt: number };
+  const barMenu = usePointMenu<BarMenuKey>('', JSON.stringify([data.revision, barActions?.revision]));
+  const [submenuBar, setSubmenuBar] = useState<{ target: typeof barMenu.target; bar: TimelineBar } | null>(null);
+  const menuKey = barMenu.target?.key;
+  const menuBar = menuKey?.kind === 'actions' ? menuKey.bar : undefined;
+  const openSubmenuBar = submenuBar?.target === barMenu.target ? submenuBar.bar : null;
   const menuLifecycle = useRef(barActions);
   useLayoutEffect(() => { menuLifecycle.current = barActions; }, [barActions]);
   const barItemArgs = (bar: TimelineBar) => [bar.chunk.barId(bar.bar), { chunk: bar.chunk, index: bar.bar }] as const;
   const menuItems = menuBar && data.chunks.includes(menuBar.chunk) ? barActions?.items(...barItemArgs(menuBar)) : undefined;
+  const chooserValid = menuKey && menuKey.kind !== 'actions'
+    ? menuKey.bars.every(bar => data.chunks.includes(bar.chunk))
+    : false;
+  const chooserHasActions = menuKey?.kind === 'choose-context' && chooserValid
+    ? Boolean(onBarMenu || (barActions && menuKey.bars.some(bar => barActions.items(...barItemArgs(bar)).length > 0)))
+    : false;
   const { close: closeBarMenu } = barMenu;
   const hasMenuItems = !!menuItems?.length;
+  const activeActionBar = menuKey?.kind === 'actions' && hasMenuItems ? menuBar ?? null
+    : menuKey?.kind === 'choose-context' && chooserValid && openSubmenuBar && data.chunks.includes(openSubmenuBar.chunk)
+      && !!barActions?.items(...barItemArgs(openSubmenuBar)).length ? openSubmenuBar
+    : null;
+  const barMenuOpen = menuKey?.kind === 'actions' ? hasMenuItems
+    : menuKey?.kind === 'choose-select' ? chooserValid && menuKey.bars.length > 0
+    : menuKey?.kind === 'choose-context' ? chooserHasActions && menuKey.bars.length > 0
+    : false;
   useLayoutEffect(() => {
-    if (!barMenu.target || !hasMenuItems) return;
-    const { key: bar } = barMenu.target;
+    if (!activeActionBar) return;
     const lifecycle = menuLifecycle.current;
-    lifecycle?.onOpen?.({ chunk: bar.chunk, index: bar.bar });
-    return lifecycle?.onClose;
-  }, [barMenu.target, hasMenuItems]);
+    lifecycle?.onOpen?.({ chunk: activeActionBar.chunk, index: activeActionBar.bar });
+    return () => { lifecycle?.onClose?.(); };
+  }, [activeActionBar]);
   useLayoutEffect(() => {
-    if (menuBar && !menuItems?.length) closeBarMenu();
-  }, [menuBar, menuItems, closeBarMenu]);
+    if (menuKey && !barMenuOpen) closeBarMenu();
+  }, [menuKey, barMenuOpen, closeBarMenu]);
   useEffect(() => attached.onMove(({ phase }) => { if (phase === 'start') closeBarMenu(); }), [attached, closeBarMenu]);
   const selectedId = props.selectedBarId === undefined ? localBar : props.selectedBarId;
   const select = (id: string | null) => { setLocalBar(id); props.onSelectBar?.(id); };
@@ -433,7 +453,12 @@ export function Timeline(props: TimelineProps) {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
     },
-    onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
+    onSelect: select,
+    onChooseBar: (places, point) => {
+      if (!root.current) return;
+      barMenu.openMenu({ kind: 'choose-select', bars: places, openedAt: Date.now() }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
+    },
+    onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
@@ -556,8 +581,17 @@ export function Timeline(props: TimelineProps) {
   }
   function openBarActions(bar: TimelineBar, point: { x: number; y: number }, opener: HTMLElement | null, summary?: true) {
     if (!barActions?.items(...barItemArgs(bar)).length || !root.current) return false;
-    barMenu.openMenu(bar, opener, { kind: 'pointer', summary, left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
+    barMenu.openMenu({ kind: 'actions', bar }, opener, { kind: 'pointer', summary, left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     return true;
+  }
+
+  function chooserLabel(place: TimelineBarPlace) {
+    const id = place.chunk.barId(place.bar);
+    const more = describeBar?.(id, { chunk: place.chunk, index: place.bar });
+    if (props.describeBarAsName && more) return more;
+    const paletteLabel = paint.palette[colorAt(paint, place.chunk, place.bar)]?.label;
+    const rowLabel = givenAt(place).map(row => rows.rows[row]?.label).filter(Boolean).join(', ');
+    return [paletteLabel, more].filter(Boolean).join(' · ') || rowLabel || id;
   }
 
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
@@ -565,14 +599,36 @@ export function Timeline(props: TimelineProps) {
     at.dropDrag();
     if (!onBarMenu && !barActions) return;
     const byKey = event.target === event.currentTarget;
-    const place = byKey ? at.activePlace() : event.target === canvas.current ? at.barAtPoint(event.clientX, event.clientY) : null;
-    const point = place && (byKey ? at.pointOf(place) : { x: event.clientX, y: event.clientY });
-    if (!place || !point) return;
     const active = document.activeElement;
-    const opened = openBarActions(place, point, active instanceof HTMLElement && !isFocusUnclaimed() ? active : root.current);
-    if (!opened && !onBarMenu) return;
+    const opener = active instanceof HTMLElement && !isFocusUnclaimed() ? active : root.current;
+    if (byKey) {
+      const place = at.activePlace();
+      const point = place && at.pointOf(place);
+      if (!place || !point) return;
+      const opened = openBarActions(place, point, opener);
+      if (!opened && !onBarMenu) return;
+      event.preventDefault(); at.clearHover(); setHover(null);
+      if (!opened) onBarMenu?.(place.chunk.barId(place.bar), point);
+      return;
+    }
+    if (event.target !== canvas.current) return;
+    const places = at.barsAtPoint(event.clientX, event.clientY);
+    if (!places.length) return;
+    const point = { x: event.clientX, y: event.clientY };
+    if (places.length === 1) {
+      const place = itemAt(places, 0);
+      const opened = openBarActions(place, point, opener);
+      if (!opened && !onBarMenu) return;
+      event.preventDefault(); at.clearHover(); setHover(null);
+      if (!opened) onBarMenu?.(place.chunk.barId(place.bar), point);
+      return;
+    }
+    if (!root.current) return;
+    const hasActions = Boolean(onBarMenu || (barActions && places.some(bar => barActions.items(...barItemArgs(bar)).length > 0)));
+    if (!hasActions) return;
+    const anchor = { kind: 'pointer' as const, left: point.x, top: point.y, plot: root.current.getBoundingClientRect() };
     event.preventDefault(); at.clearHover(); setHover(null);
-    if (!opened) onBarMenu?.(place.chunk.barId(place.bar), point);
+    barMenu.openMenu({ kind: 'choose-context', bars: places, point, openedAt: Date.now() }, opener, anchor);
   }
 
   const valueTable = typeof props.showBarTable === 'object' ? props.showBarTable : undefined;
@@ -651,8 +707,8 @@ export function Timeline(props: TimelineProps) {
             <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); engine.current?.clearPointedRow(); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
               <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
                 onDoubleClick={event => {
-                  const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
-                  if (place) at?.showBar(place);
+                  const at = engine.current, places = at?.barsAtPoint(event.clientX, event.clientY);
+                  if (places?.length === 1) at?.showBar(itemAt(places, 0));
                 }}
                 onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
                 onPointerMove={event => {
@@ -695,12 +751,59 @@ export function Timeline(props: TimelineProps) {
         }}>{barActions.label} <ChevronDown className="size-3.5" aria-hidden /></Button>}
       {props.selectionActions}
     </div>}
-    {barActions && menuBar && barMenu.target?.anchor && <ChartAnchoredActionMenu anchor={barMenu.target.anchor}
-      open={Boolean(menuItems?.length)} close={closeBarMenu} label={barActions.label}>
-      <ChartActionMenuContent anchor={barMenu.target.anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
-        title={barActions.title(...barItemArgs(menuBar))} note={timesText(itemAt(menuBar.chunk.start, menuBar.bar), itemAt(menuBar.chunk.end, menuBar.bar))}
-        actions={menuItems ?? []} />
-    </ChartAnchoredActionMenu>}
+    {menuKey && barMenu.target?.anchor && (() => {
+      const anchor = barMenu.target.anchor;
+      if (menuKey.kind === 'actions') {
+        if (!barActions || !menuBar) return null;
+        return <ChartAnchoredActionMenu anchor={anchor} open={barMenuOpen} close={closeBarMenu} label={barActions.label}>
+          <ChartActionMenuContent anchor={anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
+            title={barActions.title(...barItemArgs(menuBar))} note={timesText(itemAt(menuBar.chunk.start, menuBar.bar), itemAt(menuBar.chunk.end, menuBar.bar))}
+            actions={menuItems ?? []} />
+        </ChartAnchoredActionMenu>;
+      }
+      if (!chooserValid) return null;
+      const chooserTitle = m('timelineBarChooserTitle');
+      const bars = menuKey.bars;
+      const chooserNote = formatText(CHART_MESSAGES.timelineBarChooserNote, lang, { count: formatNumber(bars.length, lang) });
+      const chooserActions: ChartMenuEntry[] = menuKey.kind === 'choose-select'
+        ? bars.map(bar => ({
+          id: bar.chunk.barId(bar.bar),
+          label: chooserLabel(bar),
+          note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
+          onSelect: () => { engine.current?.choosePlace(bar); },
+        }))
+        : bars.map(bar => {
+          const id = bar.chunk.barId(bar.bar);
+          const label = chooserLabel(bar);
+          const note = timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar));
+          const items = barActions?.items(...barItemArgs(bar));
+          if (barActions && items?.length) {
+            return {
+              id, label, note,
+              title: barActions.title(...barItemArgs(bar)),
+              items,
+              onOpenChange: open => {
+                setSubmenuBar(prev => open ? { target: barMenu.target, bar } : prev?.bar === bar ? null : prev);
+              },
+            };
+          }
+          if (onBarMenu) {
+            return { id, label, note, onSelect: () => { onBarMenu(id, menuKey.point); } };
+          }
+          return { id, label, note, disabled: true, onSelect: () => {} };
+        });
+      return <ChartAnchoredActionMenu anchor={anchor} open={barMenuOpen} close={closeBarMenu} label={chooserTitle}>
+        <ChartActionMenuContent anchor={anchor} contentRef={barMenu.contentRef} onCloseAutoFocus={barMenu.onCloseAutoFocus}
+          onPointerDownOutside={event => {
+            if (anchor.kind !== 'pointer') return;
+            const { clientX, clientY } = event.detail.originalEvent;
+            if (Math.hypot(clientX - anchor.left, clientY - anchor.top) <= 4 && Date.now() - menuKey.openedAt <= 500) {
+              event.preventDefault();
+            }
+          }}
+          title={chooserTitle} note={chooserNote} actions={chooserActions} />
+      </ChartAnchoredActionMenu>;
+    })()}
     {table && (rowValuesHeading === undefined
       ? <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows}
           page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
