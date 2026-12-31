@@ -32,7 +32,6 @@ export function highlightChunks(chunks: readonly TimelineChunk[], base: Timeline
     .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(({ id }) => id);
   return {
     ids,
-    // eslint-disable-next-line shadcn/no-raw-colors -- Timeline resolves the declared canvas token.
-    paint: { colorOf, palette: [...base.palette, { label, colorToken: 'accent-danger', emphasis: true }] } satisfies TimelinePaint,
+    paint: { colorOf, palette: [...base.palette, { label, colorToken: 'chart-remainder', colorVariable: '--mcc-highlight-1', emphasis: true }] } satisfies TimelinePaint,
   };
 }

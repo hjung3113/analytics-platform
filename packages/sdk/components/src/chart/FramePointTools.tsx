@@ -1,8 +1,8 @@
-import { useId, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@ap/ui';
 import type { CHART_MESSAGES } from './messages';
 import { PanelListRows } from '../workspace/PanelListRows';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
@@ -31,7 +31,39 @@ function FramePointMenuContent({ menu, menuAnchor, menuActions, pointMenuOpen, m
     } }))} />;
 }
 
-type ChartMenuItem = { id: string; label: string; note?: string; disabled?: boolean; disabledReason?: string; onSelect: () => void };
+type ChartMenuChoice = { id: string; label: string; note?: string; disabled?: boolean; disabledReason?: string; onSelect: () => void };
+type ChartMenuGroup = { id: string; label: string; title: string; items: readonly ChartMenuChoice[] };
+export type ChartMenuItem = ChartMenuChoice | ChartMenuGroup;
+
+function ChartActionChoice({ action }: { action: ChartMenuChoice }) {
+  if (action.disabledReason) return <PanelListRows presentation="named-menu"
+    rows={[{ id: action.id, label: action.label, reason: action.disabledReason }]} />;
+  return <DropdownMenuItem disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+    onSelect={action.onSelect}>{action.note ? <span className="min-w-0 break-words">{action.label}
+      <span className="block text-xs text-text-secondary">{action.note}</span>
+    </span> : action.label}</DropdownMenuItem>;
+}
+
+function ChartActionGroup({ action }: { action: ChartMenuGroup }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLDivElement>(null);
+  const heading = useId();
+  return <DropdownMenuSub open={open} onOpenChange={setOpen}>
+    <DropdownMenuSubTrigger ref={trigger}>{action.label}</DropdownMenuSubTrigger>
+    <DropdownMenuPortal>
+      <DropdownMenuSubContent aria-labelledby={heading}
+        className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-96 overflow-y-auto"
+        onEscapeKeyDown={event => {
+          event.preventDefault();
+          setOpen(false);
+          trigger.current?.focus();
+        }}>
+        <DropdownMenuLabel id={heading}>{action.title}</DropdownMenuLabel>
+        {action.items.map(item => <ChartActionChoice key={item.id} action={item} />)}
+      </DropdownMenuSubContent>
+    </DropdownMenuPortal>
+  </DropdownMenuSub>;
+}
 export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, actions, title, note }: {
   anchor?: PointMenuAnchor; contentRef: Ref<HTMLDivElement>; onCloseAutoFocus: (event: Event) => void;
   actions: readonly ChartMenuItem[]; title?: string; note?: string;
@@ -44,14 +76,8 @@ export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, a
     {title && <DropdownMenuLabel className="max-w-96 break-words"><span id={heading}>{title}</span>
       {note && <span className="block text-xs font-normal text-text-secondary">{note}</span>}
     </DropdownMenuLabel>}
-    {actions.map(action => {
-      if (action.disabledReason) return <PanelListRows key={action.id} presentation="named-menu"
-        rows={[{ id: action.id, label: action.label, reason: action.disabledReason }]} />;
-      return <DropdownMenuItem key={action.id} disabled={action.disabled} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
-        onSelect={action.onSelect}>{action.note ? <span className="min-w-0 break-words">{action.label}
-          <span className="block text-xs text-text-secondary">{action.note}</span>
-        </span> : action.label}</DropdownMenuItem>;
-    })}
+    {actions.map(action => 'items' in action ? <ChartActionGroup key={action.id} action={action} />
+      : <ChartActionChoice key={action.id} action={action} />)}
   </DropdownMenuContent>;
 }
 

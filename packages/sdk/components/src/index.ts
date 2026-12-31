@@ -124,6 +124,7 @@ export { OrderedIntervalTrack } from './chart/OrderedIntervalTrack';
 export { ORDERED_TRACK_RESPONSE_LIMIT, type OrderedIntervalTrackProps, type OrderedTrackLane, type OrderedTrackState, type OrderedTrackItem, type OrderedTrackMarker, type OrderedTrackStatus, type OrderedTrackLoadState } from './chart/orderedIntervalTypes';
 export type { ChartExportActionsPolicy } from './chart/ChartImageCopyButton';
 export { Timeline, type TimelineProps } from './chart/Timeline';
+export type { ChartMenuItem } from './chart/FramePointTools';
 export type { ScreenGestureOf, TimelineGesture, TimelinePart } from './chart/timeline/timelineGestures';
 export { useTimelineView, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';

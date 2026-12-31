@@ -40,6 +40,8 @@ export const MCC_MESSAGES = {
   highlight: { ko: '강조', en: 'Highlight' },
   highlightField: { ko: '{field} 강조', en: 'Highlight {field}' },
   highlightValue: { ko: '{field} {name} 강조', en: 'Highlight {field} {name}' },
+  highlightChoose: { ko: '강조할 {field} 선택', en: 'Choose {field} to highlight' },
+  highlightEntered: { ko: '{time} 들어옴', en: 'Entered at {time}' },
   highlightCount: { ko: '{count}건', en: '{count} bars' },
   highlightLoading: { ko: '읽는 중', en: 'Reading' },
   highlightPartial: { ko: '일부를 읽지 못함', en: 'Some data could not be read' },

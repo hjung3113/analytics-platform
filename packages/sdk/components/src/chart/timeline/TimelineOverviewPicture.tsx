@@ -70,11 +70,12 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
         const { pixelColor } = environment;
         const fallback = pixelColor('chart-remainder');
         const resolved = new Map<string, number>([['chart-remainder', fallback]]);
-        const colors = tokens.map(({ colorToken, soft }) => {
-          const key = soft ? `${colorToken}:soft` : colorToken;
+        const colors = tokens.map(({ colorToken, colorVariable, soft }) => {
+          const key = colorVariable ? `${colorVariable}:${colorToken}:${!!soft}` : soft ? `${colorToken}:soft` : colorToken;
           const previous = resolved.get(key);
           if (previous !== undefined) return previous;
-          const color = soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
+          const color = colorVariable ? pixelColor(colorToken, soft, colorVariable)
+            : soft ? pixelColor(colorToken, true) : pixelColor(colorToken);
           resolved.set(key, color);
           return color;
         });

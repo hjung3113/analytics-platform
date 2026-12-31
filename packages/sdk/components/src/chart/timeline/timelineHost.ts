@@ -5,6 +5,7 @@ import { timeWheelAction } from '../input/chartActions';
 import { canHold, holdPointer, type HeldHand } from '../input/heldHand';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 import { plainGesture, type GestureOf, type TimelineGesture, type TimelinePart } from './timelineGestures';
+import type { TimelineColor } from './timelinePalette';
 import type { ViewHold } from './timelineView';
 import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
@@ -174,10 +175,17 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   let tooltipFrame: number | null = null;
   let lastHover: string | null = null;
   // Resolved once per theme/resize, never once per bar.
-  let resolved = new Map<ThemeColorToken, string>();
-  function color(token: ThemeColorToken) {
-    let value = resolved.get(token); if (!value) { value = readColorToken(token, root); resolved.set(token, value); } return value;
-  }
+  let resolved = new Map<string, string>();
+  const paletteColor: TimelineColor = (token, variable) => {
+    const key = variable ? `${variable}:${token}` : token;
+    const cached = resolved.get(key);
+    if (cached) return cached;
+    const channels = variable && /^(\d+)\s+(\d+)\s+(\d+)$/u.exec(getComputedStyle(root).getPropertyValue(variable).trim());
+    const value = channels ? `rgb(${channels.slice(1).join(',')})` : readColorToken(token, root);
+    resolved.set(key, value);
+    return value;
+  };
+  const color = (token: ThemeColorToken) => paletteColor(token);
   let fontNow: string | null = null;
   /** The font of the canvas texts, read once per theme/resize: reading it after the page changed makes the browser work out all styles there and then. */
   const font = () => fontNow ??= canvasFont(getComputedStyle(root));
@@ -660,7 +668,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     watchResolution();
   } else resize();
   return {
-    color, font, schedule, moved, stand, prepare, moving: () => moving,
+    color, paletteColor, font, schedule, moved, stand, prepare, moving: () => moving,
     inspectSoon,
     inspectWith(next: typeof inspect) {
       inspect = next;

@@ -3,6 +3,11 @@ import { expect, it } from 'vitest';
 import type { TimelineChunk, TimelinePaint } from '@ap/components';
 import { highlightChunks } from '../barHighlight';
 
+it('declares the MCC highlight palette variable', () => {
+  const { paint } = highlightChunks([], { palette: [], colorOf: new Map() }, 'Highlight', () => false);
+  expect(paint.palette[0]).toMatchObject({ colorVariable: '--mcc-highlight-1', emphasis: true });
+});
+
 it('counts carried bars once and keeps their identity through out-of-order reads', () => {
   fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 0, max: 30 }), { minLength: 2 }), ids => {
     const build = (key: string, from: number, carried: number, bars: number[]): TimelineChunk => ({

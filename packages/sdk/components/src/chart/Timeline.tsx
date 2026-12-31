@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ZoomIn } from 'lucide-react';
+import { ChevronDown, X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
 import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
 import { Button, cn, isFocusUnclaimed } from '@ap/ui';
@@ -50,7 +50,7 @@ import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type EscapeTarget, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
-import { ChartActionMenuContent, ChartAnchoredActionMenu } from './FramePointTools';
+import { ChartActionMenuContent, ChartAnchoredActionMenu, type ChartMenuItem } from './FramePointTools';
 import { usePointMenu } from './usePointMenu';
 
 export type TimelineProps = {
@@ -81,9 +81,7 @@ export type TimelineProps = {
     revision?: string;
     onOpen?: (location: { chunk: TimelineChunk; index: number }) => void;
     title: (id: string, location: { chunk: TimelineChunk; index: number }) => string;
-    items: (id: string, location: { chunk: TimelineChunk; index: number }) => readonly {
-      id: string; label: string; note?: string; disabledReason?: string; onSelect: () => void;
-    }[];
+    items: (id: string, location: { chunk: TimelineChunk; index: number }) => readonly ChartMenuItem[];
   };
   /** Additional controls in the selection summary. */
   selectionActions?: ReactNode;
@@ -676,11 +674,11 @@ export function Timeline(props: TimelineProps) {
         </span>}
         {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
       </section>
-      {barActions && chosenBar && <Button type="button" size="toolbar" variant="ghost" className="ml-auto" aria-haspopup="menu"
+      {barActions && chosenBar && <Button type="button" size="toolbar" variant="outline" className="ml-auto" aria-haspopup="menu"
         aria-expanded={Boolean(menuItems?.length)} onClick={event => {
           const opener = event.currentTarget, { left, bottom } = opener.getBoundingClientRect();
           openBarActions(chosenBar, { x: left, y: bottom }, opener);
-        }}>{barActions.label} <span aria-hidden>▾</span></Button>}
+        }}>{barActions.label} <ChevronDown className="size-3.5" aria-hidden /></Button>}
       {props.selectionActions}
     </div>}
     {barActions && menuBar && barMenu.target?.anchor && <ChartAnchoredActionMenu anchor={barMenu.target.anchor}

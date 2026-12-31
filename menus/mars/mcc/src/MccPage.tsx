@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW, type TimelineProps, type TimelineView,
+  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW, type ChartMenuItem, type TimelineChunk, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, useFocusHome } from '@ap/ui';
@@ -380,18 +380,25 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       return !!kind && (field === 'Module' ? kind.moduleId : kind.motion) === value;
     });
   }, [activeTarget, layers.data.chunks, layers.timeline.paint, parts, summary.kinds, visits.visits, waferChunks]);
+  const barKind = ({ chunk, index }: { chunk: TimelineChunk; index: number }) => {
+    const part = parts?.get(chunk.key);
+    return part?.status === 'ready' ? summary.kinds[part.data.columns.kind[index] ?? -1] : undefined;
+  };
+  const moduleName = (id: string) => modules.get(id)?.name ?? id;
   const barActions: TimelineProps['barActions'] = highlightAllowed ? {
     label: m('highlight'), revision: JSON.stringify([waferIdentity, basis]),
     onOpen: ({ chunk }) => setHighlightRead(chunk.key),
-    title: (id, location) => layers.timeline.describeBar(id, location)?.split(' · ').slice(0, 2).join(' · ')
-      .replace(/^Module /u, '').replace(' · Motion ', ' · ') ?? id,
-    items: (id, { chunk, index }) => {
-      const part = parts?.get(chunk.key);
-      const kind = part?.status === 'ready' && summary.kinds[part.data.columns.kind[index] ?? -1];
+    title: (id, location) => {
+      const kind = barKind(location);
+      return kind ? `${moduleName(kind.moduleId)} · ${kind.motion}` : id;
+    },
+    items: (id, location) => {
+      const { chunk, index } = location;
+      const kind = barKind(location);
       if (!kind) return [];
-      const action = (target: HighlightTarget, disabledReason?: string, note?: string) => ({
-        id: JSON.stringify([target.field, target.value]), label: target.name ? m('highlightValue', target) : m('highlightField', target),
-        disabledReason, note, onSelect: () => {
+      const action = (target: HighlightTarget, disabledReason?: string) => ({
+        id: target.field, label: target.name ? m('highlightValue', target) : m('highlightField', target),
+        disabledReason, onSelect: () => {
           const signal = highlightSignal.current?.signal;
           if (!signal || signal.aborted || disabledReason || (highlight?.target.field === target.field && highlight.target.value === target.value)) return;
           const undo = view.recordUndo?.(() => setHighlight(highlight), signal);
@@ -405,13 +412,26 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         : m(!link || link.status === 'loading' ? 'waferLoading' : 'waferLinksFailed');
       const wafers = new Map(related.filter(visit => visit.waferName !== null).map(visit => [waferTargetId(visit), visit]));
       const lots = new Set(related.flatMap(visit => visit.lotId === null ? [] : [visit.lotId]));
+      const linkedAction = (field: 'wafer' | 'Lot', choices: readonly { value: string; name: string; note?: string }[],
+        missing: string): ChartMenuItem => {
+        const [first] = choices;
+        if (!first) return action({ field, value: '', name: '' }, related.length ? missing : reason);
+        if (choices.length === 1) return action({ field, ...first });
+        return {
+          id: field, label: m('highlightField', { field }), title: m('highlightChoose', { field }),
+          items: choices.map(({ value, name, note }) => ({
+            ...action({ field, value, name }), id: value, label: `${field} ${name}`, note,
+          })),
+        };
+      };
       return [
-        ...(wafers.size ? [...wafers].map(([value, visit]) => action({ field: 'wafer', value, name: visit.waferName ?? '' },
-          undefined, wafers.size > 1 ? visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}` : undefined))
-          : [action({ field: 'wafer', value: '', name: '' }, related.length ? m('waferNameUnknown') : reason)]),
-        ...(lots.size ? [...lots].map(name => action({ field: 'Lot', value: name, name }))
-          : [action({ field: 'Lot', value: '', name: '' }, related.length ? m('waferLotUnknown') : reason)]),
-        action({ field: 'Module', value: kind.moduleId, name: modules.get(kind.moduleId)?.name ?? kind.moduleId }),
+        linkedAction('wafer', [...wafers].map(([value, visit]) => ({
+          value, name: visit.waferName ?? '',
+          note: `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${visit.enteredAt === null
+            ? m('waferEntryUnknown') : m('highlightEntered', { time: timeText(visit.enteredAt).slice(11) })}`,
+        })), m('waferNameUnknown')),
+        linkedAction('Lot', [...lots].map(name => ({ value: name, name })), m('waferLotUnknown')),
+        action({ field: 'Module', value: kind.moduleId, name: moduleName(kind.moduleId) }),
         action({ field: 'Motion', value: kind.motion, name: kind.motion }),
       ];
     },
@@ -468,9 +488,9 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     <span role="status">{m('highlightValue', activeTarget)} · {m('highlightCount', { count: formatNumber(matches.length, lang) })}
       {matchPending && <> · {m('highlightLoading')}</>}
       {matchFailed && <> · {m('highlightPartial')}</>}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={matchIndex <= 0} onClick={() => walk(-1)}>◀</Button>
-    <span>{matches.length ? matchIndex + 1 : 0}/{matches.length}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={matchIndex + 1 >= matches.length} onClick={() => walk(1)}>▶</Button>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={matchIndex <= 0} onClick={() => walk(-1)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
+    <span>{formatNumber(matches.length ? matchIndex + 1 : 0, lang)}/{formatNumber(matches.length, lang)}</span>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={matchIndex + 1 >= matches.length} onClick={() => walk(1)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     <Button type="button" variant="ghost" size="toolbar" onClick={() => { timelinePlot()?.focus({ preventScroll: true }); highlight.undo?.(); }}>{m('highlightUndo')}</Button>
   </span>;
   useEffect(() => {

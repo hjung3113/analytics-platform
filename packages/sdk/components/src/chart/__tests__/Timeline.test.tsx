@@ -755,6 +755,42 @@ describe('the menu of a bar', () => {
     }
   });
 
+  it('shows an outlined highlight trigger with a decorative icon', () => {
+    shown({ selectedBarId: 'a', barActions: { label: 'Highlight', title: id => id, items: () => [] } });
+    const trigger = screen.getByRole('button', { name: 'Highlight' });
+    expect(trigger).toHaveClass('border-border-default');
+    expect(trigger.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
+  it('keeps focus on the current action when choices arrive and returns from the submenu', async () => {
+    const choose = vi.fn();
+    const module = { id: 'module', label: 'Module', onSelect: vi.fn() };
+    const items: ReturnType<NonNullable<TimelineProps['barActions']>['items']> = [
+      { id: 'wafer', label: 'Wafer', title: 'Choose wafer', items: [{ id: 'w1', label: 'W1', onSelect: choose }] },
+      module,
+    ];
+    const actions = { label: 'Highlight', title: () => 'Bar' };
+    const result = shown({ barActions: { ...actions, items: () => [module] } });
+    region().focus();
+    fireEvent.contextMenu(canvas(), point(20));
+    const moduleItem = screen.getByRole('menuitem', { name: 'Module' });
+    moduleItem.focus();
+    result.rerender(tree({ barActions: { ...actions, items: () => items } }));
+    expect(moduleItem).toHaveFocus();
+    const wafer = screen.getByRole('menuitem', { name: 'Wafer' });
+    expect(wafer).toHaveAttribute('aria-haspopup', 'menu');
+    wafer.focus();
+    fireEvent.keyDown(wafer, { key: 'ArrowRight' });
+    const choices = screen.getByRole('menu', { name: 'Choose wafer' });
+    expect(within(choices).getByRole('menuitem', { name: 'W1' })).toBeInTheDocument();
+    fireEvent.keyDown(choices, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Choose wafer' })).not.toBeInTheDocument();
+    expect(wafer).toHaveFocus();
+    fireEvent.keyDown(wafer, { key: 'Escape' });
+    await waitFor(() => expect(region()).toHaveFocus());
+    expect(choose).not.toHaveBeenCalled();
+  });
+
   it('opens for the bar under the pointer, and nowhere else', () => {
     const onBarMenu = vi.fn(); shown({ onBarMenu });
     expect(fireEvent.contextMenu(canvas(), point(60))).toBe(false);

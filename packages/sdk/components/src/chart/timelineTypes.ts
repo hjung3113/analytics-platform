@@ -86,6 +86,8 @@ export type TimelinePaint = {
    */
   palette: readonly {
     colorToken: ThemeColorToken;
+    /** Optional consumer CSS variable containing an RGB channel triple. `colorToken` is the fallback. */
+    colorVariable?: `--${string}`;
     label: string;
     emphasis: boolean;
     /** Mix with the chart's card surface while keeping the palette entry opaque. */

@@ -115,6 +115,38 @@ const namedButton = (name: string) => [...host.querySelectorAll('button')].find(
 const resultHome = () => plot()?.closest('[aria-busy]')?.parentElement;
 const panelHome = () => plot()?.closest('[role="tabpanel"]');
 
+it('builds the menu title from the complete Module and Motion names', async () => {
+  load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
+    ? fixture(req, 'bars', { ...moduleInfo, moduleName: 'VTM1 · Alias', motion: 'Transfer · Return' })
+    : answer('empty'), [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  expect(document.querySelector('[role="menu"] [id]')?.textContent).toBe('VTM1 · Alias · Transfer · Return');
+});
+
+it('formats the highlight walk ordinal with the same grouping as the match count', async () => {
+  const count = 1001;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint !== 'mcc.bars') return answer('empty');
+    const origin = wallClockEpochMs(FROM)!;
+    return good(packColumnarRows(Array.from({ length: count }, (_, i): MccBarRow => ({
+      ...moduleInfo, type: 'bar', id: `bar-${i}`, start: origin + 100 * i, end: origin + 100 * i + 90,
+    })), { dictionary: MCC_BARS_DICTIONARY }));
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  const module = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Module VTM1 강조');
+  expect(module !== undefined).toBe(true);
+  await act(async () => module?.click());
+  expect(contains('[role="status"]', '1,001건')).toBe(true);
+  expect(namedButton('다음 강조 막대')?.previousElementSibling?.textContent).toMatch(/\/1,001$/u);
+});
+
 it('undoes replacement highlights before a view move and retires the highlight on equipment change', async () => {
   load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
     ? fixture(req) : answer('empty'), [EQ], { to: SHORT_TO });
@@ -126,7 +158,7 @@ it('undoes replacement highlights before a view move and retires the highlight o
   key('Enter');
 
   const pick = (label: string) => {
-    act(() => namedButton('강조 ▾')?.click());
+    act(() => namedButton('강조')?.click());
     const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
     expect(entry !== undefined).toBe(true);
     act(() => entry?.click());

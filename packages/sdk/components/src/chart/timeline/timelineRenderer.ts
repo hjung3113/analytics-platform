@@ -28,7 +28,7 @@ import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type Mo
 
 export type OverviewEnvironment = {
   ratio: number;
-  pixelColor: (token: ThemeColorToken, soft?: boolean) => number;
+  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`) => number;
 };
 
 export type OverviewDisplay = {
@@ -181,7 +181,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const barLabels = timelineBarLabelPainter();
   function pixelColors() {
     colors ??= {
-      bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.color))]),
+      bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.paletteColor))]),
       ground: timelinePalettePixel({ colorToken: GROUND }, host.color),
     };
     return colors;
@@ -814,8 +814,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
-  function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft) => timelinePalettePixel({ colorToken, soft }, color) }, view, frame: frameSource };
+  function publishOverviewEnvironment(ratio: number) {
+    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable) =>
+      timelinePalettePixel({ colorToken, soft, colorVariable }, host.paletteColor) }, view, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function paintMarkFrame(frame: TimelineFrame | null) {
@@ -926,13 +927,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: ticksFor,
     naturalTicks: () => state.ticks !== undefined,
-    restyle: (color, ratio, appearanceChanged) => {
+    restyle: (_color, ratio, appearanceChanged) => {
       needsSwatches = true;
       colors = null;
       sheets.clear();
       values.restyle();
       if (appearanceChanged) barLabels.restyle();
-      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
+      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(ratio);
     },
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
