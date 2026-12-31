@@ -779,6 +779,11 @@ function MccTimeline({
     kind, action: waferActionOf[kind],
     text: [names.map(name => m(name)).join(' '), ...(kind === 'too-large' ? [t('stateTooLarge')] : [])].join(' · '),
   }));
+  const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
+  const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
+  const noMotions = empty && !waferOn;
+  // The current line stands on the timeline, and its notices beside it: without a timeline they stand under the chart.
+  const besideLine = currentLineUsesLinks && !loading && !noMotions;
   // Under the chart the failed bar windows already say that the data changed, with the same button.
   const chartNotices = showWaferNotice ? waferNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
@@ -813,7 +818,7 @@ function MccTimeline({
         onClick={() => stepHighlightLine(currentLineView.id, currentLineView.nextBarId)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     </>}
     <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
-    {currentLineUsesLinks && chartNotices.map(({ kind, text, action }) => <Fragment key={kind}>
+    {besideLine && chartNotices.map(({ kind, text, action }) => <Fragment key={kind}>
       {/* A refused line says so itself. */}
       {currentLineView.status !== 'refused' && <span role="status">{text}</span>}
       {noticeAction(action)}
@@ -826,7 +831,6 @@ function MccTimeline({
     const reconciled = exists ? { ...selected, revision: summary.revision } : null;
     setBarChoice(current => current.bar === selected ? { ...current, bar: reconciled } : current);
   }, [complete, selected, summary.revision, layers.data.chunks, setBarChoice]);
-  const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
   const describeGap = (gap: (typeof layers.gaps)[number]) => m('gapDetail', {
     module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to),
   });
@@ -852,10 +856,9 @@ function MccTimeline({
       </li>)}
     </WindowDisclosure>}
   </div>;
-  const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
   if (loading && !compareOpen) return <>{status}<LoadingBlock /></>;
   const chart = <MccChart home={setChartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
-    renderTimeline={pending => loading ? <LoadingBlock /> : empty && !waferOn
+    renderTimeline={pending => loading ? <LoadingBlock /> : noMotions
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
           paint={painted?.paint ?? layers.timeline.paint} toolbarStart={highlightTrigger} barActions={barActions} selectionActions={highlightLine}
@@ -875,8 +878,8 @@ function MccTimeline({
       grey={highlights.list.grey}
       candidates={highlightCandidates}
       namesKnown={visits.status === 'ready' && !isWaferDenied}
-      notices={waferNotices.length > 0 ? waferNotices.map(({ text, action }) => ({ text, reading: false, action }))
-        : visits.status === 'loading' ? [{ text: m('highlightVisitsLoading'), reading: true, action: null }] : []}
+      notices={waferNotices.length > 0 ? waferNotices.map(notice => ({ ...notice, reading: false }))
+        : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), reading: true, action: null }] : []}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
         if (result.lines[0]) setAskedLineId(result.lines[0].id);
@@ -908,7 +911,7 @@ function MccTimeline({
         </WindowDisclosure>
       </div>;
     })}
-    {!(currentLineUsesLinks && highlightLine) && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning"
+    {!besideLine && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning"
       icon={<TriangleAlert className="size-4" aria-hidden />} title={text} action={noticeAction(action)} />)}
   </MccChart>;
   return <>

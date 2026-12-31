@@ -11,6 +11,7 @@ import {
   MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
   mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
 } from '../endpoints';
+import { MCC_MESSAGES } from '../messages';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import * as barHighlight from '../barHighlight';
@@ -997,6 +998,59 @@ it('C1 probe 3: offers summary refresh the ordinary way on chunk_version_changed
   act(() => refreshBtn?.click());
   await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
   expect(hasHighlight('Lot L01')).toBe(true);
+});
+
+/** A Lot is highlighted on Module rows and one of its link windows changed version, so the summary has to be read again. */
+async function lotWithChangedLinks(after: (req: Parameters<PlatformAdapter['menuQuery']>[0]) => ReturnType<PlatformAdapter['menuQuery']>) {
+  let refreshed = false;
+  load(async req => {
+    if (refreshed) return after(req);
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint !== 'mcc.waferLinks') return twoBarFixture(req);
+    const { from } = req.params as MccBarsParams;
+    return from === FROM ? good(chunkLinks(from)) : { ...answer('error'), message: 'chunk_version_changed' };
+  }, { to: TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const floating = () => host.querySelector('[data-floating-window]');
+  act(() => host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')?.click());
+  await wait(() => expect(floating()).toBeTruthy());
+  await wait(() => expect(floating()?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = floating()!.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  const buttons = (label: string, inside: Element = host) => [...inside.querySelectorAll('button')].filter(node => node.textContent?.trim() === label);
+  await wait(() => expect(buttons('기간 요약 다시 읽기', floating()!)).toHaveLength(1));
+  return { floating, buttons, refresh: () => { refreshed = true; act(() => buttons('기간 요약 다시 읽기')[0]?.click()); } };
+}
+
+it('keeps the visit failure and its Retry under the chart when the refreshed period has no Motion to draw', async () => {
+  const { floating, buttons, refresh } = await lotWithChangedLinks(async req => req.endpoint === 'mcc.waferVisits' ? answer('error')
+    : req.endpoint === 'mcc.summary' ? twoBarFixture(req, 'v2')
+    : good(packColumnarRows([], { dictionary: req.endpoint === 'mcc.bars' ? MCC_BARS_DICTIONARY : MCC_WAFER_LINKS_DICTIONARY })));
+  act(() => floating()?.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')?.click());
+  expect(floating()).toBeNull();
+  refresh();
+  await wait(() => expect(host.textContent).toContain(MCC_MESSAGES.empty.ko));
+  await wait(() => expect(host.textContent).toContain('wafer 방문 목록을 읽지 못했습니다.'));
+  expect(buttons('다시 읽기')).toHaveLength(1);
+});
+
+it('keeps focus on Retry in the window when a second failed read adds its words', async () => {
+  let failVisits: (() => void) | undefined;
+  const { floating, buttons, refresh } = await lotWithChangedLinks(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return new Promise(resolve => { failVisits = () => resolve(answer('error')); });
+    return req.endpoint === 'mcc.waferLinks' ? answer('error') : twoBarFixture(req, 'v2');
+  });
+  refresh();
+  await wait(() => expect(buttons('다시 읽기', floating()!)).toHaveLength(1));
+  const [retry] = buttons('다시 읽기', floating()!);
+  act(() => retry?.focus());
+  expect(floating()?.textContent).not.toContain('wafer 방문 목록을 읽지 못했습니다.');
+  await act(async () => failVisits?.());
+  await wait(() => expect(floating()?.textContent).toContain('wafer 방문 목록을 읽지 못했습니다. wafer 연결을 읽지 못함'));
+  expect(buttons('다시 읽기', floating()!)).toEqual([retry]);
+  expect(document.activeElement === retry).toBe(true);
 });
 
 it('opens again when an owed window is let through but too large to send', async () => {

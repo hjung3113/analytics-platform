@@ -53,6 +53,8 @@ function HighlightSwatch({ color, round = false, className }: { color: Highlight
 
 /** What the wafer reads say above the list, with what may help. */
 export type HighlightNotice = {
+  /** What can be done about it: the words may grow while the button stays the same one. */
+  readonly kind: string;
   readonly text: string;
   readonly reading: boolean;
   readonly action: { readonly label: string; readonly run: () => void } | null;
@@ -615,8 +617,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
         <AddNames inputRef={searchInputRef} focusOnMount={focusSearchOnOpen} onFocused={onFocusedSearch}
           draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} namesKnown={namesKnown} onAddMany={onAddMany} />
 
-        {notices.map(({ text, reading, action }) => (
-          <div key={text} className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
+        {notices.map(({ kind, text, reading, action }) => (
+          <div key={kind} className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
             <span role={reading ? 'status' : 'alert'} className="min-w-0 break-words">{text}</span>
             {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
           </div>
