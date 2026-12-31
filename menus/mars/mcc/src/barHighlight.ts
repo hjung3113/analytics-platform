@@ -3,6 +3,7 @@ import type { MccWaferVisitRow } from './endpoints';
 import { MCC_LINK_STATE, type MccWaferLinks, type MccWaferVisits } from './waferLinks';
 
 export type HighlightTarget = { field: 'wafer' | 'Lot' | 'Module' | 'Motion'; value: string; name: string };
+export const highlightUsesWaferData = (field: HighlightTarget['field']) => field === 'wafer' || field === 'Lot';
 export const waferTargetId = ({ waferName, lotId, visitId }: MccWaferVisitRow) =>
   lotId === null ? visitId : JSON.stringify([waferName, lotId]);
 
