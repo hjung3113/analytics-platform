@@ -18,6 +18,23 @@ export const VOC_REFUSAL_DECISION_LIMIT_MS = 5_000;
 
 const deciding = new WeakSet<Query>();
 const reasked = new WeakMap<Query, Promise<unknown>>();
+const removedWhileDeciding = new WeakMap<QueryClient, Set<string>>();
+
+function markRemovedWhileDeciding(client: QueryClient, vocId: string): void {
+  let ids = removedWhileDeciding.get(client);
+  if (!ids) {
+    ids = new Set();
+    removedWhileDeciding.set(client, ids);
+  }
+  ids.add(normalizeVocId(vocId));
+}
+
+function clearRemovedWhileDeciding(client: QueryClient, vocId: string): void {
+  const ids = removedWhileDeciding.get(client);
+  if (!ids) return;
+  ids.delete(normalizeVocId(vocId));
+  if (ids.size === 0) removedWhileDeciding.delete(client);
+}
 
 function findVocDetailQuery(client: QueryClient, vocId: string): Query | undefined {
   return client.getQueryCache().find({ queryKey: vocDetailQueryKey(vocId), exact: true });
@@ -36,8 +53,13 @@ function hasFullVocDetail(data: unknown): data is VocDetailEnvelope {
  * Conversation hooks read this in `enabled` so no conversation read starts during the interval.
  */
 export function isVocRecordDeciding(client: QueryClient, vocId: string): boolean {
-  const detailQuery = findVocDetailQuery(client, vocId);
-  return detailQuery !== undefined && deciding.has(detailQuery);
+  const normalizedId = normalizeVocId(vocId);
+  const detailQuery = findVocDetailQuery(client, normalizedId);
+  if (detailQuery !== undefined) {
+    clearRemovedWhileDeciding(client, normalizedId);
+    return deciding.has(detailQuery);
+  }
+  return removedWhileDeciding.get(client)?.has(normalizedId) ?? false;
 }
 
 function stripDetailConversation(query: Query): void {
@@ -96,6 +118,7 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     if (!active || event.query !== detailQuery) return;
     if (event.type === 'removed') {
+      markRemovedWhileDeciding(client, vocId);
       end();
       dropAnswer(detailQuery);
       return;
