@@ -335,11 +335,16 @@ export function Timeline(props: TimelineProps) {
     for (const [index, row] of rows.rows.entries()) byId.set(row.id, index);
     return byId;
   }, [fold, rows.rows]);
+  /** The chunk of a reported bar as it is laid out now, or `undefined` once another chunk draws the bar or its data is gone. */
+  const laidOut = ({ chunk, bar }: TimelineBar) => {
+    const part = layout.chunks.find(entry => entry.chunk === chunk);
+    return part && bar >= 0 && bar < part.chunk.start.length && !part.elsewhere.has(bar) ? part : undefined;
+  };
   /** Present shown row index if a reported place still holds in `layout`, or `null`. Never searches by bar ID. */
   const liveRowOf = (place: Pick<TimelineBarPlace, 'chunk' | 'bar' | 'chosenRow'>, revision?: TimelineData['revision']): number | null => {
     if (revision !== undefined && revision !== data.revision) return null;
-    const part = layout.chunks.find(entry => entry.chunk === place.chunk);
-    if (!part || place.bar < 0 || place.bar >= part.chunk.start.length || part.elsewhere.has(place.bar)) return null;
+    const part = laidOut(place);
+    if (!part) return null;
     const row = shownRowById.get(place.chosenRow.id);
     if (row === undefined) return null;
     return placedRows(part.placement, place.bar, layout.rows.length).includes(row) ? row : null;
@@ -450,9 +455,7 @@ export function Timeline(props: TimelineProps) {
       return describe(place, givenAt(place), [target.chosenRow.id]);
     }
     // Between frames, a pointer hover on a child row that just folded still points at that drawn row until the next frame paints.
-    if (!allowFoldedDrawn || !fold || !rawRowById || target.revision !== data.revision) return null;
-    const part = layout.chunks.find(entry => entry.chunk === target.chunk);
-    if (!part || target.bar < 0 || target.bar >= part.chunk.start.length || part.elsewhere.has(target.bar)) return null;
+    if (!allowFoldedDrawn || !fold || !rawRowById || target.revision !== data.revision || !laidOut(target)) return null;
     const rawRow = rawRowById.get(target.chosenRow.id);
     if (rawRow === undefined || !layout.rows[itemAt(fold.shownOf, rawRow)]?.heading?.folded) return null;
     if (!givenRows(target).includes(rawRow)) return null;
@@ -819,7 +822,7 @@ export function Timeline(props: TimelineProps) {
             id: bar.chunk.barId(bar.bar),
             label: chooserLabel(bar, row),
             note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
-            onSelect: () => { engine.current?.choosePlace({ ...bar, row }); },
+            onSelect: () => { engine.current?.choosePlace(bar); },
           };
         })
         : bars.map((bar, index) => {

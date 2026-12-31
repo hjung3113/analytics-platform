@@ -421,7 +421,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     const renewed = !sameHover(lastHover, hit.text);
     if (renewed) { lastHover = hit.text; setDirectTooltipText(hit.text); scene.onHover(hit.text); }
     syncTooltip();
-    if ((renewed || resized) && tooltipHasText) placeTooltip(point.clientX, point.clientY);
+    if (renewed || resized) placeTooltip(point.clientX, point.clientY);
   }
   function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { gutter, plotWidth } = next, x = timelineX(next);
@@ -454,7 +454,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
   }
   function clearHover() { hoverOpen = false; lastHover = null; setDirectTooltipText(null); hoverOfFrame = false; hoverPoint = null; syncTooltip(); }
   function dropHover() { clearHover(); scene.onHover(null); }
-  function closeTooltip() { if (lastHover !== null || hoverOfFrame === 'deferred' || hoverOpen) dropHover(); }
+  function closeTooltip() { if (lastHover !== null || hoverOfFrame === 'deferred') dropHover(); }
   function setTooltipText(text: string) {
     const changed = text !== tooltipText;
     tooltipText = text;
@@ -606,7 +606,8 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     hoverOpen = text !== null;
     if (!sameHover(lastHover, text)) { lastHover = text; setDirectTooltipText(text); scene.onHover(text); }
     syncTooltip();
-    if (hoverOpen && tooltipHasText) placeTooltip(event.clientX, event.clientY);
+    // Also before its text is there: a press may take the pointer before the text is committed.
+    if (hoverOpen) placeTooltip(event.clientX, event.clientY);
   }
   function endDrag(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;
