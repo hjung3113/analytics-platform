@@ -640,6 +640,13 @@ export function Timeline(props: TimelineProps) {
     return [paletteLabel, more].filter(Boolean).join(' · ') || rowLabel || id;
   }
 
+  function chooserBarNote({ chunk, bar }: TimelineBarPlace) {
+    const times = timesText(itemAt(chunk.start, bar), itemAt(chunk.end, bar));
+    // A name that is the description alone leaves the palette label out, so an emphasised bar says it here.
+    const color = props.describeBarAsName ? paint.palette[colorAt(paint, chunk, bar)] : undefined;
+    return color?.emphasis ? `${times} · ${formatText(CHART_MESSAGES.timelineBarChooserEmphasis, lang, { label: color.label })}` : times;
+  }
+
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
     const at = engine.current; if (!at) return;
     at.dropDrag();
@@ -821,7 +828,7 @@ export function Timeline(props: TimelineProps) {
           return {
             id: bar.chunk.barId(bar.bar),
             label: chooserLabel(bar, row),
-            note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
+            note: chooserBarNote(bar),
             onSelect: () => { engine.current?.choosePlace(bar); },
           };
         })
@@ -829,7 +836,7 @@ export function Timeline(props: TimelineProps) {
           const row = itemAt(chooserRows, index);
           const id = bar.chunk.barId(bar.bar);
           const label = chooserLabel(bar, row);
-          const note = timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar));
+          const note = chooserBarNote(bar);
           const items = barActions?.items(...barItemArgs(bar));
           if (barActions && items?.length) {
             return {
