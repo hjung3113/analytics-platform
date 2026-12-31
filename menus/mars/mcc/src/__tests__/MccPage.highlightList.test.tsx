@@ -907,7 +907,7 @@ it('C1 probe 2: turning off the only Lot mid-retry hides its name until visits a
   expect(host.textContent).not.toContain('볼 권한 없음');
 });
 
-it.each(['visits', 'links'] as const)('says once under the chart that the data changed when bars and links changed version and %s failed', async failing => {
+it.each(['visits', 'links'] as const)('says once on the chart that the data changed when bars and links changed version and %s failed', async failing => {
   const second = '2026-09-25T09:30:00', third = '2026-09-25T10:00:00';
   const changed = { ...answer('error'), message: 'chunk_version_changed' };
   let refused = false, refuseLinks: (() => void) | undefined;
@@ -1024,15 +1024,17 @@ async function lotWithChangedLinks(after: (req: Parameters<PlatformAdapter['menu
   return { floating, buttons, refresh: () => { refreshed = true; act(() => buttons('기간 요약 다시 읽기')[0]?.click()); } };
 }
 
-it('keeps the visit failure and its Retry under the chart when the refreshed period has no Motion to draw', async () => {
+it('keeps the visit failure and its Retry above the chart when the refreshed period has no Motion to draw', async () => {
   const { floating, buttons, refresh } = await lotWithChangedLinks(async req => req.endpoint === 'mcc.waferVisits' ? answer('error')
-    : req.endpoint === 'mcc.summary' ? twoBarFixture(req, 'v2')
+    : req.endpoint === 'mcc.summary' ? good(splitMccChunks(wallClockEpochMs(String(req.context.from))!, wallClockEpochMs(String(req.context.to))!)
+      .map<MccSummaryRow>(({ from, to }) => ({ from, to, version: 'v2', moduleId: 'pm1', moduleName: 'PM1', moduleType: 'PM', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 })))
     : good(packColumnarRows([], { dictionary: req.endpoint === 'mcc.bars' ? MCC_BARS_DICTIONARY : MCC_WAFER_LINKS_DICTIONARY })));
   act(() => floating()?.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')?.click());
   expect(floating()).toBeNull();
   refresh();
   await wait(() => expect(host.textContent).toContain(MCC_MESSAGES.empty.ko));
   await wait(() => expect(host.textContent).toContain('wafer 방문 목록을 읽지 못했습니다.'));
+  expect(host.textContent).toContain('Motion 0건');
   expect(buttons('다시 읽기')).toHaveLength(1);
 });
 

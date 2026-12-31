@@ -782,9 +782,9 @@ function MccTimeline({
   const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
   const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
   const noMotions = empty && !waferOn;
-  // The current line stands on the timeline, and its notices beside it: without a timeline they stand under the chart.
+  // The current line stands on the timeline, and its notices beside it: otherwise they stand above the chart, with those of the bar windows.
   const besideLine = currentLineUsesLinks && !loading && !noMotions;
-  // Under the chart the failed bar windows already say that the data changed, with the same button.
+  // On the chart the failed bar windows already say that the data changed, with the same button.
   const chartNotices = showWaferNotice ? waferNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
