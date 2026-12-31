@@ -33,8 +33,8 @@ import MccPage from '../MccPage';
  *
  * Every reachable (state, event) cell is tested below via `it.each`.
  * Unreachable cells (e.g. move/release when not dragging, drag/type/quick/basis/refresh when invalid link
- * blocks the timeline, clear when no range is set, press/key step/type/quick/clear/basis while dragging)
- * cannot be triggered by a person in that state.
+ * blocks the timeline, clear when no range is set, press/key step/type/quick/basis while dragging)
+ * cannot be triggered by a person in that state. Clear by keyboard while dragging is the timeline's own: `Timeline.rangeSettle.test.tsx`.
  */
 
 const FROM = '2026-09-25T09:00:00';

@@ -618,8 +618,10 @@ export function Timeline(props: TimelineProps) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
-    if (!event.repeat) spentKey.current = null;
-    else if (spentKey.current === code) { event.preventDefault(); return; }
+    if (spentKey.current === code) {
+      if (event.repeat) { event.preventDefault(); return; }
+      spentKey.current = null;
+    }
     // The key that picks a range is the range's until it is let go, also once Shift is up.
     if (rangeKey.current?.code === code) { event.preventDefault(); brush.keyDown(event, at.view()); return; }
     if (onPlot && barActions && (key === 'ContextMenu' || (key === 'F10' && event.shiftKey))) {

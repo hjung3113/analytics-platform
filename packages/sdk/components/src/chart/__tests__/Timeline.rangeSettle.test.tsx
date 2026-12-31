@@ -287,6 +287,9 @@ describe('Timeline onRangeSettle', () => {
     const calls = onRangeChange.mock.calls.length, before = said();
     shift(root, 'keyDown', 'ArrowRight', { repeat: true });
     shift(root, 'keyDown', 'ArrowRight', { repeat: true, shiftKey: false });
+    // Another key pressed meanwhile does not free it.
+    shift(root, 'keyDown', 'ShiftLeft'); shift(root, 'keyUp', 'ShiftLeft', { shiftKey: false });
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true, shiftKey: false });
     expect(said()).toBe(before);
     shift(root, 'keyUp', 'ArrowRight', { shiftKey: false });
     expect(onRangeChange).toHaveBeenCalledTimes(calls);
