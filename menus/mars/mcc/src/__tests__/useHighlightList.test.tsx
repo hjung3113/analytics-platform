@@ -376,4 +376,19 @@ describe('useHighlightList', () => {
     act(() => { root.render(createElement(Probe, { currentChunks: nextChunks })); });
     expect(matchSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('records one undo step for addMany with several targets', () => {
+    const { view, recordUndo, back } = createUndoView();
+    const { get } = mountHook(view);
+
+    act(() => {
+      const res = get().addMany([target('PM1'), target('PM2'), target('PM3')]);
+      expect(res.added).toHaveLength(3);
+    });
+    expect(recordUndo).toHaveBeenCalledTimes(1);
+    expect(get().list.lines.map(l => l.target.value)).toEqual(['PM1', 'PM2', 'PM3']);
+
+    act(() => { back(); });
+    expect(get().list.lines).toHaveLength(0);
+  });
 });

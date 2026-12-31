@@ -159,7 +159,9 @@ it('undoes replacement highlights before a view move and retires the highlight o
   key('Enter');
 
   const pick = (label: string) => {
-    act(() => namedButton('강조')?.click());
+    const button = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+      .find(el => el.textContent?.trim() === '강조');
+    act(() => button?.click());
     const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
     expect(entry !== undefined).toBe(true);
     act(() => entry?.click());
@@ -1426,13 +1428,20 @@ it.each(['some', 'all'] as const)('keeps pending Module time pending in the stri
 
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   .find(item => item.textContent === label);
+const barHighlightMenuButton = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+  .find(el => el.textContent?.trim() === '강조');
+const pressBarHighlightMenu = () => {
+  const button = barHighlightMenuButton();
+  expect(Boolean(button)).toBe(true);
+  act(() => button?.click());
+};
 const pressMcc = (name: string) => {
   const button = namedButton(name);
   expect(Boolean(button)).toBe(true);
   act(() => button?.click());
 };
 const chooseHighlight = (label: string) => {
-  pressMcc('강조');
+  pressBarHighlightMenu();
   const item = menuItem(label);
   expect(Boolean(item)).toBe(true);
   act(() => item?.click());
@@ -1870,7 +1879,7 @@ it('keeps a selected-bar-only refusal silent on module rows until the highlight 
   // No chart-level recovery button when only a bar is selected.
   expect(namedButton('다시 읽기')).toBeUndefined();
   // Opening the highlight menu reports the refusal with its recovery button and keeps Module/Motion enabled.
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   expect(menuItemDisabled('wafer')?.disabled).toBe(true);
   expect(menuItemDisabled('Module VTM1')?.disabled).toBe(false);
@@ -1897,7 +1906,7 @@ it('propagates a cached link version change to another chunk menu while keeping 
   // Select the visible bar in secondChunk (10:00:00) whose own links were ready.
   key('End');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   expect(menuItemDisabled('wafer')?.disabled).toBe(true);
   expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함');
@@ -2067,7 +2076,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
   key('Enter');
   if (initial !== 'none') {
     const label = initial === 'module' ? 'Module VTM1' : 'wafer W01';
-    pressMcc('강조');
+    pressBarHighlightMenu();
     await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
     act(() => menuItem(`${label} 강조`)?.click());
     expect(hasHighlight(label)).toBe(true);
@@ -2079,7 +2088,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
     expect(hasHighlight('Module VTM1')).toBe(initial === 'module');
     expect(hasHighlight('wafer W01')).toBe(initial === 'wafer');
-    expect(namedButton('강조')).toBeUndefined();
+    expect(barHighlightMenuButton()).toBeUndefined();
   }
 });
 
@@ -2096,7 +2105,7 @@ it.each(['none', 'module', 'wafer'] as const)('keeps highlight and menu alive wh
   key('Enter');
   if (initial !== 'none') {
     const label = initial === 'module' ? 'Module VTM1' : 'wafer W01';
-    pressMcc('강조');
+    pressBarHighlightMenu();
     await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
     act(() => menuItem(`${label} 강조`)?.click());
     expect(hasHighlight(label)).toBe(true);
@@ -2105,7 +2114,7 @@ it.each(['none', 'module', 'wafer'] as const)('keeps highlight and menu alive wh
   await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
   if (initial === 'module') expect(hasHighlight('Module VTM1')).toBe(true);
   if (initial === 'wafer') expect(hasHighlight('wafer W01')).toBe(true);
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   expect(menuItemDisabled('Module VTM1')?.disabled).toBe(false);
   expect(menuItemDisabled('wafer W01')?.disabled).toBe(false);
@@ -2255,7 +2264,7 @@ it('keeps focus in another panel when wafer refusal ends a highlight', async () 
   act(() => plot()?.focus());
   key('ArrowRight');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
@@ -2379,7 +2388,7 @@ it('retries a refused Lot without asking again for the failed windows of an acti
   act(() => plot()?.focus());
   key('ArrowRight');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
   await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));

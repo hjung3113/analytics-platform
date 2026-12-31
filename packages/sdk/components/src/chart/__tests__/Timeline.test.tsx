@@ -6148,3 +6148,15 @@ it.each([
   expect(swatch?.style.backgroundColor).toBe(expected.style.backgroundColor);
   expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });
+
+it('renders optional toolbarStart right after the title without changing DOM when omitted', () => {
+  const { unmount } = shown({});
+  const headingWithout = screen.getByRole('heading', { name: 'Bars' });
+  expect(headingWithout.nextElementSibling).toBeNull();
+  unmount();
+
+  shown({ toolbarStart: <button type="button">강조</button> });
+  const heading = screen.getByRole('heading', { name: 'Bars' });
+  const slotButton = screen.getByRole('button', { name: '강조' });
+  expect(heading.nextElementSibling).toBe(slotButton);
+});

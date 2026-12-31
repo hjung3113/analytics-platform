@@ -1,0 +1,591 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CircleGauge } from 'lucide-react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preloadWorkspaceEngines } from '@ap/components';
+import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@ap/kernel';
+import { testAdapter, testSession } from '@ap/kernel/testing';
+import {
+  MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
+  mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow, type MccWaferVisitRow,
+} from '../endpoints';
+import { MCC_PERMISSION } from '../permission';
+import { manifests } from '../index';
+import MccPage from '../MccPage';
+
+const FROM = '2026-09-25T09:00:00';
+const SHORT_TO = '2026-09-25T09:10:00';
+const EQ = 'SYNTH01';
+const SCOPE_A = 'MEM';
+
+const HL_RGB: Record<number, readonly [number, number, number]> = {
+  1: [0, 180, 255],
+  2: [80, 0, 96],
+  3: [245, 180, 0],
+  4: [160, 0, 16],
+  5: [30, 210, 150],
+};
+
+const registry = createRegistry({
+  spaces: [{ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, description: { ko: 'MARS', en: 'MARS' }, homeMenuId: 'mcc' }],
+  groups: [{ id: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' }, icon: CircleGauge, space: spaceId('mars') }],
+  permissions: [MCC_PERMISSION],
+  menus: manifests,
+});
+
+const answer = (outcome: MenuQueryResponse<unknown>['outcome'], data: unknown = null): MenuQueryResponse<unknown> =>
+  ({ outcome, data, assessments: [], trust: null, correlationId: 'fixture' });
+const assessment = [{ kind: 'collection' as const, state: 'clear' as const }, { kind: 'coverage' as const, state: 'clear' as const }];
+const good = (data: unknown) => ({ ...answer('ok', data), assessments: assessment });
+
+const vtmTransfer = { moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Transfer', fromId: 'source', toId: 'target' };
+const vtmWork = { moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Work', fromId: 'source', toId: 'target' };
+const pmProcess = { moduleId: 'target', moduleName: 'PM1', moduleType: 'PM', motion: 'Transfer', fromId: null, toId: null };
+const pmPurge = { moduleId: 'target', moduleName: 'PM1', moduleType: 'PM', motion: 'Purge', fromId: null, toId: null };
+
+function baseFixture(req: Parameters<PlatformAdapter['menuQuery']>[0], version = 'v1') {
+  const from = String(req.context.from), to = String(req.context.to);
+  const chunks = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+  if (req.endpoint === 'mcc.summary') {
+    return good(chunks.flatMap<MccSummaryRow>(chunk => {
+      const stamp = { from: chunk.from, to: chunk.to, version };
+      return [
+        { ...stamp, ...vtmTransfer, started: 1, busyMs: 4000 },
+        { ...stamp, ...vtmWork, started: 1, busyMs: 4000 },
+        { ...stamp, ...pmProcess, started: 1, busyMs: 4000 },
+        { ...stamp, ...pmPurge, started: 0, busyMs: 0 },
+        { ...stamp, moduleId: 'source', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
+      ];
+    }));
+  }
+  const chunk = chunks.find(part => part.from === (req.params as MccBarsParams).from)!;
+  const base = chunk.toMs - 5 * 60_000;
+  const bars: MccBarRow[] = [
+    { ...vtmTransfer, type: 'bar', id: `${EQ}/${chunk.from}/shared`, start: base, end: base + 60_000 },
+    { ...vtmWork, type: 'bar', id: `${EQ}/${chunk.from}/vtm-only`, start: base + 70_000, end: base + 130_000 },
+    { ...pmProcess, type: 'bar', id: `${EQ}/${chunk.from}/transfer-only`, start: base + 140_000, end: base + 200_000 },
+  ];
+  return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+}
+
+const defaultVisits: MccWaferVisitRow[] = [
+  { visitId: 'v1', waferName: 'W01', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v2', waferName: 'W03', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:02:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v3', waferName: 'W03', lotId: 'L399', enteredAt: wallClockEpochMs('2026-09-25T09:05:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+];
+
+function packVisits(rows: readonly MccWaferVisitRow[] = defaultVisits) {
+  return packColumnarRows([...rows], { dictionary: MCC_WAFER_VISITS_DICTIONARY });
+}
+
+function packLinks(from: string) {
+  return packColumnarRows([
+    { barId: `${EQ}/${from}/shared`, state: 'wafer', visitId: 'v1' },
+    { barId: `${EQ}/${from}/transfer-only`, state: 'wafer', visitId: 'v2' },
+    { barId: `${EQ}/${from}/vtm-only`, state: 'wafer', visitId: 'v1' },
+  ], { dictionary: MCC_WAFER_LINKS_DICTIONARY });
+}
+
+let root: Root;
+let host: HTMLDivElement;
+
+function SummaryReload() {
+  const { refetch } = useMenuQuery(mcc.summary, {});
+  return <button type="button" onClick={refetch}>Refresh fixture summary</button>;
+}
+
+const session = testSession([MCC_PERMISSION], {
+  scopes: [{ id: SCOPE_A, label: SCOPE_A, grantedRooms: 1, totalRooms: 1 }],
+});
+
+beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, 'releasePointerCapture').mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, 'hasPointerCapture').mockImplementation(() => false);
+  vi.stubGlobal('ImageData', class {
+    data: Uint8ClampedArray;
+    constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  });
+  for (const [n, rgb] of Object.entries(HL_RGB)) {
+    document.documentElement.style.setProperty(`--mcc-highlight-${n}`, rgb.join(' '));
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new Proxy({}, {
+    get: (_, key) => {
+      if (key === 'measureText') return (value: string) => ({ width: value.length * 6 });
+      if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
+      return () => {};
+    },
+  }) as never);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  for (const n of Object.keys(HL_RGB)) document.documentElement.style.removeProperty(`--mcc-highlight-${n}`);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function load(menuQuery: PlatformAdapter['menuQuery'], extras: { to?: string; reload?: boolean } = {}) {
+  const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: extras.to ?? SHORT_TO });
+  params.append('selectedEquipmentIds', EQ);
+  window.history.replaceState(null, '', `/mars/mcc?${params}`);
+  const adapter = testAdapter({ menuQuery, session: () => session });
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    {extras.reload && <SummaryReload />}
+    <MccPage />
+  </PlatformProvider></I18nProvider>));
+}
+
+async function wait(check: () => void) {
+  const deadline = performance.now() + 1_500;
+  for (;;) {
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    try { check(); return; } catch (error) { if (performance.now() >= deadline) throw error; }
+  }
+}
+
+const plot = () => host.querySelector<HTMLElement>('section[role="region"][tabindex="0"][aria-label="Motion 시간선"]');
+const drawn = () => Number(plot()?.querySelector<HTMLCanvasElement>('canvas[role="img"]')?.getAttribute('width')) > 0;
+const highlightTrigger = () => host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+const floatingWindow = () => host.querySelector<HTMLElement>('[data-floating-window]');
+const searchInput = () => floatingWindow()?.querySelector<HTMLInputElement>('input[role="combobox"]');
+const ruleRows = () => [...(floatingWindow()?.querySelectorAll<HTMLElement>('li[data-rule-id]') ?? [])];
+const legendEntries = () => [...plot()?.querySelectorAll<HTMLElement>('[data-legend-sample="rect"]') ?? []]
+  .map(sample => ({ label: sample.parentElement?.textContent?.trim() ?? '', color: sample.style.backgroundColor }));
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function openStandard(overrides?: (req: Parameters<PlatformAdapter['menuQuery']>[0]) => Promise<MenuQueryResponse<unknown>> | MenuQueryResponse<unknown> | undefined) {
+  load(async req => {
+    const custom = await overrides?.(req);
+    if (custom) return custom;
+    if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+    if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+    return baseFixture(req);
+  });
+  await wait(() => expect(drawn()).toBe(true));
+}
+
+describe('MCC highlight window (W-4922-LIST3)', () => {
+  it('1 & 2: shows «강조» button in title row with active count, opens FloatingWindow, focuses search on open and returns focus on × and Escape', async () => {
+    await openStandard();
+    const trigger = highlightTrigger();
+    expect(trigger).toBeTruthy();
+    expect(trigger?.textContent?.trim()).toBe('강조');
+    expect(floatingWindow()).toBeNull();
+
+    // Open -> focus moves to search field
+    act(() => trigger?.click());
+    await wait(() => expect(floatingWindow()).toBeTruthy());
+    expect(floatingWindow()?.textContent).toContain('강조');
+    expect(document.activeElement).toBe(searchInput());
+
+    // Close by Escape -> focus returns to trigger
+    act(() => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(floatingWindow()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Reopen, add a line, check active count on trigger, close by ×
+    act(() => trigger?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(trigger?.textContent).toContain('1');
+
+    // Turn off the line -> count disappears (0 on)
+    const eyeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    act(() => eyeBtn?.click());
+    expect(trigger?.textContent?.trim()).toBe('강조');
+
+    // Close by × -> focus returns to trigger
+    const closeBtn = floatingWindow()?.querySelector<HTMLButtonElement>('button[aria-label="닫기"]');
+    expect(closeBtn).toBeTruthy();
+    act(() => closeBtn?.click());
+    expect(floatingWindow()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('3: adds several names at once in ONE undo step, keeps unknown with alert, handles ambiguous wafer names twice in a day, and guards Korean IME', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    const input = searchInput()!;
+
+    // Korean IME composition: Enter during composition must NOT submit
+    act(() => {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    });
+    setInputValue(input, 'VTM1');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows()).toHaveLength(0);
+    act(() => {
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      vi.advanceTimersByTime(50);
+    });
+
+    // Multi-name entry with comma + unknown + ambiguous W03 (appears twice in defaultVisits)
+    setInputValue(input, 'VTM1, Transfer, NOPE99, W03');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    // Unknown name stays with alert
+    expect(floatingWindow()?.querySelector('[role="alert"]')?.textContent).toContain('찾을 수 없음: NOPE99');
+    // Ambiguous W03 asks which wafer
+    const several = floatingWindow()?.querySelector('[data-several]');
+    expect(several).toBeTruthy();
+    expect(several?.textContent).toContain('L398');
+    expect(several?.textContent).toContain('L399');
+
+    // One Ctrl+Z removes BOTH VTM1 and Transfer in one step (input is untouched after submit)
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+  });
+
+  it('3: requests visit list on open, shows reading/failed/refused states with retry, and still finds Modules and Motions', async () => {
+    let resolveVisits: ((res: MenuQueryResponse<unknown>) => void) | undefined;
+    let mode: 'pending' | 'error' | 'ok' = 'pending';
+    await openStandard(req => {
+      if (req.endpoint !== 'mcc.waferVisits') return undefined;
+      if (mode === 'pending') return new Promise(resolve => { resolveVisits = resolve; });
+      if (mode === 'error') return answer('error');
+      return good(packVisits());
+    });
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(floatingWindow()).toBeTruthy());
+    // Loading state shown while reading visits
+    expect(floatingWindow()?.textContent).toContain('읽는 중');
+    // Still finds Modules while visits are loading
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    // Visits fail -> shows failure and retry
+    mode = 'error';
+    await act(async () => resolveVisits?.(answer('error')));
+    await wait(() => expect(floatingWindow()?.textContent).toContain('wafer 방문 목록을 읽지 못했습니다.'));
+
+    // Retry succeeds -> can now find W01
+    mode = 'ok';
+    const retryBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.includes('다시 읽기'));
+    expect(retryBtn).toBeTruthy();
+    act(() => retryBtn?.click());
+    await wait(() => expect(floatingWindow()?.textContent).not.toContain('wafer 방문 목록을 읽지 못했습니다.'));
+    setInputValue(searchInput()!, 'W01');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+  });
+
+  it('3 & 4: hides wafer/Lot names on refused read with window open, keeps eye/colour/order/delete working, shows covered text and empty/loading counts', async () => {
+    let refuseLinks: (() => void) | undefined;
+    let firstLinkServed = false;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        if (!firstLinkServed) {
+          firstLinkServed = true;
+          return new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+        }
+        return answer('forbidden');
+      }
+      return undefined;
+    });
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    // Add Purge (0 matches -> 이 조회에 없음), VTM1 (2 bars), Transfer (2 bars, below VTM1 so 1 bar covered by Module VTM1), L398 (wafer links pending -> 읽는 중)
+    setInputValue(searchInput()!, 'Purge, VTM1, Transfer, L398');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(4));
+
+    // Empty match shows «이 조회에 없음»
+    const purgeRow = ruleRows().find(r => r.textContent?.includes('Motion Purge'));
+    expect(purgeRow?.textContent).toContain('이 조회에 없음');
+
+    // While wafer links are still reading, L398 shows «읽는 중» and not a final number
+    const lotRow = ruleRows().find(r => r.textContent?.includes('Lot L398'));
+    expect(lotRow?.textContent).toContain('읽는 중');
+
+    // Covered text: Transfer is below VTM1, so 1건은 Module VTM1 색
+    const transferRow = ruleRows().find(r => r.textContent?.includes('Motion Transfer'));
+    expect(transferRow?.querySelector('[data-covered]')?.textContent).toContain('1건은 Module VTM1 색');
+
+    // Now refuse wafer links while the window is open with L398 in it
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    // Refused Lot line shows ONLY its field and «볼 권한 없음», no name L398, no count, no step buttons
+    expect(floatingWindow()?.textContent).not.toContain('L398');
+    const refusedRow = ruleRows().find(r => r.textContent?.includes('볼 권한 없음'));
+    expect(refusedRow).toBeTruthy();
+    expect(refusedRow?.dataset.rule).toBe('Lot');
+    expect(refusedRow?.querySelector('button[aria-label*="다음 막대"]')).toBeNull();
+    // Eye, colour, order and delete still work on refused line
+    const refusedEye = refusedRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    expect(refusedEye).toBeTruthy();
+    act(() => refusedEye?.click());
+    expect(refusedRow?.getAttribute('aria-label')).toContain('꺼짐');
+    // Alt+ArrowUp moves refused line up
+    const beforeIndex = ruleRows().indexOf(refusedRow!);
+    act(() => {
+      refusedRow?.focus();
+      refusedRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows().findIndex(r => r.dataset.rule === 'Lot')).toBe(beforeIndex - 1);
+  });
+
+  it('3: refuses a 51st line when 50 lines are already in the list', async () => {
+    const manyModules: MccSummaryRow[] = [];
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.summary') {
+        const from = String(req.context.from), to = String(req.context.to);
+        const [chunk] = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+        for (let i = 1; i <= 51; i++) {
+          manyModules.push({
+            from: chunk!.from, to: chunk!.to, version: 'v1',
+            moduleId: `m${i}`, moduleName: `PM${i}`, moduleType: 'PM',
+            motion: i === 1 ? 'Work' : null, fromId: null, toId: null,
+            started: i === 1 ? 1 : 0, busyMs: i === 1 ? 1000 : 0,
+          });
+        }
+        return good(manyModules);
+      }
+      if (req.endpoint === 'mcc.bars') {
+        const from = String(req.context.from);
+        const base = wallClockEpochMs(from)! + 1000;
+        return good(packColumnarRows([
+          { type: 'bar', id: 'b1', start: base, end: base + 1000, moduleId: 'm1', motion: 'Work', fromId: null, toId: null },
+        ], { dictionary: MCC_BARS_DICTIONARY }));
+      }
+      return undefined;
+    });
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    const names50 = Array.from({ length: 50 }, (_, i) => `PM${i + 1}`).join(', ');
+    setInputValue(searchInput()!, names50);
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(50));
+
+    setInputValue(searchInput()!, 'PM51');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows()).toHaveLength(50);
+    expect(floatingWindow()?.querySelector('[role="alert"]')?.textContent).toContain('50');
+  });
+
+  it('5: reorders with Alt+Arrow and menu, speaks new place once, cancels drag on Escape and on Ctrl+Z deleting dragged line', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, Transfer');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Motion Transfer']);
+
+    // Alt+ArrowDown moves VTM1 below Transfer and speaks once
+    act(() => {
+      ruleRows()[0]?.focus();
+      ruleRows()[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Motion Transfer', 'Module VTM1']);
+    const live = floatingWindow()?.querySelector('[role="status"][aria-live="polite"]');
+    expect(live?.textContent).toContain('2');
+
+    // Start dragging grip on row 0, press Escape -> cancels drag only, window stays open
+    const grip = ruleRows()[0]?.querySelector<HTMLElement>('[data-grip]');
+    expect(grip).toBeTruthy();
+    act(() => {
+      grip?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 10, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 40, bubbles: true }));
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(floatingWindow()).toBeTruthy();
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Motion Transfer', 'Module VTM1']);
+
+    // Add a 3rd line, start dragging it, press Ctrl+Z -> line is deleted and drag stops cleanly
+    setInputValue(searchInput()!, 'PM1');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(3));
+    const topGrip = ruleRows()[0]?.querySelector<HTMLElement>('[data-grip]');
+    act(() => {
+      ruleRows()[0]?.focus();
+      topGrip?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 10, clientY: 10, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, pointerId: 2, clientX: 10, clientY: 30, bubbles: true }));
+      ruleRows()[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+  });
+
+  it('6, 7 & 8: colour swatches (dot for used, arrows do not pick), «전체» grey toggle updates legend, and step buttons sync askedLineId', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, Transfer');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    // Point 6: colour popover
+    const colorBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="색 바꾸기"]');
+    expect(colorBtn).toBeTruthy();
+    act(() => colorBtn?.click());
+    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"][aria-label*="색"]')];
+    expect(swatches).toHaveLength(5);
+    // Another line uses colour 2 -> swatch 2 has used indicator
+    expect(swatches.some(s => s.getAttribute('aria-label')?.includes('다른 강조가 사용 중'))).toBe(true);
+    // ArrowRight does NOT pick colour
+    act(() => {
+      swatches[0]?.focus();
+      swatches[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    });
+    expect(swatches[0]?.getAttribute('data-state')).toBe('on');
+    // Click swatch 3 picks colour 3
+    act(() => swatches[2]?.click());
+    await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(245, 180, 0)'));
+
+    // Point 7: «전체» grey toggle at bottom
+    const allRow = floatingWindow()?.querySelector('[data-all]');
+    const greyBtn = allRow?.querySelector<HTMLButtonElement>('button');
+    expect(greyBtn?.getAttribute('aria-pressed')).toBe('false');
+    act(() => greyBtn?.click());
+    expect(greyBtn?.getAttribute('aria-pressed')).toBe('true');
+    await wait(() => {
+      const labels = legendEntries().map(e => e.label);
+      expect(labels).toContain('전체');
+      expect(labels).not.toContain('Transfer');
+    });
+
+    // Point 8: step button on lower line (Transfer) makes it the line under the chart
+    const transferRow = ruleRows().find(r => r.dataset.rule === 'Motion Transfer');
+    const nextBtn = transferRow?.querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]');
+    expect(nextBtn).toBeTruthy();
+    act(() => nextBtn?.click());
+    await wait(() => {
+      expect(host.textContent).toContain('Motion Transfer 강조 ·');
+      expect(transferRow?.textContent).toContain('1/2');
+    });
+  });
+
+  it('9: delete focuses next line or search field, Ctrl+Z respects typed search text, Escape layers cleanly, and summary refresh keeps window open', async () => {
+    let version = 'v1';
+    let v2BarsServed = false;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      if (req.endpoint === 'mcc.bars' && version === 'v2') v2BarsServed = true;
+      return baseFixture(req, version);
+    }, { reload: true });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, Transfer');
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    // Ctrl+Z in search field with typed text does NOT undo the highlight list
+    setInputValue(searchInput()!, 'PM');
+    act(() => {
+      searchInput()?.focus();
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows()).toHaveLength(2);
+
+    // Escape with candidates open closes ONLY candidates, window stays open
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy();
+    act(() => {
+      searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(floatingWindow()).toBeTruthy();
+
+    // Summary refresh keeps window open
+    version = 'v2';
+    const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
+    act(() => reloadBtn?.click());
+    await wait(() => expect(v2BarsServed && drawn() && Boolean(floatingWindow())).toBe(true));
+    expect(ruleRows()).toHaveLength(2);
+
+    // Delete first row via «⋯» menu -> focus moves to next row (Transfer)
+    const more0 = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
+    act(() => {
+      more0?.focus();
+      more0?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    // First test Escape with «⋯» menu open closes ONLY the menu, window stays open
+    expect(document.querySelector('[role="menu"]')).toBeTruthy();
+    act(() => {
+      document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(floatingWindow()).toBeTruthy();
+
+    // Open «⋯» menu again and click 지우기
+    act(() => {
+      more0?.focus();
+      more0?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const removeItem0 = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('지우기'));
+    expect(removeItem0).toBeTruthy();
+    act(() => removeItem0?.click());
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(document.activeElement).toBe(ruleRows()[0]);
+
+    // Delete last row via «⋯» menu -> focus moves to search field
+    const moreLast = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
+    act(() => {
+      moreLast?.focus();
+      moreLast?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const removeItemLast = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('지우기'));
+    expect(removeItemLast).toBeTruthy();
+    act(() => removeItemLast?.click());
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+    expect(document.activeElement).toBe(searchInput());
+  });
+});

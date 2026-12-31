@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineChunk, TimelinePaint, TimelineView } from '@ap/components';
 import {
   highlightUsesWaferData, matchHighlightChunks, paintHighlights, waferTargetId,
-  type HighlightMatch, type HighlightTarget, type PaintHighlightLine,
+  type HighlightChunkRawMatch, type HighlightMatch, type HighlightTarget, type PaintHighlightLine,
 } from './barHighlight';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
@@ -11,12 +11,14 @@ import type { WaferLinkState } from './waferRows';
 import {
   EMPTY_HIGHLIGHT_LIST,
   addHighlight,
+  addHighlights,
   moveHighlight,
   recolorHighlight,
   removeHighlight,
   setHighlightGrey,
   setHighlightOff,
   type AddHighlightResult,
+  type AddHighlightsResult,
   type HighlightColor,
   type HighlightLine,
   type HighlightList,
@@ -58,6 +60,13 @@ export function useHighlightList(view: TimelineView) {
     return result;
   }, [commit]);
 
+  const addMany = useCallback((targets: readonly HighlightTarget[]): AddHighlightsResult => {
+    const before = currentRef.current;
+    const result = addHighlights(before, targets);
+    commit(before, result.list);
+    return result;
+  }, [commit]);
+
   const move = useCallback((id: string, beforeId: string | null) => {
     const before = currentRef.current;
     return commit(before, moveHighlight(before, id, beforeId));
@@ -83,7 +92,7 @@ export function useHighlightList(view: TimelineView) {
     return commit(before, setHighlightGrey(before, grey));
   }, [commit]);
 
-  return { list, add, move, recolor, setOff, remove, setGrey };
+  return { list, add, addMany, move, recolor, setOff, remove, setGrey };
 }
 
 export function useHighlightPaint(
@@ -95,6 +104,7 @@ export function useHighlightPaint(
   visits: MccWaferVisits | null,
   waferChunks: ReadonlyMap<string, WaferLinkState>,
   waferDenied: boolean,
+  greyLabel = '',
 ) {
   const barMatchCache = useMemo(
     () => new Map<string, HighlightMatch>(),
@@ -105,6 +115,16 @@ export function useHighlightPaint(
     () => new Map<string, HighlightMatch>(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cache resets when wafer link data changes
     [chunks, visits, waferChunks, waferDenied],
+  );
+  const perChunkBarCache = useMemo(
+    () => new WeakMap<TimelineChunk, Map<string, { part: MccChunkPart | undefined; raw: HighlightChunkRawMatch }>>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per-chunk cache survives new chunks arriving for the same kinds table
+    [kinds],
+  );
+  const perChunkWaferCache = useMemo(
+    () => new WeakMap<TimelineChunk, Map<string, { part: WaferLinkState | undefined; raw: HighlightChunkRawMatch }>>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per-chunk wafer cache survives new chunks arriving for the same visit list
+    [visits, waferDenied],
   );
   const getLineMatch = useCallback((line: HighlightLine): HighlightMatch => {
     const { field, value } = line.target;
@@ -119,6 +139,27 @@ export function useHighlightPaint(
         if ((field === 'wafer' ? waferTargetId(visit) : visit.lotId) === value) matchingVisits.add(i);
       });
     }
+    const getCachedChunk = (chunk: TimelineChunk): HighlightChunkRawMatch | undefined => {
+      if (usesWafer) {
+        const entry = perChunkWaferCache.get(chunk)?.get(key);
+        const currentPart = waferChunks.get(chunk.key);
+        return entry && entry.part === currentPart ? entry.raw : undefined;
+      }
+      const entry = perChunkBarCache.get(chunk)?.get(key);
+      const currentPart = parts?.get(chunk.key);
+      return entry && entry.part === currentPart ? entry.raw : undefined;
+    };
+    const setCachedChunk = (chunk: TimelineChunk, raw: HighlightChunkRawMatch) => {
+      if (usesWafer) {
+        let map = perChunkWaferCache.get(chunk);
+        if (!map) { map = new Map(); perChunkWaferCache.set(chunk, map); }
+        map.set(key, { part: waferChunks.get(chunk.key), raw });
+      } else {
+        let map = perChunkBarCache.get(chunk);
+        if (!map) { map = new Map(); perChunkBarCache.set(chunk, map); }
+        map.set(key, { part: parts?.get(chunk.key), raw });
+      }
+    };
     const match = matchHighlightChunks(chunks, (chunk, index) => {
       if (matchingVisits) {
         const part = waferChunks.get(chunk.key);
@@ -132,10 +173,10 @@ export function useHighlightPaint(
       const part = parts?.get(chunk.key);
       const kind = part?.status === 'ready' && kinds[part.data.columns.kind[index] ?? -1];
       return !!kind && (field === 'Module' ? kind.moduleId : kind.motion) === value;
-    });
+    }, getCachedChunk, setCachedChunk);
     cache.set(key, match);
     return match;
-  }, [barMatchCache, waferMatchCache, chunks, parts, kinds, visits, waferChunks]);
+  }, [barMatchCache, waferMatchCache, perChunkBarCache, perChunkWaferCache, chunks, parts, kinds, visits, waferChunks]);
 
   const painted = useMemo(() => {
     if (!list.lines.length && !list.grey) return undefined;
@@ -151,8 +192,8 @@ export function useHighlightPaint(
       });
     }
     if (!paintLines.some(line => !line.off) && !list.grey) return undefined;
-    return paintHighlights(base, paintLines, list.grey);
-  }, [list, waferDenied, getLineMatch, base]);
+    return paintHighlights(base, paintLines, list.grey, greyLabel);
+  }, [list, waferDenied, getLineMatch, base, greyLabel]);
 
   return { painted, getLineMatch };
 }

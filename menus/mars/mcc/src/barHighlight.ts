@@ -48,39 +48,113 @@ export type PaintedHighlights = {
   readonly lines: readonly HighlightLineSummary[];
 };
 
+export type HighlightChunkRawMatch = {
+  readonly indices: Uint32Array;
+  readonly ids: readonly string[];
+  readonly starts: Float64Array;
+  readonly boundary: Uint8Array;
+};
+
+export function scanHighlightChunk(
+  chunk: TimelineChunk,
+  match: (chunk: TimelineChunk, index: number) => boolean,
+): HighlightChunkRawMatch {
+  const indices: number[] = [];
+  const ids: string[] = [];
+  const starts: number[] = [];
+  const boundary: number[] = [];
+  for (let i = 0; i < chunk.start.length; i++) {
+    if (!match(chunk, i)) continue;
+    indices.push(i);
+    ids.push(chunk.barId(i));
+    starts.push(chunk.start[i] ?? chunk.from);
+    boundary.push(i < chunk.carried || (chunk.end[i] ?? chunk.from) >= chunk.to ? 1 : 0);
+  }
+  return {
+    indices: Uint32Array.from(indices),
+    ids,
+    starts: Float64Array.from(starts),
+    boundary: Uint8Array.from(boundary),
+  };
+}
+
 export function matchHighlightChunks(
   chunks: readonly TimelineChunk[],
   match: (chunk: TimelineChunk, index: number) => boolean,
+  getCachedChunk?: (chunk: TimelineChunk) => HighlightChunkRawMatch | undefined,
+  setCachedChunk?: (chunk: TimelineChunk, value: HighlightChunkRawMatch) => void,
 ): HighlightMatch {
   const byChunk = new Map<string, HighlightChunkMatch>();
-  const bars = new Map<string, { start: number; chunks: string[] }>();
+  const bars: HighlightMatchedBar[] = [];
+  const seenBoundary = new Map<string, HighlightMatchedBar>();
+  let sorted = true;
+  let prevStart = -Infinity;
+  let prevId = '';
+
   for (const chunk of chunks) {
-    const primary: number[] = [];
-    const duplicate: number[] = [];
-    for (let i = 0; i < chunk.start.length; i++) {
-      if (!match(chunk, i)) continue;
-      const id = chunk.barId(i);
-      const bar = bars.get(id);
-      if (bar) {
-        bar.chunks.push(chunk.key);
-        duplicate.push(i);
+    let raw = getCachedChunk?.(chunk);
+    if (!raw) {
+      raw = scanHighlightChunk(chunk, match);
+      setCachedChunk?.(chunk, raw);
+    }
+    const count = raw.indices.length;
+    if (!count) continue;
+
+    let duplicate: number[] | null = null;
+    let primary: number[] | null = null;
+
+    for (let j = 0; j < count; j++) {
+      const i = raw.indices[j];
+      const id = raw.ids[j];
+      const start = raw.starts[j];
+      if (i === undefined || id === undefined || start === undefined) continue;
+      const isBoundary = raw.boundary[j] === 1;
+
+      if (isBoundary) {
+        const existing = seenBoundary.get(id);
+        if (existing) {
+          existing.chunks.push(chunk.key);
+          if (!duplicate) {
+            duplicate = [];
+            primary = [];
+            for (let p = 0; p < j; p++) {
+              const prevIdx = raw.indices[p];
+              if (prevIdx !== undefined) primary.push(prevIdx);
+            }
+          }
+          duplicate.push(i);
+          continue;
+        }
+        const entry: HighlightMatchedBar = { id, start, chunks: [chunk.key] };
+        seenBoundary.set(id, entry);
+        bars.push(entry);
       } else {
-        bars.set(id, { start: chunk.start[i] ?? chunk.from, chunks: [chunk.key] });
-        primary.push(i);
+        bars.push({ id, start, chunks: [chunk.key] });
+      }
+
+      if (primary) primary.push(i);
+      if (sorted) {
+        if (start < prevStart || (start === prevStart && id < prevId)) sorted = false;
+        prevStart = start;
+        prevId = id;
       }
     }
-    if (primary.length || duplicate.length) {
+
+    if (duplicate && primary) {
       const indices = new Uint32Array(primary.length + duplicate.length);
       indices.set(primary, 0);
       indices.set(duplicate, primary.length);
       byChunk.set(chunk.key, { indices, uniqueCount: primary.length });
+    } else {
+      byChunk.set(chunk.key, { indices: raw.indices, uniqueCount: count });
     }
   }
-  return {
-    byChunk,
-    bars: Array.from(bars, ([id, bar]) => ({ id, ...bar }))
-      .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)),
-  };
+
+  if (!sorted) {
+    bars.sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+  }
+
+  return { byChunk, bars };
 }
 
 export function paintHighlights(

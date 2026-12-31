@@ -87,6 +87,8 @@ export type TimelineProps = {
   };
   /** Additional controls in the selection summary. */
   selectionActions?: ReactNode;
+  /** Optional control placed right after the title in the timeline header row. */
+  toolbarStart?: ReactNode;
   /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
@@ -742,9 +744,13 @@ export function Timeline(props: TimelineProps) {
     className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
     {dockToolbar
       ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
+          start={props.toolbarStart}
           zoom={tools} table={toggleTable && { shown: table, toggle: toggleTable }} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
           dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
-      : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
+      : <ChartCardHeader reserveCorner={section !== null}
+          title={props.toolbarStart
+            ? <div className="flex flex-wrap items-center gap-2"><h3 className="t-card-title">{props.ariaLabel}</h3>{props.toolbarStart}</div>
+            : <h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />{entry.label}</span>)}

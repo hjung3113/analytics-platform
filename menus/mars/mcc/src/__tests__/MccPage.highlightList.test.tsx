@@ -179,7 +179,10 @@ const pressMcc = (name: string) => {
 };
 
 const chooseHighlight = (label: string) => {
-  pressMcc('강조');
+  const button = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(el => el.textContent?.trim() === '강조');
+  expect(Boolean(button)).toBe(true);
+  act(() => button?.click());
   const item = menuItem(label);
   expect(Boolean(item)).toBe(true);
   act(() => item?.click());
@@ -373,7 +376,10 @@ it.each([
   key('Enter');
 
   chooseHighlight('Module VTM1 강조');
-  pressMcc('강조');
+  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(el => el.textContent?.trim() === '강조');
+  expect(Boolean(barMenuButton)).toBe(true);
+  act(() => barMenuButton?.click());
   await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
   act(() => menuItem(`${label} 강조`)?.click());
   await wait(() => expect(Boolean(refuseSecond)).toBe(true));

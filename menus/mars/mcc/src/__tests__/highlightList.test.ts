@@ -4,6 +4,7 @@ import {
   EMPTY_HIGHLIGHT_LIST,
   MAX_HIGHLIGHT_LINES,
   addHighlight,
+  addHighlights,
   moveHighlight,
   recolorHighlight,
   removeHighlight,
@@ -119,5 +120,37 @@ describe('highlightList', () => {
     const greyOn = setHighlightGrey(list, true);
     expect(greyOn).not.toBe(list);
     expect(setHighlightGrey(greyOn, true)).toBe(greyOn);
+  });
+
+  it('adds several unique targets in one command, turns on off ones, deduplicates, and enforces the 50-line cap', () => {
+    const r1 = addHighlights(EMPTY_HIGHLIGHT_LIST, [
+      target('Module', 'M1', 'PM1'),
+      target('Motion', 'Transfer'),
+      target('Module', 'M1', 'PM1'),
+    ]);
+    expect(r1.full).toBe(false);
+    expect(r1.list.lines.map(l => l.target.value)).toEqual(['M1', 'Transfer']);
+    expect(r1.added).toHaveLength(2);
+    expect(r1.lines).toHaveLength(2);
+
+    // Same targets again while on -> exact same list reference
+    const rDup = addHighlights(r1.list, [target('Module', 'M1', 'PM1'), target('Motion', 'Transfer')]);
+    expect(rDup.list).toBe(r1.list);
+    expect(rDup.added).toHaveLength(0);
+
+    // Off line turned back on along with a new line
+    const withOff = setHighlightOff(r1.list, r1.list.lines[1]!.id, true);
+    const r2 = addHighlights(withOff, [target('Motion', 'Transfer'), target('Lot', 'L01')]);
+    expect(r2.list.lines.map(l => l.target.value)).toEqual(['L01', 'M1', 'Transfer']);
+    expect(r2.list.lines[2]?.off).toBe(false);
+    expect(r2.added.map(l => l.target.value)).toEqual(['L01']);
+    expect(r2.shown.map(l => l.target.value)).toEqual(['Transfer']);
+
+    // 50-line cap: adding 49 more adds 47 and marks full
+    const batch = Array.from({ length: 49 }, (_, i) => target('Motion', `Batch-${i}`));
+    const rCap = addHighlights(r2.list, batch);
+    expect(rCap.list.lines).toHaveLength(MAX_HIGHLIGHT_LINES);
+    expect(rCap.full).toBe(true);
+    expect(rCap.added).toHaveLength(MAX_HIGHLIGHT_LINES - 3);
   });
 });

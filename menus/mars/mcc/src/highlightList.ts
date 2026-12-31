@@ -22,6 +22,14 @@ export type AddHighlightResult =
   | { readonly status: 'added' | 'shown' | 'existing'; readonly list: HighlightList; readonly line: HighlightLine }
   | { readonly status: 'full'; readonly list: HighlightList; readonly line?: undefined };
 
+export type AddHighlightsResult = {
+  readonly list: HighlightList;
+  readonly lines: readonly HighlightLine[];
+  readonly added: readonly HighlightLine[];
+  readonly shown: readonly HighlightLine[];
+  readonly full: boolean;
+};
+
 let nextLineId = 0;
 const createLineId = () => `hl-${++nextLineId}`;
 
@@ -51,6 +59,54 @@ export function addHighlight(list: HighlightList, target: HighlightTarget): AddH
   if (list.lines.length >= MAX_HIGHLIGHT_LINES) return { status: 'full', list };
   const line: HighlightLine = { id: createLineId(), target, color: pickColor(list.lines), off: false };
   return { status: 'added', list: { ...list, lines: [line, ...list.lines] }, line };
+}
+
+export function addHighlights(list: HighlightList, targets: readonly HighlightTarget[]): AddHighlightsResult {
+  let current = list.lines;
+  let changed = false;
+  const added: HighlightLine[] = [];
+  const shown: HighlightLine[] = [];
+  const resultLines: HighlightLine[] = [];
+  let full = false;
+  const seen = new Set<string>();
+
+  for (const target of targets) {
+    const key = `${target.field}\0${target.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const existing = current.find(
+      line => line.target.field === target.field && line.target.value === target.value,
+    );
+    if (existing) {
+      if (existing.off) {
+        const turnedOn: HighlightLine = { ...existing, off: false };
+        current = current.map(item => item.id === existing.id ? turnedOn : item);
+        changed = true;
+        shown.push(turnedOn);
+        resultLines.push(turnedOn);
+      } else {
+        resultLines.push(existing);
+      }
+      continue;
+    }
+    if (current.length + added.length >= MAX_HIGHLIGHT_LINES) {
+      full = true;
+      continue;
+    }
+    const line: HighlightLine = {
+      id: createLineId(),
+      target,
+      color: pickColor([...added, ...current]),
+      off: false,
+    };
+    added.push(line);
+    resultLines.push(line);
+    changed = true;
+  }
+
+  const nextList = changed ? { ...list, lines: [...added, ...current] } : list;
+  return { list: nextList, lines: resultLines, added, shown, full };
 }
 
 export function moveHighlight(list: HighlightList, id: string, beforeId: string | null): HighlightList {
