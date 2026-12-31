@@ -1352,11 +1352,8 @@ describe('Timeline rangeSnap', () => {
       .filter(entry => entry[0] === 'fillRect' && (entry[4] as number) === 160)
       .map(([, x, , w]) => ({ x: x as number, w: w as number }));
     expect(bandRects).toContainEqual({ x: GUTTER + 60, w: 10 });
-    // The given range took the place of the drag, so its release changes nothing.
-    expect(onRangeChange).toHaveBeenLastCalledWith([44 * S, 216 * S]);
-    onRangeChange.mockClear();
     pointer(dataCanvas, 'pointerup', GUTTER + 203, 10);
-    expect(onRangeChange).not.toHaveBeenCalled();
+    expect(onRangeChange).toHaveBeenLastCalledWith([44 * S, 203 * S]);
   });
 
   it('active snap session keeps its translated tags even after rangeSnap is turned off mid-drag', () => {

@@ -701,6 +701,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
   }
   /** The gesture under way belongs to a query or a timeline that ends: what it moved stays, and only the end of the move is said. */
   function letDragGo() { dropDrag(false); }
+  function letRangeGo() { if (drag?.gesture === 'range.pick') letDragGo(); }
   /** The pointer or the keys may be let go in another window, and then nothing else would end what they do. */
   function blur() {
     if (analysis) { analysis.endWheel(); analysis.endKey(); }
@@ -768,7 +769,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     resize, openBox,
     /** Whether the box could be seen when it was last looked at. */
     boxOpen: () => boxOpen,
-    setView, inBounds, zoom, clearHover, closeTooltip, setTooltipText, dropDrag, letDragGo,
+    setView, inBounds, zoom, clearHover, closeTooltip, setTooltipText, dropDrag, letDragGo, letRangeGo,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     savedTime: () => savedTime,

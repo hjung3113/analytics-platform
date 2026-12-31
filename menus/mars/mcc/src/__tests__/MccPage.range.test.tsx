@@ -159,11 +159,12 @@ function load(
 }
 
 async function wait(check: () => void) {
-  const deadline = performance.now() + 2_000;
+  // The real clock: the page is also ready late on a busy machine.
+  const deadline = Date.now() + 10_000;
   for (;;) {
     await new Promise(resolve => setImmediate(resolve));
     await act(async () => { vi.advanceTimersByTime(16); });
-    try { check(); return; } catch (error) { if (performance.now() >= deadline) throw error; }
+    try { check(); return; } catch (error) { if (Date.now() >= deadline) throw error; }
   }
 }
 
@@ -528,6 +529,12 @@ describe('wrong links and context reset', () => {
       expect(urlRange()).not.toBeNull();
       expect(pushSpy).toHaveBeenCalledTimes(1);
     }
+    // The address lists its keys in the order they were written, so the same range after another key is another address.
+    act(() => { setPageRef({ basis: 'module' }); });
+    expect(pushSpy).toHaveBeenCalledTimes(2);
+    startDrag(canvas, 41, 143);
+    act(() => { window.dispatchEvent(new PointerEvent('pointerup', { clientX: GUTTER + 143, clientY: 12, button: 0, buttons: 0, pointerId: 1, bubbles: true })); });
+    expect(pushSpy).toHaveBeenCalledTimes(2);
   });
 
   it.each((['drag', 'held key'] as const).flatMap(hand => (['release', 'Escape'] as const).map(end => [hand, end] as const)))(

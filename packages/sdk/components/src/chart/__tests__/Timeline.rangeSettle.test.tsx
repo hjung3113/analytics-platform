@@ -96,29 +96,31 @@ const paint: TimelinePaint = {
   colorOf: new Map([['k', Uint8Array.of(0, 0)]]),
 };
 
-function renderControlled(options: { initialRange?: AxisRange | null; rangeSnap?: 'bars' } = {}) {
+function renderControlled(options: { initialRange?: AxisRange | null; rangeSnap?: 'bars'; own?: boolean } = {}) {
   const onRangeChange = vi.fn<(range: AxisRange | null) => void>();
   const onRangeSettle = vi.fn<(range: AxisRange | null) => void>();
   let capturedView: TimelineView | null = null;
   let shownRange: AxisRange | null = null;
   let give: (range: AxisRange | null) => void = () => {};
+  let revise: (revision: string) => void = () => {};
 
   function Harness() {
     const view = useTimelineView();
     capturedView = view;
     const [range, setRange] = useState<AxisRange | null>(options.initialRange ?? null);
-    shownRange = range; give = setRange;
+    const [revision, setRevision] = useState(baseData.revision);
+    shownRange = range; give = setRange; revise = setRevision;
     const props: TimelineProps = {
       ariaLabel: 'Settle timeline',
-      data: baseData,
+      data: revision === baseData.revision ? baseData : { ...baseData, revision },
       rows: baseRows,
       paint,
       height: 200,
       view,
-      range,
+      ...(!options.own && { range }),
       rangeSnap: options.rangeSnap,
-      onRangeChange: next => { onRangeChange(next); setRange(next); },
-      onRangeSettle,
+      onRangeChange,
+      onRangeSettle: next => { onRangeSettle(next); setRange(next); },
     };
     return <Timeline {...props} />;
   }
@@ -133,7 +135,7 @@ function renderControlled(options: { initialRange?: AxisRange | null; rangeSnap?
   vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 176));
   flush();
   const root = rendered.container.querySelector<HTMLElement>('section[role="region"][tabindex="0"]')!;
-  return { rendered, root, dataCanvas, onRangeChange, onRangeSettle, view: () => capturedView!, range: () => shownRange, setRange: (next: AxisRange | null) => give(next) };
+  return { rendered, root, dataCanvas, onRangeChange, onRangeSettle, view: () => capturedView!, range: () => shownRange, setRange: (next: AxisRange | null) => give(next), setRevision: (next: string) => revise(next) };
 }
 
 describe('Timeline onRangeSettle', () => {
@@ -240,6 +242,75 @@ describe('Timeline onRangeSettle', () => {
       expect(onRangeSettle).not.toHaveBeenCalled();
     },
   );
+
+  it('a range from elsewhere wins over a press that has not moved yet', () => {
+    const { dataCanvas, onRangeChange, onRangeSettle, setRange, range } = renderControlled({ initialRange: [10 * S, 20 * S] });
+    pointer('pointerdown', 50, dataCanvas);
+    act(() => setRange([200 * S, 300 * S]));
+    pointer('pointermove', 100);
+    pointer('pointerup', 100);
+    expect(range()).toEqual([200 * S, 300 * S]);
+    expect(onRangeChange).not.toHaveBeenCalled();
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it('a range from elsewhere wins also when it equals the draft', () => {
+    const { root, onRangeChange, onRangeSettle, setRange } = renderControlled({ initialRange: [10 * S, 20 * S] });
+    shift(root, 'keyDown', 'ArrowRight');
+    const same = onRangeChange.mock.lastCall![0];
+    act(() => setRange(same));
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true });
+    shift(root, 'keyUp', 'ArrowRight');
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it('the held arrow stays with the range after Shift is up: its repeats step it and go to no bar', () => {
+    const { rendered, root, onRangeChange, onRangeSettle } = renderControlled();
+    const said = () => rendered.container.querySelector('[aria-live]')?.textContent;
+    shift(root, 'keyDown', 'ArrowRight');
+    const before = said();
+    shift(root, 'keyUp', 'ShiftLeft', { shiftKey: false });
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true, shiftKey: false });
+    expect(said()).toBe(before);
+    shift(root, 'keyUp', 'ArrowRight', { shiftKey: false });
+    expect(onRangeSettle.mock.calls).toEqual([[onRangeChange.mock.lastCall![0]]]);
+  });
+
+  it.each(['drag', 'key'] as const)('says nothing more when the timeline goes away under a %s', hand => {
+    const { rendered, root, dataCanvas, onRangeChange, onRangeSettle } = renderControlled({ initialRange: [10 * S, 20 * S] });
+    if (hand === 'key') shift(root, 'keyDown', 'ArrowRight');
+    else { pointer('pointerdown', 50, dataCanvas); pointer('pointermove', 100); }
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    rendered.unmount();
+    if (hand === 'key') shift(window, 'keyUp', 'ArrowRight'); else pointer('pointerup', 100);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it.each(['drag', 'key'] as const)('another query ends a %s without a word', hand => {
+    const { root, dataCanvas, onRangeChange, onRangeSettle, setRevision } = renderControlled({ initialRange: [10 * S, 20 * S] });
+    if (hand === 'key') shift(root, 'keyDown', 'ArrowRight');
+    else { pointer('pointerdown', 50, dataCanvas); pointer('pointermove', 100); }
+    act(() => setRevision('two'));
+    if (hand === 'key') { shift(root, 'keyDown', 'ArrowRight', { repeat: true }); shift(root, 'keyUp', 'ArrowRight'); }
+    else { pointer('pointermove', 120); pointer('pointerup', 120); }
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it('without `range` the timeline keeps what was settled, and a cancel goes back to it', () => {
+    const { rendered, dataCanvas, root, onRangeSettle } = renderControlled({ own: true });
+    const chosen = () => rendered.container.querySelector('section[aria-label="선택 요약"]')?.textContent ?? '';
+    pointer('pointerdown', 50, dataCanvas); pointer('pointermove', 140); pointer('pointerup', 140);
+    const settled = chosen();
+    expect(settled).toContain('선택 구간');
+    pointer('pointerdown', 200, dataCanvas); pointer('pointermove', 300);
+    expect(chosen()).not.toBe(settled);
+    fireEvent.keyDown(root, { key: 'Escape', code: 'Escape' });
+    expect(chosen()).toBe(settled);
+    expect(onRangeSettle).toHaveBeenCalledTimes(1);
+  });
 
   it('a step that changes nothing settles nothing', () => {
     const { root, onRangeSettle } = renderControlled({ initialRange: [0, 424 * S] });

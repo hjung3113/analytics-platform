@@ -1604,8 +1604,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
-    /** Ends a drag without giving back what was there before it. */
-    letDragGo: () => view.during(host.letDragGo),
+    /** Ends a drag that picks a range, without a word. */
+    letRangeGo: () => view.during(host.letRangeGo),
     destroy() {
       plotNote?.clear();
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);

@@ -261,20 +261,9 @@ function MccTimeline({
   const setPage = usePlatformSelector(platform => platform.setPage);
   const rawRange = usePageParam(MCC_RANGE_KEY);
   const settledRange = useMemo(() => (rawRange ? parseMccRange(rawRange) : null), [rawRange]);
-  const [rangePreview, setRangePreview] = useState<{ of: string | null; range: AxisRange } | null>(null);
-  if (rangePreview && rangePreview.of !== rawRange) setRangePreview(null);
-  const activeRange = rangePreview?.of === rawRange ? rangePreview.range : settledRange;
-  const handleRangeChange = (next: AxisRange | null) => {
-    if (!next || (settledRange && next[0] === settledRange[0] && next[1] === settledRange[1])) {
-      setRangePreview(null);
-    } else {
-      setRangePreview({ of: rawRange, range: next });
-    }
-  };
   const commitRange = (next: AxisRange | null) => {
-    setRangePreview(null);
     const encoded = next ? formatMccRange(next) : null;
-    if (next && encoded === null) return;
+    if ((next && encoded === null) || encoded === rawRange) return;
     setPage({ [MCC_RANGE_KEY]: encoded });
   };
   const waferOn = basis === 'wafer';
@@ -905,7 +894,7 @@ function MccTimeline({
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
           paint={painted?.paint ?? layers.timeline.paint} toolbarStart={toolbarStart} barActions={barActions} selectionActions={highlightLine}
-          range={activeRange} onRangeChange={handleRangeChange} onRangeSettle={commitRange} rangeSnap="bars"
+          range={settledRange} onRangeSettle={commitRange} rangeSnap="bars"
           onSelectBar={chooseBar}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
     {highlightOpen && <HighlightWindow
