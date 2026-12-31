@@ -451,4 +451,3 @@ it('stays out of the live regions when the page says the words elsewhere', () =>
   expect(screen.getByRole('alert')).toHaveTextContent('spoken words');
   expect(screen.getByText('quiet words')).toBeVisible();
 });
-

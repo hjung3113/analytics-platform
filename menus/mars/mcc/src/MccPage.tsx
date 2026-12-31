@@ -855,7 +855,7 @@ function MccTimeline({
       linksTooLarge: read.tooLarge.length > 0,
       linksChanged: read.changed,
     }).map(({ kind, names }) => ({
-      kind,
+      kind, names,
       action: actionOf[kind],
       text: names.map(name => m(name)).join(' '),
     }));
@@ -870,11 +870,11 @@ function MccTimeline({
   // On the chart the failed bar windows already say that the data changed, with the same button.
   const chartNotices = showWaferNotice ? timelineNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
   const listNotices = listChunkKeys?.length ? noticesOf(listRead) : undefined;
-  const waferAnnouncement = Array.from(new Set(
-    [...chartNotices, ...(highlightOpen ? highlightNotices : []), ...(listNotices ?? [])]
-      .filter(({ kind }) => kind !== 'changed' || !barsChanged)
-      .map(({ text }) => text),
-  )).join(' ');
+  // The one voice of these notices: a maximized panel hides the others, and several can show the same cause. Each cause is said once.
+  const causes = new Set([...(showWaferNotice ? timelineNotices : []), ...(highlightOpen ? highlightNotices : []), ...(listNotices ?? [])]
+    .flatMap(({ names }) => names));
+  if (barsChanged) causes.add('changedChunk');
+  const announcer = <div role="status" className="sr-only">{Array.from(causes, name => m(name)).join(' ')}</div>;
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
@@ -887,7 +887,7 @@ function MccTimeline({
       if (left) focusedControl.current = null;
     }}>
     {currentLineView.status === 'refused' ? (
-      <span role={currentLineView.line.off ? 'status' : undefined}>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+      <span role={showWaferNotice || highlightOpen ? undefined : 'status'}>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
     ) : currentLineView.count === 0 ? (
       <span role="status">{currentLineLabel} · {
         currentLineView.status === 'reading' ? m('highlightLoading')
@@ -989,7 +989,7 @@ function MccTimeline({
     [chooseBar, jumpToBar],
   );
   const clearPanelRange = useCallback(() => commitRange(null), [commitRange]);
-  if (loading && !compareOpen && !listOpen && !scatterOpen) return <>{status}<LoadingBlock /></>;
+  if (loading && !compareOpen && !listOpen && !scatterOpen) return <>{status}{announcer}<LoadingBlock /></>;
   const chart = <MccChart home={setChartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
     renderTimeline={pending => loading ? <LoadingBlock /> : noMotions
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
@@ -1032,7 +1032,7 @@ function MccTimeline({
       const first = windows[0];
       return <div key={id}>
         {first.response.message === 'chunk_version_changed'
-          ? <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
+          ? <StateMessage compact tone="warning" live={false} icon={<TriangleAlert className="size-4" aria-hidden />}
               title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />
           : <OutcomeView compact response={first.response} onRetry={() => windows.forEach(({ key }) => retry(key))}>
               {() => null}
@@ -1050,8 +1050,7 @@ function MccTimeline({
   </MccChart>;
   return <>
     {status}
-    {/* The one voice of the wafer read notices: a panel can be hidden by a maximized one, and two can show the same failure. */}
-    <div role="status" className="sr-only">{waferAnnouncement}</div>
+    {announcer}
     <DeclaredWorkspace {...declaredWorkspace({
       key: 'mcc-timeline', label: MCC_MESSAGES.timeline, mode: 'fit',
       primary: 'timeline', roles: { timeline: { title: MCC_MESSAGES.timeline, render: () => chart } },

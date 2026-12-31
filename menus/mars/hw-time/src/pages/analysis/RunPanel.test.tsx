@@ -69,7 +69,7 @@ it('recounts the same daily domain after the panel equipment filter', async () =
   expect(bars().series[1]!.points).toEqual([['09-19', 0], ['09-20', 1]]);
 });
 
-it('keeps the HW Time Run scatter description in the docked panel head', async () => {
+it('keeps the tools and the description of the Run scatter in its own body', async () => {
   await preloadWorkspaceEngines();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const runs: HwTimeRuns = {
@@ -94,9 +94,8 @@ it('keeps the HW Time Run scatter description in the docked panel head', async (
   });
   const { container } = render(<I18nProvider><PanelWorkspace {...spec} /></I18nProvider>);
   await screen.findByRole('tab', { name: '실행 산점도' });
-  const head = container.querySelector('.dv-tabs-and-actions-container');
-  expect(head).not.toBeNull();
-  const descButton = within(head as HTMLElement).getByRole('button', { name: '차트 설명' });
-  expect(descButton).toBeTruthy();
-  expect(head!.querySelector('[data-dock-chart-head] [role="toolbar"]')).not.toBeNull();
+  const head = container.querySelector<HTMLElement>('.dv-tabs-and-actions-container')!;
+  expect(await screen.findByRole('button', { name: '차트 설명' })).toBeTruthy();
+  expect(head.querySelector('[role="toolbar"]')).toBeNull();
+  expect(within(head).queryByRole('button', { name: '차트 설명' })).toBeNull();
 });

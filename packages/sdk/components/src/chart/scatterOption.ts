@@ -58,8 +58,11 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     return { point, group };
   });
   const groups = [...groupByKey.values()];
-  if (groups.length > 4 && groups.slice(4).some(g => g.color === undefined)) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
-  const legend = groups.map((g, i) => ({ label: g.label, color: g.color ?? (i > 3 ? 'chart-remainder' as const : itemAt(fills, i)), ...(g.soft && { soft: true }), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
+  const timeView = isTimeScatter(spec) ? spec.timeView : undefined;
+  // A scatter under a Timeline keeps every colour the Timeline draws. Any other scatter tells at most four groups apart.
+  const declared = (g: { color?: ThemeColorToken }, i: number) => i > 3 && !timeView ? undefined : g.color;
+  if (groups.some((g, i) => i > 3 && !declared(g, i))) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
+  const legend = groups.map((g, i) => ({ label: g.label, color: declared(g, i) ?? (i > 3 ? 'chart-remainder' as const : itemAt(fills, i)), ...(g.soft && { soft: true }), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const xNumber = timed ? exactTime : valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
   const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
   const xText = (v: number | null) => v === null ? unknown : valueWithUnit(xNumber(v), spec.xUnit);
@@ -98,7 +101,6 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     return min <= max ? bounds('y', { min, max }) : undefined;
   });
   const plottedCount = plotted.reduce((sum, group) => sum + group.length, 0);
-  const timeView = isTimeScatter(spec) ? spec.timeView : undefined;
   return {
     rows, total: 0, empty: !plotted.some(g => g.length),
     summary: formatText(CHART_MESSAGES.chartScatterSummary, lang, {

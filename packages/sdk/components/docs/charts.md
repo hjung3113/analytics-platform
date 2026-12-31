@@ -179,7 +179,7 @@ const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' 
 - 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
 - 시간 축 산점도(`TimeScatterSpec`)는 `timeView: view`를 넘기면 React 렌더링 없이 멈춘 뒤의 기간을 따른다. 전체 기간 띠의 창을 끌 때는 움직이는 기간을 따른다. 휠을 한 눈금만 돌리면 밝기를 유지한다. 옛 기간을 그리는 상태가 이어지면 투명도가 0.4로 낮아진다. 동작 줄이기를 켜면 전환 효과 없이 밝기가 바뀐다.
 - 산점도와 시간선의 왼쪽과 폭이 같으면 두 플롯에서 같은 시각이 같은 가로 위치에 놓인다. 눈금 글의 가운데를 눈금선에 맞춘다. 플롯이 캔버스 오른쪽 끝에 닿아 마지막 글이 잘릴 때만 글의 오른쪽 끝을 눈금선에 맞춘다. 시간선이 있으면 산점도 플롯 위의 휠(`time.zoom`·`both.zoom`·`time.pan`, 개인 `chartKeys` 포함)로 같은 보기를 움직인다. 두 차트에서 이어서 돌린 휠은 한 걸음으로 되돌린다. 세로축, 표·CSV·요약은 모든 점을 기준으로 한다.
-- `ScatterSpec`에 `onSelectedChange`를 주면(`markSelection` 없을 때) `selectedId`만 선택 주인이며 Brush를 제공하지 않고 초기화는 `null`을 알린다. 단독 패널 산점도가 패널 머리에 도구를 올릴 때 설명·힌트는 머리 설명 자리에, `metricVersion`은 바닥글에 남는다.
+- `ScatterSpec`에 `onSelectedChange`를 주면(`markSelection` 없을 때) `selectedId`만 선택 주인이며 Brush를 제공하지 않고 초기화는 `null`을 알린다. `timeView`가 있는 산점도는 패널에 혼자 있으면 도구와 설명·힌트를 패널 머리에, `metricVersion`을 바닥글에 두고, 묶음이 다섯 이상이어도 선언한 색을 지킨다.
 - 다른 화면 요소에서 막대를 찾아갈 때는 `view.revealBar(id)`를 쓴다. 특정 행의 복사본을 찾으려면 `{ row: rowId }`를 준다. 단추를 누를 때마다 되돌리기 한 걸음을 남기려면 `{ by: 'person', step: true }`를 준다. 읽지 못한 막대를 고르면 선택 요약에 그 상태를 표시한다. [행 위치 복원](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#행-위치-복원).
 - 다른 차트의 휠을 이으려면 `view.set(next, { by: 'person', run: 'wheel' })`을 쓴다. 다음 휠에 쓸 보기는 그리기 전에도 `view.get()`으로 읽을 수 있다.
 - `leastSpan`(ms)은 보기가 가장 짧아질 수 있는 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. `view.set`으로 더 짧은 시간을 주면 가운데를 지키며 이만큼 넓힌다. 기본은 1ms다.

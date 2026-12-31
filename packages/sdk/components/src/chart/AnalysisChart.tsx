@@ -866,8 +866,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     </>} />;
   const emptyBody = empty ? (p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? m('chartNoData')}</p>) : null;
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
-  // A scatter alone in its panel gives its tools to the head of the panel, as a Chart Frame does.
-  const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: spec.kind === 'scatter' && chrome === 'standard' });
+  // A scatter that shares its time axis with a Timeline stands in its panel as the Timeline does: alone there, its tools go to the head.
+  const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: timeView !== undefined && chrome === 'standard' });
   const docked = !preview && Boolean(dockHead?.toolbar);
   if (!rendered) return null;
   /** zrender keeps its last hovered cell when the pointer leaves the canvas, so a return to that cell sends `mousemove` and no `mouseover` (#4531). */

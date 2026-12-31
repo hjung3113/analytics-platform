@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec, type TimeScatterSpec } from '../AnalysisChart';
+import { TimelineViewStore } from '../timeline/timelineView';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
@@ -128,7 +129,7 @@ describe('AnalysisChart scatter', () => {
     expect(boxB()).toBeChecked();
   });
 
-  it('portals description into dockHead.description and keeps metricVersion when solo scatter docks into panel head', async () => {
+  it.each([true, false])('gives its tools, description and version to the panel head only when it shares a Timeline view (%s)', async paired => {
     const DockHost = ({ children }: { children: React.ReactNode }) => {
       const desc = useDockChartSlot('p1', 'description');
       const toolbar = useDockChartSlot('p1', 'toolbar');
@@ -155,7 +156,7 @@ describe('AnalysisChart scatter', () => {
               unit="s"
               size="fill"
               spec={{
-                kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+                kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xType: 'time', ...(paired && { timeView: new TimelineViewStore() }),
                 points: [{ id: 'a', x: 1, y: 2, group: 'A' }],
               }}
             />
@@ -166,24 +167,28 @@ describe('AnalysisChart scatter', () => {
     await screen.findByRole('img');
     const dockDesc = screen.getByTestId('dock-desc');
     const dockToolbar = screen.getByTestId('dock-toolbar');
-    expect(within(dockToolbar).getByRole('toolbar')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '차트 설명' })).toBeTruthy();
+    expect(screen.getByText(/v2/)).toBeTruthy();
+    expect(within(dockToolbar).queryByRole('toolbar') !== null).toBe(paired);
+    if (!paired) { expect(dockDesc).toBeEmptyDOMElement(); return; }
     expect(within(dockDesc).getByRole('button', { name: '차트 설명' })).toBeTruthy();
     expect(dockDesc.textContent).toContain('Runs in selected window');
     expect(screen.getByText(/v2/)).toBeTruthy();
   });
 
-  it('keeps explicit group colors past four scatter groups without diagnostic', async () => {
+  it.each([true, false])('keeps the declared colour of a fifth group only when the scatter shares a Timeline view (%s)', async paired => {
     const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
     const tokens = ['chart-series-1', 'chart-series-2', 'chart-series-5', 'chart-series-4', 'chart-series-3'] as const;
-    mount({
-      kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's', density: 'quiet',
+    const spec: TimeScatterSpec = {
+      kind: 'scatter', xType: 'time', ...(paired && { timeView: new TimelineViewStore() }), xLabel: 'Time', yLabel: 'Length', density: 'quiet',
       groups: tokens.map((color, i) => ({ id: String(i), label: `G${i}`, color })),
       points: tokens.map((_, i) => ({ id: `p${i}`, group: String(i), x: i + 1, y: i + 1 })),
-    });
+    };
+    render(<I18nProvider><AnalysisChart chartId="five" title="Five" unit="s" metricVersion="1" spec={spec} /></I18nProvider>);
     await screen.findByRole('img');
     const option = plot.option as { series: { data: { itemStyle: { color: string } }[] }[] };
-    expect(option.series[4]?.data[0]?.itemStyle.color).toBe(readColorToken('chart-series-3'));
-    expect(diagnostic).not.toHaveBeenCalled();
+    expect(option.series[4]?.data[0]?.itemStyle.color).toBe(readColorToken(paired ? 'chart-series-3' : 'chart-remainder'));
+    expect(diagnostic).toHaveBeenCalledTimes(paired ? 0 : 1);
   });
 });
 
