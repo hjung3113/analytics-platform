@@ -579,7 +579,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               className={cn(
                 'group/line relative flex min-h-8 flex-wrap items-start gap-x-1 py-1 pl-5 pr-1 text-xs hover:bg-surface-row-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
                 row.dragging && '[&>*]:opacity-50',
-                row.insertion && 'border-t-2 border-border-selected',
+                row.insertion === 'before' && 'border-t-2 border-border-selected', row.insertion === 'after' && 'border-b-2 border-border-selected',
               )}>
               <span aria-hidden data-grip title={m('highlightReorder')}
                 ref={row.handleProps.ref} onPointerDown={row.handleProps.onPointerDown}

@@ -3648,6 +3648,7 @@ it.each([false, true])('C6: resize during an active press retires hover (dragged
   vi.spyOn(moving, 'createTimelineMoving').mockReturnValue(planner);
   const view = new TimelineViewStore({ time: [1000, time[1] - 1000], rowHeight: 4 });
   shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count),
+    paint: { ...paint, colorOf: new Map([[dense.key, new Uint8Array(count)]]) },
     view, gestureOf: dragged ? (_, part) => part === 'plot' ? 'time.pan' : undefined : undefined,
     describeBar: id => id, describeBarAsName: true });
   act(() => { vi.advanceTimersByTime(10); }); flush();
