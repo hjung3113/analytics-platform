@@ -1414,7 +1414,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
 
     const firstNewRow = await screen.findByRole('button', { name: /네 번째 VOC/ });
 
-    expect(screen.queryByRole('button', { name: '더 불러오기' })).toBeNull();
+    expect(loadMore).not.toBeInTheDocument();
     expect(document.activeElement).toBe(firstNewRow);
   });
 

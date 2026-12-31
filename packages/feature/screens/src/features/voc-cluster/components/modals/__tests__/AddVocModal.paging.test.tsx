@@ -70,10 +70,10 @@ describe('AddVocModal paging control (#5131)', () => {
       expect(document.activeElement === done).toBe(true);
       expect(document.activeElement === screen.getByTestId(`add-voc-add-${candidateId}`)).toBe(false);
       act(() => { more.blur(); });
-      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
+      expect(more.isConnected).toBe(false);
     } else {
       expect(done === null).toBe(true);
-      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
+      expect(more.isConnected).toBe(false);
     }
   });
 });

@@ -87,13 +87,13 @@ type EditFormValues = EditDescriptionRequest & {
 };
 
 // The request rule, for the form only: a title the reporter did not change is neither checked nor sent (#5131).
-// Changed means: different from the title the form was filled with, not from the latest read, which can be newer. A
+// Changed means: different from the title the form was filled with. A
 // stored title of spaces or with padding then stays as it is and does not block an edit of the description or the
 // attachments. A title changed to spaces is still refused here and on the server.
-function editFormResolver(filledTitle: React.RefObject<string>): Resolver<EditFormValues> {
+function editFormResolver(filledTitle: string): Resolver<EditFormValues> {
   const request = zodResolver(editDescriptionRequestSchema);
   return (values, context, options) =>
-    request(values.title === filledTitle.current ? { ...values, title: undefined } : values, context, options);
+    request(values.title === filledTitle ? { ...values, title: undefined } : values, context, options);
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -121,12 +121,15 @@ export function EditDescriptionModal({
   const [attachmentIds, setAttachmentIds] = React.useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
 
-  const filledTitle = React.useRef(voc.title);
+  // One opening edits one record as it was read then: what the fields are filled with, whether the title changed and the
+  // version the save is checked against all come from `base`. A newer read of the same VOC changes none of them, so it
+  // neither clears a draft nor lets it overwrite the newer save. Only «다시 불러오기» replaces `base`, with the fields.
+  const [base, setBase] = React.useState(voc);
   const form = useForm<EditFormValues>({
-    resolver: editFormResolver(filledTitle),
+    resolver: editFormResolver(base.title),
     defaultValues: {
-      title: voc.title,
-      description_rich_content: voc.description_rich_content as TipTapDoc,
+      title: base.title,
+      description_rich_content: base.description_rich_content as TipTapDoc,
       // PLAN-22 C7b: wire shape renamed `attachments` → `attachment_ids`.
       attachment_ids: [],
     },
@@ -139,30 +142,9 @@ export function EditDescriptionModal({
   // access to trigger re-renders when isDirty flips.
   const { isDirty } = form.formState;
 
-  // REV-2 #8: do NOT auto-reset the form when voc.updated_at changes.
-  // A stale_write refetch lands while the user may still be typing — auto-reset
-  // would clobber their edits. Instead, only reset when voc.id changes (the
-  // modal is being reused for a different VOC entirely) and otherwise leave
-  // the user's in-progress edits intact. The stale_write toast carries a
-  // "다시 불러오기" action that explicitly resets the form to the refreshed
-  // VOC defaults (handleReloadFromVoc, below).
-  // Keep the latest voc in a ref so the toast action button (created inside
-  // mutation.onError, which runs outside the React render lifecycle) always
-  // resets to the most recently refetched defaults.
+  // The latest read, only for the reload action (created inside mutation.onError, outside the render lifecycle).
   const vocRef = React.useRef(voc);
   vocRef.current = voc;
-
-  React.useEffect(() => {
-    filledTitle.current = voc.title;
-    form.reset({
-      title: voc.title,
-      description_rich_content: voc.description_rich_content as TipTapDoc,
-      // PLAN-22 C7b: wire shape renamed `attachments` → `attachment_ids`.
-      attachment_ids: [],
-    });
-    // Intentionally only voc.id — updated_at change must NOT auto-reset.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the modal hosts a different VOC (REV-2 #8): voc.title/description_rich_content as dependencies would clobber in-progress edits on a same-ID refetch
-  }, [voc.id]);
 
   // REV-3 Cluster W: the 다시 불러오기 action must AWAIT a refetch before
   // resetting the form. The prior implementation reset from `vocRef.current`,
@@ -178,7 +160,7 @@ export function EditDescriptionModal({
     }
     const cached = queryClient.getQueryData<EditDescriptionModalVoc>(vocDetailQueryKey(voc.id));
     const fresh = cached ?? vocRef.current;
-    filledTitle.current = fresh.title;
+    setBase(fresh);
     form.reset({
       title: fresh.title,
       description_rich_content: fresh.description_rich_content as TipTapDoc,
@@ -252,7 +234,7 @@ export function EditDescriptionModal({
     mutation.mutate(
       {
         vocId: voc.id,
-        ifMatch: voc.updated_at,
+        ifMatch: base.updated_at,
         body,
       },
       {
@@ -280,7 +262,7 @@ export function EditDescriptionModal({
             return;
           }
           // REV-1 #8 + REV-2 #8: stale_write — invalidate ['voc', id] so the
-          // detail query refetches with the new updated_at (If-Match baseline).
+          // detail query refetches. A second save of the same draft is refused again until the reload.
           // The modal does NOT auto-reset; the toast carries a "다시 불러오기"
           // action so user edits made between the 409 and the refetch aren't
           // clobbered. The user clicks the action when they're ready to

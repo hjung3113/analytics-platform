@@ -159,10 +159,10 @@ describe('TaskBoardColumn paging control (#5131)', () => {
       expect(done).toHaveAttribute('aria-disabled', 'true');
       expect(document.activeElement === done).toBe(true);
       act(() => { more.blur(); });
-      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
+      expect(more.isConnected).toBe(false);
     } else {
       expect(done === null).toBe(true);
-      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
+      expect(more.isConnected).toBe(false);
     }
   });
 });

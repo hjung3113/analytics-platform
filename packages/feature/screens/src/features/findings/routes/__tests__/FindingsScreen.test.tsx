@@ -743,7 +743,7 @@ describe('FindingsScreen under a host seam', () => {
       expect(more).not.toBeInTheDocument();
       expect(search).toHaveFocus();
     } else {
-      // With focus it stays, unavailable and saying everything is loaded, until focus leaves it (#5131).
+      // With focus it stays, unavailable under the same name, until focus leaves it (#5131).
       const done = screen.getByRole('button', { name: '더 불러오기' });
       expect(done === more).toBe(true);
       expect(done).toHaveAttribute('aria-disabled', 'true');

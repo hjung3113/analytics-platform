@@ -26,6 +26,8 @@ export function DescriptionSection({
 }: DescriptionSectionProps): React.ReactElement {
   const empty = isTipTapDocStructurallyEmpty(voc.description_rich_content);
   const [modalOpen, setModalOpen] = React.useState(false);
+  // Each opening is a new form over the record as it is read now.
+  const [opening, setOpening] = React.useState(0);
 
   return (
     <div className="mt-8">
@@ -57,12 +59,15 @@ export function DescriptionSection({
         <>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setOpening((n) => n + 1);
+              setModalOpen(true);
+            }}
             className="mt-2 text-xs text-text-muted underline hover:text-text-primary transition-colors"
           >
             설명 수정
           </button>
-          <EditDescriptionModal voc={voc} open={modalOpen} onClose={() => setModalOpen(false)} />
+          <EditDescriptionModal key={`${voc.id}:${opening}`} voc={voc} open={modalOpen} onClose={() => setModalOpen(false)} />
         </>
       )}
     </div>

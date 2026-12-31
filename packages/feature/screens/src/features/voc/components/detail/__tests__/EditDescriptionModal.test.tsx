@@ -207,6 +207,8 @@ describe('<EditDescriptionModal>', () => {
 
     expect(mutate).toHaveBeenCalledTimes(1);
     const body: unknown = mutate.mock.calls[0]?.[0].body;
+    // The save is checked against the record the form was filled from, so it cannot overwrite the newer one.
+    expect(mutate.mock.calls[0]?.[0].ifMatch).toBe(VOC.updated_at);
     if (sent) expect(body).toHaveProperty('title', sent);
     else expect(body).not.toHaveProperty('title');
   });

@@ -47,7 +47,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     expect(document.activeElement === screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore })).toBe(true);
   });
 
-  it('keeps the focused button after the last page, unavailable and saying everything is loaded, until focus leaves it', () => {
+  it('keeps the focused button after the last page, unavailable under the same name, until focus leaves it, and then keeps its place', () => {
     const onLoadMore = vi.fn();
     const tree = (props: Props) => (
       <>
@@ -73,19 +73,30 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     // Tabbing away: the next control takes focus, and the control leaves with it.
     const next = screen.getByRole('button', { name: 'outside' });
+    const footer = button.parentElement;
+    const before = footer?.previousElementSibling ?? null;
     act(() => { next.focus(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(button.isConnected).toBe(false);
+    // Its place stays, empty: a press takes focus at pointer down, so nothing may move then.
+    expect(before?.nextElementSibling).toHaveAttribute('aria-hidden', 'true');
+    expect(before?.nextElementSibling?.textContent).toBe('');
+    // The place is given back when there is a page to ask for again, and does not come back by itself.
+    view.rerender(tree({ hasMore: true, loadingMore: false, onLoadMore }));
+    expect(screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore })).toBeEnabled();
+    view.rerender(tree({ hasMore: false, loadingMore: false, onLoadMore }));
+    expect(before?.nextElementSibling ?? null).toBeNull();
     expect(document.activeElement === next).toBe(true);
   });
 
   it('leaves at once after the last page when it has no focus', () => {
     const view = render(list(['a', 'b'], { hasMore: true, loadingMore: false, onLoadMore: vi.fn() }));
+    const button = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(document.activeElement === document.body).toBe(true);
 
     view.rerender(list(['a', 'b', 'c'], { hasMore: false, loadingMore: false, onLoadMore: vi.fn() }));
 
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(button.isConnected).toBe(false);
+    expect(view.container.querySelector('[aria-hidden="true"]')).toBeNull();
     expect(document.activeElement === document.body).toBe(true);
   });
 
@@ -111,7 +122,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     // A real departure still ends it.
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(done.isConnected).toBe(false);
     expect(document.activeElement === document.body).toBe(true);
   });
 
@@ -137,7 +148,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     const done = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(document.activeElement === done).toBe(true);
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(done.isConnected).toBe(false);
   });
 
   it.each([
@@ -156,12 +167,13 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore }).focus();
     fireEvent.click(screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore }));
     move(screen.getByRole('button', { name: 'outside' }));
+    const more = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     const target = document.activeElement;
     expect(target === screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore })).toBe(false);
 
     view.rerender(tree(['a', 'c'], false, false));
 
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(more.isConnected).toBe(false);
     expect(document.activeElement === target).toBe(true);
   });
 
@@ -243,7 +255,7 @@ describe('ListLoadMore under a replaced query (#5131)', () => {
     expect(document.activeElement === screen.getByText('b2')).toBe(false);
 
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
+    expect(done.isConnected).toBe(false);
 
     await act(async () => { secondPage.resolve({ items: ['a2'] }); await secondPage.promise; });
     client.clear();
