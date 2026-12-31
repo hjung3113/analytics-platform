@@ -763,7 +763,9 @@ function MccTimeline({
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : linkChanged ? m('changedChunk')
     : wafer.lost.length > 0 ? m('waferLinksFailed') : null;
-  const waferNotice = showWaferNotice ? waferProblem : null;
+  // The failed bar windows already say that the data changed, with the same button.
+  const saidByBars = barsChanged && !linkRefused && linkChanged && visits.status !== 'visits-failed' && wafer.retryable.length === 0;
+  const waferNotice = showWaferNotice && !saidByBars ? waferProblem : null;
   const recovery = waferRecoveryActions({
     denied: linkRefused,
     visitsFailed: visits.status === 'visits-failed',

@@ -1887,6 +1887,24 @@ it('keeps a selected-bar-only refusal silent on module rows until the highlight 
   closeHighlightMenu();
 });
 
+it('says once that the data changed when both bar and link windows changed version', async () => {
+  const second = '2026-09-25T10:00:00', changed = { ...answer('error'), message: 'chunk_version_changed' };
+  let linksAsked = false;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    const { from } = req.params as MccBarsParams;
+    if (req.endpoint === 'mcc.bars') return from === second ? changed : fixture(req);
+    linksAsked = true;
+    return from === FROM ? changed : good(chunkLinks(from));
+  }, [EQ], { basis: 'wafer' });
+  await wait(() => expect(linksAsked).toBe(true));
+  await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  await wait(() => expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1));
+  expect(host.textContent?.split('일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(2);
+});
+
 it('propagates a cached link version change to another chunk menu while keeping Module active', async () => {
   const firstChunk = FROM;
   const secondChunk = '2026-09-25T10:00:00';

@@ -3,7 +3,7 @@ import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
-import { clearGutterName } from '../gutterName';
+import { clearGutterName, showGutterName } from '../gutterName';
 import { timeWheelAction } from '../input/chartActions';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
@@ -164,6 +164,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const values = createRowValueColumn();
   let valueLabels: { row: number; top: number }[] | undefined;
   let pointedRow: number | undefined;
+  /** Where the pointer last asked for a name, until it leaves or the rows scroll. */
+  let namedPoint: { clientX: number; clientY: number } | null = null, titledBy = first.nameOf;
   const activeLabels = () => state.rowPresentation?.restingNames !== undefined;
   const ticksFor = (time: AxisRange, width: number) => state.ticks
     ? namedTicks(state.ticks(time, width), time) : timelineTicks(time, width, state.formatTick);
@@ -538,7 +540,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const key = `${gutter}|${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`;
     if (key === named && namedBy === state.nameOf && restingBy === quiet && namedNotes === notes && showValues === Boolean(valueLabels)) return;
     const namesChanged = namedBy !== state.nameOf;
-    if (namesChanged) clearGutterName(canvas);
     named = key; namedBy = state.nameOf; restingBy = quiet; namedNotes = notes;
     const visibleHeadings = grouped ? allPlaces.slice(hStart, hEnd) : [];
     valueLabels = showValues ? [...visibleHeadings] : undefined;
@@ -978,7 +979,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
-      drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; values.clear(); publishOverviewFrame();
+      drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; namedPoint = null; values.clear(); publishOverviewFrame();
     }, drawMarks, drawSelection, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
     press: (x, y) => {
@@ -1004,6 +1005,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (!drawn) return;
       shown = { ...shown, time: host.savedTime(), topRowId: shown.topRowId ?? drawn.layout.rows[0]?.id ?? null };
       paintMarkFrame(frame);
+      if (titledBy !== state.nameOf) { titledBy = state.nameOf; titleAtPointer(); }
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown, frame.view);
     },
@@ -1246,6 +1248,37 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // It follows its bar and its row, whose name can be another, and may be gone.
     sayFocus();
   }
+  function nameAt(clientX: number, clientY: number) {
+    if (!drawn) return null;
+    const bounds = canvas.getBoundingClientRect();
+    const x = clientX - bounds.left, localY = clientY - bounds.top;
+    if (x < 0 || x >= drawn.raster.origin / drawn.frame.dpr || localY < 0 || localY >= drawn.frame.height) return null;
+    const offset = look(); if (offset === null) return null;
+    const y = localY + offset;
+    let low = 0, high = drawn.headings.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
+    const heading = drawn.headings[low];
+    if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
+    const dense = activeLabels();
+    const resting = dense ? gutterLabelAt(x, localY, drawn.frame, drawn.raster) : undefined;
+    const active = dense && x < drawn.raster.origin / drawn.frame.dpr - DENSE_NAME_LEADER_WIDTH ? resting?.row ?? values.activeNameAt(localY) : undefined;
+    const row = dense ? active ?? rowAtPixel(localY, drawn.frame)
+      : Math.floor(y / drawn.frame.rowHeight);
+    const whole = drawn.layout.rows[row]?.label;
+    if (dense && whole !== undefined) {
+      const value = active !== undefined && !resting ? rowValueText(drawn.rowValues, drawn.layout.rows[row]?.id ?? '') : undefined;
+      return { name: [whole, resting?.text, value].filter(Boolean).join(' · ') };
+    }
+    const id = drawn.layout.rows[row]?.id;
+    const note = id === undefined ? undefined : namedNotes?.get(id);
+    if (whole !== undefined && note) return { name: `${whole} · ${note}` };
+    return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+  }
+  function titleAtPointer() {
+    const hit = namedPoint && nameAt(namedPoint.clientX, namedPoint.clientY);
+    showGutterName(canvas, hit?.name, hit?.drawn);
+    return hit;
+  }
   publishPaletteColors(host.paletteColor);
   return {
     overview: {
@@ -1276,7 +1309,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       view.during(() => update(next)); host.drawNow();
       if (!drawn) forgetNames();
     },
-    drawsFor: (other: TimelineView) => storeOf(other) === view,
+    /** Whether it was made for this view. It goes on with a copy once another timeline takes the view over. */
+    madeFor: (other: TimelineView) => other === initialView,
     goBack,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
@@ -1396,37 +1430,17 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (row !== pointedRow) { pointedRow = row; host.schedule(false); }
     },
     clearPointedRow() {
+      namedPoint = null;
       if (pointedRow !== undefined) {
         pointedRow = undefined;
         values.clearActive();
         host.schedule(false);
       }
     },
-    nameAt(clientX: number, clientY: number) {
-      if (!drawn) return null;
-      const bounds = canvas.getBoundingClientRect();
-      const x = clientX - bounds.left, localY = clientY - bounds.top;
-      if (x < 0 || x >= drawn.raster.origin / drawn.frame.dpr || localY < 0 || localY >= drawn.frame.height) return null;
-      const offset = look(); if (offset === null) return null;
-      const y = localY + offset;
-      let low = 0, high = drawn.headings.length;
-      while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
-      const heading = drawn.headings[low];
-      if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
-      const dense = activeLabels();
-      const resting = dense ? gutterLabelAt(x, localY, drawn.frame, drawn.raster) : undefined;
-      const active = dense && x < drawn.raster.origin / drawn.frame.dpr - DENSE_NAME_LEADER_WIDTH ? resting?.row ?? values.activeNameAt(localY) : undefined;
-      const row = dense ? active ?? rowAtPixel(localY, drawn.frame)
-        : Math.floor(y / drawn.frame.rowHeight);
-      const whole = drawn.layout.rows[row]?.label;
-      if (dense && whole !== undefined) {
-        const value = active !== undefined && !resting ? rowValueText(drawn.rowValues, drawn.layout.rows[row]?.id ?? '') : undefined;
-        return { name: [whole, resting?.text, value].filter(Boolean).join(' · ') };
-      }
-      const id = drawn.layout.rows[row]?.id;
-      const note = id === undefined ? undefined : namedNotes?.get(id);
-      if (whole !== undefined && note) return { name: `${whole} · ${note}` };
-      return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+    /** The name of the row under the pointer; the title keeps to it while the rows change under a pointer at rest. */
+    pointName(clientX: number, clientY: number) {
+      namedPoint = { clientX, clientY };
+      return titleAtPointer();
     },
     mark: {
       read: () => view.mark,
@@ -1441,7 +1455,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.
       owner?.detach();
-      focus = chosen = null; drawnHeadings = []; sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
+      focus = chosen = null; drawnHeadings = []; namedPoint = null; clearGutterName(canvas); sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
     },
   };
 }

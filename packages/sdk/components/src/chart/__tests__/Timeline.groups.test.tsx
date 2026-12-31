@@ -3729,7 +3729,7 @@ describe('words of the last picture', () => {
     fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
     expect(canvas().title).toBe(long);
     rerender(tree({ rows: renamed('New') }));
-    expect(canvas().title).toBe('');
+    expect(canvas().title).not.toContain('PM1');
     fireEvent.pointerMove(canvas(), { clientX: 61, clientY: 12 });
     expect(canvas().title).not.toContain('PM1');
     expect(region().textContent).not.toContain(long);
@@ -3765,5 +3765,49 @@ describe('words of the last picture', () => {
     expect(region().textContent).not.toContain(long);
     flush();
     expect(names().map(({ name }) => name)).toContain('New');
+  });
+
+  it('a view that another timeline took over is left alone when the first one only renames a row', () => {
+    const view = new TimelineViewStore();
+    const far: TimelineData = { revision: 'far', domain: [500 * S, 900 * S], chunks: [{ ...chunk, from: 500 * S, to: 900 * S }] };
+    const both = (label: string) => <I18nProvider>
+      <Timeline ariaLabel="First" data={data} rows={renamed(label)} paint={paint} view={view} />
+      <Timeline ariaLabel="Second" data={far} rows={plain} paint={paint} view={view} />
+    </I18nProvider>;
+    const { rerender } = render(both('PM1')); flush();
+    act(() => { view.set({ time: [600 * S, 610 * S] }); }); flush();
+    expect(view.get().time).toEqual([600 * S, 610 * S]);
+    rerender(both('New')); flush();
+    expect(view.get().time).toEqual([600 * S, 610 * S]);
+  });
+
+  it('two timelines that swap their views in one commit leave the time of each view alone', () => {
+    const view = new TimelineViewStore();
+    const far: TimelineData = { revision: 'far', domain: [500 * S, 900 * S], chunks: [{ ...chunk, from: 500 * S, to: 900 * S }] };
+    const other = new TimelineViewStore();
+    const both = (label: string, swapped: boolean) => <I18nProvider>
+      <Timeline ariaLabel="First" data={swapped ? far : data} rows={renamed(label)} paint={paint} view={swapped ? other : view} />
+      <Timeline ariaLabel="Second" data={swapped ? data : far} rows={plain} paint={paint} view={swapped ? view : other} />
+    </I18nProvider>;
+    const { rerender } = render(both('PM1', false)); flush();
+    act(() => { other.set({ time: [600 * S, 610 * S] }); }); flush();
+    rerender(both('New', true)); flush();
+    expect(other.get().time).toEqual([600 * S, 610 * S]);
+    expect(view.get().time).toBeNull();
+  });
+
+  it('a title goes with its view, and stays while its row does', () => {
+    const { rerender } = shown({ rows: renamed(long), view: new TimelineViewStore() });
+    const other = plain.rows.map(row => row.id === 'pm1' ? { ...row, label: long } : row.id === 'll2' ? { ...row, label: 'LL2 new' } : row);
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    const view = new TimelineViewStore();
+    rerender(tree({ rows: renamed('New'), view }));
+    expect(canvas().title).toBe('');
+    flush();
+    rerender(tree({ rows: renamed(long), view }));
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    expect(canvas().title).toBe(long);
+    rerender(tree({ rows: { ...plain, rows: other }, view }));
+    expect(canvas().title).toBe(long);
   });
 });

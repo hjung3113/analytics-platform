@@ -21,7 +21,7 @@ import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartS
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
-import { clearGutterName, showGutterName } from './gutterName';
+import { clearGutterName } from './gutterName';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { VIEW_UNDO_BINDING } from './input/chartBinding';
@@ -331,12 +331,6 @@ export function Timeline(props: TimelineProps) {
     for (const [index, row] of layout.rows.entries()) byId.set(row.id, index);
     return byId;
   }, [layout.rows]);
-  const rawRowById = useMemo(() => {
-    if (!fold) return null;
-    const byId = new Map<string, number>();
-    for (const [index, row] of rows.rows.entries()) byId.set(row.id, index);
-    return byId;
-  }, [fold, rows.rows]);
   /** The chunk of a reported bar as it is laid out now, or `undefined` once another chunk draws the bar or its data is gone. */
   const laidOut = ({ chunk, bar }: TimelineBar) => {
     const part = layout.chunks.find(entry => entry.chunk === chunk);
@@ -450,18 +444,11 @@ export function Timeline(props: TimelineProps) {
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label, ...values].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
   }
-  function describeTarget(target: TimelineBarTarget, allowFoldedDrawn = false): string | null {
+  function describeTarget(target: TimelineBarTarget): string | null {
     const row = liveRowOf(target, target.revision);
-    if (row !== null) {
-      const place: BarPlace = { chunk: target.chunk, bar: target.bar, row };
-      return describe(place, givenAt(place), [target.chosenRow.id]);
-    }
-    // Between frames, a pointer hover on a child row that just folded still points at that drawn row until the next frame paints.
-    if (!allowFoldedDrawn || !fold || !rawRowById || target.revision !== data.revision || !laidOut(target)) return null;
-    const rawRow = rawRowById.get(target.chosenRow.id);
-    if (rawRow === undefined || !layout.rows[itemAt(fold.shownOf, rawRow)]?.heading?.folded) return null;
-    if (!givenRows(target).includes(rawRow)) return null;
-    return describe(target, [rawRow], [target.chosenRow.id]);
+    if (row === null) return null;
+    const place: BarPlace = { chunk: target.chunk, bar: target.bar, row };
+    return describe(place, givenAt(place), [target.chosenRow.id]);
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
   const chosenRows = useMemo(
@@ -512,7 +499,7 @@ export function Timeline(props: TimelineProps) {
   // that are gone. Anything else waits for the next frame. A renderer of another view ends here for the same reason.
   useLayoutEffect(() => {
     const at = engine.current; if (!at || unavailable) return;
-    if (at.drawsFor(view)) at.updateNow(handOver());
+    if (at.madeFor(view)) at.updateNow(handOver());
     else { at.destroy(); engine.current = null; }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the words only: the effect below hands over every other change
   }, [view, layout.rows, nameOf, props.rowValues, props.rowPresentation, props.plotNote]);
@@ -727,7 +714,7 @@ export function Timeline(props: TimelineProps) {
       return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
     });
   const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], (chosen?.rows ?? []).map(row => layout.rows[row]?.id ?? ''));
-  const hoverText = hover === null ? null : typeof hover === 'string' ? hover : describeTarget(hover.target, true);
+  const hoverText = hover === null ? null : typeof hover === 'string' ? hover : describeTarget(hover.target);
   // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
   const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);
@@ -795,9 +782,7 @@ export function Timeline(props: TimelineProps) {
                 onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
                 onPointerMove={event => {
                   engine.current?.pointRow(event.clientX, event.clientY);
-                  const hit = engine.current?.nameAt(event.clientX, event.clientY);
-                  event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
-                  showGutterName(event.currentTarget, hit?.name, hit?.drawn);
+                  event.currentTarget.style.cursor = engine.current?.pointName(event.clientX, event.clientY) ? 'ns-resize' : '';
                 }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" />
                 {props.plotNote && <TimelinePlotNoteView view={view} revision={data.revision} root={root} publish={publish => { publishPlotNote = publish; }} />}
               </div>
