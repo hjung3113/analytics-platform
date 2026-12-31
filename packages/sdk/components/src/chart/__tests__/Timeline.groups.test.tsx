@@ -3624,6 +3624,17 @@ it.each([40_001, 10])('rechecks a resting pointer on exact frames during resize 
   if (count > 40_000) expect(describeBar).toHaveBeenCalledTimes(1);
   fireEvent.pointerMove(canvas(), at);
   expect(screen.getByRole('tooltip').textContent).toBe(restored);
+  if (count === 10) {
+    // When a resize shifts which bar occupies the resting pixel, the tooltip switches to that exact winning bar.
+    const beforeResize = screen.getByRole('tooltip').textContent;
+    width = 480;
+    fireEvent(window, new Event('resize')); flush();
+    const afterResize = screen.getByRole('tooltip').textContent;
+    expect(afterResize).toMatch(/^bar-/);
+    expect(afterResize).not.toBe(beforeResize);
+    // Plot width is 480 - 176 = 304; clientX 400 -> plot x = 224 -> 224/304 * 10 = 7.36 -> bar-7.
+    expect(afterResize).toContain('bar-7');
+  }
 });
 
 

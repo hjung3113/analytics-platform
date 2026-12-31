@@ -493,4 +493,38 @@ describe('Timeline bar chooser', () => {
     expect(within(menu).getByText('막대 2개 겹침')).toBeInTheDocument();
     expect(within(menu).getAllByRole('menuitem')).toHaveLength(2);
   });
+
+  it('Case 15: keeps chooser row fallback bound to row ID after rows swap and closes if an entry disappears', () => {
+    const base = makeSharedData();
+    const blankPaint: TimelinePaint = {
+      ...base.paint,
+      palette: base.paint.palette.map(entry => ({ ...entry, label: '' })),
+    };
+    const { rerender, makeTree } = renderTimeline({ paint: blankPaint }, base);
+    pressAt(10);
+    const menu = screen.getByRole('menu', { name: '막대 선택' });
+    for (const item of within(menu).getAllByRole('menuitem')) {
+      expect(item.textContent).toContain('Row 0');
+      expect(item.textContent).not.toContain('Row 1');
+    }
+
+    // Swap Row 0 and Row 1 while updating placements so s1 and s2 remain on Row 0 (now at index 1).
+    const swappedRows: TimelineRows = {
+      rows: [base.rows.rows[1]!, base.rows.rows[0]!],
+      placements: new Map([['k', { row: Uint32Array.of(1, 1, 1) }]]),
+    };
+    rerender(makeTree({ paint: blankPaint, rows: swappedRows }));
+    for (const item of within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem')) {
+      expect(item.textContent).toContain('Row 0');
+      expect(item.textContent).not.toContain('Row 1');
+    }
+
+    // Removing s2's copy on r0 closes the chooser.
+    const withoutS2: TimelineRows = {
+      rows: swappedRows.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 2), row: Uint32Array.of(1, 1) }]]),
+    };
+    rerender(makeTree({ paint: blankPaint, rows: withoutS2 }));
+    expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
+  });
 });

@@ -95,6 +95,8 @@ export type TimelineScene<H = string> = {
   /** Both take a place on the canvas and are asked only while a frame is on screen. */
   hoverAt: (x: number, y: number) => TimelineHover<H>;
   sameHover?: (a: H, b: H) => boolean;
+  /** When true, React commits the tooltip text and calls `setTooltipText` instead of deriving emptiness from `H`. */
+  externalTooltipText?: boolean;
   /** Whether the painted picture can recheck a stationary pointer without weighing bars. */
   exactHits?: () => boolean;
   press: (x: number, y: number) => void;
@@ -175,7 +177,17 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
   let drag: Drag | null = null;
   let tooltipFrame: number | null = null;
   let lastHover: H | null = null;
+  /** Whether the host currently considers the pointer hover open (independent of DOM `tooltip.hidden`). */
+  let hoverOpen = false;
+  let tooltipText = '';
+  let tooltipHasText = false;
   const sameHover = (a: H | null, b: H | null) => a === b || (a !== null && b !== null && Boolean(scene.sameHover?.(a, b)));
+  function syncTooltip() { tooltip.hidden = !hoverOpen || !tooltipHasText; }
+  function setDirectTooltipText(value: H | null) {
+    if (scene.externalTooltipText) return;
+    tooltipText = typeof value === 'string' ? value : '';
+    tooltipHasText = tooltipText.length > 0;
+  }
   // Resolved once per theme/resize, never once per bar.
   let resolved = new Map<string, string>();
   const paletteColor: TimelineColor = (token, variable) => {
@@ -384,14 +396,16 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     const deferred = hoverOfFrame === 'deferred';
     const movedView = last.view[0] !== next.view[0] || last.view[1] !== next.view[1] || last.scroll !== next.scroll;
     const resized = last.width !== next.width || last.height !== next.height || plotEnd(last) !== plotEnd(next);
-    if (movedView || (hoverOfFrame === true ? changed || resized : tooltip.hidden && !deferred)) { dropHover(); return; }
+    if (movedView || (hoverOfFrame === true ? changed || resized : !hoverOpen && !deferred)) { dropHover(); return; }
     if (hoverOfFrame === true || (!deferred && !changed && !resized)) return;
     if (!hoverPoint || drag) { dropHover(); return; }
     if (scene.exactHits?.() === false) {
       if (!deferred) {
         hoverOfFrame = 'deferred';
-        tooltip.hidden = true;
+        hoverOpen = false;
         lastHover = null;
+        setDirectTooltipText(null);
+        syncTooltip();
         scene.onHover(null);
       }
       return;
@@ -403,10 +417,11 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     const hit = containsPlotPoint(frame, x, y) ? hoverAt(x, y, frame) : null;
     if (!hit || hit.text === null) { dropHover(); return; }
     hoverOfFrame = hit.ofFrame;
-    tooltip.hidden = false;
+    hoverOpen = true;
     const renewed = !sameHover(lastHover, hit.text);
-    if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
-    if (renewed || resized) placeTooltip(point.clientX, point.clientY);
+    if (renewed) { lastHover = hit.text; setDirectTooltipText(hit.text); scene.onHover(hit.text); }
+    syncTooltip();
+    if ((renewed || resized) && tooltipHasText) placeTooltip(point.clientX, point.clientY);
   }
   function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { gutter, plotWidth } = next, x = timelineX(next);
@@ -437,9 +452,16 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     });
     scene.drawSelection(top, next);
   }
-  function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; hoverPoint = null; }
+  function clearHover() { hoverOpen = false; lastHover = null; setDirectTooltipText(null); hoverOfFrame = false; hoverPoint = null; syncTooltip(); }
   function dropHover() { clearHover(); scene.onHover(null); }
-  function closeTooltip() { if (lastHover !== null || hoverOfFrame === 'deferred') dropHover(); }
+  function closeTooltip() { if (lastHover !== null || hoverOfFrame === 'deferred' || hoverOpen) dropHover(); }
+  function setTooltipText(text: string) {
+    const changed = text !== tooltipText;
+    tooltipText = text;
+    tooltipHasText = text.length > 0;
+    syncTooltip();
+    if (changed && hoverOpen && tooltipHasText && hoverPoint) placeTooltip(hoverPoint.clientX, hoverPoint.clientY);
+  }
   function placeTooltip(clientX: number, clientY: number) {
     // Fix the width before measuring: shrink-to-fit would collapse it against the right-edge clamp (UX #576 U1).
     tooltip.style.width = 'min(320px, calc(100vw - 16px))';
@@ -581,9 +603,10 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     hoverPoint = drawn && containsPlotPoint(drawn, x, y) ? { clientX: event.clientX, clientY: event.clientY } : null;
     const { text, ofFrame } = drawn ? hoverAt(x, y, drawn) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
-    if (!sameHover(lastHover, text)) { lastHover = text; scene.onHover(text); }
-    tooltip.hidden = text === null;
-    placeTooltip(event.clientX, event.clientY);
+    hoverOpen = text !== null;
+    if (!sameHover(lastHover, text)) { lastHover = text; setDirectTooltipText(text); scene.onHover(text); }
+    syncTooltip();
+    if (hoverOpen && tooltipHasText) placeTooltip(event.clientX, event.clientY);
   }
   function endDrag(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;
@@ -637,8 +660,10 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     // Noted here too: the box can be hidden before its frame.
     const offset = scene.look?.(false);
     analysis?.onViewChange?.(offset);
+    hoverOpen = false;
     if (hoverOfFrame === 'deferred') clearHover();
-    tooltip.hidden = true; moved(); dataDirty = true; request();
+    else syncTooltip();
+    moved(); dataDirty = true; request();
   }
   // A box can reopen at the same size. Let its scene restore its place even then.
   function boxResized() { resize(); if (scene.box) request(); }
@@ -690,7 +715,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     resize, openBox,
     /** Whether the box could be seen when it was last looked at. */
     boxOpen: () => boxOpen,
-    setView, inBounds, zoom, clearHover, closeTooltip, dropDrag, letDragGo,
+    setView, inBounds, zoom, clearHover, closeTooltip, setTooltipText, dropDrag, letDragGo,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     savedTime: () => savedTime,
