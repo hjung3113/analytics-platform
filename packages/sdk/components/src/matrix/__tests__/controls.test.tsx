@@ -58,6 +58,27 @@ describe('MatrixLevelOrder', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '기본값으로' }));
     expect(onChange).toHaveBeenLastCalledWith(['b', 'a']);
   });
+
+  it('keeps focus on the opposite button when moving to either end and supports Alt+Arrow keys', async () => {
+    function Harness() {
+      const [value, setValue] = useState(['a', 'b', 'c']);
+      return <I18nProvider><MatrixLevelOrder levels={levels} value={value} defaultValue={['a', 'b', 'c']} onChange={setValue} defaultOpen /></I18nProvider>;
+    }
+    render(<Harness />);
+    const dialog = await screen.findByRole('dialog');
+    const upB = within(dialog).getByRole('button', { name: 'Beta 위로 이동' });
+    upB.focus();
+    fireEvent.click(upB);
+    expect(within(dialog).getByRole('button', { name: 'Beta 위로 이동' })).toBeDisabled();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Beta 아래로 이동' }));
+
+    const downB = within(dialog).getByRole('button', { name: 'Beta 아래로 이동' });
+    fireEvent.keyDown(downB, { key: 'ArrowDown', altKey: true });
+    expect(document.activeElement).toBe(downB);
+    fireEvent.keyDown(downB, { key: 'ArrowDown', altKey: true });
+    expect(within(dialog).getByRole('button', { name: 'Beta 아래로 이동' })).toBeDisabled();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Beta 위로 이동' }));
+  });
 });
 describe('MatrixEmphasisBar', () => {
   it('uses the toggle surface when only matching columns are shown', () => {

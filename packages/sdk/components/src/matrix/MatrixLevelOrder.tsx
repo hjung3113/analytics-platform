@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ListTree } from 'lucide-react';
 import { useMessages } from '@ap/kernel';
 import { Button, Checkbox, Label, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { MATRIX_MESSAGES } from './messages';
-import { itemAt } from '../itemAt';
+import { useListReorder } from '../reorder/useListReorder';
 
 export type MatrixLevelOrderProps = {
   levels: readonly { id: string; label: string }[];
@@ -28,25 +28,32 @@ export function MatrixLevelOrder({ levels, value, defaultValue, onChange, label,
     if (!level) throw new TypeError(`Missing matrix level ${id}`);
     return level;
   }).concat(levels.filter(level => !value.includes(level.id)));
-  const move = (index: number, next: number) => {
-    const order = value.slice();
-    [order[index], order[next]] = [itemAt(order, next), itemAt(order, index)];
-    onChange(order);
-  };
+  const reorder = useListReorder({
+    ids: value,
+    onMove: (id, toIndex) => {
+      const from = value.indexOf(id);
+      if (from < 0 || from === toIndex) return;
+      const order = value.slice();
+      const [item] = order.splice(from, 1);
+      if (item === undefined) return;
+      order.splice(toIndex, 0, item);
+      onChange(order);
+    },
+  });
   return <Popover open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
     <PopoverTrigger asChild><Button variant="secondary" size="toolbar"><ListTree className="size-3.5" aria-hidden />{label ?? m('levels')}</Button></PopoverTrigger>
     <PopoverContent align="end" aria-label={label ?? m('levels')} className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto break-keep">
       <p className="t-card-title mb-2">{label ?? m('levels')}</p>
       <ul className="space-y-2">{ordered.map(level => {
-        const at = value.indexOf(level.id);
-        const included = at >= 0;
+        const included = value.includes(level.id);
         const id = `${prefix}-${level.id}`;
-        return <li key={level.id} className="flex min-h-6 items-center gap-2">
+        const row = reorder.row(level.id);
+        return <li key={level.id} className="flex min-h-6 items-center gap-2" {...row.rowProps}>
           <Checkbox id={id} checked={included} disabled={included && value.length === 1} className="size-3.5"
             onCheckedChange={checked => onChange(checked === true ? [...value, level.id] : value.filter(key => key !== level.id))} />
           <div className="min-w-0 flex-1"><Label htmlFor={id}><span className="block truncate">{level.label}</span></Label></div>
-          <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" disabled={!included || at === 0} aria-label={m('up', { name: level.label })} onClick={() => move(at, at - 1)}><ArrowUp className="size-3.5" aria-hidden /></Button>
-          <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" disabled={!included || at === value.length - 1} aria-label={m('down', { name: level.label })} onClick={() => move(at, at + 1)}><ArrowDown className="size-3.5" aria-hidden /></Button>
+          <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('up', { name: level.label })} {...row.upProps}><ArrowUp className="size-3.5" aria-hidden /></Button>
+          <Button type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('down', { name: level.label })} {...row.downProps}><ArrowDown className="size-3.5" aria-hidden /></Button>
         </li>;
       })}</ul>
       <Button type="button" variant="secondary" size="toolbar" className="mt-3" onClick={() => onChange(defaultValue.slice())}>{m('reset')}</Button>

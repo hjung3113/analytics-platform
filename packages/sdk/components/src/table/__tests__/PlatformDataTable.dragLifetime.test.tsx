@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import { startTransition, Suspense, useLayoutEffect } from 'react';
+import { startTransition, Suspense, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type JsonValue, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePreferenceController } from '@ap/kernel';
@@ -191,8 +191,130 @@ describe('table drag lifetime (#3650)', () => {
     }
     continueOrder(handle);
     expect(row?.isConnected && row?.classList.contains('opacity-60')).toBe(false);
-    expect(orderRows().some(item => item.classList.contains('border-t-border-control'))).toBe(false);
+    expect(orderRows().some(item => /border-[tb]-border-control/.test(item.className))).toBe(false);
     expect(read()).toBeNull();
+  });
+
+  it('draws the drop line under the row that a downward drag will follow', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const { handle } = await startOrder();
+    fireEvent.pointerMove(handle, pointer(100, 900));
+    const lines = orderRows().map(item => /border-([tb])-border-control/.exec(item.className)?.[1] ?? '');
+    expect(lines).toEqual([...lines.slice(1).map(() => ''), 'b']);
+  });
+
+  it('column reorder ends on Escape without committing the drop or closing the popover', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const { handle, row } = await startOrder();
+    fireEvent.pointerMove(handle, pointer(100, 900));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(row).not.toHaveClass('opacity-60');
+    expect(orderRows().some(item => /border-[tb]-border-control/.test(item.className))).toBe(false);
+    continueOrder(handle);
+    expect(read()).toBeNull();
+  });
+
+  it('cancels an active column drag when sibling order changes before release', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+    const dialog = screen.getByRole('dialog');
+    const [firstRow] = orderRows();
+    const groupBlock = dialog.querySelector<HTMLElement>('[data-column-pref-block]')!;
+    const fourthRow = orderRows().find(row => row.textContent?.includes('Fourth'))!;
+    const rect = (top: number, bottom: number) => ({
+      top, bottom, left: 0, right: 200, width: 200, height: bottom - top, x: 0, y: top, toJSON: () => ({}),
+    });
+    firstRow!.getBoundingClientRect = () => rect(0, 30);
+    groupBlock.getBoundingClientRect = () => rect(30, 120);
+    fourthRow.getBoundingClientRect = () => rect(120, 150);
+
+    const groupDown = screen.getByRole('button', { name: 'Group 아래로' });
+    groupDown.focus();
+    const firstHandle = firstRow!.querySelector<HTMLElement>('[role=presentation]')!;
+    fireEvent.pointerDown(firstHandle, pointer(20, 15));
+    fireEvent.pointerMove(window, pointer(20, 60));
+    expect(firstRow).toHaveClass('opacity-60');
+
+    // Reorder Group below Fourth while the pointer stays inside the Group block
+    fireEvent.keyDown(groupDown, { key: 'ArrowDown', altKey: true });
+    expect(read()?.order).toEqual(['a', 'd', 'b', 'c']);
+
+    // Release at the same coordinate must not commit against the stale target index
+    fireEvent.pointerUp(window, pointer(20, 60));
+    expect(read()?.order).toEqual(['a', 'd', 'b', 'c']);
+  });
+
+  it('ignores Alt+Arrow on a column group menu trigger and its portaled items while keeping checkbox Alt+Arrow', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+
+    const menuTrigger = screen.getByRole('button', { name: 'Group 메뉴' });
+    menuTrigger.focus();
+    fireEvent.keyDown(menuTrigger, { key: 'ArrowDown', altKey: true });
+    expect(read()).toBeNull();
+
+    const firstItem = await screen.findByRole('menuitem', { name: '이름 바꾸기' });
+    fireEvent.keyDown(firstItem, { key: 'ArrowUp', altKey: true });
+    expect(read()).toBeNull();
+
+    // Close menu and verify Alt+Arrow on a row checkbox still reorders once
+    fireEvent.keyDown(firstItem, { key: 'Escape' });
+    const firstCheck = screen.getByRole('checkbox', { name: 'First' });
+    firstCheck.focus();
+    fireEvent.keyDown(firstCheck, { key: 'ArrowDown', altKey: true });
+    expect(read()?.order).toEqual(['b', 'c', 'a', 'd']);
+    expect(document.activeElement).toBe(firstCheck);
+  });
+
+  it('restores move-button focus when a column changes parent in the same commit', async () => {
+    const reparented: PlatformColumn<Row>[] = [
+      { id: 'a', header: 'First', size: 200 },
+      { id: 'b', header: 'Second', size: 200 },
+      { id: 'c', header: 'Third', size: 200, columnGroup: ['G'] },
+      { id: 'd', header: 'Fourth', size: 200 },
+    ];
+    const adapter = testAdapter({ session: () => session });
+    function ReparentHarness() {
+      const [cols, setCols] = useState<PlatformColumn<Row>[]>(columns);
+      return (
+        <div onClick={event => {
+          if (event.target instanceof HTMLElement && event.target.closest('button')?.getAttribute('aria-label') === 'Second 아래로') {
+            setCols(reparented);
+          }
+        }}>
+          <I18nProvider>
+            <PlatformProvider adapter={adapter} registry={registry}>
+              <PlatformDataTable title="T" ariaLabel="table" columns={cols} columnGroups={groups}
+                editableColumnGroups rows={firstRow} getRowId={row => row.id} preferenceKey="drag"
+                height={300} rowAction={() => <button>ready</button>} />
+            </PlatformProvider>
+          </I18nProvider>
+        </div>
+      );
+    }
+
+    render(<ReparentHarness />);
+    await screen.findByRole('button', { name: 'ready' });
+    await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+
+    const oldDown = screen.getByRole('button', { name: 'Second 아래로' });
+    oldDown.focus();
+    expect(document.activeElement).toBe(oldDown);
+
+    await userEvent.keyboard('{Enter}');
+    expect(oldDown.isConnected).toBe(false);
+    const newDown = screen.getByRole('button', { name: 'Second 아래로' });
+    expect(newDown).toBeEnabled();
+    expect(document.activeElement).toBe(newDown);
   });
 
   it.each(['window blur', 'handle removal', 'preference key change'] as const)('armed group pan ends on %s before capturing', async boundary => {

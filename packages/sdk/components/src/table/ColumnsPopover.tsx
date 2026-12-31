@@ -10,7 +10,8 @@ import { ColumnGroupChooseView, ColumnGroupRename, ColumnGroupRowMenu, type useC
 import { columnGroupLabel, validGroupName, type StoredColumnGroups } from './columnGroups';
 import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, ungroupColumns } from './columnGroupEdits';
 import { columnName } from './columnDef';
-import { useTableHandleDrag } from './useTableHandleDrag';
+import { useTableDragBoundary } from './useTableHandleDrag';
+import { useListReorder, type ListReorderRow } from '../reorder/useListReorder';
 import { groupedOrder, moveWithinGroup } from './columnOrder';
 import { itemAt } from '../itemAt';
 
@@ -39,9 +40,11 @@ export type ColumnsPopoverProps<T> = {
   columnsOutside: RefObject<boolean>;
 };
 
+/** A group takes the line under all of its columns, a single column under its row. */
+const DROP_AFTER = 'border-b border-b-border-control';
+
 function useColumnsPopoverState() {
   const [orderNote, setOrderNote] = useState('');
-  const [dragOver, setDragOver] = useState<{ id: string; index: number } | null>(null);
   const pendingFocus = useRef<Partial<Record<'group' | 'pin' | 'move', () => HTMLElement | null>>>({});
   useEffect(() => {
     const { pin, move } = pendingFocus.current;
@@ -50,7 +53,50 @@ function useColumnsPopoverState() {
     pin?.()?.focus();
     move?.()?.focus();
   });
-  return { orderNote, setOrderNote, dragOver, setDragOver, pendingFocus };
+  return { orderNote, setOrderNote, pendingFocus };
+}
+
+function ColumnPrefList<T>({
+  members,
+  depth = 0,
+  paths,
+  engineColumns,
+  preferenceKey,
+  onMove,
+  renderRow,
+}: {
+  members: Column<T>[];
+  depth?: number;
+  paths: ReadonlyMap<string, readonly string[] | undefined>;
+  engineColumns: ReadonlyMap<string, Column<T>>;
+  preferenceKey: string;
+  onMove: (column: Column<T>, siblings: Column<T>[], toIndex: number) => void;
+  renderRow: (column: Column<T>, rowState: ListReorderRow, attachRowRef: boolean) => ReactNode;
+}) {
+  const units: { column: Column<T>; members: Column<T>[] }[] = [];
+  for (const member of members) {
+    const id = paths.get(member.id)?.[depth];
+    const previous = units.at(-1);
+    if (id && previous?.column.id === id) previous.members.push(member);
+    else units.push({ column: (id ? engineColumns.get(id) : undefined) ?? member, members: [member] });
+  }
+  const siblings = units.map(unit => unit.column);
+  const reorder = useListReorder({
+    ids: siblings.map(column => column.id),
+    onMove: (id, toIndex) => {
+      const column = siblings.find(sibling => sibling.id === id);
+      if (column) onMove(column, siblings, toIndex);
+    },
+  });
+  useTableDragBoundary(preferenceKey, reorder.cancel);
+  return <ul className="space-y-2">{units.map(unit => {
+    const rowState = reorder.row(unit.column.id);
+    return unit.column.columns.length ?
+      <li key={unit.column.id} data-column-pref-block ref={rowState.rowProps.ref} className={cn(rowState.insertion === 'after' && DROP_AFTER)}>
+        <ul>{renderRow(unit.column, rowState, false)}</ul>
+        <div className="ml-3 mt-2"><ColumnPrefList members={unit.members} depth={depth + 1} paths={paths} engineColumns={engineColumns} preferenceKey={preferenceKey} onMove={onMove} renderRow={renderRow} /></div>
+      </li> : renderRow(unit.column, rowState, true);
+  })}</ul>;
 }
 
 const ColumnsPopoverState = createContext<ReturnType<typeof useColumnsPopoverState> | null>(null);
@@ -71,10 +117,9 @@ export function ColumnsPopover<T>({
   const m = useMessages(TABLE_MESSAGES);
   const common = useMessages(COMPONENTS_MESSAGES);
   const toast = usePlatformSelector(platform => platform.toast);
-  const drag = useTableHandleDrag(preferenceKey);
   const state = useContext(ColumnsPopoverState);
   if (!state) throw new Error('ColumnsPopover requires ColumnsPopoverStateProvider');
-  const { orderNote, setOrderNote, dragOver, setDragOver, pendingFocus } = state;
+  const { orderNote, setOrderNote, pendingFocus } = state;
   // Every editor exit removes the focused control (rename input, choose view, ungrouped row); hand focus to the group's
   // menu, or to 묶음 만들기 when that group is new or gone.
   const groupNewId = `${columnPrefsId}-group-new`;
@@ -146,16 +191,28 @@ export function ColumnsPopover<T>({
   const dataColumns = table.getAllLeafColumns().filter(c => c.id !== '_select' && c.id !== '_action');
   const pinnedPrefs = pinnedIds.flatMap(id => dataColumns.filter(c => c.id === id));
   const otherPrefs = dataColumns.filter(c => !pinnedIds.includes(c.id));
-  function moveColumn(c: Column<T>, group: Column<T>[], toIndex: number, dir?: 'up' | 'down') {
+  function moveColumn(c: Column<T>, group: Column<T>[], toIndex: number) {
     const sequence = group.map(g => g.id);
     const to = Math.max(0, Math.min(sequence.length - 1, toIndex));
     if (to === sequence.indexOf(c.id)) return;
-    // Moving the row can drop focus. Use the opposite button if the original is now disabled.
-    if (dir) pendingFocus.current.move = () => {
-      const button = (direction: 'up' | 'down') => document.getElementById(`${columnPrefsId}-${c.id}-${direction}`) as HTMLButtonElement | null;
-      const first = button(dir);
-      return first && !first.disabled ? first : button(dir === 'up' ? 'down' : 'up');
-    };
+    // Moving across lists (e.g. a column reparented in the same commit) can drop focus.
+    // Recover only if focus was lost, keeping the same direction or the opposite button when disabled.
+    const active = document.activeElement;
+    const dir: 'up' | 'down' | null =
+      active && active === document.getElementById(`${columnPrefsId}-${c.id}-up`) ? 'up' :
+      active && active === document.getElementById(`${columnPrefsId}-${c.id}-down`) ? 'down' :
+      null;
+    if (dir) {
+      pendingFocus.current.move = () => {
+        if (!isFocusUnclaimed()) return null;
+        const button = (direction: 'up' | 'down') =>
+          document.getElementById(`${columnPrefsId}-${c.id}-${direction}`) as HTMLButtonElement | null;
+        const first = button(dir);
+        if (first && !first.disabled) return first;
+        const opposite = button(dir === 'up' ? 'down' : 'up');
+        return opposite && !opposite.disabled ? opposite : null;
+      };
+    }
     // No saved order yet: start from what is shown (pins in their pin order, then the rest), so the untouched group keeps its sequence.
     const base = groupedOrder(columns, hasSavedOrder ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
     const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];
@@ -170,82 +227,26 @@ export function ColumnsPopover<T>({
     onColumnOrderChange(base.map(id => slots.has(id) ? itemAt(moved, index++) : id));
     setOrderNote(m('tableColumnMoved', { name: columnName(c), position: to + 1 }));
   }
-  /** Pointer drag on the handle: the row under the pointer (same group only) is the drop target; the move is committed on release. */
-  function startDrag(e: React.PointerEvent<HTMLElement>, c: Column<T>, group: Column<T>[]) {
-    if (e.button > 0) return;
-    const row = e.currentTarget.closest('[data-column-pref-row]');
-    const block = row?.parentElement?.parentElement;
-    const list = block?.hasAttribute('data-column-pref-block') ? block.parentElement : row?.parentElement;
-    if (!list) return;
-    e.preventDefault();
-    const handle = e.currentTarget;
-    const pointerId = e.pointerId;
-    const overIndex = (clientY: number) => {
-      const rows = [...list.children] as HTMLElement[];
-      const hit = rows.findIndex(row => clientY <= row.getBoundingClientRect().bottom);
-      return hit < 0 ? rows.length - 1 : hit;
-    };
-    let index = group.indexOf(c);
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      index = overIndex(ev.clientY);
-      setDragOver({ id: c.id, index });
-    };
-    const end = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      drag.stop();
-      if (ev.type === 'pointerup') moveColumn(c, group, index);
-    };
-    drag.start(handle, () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      handle.removeEventListener('lostpointercapture', end);
-      if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId);
-      setDragOver(null);
-    });
-    handle.setPointerCapture?.(pointerId);
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
-    handle.addEventListener('lostpointercapture', end);
-    setDragOver({ id: c.id, index });
-  }
-  function columnPrefRow(c: Column<T>, at: number, group: Column<T>[]) {
+  function columnPrefRow(c: Column<T>, rowState: ListReorderRow, attachRowRef: boolean) {
     const pinned = c.getIsPinned() === 'left';
     const isGroup = c.columns.length > 0;
     const editable = !!editableColumnGroups && isGroup && !c.parent;
     const canPin = !c.parent;
     const name = columnName(c);
-    return <li key={c.id} data-column-pref-row data-column-pref-group={editable ? c.id : undefined} className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
-      <span ref={drag.handleRef} role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
+    return <li key={c.id} ref={attachRowRef ? rowState.rowProps.ref : undefined} onKeyDown={rowState.rowProps.onKeyDown} data-column-pref-row data-column-pref-group={editable ? c.id : undefined} className={cn('flex items-center gap-2', rowState.dragging && 'opacity-60', rowState.insertion === 'before' && 'border-t border-t-border-control', attachRowRef && rowState.insertion === 'after' && DROP_AFTER)}>
+      <span {...rowState.handleProps} role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted"><GripVertical className="size-3.5" /></span>
       {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
       <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id
         ? <ColumnGroupRename name={groupEditor.draft.name} onName={groupEditor.setName} onSave={saveGroupName} onCancel={() => closeGroupEditor()} />
         : !isGroup && c.getCanHide() ? <Label htmlFor={`${columnPrefsId}-${c.id}-visible`}>{name}</Label> : <span className="block truncate text-sm" title={name}>{name}</span>}</div>
-      <Button id={`${columnPrefsId}-${c.id}-up`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveUp', { name })} disabled={at === 0} onClick={() => moveColumn(c, group, at - 1, 'up')}><ArrowUp className="size-3.5" aria-hidden /></Button>
-      <Button id={`${columnPrefsId}-${c.id}-down`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveDown', { name })} disabled={at === group.length - 1} onClick={() => moveColumn(c, group, at + 1, 'down')}><ArrowDown className="size-3.5" aria-hidden /></Button>
+      <Button id={`${columnPrefsId}-${c.id}-up`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveUp', { name })} {...rowState.upProps}><ArrowUp className="size-3.5" aria-hidden /></Button>
+      <Button id={`${columnPrefsId}-${c.id}-down`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableColumnMoveDown', { name })} {...rowState.downProps}><ArrowDown className="size-3.5" aria-hidden /></Button>
       {canPin && <Button id={`${columnPrefsId}-${c.id}-pin`} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-pressed={pinned} aria-label={m('tableColumnPinLeft', { name })} disabled={!c.getCanPin()} onClick={() => { pendingFocus.current.pin = () => document.getElementById(`${columnPrefsId}-${c.id}-pin`); c.pin(pinned ? false : 'left'); }}>
         {pinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
       </Button>}
       {editable && <ColumnGroupRowMenu groupId={c.id} triggerId={groupMenuId(c.id)} name={name} onRename={() => groupEditor.rename(c.id, name)} onMembers={() => groupEditor.edit(c.id, name, c.getLeafColumns().map(leaf => leaf.id))}
         onUngroup={() => { focusGroup(groupNewId); editGroups(snapshot => ungroupColumns(snapshot, c.id), 'now'); announceGroup('tableGroupRemoved', name); }} />}
     </li>;
-  }
-  function columnPrefList(members: Column<T>[], depth = 0): ReactNode {
-    const units: { column: Column<T>; members: Column<T>[] }[] = [];
-    for (const member of members) {
-      const id = paths.get(member.id)?.[depth];
-      const previous = units.at(-1);
-      if (id && previous?.column.id === id) previous.members.push(member);
-      else units.push({ column: (id ? engineColumns.get(id) : undefined) ?? member, members: [member] });
-    }
-    const siblings = units.map(unit => unit.column);
-    return <ul className="space-y-2">{units.map((unit, index) => unit.column.columns.length ?
-      <li key={unit.column.id} data-column-pref-block>
-        <ul>{columnPrefRow(unit.column, index, siblings)}</ul>
-        <div className="ml-3 mt-2">{columnPrefList(unit.members, depth + 1)}</div>
-      </li> : columnPrefRow(unit.column, index, siblings))}</ul>;
   }
   const columnsButton = <Button variant="secondary" size="toolbar"><Columns3 className="size-3.5" aria-hidden />{common('tableColumns')}</Button>;
   // With 「컬럼」 in `⋯`, the popover anchors to the `⋯` button and is rendered last, so `⋯` ends the row.
@@ -272,11 +273,11 @@ export function ColumnsPopover<T>({
       <div className="space-y-3">
         {pinnedPrefs.length > 0 && <div>
           <p className="mb-1 text-xs text-text-secondary">{m('tableColumnPinned')}</p>
-          {columnPrefList(pinnedPrefs)}
+          <ColumnPrefList members={pinnedPrefs} paths={paths} engineColumns={engineColumns} preferenceKey={preferenceKey} onMove={moveColumn} renderRow={columnPrefRow} />
         </div>}
         {otherPrefs.length > 0 && <div>
           {pinnedPrefs.length > 0 && <p className="mb-1 text-xs text-text-secondary">{m('tableColumnOther')}</p>}
-          {columnPrefList(otherPrefs)}
+          <ColumnPrefList members={otherPrefs} paths={paths} engineColumns={engineColumns} preferenceKey={preferenceKey} onMove={moveColumn} renderRow={columnPrefRow} />
         </div>}
       </div>
       <p className="sr-only" aria-live="polite">{orderNote}</p>
