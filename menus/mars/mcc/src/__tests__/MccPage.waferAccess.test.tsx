@@ -401,11 +401,8 @@ it('StrictMode: shows no wafer or Lot name on any surface in the very first refu
     to: TO,
     basis: 'module',
     onRender: () => {
-      // Exclude SDK Timeline's own sr-only focusText live region (C14, tracked separately in packages/sdk).
-      const sdkLive = plot()?.querySelector(':scope > p.sr-only[aria-live="polite"]');
-      const sdkLiveText = sdkLive?.textContent ?? '';
-      const rawText = host.textContent ?? '';
-      const text = sdkLiveText ? rawText.replace(sdkLiveText, '') : rawText;
+      // The whole document: the pointer tooltip of the timeline is outside the page's own element.
+      const text = document.body.textContent ?? '';
       if (firstRefusalCommitText === null && (text.includes('볼 권한 없음') || text.includes('wafer를 볼 권한 없음'))) {
         firstRefusalCommitText = text;
         firstRefusalCommitAria = [...host.querySelectorAll('[aria-label]')].map(el => el.getAttribute('aria-label') ?? '');
@@ -420,9 +417,20 @@ it('StrictMode: shows no wafer or Lot name on any surface in the very first refu
   await addHighlightInWindow('L01');
   await wait(() => expect(legendEntries().includes('Lot L01')).toBe(true));
   await wait(() => expect(refuseSecond !== undefined).toBe(true));
+  // Before the refusal the keyboard place of the timeline does say the wafer.
+  const spoken = () => plot()?.querySelector(':scope > p.sr-only[aria-live="polite"]')?.textContent;
+  expect(spoken()).toContain('W01');
+  // The pointer rests on the chosen bar, so the tooltip says the wafer too.
+  const tooltip = () => document.querySelector('[role="tooltip"]:not([hidden])')?.textContent ?? '';
+  const canvas = plot()?.querySelector('canvas[role="img"]');
+  for (let clientX = 120; clientX < 800 && !tooltip().includes('W01'); clientX += 3) {
+    act(() => canvas?.dispatchEvent(new MouseEvent('pointermove', { clientX, clientY: 12, bubbles: true })));
+  }
+  expect(tooltip()).toContain('W01');
 
   await act(async () => refuseSecond?.());
   await wait(() => expect(firstRefusalCommitText !== null).toBe(true));
+  expect(spoken()).not.toBe('');
   expect(firstRefusalCommitText).not.toContain('L01');
   expect(firstRefusalCommitText).not.toContain('W01');
   expect(firstRefusalCommitAria.join(' ')).not.toContain('L01');
