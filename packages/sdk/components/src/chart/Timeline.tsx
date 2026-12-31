@@ -66,7 +66,7 @@ export type TimelineProps = {
    */
   collapsedGroups?: ReadonlySet<string>;
   onCollapsedGroupsChange?: (ids: ReadonlySet<string>) => void;
-  /** The palette is also the legend. Of the entries with `emphasis` the later one is drawn on top, and the legend names it first. */
+  /** The palette is also the legend: base entries first, then no-data and read states, then `emphasis` entries in top-first draw order. */
   paint: TimelinePaint;
   /** From `useTimelineView`: the visible time, the top row and the row height, held by the screen. Omitted, they end with this component. */
   view?: TimelineView;
@@ -739,7 +739,14 @@ export function Timeline(props: TimelineProps) {
       }} />
   </>;
   const entries = paint.palette.slice(0, MOST_COLORS).map((entry, i) => ({ entry, i }));
-  const legend = [...entries.filter(each => !each.entry.emphasis), ...entries.filter(each => each.entry.emphasis).reverse()];
+  const baseLegend = entries.filter(each => !each.entry.emphasis);
+  const emphasisLegend = entries.filter(each => each.entry.emphasis).reverse();
+  const renderPaletteSwatch = ({ entry, i }: (typeof entries)[number]) => (
+    <span key={i} className={CHART_LEGEND_ITEM}>
+      <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />
+      {entry.label}
+    </span>
+  );
   const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
   return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
@@ -755,10 +762,11 @@ export function Timeline(props: TimelineProps) {
             : <h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {legend.map(({ entry, i }) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />{entry.label}</span>)}
+      {baseLegend.map(renderPaletteSwatch)}
       {!unavailable && (['gap', 'failed', 'loading'] as const)
         .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
         .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
+      {emphasisLegend.map(renderPaletteSwatch)}
       {props.legendNote && <span>{props.legendNote}</span>}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}

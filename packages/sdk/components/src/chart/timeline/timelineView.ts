@@ -34,6 +34,7 @@ export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?
 export type ViewTarget = {
   apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
   revealBar: (barId: string, by: MovedBy, step: boolean, row?: string) => boolean;
+  goBack?: () => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
@@ -112,6 +113,8 @@ export type TimelineView = {
   recordUndo?: (undo: () => void, signal: AbortSignal, id?: symbol) => () => void;
   /** Consumes a live action by identity without taking other steps. Returns false when the step is unavailable. */
   undoRecorded?: (id: symbol) => boolean;
+  /** Steps back one recorded action or view change in this view's history. Returns false when nothing can be undone or a gesture is active. */
+  undo?: () => boolean;
   /** The saved view and the effective time of that frame. `settled` waits until the frame has rested. Returns the way to stop. */
   subscribe: (listener: ReportListener, options: { when: 'frame' | 'settled' }) => () => void;
   /** The start and the end of every move of the view, so that a screen can keep steps to go back to. Returns the way to stop. */
@@ -140,6 +143,7 @@ class SharingView implements TimelineView {
   revealBar(barId: string, options?: RevealOptions) { return this.store.revealBar(barId, options, this.key); }
   recordUndo(undo: () => void, signal: AbortSignal, id?: symbol) { return this.store.recordUndo(undo, signal, id); }
   undoRecorded(id: symbol) { return this.store.undoRecorded(id); }
+  undo() { return this.store.undo(); }
   subscribe(listener: ReportListener, options: { when: 'frame' | 'settled' }) { return this.store.subscribe(listener, options); }
   onMove(listener: (move: TimelineMove) => void) { return this.store.onMove(listener); }
 }
@@ -458,6 +462,16 @@ export class TimelineViewStore implements TimelineView {
   }
   undoRecorded(id: symbol) {
     return this.#undoAction(saved => saved.action?.id === id);
+  }
+  undo(): boolean {
+    if (this.#target?.goBack) return this.#target.goBack();
+    if (this.#hold) return false;
+    const next = this.back();
+    if (!next) return false;
+    if (next.time !== undefined || next.topRowId !== undefined || next.rowHeight !== undefined) {
+      this.setShown(next, { by: 'person' });
+    }
+    return true;
   }
   #undoAction(matches: (step: ViewStep<RowKey>) => boolean) {
     const action = this.#history.take(step => !!step.action && !step.action.signal.aborted && matches(step))?.action;

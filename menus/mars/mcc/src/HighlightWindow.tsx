@@ -8,10 +8,11 @@ import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-  Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, useImeEnterGuard,
+  Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useImeEnterGuard,
 } from '@ap/ui';
-import { highlightUsesWaferData, type HighlightLineSummary, type HighlightTarget } from './barHighlight';
-import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor, type HighlightLine } from './highlightList';
+import { type HighlightTarget } from './barHighlight';
+import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
+import { type HighlightLineView } from './highlightLineView';
 import {
   findHighlightCandidates, HIGHLIGHT_WINDOW_MIN, suggestHighlightCandidates, type HighlightCandidate,
 } from './highlightSearch';
@@ -20,6 +21,19 @@ import { MCC_MESSAGES } from './messages';
 const SPLIT = /[,，\r\n]+/;
 const MAX_CANDIDATES = 40;
 const piecesOf = (text: string) => text.split(SPLIT).map(piece => piece.trim()).filter(Boolean);
+const candidateKey = (target: Pick<HighlightTarget, 'field' | 'value'>) => `${target.field}\0${target.value}`;
+
+export type HighlightSearchDraft = {
+  readonly text: string;
+  readonly asked: ReadonlySet<string>;
+  readonly picked: ReadonlySet<string>;
+};
+
+export const EMPTY_HIGHLIGHT_DRAFT: HighlightSearchDraft = {
+  text: '',
+  asked: new Set(),
+  picked: new Set(),
+};
 
 function pieceAt(text: string, caret: number) {
   const from = Math.max(...[',', '，'].map(mark => text.lastIndexOf(mark, caret - 1))) + 1;
@@ -37,19 +51,6 @@ function HighlightSwatch({ color, round = false, className }: { color: Highlight
     style={{ backgroundColor: `rgb(var(--mcc-highlight-${color}))` }} />;
 }
 
-export type HighlightLineView = {
-  readonly line: HighlightLine;
-  readonly refused: boolean;
-  readonly pending: boolean;
-  readonly failed: boolean;
-  readonly detail?: string;
-  readonly count: number;
-  readonly activeIndex: number;
-  readonly previousBarId?: string;
-  readonly nextBarId?: string;
-  readonly summary?: HighlightLineSummary;
-};
-
 export type HighlightWindowProps = {
   area: FloatingArea;
   geometry: FloatingGeometry;
@@ -58,13 +59,20 @@ export type HighlightWindowProps = {
   onUndo: () => void;
   focusSearchOnOpen?: boolean;
   onFocusedSearch?: () => void;
+  draft: HighlightSearchDraft;
+  onDraftChange: (next: HighlightSearchDraft | ((prev: HighlightSearchDraft) => HighlightSearchDraft)) => void;
   lines: readonly HighlightLineView[];
   grey: boolean;
   candidates: readonly HighlightCandidate[];
   waferDenied: boolean;
+  retryingAccess?: boolean;
   visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
   visitsTooLarge: boolean;
+  linksFailed?: boolean;
+  linksVersionChanged?: boolean;
   onRetryVisits: () => void;
+  onRetryLinks?: () => void;
+  onRefreshSummary?: () => void;
   onRetryAccess: () => void;
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
@@ -118,24 +126,24 @@ function ColorChoice({
 }
 
 function AddNames({
-  inputRef, focusOnMount, onFocused, lines, candidates, onAddMany,
+  inputRef, focusOnMount, onFocused, draft, onDraftChange, lines, candidates, onAddMany,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   focusOnMount: boolean;
   onFocused?: () => void;
+  draft: HighlightSearchDraft;
+  onDraftChange: (next: HighlightSearchDraft | ((prev: HighlightSearchDraft) => HighlightSearchDraft)) => void;
   lines: readonly HighlightLineView[];
   candidates: readonly HighlightCandidate[];
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
 }) {
   const m = useMessages(MCC_MESSAGES);
   const { lang } = useI18n();
-  const [text, setText] = useState('');
-  const [caret, setCaret] = useState(0);
+  const { text, asked, picked } = draft;
+  const [caret, setCaret] = useState(text.length);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  const [untouched, setUntouched] = useState(true);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(() => new Set());
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [untouched, setUntouched] = useState(text.length === 0);
   const [limitAlert, setLimitAlert] = useState(false);
   const listId = useId();
   const ime = useImeEnterGuard();
@@ -152,6 +160,10 @@ function AddNames({
     [open, candidates, piece.text],
   );
   const shown = open && list.length > 0;
+  const activeIndex = shown && activeKey !== null
+    ? list.findIndex(each => candidateKey(each.target) === activeKey)
+    : -1;
+  const activeCandidate = activeIndex >= 0 ? list[activeIndex] : undefined;
 
   const left = useMemo(
     () => [...new Set(piecesOf(text))].filter(name => asked.has(name))
@@ -163,11 +175,11 @@ function AddNames({
   const hasTarget = (target: HighlightTarget) =>
     lines.some(({ line }) => line.target.field === target.field && line.target.value === target.value);
 
-  function write(next: string) {
-    setText(next);
+  function write(next: string, nextAsked = asked, nextPicked = picked) {
+    onDraftChange({ text: next, asked: nextAsked, picked: nextPicked });
     setCaret(next.length);
     setOpen(false);
-    setActive(-1);
+    setActiveKey(null);
     setUntouched(true);
   }
 
@@ -198,15 +210,13 @@ function AddNames({
     for (const each of seen) {
       if (!each.target) rest.add(each.name);
     }
-    setAsked(rest);
-    setPicked(new Set());
-    write([...rest].join(', '));
+    write([...rest].join(', '), rest, new Set());
   }
 
-  function drop(names: readonly string[]) {
+  function drop(names: readonly string[], nextPicked?: ReadonlySet<string>) {
     const remaining = piecesOf(text).filter(name => !names.includes(name));
-    setAsked(prev => new Set([...prev].filter(name => !names.includes(name))));
-    write(remaining.join(', '));
+    const nextAsked = new Set([...asked].filter(name => !names.includes(name)));
+    write(remaining.join(', '), nextAsked, nextPicked ?? new Set());
     inputRef.current?.focus({ preventScroll: true });
   }
 
@@ -214,7 +224,7 @@ function AddNames({
     const targets: HighlightTarget[] = [];
     const done: string[] = [];
     for (const { name, fits } of several) {
-      const chosenTargets = fits.filter(c => picked.has(`${c.target.field}\0${c.target.value}`)).map(c => c.target);
+      const chosenTargets = fits.filter(c => picked.has(candidateKey(c.target))).map(c => c.target);
       if (chosenTargets.length) {
         targets.push(...chosenTargets);
         done.push(name);
@@ -224,8 +234,7 @@ function AddNames({
       const result = onAddMany(targets);
       setLimitAlert(result.full);
     }
-    setPicked(new Set());
-    drop(done);
+    drop(done, new Set());
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
@@ -237,23 +246,32 @@ function AddNames({
         setOpen(true);
         return;
       }
-      setActive(now => now < 0 ? (by > 0 ? 0 : list.length - 1) : (now + by + list.length) % list.length);
+      const nextIdx = activeIndex < 0 ? (by > 0 ? 0 : list.length - 1) : (activeIndex + by + list.length) % list.length;
+      const nextCandidate = list[nextIdx];
+      setActiveKey(nextCandidate ? candidateKey(nextCandidate.target) : null);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      const marked = shown && active >= 0 ? list[active] : undefined;
-      enter(marked ? { from: piece.from, target: marked.target } : undefined);
+      if (activeKey !== null) {
+        if (!activeCandidate) {
+          setActiveKey(null);
+          return;
+        }
+        enter({ from: piece.from, target: activeCandidate.target });
+      } else {
+        enter();
+      }
     } else if (event.key === 'Escape') {
       if (shown) {
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
-        setActive(-1);
+        setActiveKey(null);
       }
     }
   }
 
   return <div className="grid shrink-0 gap-2 px-3 py-2">
-    <Popover open={shown} onOpenChange={next => { if (!next) { setOpen(false); setActive(-1); } }}>
+    <Popover open={shown} onOpenChange={next => { if (!next) { setOpen(false); setActiveKey(null); } }}>
       <PopoverAnchor asChild>
         <div className="flex items-center gap-1" data-untouched={untouched ? 'true' : 'false'}
           onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
@@ -266,23 +284,23 @@ function AddNames({
             const start = el?.selectionStart ?? text.length;
             const end = el?.selectionEnd ?? text.length;
             const next = `${text.slice(0, start)}${joined}${text.slice(end)}`;
-            setText(next);
+            onDraftChange(prev => ({ ...prev, text: next }));
             setCaret(start + joined.length);
             setOpen(true);
-            setActive(-1);
+            setActiveKey(null);
             setUntouched(false);
             setLimitAlert(false);
           }}>
           <SearchInput size="toolbar" role="combobox" aria-autocomplete="list" aria-expanded={shown}
-            aria-controls={listId} aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
+            aria-controls={listId} aria-activedescendant={shown && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
             className="min-w-0 flex-1" aria-label={m('highlightSearchLabel')}
             placeholder={m('highlightSearchPlaceholder')} clearLabel={m('highlightClear')}
             value={text} inputRef={inputRef} onKeyDown={onKeyDown}
             onValueChange={next => {
-              setText(next);
+              onDraftChange(prev => ({ ...prev, text: next }));
               setCaret(inputRef.current?.selectionStart ?? next.length);
               setOpen(true);
-              setActive(-1);
+              setActiveKey(null);
               setUntouched(next.length === 0);
               setLimitAlert(false);
             }} />
@@ -304,11 +322,11 @@ function AddNames({
         }}>
         <ul id={listId} role="listbox" aria-label={m('highlightCandidates')} className="scrollbar-panel max-h-72 overflow-y-auto p-1">
           {list.map((each, i) => (
-            <li key={`${each.target.field}\0${each.target.value}`} id={`${listId}-${i}`} role="option" aria-selected={i === active}
-              ref={element => { if (i === active) element?.scrollIntoView({ block: 'nearest' }); }}
+            <li key={candidateKey(each.target)} id={`${listId}-${i}`} role="option" aria-selected={i === activeIndex}
+              ref={element => { if (i === activeIndex) element?.scrollIntoView?.({ block: 'nearest' }); }}
               className={cn(
                 'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs hover:bg-surface-row-hover',
-                i === active && 'popup-search-option-active forced-active-outline',
+                i === activeIndex && 'popup-search-option-active forced-active-outline',
               )}
               onPointerDown={event => { event.preventDefault(); }}
               onClick={() => { enter({ from: piece.from, target: each.target }); }}>
@@ -348,13 +366,13 @@ function AddNames({
                 <span className="font-medium text-text-primary">{name}</span> · {m('highlightSameNameCount', { count: formatNumber(fits.length, lang) })}
               </p>
               {fits.map(candidate => {
-                const key = `${candidate.target.field}\0${candidate.target.value}`;
+                const key = candidateKey(candidate.target);
                 return <label key={key} className="flex cursor-pointer items-center gap-2 px-2 py-1 text-text-primary hover:bg-surface-row-hover">
                   <Checkbox checked={picked.has(key)} onCheckedChange={on => {
-                    setPicked(last => {
-                      const next = new Set(last);
+                    onDraftChange(prev => {
+                      const next = new Set(prev.picked);
                       if (on === true) next.add(key); else next.delete(key);
-                      return next;
+                      return { ...prev, picked: next };
                     });
                   }} />
                   <span>{candidate.detail ?? `${candidate.target.field} ${candidate.target.name}`}</span>
@@ -379,8 +397,10 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    lines, grey, candidates, waferDenied, visitsStatus, visitsTooLarge,
-    onRetryVisits, onRetryAccess, onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
+    draft, onDraftChange, lines, grey, candidates, waferDenied, retryingAccess = false,
+    visitsStatus, visitsTooLarge, linksFailed = false, linksVersionChanged = false,
+    onRetryVisits, onRetryLinks, onRefreshSummary, onRetryAccess,
+    onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
   const { lang, t } = useI18n();
@@ -388,28 +408,24 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const windowBoxRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [announcement, setAnnouncement] = useState('');
+  const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number } | null>(null);
   const pendingFocusAfterDelete = useRef<{ kind: 'line'; id: string } | { kind: 'search' } | null>(null);
+  const recoverFocusAfterUndo = useRef(false);
 
-  const ids = useMemo(() => lines.map(item => item.line.id), [lines]);
-  const lineLabel = useCallback(
-    (item: HighlightLineView) => item.refused ? item.line.target.field : `${item.line.target.field} ${item.line.target.name}`,
-    [],
-  );
+  const ids = useMemo(() => lines.map(item => item.id), [lines]);
 
-  const announceMove = useCallback((id: string, toIndex: number) => {
-    const item = lines.find(entry => entry.line.id === id);
-    if (!item) return;
-    setAnnouncement(m('highlightMoved', { label: lineLabel(item), position: formatNumber(toIndex + 1, lang) }));
-  }, [lines, lineLabel, m, lang]);
+  const movedItem = movedNotice ? lines.find(entry => entry.id === movedNotice.id) : undefined;
+  const announcement = movedNotice && movedItem && movedItem.label !== null
+    ? m('highlightMoved', { label: movedItem.label, position: formatNumber(movedNotice.position, lang) })
+    : '';
 
   const moveByIndex = useCallback((id: string, toIndex: number) => {
     const from = ids.indexOf(id);
     if (from < 0 || from === toIndex) return;
     const beforeId = toIndex > from ? (ids[toIndex + 1] ?? null) : (ids[toIndex] ?? null);
     onMove(id, beforeId);
-    announceMove(id, toIndex);
-  }, [ids, onMove, announceMove]);
+    setMovedNotice({ id, position: toIndex + 1 });
+  }, [ids, onMove]);
 
   const reorder = useListReorder({ ids, onMove: moveByIndex });
 
@@ -428,11 +444,19 @@ export function HighlightWindow(props: HighlightWindowProps) {
   }, [focusRow]);
 
   useLayoutEffect(() => {
+    if (recoverFocusAfterUndo.current) {
+      recoverFocusAfterUndo.current = false;
+      if (isFocusUnclaimed(document)) {
+        const first = lines[0];
+        if (first) focusRow(first.id);
+        else searchInputRef.current?.focus({ preventScroll: true });
+      }
+    }
     if (!pendingFocusAfterDelete.current) return;
     applyPendingDeleteFocus(false);
     const frame = requestAnimationFrame(() => { applyPendingDeleteFocus(true); });
     return () => cancelAnimationFrame(frame);
-  }, [lines, applyPendingDeleteFocus]);
+  }, [lines, focusRow, applyPendingDeleteFocus]);
 
   const labels = useMemo<FloatingWindowLabels>(() => ({
     titleBar: m('highlightWindowMove'),
@@ -469,9 +493,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
   const coveredText = (item: HighlightLineView) => {
     const summary = item.summary;
-    if (item.refused || item.line.off || !summary || summary.covered <= 0) return null;
-    const upper = summary.coveredBy ? lines.find(entry => entry.line.id === summary.coveredBy) : undefined;
-    const upperLabel = upper && !upper.refused ? `${upper.line.target.field} ${upper.line.target.name}` : undefined;
+    if (item.status === 'refused' || item.line.off || !summary || summary.covered <= 0) return null;
+    const upper = summary.coveredBy ? lines.find(entry => entry.id === summary.coveredBy) : undefined;
+    const upperLabel = upper?.label ?? undefined;
     const countText = formatNumber(summary.covered, lang);
     if (summary.covered >= summary.count) {
       return upperLabel
@@ -485,18 +509,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
   function handleWindowKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented) return;
-    // Ignore events from portaled popovers/menus outside the window DOM.
-    if (event.target instanceof Node && windowBoxRef.current && !windowBoxRef.current.contains(event.target)) return;
-
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
 
     if (
-      event.code === 'KeyZ'
+      (event.code === 'KeyZ' || event.key.toLowerCase() === 'z')
       && (event.ctrlKey !== event.metaKey)
       && !event.shiftKey
       && !event.altKey
@@ -507,10 +522,24 @@ export function HighlightWindow(props: HighlightWindowProps) {
       if (inEditable && !target?.closest('[data-untouched="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
+      recoverFocusAfterUndo.current = true;
       onUndo();
+      return;
+    }
+
+    // Ignore Escape from portaled popovers/menus outside the window DOM.
+    if (event.target instanceof Node && windowBoxRef.current && !windowBoxRef.current.contains(event.target)) return;
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     }
   }
 
+  const showBanner = waferDenied || visitsStatus === 'denied' || visitsStatus === 'visits-failed'
+    || visitsStatus === 'loading' || linksFailed || linksVersionChanged;
+  const isDeniedBanner = waferDenied || visitsStatus === 'denied';
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
   return <div ref={windowBoxRef} onKeyDown={handleWindowKeyDown}>
@@ -529,43 +558,56 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </Button>
       }
     >
-      <section aria-label={m('highlightPanelLabel')} className="flex h-full min-h-0 flex-col">
-        <AddNames inputRef={searchInputRef} focusOnMount={focusSearchOnOpen} onFocused={onFocusedSearch} lines={lines} candidates={candidates} onAddMany={onAddMany} />
+      <section aria-label={m('highlightPanelLabel')} className="scrollbar-panel flex h-full min-h-0 flex-col overflow-y-auto">
+        <AddNames inputRef={searchInputRef} focusOnMount={focusSearchOnOpen} onFocused={onFocusedSearch}
+          draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} onAddMany={onAddMany} />
 
-        {(visitsStatus === 'loading' || visitsStatus === 'denied' || visitsStatus === 'visits-failed' || waferDenied) && (
-          <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
-            <span role={visitsStatus === 'loading' ? 'status' : 'alert'} className="min-w-0 truncate">
-              {waferDenied || visitsStatus === 'denied'
+        {showBanner && (
+          <div aria-busy={retryingAccess || undefined}
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
+            <span role={!isDeniedBanner && visitsStatus === 'loading' ? 'status' : 'alert'} className="min-w-0 truncate">
+              {isDeniedBanner
                 ? m('waferDenied')
                 : visitsStatus === 'visits-failed'
                   ? m('waferVisitsFailed')
-                  : m('highlightVisitsLoading')}
+                  : linksVersionChanged
+                    ? m('changedChunk')
+                    : linksFailed
+                      ? m('waferLinksFailed')
+                      : m('highlightVisitsLoading')}
             </span>
-            {(waferDenied || visitsStatus === 'denied') ? (
-              <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>{m('retryWafer')}</Button>
+            {isDeniedBanner ? (
+              <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRetryAccess}>
+                {m('retryWafer')}
+              </Button>
             ) : visitsStatus === 'visits-failed' && !visitsTooLarge ? (
               <Button type="button" size="toolbar" variant="outline" onClick={onRetryVisits}>{m('retryWafer')}</Button>
+            ) : linksVersionChanged && onRefreshSummary ? (
+              <Button type="button" size="toolbar" variant="outline" onClick={onRefreshSummary}>{m('refreshSummary')}</Button>
+            ) : linksFailed && onRetryLinks ? (
+              <Button type="button" size="toolbar" variant="outline" onClick={onRetryLinks}>{m('retryWafer')}</Button>
             ) : null}
           </div>
         )}
 
-        <ul ref={listRef} aria-label={m('highlightListLabel')} className="scrollbar-panel relative min-h-0 flex-1 overflow-y-auto border-t border-border-subtle">
+        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative flex-1 border-t border-border-subtle">
           {!lines.length && (
             <li className="px-3 py-2 text-xs text-text-muted">{m('highlightEmptyGuide')}</li>
           )}
           {lines.map((item, i) => {
             const { line } = item;
-            const label = lineLabel(item);
-            const row = reorder.row(line.id);
+            const isRefused = item.status === 'refused';
+            const displayLabel = item.label ?? item.field;
+            const row = reorder.row(item.id);
             const usedByOther = new Set(
-              lines.filter(entry => entry.line.id !== line.id).map(entry => entry.line.color),
+              lines.filter(entry => entry.id !== item.id).map(entry => entry.line.color),
             );
             const covered = coveredText(item);
-            const subDetail = !item.refused && line.target.field === 'wafer' ? item.detail : undefined;
-            const isRefusedWafer = item.refused && highlightUsesWaferData(line.target.field);
+            const subDetail = !isRefused ? item.detail : undefined;
+            const isFailedOrPartial = item.status === 'failed' || item.status === 'partial';
 
-            return <li key={line.id} data-rule={label} data-rule-id={line.id} tabIndex={0}
-              aria-label={`${label}${line.off ? ` · ${m('highlightOff')}` : ''}`}
+            return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
+              aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
               ref={row.rowProps.ref}
               onKeyDown={event => {
                 row.rowProps.onKeyDown(event);
@@ -573,7 +615,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 if (!event.altKey && event.target === event.currentTarget && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
                   event.preventDefault();
                   const next = lines[i + (event.key === 'ArrowDown' ? 1 : -1)];
-                  if (next) focusRow(next.line.id);
+                  if (next) focusRow(next.id);
                 }
               }}
               className={cn(
@@ -588,47 +630,49 @@ export function HighlightWindow(props: HighlightWindowProps) {
               </span>
 
               <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                aria-label={line.off ? m('highlightTurnOnLine', { label }) : m('highlightTurnOffLine', { label })}
+                aria-label={line.off ? m('highlightTurnOnLine', { label: displayLabel }) : m('highlightTurnOffLine', { label: displayLabel })}
                 title={line.off ? m('highlightTurnOn') : m('highlightTurnOff')}
-                onClick={() => onSetOff(line.id, !line.off)}>
+                onClick={() => onSetOff(item.id, !line.off)}>
                 {line.off ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
               </Button>
 
               <span className={cn('flex h-6 items-center', line.off && 'opacity-40')}>
-                <ColorChoice label={label} color={line.color} usedByOther={usedByOther}
-                  onPick={next => { if (next !== line.color) onRecolor(line.id, next); }} />
+                <ColorChoice label={displayLabel} color={line.color} usedByOther={usedByOther}
+                  onPick={next => { if (next !== line.color) onRecolor(item.id, next); }} />
               </span>
 
               <span className={cn('min-w-0 flex-1 break-words break-keep py-1 leading-4', line.off ? 'text-text-muted' : 'text-text-primary')}>
-                {label}
+                {displayLabel}
               </span>
 
-              {!isRefusedWafer && (
+              {!isRefused && (
                 <span className="inline-flex shrink-0 items-center tabular-nums text-text-secondary">
-                  {item.pending ? (
+                  {item.status === 'reading' ? (
                     <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
-                  ) : item.count === 0 && !item.failed ? (
+                  ) : isFailedOrPartial && item.count === 0 ? (
+                    <span className="px-1 text-xs text-text-warning-label">{m('highlightPartial')}</span>
+                  ) : item.count === 0 ? (
                     <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
                   ) : (
                     <>
-                      <span className={cn('flex', item.activeIndex < 0 && quiet)}>
+                      <span className={cn('flex', item.position === null && quiet)}>
                         <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                          aria-label={m('highlightStepPrev', { label })} title={m('highlightStepPrevShort')}
+                          aria-label={m('highlightStepPrev', { label: displayLabel })} title={m('highlightStepPrevShort')}
                           disabled={!item.previousBarId}
-                          onClick={() => { if (item.previousBarId) onStep(line.id, item.previousBarId); }}>
+                          onClick={() => { if (item.previousBarId) onStep(item.id, item.previousBarId); }}>
                           <ChevronLeft className="size-3.5" aria-hidden />
                         </Button>
                       </span>
                       <span className="min-w-12 text-right text-xs">
-                        {item.activeIndex >= 0
-                          ? `${formatNumber(item.activeIndex + 1, lang)}/${formatNumber(item.count, lang)}`
+                        {item.position !== null
+                          ? `${formatNumber(item.position, lang)}/${formatNumber(item.count, lang)}`
                           : m('highlightCount', { count: formatNumber(item.count, lang) })}
                       </span>
-                      <span className={cn('flex', item.activeIndex < 0 && quiet)}>
+                      <span className={cn('flex', item.position === null && quiet)}>
                         <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                          aria-label={m('highlightStepNext', { label })} title={m('highlightStepNextShort')}
+                          aria-label={m('highlightStepNext', { label: displayLabel })} title={m('highlightStepNextShort')}
                           disabled={!item.nextBarId}
-                          onClick={() => { if (item.nextBarId) onStep(line.id, item.nextBarId); }}>
+                          onClick={() => { if (item.nextBarId) onStep(item.id, item.nextBarId); }}>
                           <ChevronRight className="size-3.5" aria-hidden />
                         </Button>
                       </span>
@@ -641,7 +685,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                      aria-label={m('highlightMoreLine', { label })} title={m('highlightMore')}>
+                      aria-label={m('highlightMoreLine', { label: displayLabel })} title={m('highlightMore')}>
                       <Ellipsis className="size-3.5" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
@@ -651,17 +695,17 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       applyPendingDeleteFocus();
                     }
                   }}>
-                    <DropdownMenuItem disabled={i === 0} onSelect={() => moveByIndex(line.id, 0)}>
+                    <DropdownMenuItem disabled={i === 0} onSelect={() => moveByIndex(item.id, 0)}>
                       <ArrowUpToLine className="size-3.5" aria-hidden />{m('highlightMoveTop')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => moveByIndex(line.id, lines.length - 1)}>
+                    <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => moveByIndex(item.id, lines.length - 1)}>
                       <ArrowDownToLine className="size-3.5" aria-hidden />{m('highlightMoveBottom')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => {
                       const next = lines[i + 1] ?? lines[i - 1];
-                      pendingFocusAfterDelete.current = next ? { kind: 'line', id: next.line.id } : { kind: 'search' };
-                      onRemove(line.id);
+                      pendingFocusAfterDelete.current = next ? { kind: 'line', id: next.id } : { kind: 'search' };
+                      onRemove(item.id);
                     }}>
                       <Trash2 className="size-3.5" aria-hidden />{m('highlightDelete')}
                     </DropdownMenuItem>
@@ -669,9 +713,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 </DropdownMenu>
               </span>
 
-              {(isRefusedWafer || subDetail || covered) && (
+              {(isRefused || subDetail || covered || (isFailedOrPartial && item.count > 0)) && (
                 <span className="basis-full pb-0.5 pl-14 pr-2 leading-4">
-                  {isRefusedWafer && <span className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
+                  {isRefused && <span aria-busy={retryingAccess || undefined} className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
+                  {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
                   {subDetail && <span className="block text-text-muted">{subDetail}</span>}
                   {covered && <span data-covered className="block text-text-secondary">{covered}</span>}
                 </span>

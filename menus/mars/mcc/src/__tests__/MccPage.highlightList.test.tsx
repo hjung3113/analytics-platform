@@ -486,3 +486,285 @@ it('restores a deleted line at its original place and colour on Ctrl+Z', async (
   });
   expect(hasHighlight('Motion Transfer')).toBe(true);
 });
+
+it.each(['visits', 'links'] as const)('C1: stays refused across deferred retry (refused again, then allowed) on %s across all surfaces and undo', async endpoint => {
+  type Deferred = (res: MenuQueryResponse<unknown>) => void;
+  let visitsPhase: 'ok' | 'forbid-next' | 'defer' = 'ok';
+  let linksPhase: 'ok' | 'forbid-second' | 'defer' = endpoint === 'links' ? 'forbid-second' : 'ok';
+  let summaryVersion = 'v1';
+  const pendingVisits: Deferred[] = [];
+  const pendingLinks: Deferred[] = [];
+
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') {
+      if (visitsPhase === 'defer') return new Promise(resolve => { pendingVisits.push(resolve); });
+      if (visitsPhase === 'forbid-next') return answer('forbidden');
+      return good(visitRows());
+    }
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (linksPhase === 'defer') return new Promise(resolve => { pendingLinks.push(resolve); });
+      if (linksPhase === 'forbid-second' && from === '2026-09-25T09:30:00') {
+        return new Promise(resolve => { pendingLinks.push(resolve); });
+      }
+      return good(chunkLinks(from));
+    }
+    return twoBarFixture(req, summaryVersion);
+  }, { to: TO, basis: 'module', reload: true });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Open window and add Module VTM1, then Lot L01 (so Lot L01 is also the chart summary line) while readable
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'VTM1'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+  expect(hasHighlight('Lot L01')).toBe(true);
+  expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true);
+
+  const assertAllSurfacesMasked = (expectRepaintedModule = false) => {
+    // Summary bar, window row, legend, pixels, candidates all mask L01/W01; Module VTM1 stays readable
+    expect(host.textContent).not.toContain('L01');
+    expect(host.textContent).not.toContain('W01');
+    expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
+    expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true);
+    expect(countRgbPixels(HL_RGB[2]!)).toBe(0);
+    if (expectRepaintedModule) expect(countRgbPixels(HL_RGB[1]!)).toBeGreaterThan(0);
+    expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음');
+  };
+
+  // Deliver refusal on the target endpoint
+  paintedPixels = [];
+  if (endpoint === 'links') {
+    await wait(() => expect(pendingLinks.length).toBeGreaterThan(0));
+    linksPhase = 'defer';
+    await act(async () => { pendingLinks.splice(0).forEach(r => r(answer('forbidden'))); });
+  } else {
+    visitsPhase = 'forbid-next';
+    summaryVersion = 'v2';
+    pressMcc('Refresh fixture summary');
+  }
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
+  // After refusal settles, check that no L01 pixels are painted (on links refusal, Module VTM1 repaints immediately)
+  if (endpoint === 'visits') paintedPixels = [];
+  assertAllSurfacesMasked(endpoint === 'links');
+
+  // Undo while refused must NOT unmask protected data
+  const lotRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot');
+  expect(lotRow).toBeTruthy();
+  const eyeBtn = lotRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+  act(() => eyeBtn?.click());
+  act(() => {
+    lotRow?.focus();
+    lotRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  assertAllSurfacesMasked();
+
+  // Click Retry while deferring BOTH endpoints -> must stay refused + busy, NOT unmask!
+  visitsPhase = 'defer';
+  linksPhase = 'defer';
+  paintedPixels = [];
+  const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+    .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
+  expect(retryBtn).toBeTruthy();
+  act(() => retryBtn?.click());
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  // Pending retry: still masked AND busy!
+  assertAllSurfacesMasked();
+  expect(retryBtn?.disabled).toBe(true);
+
+  // First retry answer: refused again!
+  await act(async () => {
+    if (endpoint === 'visits') {
+      pendingVisits.splice(0).forEach(r => r(answer('forbidden')));
+      pendingLinks.splice(0).forEach(r => r(good(chunkLinks('2026-09-25T09:00:00'))));
+    } else {
+      pendingVisits.splice(0).forEach(r => r(good(visitRows())));
+      pendingLinks.splice(0).forEach(r => r(answer('forbidden')));
+    }
+  });
+  await wait(() => expect(retryBtn?.disabled).toBe(false));
+  assertAllSurfacesMasked();
+
+  // Second retry: defer first, verify still masked, then succeed!
+  paintedPixels = [];
+  act(() => retryBtn?.click());
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  assertAllSurfacesMasked();
+  expect(retryBtn?.disabled).toBe(true);
+
+  visitsPhase = 'ok';
+  linksPhase = 'ok';
+  await act(async () => {
+    pendingVisits.splice(0).forEach(r => r(good(visitRows())));
+    pendingLinks.splice(0).forEach(r => r(good(chunkLinks('2026-09-25T09:30:00'))));
+  });
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+  expect(hasHighlight('Lot L01')).toBe(true);
+  expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true);
+});
+
+it('C9: keeps summary and window agreed when no bar is chosen (single match) and after manual bar selection', async () => {
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') {
+      return good(packColumnarRows([
+        { visitId: 'v-one', waferName: 'W99', lotId: 'L99', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      ], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      return good(packColumnarRows([
+        { barId: `${EQ}/${from}/shared`, state: 'wafer', visitId: 'v-one' },
+        { barId: `${EQ}/${from}/transfer-only`, state: 'none', visitId: null },
+        { barId: `${EQ}/${from}/vtm-only`, state: 'none', visitId: null },
+      ], { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+    }
+    return twoBarFixture(req);
+  });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Add single-bar Lot L99 with NO bar selected
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L99'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(contains('[role="status"]', 'Lot L99 강조 · 1건')).toBe(true));
+
+  // Neither summary nor window should claim 1/1 before a bar is chosen; both Next buttons must be enabled
+  const summaryNext = namedButton('다음 강조 막대') as HTMLButtonElement | undefined;
+  expect(summaryNext).toBeTruthy();
+  expect(summaryNext?.disabled).toBe(false);
+  expect(summaryNext?.previousElementSibling?.textContent?.trim()).not.toBe('1/1');
+
+  const row = host.querySelector<HTMLElement>('li[data-rule-id]');
+  const rowNext = row?.querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]');
+  expect(rowNext?.disabled).toBe(false);
+  expect(row?.textContent).toContain('1건');
+  expect(row?.textContent).not.toContain('1/1');
+
+  // Clicking summary Next selects the bar -> both show 1/1 and disable Next
+  act(() => summaryNext?.click());
+  await wait(() => expect(row?.textContent).toContain('1/1'));
+  expect(summaryNext?.previousElementSibling?.textContent?.trim()).toBe('1/1');
+  expect(summaryNext?.disabled).toBe(true);
+  expect(rowNext?.disabled).toBe(true);
+});
+
+it('C11: updates line, summary, legend and covered text when a refreshed summary renames a stable moduleId', async () => {
+  let renamed = false;
+  load(async req => {
+    if (req.endpoint !== 'mcc.summary' && req.endpoint !== 'mcc.bars') return answer('empty');
+    const from = String(req.context.from), to = String(req.context.to);
+    const chunks = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+    const modName = renamed ? 'VTM1-RENAMED' : 'VTM1';
+    const vtmT = { ...vtmTransfer, moduleName: modName };
+    const vtmW = { ...vtmWork, moduleName: modName };
+    if (req.endpoint === 'mcc.summary') {
+      const version = renamed ? 'v2' : 'v1';
+      return good(chunks.flatMap<MccSummaryRow>(chunk => [
+        { from: chunk.from, to: chunk.to, version, ...vtmT, started: 1, busyMs: 4000 },
+        { from: chunk.from, to: chunk.to, version, ...vtmW, started: 1, busyMs: 4000 },
+        { from: chunk.from, to: chunk.to, version, ...pmProcess, started: 1, busyMs: 4000 },
+        { from: chunk.from, to: chunk.to, version, moduleId: 'source', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
+      ]));
+    }
+    const chunk = chunks.find(part => part.from === (req.params as MccBarsParams).from)!;
+    const base = chunk.toMs - 5 * 60_000;
+    return good(packColumnarRows([
+      { ...vtmT, type: 'bar', id: `${EQ}/${chunk.from}/shared`, start: base, end: base + 60_000 },
+      { ...vtmW, type: 'bar', id: `${EQ}/${chunk.from}/vtm-only`, start: base + 70_000, end: base + 130_000 },
+      { ...pmProcess, type: 'bar', id: `${EQ}/${chunk.from}/transfer-only`, start: base + 140_000, end: base + 200_000 },
+    ], { dictionary: MCC_BARS_DICTIONARY }));
+  }, { reload: true });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Add Transfer (lower) then VTM1 (upper, covers 1 bar of Transfer)
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'Transfer'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  act(() => { setter?.call(input, 'VTM1'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true));
+
+  // Refresh with renamed moduleName for same moduleId 'robot'
+  renamed = true;
+  pressMcc('Refresh fixture summary');
+  await wait(() => expect(legendEntries().some(e => e.label === 'Module VTM1-RENAMED')).toBe(true));
+  expect(hasHighlight('Module VTM1-RENAMED')).toBe(true);
+  const rows = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')];
+  expect(rows[0]?.textContent).toContain('Module VTM1-RENAMED');
+  expect(rows[1]?.querySelector('[data-covered]')?.textContent).toContain('Module VTM1-RENAMED');
+});
+
+it('C12: disables new targets with limit reason in bar menu at 50 lines while keeping existing targets enabled', async () => {
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      const from = String(req.context.from), to = String(req.context.to);
+      const [chunk] = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+      const rows: MccSummaryRow[] = [];
+      for (let i = 1; i <= 51; i++) {
+        rows.push({
+          from: chunk!.from, to: chunk!.to, version: 'v1',
+          moduleId: `m${i}`, moduleName: `PM${i}`, moduleType: 'PM',
+          motion: i === 51 ? 'Work' : null, fromId: null, toId: null,
+          started: i === 51 ? 1 : 0, busyMs: i === 51 ? 1000 : 0,
+        });
+      }
+      return good(rows);
+    }
+    if (req.endpoint === 'mcc.bars') {
+      const from = String(req.context.from);
+      const base = wallClockEpochMs(from)! + 1000;
+      return good(packColumnarRows([
+        { type: 'bar', id: 'b1', start: base, end: base + 1000, moduleId: 'm51', motion: 'Work', fromId: null, toId: null },
+      ], { dictionary: MCC_BARS_DICTIONARY }));
+    }
+    return answer('empty');
+  });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Fill 50 lines (PM1..PM49 + Motion Work), then turn Motion Work off
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  const names50 = [...Array.from({ length: 49 }, (_, i) => `PM${i + 1}`), 'Work'].join(', ');
+  act(() => { setter?.call(input, names50); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(host.querySelectorAll('li[data-rule-id]')).toHaveLength(50));
+  const workRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.textContent?.includes('Motion Work'));
+  act(() => workRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')?.click());
+
+  // Select the bar (module PM51, motion Work) and open bar highlight menu
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(el => el.textContent?.trim() === '강조');
+  act(() => barMenuButton?.click());
+
+  const pm51Item = menuItem('Module PM51 강조') ?? [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('Module PM51 강조'));
+  const workItem = menuItem('Motion Work 강조') ?? [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('Motion Work 강조'));
+  expect(pm51Item).toBeTruthy();
+  expect(pm51Item?.getAttribute('aria-disabled')).toBe('true');
+  expect(pm51Item?.textContent).toContain('50');
+  expect(workItem).toBeTruthy();
+  expect(workItem?.getAttribute('aria-disabled')).not.toBe('true');
+  act(() => workItem?.click());
+  await wait(() => expect(workRow?.getAttribute('aria-label')).not.toContain('꺼짐'));
+});

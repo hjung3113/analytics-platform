@@ -189,4 +189,52 @@ describe('matchHighlightChunks and paintHighlights', () => {
     // Base array untouched
     expect(original).toEqual(Uint8Array.of(0, 2, 1, 2, 0));
   });
+
+  it('C10: keeps the same tie order for equal-start bars when a later chunk triggers sorting', () => {
+    const chunk1: TimelineChunk = {
+      key: 'c1', from: 0, to: 100, carried: 0,
+      start: Float64Array.of(10, 10),
+      end: Float64Array.of(20, 20),
+      barId: i => (i === 0 ? 'B' : 'a'),
+    };
+    const chunk2: TimelineChunk = {
+      key: 'c2', from: 100, to: 200, carried: 0,
+      start: Float64Array.of(110, 110),
+      end: Float64Array.of(120, 120),
+      barId: i => (i === 0 ? 'z' : 'Z'),
+    };
+    const before = matchHighlightChunks([chunk1], () => true);
+    const after = matchHighlightChunks([chunk1, chunk2], () => true);
+    expect(after.bars.slice(0, 2).map(b => b.id)).toEqual(before.bars.map(b => b.id));
+  });
+
+  it('C10: counts a carried bar as covered even when the upper line only matches its later chunk copy', () => {
+    const chunk1: TimelineChunk = {
+      key: 'c1', from: 0, to: 100, carried: 0,
+      start: Float64Array.of(90),
+      end: Float64Array.of(110),
+      barId: () => 'carried-1',
+    };
+    const chunk2: TimelineChunk = {
+      key: 'c2', from: 100, to: 200, carried: 1,
+      start: Float64Array.of(90),
+      end: Float64Array.of(110),
+      barId: () => 'carried-1',
+    };
+    const base: TimelinePaint = {
+      palette: [{ label: 'Base', colorToken: 'chart-series-1', emphasis: false }],
+      colorOf: new Map([
+        ['c1', Uint8Array.of(0)],
+        ['c2', Uint8Array.of(0)],
+      ]),
+    };
+    const upperMatch = matchHighlightChunks([chunk1, chunk2], c => c.key === 'c2');
+    const lowerMatch = matchHighlightChunks([chunk1, chunk2], () => true);
+    const result = paintHighlights(base, [
+      { id: 'upper', label: 'Upper', color: 2, off: false, match: upperMatch },
+      { id: 'lower', label: 'Lower', color: 1, off: false, match: lowerMatch },
+    ], false);
+    const lowerSummary = result.lines.find(l => l.id === 'lower');
+    expect(lowerSummary).toEqual({ id: 'lower', count: 1, covered: 1, coveredBy: 'upper' });
+  });
 });

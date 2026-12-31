@@ -17,9 +17,10 @@ export function linkedVisits(links: MccWaferLinks, index: number, answer: MccWaf
 export type HighlightMatchedBar = { id: string; start: number; chunks: string[] };
 
 export type HighlightChunkMatch = {
-  /** Bar indices in this chunk that match; the first `uniqueCount` are the first-seen occurrence of their bar id. */
+  /** Bar indices in this chunk that match. */
   readonly indices: Uint32Array;
-  readonly uniqueCount: number;
+  /** Bar ids for boundary bars in this chunk (indices that may also appear in a neighbouring chunk). */
+  readonly boundaryIds?: ReadonlyMap<number, string>;
 };
 
 export type HighlightMatch = {
@@ -78,6 +79,9 @@ export function scanHighlightChunk(
   };
 }
 
+const compareBarOrder = (aStart: number, aId: string, bStart: number, bId: string) =>
+  aStart - bStart || (aId < bId ? -1 : aId > bId ? 1 : 0);
+
 export function matchHighlightChunks(
   chunks: readonly TimelineChunk[],
   match: (chunk: TimelineChunk, index: number) => boolean,
@@ -100,8 +104,7 @@ export function matchHighlightChunks(
     const count = raw.indices.length;
     if (!count) continue;
 
-    let duplicate: number[] | null = null;
-    let primary: number[] | null = null;
+    let boundaryIds: Map<number, string> | undefined;
 
     for (let j = 0; j < count; j++) {
       const i = raw.indices[j];
@@ -111,18 +114,11 @@ export function matchHighlightChunks(
       const isBoundary = raw.boundary[j] === 1;
 
       if (isBoundary) {
+        boundaryIds ??= new Map();
+        boundaryIds.set(i, id);
         const existing = seenBoundary.get(id);
         if (existing) {
           existing.chunks.push(chunk.key);
-          if (!duplicate) {
-            duplicate = [];
-            primary = [];
-            for (let p = 0; p < j; p++) {
-              const prevIdx = raw.indices[p];
-              if (prevIdx !== undefined) primary.push(prevIdx);
-            }
-          }
-          duplicate.push(i);
           continue;
         }
         const entry: HighlightMatchedBar = { id, start, chunks: [chunk.key] };
@@ -132,26 +128,18 @@ export function matchHighlightChunks(
         bars.push({ id, start, chunks: [chunk.key] });
       }
 
-      if (primary) primary.push(i);
       if (sorted) {
-        if (start < prevStart || (start === prevStart && id < prevId)) sorted = false;
+        if (compareBarOrder(start, id, prevStart, prevId) < 0) sorted = false;
         prevStart = start;
         prevId = id;
       }
     }
 
-    if (duplicate && primary) {
-      const indices = new Uint32Array(primary.length + duplicate.length);
-      indices.set(primary, 0);
-      indices.set(duplicate, primary.length);
-      byChunk.set(chunk.key, { indices, uniqueCount: primary.length });
-    } else {
-      byChunk.set(chunk.key, { indices: raw.indices, uniqueCount: count });
-    }
+    byChunk.set(chunk.key, boundaryIds ? { indices: raw.indices, boundaryIds } : { indices: raw.indices });
   }
 
   if (!sorted) {
-    bars.sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+    bars.sort((a, b) => compareBarOrder(a.start, a.id, b.start, b.id));
   }
 
   return { byChunk, bars };
@@ -183,7 +171,14 @@ export function paintHighlights(
 
   const covered = new Uint32Array(active.length);
   const coveredByIdx = new Int32Array(active.length).fill(-1);
+  const boundaryCovered: (Map<string, number> | undefined)[] = Array.from({ length: active.length });
   const colorOf = new Map<string, Uint8Array>();
+
+  const recordCoverer = (activeIdx: number, upperIdx: number) => {
+    const existing = coveredByIdx[activeIdx] ?? -1;
+    if (existing === -1) coveredByIdx[activeIdx] = upperIdx;
+    else if (existing !== upperIdx) coveredByIdx[activeIdx] = -2;
+  };
 
   for (const [chunkKey, original] of base.colorOf) {
     const matching: { activeIdx: number; chunk: HighlightChunkMatch }[] = [];
@@ -209,7 +204,7 @@ export function paintHighlights(
       for (const { activeIdx, chunk } of matching) {
         const mark = activeIdx + 1;
         const colorIdx = baseCount + active.length - 1 - activeIdx;
-        const { indices, uniqueCount } = chunk;
+        const { indices, boundaryIds } = chunk;
         for (let j = 0; j < indices.length; j++) {
           const i = indices[j];
           if (i === undefined || i >= colors.length) continue;
@@ -217,17 +212,37 @@ export function paintHighlights(
           if (prev === 0) {
             painted[i] = mark;
             colors[i] = colorIdx;
-          } else if (j < uniqueCount) {
-            covered[activeIdx] = (covered[activeIdx] ?? 0) + 1;
+          } else {
             const upperIdx = prev - 1;
-            const existing = coveredByIdx[activeIdx] ?? -1;
-            if (existing === -1) coveredByIdx[activeIdx] = upperIdx;
-            else if (existing !== upperIdx) coveredByIdx[activeIdx] = -2;
+            const boundaryId = boundaryIds?.get(i);
+            if (boundaryId === undefined) {
+              covered[activeIdx] = (covered[activeIdx] ?? 0) + 1;
+              recordCoverer(activeIdx, upperIdx);
+            } else {
+              let seen = boundaryCovered[activeIdx];
+              if (!seen) {
+                seen = new Map();
+                boundaryCovered[activeIdx] = seen;
+              }
+              const prevUpper = seen.get(boundaryId);
+              if (prevUpper === undefined) seen.set(boundaryId, upperIdx);
+              else if (prevUpper !== upperIdx) seen.set(boundaryId, -2);
+            }
           }
         }
       }
     }
     colorOf.set(chunkKey, colors);
+  }
+
+  for (let k = 0; k < active.length; k++) {
+    const seen = boundaryCovered[k];
+    if (!seen) continue;
+    covered[k] = (covered[k] ?? 0) + seen.size;
+    for (const upperIdx of seen.values()) {
+      if (upperIdx === -2) coveredByIdx[k] = -2;
+      else recordCoverer(k, upperIdx);
+    }
   }
 
   let activeCursor = 0;

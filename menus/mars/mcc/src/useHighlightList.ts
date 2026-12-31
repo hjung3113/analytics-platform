@@ -4,6 +4,7 @@ import {
   highlightUsesWaferData, matchHighlightChunks, paintHighlights, waferTargetId,
   type HighlightChunkRawMatch, type HighlightMatch, type HighlightTarget, type PaintHighlightLine,
 } from './barHighlight';
+import { resolveHighlightTargetName } from './highlightLineView';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
 import type { MccWaferVisits } from './waferLinks';
@@ -101,6 +102,7 @@ export function useHighlightPaint(
   chunks: readonly TimelineChunk[],
   parts: ReadonlyMap<string, MccChunkPart> | undefined,
   kinds: MccSummary['kinds'],
+  modules: ReadonlyMap<string, MccSummary['modules'][number]>,
   visits: MccWaferVisits | null,
   waferChunks: ReadonlyMap<string, WaferLinkState>,
   waferDenied: boolean,
@@ -183,9 +185,11 @@ export function useHighlightPaint(
     const paintLines: PaintHighlightLine[] = [];
     for (const line of list.lines) {
       if (highlightUsesWaferData(line.target.field) && waferDenied) continue;
+      const name = resolveHighlightTargetName(line.target, modules, visits, waferDenied);
+      if (name === null) continue;
       paintLines.push({
         id: line.id,
-        label: `${line.target.field} ${line.target.name}`,
+        label: `${line.target.field} ${name}`,
         color: line.color,
         off: line.off,
         match: getLineMatch(line),
@@ -193,7 +197,7 @@ export function useHighlightPaint(
     }
     if (!paintLines.some(line => !line.off) && !list.grey) return undefined;
     return paintHighlights(base, paintLines, list.grey, greyLabel);
-  }, [list, waferDenied, getLineMatch, base, greyLabel]);
+  }, [list, waferDenied, modules, visits, getLineMatch, base, greyLabel]);
 
   return { painted, getLineMatch };
 }

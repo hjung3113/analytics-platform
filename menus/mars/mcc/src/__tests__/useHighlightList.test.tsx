@@ -350,7 +350,7 @@ describe('useHighlightList', () => {
     let api!: HookApi;
     function Probe({ currentChunks }: { currentChunks: readonly TimelineChunk[] }) {
       api = useHighlightList(view);
-      useHighlightPaint(api.list, base, currentChunks, parts, kinds, null, waferChunks, false);
+      useHighlightPaint(api.list, base, currentChunks, parts, kinds, new Map(), null, waferChunks, false);
       return null;
     }
     act(() => { root.render(createElement(Probe, { currentChunks: chunks })); });

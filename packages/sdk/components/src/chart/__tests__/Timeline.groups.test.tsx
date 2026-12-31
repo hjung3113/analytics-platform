@@ -3673,3 +3673,46 @@ it.each([false, true])('C6: resize during an active press retires hover (dragged
   fireEvent.pointerMove(on, at);
   expect(screen.getByRole('tooltip')).toBeVisible();
 });
+
+it('C13: orders legend as base, then gap and read states, then emphasis top-first', () => {
+  const legendPaint: TimelinePaint = {
+    palette: [
+      { colorToken: 'chart-remainder', label: '전체', emphasis: false },
+      { colorToken: 'chart-series-1', label: 'Lower HL', emphasis: true },
+      { colorToken: 'chart-series-2', label: 'Upper HL', emphasis: true },
+    ],
+    colorOf: new Map([['k', Uint8Array.of(0, 1, 2, 0)]]),
+  };
+  const { container } = shown({
+    data: {
+      ...data,
+      domain: [0, 500 * S],
+      gaps: [{ from: 100 * S, to: 150 * S }],
+      failed: [{ from: 430 * S, to: 460 * S }],
+    },
+    paint: legendPaint,
+  });
+  const legendRow = container.querySelector('[data-legend-sample]')?.parentElement?.parentElement;
+  const labels = [...(legendRow?.children ?? [])].map(el => el.textContent?.trim() ?? '');
+  expect(labels).toEqual(['전체', '데이터 없음', '읽지 못함', '불러오는 중', 'Upper HL', 'Lower HL']);
+});
+
+it('C4: TimelineView.undo steps back recorded consumer actions and view moves directly', () => {
+  const view = new TimelineViewStore();
+  shown({ view });
+  const before = view.get();
+  act(() => { view.set({ time: [10 * S, 100 * S] }, { by: 'person' }); });
+  flush();
+  const undone = vi.fn();
+  const controller = new AbortController();
+  view.recordUndo(undone, controller.signal);
+
+  expect((view as { undo?: () => boolean }).undo?.()).toBe(true);
+  expect(undone).toHaveBeenCalledTimes(1);
+  expect(view.get().time).toEqual([10 * S, 100 * S]);
+
+  expect((view as { undo?: () => boolean }).undo?.()).toBe(true);
+  flush();
+  expect(view.get()).toEqual(before);
+  expect((view as { undo?: () => boolean }).undo?.()).toBe(false);
+});

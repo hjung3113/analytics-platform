@@ -90,6 +90,19 @@ function packLinks(from: string) {
 
 let root: Root;
 let host: HTMLDivElement;
+const observedResize = new Map<Element, Set<ResizeObserverCallback>>();
+
+function reportResize(width: number, height: number, target?: Element) {
+  act(() => {
+    for (const [el, callbacks] of observedResize) {
+      if (target && el !== target) continue;
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: width });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: height });
+      const entry = { target: el, contentRect: { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height } } as ResizeObserverEntry;
+      for (const cb of callbacks) cb([entry], {} as ResizeObserver);
+    }
+  });
+}
 
 function SummaryReload() {
   const { refetch } = useMenuQuery(mcc.summary, {});
@@ -105,7 +118,22 @@ beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  observedResize.clear();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private cb: ResizeObserverCallback) {}
+    observe(el: Element) {
+      let set = observedResize.get(el);
+      if (!set) { set = new Set(); observedResize.set(el, set); }
+      set.add(this.cb);
+    }
+    unobserve(el: Element) { observedResize.get(el)?.delete(this.cb); }
+    disconnect() {
+      for (const [el, set] of observedResize) {
+        set.delete(this.cb);
+        if (!set.size) observedResize.delete(el);
+      }
+    }
+  });
   vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {});
   vi.spyOn(HTMLElement.prototype, 'releasePointerCapture').mockImplementation(() => {});
   vi.spyOn(HTMLElement.prototype, 'hasPointerCapture').mockImplementation(() => false);
@@ -429,15 +457,23 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const live = floatingWindow()?.querySelector('[role="status"][aria-live="polite"]');
     expect(live?.textContent).toContain('2');
 
-    // Start dragging grip on row 0, press Escape -> cancels drag only, window stays open
+    // Start dragging grip on row 0, press Escape -> cancels drag only, window stays open, and later pointerup moves nothing
     const grip = ruleRows()[0]?.querySelector<HTMLElement>('[data-grip]');
     expect(grip).toBeTruthy();
+    const row0 = ruleRows()[0]!;
+    const row1 = ruleRows()[1]!;
+    vi.spyOn(row0, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 32, left: 0, right: 300, width: 300, height: 32, x: 0, y: 0, toJSON: () => ({}) });
+    vi.spyOn(row1, 'getBoundingClientRect').mockReturnValue({ top: 32, bottom: 64, left: 0, right: 300, width: 300, height: 32, x: 0, y: 32, toJSON: () => ({}) });
     act(() => {
+      row0.focus();
       grip?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 10, bubbles: true }));
-      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 40, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 56, bubbles: true }));
     });
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      row0.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 10, clientY: 56, bubbles: true }));
     });
     expect(floatingWindow()).toBeTruthy();
     expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Motion Transfer', 'Module VTM1']);
@@ -587,5 +623,256 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => removeItemLast?.click());
     await wait(() => expect(ruleRows()).toHaveLength(0));
     expect(document.activeElement).toBe(searchInput());
+  });
+
+  it('C2: clears reorder live announcement when a Lot/wafer line becomes refused and keeps it silent on undo', async () => {
+    let refuseLinks: (() => void) | undefined;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        return new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    // Reorder L398 while links are pending -> live region announces it
+    const lotRow = ruleRows().find(r => r.dataset.rule === 'Lot L398')!;
+    act(() => {
+      lotRow.focus();
+      lotRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    });
+    const live = floatingWindow()?.querySelector('[role="status"][aria-live="polite"]');
+    expect(live?.textContent).toContain('Lot L398');
+
+    // Links return forbidden -> live region must NOT retain L398
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(live?.textContent ?? '').not.toContain('L398');
+  });
+
+  it('C4: Ctrl+Z and Cmd+Z work with focus inside row menu and colour picker (both surviving and disappearing line)', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    setInputValue(searchInput()!, 'Transfer');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    // Open row 0 (Transfer) «⋯» menu, focus a menuitem, press Ctrl+Z -> Transfer disappears, focus lands safely
+    const more0 = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
+    act(() => {
+      more0?.focus();
+      more0?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]');
+    expect(item).toBeTruthy();
+    act(() => {
+      item?.focus();
+      item?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    // Recolor VTM1, open colour picker, focus swatch, press Cmd+Z -> surviving line reverts colour
+    const colorBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="색 바꾸기"]');
+    act(() => colorBtn?.click());
+    const swatches = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"][aria-label*="색"]')];
+    act(() => swatches[2]?.click());
+    await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(245, 180, 0)'));
+
+    act(() => colorBtn?.click());
+    const swatchAfter = document.querySelector<HTMLButtonElement>('[role="radio"][aria-label*="색"]');
+    expect(swatchAfter).toBeTruthy();
+    act(() => {
+      swatchAfter?.focus();
+      swatchAfter?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(legendEntries().find(e => e.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)'));
+  });
+
+  it('C5: observes panel bounds after cold load, switches to fill when shrunk and restores geometry when grown, and scrolls body at min size', async () => {
+    let resolveBars: ((res: MenuQueryResponse<unknown>) => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      if (req.endpoint === 'mcc.bars') return new Promise(resolve => { resolveBars = resolve; });
+      return baseFixture(req);
+    });
+    // Wait for loading early return (chart not mounted yet)
+    await wait(() => expect(resolveBars).toBeTruthy());
+    expect(plot()).toBeNull();
+
+    // Now deliver first bars chunk -> chart mounts and callback ref must attach ResizeObserver
+    await act(async () => resolveBars?.(baseFixture({
+      endpoint: 'mcc.bars',
+      context: { from: FROM, to: SHORT_TO, selection: [EQ], scopeId: SCOPE_A },
+      params: { from: FROM, to: SHORT_TO, version: 'v1' },
+    } as Parameters<PlatformAdapter['menuQuery']>[0])));
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(floatingWindow()).toBeTruthy());
+
+    // Shrink panel below HIGHLIGHT_WINDOW_MIN (288x224) -> must switch to fill mode
+    reportResize(260, 200);
+    await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('fill'));
+
+    // Grow panel back -> must return to window mode
+    reportResize(900, 560);
+    await wait(() => expect(floatingWindow()?.dataset.floatingMode).toBe('window'));
+
+    // Body section under title must be scrollable so same-name chooser + list + footer remain reachable at min size
+    const bodySection = floatingWindow()?.querySelector('section[aria-label="강조 줄"]');
+    expect(bodySection?.className).toContain('overflow-y-auto');
+  });
+
+  it('C6: keeps search draft and picked same-name selections across a staggered refresh without stealing focus', async () => {
+    let version = 'v1';
+    let releaseV2Bars: (() => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      if (req.endpoint === 'mcc.bars' && version === 'v2') {
+        return new Promise(resolve => { releaseV2Bars = () => resolve(baseFixture(req, 'v2')); });
+      }
+      return baseFixture(req, version);
+    }, { reload: true });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    // Trigger ambiguous W03 and check one checkbox
+    setInputValue(searchInput()!, 'W03');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')).toBeTruthy());
+    const firstCheckbox = floatingWindow()?.querySelector<HTMLButtonElement>('[data-several] [role="checkbox"]');
+    act(() => firstCheckbox?.click());
+    expect(firstCheckbox?.getAttribute('data-state')).toBe('checked');
+
+    // Move focus to plot before refresh so we verify focus is NOT stolen back to search
+    act(() => plot()?.focus());
+    expect(document.activeElement).toBe(plot());
+
+    // Refresh summary with staggered slow bars (chart goes through loading early return)
+    version = 'v2';
+    const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
+    act(() => reloadBtn?.click());
+    await wait(() => expect(releaseV2Bars).toBeTruthy());
+    await act(async () => releaseV2Bars?.());
+    await wait(() => expect(drawn() && Boolean(floatingWindow())).toBe(true));
+
+    // Draft text and picked checkbox must survive!
+    expect(searchInput()?.value).toBe('W03');
+    const restoredCheckbox = floatingWindow()?.querySelector<HTMLButtonElement>('[data-several] [role="checkbox"]');
+    expect(restoredCheckbox?.getAttribute('data-state')).toBe('checked');
+    // Focus was not stolen to searchInput
+    expect(document.activeElement).not.toBe(searchInput());
+  });
+
+  it('C7: holds active candidate by field and value when late visits prepend candidates', async () => {
+    let resolveVisits: ((res: MenuQueryResponse<unknown>) => void) | undefined;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferVisits') {
+        return new Promise(resolve => { resolveVisits = resolve; });
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    const input = searchInput()!;
+
+    // Press ArrowDown twice to open suggestions and highlight the first Module (VTM1)
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    const activeBefore = document.querySelector('[role="option"][aria-selected="true"]');
+    expect(activeBefore?.textContent).toContain('VTM1');
+
+    // Visits arrive and prepend Lots/wafers ahead of Modules
+    await act(async () => resolveVisits?.(good(packVisits())));
+    await wait(() => expect(document.querySelector('[role="listbox"]')?.textContent).toContain('L398'));
+
+    // Enter must add Module VTM1, NOT the prepended Lot L398!
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.dataset.rule).toBe('Module VTM1');
+  });
+
+  it('C7: clears active candidate and adds nothing on Enter when the active candidate disappears', async () => {
+    let refuseLinks: (() => void) | undefined;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        return new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    await wait(() => expect(floatingWindow()?.textContent).not.toContain('방문 목록 읽는 중'));
+    const input = searchInput()!;
+
+    // Add L398 first so links are requested and pending, then open suggestions and highlight Lot L399
+    setInputValue(input, 'L398');
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    const activeLot = document.querySelector('[role="option"][aria-selected="true"]');
+    expect(activeLot?.textContent).toContain('L398');
+
+    // Refusal removes all Lot/wafer candidates -> nothing is active and Enter adds nothing!
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(document.querySelector('[role="option"][aria-selected="true"]')).toBeNull();
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    expect(ruleRows()).toHaveLength(1);
+  });
+
+  it('C8: keeps count when turning off last wafer line and shows partial-failure + retry (never plain 0) on link error', async () => {
+    let failLinks = false;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks' && failLinks) return answer('error');
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
+
+    // Turn off the only wafer line -> keeps 3건, never switches to «읽는 중»
+    const eyeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    act(() => eyeBtn?.click());
+    expect(ruleRows()[0]?.textContent).toContain('3건');
+    expect(ruleRows()[0]?.textContent).not.toContain('읽는 중');
+  });
+
+  it('C8: shows partial failure with retry (never plain 0) when wafer links fail without denial', async () => {
+    let linkOutcome: 'error' | 'ok' = 'error';
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        return linkOutcome === 'error' ? answer('error') : good(packLinks((req.params as MccBarsParams).from));
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('일부를 읽지 못함'));
+    expect(ruleRows()[0]?.textContent).not.toContain('0건');
+
+    // Retry from the window banner succeeds
+    linkOutcome = 'ok';
+    const retryBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.includes('다시 읽기'));
+    expect(retryBtn).toBeTruthy();
+    act(() => retryBtn?.click());
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
   });
 });

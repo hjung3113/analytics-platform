@@ -1012,6 +1012,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let plotNote = state.plotNote && observePlotNote(state.plotNote);
   if (plotNote) host.inspectWith(plotNote.inspect);
   let viewTarget: ViewTarget;
+  const goBack = () => view.during(() => {
+    if (host.dragging() || view.holding) return false;
+    const offset = look();
+    owner?.keep(read(offset));
+    const next = owner?.back();
+    if (!next) return false;
+    if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
+    move('person', () => {
+      const topRowId = topForUndo(next.topRowId);
+      if (topRowId === undefined) delete next.topRowId;
+      else next.topRowId = topRowId;
+      if (offset === null && wanted !== null && next.topRowId === undefined) {
+        // Resolve the request before clearing it, so a time-only undo opens on the same row.
+        const high = rowHeight(), top = boundedOffset(placeOffset(), high, 'request') / high;
+        const row = Math.floor(top);
+        setTop(state.layout.rows[row]?.id ?? null, top - row);
+      }
+      apply(next, true);
+    }, 'back');
+    return true;
+  });
   function attach() {
     viewTarget = {
       apply: (next, by, run) => {
@@ -1022,7 +1043,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           owner?.keep(read());
         });
       },
-      revealBar, read, effective,
+      revealBar, goBack, read, effective,
       ...(plotNote && { activityChanged: host.inspectSoon }),
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {
@@ -1244,29 +1265,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       },
     },
     update: (next: TimelineState) => view.during(() => update(next)), view: host.view,
-    goBack() {
-      return view.during(() => {
-        if (host.dragging() || view.holding) return false;
-        const offset = look();
-        owner?.keep(read(offset));
-        const next = owner?.back();
-        if (!next) return false;
-        if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
-        move('person', () => {
-          const topRowId = topForUndo(next.topRowId);
-          if (topRowId === undefined) delete next.topRowId;
-          else next.topRowId = topRowId;
-          if (offset === null && wanted !== null && next.topRowId === undefined) {
-            // Resolve the request before clearing it, so a time-only undo opens on the same row.
-            const high = rowHeight(), top = boundedOffset(placeOffset(), high, 'request') / high;
-            const row = Math.floor(top);
-            setTop(state.layout.rows[row]?.id ?? null, top - row);
-          }
-          apply(next, true);
-        }, 'back');
-        return true;
-      });
-    },
+    goBack,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
     showBar: (place: BarPlace | ChosenPlace) => {
