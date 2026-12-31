@@ -870,11 +870,13 @@ function MccTimeline({
   // On the chart the failed bar windows already say that the data changed, with the same button.
   const chartNotices = showWaferNotice ? timelineNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
   const listNotices = listChunkKeys?.length ? noticesOf(listRead) : undefined;
-  // The one voice of these notices: a maximized panel hides the others, and several can show the same cause. Each cause is said once.
+  // The one voice of these causes, whatever shows them: a maximized panel hides the others, and several can show the same one.
+  // Each cause is its own node and the region is not atomic, so a new cause does not say the standing ones again.
   const causes = new Set([...(showWaferNotice ? timelineNotices : []), ...(highlightOpen ? highlightNotices : []), ...(listNotices ?? [])]
     .flatMap(({ names }) => names));
   if (barsChanged) causes.add('changedChunk');
-  const announcer = <div role="status" className="sr-only">{Array.from(causes, name => m(name)).join(' ')}</div>;
+  if (currentLineView?.status === 'refused') causes.add('waferDenied');
+  const announcer = <div role="status" aria-atomic="false" className="sr-only">{Array.from(causes, name => <p key={name}>{m(name)}</p>)}</div>;
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
@@ -887,7 +889,7 @@ function MccTimeline({
       if (left) focusedControl.current = null;
     }}>
     {currentLineView.status === 'refused' ? (
-      <span role={showWaferNotice || highlightOpen ? undefined : 'status'}>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+      <span>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
     ) : currentLineView.count === 0 ? (
       <span role="status">{currentLineLabel} · {
         currentLineView.status === 'reading' ? m('highlightLoading')

@@ -1927,7 +1927,11 @@ it('says once that the data changed when both bar and link windows changed versi
   await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
   await act(async () => { vi.advanceTimersToNextFrame(); });
   await wait(() => expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1));
-  expect(host.textContent?.split('일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(2);
+  // Once to see and once to hear.
+  const times = (node: Element | null) => (node?.textContent?.split('일부 시간의 데이터가 바뀌었습니다.').length ?? 1) - 1;
+  const spoken = times(host.querySelector('.sr-only[role="status"][aria-atomic="false"]'));
+  expect(spoken).toBe(1);
+  expect(times(host) - spoken).toBe(1);
 });
 
 it.each([

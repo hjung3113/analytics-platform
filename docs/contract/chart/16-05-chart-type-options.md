@@ -48,7 +48,7 @@ boxPlot은 호출자가 계산한 통계를 받으며 min/max는 수염 끝점�
 
 **sankey (Decided, #4525):** [생키 옵션](16-05-sankey-options.md)이 입력 형식, 값의 규칙, 나누기·묶기·접기, 선택을 정한다.
 
-- `ScatterSpec.selectedId`: 점 선택(`onSelectedChange` 없으면 클릭·초기화·Brush 뒤 ID·Context 변경까지 로컬 유지). `onSelectedChange?: (id: string | null) => void`를 주면(`markSelection` 없을 때) `selectedId`만 주인이며 클릭·표·초기화(`null`)를 알리고 Brush는 없다. `groups[].soft?: boolean`은 옅은 색, `xTitle?: false`는 x축 제목만 숨긴다. `timeView`가 있으면 다섯째 묶음부터도 `color`를 지키고, 단독 패널에서는 도구와 설명·힌트를 패널 머리에, `metricVersion`을 바닥글에 둔다.
+- `ScatterSpec.selectedId`: 점 선택(`onSelectedChange` 없으면 클릭·초기화·Brush 뒤 ID·Context 변경까지 로컬 유지). `onSelectedChange?: (id: string | null) => void`를 주면(`markSelection` 없을 때) `selectedId`만 주인이며 클릭·표·초기화(`null`)를 알리고 Brush는 없다. `groups[].soft?: boolean`은 옅은 색, `xTitle?: false`는 x축 제목만 숨긴다. `timeView`가 있으면 다섯째 묶음부터도 `color`를 지키고 범례 옆 설명이 남은 폭을 쓴다. 이때 `standard` chrome 단독 패널에서는 도구와 설명·힌트를 패널 머리에, `metricVersion`을 바닥글에 둔다.
 - `AnalysisChartProps.showSelectionSummary?: boolean`: 기본 `true`. `false`면 차트 아래 선택 요약 줄을 숨긴다. `legendCaption`은 범례 옆 남은 폭을 쓰고 잘릴 때 전체 글을 제공한다.
 - `BoxPlotSpec.selectedId` / `ParetoSpec.selectedId`: 그려진 그룹·원본 항목 선택(ID나 전역 Context 변경까지 로컬 유지).
 - `HistogramSpec.yMax` fixes the count-axis maximum when the bins describe a subset of a common population. Set `markContinuity` with stable bin edges to retain marks between snapshots. Counts draw at their final value on the next paint. A changed bin series or zoom policy uses the ordinary chart replacement rules.

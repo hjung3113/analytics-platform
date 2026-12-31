@@ -1263,12 +1263,8 @@ describe('MCC range panels — specific contracts', () => {
     expect(heard(CHANGED)).toBe(1);
   });
 
-  it('says a refusal once when the asked line is off (C10)', async () => {
-    mockDesktopViewport();
-    const hold = held(makeFixture(), req => req.endpoint === 'mcc.waferLinks');
-    load(hold.query);
-    await waitPlotReady();
-    act(() => { setPageRef({ basis: 'wafer' }); });
+  /** Adds a Lot line in the Highlight window and turns it off there. */
+  async function addLineAndTurnItOff() {
     act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
     await wait(() => { expect(host.querySelector('input[role="combobox"]')).toBeTruthy(); });
     const search = host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
@@ -1280,11 +1276,53 @@ describe('MCC range panels — specific contracts', () => {
     const eye = () => host.querySelector<HTMLButtonElement>('[data-floating-window] button[aria-label*="끄기"]:not([aria-label*="전체"])');
     await wait(() => { expect(eye()).toBeTruthy(); });
     act(() => { eye()!.click(); });
+  }
+  const closeHighlight = async () => {
+    act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
+    await wait(() => { expect(host.querySelector('[data-floating-window]')).toBeNull(); });
+  };
+
+  it.each(['wafer rows', 'Module rows with the list', 'Module rows behind a maximized scatter'] as const)('says a refusal once when the asked line is off: %s (C10)', async where => {
+    mockDesktopViewport();
+    const hold = held(makeFixture(), req => req.endpoint === 'mcc.waferLinks');
+    load(hold.query);
+    await waitPlotReady();
+    if (where === 'wafer rows') act(() => { setPageRef({ basis: 'wafer' }); });
+    if (where === 'Module rows with the list') await openPanel('막대 목록');
+    if (where === 'Module rows behind a maximized scatter') {
+      // A chosen bar keeps the read of its links wanted after the line is off.
+      act(() => { plot()!.focus(); });
+      for (const key of ['ArrowRight', 'Enter']) act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+    }
+    await addLineAndTurnItOff();
+    if (where !== 'wafer rows') await closeHighlight();
+    if (where === 'Module rows behind a maximized scatter') {
+      await openPanel('산점도');
+      act(() => { host.querySelector<HTMLButtonElement>('button[aria-label="산점도 최대화"]')!.click(); });
+      await wait(() => { expect(host.querySelector('[data-dock-panel="timeline"]')?.getAttribute('aria-hidden')).toBe('true'); });
+    }
     await wait(() => { expect(hold.waiting.length).toBeGreaterThan(0); });
+    expect(heard('wafer를 볼 권한 없음')).toBe(0);
 
     await hold.reply(answer('forbidden', null));
     await wait(() => { expect(host.textContent).toContain('wafer를 볼 권한 없음 · 꺼짐'); });
     expect(heard('wafer를 볼 권한 없음')).toBe(1);
+  });
+
+  it('keeps the node of a standing cause when another one arrives, in a region that is not atomic (C10)', async () => {
+    mockDesktopViewport();
+    const hold = held(makeFixture(), req => req.endpoint === 'mcc.waferLinks');
+    const base = hold.query;
+    load(req => req.endpoint === 'mcc.waferVisits' ? Promise.resolve(answer('error', null)) as ReturnType<typeof base> : base(req));
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await wait(() => { expect(heard(VISITS_FAILED)).toBe(1); expect(hold.waiting.length).toBeGreaterThan(0); });
+    const node = [...host.querySelectorAll('[role="status"][aria-atomic="false"] > *')].find(item => item.textContent === VISITS_FAILED);
+    expect(node).toBeTruthy();
+    await hold.reply(answer('error', null));
+    await wait(() => { expect(heard('wafer 연결을 읽지 못함')).toBe(1); });
+    expect(node!.isConnected).toBe(true);
+    expect(heard(VISITS_FAILED)).toBe(1);
   });
 
   it('says each cause once when visits and the links of another window fail (C10)', async () => {

@@ -937,7 +937,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'} floor={fit !== null}>
       {unitRow && <ChartUnitLine id={unitId} parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !sharedRow} fitted={sharedRow} fit={fit} full={() => legendOf(true)} round={spec.kind === 'donut'} placement={p.legendPlacement} legend={legendOf(false)} caption={showLegend && p.legendCaption}>
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !sharedRow} fitted={sharedRow} fit={fit} full={() => legendOf(true)} round={spec.kind === 'donut'} placement={p.legendPlacement} legend={legendOf(false)} caption={showLegend && p.legendCaption} wideCaption={timeView !== undefined}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} {...fillPart('plot')} hidden={fit?.table?.place === 'instead'} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
         onScroll={rowFloor ? () => {
           const instance = chart.current;

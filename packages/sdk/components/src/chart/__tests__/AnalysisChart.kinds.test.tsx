@@ -604,12 +604,13 @@ it('omits the x-axis title and tightens grid when scatter sets xTitle: false whi
   expect(screen.getByRole('columnheader', { name: /시작/ })).toBeInTheDocument();
 });
 
-it('lets legendCaption use free width without max-w-56 and exposes full text via title', async () => {
+it.each([true, false])('lets the legend caption use the free width only when the scatter shares a Timeline view (%s)', async paired => {
   const full = '23:45:17–23:51:15의 1,516건 · 구간 전 시작 12건 제외';
-  render(<I18nProvider><AnalysisChart chartId="cap" title="Scatter" unit="s" chrome="standard" legendCaption={full} spec={scatter} /></I18nProvider>);
+  render(<I18nProvider><AnalysisChart chartId="cap" title="Scatter" unit="s" chrome="standard" legendCaption={full}
+    spec={{ kind: 'scatter', xType: 'time', xLabel: 'Start', yLabel: 'Length', ...(paired && { timeView: new TimelineViewStore() }), points: [{ id: 'a', x: 1, y: 2 }] }} /></I18nProvider>);
   await screen.findByRole('img');
   const captionEl = screen.getByText(full);
-  expect(captionEl.className).not.toContain('max-w-56');
+  expect(captionEl.className.includes('max-w-56')).toBe(!paired);
   expect(captionEl.className).toContain('truncate');
   expect(captionEl).toHaveAttribute('title', full);
 });

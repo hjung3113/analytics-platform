@@ -935,11 +935,13 @@ it.each(['visits', 'links'] as const)('says once on the chart that the data chan
   act(() => [...floating()!.querySelectorAll('button')].find(button => button.textContent?.trim() === '다시 읽기')?.click());
   await wait(() => expect(floating()?.textContent).toContain('기간 요약 다시 읽기'));
   const under = (text: string) => [...host.querySelectorAll('*')]
-    .filter(node => !node.children.length && !node.classList.contains('sr-only') && node.textContent?.trim() === text && !floating()?.contains(node));
+    .filter(node => !node.children.length && !node.closest('.sr-only') && node.textContent?.trim() === text && !floating()?.contains(node));
   expect(under('다시 읽기')).toHaveLength(1);
   expect(under('기간 요약 다시 읽기')).toHaveLength(1);
   const sentence = '일부 시간의 데이터가 바뀌었습니다.', said = (node: Element | null) => (node?.textContent?.split(sentence).length ?? 1) - 1;
-  expect(said(host) - said(floating())).toBe(1);
+  const spoken = said(host.querySelector('.sr-only[role="status"][aria-atomic="false"]'));
+  expect(spoken).toBe(1);
+  expect(said(host) - said(floating()) - spoken).toBe(1);
   expect(under(failing === 'visits' ? 'wafer 방문 목록을 읽지 못했습니다.' : 'wafer 연결을 읽지 못함')).toHaveLength(1);
 });
 
