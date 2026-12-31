@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4922) | @ap/components | `Timeline`에 선택 속성 `onRangeSettle?: (range: AxisRange \| null) => void`를 추가하고, `TimelineView`에 선택 메서드 `showRange?: (range: readonly [number, number]) => boolean`을 추가한다. `onRangeSettle`은 끌기 완료, 구간을 바꾼 키를 뗄 때, 선택 요약의 구간 지우기에서만 한 번 불린다. | 기존 소비자 변경 없음. 생략하면 이전과 같다. |

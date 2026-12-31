@@ -132,7 +132,9 @@ export type TimelineState = {
   /** Where the keyboard is, null without one. */ onFocus: (target: TimelineBarTarget | null) => void;
   onSelect: (id: string | null) => void;
   onChooseBar?: (places: readonly TimelineBarPlace[], point: { x: number; y: number }) => void;
-  onRange: (range: AxisRange | null) => void; onHover: (target: TimelineHoverTarget | null) => void;
+  onRange: (range: AxisRange | null) => void;
+  onRangeSettle?: (range: AxisRange) => void;
+  onHover: (target: TimelineHoverTarget | null) => void;
   plotNote?: { read: TimelinePlotNote; publish: (note: ShownPlotNote | null) => void };
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
   markPanelShown?: boolean;
@@ -1076,7 +1078,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     analysis: {
       during: run => view.during(run),
-      onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows,
+      onRange: range => { state.onRange(range); },
+      onRangeSettle: range => { state.onRangeSettle?.(range); },
+      rowHeight, resizeRows, holdRows,
       take: (restore, release) => {
         const hold = owner?.take('drag', restore, () => {
           const announced = plotDragTime;
@@ -1190,7 +1194,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           owner?.keep(read());
         });
       },
-      revealBar, goBack, read, effective,
+      revealBar,
+      showRange: range => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
+      goBack, read, effective,
       ...(plotNote && { activityChanged: host.inspectSoon }),
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {

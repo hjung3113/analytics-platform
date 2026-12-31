@@ -48,8 +48,11 @@ export function useCompareSource(
   const part = wafer.linkParts.get(key);
   const result = wafer.chunks.get(key);
   const retry = () => wafer.retryWindow(key);
-  if ((part?.status === 'failed' && part.response.outcome === 'too_large') ||
-      (visitRead.status === 'error' && visitRead.response.outcome === 'too_large')) return { status: 'limited' } as const;
+  const linksTooLarge = part?.status === 'failed' && part.response.outcome === 'too_large';
+  const visitsTooLarge = visitRead.status === 'error' && visitRead.response.outcome === 'too_large';
+  if (linksTooLarge || visitsTooLarge) {
+    return { status: 'limited', kind: linksTooLarge ? 'links' : 'visits' } as const;
+  }
   if (part?.status === 'ready' && part.response.outcome === 'empty') return { status: 'empty' } as const;
   if (part?.status === 'failed' || visitRead.status === 'error') return { status: 'failed', retry } as const;
   if (part?.status !== 'ready' || visitRead.status !== 'answered') return { status: 'loading' } as const;

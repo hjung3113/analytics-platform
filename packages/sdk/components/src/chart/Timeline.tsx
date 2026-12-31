@@ -93,6 +93,8 @@ export type TimelineProps = {
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
+  /** Called once when a gesture is over: a drag ends with a range, a key that moved the range is let go, or the summary's button clears it. Not called for a cancelled drag. */
+  onRangeSettle?: (range: AxisRange | null) => void;
   /** Opt-in: attaches the ends of a dragged range to the nearest visible bar edge within 8 CSS px in the row under the pointer. Holding Alt lets them go free, unless Alt is part of the person's own range drag. */
   rangeSnap?: 'bars';
   /**
@@ -365,6 +367,12 @@ export function Timeline(props: TimelineProps) {
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
+  /** The range from before the key that is still down: a held key settles once, when it is let go. */
+  const beforeKey = useRef<{ range: AxisRange | null } | null>(null);
+  function settleKey() {
+    const held = beforeKey.current; beforeKey.current = null;
+    if (held && (held.range?.[0] !== brush.range?.[0] || held.range?.[1] !== brush.range?.[1])) props.onRangeSettle?.(brush.range);
+  }
   const [localBar, setLocalBar] = useState<string | null>(null);
   const { barActions } = props;
   type BarMenuKey =
@@ -495,7 +503,10 @@ export function Timeline(props: TimelineProps) {
       if (!root.current) return;
       barMenu.openMenu({ kind: 'choose-select', bars: places, openedAt: Date.now() }, root.current, { kind: 'pointer', left: point.x, top: point.y, plot: root.current.getBoundingClientRect() });
     },
-    onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
+    onFocus: setFocusTarget,
+    onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); },
+    onRangeSettle: range => { props.onRangeSettle?.(range); },
+    onHover: setHover, onUnavailable: markUnavailable,
   };
   const handOver = (): TimelineState => {
     return props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
@@ -531,7 +542,12 @@ export function Timeline(props: TimelineProps) {
   useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
 
   /** The button goes away with the range. */
-  function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
+  function clearRange() {
+    root.current?.focus({ preventScroll: true });
+    const had = brush.range !== null;
+    brush.clear();
+    if (had) props.onRangeSettle?.(null);
+  }
   function toggleAllRows() {
     const { rowHeight } = attached.get();
     engine.current?.setRowHeight(rowHeight === 'all' ? attachedStore.handHeight : 'all');
@@ -618,7 +634,7 @@ export function Timeline(props: TimelineProps) {
     }
     if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
     if (props.timeMark && attachedStore.holding) return;
-    if (brush.keyDown(event, at.view())) return;
+    if (brush.keyDown(event, at.view())) { beforeKey.current ??= { range: brush.range }; return; }
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter' && !event.repeat) {
       const place = at.activePlace();
@@ -752,7 +768,7 @@ export function Timeline(props: TimelineProps) {
   );
   const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { settleKey(); if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) { settleKey(); engine.current?.letGo(); } }} onContextMenu={onContextMenu}
     className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
     {dockToolbar
       ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}

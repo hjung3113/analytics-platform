@@ -5,11 +5,13 @@ import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClock
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
   declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW,
-  type ChartMenuItem, type FloatingArea, type FloatingGeometry, type TimelineChunk, type TimelineProps, type TimelineView,
+  type AxisRange, type ChartMenuItem, type FloatingArea, type FloatingGeometry, type TimelineChunk, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, isFocusUnclaimed, useFocusHome } from '@ap/ui';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
+import { MCC_RANGE_KEY, formatMccRange, parseMccRange } from './range';
+import { RangeControl } from './RangeControl';
 import { mccKindRowId } from './rowBases';
 import type { CompareBarInput } from './compare/rows';
 import { mcc, type MccSummaryRow } from './endpoints';
@@ -33,7 +35,6 @@ import {
 import { EMPTY_HIGHLIGHT_DRAFT, HighlightWindow, type HighlightSearchDraft } from './HighlightWindow';
 import { MCC_LINK_STATE } from './waferLinks';
 
-const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
 const EMPTY_WAFER_CHUNKS: ReadonlyMap<string, WaferLinkState> = new Map();
 const WAFER_NOTE = {
@@ -66,11 +67,23 @@ function MccBody() {
   const revision = usePlatformSelector(platform => platform.revision);
   const user = usePlatformSelector(platform => platform.session.user.id);
   const equipment = selection?.length === 1 ? selection[0] : undefined;
-  const { invalid, sentences, recover } = usePageKeyRules(BASIS_RULES);
   const period = useMemo(() => {
     const fromMs = from && wallClockEpochMs(from), toMs = to && wallClockEpochMs(to);
     return from && to && typeof fromMs === 'number' && typeof toMs === 'number' && fromMs < toMs ? { from, to, fromMs, toMs } : null;
   }, [from, to]);
+  const pageKeyRules = useMemo(() => [
+    { key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis },
+    {
+      key: MCC_RANGE_KEY,
+      label: MCC_MESSAGES.range,
+      valid: (raw: string) => {
+        const parsed = parseMccRange(raw);
+        if (!parsed) return false;
+        return !period || (parsed[0] >= period.fromMs && parsed[1] <= period.toMs);
+      },
+    },
+  ], [period]);
+  const { invalid, sentences, recover } = usePageKeyRules(pageKeyRules);
 
   if (invalid) return <PageKeyWarning sentences={sentences} onRecover={recover} />;
   if (!equipment) return <StateMessage icon={<CircleHelp className="size-4" aria-hidden />} title={m('chooseEquipment')} />;
@@ -245,6 +258,26 @@ function MccTimeline({
   const { lang, t } = useI18n();
   const rawBasis = usePageParam(MCC_BASIS_KEY);
   const basis = rawBasis && isMccScreenBasis(rawBasis) ? rawBasis : DEFAULT_MCC_BASIS;
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const rawRange = usePageParam(MCC_RANGE_KEY);
+  const settledRange = useMemo(() => (rawRange ? parseMccRange(rawRange) : null), [rawRange]);
+  const [rangePreview, setRangePreview] = useState<{ of: string | null; range: AxisRange } | null>(null);
+  const preview = rangePreview?.of === rawRange ? rangePreview.range : null;
+  const activeRange = preview ?? settledRange;
+  const handleRangeChange = (next: AxisRange | null) => {
+    if (!next || (settledRange && next[0] === settledRange[0] && next[1] === settledRange[1])) {
+      setRangePreview(null);
+    } else {
+      setRangePreview({ of: rawRange, range: next });
+    }
+  };
+  const commitRange = (next: AxisRange | null) => {
+    setRangePreview(null);
+    const encoded = next ? formatMccRange(next) : null;
+    if (next && encoded === null) return;
+    if (encoded === rawRange) return;
+    setPage({ [MCC_RANGE_KEY]: encoded });
+  };
   const waferOn = basis === 'wafer';
   const [anchor, setAnchor] = useState<BarSelection | null>(null);
   const [refused, setRefused] = useState(false);
@@ -735,6 +768,17 @@ function MccTimeline({
     <span>{m('highlight')}</span>
     {onHighlightCount > 0 && <span className="tabular-nums">{formatNumber(onHighlightCount, lang)}</span>}
   </Button>;
+  const toolbarStart = <>
+    {highlightTrigger}
+    <RangeControl
+      range={settledRange}
+      domain={domain}
+      onRange={(next, show) => {
+        commitRange(next);
+        if (next && show) view.showRange?.(next);
+      }}
+    />
+  </>;
   const retryAction = (action: () => void, label = m('retryWafer')) =>
     <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
   // Each Retry asks again for what its own question needs: the comparison for the chosen bar's window, the timeline for its windows.
@@ -861,7 +905,8 @@ function MccTimeline({
     renderTimeline={pending => loading ? <LoadingBlock /> : noMotions
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
-          paint={painted?.paint ?? layers.timeline.paint} toolbarStart={highlightTrigger} barActions={barActions} selectionActions={highlightLine}
+          paint={painted?.paint ?? layers.timeline.paint} toolbarStart={toolbarStart} barActions={barActions} selectionActions={highlightLine}
+          range={activeRange} onRangeChange={handleRangeChange} onRangeSettle={commitRange} rangeSnap="bars"
           onSelectBar={chooseBar}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
     {highlightOpen && <HighlightWindow

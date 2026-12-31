@@ -3,6 +3,7 @@ import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import { screenModule, type MenuEntry } from '@ap/kernel';
 import { MCC_CONTEXT, MCC_PERMISSION, MCC_REQUIRED_CONTEXT } from './permission';
 import { MCC_BASIS_KEY } from './basis';
+import { MCC_RANGE_KEY } from './range';
 
 export const manifests: MenuEntry[] = [
   {
@@ -12,7 +13,8 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities(MCC_CONTEXT),
     query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { context: MCC_REQUIRED_CONTEXT } },
     features: { ...NO_FEATURES, savedView: false },
-    pageKeys: [MCC_BASIS_KEY],
+    pageKeys: [MCC_BASIS_KEY, MCC_RANGE_KEY],
+    contextResetKeys: [MCC_RANGE_KEY],
     component: screenModule(() => import('./MccPage')),
   },
 ];

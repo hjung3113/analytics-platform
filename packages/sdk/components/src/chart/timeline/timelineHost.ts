@@ -50,6 +50,8 @@ export type TimelineScene<H = string, S = unknown> = {
     during: <T>(run: () => T) => T;
     /** The range under a drag while it moves, and the earlier one when the drag is cancelled. */
     onRange: (range: AxisRange | null) => void;
+    /** Called once when a range drag finishes with a range; not called while moving or on cancel. */
+    onRangeSettle?: (range: AxisRange) => void;
     rowHeight: () => number;
     /** Another row height; the row at `y` of the plot stays there. */
     resizeRows: (height: number, y: number) => void;
@@ -534,6 +536,7 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
   const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
+  const settle = ([a, b]: readonly [number, number]) => analysis?.onRangeSettle?.([Math.min(a, b), Math.max(a, b)]);
   const publishRangeDraft = (next: [number, number]) => {
     brushDraft = next;
     schedule(false);
@@ -647,11 +650,12 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
   }
   function finishDrag(held: Drag, event: PointerEvent) {
     if (held.moved && held.gesture === 'range.pick') {
-      if (held.snap) {
-        const range = held.snap.release(event.clientX, event.clientY, isPlainAlt(event));
-        if (range) pick(range);
-      } else {
-        pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      const range = held.snap
+        ? held.snap.release(event.clientX, event.clientY, isPlainAlt(event))
+        : [held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)] as const;
+      if (range) {
+        pick(range);
+        settle(range);
       }
     } else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
