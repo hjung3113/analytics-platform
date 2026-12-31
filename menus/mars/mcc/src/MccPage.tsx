@@ -252,7 +252,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     }
     return found;
   }, [selected?.id, anchor?.id, summary.chunks, parts, view, domain]);
-  const candidate = selected && !refused ? byBar.get(selected.id) : undefined;
+  const chosen = selected ? byBar.get(selected.id) : undefined;
+  const candidate = refused ? undefined : chosen;
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
@@ -409,7 +410,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     label: m('highlight'), revision: JSON.stringify([waferIdentity, basis]),
     onOpen: ({ chunk }) => {
       // Each opening asks anew: a read that failed for an earlier one is not its answer.
-      if (wafer.linkParts.get(chunk.key)?.status === 'failed') wafer.retry([chunk.key]);
+      wafer.retryWindow(chunk.key);
       setMenuRead(chunk.key);
     },
     onClose: () => setMenuRead(undefined),
@@ -524,7 +525,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   };
   const retryAction = (action: () => void, label = m('retryWafer')) =>
     <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
-  // A Retry asks again only for what was refused. The wafer links are one shared access; a Lot refusal is the comparison's alone.
+  // Each Retry asks again for what its own question needs: the comparison for the chosen bar's window, the timeline for its windows.
+  // The wafer links are one shared access, so a refusal of them is the one thing that both ask for again.
   const retryWaferAccess = () => {
     if (compareOpen && !refused) setAnchor(selected);
     wafer.retryAccess();
@@ -532,7 +534,10 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const retryComparison = () => {
     if (compareOpen) setAnchor(selected);
     setRefused(false);
-    if (!wafer.denied) return;
+    if (!wafer.denied) {
+      if (chosen) wafer.retryWindow(chosen.chunk.key);
+      return;
+    }
     // The window a closed highlight menu asked for is the timeline's question: the comparison does not wait for it.
     setWaferNoticeChunk(undefined);
     wafer.retryAccess();

@@ -131,11 +131,19 @@ export function useWaferRows(
       return next;
     });
   };
+  /** Asks again for one window that its owner needs, and only when its last answer cannot be used and another may differ. */
+  const retryWindow = (key: string) => {
+    const bar = bars?.get(key), part = linkParts.get(key);
+    const usable = bar?.status === 'ready' && part ? join(bar, part, versionChanged.has(key)).status : undefined;
+    const { read } = visits;
+    if (usable === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
+    if (part?.status === 'failed' ? part.response.outcome !== 'too_large' : usable === 'missing-visit' || usable === 'links-failed') retry([key]);
+  };
   const retryAccess = () => {
     linkRead.retry();
     visits.read.retry();
   };
-  return { ...picture, model, denied, linkParts, versionChanged, retry, retryAccess };
+  return { ...picture, model, denied, linkParts, versionChanged, retry, retryWindow, retryAccess };
 }
 
 export function useWaferStart(

@@ -924,7 +924,13 @@ it('retires the duplicate Lot notice when the highlight walk chooses a bar of an
   await wait(() => expect(!!item()).toBe(true));
   act(() => item()?.click());
   await wait(() => expect(!!named('다음 강조 막대')).toBe(true));
-  while (!named('다음 강조 막대')?.matches(':disabled')) click('다음 강조 막대');
+  const place = () => named('다음 강조 막대')?.previousElementSibling?.textContent;
+  for (let step = 0; step < 10 && !named('다음 강조 막대')?.matches(':disabled'); step++) {
+    const before = place();
+    click('다음 강조 막대');
+    expect(place()).not.toBe(before);
+  }
+  expect(named('다음 강조 막대')?.matches(':disabled')).toBe(true);
   await wait(() => expect(host.textContent).not.toContain(notice));
 });
 

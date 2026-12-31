@@ -2472,3 +2472,66 @@ it('walks past a window whose bars the wafer rows cannot place', async () => {
   await wait(() => expect(line()).toBe('3/3'));
   expect(namedButton('다음 강조 막대')?.disabled).toBe(true);
 });
+
+// What the comparison's Retry owes the person: the bar chosen since is read again in one press, whatever its window last answered,
+// and no other window is asked again.
+it.each(([['error', 'module'], ['error', 'wafer'], ['unknown visit', 'module'], ['unknown visit', 'wafer']] as const))(
+  'restarts a refused comparison in one press from a bar whose window answered %s (%s rows)', async (answered, rows) => {
+    const latest = '2026-09-25T10:00:00', middle = '2026-09-25T09:30:00', oldest = '2026-09-25T09:00:00';
+    let recovered = false;
+    const reads: string[] = [];
+    load(async req => {
+      const from = (req.params as MccBarsParams).from;
+      reads.push(req.endpoint === 'mcc.waferLinks' ? `links ${from}` : req.endpoint);
+      if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+      if (req.endpoint === 'mcc.waferLinks') {
+        if (from === oldest) return answer('error');
+        if (from === latest || recovered) return good(chunkLinks(from));
+        return answered === 'error' ? answer('error') : good(packColumnarRows([
+          { barId: `${EQ}/${from}`, state: 'wafer', visitId: 'v9' },
+        ], { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
+      }
+      if (req.endpoint === 'mcc.lotVisits') return recovered ? good(visitRows()) : answer('forbidden');
+      if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+      return fixture(req);
+    }, [EQ], { basis: 'wafer' });
+    await wait(() => expect(drawn()).toBe(true));
+    await wait(() => expect(reads.filter(read => read.startsWith('links'))).toHaveLength(3));
+    await chooseRows('wafer', 'Module');
+    act(() => plot()?.focus());
+    key('ArrowRight'); key('Enter');
+    await openComparePanel();
+    await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+    act(() => plot()?.focus());
+    key('ArrowLeft'); key('Enter');
+    if (rows === 'wafer') await chooseRows('Module', 'wafer');
+
+    recovered = true;
+    reads.length = 0;
+    const comparisonRetry = [...host.querySelectorAll('button')]
+      .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
+    await act(async () => comparisonRetry?.click());
+    await wait(() => expect(reads).toEqual(expect.arrayContaining([`links ${middle}`, 'mcc.lotVisits', 'mcc.visitMotions'])));
+    expect(reads).not.toContain(`links ${oldest}`);
+    expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
+  },
+);
+
+it('does not read a window over the size limit again when the highlight menu opens again', async () => {
+  let requests = 0;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') { requests++; return answer('too_large'); }
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  for (let opened = 0; opened < 2; opened++) {
+    act(() => plot()?.focus());
+    key('ContextMenu');
+    await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+    closeHighlightMenu();
+  }
+  expect(requests).toBe(1);
+});
