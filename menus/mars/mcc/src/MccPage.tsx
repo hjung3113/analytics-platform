@@ -31,7 +31,7 @@ import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource }
 import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, type HighlightTarget, type PaintHighlightLine } from './barHighlight';
 import { MAX_HIGHLIGHT_LINES } from './highlightList';
 import {
-  projectHighlightLineContent, projectHighlightLineWalk, waferProblems,
+  projectHighlightLineContent, projectHighlightLineWalk, WAFER_CAUSES, waferProblems,
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
@@ -871,12 +871,12 @@ function MccTimeline({
   const chartNotices = showWaferNotice ? timelineNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
   const listNotices = listChunkKeys?.length ? noticesOf(listRead) : undefined;
   // The one voice of these causes, whatever shows them: a maximized panel hides the others, and several can show the same one.
-  // Each cause is its own node and the region is not atomic, so a new cause does not say the standing ones again.
+  // Each cause is its own node in a fixed place and the region is not atomic, so a change of another cause or of the surface does not say it again.
   const causes = new Set([...(showWaferNotice ? timelineNotices : []), ...(highlightOpen ? highlightNotices : []), ...(listNotices ?? [])]
     .flatMap(({ names }) => names));
   if (barsChanged) causes.add('changedChunk');
   if (currentLineView?.status === 'refused') causes.add('waferDenied');
-  const announcer = <div role="status" aria-atomic="false" className="sr-only">{Array.from(causes, name => <p key={name}>{m(name)}</p>)}</div>;
+  const announcer = <div role="status" aria-atomic="false" className="sr-only">{WAFER_CAUSES.filter(name => causes.has(name)).map(name => <p key={name}>{m(name)}</p>)}</div>;
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });

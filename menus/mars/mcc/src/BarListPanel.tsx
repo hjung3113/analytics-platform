@@ -4,6 +4,8 @@ import { formatNumber } from '@ap/contracts';
 import { PlatformDataTable, type PlatformColumn } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
+import { barCount } from './barCount';
+import { barSeconds } from './barLength';
 import { MCC_MESSAGES } from './messages';
 import { BAR_LIST_LIMIT, type RangeBarRef, type RangeBarsResult } from './rangeBars';
 import { rangeBarTime } from './rangeBarTime';
@@ -52,17 +54,6 @@ export type BarListPanelProps = {
 };
 
 type MccMessageFn = ReturnType<typeof useMessages<keyof typeof MCC_MESSAGES>>;
-
-function formatDuration(ms: number, m: MccMessageFn, lang: 'ko' | 'en'): string {
-  if (ms >= 60_000) {
-    const minutes = Math.floor(ms / 60_000);
-    const seconds = Math.round((ms % 60_000) / 1000);
-    return m('durationMinutesSeconds', { minutes: formatNumber(minutes, lang), seconds: formatNumber(seconds, lang) });
-  }
-  const sec = ms / 1000;
-  const text = ms > 0 && ms < 1000 ? sec.toFixed(1) : formatNumber(Math.round(sec), lang);
-  return m('durationSeconds', { value: text });
-}
 
 function resolveWaferCells(
   ref: RangeBarRef,
@@ -186,7 +177,7 @@ export const BarListPanel = memo(function BarListPanel({
       module: moduleText,
       motion: motionText,
       durationMs,
-      durationText: formatDuration(durationMs, m, lang),
+      durationText: m('durationSeconds', { value: barSeconds(durationMs, lang) }),
       wafer: linked.wafer,
       waferEmpty: linked.waferEmpty,
       lot: linked.lot,
@@ -204,20 +195,8 @@ export const BarListPanel = memo(function BarListPanel({
     [baseRows, extraSelected, projectRow, waferChunks],
   );
 
-  const countText = useMemo(() => {
-    const count = formatNumber(result.total, lang);
-    if (hasRange) {
-      const from = rangeBarTime(result.range[0], domain, 'seconds');
-      const to = rangeBarTime(result.range[1], domain, 'seconds');
-      return m(result.partial ? 'barPanelRangePartialCount' : 'barPanelRangeCount', { from, to, count });
-    }
-    return m(result.partial ? 'barPanelWholePeriodPartial' : 'barPanelWholePeriod', { count });
-  }, [result.total, result.partial, result.range, hasRange, domain, m, lang]);
-
-  const notes: string[] = [];
-  if (result.readingChunks > 0) notes.push(m('barPanelReadingShort'));
-  if (result.failedChunks > 0) notes.push(m('barPanelFailedShort'));
-  if (result.hasGap) notes.push(m('barPanelHasGap'));
+  const { text: countText, notes: countNotes } = useMemo(() => barCount(result, 'list', hasRange, domain, { m, lang }), [result, hasRange, domain, m, lang]);
+  const notes = [...countNotes];
   if (result.listTruncated) {
     const limit = formatNumber(BAR_LIST_LIMIT, lang);
     notes.push(m(extraSelected ? 'barListLimitWithSelected' : 'barListLimitNote', { limit }));

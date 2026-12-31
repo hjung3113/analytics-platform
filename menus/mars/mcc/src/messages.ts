@@ -155,10 +155,11 @@ export const MCC_MESSAGES = {
   barListLimitNote: { ko: '앞의 {limit}건만 표시 (정렬은 표시된 행만)', en: 'Showing first {limit} only (sorting applies to shown rows)' },
   barListLimitWithSelected: { ko: '앞의 {limit}건과 선택한 막대만 표시 (정렬은 표시된 행만)', en: 'Showing first {limit} and selected bar only (sorting applies to shown rows)' },
   scatterOverLimit: { ko: '막대가 {count}건입니다. 구간을 줄여 {limit}건 이하가 되면 점으로 보입니다.', en: '{count} bars. Narrow the range to {limit} or fewer to view points.' },
-  scatterStartedBefore: { ko: '구간 전 시작 {count}건 제외', en: '{count} started before range excluded' },
+  listStartedBefore: { ko: '먼저 시작한 {count}건 포함', en: 'includes {count} started earlier' },
+  scatterStartedBefore: { ko: '먼저 시작한 {count}건 제외', en: '{count} started earlier excluded' },
   scatterCutAtEnd: { ko: '기간 끝에서 잘린 {count}건 제외', en: '{count} cut at period end excluded' },
-  barPanelReading: { ko: '이 구간의 막대를 읽는 중입니다.', en: 'Reading bars for this range.' },
-  barPanelFailed: { ko: '이 구간의 일부 시간을 읽지 못했습니다.', en: 'Could not read part of this range.' },
+  barPanelReading: { ko: '이 시간의 막대를 읽는 중입니다.', en: 'Reading bars for this time.' },
+  barPanelFailed: { ko: '이 시간의 일부를 읽지 못했습니다.', en: 'Could not read part of this time.' },
   barPanelEmpty: { ko: '이 시간에 막대가 없습니다.', en: 'There are no bars in this time.' },
   barPanelGapEmpty: { ko: '데이터 없음 · 이 시간에 막대가 없습니다.', en: 'Missing data · There are no bars in this time.' },
   barPanelHasGap: { ko: '데이터 없음 포함', en: 'Includes missing data' },
@@ -171,8 +172,7 @@ export const MCC_MESSAGES = {
   barCellFailed: { ko: '읽지 못함', en: 'Unreadable' },
   barCellRefused: { ko: '권한 없음', en: 'No access' },
   secondsUnit: { ko: '초', en: 's' },
-  durationSeconds: { ko: '{value}초', en: '{value}s' },
-  durationMinutesSeconds: { ko: '{minutes}분 {seconds}초', en: '{minutes}m {seconds}s' },
+  durationSeconds: { ko: '{value}초', en: '{value} s' },
 } as const satisfies Record<string, Text>;
 
 export const MCC_COMPARE_MESSAGES = {

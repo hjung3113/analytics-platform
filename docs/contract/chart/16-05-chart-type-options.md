@@ -38,7 +38,9 @@ scatter의 null 좌표는 표에 미측정으로 남기고 플롯에서는 제�
 
 수치·범주 scatter의 점 선택 컨트롤 접근 이름과 선택 요약에는 점 ID와 표시 라벨을 함께 쓴다. 라벨이 없거나 ID와 같으면 ID만 쓴다. 같은 시각이나 범주에 표시 라벨이 같아도 ID로 점을 구분할 수 있다. 표와 CSV는 ID 열과 이름 열을 따로 두며, 이름 열에는 표시 라벨을 그대로 쓰고 라벨을 지정하지 않으면 ID를 쓴다.
 
-`ScatterSpec.density='quiet'`는 선택 옵션이다. 일반 점 6px·채움 0.45, 상태 점 6px·채움 0.6·불투명도 0.75의 상태색 1px 고리를 쓰고 바깥 받침을 뺀다. 모든 묶음은 원 하나로 그리고 범주 요약은 개수만 쓴다. 상태 기호는 hover·선택 때 표시하며 기준 띠(0.12)·점선·선택 강조·표·CSV는 유지한다. 범주 가로축은 겹치는 라벨과 칸 폭보다 긴 묶음 라벨을 숨긴다(구분선 유지). quiet 정지 상태의 톤·묶음 확인은 hover·선택·범례·표·CSV에 의존한다.
+`ScatterSpec.density='quiet'`는 선택 옵션이다. 일반 점 6px·채움 0.45, 소비자 상태 점 같은 6px·채움 0.6·불투명도 0.75의 상태색 1px 고리를 쓰고 바깥 받침을 생략한다 — 같은 칸에 기준 밖 점이 쌓여도 정상 점보다 조금만 진하게 보이도록. 모든 묶음은 원 하나로 그리고(6px에서 모양 차이는 읽히지 않는다), 범주 요약은 묶음 이름을 나열하지 않고 개수만 쓴다. 상태 기호는 hover·선택 때 표시하며 기준 띠(0.12)·점선·선택 강조·표·CSV는 유지한다. 범주 가로축은 quiet와 무관하게 겹치는 라벨을 숨기고, 칸 폭보다 긴 묶음 라벨은 그리지 않는다(구분선은 남김).
+quiet의 정지 상태에서는 고리·크기로 상태 유무를 구분하지만 톤은 색에 의존하므로 hover·선택 기호, 범례·요약 개수·표로 확인한다. SDK는 경계 위치로 상태를 추론하지 않는다.
+일반 점은 표면 대비 3:1 미만이며 6px에서는 그룹 모양도 구분하기 어려워 그룹 확인은 색·툴팁·표, 데이터 확인은 키보드 표·CSV·요약에 의존한다.
 
 boxPlot은 호출자가 계산한 통계를 받으며 min/max는 수염 끝점이다(Tukey도 실제 inlier 끝점). 잘못된 통계와 미제공 n은 미측정이며, null 그룹은 상자 폭 점선 칸(`nullBoxDash`, 비클릭)을 «미측정» 둘레에 그린다(자리 없으면 칸만 남김). Pareto는 유효 항목을 값 내림차순으로 안정 정렬해 표시 한도(기본 10, 최소 2)에 기타를 포함한다. 기타는 마지막이며 누적률은 유효 원본 합계를 분모로 표시 순서를 따른다. 목표 도달 요약은 정렬한 원본 항목 수를 센다(목표 기본 0.8, (0,1]). 요약의 항목 수도 원본 수이며, 기타가 있으면 화면 행 수를 함께 밝힌다(«원본 12개 항목(화면 4행, 나머지 기타) · 합계 165 건 · 상위 5개 항목이 80% 도달»). 합계 0이면 도달을 주장하지 않는다.
 
@@ -48,9 +50,8 @@ boxPlot은 호출자가 계산한 통계를 받으며 min/max는 수염 끝점�
 
 **sankey (Decided, #4525):** [생키 옵션](16-05-sankey-options.md)이 입력 형식, 값의 규칙, 나누기·묶기·접기, 선택을 정한다.
 
-- `ScatterSpec.selectedId`: 점 선택(`onSelectedChange` 없으면 클릭·초기화·Brush 뒤 ID·Context 변경까지 로컬 유지). `onSelectedChange?: (id: string | null) => void`를 주면(`markSelection` 없을 때) `selectedId`만 주인이며 클릭·표·초기화(`null`)를 알리고 Brush는 없다. `groups[].soft?: boolean`은 옅은 색, `xTitle?: false`는 x축 제목만 숨긴다. `timeView`가 있으면 다섯째 묶음부터도 `color`를 지키고 범례 옆 설명이 남은 폭을 쓴다. 이때 `standard` chrome 단독 패널에서는 도구와 설명·힌트를 패널 머리에, `metricVersion`을 바닥글에 둔다.
-- `AnalysisChartProps.showSelectionSummary?: boolean`: 기본 `true`. `false`면 차트 아래 선택 요약 줄을 숨긴다. `legendCaption`은 범례 옆 남은 폭을 쓰고 잘릴 때 전체 글을 제공한다.
-- `BoxPlotSpec.selectedId` / `ParetoSpec.selectedId`: 그려진 그룹·원본 항목 선택(ID나 전역 Context 변경까지 로컬 유지).
+- `ScatterSpec.selectedId`: 그려진 점 선택. 클릭·초기화·Brush 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지. [선택의 주인을 밖에 두기](16-05-scatter-time-axis.md#산점도의-선택과-모양).
+- `BoxPlotSpec.selectedId`, `ParetoSpec.selectedId`: 그려진 그룹, 원본 항목 선택. 클릭·초기화 뒤에는 ID나 전역 Context가 바뀔 때까지 로컬 선택 유지.
 - `HistogramSpec.yMax` fixes the count-axis maximum when the bins describe a subset of a common population. Set `markContinuity` with stable bin edges to retain marks between snapshots. Counts draw at their final value on the next paint. A changed bin series or zoom policy uses the ordinary chart replacement rules.
 - `HistogramSpec.selectedBin`: 시작·끝이 같은 bin 선택. 클릭·표 선택·초기화 가능, 경계나 전역 Context가 바뀔 때까지 로컬 선택 유지.
 

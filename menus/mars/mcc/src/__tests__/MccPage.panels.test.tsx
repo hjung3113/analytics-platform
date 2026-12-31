@@ -709,6 +709,17 @@ describe('MCC range panels — specific contracts', () => {
     expect(startCell?.className).toContain('whitespace-nowrap');
   });
 
+  it('says how many counted bars began earlier: taken in by the list, left out by the scatter', async () => {
+    // b-0-2 began at 09:03:00 and runs until 09:03:05.
+    load(makeFixture(), { range: '2026-09-25T09:03:02.000~2026-09-25T09:35:00.000' });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => { expect(caption(listRegion())).toContain('먼저 시작한 1건 포함'); });
+    expect(listRegion()!.querySelector('[role="row"][data-row-id="b-0-2"] [data-column="length"]')?.textContent).toBe('5초');
+    await openPanel('산점도');
+    await wait(() => { expect(scatterRegion()!.textContent).toContain('먼저 시작한 1건 제외'); });
+  });
+
   it('keeps the partial count and exclusions visible when scatter has zero points while another chunk failed', async () => {
     // Chunk 0 is ready with b-0-2 (09:03:00..09:03:05) as carry-in; chunk 1 fails (total=1, scatterTotal=0).
     load(makeFixture({ failedChunk: 1 }), { range: '2026-09-25T09:03:02.000~2026-09-25T09:35:00.000' });
@@ -716,9 +727,9 @@ describe('MCC range panels — specific contracts', () => {
     await openPanel('산점도');
     await wait(() => {
       const text = caption(scatterRegion());
-      expect(text).toContain('이 구간의 일부 시간을 읽지 못했습니다.');
+      expect(text).toContain('이 시간의 일부를 읽지 못했습니다.');
       expect(text).toContain('1건 (읽은 것만)');
-      expect(text).toContain('구간 전 시작');
+      expect(text).toContain('먼저 시작한');
     });
   });
 
@@ -1338,6 +1349,34 @@ describe('MCC range panels — specific contracts', () => {
       expect(heard('wafer 연결을 읽지 못함')).toBe(1);
     });
     expect(heard(VISITS_FAILED)).toBe(1);
+  });
+
+  it('does not say a standing cause again when another surface starts to show it (C10)', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    load(async req => req.endpoint !== 'mcc.waferLinks' ? base(req)
+      : windowOf(req) === FROM ? answer('error', null)
+        : windowOf(req) === NEXT_TO ? { ...answer('error', null), message: 'chunk_version_changed' } : base(req));
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => { expect(heard('wafer 연결을 읽지 못함')).toBe(1); expect(heard(CHANGED)).toBe(1); });
+    const added: string[] = [];
+    const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => added.push(node.textContent ?? ''))));
+    const region = host.querySelector('.sr-only[role="status"][aria-atomic="false"]')!;
+    observer.observe(region, { childList: true, subtree: true });
+    const timelineNotices = () => host.querySelector('[data-dock-panel="timeline"]')!.textContent!.split(CHANGED).length - 1;
+    expect(timelineNotices()).toBe(0);
+
+    act(() => { plot()!.focus(); });
+    for (const key of ['ArrowRight', 'Enter']) act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true })); });
+    const menu = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(el => el.textContent?.trim() === '강조');
+    await wait(() => { expect(menu()).toBeTruthy(); });
+    act(() => { menu()!.click(); });
+    await wait(() => { expect(timelineNotices()).toBe(1); });
+    observer.disconnect();
+    expect(added).toEqual([]);
+    // The open menu hides the rest of the page, so the region is read directly.
+    expect(region.textContent!.split(CHANGED)).toHaveLength(2);
   });
 
   it('says a wafer failure while the bars still load, in the region that stays (C10)', async () => {

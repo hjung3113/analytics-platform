@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { formatNumber } from '@ap/contracts';
 import { AnalysisChart, type TimeScatterSpec, type TimelinePaint, type TimelineView } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
+import { barCount } from './barCount';
 import { MCC_MESSAGES } from './messages';
 import { BAR_SCATTER_LIMIT, type RangeBarRef, type RangeBarsResult } from './rangeBars';
 import { rangeBarTime } from './rangeBarTime';
@@ -34,29 +35,9 @@ export const BarScatterPanel = memo(function BarScatterPanel({
   const { lang } = useI18n();
 
   const caption = useMemo(() => {
-    const count = formatNumber(result.total, lang);
-    const parts: string[] = [];
-    if (hasRange) {
-      const from = rangeBarTime(result.range[0], domain, 'seconds');
-      const to = rangeBarTime(result.range[1], domain, 'seconds');
-      parts.push(m(result.partial ? 'barPanelRangePartialCount' : 'barPanelRangeCount', { from, to, count }));
-    } else {
-      parts.push(m(result.partial ? 'barPanelWholePeriodPartial' : 'barPanelWholePeriod', { count }));
-    }
-    if (result.readingChunks > 0) parts.push(m('barPanelReadingShort'));
-    if (result.failedChunks > 0) parts.push(m('barPanelFailedShort'));
-    if (result.hasGap) parts.push(m('barPanelHasGap'));
-    if (result.carriedIn > 0) {
-      parts.push(m('scatterStartedBefore', { count: formatNumber(result.carriedIn, lang) }));
-    }
-    if (result.cutAtDomainEnd > 0) {
-      parts.push(m('scatterCutAtEnd', { count: formatNumber(result.cutAtDomainEnd, lang) }));
-    }
-    return parts.join(' · ');
-  }, [
-    result.total, result.partial, result.range, result.readingChunks, result.failedChunks,
-    result.hasGap, result.carriedIn, result.cutAtDomainEnd, hasRange, domain, m, lang,
-  ]);
+    const { text, notes } = barCount(result, 'scatter', hasRange, domain, { m, lang });
+    return [text, ...notes].join(' · ');
+  }, [result, hasRange, domain, m, lang]);
 
   const { points, groups, barById } = useMemo(() => {
     const used = new Set<number>();

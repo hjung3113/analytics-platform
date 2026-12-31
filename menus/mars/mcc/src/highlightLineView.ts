@@ -62,10 +62,13 @@ export type WaferReadState = {
   readonly linksChanged: boolean;
 };
 
+/** Every shared cause of the wafer reads, in the one order in which it is said, whatever shows it. */
+export const WAFER_CAUSES = ['waferDenied', 'waferVisitsFailed', 'waferLinksFailed', 'waferVisitsTooLarge', 'waferLinksTooLarge', 'changedChunk'] as const;
+
 export type WaferProblem = {
   readonly kind: 'denied' | 'failed' | 'too-large' | 'changed';
   /** The reads it is about, by the message that names each. */
-  readonly names: readonly ('waferDenied' | 'waferVisitsFailed' | 'waferLinksFailed' | 'waferVisitsTooLarge' | 'waferLinksTooLarge' | 'changedChunk')[];
+  readonly names: readonly (typeof WAFER_CAUSES)[number][];
 };
 
 /**
