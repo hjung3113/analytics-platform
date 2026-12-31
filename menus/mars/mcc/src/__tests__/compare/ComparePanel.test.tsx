@@ -1870,8 +1870,8 @@ it('names the Timeline table’s wafer column and identifies both Lots only when
 
 const sourceCases = [
   ['loading', 'hold', 'hold', 'wafer 연결 확인 중'],
-  ['empty links', 'empty', 'ok', '받은 wafer 연결이 없습니다.'],
-  ['empty visits', 'ok', 'empty', '받은 wafer 연결이 없습니다.'],
+  ['empty links', 'empty', 'ok', 'wafer 연결을 읽지 못했습니다.'],
+  ['empty visits', 'ok', 'empty', '일부 시간의 데이터가 바뀌었습니다.'],
   ['links failed', 'error', 'ok', 'wafer 연결을 읽지 못했습니다.'],
   ['visits failed', 'ok', 'error', 'wafer 연결을 읽지 못했습니다.'],
   ['both failed', 'error', 'error', 'wafer 연결을 읽지 못했습니다.'],
@@ -1881,7 +1881,7 @@ const sourceCases = [
   ['refused links', 'forbidden', 'ok', '비교 데이터를 볼 권한이 없습니다.'],
   ['refused visits', 'ok', 'forbidden', '비교 데이터를 볼 권한이 없습니다.'],
   ['malformed links', 'malformed', 'ok', 'wafer 연결을 읽지 못했습니다.'],
-  ['missing visit', 'missing', 'ok', 'wafer 연결을 읽지 못했습니다.'],
+  ['missing visit', 'missing', 'ok', '일부 시간의 데이터가 바뀌었습니다.'],
   ['malformed visits', 'ok', 'malformed', 'wafer 연결을 읽지 못했습니다.'],
 ] as const;
 
@@ -1912,14 +1912,14 @@ it.each(MCC_MODULE_BASES.flatMap(basis => sourceCases.flatMap(test =>
     const firstOutcome = visitsFirst ? visitOutcome : linkOutcome;
     const firstMessage = firstOutcome === 'forbidden' ? '비교 데이터를 볼 권한이 없습니다.'
       : firstOutcome === 'too_large' ? (visitsFirst ? 'wafer 방문이 너무 많습니다.' : 'wafer 연결이 너무 많습니다.')
-      : firstOutcome === 'error' ? 'wafer 연결을 읽지 못했습니다.'
-      : firstOutcome === 'empty' && !visitsFirst ? '받은 wafer 연결이 없습니다.'
+      : firstOutcome === 'error' || (firstOutcome === 'malformed' && visitsFirst) ? 'wafer 연결을 읽지 못했습니다.'
       : 'wafer 연결 확인 중';
     await act(async () => held.get(first)?.());
     await wait(() => seen(firstMessage));
     await act(async () => held.get(second)?.());
     await wait(() => seen(message));
     expect(!!named('다시 시도')).toBe(message === 'wafer 연결을 읽지 못했습니다.');
+    expect(!!named('기간 요약 다시 읽기')).toBe(message === '일부 시간의 데이터가 바뀌었습니다.');
   },
 );
 
@@ -2450,4 +2450,42 @@ it.each([false, true])('uses the newest wafer membership for a remembered visit 
     expect(selection()).toContain(reassigned ? 'W1' : 'Z5');
     expect(scroll()).toBe(reassigned ? 0 : 144);
   });
+});
+
+it('shows none when visits are empty and the bar link state is none', async () => {
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return { ...accepted(null), outcome: 'empty' };
+    if (req.endpoint === 'mcc.waferLinks') {
+      return accepted(packColumnarRows(
+        bars.map(({ id }) => ({ barId: id, state: 'none', visitId: null })),
+        { dictionary: MCC_WAFER_LINKS_DICTIONARY },
+      ));
+    }
+    return reply(req);
+  }, false, to, 'module');
+  await open();
+  await wait(() => seen('wafer 없이 한 Motion'));
+  expect(named('다시 시도')).toBeUndefined();
+  expect(named('기간 요약 다시 읽기')).toBeUndefined();
+});
+
+it.each([
+  ['mcc.waferLinks', false, 'wafer 연결을 읽지 못했습니다.'],
+  ['mcc.waferLinks', true, 'wafer 연결을 읽지 못했습니다.'],
+  ['mcc.waferVisits', false, 'wafer 연결을 읽지 못했습니다.'],
+  ['mcc.waferVisits', true, 'wafer 연결을 읽지 못했습니다.'],
+  ['mcc.lotVisits', false, '데이터를 읽지 못했습니다.'],
+  ['mcc.lotVisits', true, '데이터를 읽지 못했습니다.'],
+  ['mcc.visitMotions', false, '데이터를 읽지 못했습니다.'],
+  ['mcc.visitMotions', true, '데이터를 읽지 못했습니다.'],
+] as const)('omits Retry for %s when retryable is false (hasRecoveryFalse=%s -> button=%s)', async (endpoint, retryable, sentence) => {
+  load(async req => {
+    if (req.endpoint !== endpoint) return reply(req);
+    return retryable
+      ? { ...accepted(null), outcome: 'error' }
+      : { ...accepted(null), outcome: 'error', recovery: { retryable: false } };
+  }, false, to, 'module');
+  await open();
+  await wait(() => seen(sentence));
+  expect(!!named('다시 시도')).toBe(retryable);
 });

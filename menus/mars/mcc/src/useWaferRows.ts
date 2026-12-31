@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TimelinePlacement, TimelineRows, TimelineView } from '@ap/components';
-import { serializeGlobal, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
+import { isLostRead, serializeGlobal, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import { useEndpointRefreshEpoch, usePlatformSelector, useProtectedChunks, useScopeValidationId, type ProtectedChunkPart } from '@ap/kernel';
 import { mcc } from './endpoints';
 import type { MccSummary } from './summary';
@@ -39,6 +39,10 @@ export const EMPTY_WAFER_SURFACE_READ: WaferSurfaceRead = {
   tooLarge: noKeys,
   changed: false,
 };
+
+/** A failed read may be asked again unless `isLostRead` says the answer will stay the same. */
+export const canRetryRead = (response: Pick<ApiResponse<unknown>, 'outcome' | 'recovery'> | null | undefined): boolean =>
+  !isLostRead(response ?? null);
 
 function sameChunkMap(a: ReadonlyMap<string, WaferLinkState>, b: ReadonlyMap<string, WaferLinkState>): boolean {
   if (a === b) return true;
@@ -191,7 +195,7 @@ export function useWaferRows(
         lost.push(key);
         if (link?.status === 'failed' && link.response.outcome === 'too_large') {
           tooLarge.push(key);
-        } else {
+        } else if (canRetryRead(link?.status === 'failed' || link?.status === 'ready' ? link.response : null)) {
           retryable.push(key);
         }
       }
@@ -207,8 +211,11 @@ export function useWaferRows(
       const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
       // The Kernel does not ask again for a window over the size limit, and a rebind must not go round that.
-      if (part?.status === 'failed') linkRead.retry(id);
-      else reread.push(key);
+      if (part?.status === 'failed') {
+        if (canRetryRead(part.response)) linkRead.retry(id);
+      } else {
+        reread.push(key);
+      }
     }
     if (reread.length) setAttempts(current => {
       const next = new Map(current);
@@ -221,10 +228,14 @@ export function useWaferRows(
     const bar = bars?.get(key), part = linkParts.get(key);
     const joined = bar?.status === 'ready' && part?.status === 'ready' ? join(bar, part, false).status : undefined;
     const { read } = visits;
-    if (joined === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
+    if (joined === 'missing-visit' || (visits.status === 'visits-failed' && canRetryRead(read.status === 'loading' ? null : read.response))) {
+      read.retry();
+    }
     // Only this hook knows that a good answer does not join. Whether a failure may be asked again is the read's own, current state.
     if (joined === 'missing-visit' || joined === 'links-failed') retry([key]);
-    else linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
+    else if (!versionChanged.has(key) && canRetryRead(part?.status === 'failed' ? part.response : null)) {
+      linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
+    }
   };
   const retryAccess = () => {
     linkRead.retry();

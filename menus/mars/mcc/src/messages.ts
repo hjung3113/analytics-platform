@@ -215,7 +215,6 @@ export const MCC_COMPARE_MESSAGES = {
   linkNone: { ko: 'wafer 없이 한 Motion', en: 'Motion without a wafer' },
   linkUnknown: { ko: '어느 wafer인지 모릅니다.', en: 'The wafer is unknown.' },
   linkFailed: { ko: 'wafer 연결을 읽지 못했습니다.', en: 'Could not read the wafer link.' },
-  linkEmpty: { ko: '받은 wafer 연결이 없습니다.', en: 'No wafer links were returned.' },
   forbidden: { ko: '비교 데이터를 볼 권한이 없습니다.', en: 'You do not have access to the comparison data.' },
   lotFailed: { ko: '{lot} 데이터를 읽지 못했습니다.', en: 'Could not read data for {lot}.' },
   lotEmpty: { ko: '{lot}에서 읽을 wafer가 없습니다.', en: '{lot} has no available wafers.' },

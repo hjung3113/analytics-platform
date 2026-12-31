@@ -21,7 +21,7 @@ import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
 import {
-  EMPTY_WAFER_SURFACE_READ, useStableWaferChunks, useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches,
+  canRetryRead, EMPTY_WAFER_SURFACE_READ, useStableWaferChunks, useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches,
   type WaferSurfaceRead,
 } from './useWaferRows';
 import { waferAway, waferRowId, waferWords, type WaferLinkState } from './waferRows';
@@ -835,23 +835,25 @@ function MccTimeline({
   };
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
+  const visitsRetryable = visits.status === 'visits-failed' && canRetryRead(visits.read.status === 'loading' ? null : visits.read.response);
   const visitsProblem = visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
   const noticesOf = (read: WaferSurfaceRead) => {
     const retryFailed = () => {
-      if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
+      if (visitsRetryable) visits.read.retry();
       if (read.retryable.length > 0) wafer.retry(read.retryable);
     };
+    const canRetryFailed = visitsRetryable || read.retryable.length > 0;
     const actionOf = {
       denied: { label: m('retryWafer'), run: retryWaferAccess },
-      failed: { label: m('retryWafer'), run: retryFailed },
+      failed: canRetryFailed ? { label: m('retryWafer'), run: retryFailed } : null,
       'too-large': null,
       changed: { label: m('refreshSummary'), run: refresh },
     };
     return waferProblems({
       denied: isWaferDenied,
       visits: visitsProblem,
-      linksFailed: read.retryable.length > 0,
+      linksFailed: read.lost.length > read.tooLarge.length,
       linksTooLarge: read.tooLarge.length > 0,
       linksChanged: read.changed,
     }).map(({ kind, names }) => ({

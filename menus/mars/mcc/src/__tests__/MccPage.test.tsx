@@ -1725,7 +1725,8 @@ it('follows a single bounded history across generated view and highlight actions
         root = createRoot(host);
       }
     }), { numRuns: 5 });
-});
+  // Up to 460 page steps: 3 s on a workstation, 8 to 16 s on CI runners.
+}, 40_000);
 
 const openComparePanel = async () => {
   act(() => namedButton('패널 추가')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
