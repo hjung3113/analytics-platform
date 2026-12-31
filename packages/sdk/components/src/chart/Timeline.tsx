@@ -434,11 +434,11 @@ export function Timeline(props: TimelineProps) {
   // A drag ends at any millisecond, which says something only where the range is short.
   const rangeText = ([from, to]: AxisRange) => props.formatTimes || props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
   const durationText = (span: number) => props.formatTimes ? '' : formatDurationMs(span, lang);
-  function describe({ chunk, bar }: TimelineBar, onRows: readonly number[], shownRows: readonly number[]) {
+  function describe({ chunk, bar }: TimelineBar, onRows: readonly number[], shownRowIds: readonly string[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const more = describeBar?.(chunk.barId(bar), { chunk, index: bar });
     const times = timesText(start, end), duration = durationText(end - start);
-    const values = props.rowValues ? shownRows.map(row => rowValueText(props.rowValues, layout.rows[row]?.id ?? '')) : [];
+    const values = props.rowValues ? shownRowIds.map(id => rowValueText(props.rowValues, id)) : [];
     if (props.describeBarAsName && more) return [more, times, duration, ...values].filter(Boolean).join(' · ');
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label, ...values].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
@@ -447,7 +447,7 @@ export function Timeline(props: TimelineProps) {
     const row = liveRowOf(target, target.revision);
     if (row !== null) {
       const place: BarPlace = { chunk: target.chunk, bar: target.bar, row };
-      return describe(place, givenAt(place), props.rowValues ? [row] : []);
+      return describe(place, givenAt(place), [target.chosenRow.id]);
     }
     // Between frames, a pointer hover on a child row that just folded still points at that drawn row until the next frame paints.
     if (!allowFoldedDrawn || !fold || !rawRowById || target.revision !== data.revision) return null;
@@ -456,7 +456,7 @@ export function Timeline(props: TimelineProps) {
     const rawRow = rawRowById.get(target.chosenRow.id);
     if (rawRow === undefined || !layout.rows[itemAt(fold.shownOf, rawRow)]?.heading?.folded) return null;
     if (!givenRows(target).includes(rawRow)) return null;
-    return describe(target, [rawRow], []);
+    return describe(target, [rawRow], [target.chosenRow.id]);
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
   const chosenRows = useMemo(
@@ -705,9 +705,10 @@ export function Timeline(props: TimelineProps) {
       const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
       return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
     });
-  const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], chosen?.rows ?? []);
+  const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], (chosen?.rows ?? []).map(row => layout.rows[row]?.id ?? ''));
   const hoverText = hover === null ? null : typeof hover === 'string' ? hover : describeTarget(hover.target, true);
-  const focusText = focusTarget === null ? '' : describeTarget(focusTarget) ?? '';
+  // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
+  const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);
   const { range } = brush;
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
@@ -862,7 +863,7 @@ export function Timeline(props: TimelineProps) {
             page={pageOf.page} onPage={tablePage => setPageOf({ revision: data.revision, page: tablePage })} />
         </div>)}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
-    <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText || (!chosen?.rows.length && chosenText)}</p>
+    <p id={summaryId} role="status" aria-live="polite" className="sr-only">{spokenText}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
     <BodyTooltipPortal domRef={tooltip} hidden className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hoverText && wholeDays(hoverText)}</BodyTooltipPortal>
   </section>;

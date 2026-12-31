@@ -5593,6 +5593,56 @@ describe('live bar description in the first commit', () => {
     expect(idReads).toBeLessThan(count * 12);
   });
 
+  it.each([null, 'a'])('stays silent while the focused bar moves, whatever other bar is selected (selected: %s)', selectedBarId => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    // 'a' is loaded but on no row; 'b' has the keyboard.
+    const onRow = (row: number): TimelineRows => ({
+      rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }],
+      placements: new Map([['k', { bar: Uint32Array.of(1), row: Uint32Array.of(row) }]]),
+    });
+    const wrap = (rows: TimelineRows) => (
+      <>
+        {tree({ rows, selectedBarId, describeBar: id => `bar ${id}` })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap(onRow(0)));
+    flush();
+    const said = () => screen.getByRole('status').textContent ?? '';
+    if (selectedBarId) expect(said()).toContain('bar a');
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    expect(said()).toContain('bar b');
+
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap(onRow(1)));
+    expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(said()).toContain('Row 1');
+    expect(said()).toContain('bar b');
+  });
+
+  it('keeps the value of a child row while the frame drawn before its group folded is on screen', () => {
+    const grouped: TimelineRows = {
+      rows: [{ id: 'r0', label: 'Row 0', group: 'g1' }],
+      groups: [{ id: 'g1', label: 'Group 1' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(0) }]]),
+    };
+    const rowValues = { name: 'Val', of: new Map([['r0', { text: 'child-value' }], ['group:g1', { text: 'group-value' }]]) };
+    const { rerender } = render(tree({ rows: grouped, rowValues }));
+    flush();
+    fireEvent.pointerMove(canvas(), point(20, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('child-value');
+    rerender(tree({ rows: grouped, rowValues, collapsedGroups: new Set(['g1']) }));
+    fireEvent.pointerMove(canvas(), point(21, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('child-value');
+    expect(screen.getByRole('tooltip').textContent).not.toContain('group-value');
+  });
+
   it('C2 (off-screen copies): never announces row 0 in the first commit when focus moves from row 7 to rows 0 and 9', () => {
     const snapshots: CommitSnapshot[] = [];
     let version = 0;
