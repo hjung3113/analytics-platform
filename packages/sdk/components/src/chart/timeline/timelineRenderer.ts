@@ -15,7 +15,7 @@ import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd
 import { placeSnapTags, type SnapPoint, type SnapTagInput } from './timelineRangeSnap';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, nearestBarEdge, placedRows, placesOf, type BarPlaces, type TimelineBar, type TimelineBarEdge, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, barsAtColumn, drawStrip, edgeOwned, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, barsAtColumn, drawStrip, edgeColumns, enoughInView, nearestOwnedPoint, ownsAnyOf, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -631,18 +631,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (const box of boxes) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
     return boxes;
   }
-  function edgeVisible(d: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): boolean {
-    let footprint: { from: number; to: number } | undefined;
-    if (d.window) {
-      const boxes = d.window.boxes(place);
-      const first = boxes[0], last = boxes[boxes.length - 1];
-      if (!first || !last) return false;
-      footprint = {
-        from: Math.round(first.x * d.frame.dpr),
-        to: Math.round((last.x + last.width) * d.frame.dpr),
-      };
-    }
-    return edgeOwned(picture, place, edge, footprint);
+  /** Whether the painted picture shows this edge as the bar's own: a mark attaches and stays by this alone. */
+  function edgeVisible({ window, frame }: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): boolean {
+    const columns = window ? window.edgeColumns(place, edge)
+      : [edgeColumns(frame, itemAt(place.chunk.start, place.bar), itemAt(place.chunk.end, place.bar), edge)];
+    return columns.some(each => each !== null && ownsAnyOf(picture, place, each));
   }
   function liveSnap(snap: RangeSnapTarget | null): LiveSnap | null {
     if (!snap || !drawn) return null;

@@ -685,14 +685,11 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
       held.snap = undefined;
     }
     if (!destroyed) inspectSoon();
-    if (brushDraft || hadSnap) {
-      brushDraft = null;
-      if (destroyed) {
-        overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
-        overlay.hidden = true;
-      } else {
-        schedule(false);
-      }
+    if (brushDraft || hadSnap) { brushDraft = null; if (!destroyed) schedule(false); }
+    // No frame follows to take the snap marks away.
+    if (destroyed && hadSnap) {
+      overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+      overlay.hidden = true;
     }
     if (analysis) {
       hand?.cancel();

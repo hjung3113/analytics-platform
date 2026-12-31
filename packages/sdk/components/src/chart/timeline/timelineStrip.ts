@@ -192,6 +192,20 @@ export function barSpan({ view, columns: plot, dpr, viewOrigin = 0 }: StripFrame
   // The drawing loop visits integer columns below the bound, including the column before a fractional end.
   return { from: Math.max(0, left), to: Math.min(plot, Math.max(least, Math.ceil(right))) };
 }
+/** Device columns, with an exclusive end. */
+export type Columns = { from: number; to: number };
+/**
+ * The columns that can show one edge of a bar: from the column its time falls in to the one its outline is rounded to. `paintRow` may give
+ * the bar any of them, and none beyond. `null` where the edge is out of view.
+ */
+export function edgeColumns(frame: StripFrame, start: number, end: number, edge: 'start' | 'end'): Columns | null {
+  const { view: [from, to], columns, viewOrigin = 0 } = frame, time = (edge === 'start' ? start : end) - viewOrigin;
+  const span = time < from || time > to ? null : barSpan(frame, start, end);
+  if (!span) return null;
+  const px = (time - from) * columns / (to - from);
+  const own = edge === 'start' ? Math.floor(px) : Math.ceil(px) - 1, rounded = edge === 'start' ? span.from : span.to - 1;
+  return { from: Math.max(0, Math.min(own, rounded)), to: Math.min(columns, Math.max(own, rounded) + 1) };
+}
 /** Enough of the bar is in view to leave the time alone on a move. */
 export function enoughInView(start: number, end: number, [from, to]: readonly [number, number]) {
   return Math.min(end, to) - Math.max(start, from) >= Math.min(end - start, (to - from) / 50);
@@ -533,34 +547,11 @@ function ownsColumn(strip: Strip, band: Band, px: number, bars: RowBars, place: 
   return bars.bar[owner] === place.bar && strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk === place.chunk;
 }
 
-/** Whether `place` owns a painted pixel at its displayed `start` or `end` edge in `strip`, in any visible lane of its row. */
-export function edgeOwned(
-  strip: Strip,
-  place: BarPlace,
-  edge: 'start' | 'end',
-  footprint?: { from: number; to: number },
-): boolean {
-  const { frame } = strip;
-  const origin = frame.viewOrigin ?? 0;
-  const [viewFrom, viewTo] = frame.view;
-  const start = itemAt(place.chunk.start, place.bar), end = itemAt(place.chunk.end, place.bar);
-  const edgeTime = edge === 'start' ? start : end;
-  if (edgeTime - origin < viewFrom || edgeTime - origin > viewTo) return false;
-  const span = footprint ?? barSpan(frame, start, end);
-  if (!span || span.from >= span.to) return false;
-  const from = Math.max(0, span.from), to = Math.min(strip.width, span.to);
-  if (from >= to) return false;
-  const scale = strip.width / (viewTo - viewFrom);
-  const edgePx = (edgeTime - origin - viewFrom) * scale;
-  const edgeFrom = edge === 'start' ? from : Math.min(to - 1, Math.max(from, Math.ceil(edgePx) - 1));
-  const edgeTo = edge === 'start' ? Math.min(to - 1, Math.max(from, Math.floor(edgePx))) : to - 1;
-  const { bands } = visibleRowBands(strip, place.row);
-  if (!bands.length) return false;
+/** Whether `place` owns a painted pixel in one of these columns of `strip`, in any visible lane of its row. */
+export function ownsAnyOf(strip: Strip, place: BarPlace, { from, to }: Columns): boolean {
   const bars = rowBars(strip.layout, place.row);
-  for (const band of bands) {
-    for (let px = edgeFrom; px <= edgeTo; px++) {
-      if (ownsColumn(strip, band, px, bars, place)) return true;
-    }
+  for (const band of visibleRowBands(strip, place.row).bands) {
+    for (let px = Math.max(0, from); px < Math.min(strip.width, to); px++) if (ownsColumn(strip, band, px, bars, place)) return true;
   }
   return false;
 }

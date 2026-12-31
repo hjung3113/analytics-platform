@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
 import { itemAt } from '../../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../../chartMarks';
-import { bandsOf, barAt, barBox, barSpan, drawStrip, edgeOwned, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, rowBars, rowBox, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
+import { bandsOf, barAt, barBox, barSpan, drawStrip, edgeColumns, enoughInView, firstAt, isSplit, LEAST_LINE, lineBox, ownsAnyOf, rowBars, rowBox, visibleRows, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
 import { createTimelineMoving } from '../timelineMoving';
 import { foldPlacements, foldRows } from '../timelineFold';
 import { layoutTimeline, MOST_COLORS, type TimelineLayout } from '../timelineLayout';
@@ -971,7 +971,11 @@ it.each([1, 2])('C7: matches main at rest, including half-column bars, at DPR %s
   }
 });
 
-it('C5: edgeOwned matches painted edge ownership in exact and window pictures, rejects interior-only and cut edges', () => {
+const shows = (strip: Strip, place: { chunk: TimelineChunk; bar: number; row: number }, edge: 'start' | 'end') => {
+  const columns = edgeColumns(strip.frame, place.chunk.start[place.bar]!, place.chunk.end[place.bar]!, edge);
+  return columns !== null && ownsAnyOf(strip, place, columns);
+};
+it('C5: an edge is shown where its bar owns one of its columns, in exact and window pictures, rejects interior-only and cut edges', () => {
   // 1. Exact picture: narrow [100800, 101400] beside [101700, 140000] in 4px row at 1000 ms/px.
   const narrowChunk: TimelineChunk = {
     key: 'k', from: 0, to: 424_000, carried: 0,
@@ -991,9 +995,9 @@ it('C5: edgeOwned matches painted edge ownership in exact and window pictures, r
   const exactStrip = drawStrip(narrowLayout, narrowPaint, exactFrame);
   const narrowPlace = { chunk: narrowChunk, bar: 0, row: 0 };
   const neighbourPlace = { chunk: narrowChunk, bar: 1, row: 0 };
-  expect(edgeOwned(exactStrip, narrowPlace, 'start')).toBe(true);
-  expect(edgeOwned(exactStrip, narrowPlace, 'end')).toBe(true);
-  expect(edgeOwned(exactStrip, neighbourPlace, 'start')).toBe(true);
+  expect(shows(exactStrip, narrowPlace, 'start')).toBe(true);
+  expect(shows(exactStrip, narrowPlace, 'end')).toBe(true);
+  expect(shows(exactStrip, neighbourPlace, 'start')).toBe(true);
 
   // 2. Interior pixel alone never counts: [40000, 80000] covered on the right by emphasized [70000, 90000].
   const partialChunk: TimelineChunk = {
@@ -1015,8 +1019,8 @@ it('C5: edgeOwned matches painted edge ownership in exact and window pictures, r
   };
   const partialStrip = drawStrip(partialLayout, partialPaint, exactFrame);
   const basePlace = { chunk: partialChunk, bar: 0, row: 0 };
-  expect(edgeOwned(partialStrip, basePlace, 'start')).toBe(true);
-  expect(edgeOwned(partialStrip, basePlace, 'end')).toBe(false);
+  expect(shows(partialStrip, basePlace, 'start')).toBe(true);
+  expect(shows(partialStrip, basePlace, 'end')).toBe(false);
 
   // 3. Bar cut by left plot border [-5000, 6500]: start is out of view, end is owned.
   const cutChunk: TimelineChunk = {
@@ -1035,8 +1039,8 @@ it('C5: edgeOwned matches painted edge ownership in exact and window pictures, r
   };
   const cutStrip = drawStrip(cutLayout, cutPaint, exactFrame);
   const cutPlace = { chunk: cutChunk, bar: 0, row: 0 };
-  expect(edgeOwned(cutStrip, cutPlace, 'start')).toBe(false);
-  expect(edgeOwned(cutStrip, cutPlace, 'end')).toBe(true);
+  expect(shows(cutStrip, cutPlace, 'start')).toBe(false);
+  expect(shows(cutStrip, cutPlace, 'end')).toBe(true);
 
   // 4. Window picture (through createTimelineMoving with low budget to force windows).
   const moving = createTimelineMoving(0);
@@ -1045,12 +1049,8 @@ it('C5: edgeOwned matches painted edge ownership in exact and window pictures, r
   expect(planned.kind).toBe('windows');
   if (planned.kind === 'windows') {
     const winStrip = planned.row(0);
-    const boxes = planned.boxes(basePlace);
-    const footprint = boxes.length
-      ? { from: Math.round(boxes[0]!.x), to: Math.round(boxes.at(-1)!.x + boxes.at(-1)!.width) }
-      : undefined;
-    expect(edgeOwned(winStrip, basePlace, 'start', footprint)).toBe(true);
-    expect(edgeOwned(winStrip, basePlace, 'end', footprint)).toBe(false);
+    expect(planned.edgeColumns(basePlace, 'start').some(each => ownsAnyOf(winStrip, basePlace, each))).toBe(true);
+    expect(planned.edgeColumns(basePlace, 'end').some(each => ownsAnyOf(winStrip, basePlace, each))).toBe(false);
   }
 
   // Window picture with bar cut by left border.
@@ -1060,11 +1060,25 @@ it('C5: edgeOwned matches painted edge ownership in exact and window pictures, r
   expect(cutPlanned.kind).toBe('windows');
   if (cutPlanned.kind === 'windows') {
     const winStrip = cutPlanned.row(0);
-    const boxes = cutPlanned.boxes(cutPlace);
-    const footprint = boxes.length
-      ? { from: Math.round(boxes[0]!.x), to: Math.round(boxes.at(-1)!.x + boxes.at(-1)!.width) }
-      : undefined;
-    expect(edgeOwned(winStrip, cutPlace, 'start', footprint)).toBe(false);
-    expect(edgeOwned(winStrip, cutPlace, 'end', footprint)).toBe(true);
+    expect(cutPlanned.edgeColumns(cutPlace, 'start').some(each => ownsAnyOf(winStrip, cutPlace, each))).toBe(false);
+    expect(cutPlanned.edgeColumns(cutPlace, 'end').some(each => ownsAnyOf(winStrip, cutPlace, each))).toBe(true);
+  }
+});
+
+it('the columns of an edge are those the painter can give the bar, from the first one to the last', () => {
+  let seed = 7; const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let turn = 0; turn < 4_000; turn++) {
+    const dpr = [1, 1.25, 1.5, 2][turn % 4] ?? 1, columns = Math.round(100 * dpr);
+    const start = random() * 110_000 - 5_000, end = start + (turn % 3 ? random() * 4_000 : random() * 60_000) + 1;
+    const only: TimelineChunk = { key: 'o', from: -10_000, to: 200_000, carried: 0, start: Float64Array.of(start), end: Float64Array.of(end), barId: () => 'only' };
+    const layout = layoutTimeline({ revision: 'o', domain: [-10_000, 200_000], chunks: [only] },
+      { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['o', { row: Uint32Array.of(0) }]]) });
+    const frame: StripFrame = { view: [0, 100_000], columns, height: 20, scroll: 0, rowHeight: 20, dpr };
+    const { scores } = drawStrip(layout, { palette: [{ colorToken: 'chart-blue', label: 'Run', emphasis: false }], colorOf: new Map([['o', Uint8Array.of(0)]]) }, frame);
+    const given = Array.from({ length: columns }, (_, px) => px).filter(px => (scores[px] ?? 0) > 0);
+    const first = edgeColumns(frame, start, end, 'start'), last = edgeColumns(frame, start, end, 'end');
+    if (start >= 0 && start <= 100_000) expect(first?.from, `start ${start}–${end} at ${dpr}`).toBe(given[0]); else expect(first).toBeNull();
+    if (end >= 0 && end <= 100_000) expect(last && last.to - 1, `end ${start}–${end} at ${dpr}`).toBe(given.at(-1)); else expect(last).toBeNull();
+    for (const each of [first, last]) if (each) expect(each.to - each.from).toBeLessThanOrEqual(Math.ceil(2 * dpr) + 1);
   }
 });
