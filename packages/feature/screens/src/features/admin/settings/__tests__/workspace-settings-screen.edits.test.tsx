@@ -2266,6 +2266,49 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     },
   );
 
+  it('closes the save bar with its failure when a re-read already holds the edited value (#5040)', async () => {
+    let server = makeSettings();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          return init?.method === 'PATCH'
+            ? jsonResponse({ code: 'internal.unexpected', message: 'save failed' }, 500)
+            : jsonResponse(server);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(FINDING_EXECUTION_EDIT_INDEX),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), { target: { value: '85' } });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('플랫폼 설정 저장에 실패했습니다.'));
+
+    // The value is in place now, so nothing is left unsaved and the bar has nothing to say.
+    server = makeSettings({
+      coverage_thresholds: { ...server.coverage_thresholds, 'voc-task': { good_min_percent: 85, warn_min_percent: 40 } },
+    });
+    await act(async () => { await client.invalidateQueries({ queryKey: workspaceSettingsQueryKey }); });
+    await waitFor(() => expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull());
+    expect(screen.queryByText('플랫폼 설정 저장에 실패했습니다.')).toBeNull();
+
+    // A later edit opens a clean bar, not the old failure.
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), { target: { value: '80' } });
+    expect(screen.getByTestId('workspace-settings-save-bar')).toBeVisible();
+    expect(screen.queryByText('플랫폼 설정 저장에 실패했습니다.')).toBeNull();
+  });
+
   it('shows the save failure message once inside the save bar and clears it on the next edit or save (#5040)', async () => {
     const server = makeSettings();
     const heldPatch = createDeferred<Response>();

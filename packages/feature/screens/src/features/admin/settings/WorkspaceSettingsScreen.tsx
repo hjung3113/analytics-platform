@@ -821,6 +821,7 @@ export function WorkspaceSettingsForm({
               변경사항 {GLOSSARY.save}
             </Button>
           </div>
+          {/* In the bar on purpose: once a re-read holds the edited values, nothing is unsaved and the failure goes with the bar. */}
           {updateMutation.isError && (
             <p className="break-keep text-xs text-text-danger-label" role="alert">
               플랫폼 설정 저장에 실패했습니다.
