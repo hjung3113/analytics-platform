@@ -20,7 +20,10 @@ import type { CompareBarInput } from './compare/rows';
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
-import { useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches } from './useWaferRows';
+import {
+  EMPTY_WAFER_SURFACE_READ, useStableWaferChunks, useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches,
+  type WaferSurfaceRead,
+} from './useWaferRows';
 import { waferAway, waferRowId, waferWords, type WaferLinkState } from './waferRows';
 import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 import type { CompareState } from './compare/ComparePanel';
@@ -29,7 +32,7 @@ import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, t
 import { MAX_HIGHLIGHT_LINES } from './highlightList';
 import {
   projectHighlightLineContent, projectHighlightLineWalk, waferProblems,
-  type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
+  type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData, type WaferProblem,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
 import {
@@ -40,6 +43,7 @@ import { MCC_LINK_STATE } from './waferLinks';
 
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
 const EMPTY_WAFER_CHUNKS: ReadonlyMap<string, WaferLinkState> = new Map();
+const NO_CHUNK_KEYS: readonly string[] = [];
 const WAFER_NOTE = {
   above: 'waferAwayAbove', below: 'waferAwayBelow', none: 'waferAwayNone', unknown: 'waferAwayUnknown', empty: 'waferAwayEmpty',
 } as const;
@@ -359,7 +363,7 @@ function MccTimeline({
     candidate?.chunk.key, opening?.chunk.key, menuRead ?? waferNoticeChunk, highlightUsesLinks, listChunkKeys);
   const source = useCompareSource(candidate, visits, wafer);
   const original = useCompareSource(opening?.id === candidate?.id ? undefined : opening, visits, wafer);
-  const { chunks: waferChunks, denied: waferDenied } = wafer;
+  const { chunks: waferChunks, denied: waferDenied, readOf: readWaferSurface } = wafer;
   const selectedId = selected?.id;
   const words = useCallback((id: string, chunk: CompareSource['chunk'], index: number) => {
     if (!waferOn && id !== selectedId) return;
@@ -626,6 +630,24 @@ function MccTimeline({
     chooseBar(barId);
   };
   const chunkKeys = useMemo(() => summary.chunks.map(chunk => chunk.key), [summary.chunks]);
+  const highlightKeys = highlightUsesLinks ? chunkKeys : NO_CHUNK_KEYS;
+  const highlightRead = useMemo(() => readWaferSurface(highlightKeys), [readWaferSurface, highlightKeys]);
+  const timelineKeys = useMemo(() => {
+    if (waferOn || highlightUsesLinks) return chunkKeys;
+    const keys: string[] = [];
+    if (menuRead) keys.push(menuRead);
+    if (waferNoticeChunk) {
+      keys.push(waferNoticeChunk);
+      for (const key of wafer.versionChanged) keys.push(key);
+    }
+    return keys;
+  }, [waferOn, highlightUsesLinks, chunkKeys, menuRead, waferNoticeChunk, wafer.versionChanged]);
+  const timelineRead = useMemo(() => readWaferSurface(timelineKeys), [readWaferSurface, timelineKeys]);
+  const listRead = useMemo(
+    () => (listChunkKeys?.length ? readWaferSurface(listChunkKeys) : EMPTY_WAFER_SURFACE_READ),
+    [listChunkKeys, readWaferSurface],
+  );
+  const stableListChunks = useStableWaferChunks(listRead.chunks);
   const waferLinkStatuses = useMemo(() => {
     const map = new Map<string, 'waiting' | 'reading' | 'ready' | 'failed'>();
     for (const [key, part] of wafer.linkParts) map.set(key, part.status);
@@ -644,13 +666,13 @@ function MccTimeline({
     waferDenied: isWaferDenied,
     waferChunks,
     waferLinkStatuses,
-    waferLost: wafer.lost,
-    waferNeedsSummary: wafer.needsSummary,
+    waferLost: highlightRead.lost,
+    waferNeedsSummary: highlightRead.changed,
     waferDetailByValue,
     unknownWaferLabel: m('waferNameUnknown'),
   }), [
     visits.visits, visits.status, isWaferDenied, waferChunks, waferLinkStatuses,
-    wafer.lost, wafer.needsSummary, waferDetailByValue, m,
+    highlightRead.lost, highlightRead.changed, waferDetailByValue, m,
   ]);
   const activeWaferLineData = hasWaferLine ? waferLineData : undefined;
   const lineContents = useMemo<readonly HighlightLineContent[]>(() => highlights.list.lines.map(line => {
@@ -816,37 +838,57 @@ function MccTimeline({
     wafer.retryAccess();
   };
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
-  const linkRefused = !!wafer.denied;
-  const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
+  const visitsProblem = visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const retryFailedRead = () => {
-    if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
-    wafer.retry(wafer.retryable);
+  const noticesOf = (read: WaferSurfaceRead) => {
+    const retryFailed = () => {
+      if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
+      if (read.retryable.length > 0) wafer.retry(read.retryable);
+    };
+    const actionOf = {
+      denied: { label: m('retryWafer'), run: retryWaferAccess },
+      failed: { label: m('retryWafer'), run: retryFailed },
+      'too-large': null,
+      changed: { label: m('refreshSummary'), run: refresh },
+    };
+    return waferProblems({
+      denied: isWaferDenied,
+      visits: visitsProblem,
+      linksFailed: read.retryable.length > 0,
+      linksTooLarge: read.tooLarge.length > 0,
+      linksChanged: read.changed,
+    }).map(({ kind, names }) => ({
+      kind,
+      action: actionOf[kind],
+      text: names.map(name => m(name)).join(' '),
+    }));
   };
-  const waferActionOf = {
-    denied: { label: m('retryWafer'), run: retryWaferAccess },
-    failed: { label: m('retryWafer'), run: retryFailedRead },
-    'too-large': null,
-    changed: { label: m('refreshSummary'), run: refresh },
-  };
-  const waferNotices = waferProblems({
-    denied: linkRefused,
-    visits: visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed',
-    linksFailed: wafer.retryable.length > 0,
-    linksTooLarge: wafer.lost.length > wafer.retryable.length,
-    linksChanged: linkChanged,
-  }).map(({ kind, names }) => ({
-    kind, action: waferActionOf[kind],
-    text: names.map(name => m(name)).join(' '),
-  }));
+  const timelineNotices = noticesOf(timelineRead);
+  const highlightNotices = noticesOf(highlightRead);
   const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
   const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
   const noMotions = empty && !waferOn;
   // The current line stands on the timeline, and its notices beside it: otherwise they stand above the chart, with those of the bar windows.
   const besideLine = currentLineUsesLinks && !loading && !noMotions;
   // On the chart the failed bar windows already say that the data changed, with the same button.
-  const chartNotices = showWaferNotice ? waferNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
+  const chartNotices = showWaferNotice ? timelineNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
+  const overlaps = (a: readonly string[], b: readonly string[]) => {
+    if (!a.length || !b.length) return false;
+    const set = new Set(b);
+    return a.some(key => set.has(key));
+  };
+  const timelineAnnounces = (kind: WaferProblem['kind']) => {
+    const onChart = chartNotices.some(notice => notice.kind === kind);
+    if (kind === 'denied') return onChart;
+    if (kind === 'failed') return onChart && (visitsProblem === 'failed' || overlaps(listRead.retryable, timelineRead.retryable));
+    if (kind === 'too-large') return onChart && (visitsProblem === 'too-large' || overlaps(listRead.tooLarge, timelineRead.tooLarge));
+    if (barsChanged && listRead.changedKeys.some(key => layers.failures.some(f => f.key === key && f.response.message === 'chunk_version_changed'))) return true;
+    return onChart && overlaps(listRead.changedKeys, timelineRead.changedKeys);
+  };
+  const listNotices = listChunkKeys?.length
+    ? noticesOf(listRead).map(notice => ({ ...notice, announce: !timelineAnnounces(notice.kind) }))
+    : undefined;
   const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
   const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
@@ -984,7 +1026,7 @@ function MccTimeline({
       grey={highlights.list.grey}
       candidates={highlightCandidates}
       namesKnown={visits.status === 'ready' && !isWaferDenied}
-      notices={waferNotices.length > 0 ? waferNotices
+      notices={highlightNotices.length > 0 ? highlightNotices
         : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), action: null }] : []}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
@@ -1073,11 +1115,11 @@ function MccTimeline({
           domain={domain}
           summary={summary}
           modules={modules}
-          waferChunks={waferChunks}
+          waferChunks={stableListChunks}
           waferDenied={denied || refused}
           visits={visits.visits}
           visitsStatus={visits.status}
-          waferNotices={listChunkKeys?.length ? waferNotices : undefined}
+          waferNotices={listNotices}
           selectedBarId={selected?.id ?? null}
           ownerKey={`${owner}:${readKey}`}
           onSelectBar={selectBarFromPanel}

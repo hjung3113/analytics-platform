@@ -19,6 +19,7 @@ import { manifests } from '../index';
 import { MCC_PERMISSION } from '../permission';
 import { MCC_RANGE_KEY, parseMccRange } from '../range';
 import { BAR_LIST_LIMIT, BAR_SCATTER_LIMIT } from '../rangeBars';
+import * as rangeBarTimeModule from '../rangeBarTime';
 import MccPage from '../MccPage';
 
 /*
@@ -837,5 +838,236 @@ describe('MCC range panels — specific contracts', () => {
       const retryBtn = [...region.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'));
       expect(retryBtn).toBeUndefined();
     });
+  });
+
+  it('keeps a healthy list free of notices when another window fails on the timeline (C4)', async () => {
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === FROM) {
+        return answer('error', null);
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('W-SYN-01');
+      const timelineTexts = [...host.querySelectorAll('[role="status"], [role="alert"]')]
+        .filter(node => !region.contains(node))
+        .map(node => node.textContent ?? '');
+      expect(timelineTexts.some(text => text.includes('wafer 연결을 읽지 못함'))).toBe(true);
+    });
+    const region = listRegion()!;
+    expect(region.textContent).not.toContain('wafer 연결을 읽지 못함');
+    expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('다시 읽기'))).toBe(false);
+  });
+
+  it('drops the version-change notice in BarList after the range moves from a changed window to a healthy window (C4)', async () => {
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === FROM) {
+        return { ...answer('error', null), message: 'chunk_version_changed' };
+      }
+      return base(req);
+    };
+    load(query, { range: '2026-09-25T09:00:00.000~2026-09-25T09:30:00.000' });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
+      expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('기간 요약 다시 읽기'))).toBe(true);
+    });
+
+    act(() => { setPageRef({ [MCC_RANGE_KEY]: SETTLED_RANGE }); });
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('W-SYN-01');
+      expect(region.textContent).not.toContain('일부 시간의 데이터가 바뀌었습니다.');
+      expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('기간 요약 다시 읽기'))).toBe(false);
+    });
+  });
+
+  it('refreshes the summary and recovers when the list window itself reports chunk_version_changed (C4)', async () => {
+    let version = 'v1';
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && version === 'v1' && (req.params as MccBarsParams).from === NEXT_TO) {
+        return { ...answer('error', null), message: 'chunk_version_changed' };
+      }
+      return makeFixture({ version })(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
+      expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('기간 요약 다시 읽기'))).toBe(true);
+    });
+
+    version = 'v2';
+    const refreshBtn = [...listRegion()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.includes('기간 요약 다시 읽기'))!;
+    act(() => { refreshBtn.click(); });
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('W-SYN-01');
+      expect(region.textContent).not.toContain('일부 시간의 데이터가 바뀌었습니다.');
+    });
+  });
+
+  it('retries only the list windows when Retry is pressed inside BarList (C4)', async () => {
+    const linkCalls: string[] = [];
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        linkCalls.push((req.params as MccBarsParams).from);
+        return answer('error', null);
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(linkCalls).toContain(FROM);
+      expect(linkCalls).toContain(NEXT_TO);
+      expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('다시 읽기'))).toBe(true);
+    });
+
+    linkCalls.length = 0;
+    const retryBtn = [...listRegion()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.includes('다시 읽기'))!;
+    act(() => { retryBtn.click(); });
+    await wait(() => {
+      expect(linkCalls.length).toBeGreaterThan(0);
+    });
+    expect(linkCalls).toEqual([NEXT_TO]);
+  });
+
+  it('announces a shared missing window once while offering Retry in both timeline and list (C4)', async () => {
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && (req.params as MccBarsParams).from === NEXT_TO) {
+        return answer('error', null);
+      }
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('wafer 연결을 읽지 못함');
+      expect([...region.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent?.includes('다시 읽기'))).toBe(true);
+      const timelineButtons = [...host.querySelectorAll<HTMLButtonElement>('button')]
+        .filter(b => !region.contains(b) && b.textContent?.includes('다시 읽기'));
+      expect(timelineButtons.length).toBeGreaterThan(0);
+    });
+
+    const liveNotices = [...host.querySelectorAll('[role="alert"], [role="status"]')]
+      .filter(node => node.textContent?.includes('wafer 연결을 읽지 못함'));
+    expect(liveNotices).toHaveLength(1);
+    expect(listRegion()!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('does not rebuild baseRows when choosing a bar in an off-list window, but rebuilds on refusal or listed-window changes (C8)', async () => {
+    let refuse = false;
+    let waferName = 'W-SYN-01';
+    let version = 'v1';
+    const linkCalls: string[] = [];
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks') linkCalls.push((req.params as MccBarsParams).from);
+      if (req.endpoint === 'mcc.waferVisits') {
+        if (refuse) return answer('forbidden', null);
+        return good(packColumnarRows(
+          [{ visitId: 'v-1', waferName, lotId: 'L-SYN-1', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' }],
+          { dictionary: MCC_WAFER_VISITS_DICTIONARY },
+        ));
+      }
+      return makeFixture({ refuseLinks: refuse, version })(req);
+    };
+    load(query, { range: '2026-09-25T09:00:00.000~2026-09-25T09:30:00.000', reload: true });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('W-SYN-01');
+    });
+
+    const spy = vi.spyOn(rangeBarTimeModule, 'rangeBarTime');
+    spy.mockClear();
+
+    // Choose b-1-0 on the timeline (in chunk 1, outside the list's chunk 0 range).
+    act(() => { plot()!.focus(); });
+    act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true })); });
+    act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })); });
+    await wait(() => {
+      expect(linkCalls).toContain(NEXT_TO);
+      expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('W-SYN-01');
+    });
+    expect(spy).not.toHaveBeenCalled();
+
+    // New visits update the listed rows.
+    waferName = 'W-SYN-02';
+    version = 'v2';
+    act(() => { [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Refresh fixture summary')!.click(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('W-SYN-02');
+    });
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+    // Refusal updates the listed rows and hides names.
+    spy.mockClear();
+    refuse = true;
+    version = 'v3';
+    act(() => { [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Refresh fixture summary')!.click(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('권한 없음');
+      expect(listRegion()!.textContent).not.toContain('W-SYN-02');
+    });
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('reveals a half-hidden pressed row while leaving an in-view pressed row unmoved (C9)', async () => {
+    load(makeFixture(), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listIds()).toEqual(['b-1-0', 'b-1-1', 'b-1-2']);
+    });
+
+    const viewport = listRegion()!.querySelector<HTMLElement>('[aria-label="스크롤 가능한 행 영역"]')!;
+    expect(viewport, 'list viewport').toBeTruthy();
+    const row0 = listRegion()!.querySelector<HTMLElement>('[role="row"][data-row-id="b-1-0"]')!;
+    const row1 = listRegion()!.querySelector<HTMLElement>('[role="row"][data-row-id="b-1-1"]')!;
+    const headerGroup = viewport.querySelector<HTMLElement>('[role="rowgroup"]');
+    const scrollToSpy = vi.fn();
+    Object.defineProperty(viewport, 'scrollTo', { configurable: true, value: scrollToSpy });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === viewport) return new DOMRect(0, 0, 600, 420);
+      if (this === headerGroup) return new DOMRect(0, 0, 600, 32);
+      if ((this as HTMLElement).dataset?.rowId === 'b-1-0') return new DOMRect(0, 40, 600, 32);
+      if ((this as HTMLElement).dataset?.rowId === 'b-1-1') return new DOMRect(0, 400, 600, 32);
+      return new DOMRect(0, 0, 600, this.getAttribute('role') === 'row' ? 32 : 420);
+    });
+
+    // Row 0 is wholly in view (top 40..72 inside 32..420): pressing it must not scroll.
+    viewport.scrollTop = 12;
+    act(() => { viewport.dispatchEvent(new Event('scroll')); });
+    act(() => { row0.click(); });
+    await wait(() => { expect(chosenRows()).toEqual(['b-1-0']); });
+    expect(viewport.scrollTop).toBe(12);
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // Row 1 is half-hidden below the bottom edge (top 400..432 vs viewport bottom 420): pressing it reveals it.
+    act(() => { row1.click(); });
+    await wait(() => { expect(chosenRows()).toEqual(['b-1-1']); });
+    expect(scrollToSpy).toHaveBeenCalled();
   });
 });
