@@ -560,4 +560,70 @@ describe('PermissionGrantActionForm self-deny policy gate (C8, #4989)', () => {
     fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
     await waitFor(() => expect(submit).toBeEnabled());
   });
+
+  it('renders the policy-unavailable message once below the unblock button and keeps it linked via aria-describedby (#5040)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+        }
+        if (url.includes('/me')) {
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
+    );
+    expect(alert).toHaveClass('text-text-danger-label');
+
+    const matches = screen.getAllByText(
+      '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
+    );
+    expect(matches).toHaveLength(1);
+    const [message] = matches;
+    if (!message) throw new Error('Expected single policy-unavailable message');
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(
+      '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
+    );
+    // The message stands below (after) the unblock button, in the button's reason slot.
+    expect(
+      Boolean(submit.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument();
+  });
 });

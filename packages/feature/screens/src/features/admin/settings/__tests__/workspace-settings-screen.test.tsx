@@ -8,7 +8,7 @@ const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn() }));
 
 vi.mock('../use-workspace-settings.js', () => ({
   useWorkspaceSettings: () => ({ data: undefined, isPending: true }),
-  useUpdateWorkspaceSettings: () => ({ mutateAsync, isPending: false, isError: false }),
+  useUpdateWorkspaceSettings: () => ({ mutateAsync, reset: vi.fn(), isPending: false, isError: false }),
 }));
 
 import { WorkspaceSettingsForm } from '../WorkspaceSettingsScreen.js';
