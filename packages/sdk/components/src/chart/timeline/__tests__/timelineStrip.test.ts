@@ -1067,18 +1067,21 @@ it('C5: an edge is shown where its bar owns one of its columns, in exact and win
 
 it('the columns of an edge are those the painter can give the bar, from the first one to the last', () => {
   let seed = 7; const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  for (let turn = 0; turn < 4_000; turn++) {
-    const dpr = [1, 1.25, 1.5, 2][turn % 4] ?? 1, columns = Math.round(100 * dpr);
-    const start = random() * 110_000 - 5_000, end = start + (turn % 3 ? random() * 4_000 : random() * 60_000) + 1;
+  for (let turn = 0; turn < 6_000; turn++) {
+    const dpr = [1, 1.25, 1.5, 2][turn % 4] ?? 1;
+    // Whole times that fall on a column to within the last bit of the sum: [0, 1078] ms on 424 columns puts 539 at 212.
+    const whole = turn >= 4_000, span = whole ? 2 * (1 + Math.floor(random() * 2_000)) : 100_000, columns = whole ? 2 * (100 + Math.floor(random() * 400)) : Math.round(100 * dpr);
+    const start = whole ? span / 2 : random() * 110_000 - 5_000;
+    const end = start + (whole ? 1 + Math.floor(random() * span / 2) : (turn % 3 ? random() * 4_000 : random() * 60_000) + 1);
     const only: TimelineChunk = { key: 'o', from: -10_000, to: 200_000, carried: 0, start: Float64Array.of(start), end: Float64Array.of(end), barId: () => 'only' };
     const layout = layoutTimeline({ revision: 'o', domain: [-10_000, 200_000], chunks: [only] },
       { rows: [{ id: 'r0', label: 'R0' }], placements: new Map([['o', { row: Uint32Array.of(0) }]]) });
-    const frame: StripFrame = { view: [0, 100_000], columns, height: 20, scroll: 0, rowHeight: 20, dpr };
+    const frame: StripFrame = { view: [0, span], columns, height: 20, scroll: 0, rowHeight: 20, dpr };
     const { scores } = drawStrip(layout, { palette: [{ colorToken: 'chart-blue', label: 'Run', emphasis: false }], colorOf: new Map([['o', Uint8Array.of(0)]]) }, frame);
     const given = Array.from({ length: columns }, (_, px) => px).filter(px => (scores[px] ?? 0) > 0);
     const first = edgeColumns(frame, start, end, 'start'), last = edgeColumns(frame, start, end, 'end');
-    if (start >= 0 && start <= 100_000) expect(first?.from, `start ${start}–${end} at ${dpr}`).toBe(given[0]); else expect(first).toBeNull();
-    if (end >= 0 && end <= 100_000) expect(last && last.to - 1, `end ${start}–${end} at ${dpr}`).toBe(given.at(-1)); else expect(last).toBeNull();
+    if (start >= 0 && start <= span) expect(first?.from, `start ${start}–${end} at ${dpr}`).toBe(given[0]); else expect(first).toBeNull();
+    if (end >= 0 && end <= span) expect(last && last.to - 1, `end ${start}–${end} at ${dpr}`).toBe(given.at(-1)); else expect(last).toBeNull();
     for (const each of [first, last]) if (each) expect(each.to - each.from).toBeLessThanOrEqual(Math.ceil(2 * dpr) + 1);
   }
 });

@@ -307,10 +307,7 @@ function windowEdge(columns: number, windows: readonly ShownWindow[], place: Bar
   return windows.flatMap(window => {
     const source = edgeColumns(window.frame, start, end, edge);
     if (!source) return [];
-    let from = shownAt(window, source.from), to = shownAt(window, source.to);
-    // A narrowed window can skip the edge's own column: the next one inside the bar then shows its edge.
-    if (from === to) { if (edge === 'start') to++; else from--; }
-    from = Math.max(0, window.left, from); to = Math.min(columns, window.right, to);
+    const from = Math.max(0, window.left, shownAt(window, source.from)), to = Math.min(columns, window.right, shownAt(window, source.to));
     return from < to ? [{ from, to }] : [];
   });
 }

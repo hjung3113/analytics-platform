@@ -15,7 +15,7 @@ import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd
 import { placeSnapTags, type SnapPoint, type SnapTagInput } from './timelineRangeSnap';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, nearestBarEdge, placedRows, placesOf, type BarPlaces, type TimelineBar, type TimelineBarEdge, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, barsAtColumn, drawStrip, edgeColumns, enoughInView, nearestOwnedPoint, ownsAnyOf, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, barLineBox, barsAtColumn, drawStrip, edgeColumns, enoughInView, nearestOwnedPoint, ownsAnyOf, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type Columns, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -178,7 +178,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Where the pointer rests on a name, until it leaves or the rows scroll. The title stands only with it, and every paint of rows or marks reads it again. */
   let namedPoint: { clientX: number; clientY: number } | null = null;
   type RangeSnapTarget = TimelineBarEdge & { rowId: string; barId: string };
-  type LiveSnap = RangeSnapTarget & { liveRow: number };
+  type LiveSnap = RangeSnapTarget & { liveRow: number; columns: Columns };
   let snapAnchor: RangeSnapTarget | null = null;
   let snapMoving: RangeSnapTarget | null = null;
   let snapCache: { drawn: DrawnPicture; entries: WeakMap<RangeSnapTarget, LiveSnap | null> } | null = null;
@@ -606,11 +606,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const place = { chunk, bar, row };
       const box = window ? null : barBox(layout, strip, place);
       const boxes = window ? window.boxes(place) : box ? [box] : [];
-      return boxes.map(box => {
-        const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
-        return { x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high };
-      });
+      return boxes.map(box => markBox(box, frame));
     });
+  }
+  function markBox(box: OverlayBox, frame: TimelineFrame): OverlayBox {
+    const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
+    return { x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high };
+  }
+  /** The bar of a snapped edge, or at the plot border, where no column of its outline is left, the edge itself. */
+  function snapBoxes({ chunk, bar, liveRow: row, columns: { from, to } }: LiveSnap, frame: TimelineFrame) {
+    const boxes = boxesOf({ chunk, bar, rows: [row] }, frame);
+    if (boxes.length || !drawn) return boxes;
+    const { layout, frame: strip } = drawn, { top, height } = barLineBox(layout, strip, { chunk, bar, row }), { dpr } = strip;
+    return [markBox({ x: from / dpr, y: top / dpr, width: (to - from) / dpr, height: height / dpr }, frame)];
   }
   let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces>; outlined: ReadonlySet<string> } | null = null;
   function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
@@ -631,11 +639,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (const box of boxes) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
     return boxes;
   }
-  /** Whether the painted picture shows this edge as the bar's own: a mark attaches and stays by this alone. */
-  function edgeVisible({ window, frame }: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): boolean {
-    const columns = window ? window.edgeColumns(place, edge)
-      : [edgeColumns(frame, itemAt(place.chunk.start, place.bar), itemAt(place.chunk.end, place.bar), edge)];
-    return columns.some(each => each !== null && ownsAnyOf(picture, place, each));
+  /** Where the painted picture shows this edge as the bar's own, if it does: a mark attaches, stays and is drawn by this alone. */
+  function shownEdge({ window, frame }: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): Columns | undefined {
+    const own = window ? null : edgeColumns(frame, itemAt(place.chunk.start, place.bar), itemAt(place.chunk.end, place.bar), edge);
+    return (window ? window.edgeColumns(place, edge) : own ? [own] : []).find(each => ownsAnyOf(picture, place, each));
   }
   function liveSnap(snap: RangeSnapTarget | null): LiveSnap | null {
     if (!snap || !drawn) return null;
@@ -657,11 +664,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const part = layout.chunks.find(entry => entry.chunk === chunk);
     if (!part || !placedRows(part.placement, bar, layout.rows.length).includes(row)) { snapCache.entries.set(snap, null); return null; }
     const picture = exact ?? win?.row(row);
-    if (!picture || !edgeVisible(drawn, picture, { chunk, bar, row }, snap.edge)) {
-      snapCache.entries.set(snap, null);
-      return null;
-    }
-    const resolved: LiveSnap = { ...snap, chunk, bar, liveRow: row };
+    const columns = picture && shownEdge(drawn, picture, { chunk, bar, row }, snap.edge);
+    if (!columns) { snapCache.entries.set(snap, null); return null; }
+    const resolved: LiveSnap = { ...snap, chunk, bar, liveRow: row, columns };
     snapCache.entries.set(snap, resolved);
     return resolved;
   }
@@ -683,7 +688,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const tags: SnapTagInput[] = [];
       let drawnOutline: LiveSnap | undefined;
       for (const snap of active) {
-        const boxes = boxesOf({ chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, frame);
+        const boxes = snapBoxes(snap, frame);
         if (!drawnOutline || drawnOutline.chunk !== snap.chunk || drawnOutline.bar !== snap.bar || drawnOutline.liveRow !== snap.liveRow) {
           drawnOutline = snap;
           outline(ctx, frame, { chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, [], 0, boxes);
@@ -733,7 +738,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (!at || at.row >= at.layout.rows.length) return { rawTime, hit: null };
     const reachMs = (SNAP_REACH_PX / Math.max(1, plotWidth)) * (frame.view[1] - frame.view[0]);
     const hit = nearestBarEdge(at.layout, at.row, rawTime, reachMs, frame.view, candidate =>
-      edgeVisible(at.drawn, at.picture, { chunk: candidate.chunk, bar: candidate.bar, row: at.row }, candidate.edge));
+      shownEdge(at.drawn, at.picture, { chunk: candidate.chunk, bar: candidate.bar, row: at.row }, candidate.edge) !== undefined);
     if (!hit) return { rawTime, hit: null };
     return {
       rawTime,

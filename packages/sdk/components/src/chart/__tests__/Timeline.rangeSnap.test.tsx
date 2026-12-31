@@ -1064,6 +1064,68 @@ describe('Timeline rangeSnap', () => {
     expect(onRangeChange).toHaveBeenLastCalledWith([55_000, 85_000]);
   });
 
+  /** One row of 4 px with an ordinary and an emphasized colour; `more` bars go to the row below. */
+  function lowRow({ span, bars, more = 0 }: { span: number; bars: readonly (readonly [number, number, 0 | 1])[]; more?: number }) {
+    const onRangeChange = vi.fn(), all = bars.length + more;
+    const chunkOf = (held: number): TimelineChunk => ({
+      key: 'l', from: 0, to: span, carried: 0, barId: i => `bar ${i}`,
+      start: Float64Array.from({ length: held + more }, (_, i) => bars[i] && i < held ? bars[i][0] : (i - held) * span * 0.75 / (more + 1)),
+      end: Float64Array.from({ length: held + more }, (_, i) => bars[i] && i < held ? bars[i][1] : (i - held + 0.5) * span * 0.75 / (more + 1)),
+    });
+    let handle!: TimelineView;
+    function Harness({ held }: { held: number }) {
+      handle = useTimelineView({ initial: { rowHeight: 4 } });
+      return <I18nProvider><WithLang lang="ko"><Timeline
+        ariaLabel="Snap timeline" height={200} view={handle} rangeSnap="bars" onRangeChange={onRangeChange}
+        data={{ revision: 'low', domain: [0, span], chunks: [chunkOf(held)] }}
+        rows={{ rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }], placements: new Map([['l', { row: Uint32Array.from({ length: held + more }, (_, i) => i < held ? 0 : 1) }]]) }}
+        paint={{ palette: [{ label: 'Norm', colorToken: 'chart-blue', emphasis: false }, { label: 'Emph', colorToken: 'chart-status-critical', emphasis: true }],
+          colorOf: new Map([['l', Uint8Array.from({ length: held + more }, (_, i) => bars[i] && i < held ? bars[i][2] : 0)]]) }}
+      /></WithLang></I18nProvider>;
+    }
+    const rendered = render(<Harness held={all - more} />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+    });
+    const overlay = canvases[2]!;
+    return {
+      onRangeChange, data: canvases[1]!, overlay, view: () => handle,
+      hold: (held: number) => { logs.get(overlay)!.length = 0; rendered.rerender(<Harness held={held} />); flush(); },
+      tags: () => overlayTexts(overlay).map(entry => entry[1]),
+    };
+  }
+
+  it('C5: a start whose place is a column to the last bit goes by the same sum as the painter', () => {
+    const { onRangeChange, data, hold, tags } = lowRow({ span: 1078, bars: [[535, 536, 0], [539, 600, 0], [540, 620, 1]] });
+    flush();
+    for (const covered of [true, false]) {
+      hold(covered ? 3 : 2);
+      pointer(data, 'pointerdown', GUTTER + 211.95, 2);
+      pointer(data, 'pointermove', GUTTER + 100, 2);
+      flush();
+      expect(onRangeChange.mock.lastCall?.[0]).toContain(539);
+      expect(tags()).toEqual(['시작']);
+      hold(3);
+      expect(tags()).toEqual(['시작']);
+      pointer(data, 'pointerup', GUTTER + 100, 2);
+    }
+  });
+
+  it('a start in the last column of a sampled picture is marked where it attached', () => {
+    const { onRangeChange, data, overlay, view, tags } = lowRow({ span: 256_000, more: 41_000, bars: [[210_600, 211_200, 0], [211_600, 250_000, 0]] });
+    act(() => { view().set({ time: [0, 220_000] }); }); flush();
+    act(() => { view().set({ time: [0, 211_900] }); });
+    act(() => { const [first] = [...queue.values()]; queue.clear(); first?.(0); });
+    pointer(data, 'pointerdown', GUTTER + 423.55, 2);
+    logs.get(overlay)!.length = 0;
+    pointer(data, 'pointermove', GUTTER + 300, 2);
+    act(() => { const [first] = [...queue.values()]; queue.clear(); first?.(0); });
+    expect(onRangeChange.mock.lastCall?.[0]).toContain(211_600);
+    expect(tags()).toEqual(['시작']);
+    expect((logs.get(overlay) ?? []).some(([name, x]) => name === 'strokeRect' && Number(x) > GUTTER + 415)).toBe(true);
+  });
+
   it('C5: a start painted before its rounded column attaches, and keeps its mark when a cover comes over the rest', () => {
     const onRangeChange = vi.fn();
     const shortChunk: TimelineChunk = {

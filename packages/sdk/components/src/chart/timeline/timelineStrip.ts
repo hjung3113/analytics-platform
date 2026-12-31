@@ -182,10 +182,12 @@ export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHei
  * The device px a bar covers inside the plot; `to` is not included. At either edge a touching bar keeps the least width of a mark.
  * One wide enough ends a px early so that the next is seen to begin.
  */
+/** Device px for 1 ms. A place is always `(time - from) * scale`: another order of the same sum can fall in the column beside it. */
+const scaleOf = ([from, to]: readonly [number, number], columns: number) => columns / (to - from);
 export function barSpan({ view, columns: plot, dpr, viewOrigin = 0 }: StripFrame, start: number, end: number) {
   start -= viewOrigin; end -= viewOrigin;
   if (start > view[1] || end < view[0]) return null;
-  const scale = plot / (view[1] - view[0]), least = Math.round(1.5 * dpr);
+  const scale = scaleOf(view, plot), least = Math.round(1.5 * dpr);
   const at = Math.round((start - view[0]) * scale), length = Math.round((end - view[0]) * scale) - at;
   const left = Math.min(at, plot - least);
   const right = left + Math.max(least, length - pieceGapTrim(length / dpr) * dpr);
@@ -202,7 +204,7 @@ export function edgeColumns(frame: StripFrame, start: number, end: number, edge:
   const { view: [from, to], columns, viewOrigin = 0 } = frame, time = (edge === 'start' ? start : end) - viewOrigin;
   const span = time < from || time > to ? null : barSpan(frame, start, end);
   if (!span) return null;
-  const px = (time - from) * columns / (to - from);
+  const px = (time - from) * scaleOf(frame.view, columns);
   const own = edge === 'start' ? Math.floor(px) : Math.ceil(px) - 1, rounded = edge === 'start' ? span.from : span.to - 1;
   return { from: Math.max(0, Math.min(own, rounded)), to: Math.min(columns, Math.max(own, rounded) + 1) };
 }
@@ -266,7 +268,7 @@ function rasterOf(layout: TimelineLayout, paint: TimelinePaint, frame: StripFram
 
 function paintRow(bars: RowBars, row: number, rowHeight: number, raster: Raster, buffers: Buffers, add: (row: number, line: number, count: number) => number) {
   const { view: [viewFrom, viewTo], origin, width, gapAt, gap, least, colors, emphasis } = raster;
-  const scale = width / (viewTo - viewFrom), edge = width - least;
+  const scale = scaleOf(raster.view, width), edge = width - least;
   const first = firstAt(bars, viewFrom, origin);
   const whole = add(row, 0, 1), splits = rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
   let { pixels, scores, owners } = buffers;
