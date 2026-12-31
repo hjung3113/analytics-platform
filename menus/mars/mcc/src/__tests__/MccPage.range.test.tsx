@@ -605,6 +605,8 @@ describe('RangeControl popover and typed times', () => {
 
     // End less than 1 second after start -> error
     commitInput(endInput, '2026-09-25 10:12:00.500');
+    expect(document.body.textContent).toContain('구간은 1초 이상이어야 합니다.');
+    commitInput(endInput, '2026-09-25 10:11:00.000');
     expect(document.body.textContent).toContain('시작보다 뒤여야 합니다.');
     expect(urlRange()).toBeNull();
 
@@ -629,8 +631,8 @@ describe('RangeControl popover and typed times', () => {
       expect(plot()!.textContent).not.toContain('화면 20분');
     });
 
-    // Start after end - 1s -> error
-    commitInput(startInput, '2026-09-25 10:15:00.000');
+    // Start after end -> error
+    commitInput(startInput, '2026-09-25 10:15:01.000');
     expect(document.body.textContent).toContain('끝보다 앞이어야 합니다.');
 
     // Escape closes popover, returns focus to trigger button, and leaves range alone
@@ -689,6 +691,18 @@ describe('RangeControl popover and typed times', () => {
     expect(document.body.textContent).toContain('조회한 시간 안에서 입력하세요.');
     commitInput(start(), '2026-09-25 10:14:00.000');
     expect(urlRange()).toBe('2026-09-25T10:14:00.000~2026-09-25T10:20:00.000');
+  });
+
+  it('finds no fault in a short range from a link that nobody changed', async () => {
+    const short = '2026-09-25T10:20:00.000~2026-09-25T10:20:00.500';
+    load(async req => fixture(req), { range: short });
+    await waitPlotReady();
+    act(() => { rangeButton()!.click(); });
+    const start = findInputByLabel('시작')!;
+    act(() => { start.focus(); });
+    act(() => { start.blur(); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(urlRange()).toBe(short);
   });
 
   it('«구간 해제» hands the focus to the start field, since the button goes away', async () => {

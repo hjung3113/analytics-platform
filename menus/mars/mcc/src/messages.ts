@@ -50,6 +50,7 @@ export const MCC_MESSAGES = {
   rangeStartAfterEndError: { ko: '끝보다 앞이어야 합니다.', en: 'Must be before the end.' },
   rangeStartFirstError: { ko: '시작을 먼저 입력하세요.', en: 'Enter the start first.' },
   rangeEndBeforeStartError: { ko: '시작보다 뒤여야 합니다.', en: 'Must be after the start.' },
+  rangeTooShortError: { ko: '구간은 1초 이상이어야 합니다.', en: 'The range must be at least 1 second.' },
   highlightField: { ko: '{field} 강조', en: 'Highlight {field}' },
   highlightValue: { ko: '{field} {name} 강조', en: 'Highlight {field} {name}' },
   highlightChoose: { ko: '강조할 {field} 선택', en: 'Choose {field} to highlight' },

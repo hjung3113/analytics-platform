@@ -43,8 +43,11 @@ function RangeFields({ range, domain, onRange, startField }: {
     const [start = null, end = null] = times;
     if (end !== null && !texts[0]) errors[1] ??= m('rangeStartFirstError');
     if (start !== null && end !== null && !errors[0] && !errors[1]) {
-      if (end - start < LEAST_TYPED_RANGE_MS) errors[left] = m(left === 0 ? 'rangeStartAfterEndError' : 'rangeEndBeforeStartError');
-      else if (start !== range?.[0] || end !== range[1]) onRange([start, end]);
+      // The range that stands is not typed anew: a link may carry one shorter than a person can type.
+      const stands = start === range?.[0] && end === range[1];
+      if (end <= start) errors[left] = m(left === 0 ? 'rangeStartAfterEndError' : 'rangeEndBeforeStartError');
+      else if (!stands && end - start < LEAST_TYPED_RANGE_MS) errors[left] = m('rangeTooShortError');
+      else if (!stands) onRange([start, end]);
     }
     setEntry({ of: fresh.of, texts: [texts[0] ?? '', texts[1] ?? ''], errors });
   };
