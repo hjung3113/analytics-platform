@@ -40,10 +40,15 @@ export function useWaferRows(
   const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
   const keep = completed?.identity === identity ? completed.keys : noKeys;
   const visitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
+  const wantedId = summary.chunks
+    .filter(({ key }) => enabled || linkedHighlight || key === choice || key === anchor || key === menu)
+    .map(({ key }) => key)
+    .join('\0');
+  const wanted = useMemo(() => new Set(wantedId ? wantedId.split('\0') : []), [wantedId]);
   const descriptors = useMemo(() => visitDenial ? [] : summary.chunks
-    .filter(({ key }) => enabled || key === choice || key === anchor || key === menu || linkedHighlight || keep.includes(key))
+    .filter(({ key }) => wanted.has(key) || keep.includes(key))
     .map(({ key, params }) => ({ key, params, readId: JSON.stringify([identity, key, attempts.get(key) ?? 0]) })),
-  [visitDenial, summary.chunks, enabled, choice, anchor, menu, linkedHighlight, keep, attempts, identity]);
+  [visitDenial, summary.chunks, wanted, keep, attempts, identity]);
   const linkRead = useProtectedChunks(mcc.waferLinks, {
     chunks: descriptors.map(({ readId: key, params }) => ({ key, params })), first, decode: data => data, empty: emptyColumns,
     alsoInvalidatedBy: [mcc.summary.id],
@@ -92,15 +97,18 @@ export function useWaferRows(
     const lost: string[] = [];
     let needsSummary = false;
     for (const { key } of descriptors) {
-      if (!enabled && key !== choice && key !== anchor && key !== menu && !linkedHighlight) continue;
+      const demanded = wanted.has(key);
       const link = linkParts.get(key);
       const changed = versionChanged.has(key);
-      if (changed) needsSummary = true;
-      else if (link?.status === 'failed') lost.push(key);
+      if (demanded) {
+        if (changed) needsSummary = true;
+        else if (link?.status === 'failed') lost.push(key);
+      }
       const bar = bars?.get(key);
       if (bar?.status !== 'ready') continue;
       const result = join(bar, link, changed);
       chunks.set(key, result);
+      if (!demanded) continue;
       if ('placement' in result) placements.set(key, result.placement);
       if (result.status === 'visits-failed' || result.status === 'links-failed' || result.status === 'missing-visit') {
         const { from, to } = bar.data.chunk;
@@ -112,8 +120,13 @@ export function useWaferRows(
         }
       }
     }
-    return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost };
-  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice, menu, linkedHighlight, versionChanged]);
+    /** The lost windows that may answer differently: one over the size limit stays lost but is not asked again. */
+    const retryable = lost.filter(key => {
+      const link = linkParts.get(key);
+      return !(link?.status === 'failed' && link.response.outcome === 'too_large');
+    });
+    return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost, retryable };
+  }, [bars, join, linkParts, descriptors, model, denied, domain, wanted, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.
@@ -122,7 +135,8 @@ export function useWaferRows(
       if (versionChanged.has(key)) continue;
       const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
-      if (part?.status === 'failed' && part.response.outcome !== 'too_large') linkRead.retry(id);
+      // The Kernel does not ask again for a window over the size limit, and a rebind must not go round that.
+      if (part?.status === 'failed') linkRead.retry(id);
       else reread.push(key);
     }
     if (reread.length) setAttempts(current => {

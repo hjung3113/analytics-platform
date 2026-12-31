@@ -1923,6 +1923,22 @@ it.each(MCC_MODULE_BASES.flatMap(basis => sourceCases.flatMap(test =>
   },
 );
 
+it('keeps a good links answer when only the visits are asked again from Compare', async () => {
+  let failVisits = true;
+  const read = vi.fn(async (req: Parameters<typeof reply>[0]) =>
+    req.endpoint === 'mcc.waferVisits' && failVisits ? { ...accepted(null), outcome: 'error' as const } : reply(req));
+  load(read, false, to, 'module');
+  await open();
+  await wait(() => seen('wafer 연결을 읽지 못했습니다.'));
+  failVisits = false;
+  read.mockClear();
+  click('다시 시도');
+  await selected();
+  const asked = read.mock.calls.map(([req]) => req.endpoint);
+  expect(asked.filter(endpoint => endpoint === 'mcc.waferVisits')).toHaveLength(1);
+  expect(asked).not.toContain('mcc.waferLinks');
+});
+
 it('jumps on Module rows after wafer access is retried', async () => {
   let allowed = false;
   load(req => req.endpoint === 'mcc.waferLinks' && !allowed ? Promise.resolve(refusal) : reply(req), false, to, true);

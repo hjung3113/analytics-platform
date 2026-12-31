@@ -21,7 +21,7 @@ import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartS
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
-import { clearGutterName, showGutterName } from './gutterName';
+import { clearGutterName } from './gutterName';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { VIEW_UNDO_BINDING } from './input/chartBinding';
@@ -66,7 +66,7 @@ export type TimelineProps = {
    */
   collapsedGroups?: ReadonlySet<string>;
   onCollapsedGroupsChange?: (ids: ReadonlySet<string>) => void;
-  /** The palette is also the legend. */
+  /** The palette is also the legend: base entries first, then no-data and read states, then `emphasis` entries in top-first draw order. */
   paint: TimelinePaint;
   /** From `useTimelineView`: the visible time, the top row and the row height, held by the screen. Omitted, they end with this component. */
   view?: TimelineView;
@@ -87,6 +87,8 @@ export type TimelineProps = {
   };
   /** Additional controls in the selection summary. */
   selectionActions?: ReactNode;
+  /** Optional control placed right after the title in the timeline header row. */
+  toolbarStart?: ReactNode;
   /** The chosen time (epoch ms). Omit it and the timeline keeps it itself. */
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
@@ -329,12 +331,6 @@ export function Timeline(props: TimelineProps) {
     for (const [index, row] of layout.rows.entries()) byId.set(row.id, index);
     return byId;
   }, [layout.rows]);
-  const rawRowById = useMemo(() => {
-    if (!fold) return null;
-    const byId = new Map<string, number>();
-    for (const [index, row] of rows.rows.entries()) byId.set(row.id, index);
-    return byId;
-  }, [fold, rows.rows]);
   /** The chunk of a reported bar as it is laid out now, or `undefined` once another chunk draws the bar or its data is gone. */
   const laidOut = ({ chunk, bar }: TimelineBar) => {
     const part = layout.chunks.find(entry => entry.chunk === chunk);
@@ -448,18 +444,11 @@ export function Timeline(props: TimelineProps) {
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label, ...values].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
   }
-  function describeTarget(target: TimelineBarTarget, allowFoldedDrawn = false): string | null {
+  function describeTarget(target: TimelineBarTarget): string | null {
     const row = liveRowOf(target, target.revision);
-    if (row !== null) {
-      const place: BarPlace = { chunk: target.chunk, bar: target.bar, row };
-      return describe(place, givenAt(place), [target.chosenRow.id]);
-    }
-    // Between frames, a pointer hover on a child row that just folded still points at that drawn row until the next frame paints.
-    if (!allowFoldedDrawn || !fold || !rawRowById || target.revision !== data.revision || !laidOut(target)) return null;
-    const rawRow = rawRowById.get(target.chosenRow.id);
-    if (rawRow === undefined || !layout.rows[itemAt(fold.shownOf, rawRow)]?.heading?.folded) return null;
-    if (!givenRows(target).includes(rawRow)) return null;
-    return describe(target, [rawRow], [target.chosenRow.id]);
+    if (row === null) return null;
+    const place: BarPlace = { chunk: target.chunk, bar: target.bar, row };
+    return describe(place, givenAt(place), [target.chosenRow.id]);
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
   const chosenRows = useMemo(
@@ -492,8 +481,8 @@ export function Timeline(props: TimelineProps) {
         props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
     }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
-    formatTick: props.formatTick, describeTimes: timesText,
-    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
+    formatTick: props.formatTick,
+    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks,
     gestureOf: (event, part) => {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
@@ -505,10 +494,19 @@ export function Timeline(props: TimelineProps) {
     },
     onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
+  const handOver = (): TimelineState => props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+  // One rule for the words the renderer writes or answers with: a commit that changes them draws at once, so the picture never speaks for rows
+  // that are gone. Anything else waits for the next frame. A renderer of another view ends here for the same reason.
+  useLayoutEffect(() => {
+    const at = engine.current; if (!at || unavailable) return;
+    if (at.madeFor(view)) at.updateNow(handOver());
+    else { at.destroy(); engine.current = null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the words only: the effect below hands over every other change
+  }, [view, layout.rows, nameOf, props.rowValues, props.rowPresentation, props.plotNote]);
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
     if (unavailable) { engine.current?.destroy(); engine.current = null; return; }
-    const current = props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+    const current = handOver();
     if (engine.current) { engine.current.update(current); return; }
     if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
     try {
@@ -640,6 +638,13 @@ export function Timeline(props: TimelineProps) {
     return [paletteLabel, more].filter(Boolean).join(' · ') || rowLabel || id;
   }
 
+  function chooserBarNote({ chunk, bar }: TimelineBarPlace) {
+    const times = timesText(itemAt(chunk.start, bar), itemAt(chunk.end, bar));
+    // A name that is the description alone leaves the palette label out, so an emphasised bar says it here.
+    const color = props.describeBarAsName ? paint.palette[colorAt(paint, chunk, bar)] : undefined;
+    return color?.emphasis ? `${times} · ${formatText(CHART_MESSAGES.timelineBarChooserEmphasis, lang, { label: color.label })}` : times;
+  }
+
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
     const at = engine.current; if (!at) return;
     at.dropDrag();
@@ -709,7 +714,9 @@ export function Timeline(props: TimelineProps) {
       return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
     });
   const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], (chosen?.rows ?? []).map(row => layout.rows[row]?.id ?? ''));
-  const hoverText = hover === null ? null : typeof hover === 'string' ? hover : describeTarget(hover.target, true);
+  const hoverText = hover === null ? null : hover.kind === 'bar' ? describeTarget(hover.target)
+    : hover.kind === 'value' ? rowValueText(props.rowValues, hover.rowId)
+    : [emptyNames[hover.time.kind], timesText(hover.time.from, hover.time.to)].filter(Boolean).join(' · ');
   // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
   const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);
@@ -729,21 +736,35 @@ export function Timeline(props: TimelineProps) {
         undo: () => engine.current?.goBack(),
       }} />
   </>;
+  const entries = paint.palette.slice(0, MOST_COLORS).map((entry, i) => ({ entry, i }));
+  const baseLegend = entries.filter(each => !each.entry.emphasis);
+  const emphasisLegend = entries.filter(each => each.entry.emphasis).reverse();
+  const renderPaletteSwatch = ({ entry, i }: (typeof entries)[number]) => (
+    <span key={i} className={CHART_LEGEND_ITEM}>
+      <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />
+      {entry.label}
+    </span>
+  );
   const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
   return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
     {dockToolbar
       ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
+          start={props.toolbarStart}
           zoom={tools} table={toggleTable && { shown: table, toggle: toggleTable }} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
           dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
-      : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
+      : <ChartCardHeader reserveCorner={section !== null}
+          title={props.toolbarStart
+            ? <div className="flex flex-wrap items-center gap-2"><h3 className="t-card-title">{props.ariaLabel}</h3>{props.toolbarStart}</div>
+            : <h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {paint.palette.slice(0, MOST_COLORS).map((entry, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />{entry.label}</span>)}
+      {baseLegend.map(renderPaletteSwatch)}
       {!unavailable && (['gap', 'failed', 'loading'] as const)
         .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
         .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
+      {emphasisLegend.map(renderPaletteSwatch)}
       {props.legendNote && <span>{props.legendNote}</span>}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
@@ -763,9 +784,7 @@ export function Timeline(props: TimelineProps) {
                 onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); engine.current?.clearPointedRow(); }}
                 onPointerMove={event => {
                   engine.current?.pointRow(event.clientX, event.clientY);
-                  const hit = engine.current?.nameAt(event.clientX, event.clientY);
-                  event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
-                  showGutterName(event.currentTarget, hit?.name, hit?.drawn);
+                  event.currentTarget.style.cursor = engine.current?.pointName(event.clientX, event.clientY) ? 'ns-resize' : '';
                 }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" />
                 {props.plotNote && <TimelinePlotNoteView view={view} revision={data.revision} root={root} publish={publish => { publishPlotNote = publish; }} />}
               </div>
@@ -821,7 +840,7 @@ export function Timeline(props: TimelineProps) {
           return {
             id: bar.chunk.barId(bar.bar),
             label: chooserLabel(bar, row),
-            note: timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar)),
+            note: chooserBarNote(bar),
             onSelect: () => { engine.current?.choosePlace(bar); },
           };
         })
@@ -829,7 +848,7 @@ export function Timeline(props: TimelineProps) {
           const row = itemAt(chooserRows, index);
           const id = bar.chunk.barId(bar.bar);
           const label = chooserLabel(bar, row);
-          const note = timesText(itemAt(bar.chunk.start, bar.bar), itemAt(bar.chunk.end, bar.bar));
+          const note = chooserBarNote(bar);
           const items = barActions?.items(...barItemArgs(bar));
           if (barActions && items?.length) {
             return {

@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Highlighter, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW, type ChartMenuItem, type TimelineChunk, type TimelineProps, type TimelineView,
+  declaredWorkspace, panelSlots, tabs, usePageKeyRules, useTimelineView, useWorkspacePanels, TIMELINE_NO_ROW,
+  type ChartMenuItem, type FloatingArea, type FloatingGeometry, type TimelineChunk, type TimelineProps, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, isFocusUnclaimed, useFocusHome } from '@ap/ui';
@@ -19,13 +20,22 @@ import { waferAway, waferRowId, waferWords, type WaferLinkState } from './waferR
 import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 import type { CompareState } from './compare/ComparePanel';
 import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource } from './compare/useCompareReads';
-import { highlightChunks, highlightUsesWaferData, linkedVisits, waferTargetId, type HighlightTarget } from './barHighlight';
+import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, type HighlightTarget, type PaintHighlightLine } from './barHighlight';
+import { MAX_HIGHLIGHT_LINES } from './highlightList';
+import {
+  projectHighlightLineContent, projectHighlightLineWalk, waferProblems,
+  type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
+} from './highlightLineView';
+import { useHighlightList, useHighlightMatcher } from './useHighlightList';
+import {
+  buildHighlightCandidates, chooseHighlightWindowGeometry, HIGHLIGHT_WINDOW_DEFAULT, type HighlightBarRect,
+} from './highlightSearch';
+import { EMPTY_HIGHLIGHT_DRAFT, HighlightWindow, type HighlightSearchDraft } from './HighlightWindow';
 import { MCC_LINK_STATE } from './waferLinks';
-
-type ActiveHighlight = { id: symbol; target: HighlightTarget; at: string; sourceChunk: string };
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
+const EMPTY_WAFER_CHUNKS: ReadonlyMap<string, WaferLinkState> = new Map();
 const WAFER_NOTE = {
   above: 'waferAwayAbove', below: 'waferAwayBelow', none: 'waferAwayNone', unknown: 'waferAwayUnknown', empty: 'waferAwayEmpty',
 } as const;
@@ -142,18 +152,34 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   parts: ReadonlyMap<string, MccChunkPart> | undefined;
   retry: (key: string) => void;
 }) {
-  // This view and selection live with the authorized applied query, across every summary outcome.
+  // This view, selection and highlight list live with the authorized applied query, across every summary outcome.
   const view = useTimelineView({ initial: { time: initialTime } });
-  const [selected, setSelected] = useState<BarSelection | null>(null);
+  const [barChoice, setBarChoice] = useState<BarChoiceState>(EMPTY_BAR_CHOICE);
   const [compare, setCompare] = useState(initialCompare);
+  const highlights = useHighlightList(view);
+  const [highlightOpen, setHighlightOpen] = useState(false);
+  const [highlightGeometry, setHighlightGeometry] = useState<FloatingGeometry>({ x: 212, y: 76, ...HIGHLIGHT_WINDOW_DEFAULT });
+  const [highlightPlaced, setHighlightPlaced] = useState(false);
+  const [focusHighlightSearch, setFocusHighlightSearch] = useState(false);
+  const [highlightDraft, setHighlightDraft] = useState<HighlightSearchDraft>(EMPTY_HIGHLIGHT_DRAFT);
   useEffect(() => view.subscribe((_saved, range) => onVisibleTime(range), { when: 'settled' }), [view, onVisibleTime]);
   return <QueryView query={query} fill>{(_rows, response) => accepted
     ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
-        selected={selected} setSelected={setSelected} compare={compare} setCompare={setCompare} refresh={query.refetch} />
+        barChoice={barChoice} setBarChoice={setBarChoice}
+        compare={compare} setCompare={setCompare}
+        highlights={highlights}
+        highlightOpen={highlightOpen} setHighlightOpen={setHighlightOpen}
+        highlightGeometry={highlightGeometry} setHighlightGeometry={setHighlightGeometry}
+        highlightPlaced={highlightPlaced} setHighlightPlaced={setHighlightPlaced}
+        focusHighlightSearch={focusHighlightSearch} setFocusHighlightSearch={setFocusHighlightSearch}
+        highlightDraft={highlightDraft} setHighlightDraft={setHighlightDraft}
+        refresh={query.refetch} />
     : <SummaryUnavailable refresh={query.refetch} busy={query.status === 'refreshing'} />}</QueryView>;
 }
 
 type BarSelection = { id: string; revision: string; start?: number; visitId?: string };
+type BarChoiceState = { readonly bar: BarSelection | null; readonly lineStarts: ReadonlyMap<string, string> };
+const EMPTY_BAR_CHOICE: BarChoiceState = { bar: null, lineStarts: new Map() };
 type LotNotice = 'duplicate' | { kind: 'select' | 'add'; id: string; revision: string } | null;
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
@@ -194,14 +220,26 @@ function BasisControl({ basis }: { basis: MccScreenBasis }) {
   </DropdownMenu>;
 }
 
-function MccTimeline({ owner, period, domain, summary, count, generation, response, first, parts, retry, view, selected, setSelected, compare, setCompare, refresh }: {
+function MccTimeline({
+  owner, period, domain, summary, count, generation, response, first, parts, retry, view,
+  barChoice, setBarChoice, compare, setCompare, highlights,
+  highlightOpen, setHighlightOpen, highlightGeometry, setHighlightGeometry, highlightPlaced, setHighlightPlaced,
+  focusHighlightSearch, setFocusHighlightSearch, highlightDraft, setHighlightDraft, refresh,
+}: {
   owner: string; period: QueryPeriod; domain: [number, number]; refresh: () => void;
   response: SummaryReply;
   first: readonly [string, string];
   parts: ReadonlyMap<string, MccChunkPart> | undefined; retry: (key: string) => void;
-  view: TimelineView; selected: BarSelection | null; setSelected: Dispatch<SetStateAction<BarSelection | null>>;
+  view: TimelineView; barChoice: BarChoiceState; setBarChoice: Dispatch<SetStateAction<BarChoiceState>>;
   compare: CompareState; setCompare: Dispatch<SetStateAction<CompareState>>;
+  highlights: ReturnType<typeof useHighlightList>;
+  highlightOpen: boolean; setHighlightOpen: Dispatch<SetStateAction<boolean>>;
+  highlightGeometry: FloatingGeometry; setHighlightGeometry: Dispatch<SetStateAction<FloatingGeometry>>;
+  highlightPlaced: boolean; setHighlightPlaced: Dispatch<SetStateAction<boolean>>;
+  focusHighlightSearch: boolean; setFocusHighlightSearch: Dispatch<SetStateAction<boolean>>;
+  highlightDraft: HighlightSearchDraft; setHighlightDraft: Dispatch<SetStateAction<HighlightSearchDraft>>;
 } & RecoveredSummary) {
+  const selected = barChoice.bar;
   const m = useMessages(MCC_MESSAGES);
   const c = useMessages(MCC_COMPARE_MESSAGES);
   const { lang, t } = useI18n();
@@ -257,15 +295,15 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
-  const [highlight, setHighlight] = useState<ActiveHighlight>();
+  const [askedLineId, setAskedLineId] = useState<string>();
   const [waferNoticeChunk, setWaferNoticeChunk] = useState<string>();
   const [menuRead, setMenuRead] = useState<string>();
-  const [highlightOwner, setHighlightOwner] = useState(waferIdentity);
-  if (highlightOwner !== waferIdentity) {
-    setHighlightOwner(waferIdentity); setHighlight(undefined); setWaferNoticeChunk(undefined); setMenuRead(undefined);
+  const [menuOwner, setMenuOwner] = useState(waferIdentity);
+  if (menuOwner !== waferIdentity) {
+    setMenuOwner(waferIdentity); setWaferNoticeChunk(undefined); setMenuRead(undefined);
   }
-  const highlightUsesLinks = !!highlight && highlightUsesWaferData(highlight.target.field);
-  const visits = useCompareVisits(waferOn || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
+  const highlightUsesLinks = highlights.list.lines.some(line => !line.off && highlightUsesWaferData(line.target.field));
+  const visits = useCompareVisits(waferOn || highlightOpen || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
     (!refused && !!(selected || opening || (compareOpen && compare.lots.length))), readKey, waferIdentity);
   const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity, domain,
     candidate?.chunk.key, opening?.chunk.key, menuRead ?? waferNoticeChunk, highlightUsesLinks);
@@ -299,27 +337,15 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const denied = !!wafer.denied || lotDenied;
   const barsChanged = layers.failures.some(({ response }) => response.message === 'chunk_version_changed');
   const linkBlocked = !!wafer.denied || wafer.versionChanged.size > 0;
-  const canHighlight = (field: HighlightTarget['field']) => !barsChanged && (!highlightUsesWaferData(field) || !linkBlocked);
-  if (highlight && !canHighlight(highlight.target.field)) {
-    if (highlightUsesWaferData(highlight.target.field) && linkBlocked) setWaferNoticeChunk(highlight.sourceChunk);
-    setHighlight(undefined);
-  } else if (menuRead && linkBlocked && !waferNoticeChunk) setWaferNoticeChunk(menuRead);
+  if (menuRead && linkBlocked && !waferNoticeChunk) setWaferNoticeChunk(menuRead);
   else if (waferNoticeChunk && !linkBlocked && waferChunks.get(waferNoticeChunk)?.status === 'ready') setWaferNoticeChunk(undefined);
-  const liveSteps = useRef(new Map<symbol, { field: HighlightTarget['field']; controller: AbortController }>());
-  const currentHighlight = useRef<ActiveHighlight | undefined>(undefined);
   const focusedControl = useRef<HTMLElement | null>(null);
-  const dropSteps = (drop: (field: HighlightTarget['field']) => boolean) => {
-    for (const [id, step] of liveSteps.current) if (drop(step.field)) { step.controller.abort(); liveSteps.current.delete(id); }
-  };
   useLayoutEffect(() => {
-    currentHighlight.current = highlight;
-    dropSteps(field => !highlight || !canHighlight(field));
     const focused = focusedControl.current;
     if (!focused) return;
     if (!isFocusUnclaimed(focused.ownerDocument) && focused.ownerDocument.activeElement !== focused) { focusedControl.current = null; return; }
     if (!focused.isConnected || focused.matches(':disabled')) { focusedControl.current = null; timelinePlot()?.focus({ preventScroll: true }); }
   });
-  useLayoutEffect(() => () => dropSteps(() => true), [waferIdentity]);
   const model = waferOn && !refused && !denied ? wafer.model : null;
   const placements = wafer.rows.placements;
   const plotNote = useCallback<NonNullable<TimelineProps['plotNote']>>(({ time, rowIds }) => {
@@ -366,41 +392,75 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     setCompare(current => current.lots[1] === secondSeed ? withCompareLots(current, current.lots.slice(0, 1)) : current);
   }, [duplicate, secondSeed, setCompare, denied]);
 
-  const chartHome = useRef<HTMLDivElement>(null);
+  const chartHome = useRef<HTMLDivElement | null>(null);
+  const areaObserver = useRef<ResizeObserver | null>(null);
+  const highlightTriggerRef = useRef<HTMLButtonElement>(null);
+  const [panelArea, setPanelArea] = useState<FloatingArea>({ left: 0, top: 0, width: 800, height: 480 });
+  const measureArea = useCallback((node: HTMLDivElement) => {
+    const rect = node.getBoundingClientRect();
+    const width = node.clientWidth || rect.width;
+    const height = node.clientHeight || rect.height;
+    if (width > 0 && height > 0) {
+      setPanelArea(last => last.width === width && last.height === height
+        ? last : { left: 0, top: 0, width, height });
+    }
+  }, []);
+  const setChartHome = useCallback((node: HTMLDivElement | null) => {
+    areaObserver.current?.disconnect();
+    areaObserver.current = null;
+    chartHome.current = node;
+    if (!node) return;
+    measureArea(node);
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(entries => {
+        const box = entries[0]?.contentRect;
+        if (box && box.width > 0 && box.height > 0) {
+          setPanelArea(last => last.width === box.width && last.height === box.height
+            ? last : { left: 0, top: 0, width: box.width, height: box.height });
+        } else {
+          measureArea(node);
+        }
+      });
+      observer.observe(node);
+      areaObserver.current = observer;
+    }
+  }, [measureArea]);
+  useEffect(() => () => { areaObserver.current?.disconnect(); areaObserver.current = null; }, []);
+  const isWaferDenied = !!wafer.denied;
+  const prevWaferDenied = useRef(isWaferDenied);
+  useEffect(() => {
+    if (prevWaferDenied.current !== isWaferDenied) {
+      prevWaferDenied.current = isWaferDenied;
+      setHighlightDraft(prev => prev.picked.size ? { ...prev, picked: new Set() } : prev);
+    }
+  }, [isWaferDenied, setHighlightDraft]);
   const timelinePlot = () => chartHome.current?.querySelector<HTMLElement>('section[tabindex="0"]');
   const { rows } = layers.timeline;
   const rowIds = useMemo(() => new Set(rows.rows.map(row => row.id)), [rows.rows]);
   const modules = useMemo(() => new Map(summary.modules.map(module => [module.id, module])), [summary.modules]);
-  const restoreHighlight = (id: symbol, before?: ActiveHighlight) => {
-    if (currentHighlight.current?.id !== id) return;
-    liveSteps.current.delete(id);
-    const next = before && liveSteps.current.has(before.id) ? before : undefined;
-    currentHighlight.current = next;
-    setHighlight(next);
-  };
-  const activeTarget = highlight && canHighlight(highlight.target.field) ? highlight.target : undefined;
-  const highlighted = useMemo(() => {
-    if (!activeTarget) return;
-    const { field, value } = activeTarget;
-    const matchingVisits = new Set<number>();
-    visits.visits?.visits.forEach((visit, i) => {
-      if ((field === 'wafer' ? waferTargetId(visit) : visit.lotId) === value) matchingVisits.add(i);
-    });
-    return highlightChunks(layers.data.chunks, layers.timeline.paint, `${field} ${activeTarget.name}`, (chunk, index) => {
-      if (highlightUsesWaferData(field)) {
-        const part = waferChunks.get(chunk.key);
-        if (part?.status !== 'ready') return false;
-        const { links } = part;
-        for (let i = links.visitOffset[index] ?? 0; i < (links.visitOffset[index + 1] ?? 0); i++) {
-          if (matchingVisits.has(links.visitOf[i] ?? -1)) return true;
-        }
-        return false;
-      }
-      const part = parts?.get(chunk.key);
-      const kind = part?.status === 'ready' && summary.kinds[part.data.columns.kind[index] ?? -1];
-      return !!kind && (field === 'Module' ? kind.moduleId : kind.motion) === value;
-    });
-  }, [activeTarget, layers.data.chunks, layers.timeline.paint, parts, summary.kinds, visits.visits, waferChunks]);
+  const hasWaferLine = highlights.list.lines.some(line => highlightUsesWaferData(line.target.field));
+  const waferLineDenied = hasWaferLine && isWaferDenied;
+  const getLineMatch = useHighlightMatcher(
+    layers.data.chunks,
+    parts,
+    summary.kinds,
+    hasWaferLine ? visits.visits : null,
+    hasWaferLine ? waferChunks : EMPTY_WAFER_CHUNKS,
+    waferLineDenied,
+  );
+  // The day is said unless it is the one day of the period: a wafer can have entered before it.
+  const onlyDay = timeText(domain[0]).slice(0, 10) === timeText(domain[1] - 1).slice(0, 10) ? timeText(domain[0]).slice(0, 10) : null;
+  const formatWaferDetail = useCallback((visit: { lotId: string | null; enteredAt: number | null }) => {
+    const entered = visit.enteredAt === null ? null : timeText(visit.enteredAt);
+    return `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${entered === null
+      ? m('waferEntryUnknown') : m('highlightEntered', { time: entered.slice(entered.slice(0, 10) === onlyDay ? 11 : 5).replace('T', ' ') })}`;
+  }, [m, onlyDay]);
+  const highlightCandidates = useMemo(
+    () => buildHighlightCandidates(summary, visits.visits, !!wafer.denied, formatWaferDetail),
+    [summary, visits.visits, wafer.denied, formatWaferDetail],
+  );
+  const waferDetailByValue = useMemo(() => new Map(highlightCandidates.flatMap(({ target, detail }) =>
+    target.field === 'wafer' && detail !== undefined ? [[target.value, detail] as const] : [])), [highlightCandidates]);
   const barKind = ({ chunk, index }: { chunk: TimelineChunk; index: number }) => {
     const part = parts?.get(chunk.key);
     return part?.status === 'ready' ? summary.kinds[part.data.columns.kind[index] ?? -1] : undefined;
@@ -419,20 +479,30 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       const { chunk, index } = location;
       const kind = barKind(location);
       if (!kind) return [];
-      const action = (target: HighlightTarget, disabledReason?: string) => ({
-        id: target.field, label: target.name ? m('highlightValue', target) : m('highlightField', target),
-        disabledReason, onSelect: () => {
-          const before = currentHighlight.current;
-          if (!canHighlight(target.field) || disabledReason || (before?.target.field === target.field && before.target.value === target.value)) return;
-          const next: ActiveHighlight = { id: Symbol(), target, at: id, sourceChunk: chunk.key };
-          const controller = new AbortController();
-          liveSteps.current.set(next.id, { field: target.field, controller });
-          view.recordUndo?.(() => restoreHighlight(next.id, before), controller.signal, next.id);
-          currentHighlight.current = next;
-          setHighlight(next);
-        },
-      });
-      const link = canHighlight('wafer') ? waferChunks.get(chunk.key) : undefined;
+      const atLimit = highlights.list.lines.length >= MAX_HIGHLIGHT_LINES;
+      const limitReason = m('highlightLimitReached', { max: formatNumber(MAX_HIGHLIGHT_LINES, lang) });
+      const inList = (target: HighlightTarget) =>
+        highlights.list.lines.some(line => line.target.field === target.field && line.target.value === target.value);
+      const action = (target: HighlightTarget, disabledReason?: string) => {
+        const effectiveReason = disabledReason ?? (atLimit && !inList(target) ? limitReason : undefined);
+        return {
+          id: target.field, label: target.name ? m('highlightValue', target) : m('highlightField', target),
+          disabledReason: effectiveReason, onSelect: () => {
+            if (effectiveReason || (highlightUsesWaferData(target.field) && linkBlocked)) return;
+            const result = highlights.add(target);
+            if (result.line) {
+              const lineId = result.line.id;
+              setAskedLineId(lineId);
+              setBarChoice(current => {
+                const nextStarts = new Map(current.lineStarts);
+                nextStarts.set(lineId, id);
+                return { ...current, lineStarts: nextStarts };
+              });
+            }
+          },
+        };
+      };
+      const link = !linkBlocked ? waferChunks.get(chunk.key) : undefined;
       const related = link?.status === 'ready' ? linkedVisits(link.links, index, visits.visits) : [];
       const reason = wafer.denied ? m('waferDenied') : wafer.versionChanged.size ? m('waferLinksFailed')
         : link?.status === 'ready' ? m(link.links.state[index] === MCC_LINK_STATE.none ? 'waferNone' : 'waferLinkUnknown')
@@ -454,8 +524,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       return [
         linkedAction('wafer', [...wafers].map(([value, visit]) => ({
           value, name: visit.waferName ?? '',
-          note: `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${visit.enteredAt === null
-            ? m('waferEntryUnknown') : m('highlightEntered', { time: timeText(visit.enteredAt).slice(11) })}`,
+          note: formatWaferDetail(visit),
         })), m('waferNameUnknown')),
         linkedAction('Lot', [...lots].map(name => ({ value: name, name })), m('waferLotUnknown')),
         action({ field: 'Module', value: kind.moduleId, name: moduleName(kind.moduleId) }),
@@ -496,33 +565,176 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
-  const matches = highlighted?.bars ?? [];
-  const matchIndex = Math.max(0, highlight ? matches.findIndex(({ id }) => id === highlight.at) : 0);
-  const matchPending = !!activeTarget && summary.chunks.some(({ key }) => {
-    const status = parts?.get(key)?.status;
-    if (status !== 'ready') return status !== 'failed';
-    return highlightUsesLinks && (waferChunks.get(key)?.status ?? 'loading') === 'loading';
-  });
-  const matchFailed = layers.failures.length > 0 || (highlightUsesLinks &&
-    (wafer.lost.length > 0 || wafer.needsSummary || visits.status === 'visits-failed'));
-  // Wafer rows place no bar of a window whose links are missing: the walk goes on to the nearest bar that has a place.
-  const nearestPlaced = (step: 1 | -1) => {
-    for (let i = matchIndex + step; matches[i]; i += step) {
-      if (matches[i]?.chunks.some(key => rows.placements.has(key))) return matches[i]?.id;
-    }
-    return undefined;
-  };
-  const previousMatch = highlight && nearestPlaced(-1), nextMatch = highlight && nearestPlaced(1);
   const chooseBar = (id: string | null) => {
     if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
     else retireLotNotice();
-    setSelected(id === null ? null : { id, revision: summary.revision });
+    setBarChoice({ bar: id === null ? null : { id, revision: summary.revision }, lineStarts: new Map() });
   };
-  const walk = (id: string | undefined) => {
-    if (!highlight || !id || !view.revealBar(id)) return;
-    setHighlight({ ...highlight, at: id });
-    chooseBar(id);
+  const stepHighlightLine = (lineId: string, barId: string | undefined) => {
+    if (!barId || !view.revealBar(barId)) return;
+    setAskedLineId(lineId);
+    chooseBar(barId);
   };
+  const chunkKeys = useMemo(() => summary.chunks.map(chunk => chunk.key), [summary.chunks]);
+  const waferLinkStatuses = useMemo(() => {
+    const map = new Map<string, 'waiting' | 'reading' | 'ready' | 'failed'>();
+    for (const [key, part] of wafer.linkParts) map.set(key, part.status);
+    return map;
+  }, [wafer.linkParts]);
+  const chosenStart = chosen ? chosen.chunk.start[chosen.index] : undefined;
+  const barLineData = useMemo<BarLineProjectionData>(() => ({
+    chunkKeys,
+    modules,
+    parts,
+    barsFailed: layers.failures.length > 0,
+  }), [chunkKeys, modules, parts, layers.failures.length]);
+  const waferLineData = useMemo<WaferLineProjectionData>(() => ({
+    visits: visits.visits,
+    visitsStatus: visits.status,
+    waferDenied: isWaferDenied,
+    waferChunks,
+    waferLinkStatuses,
+    waferLost: wafer.lost,
+    waferNeedsSummary: wafer.needsSummary,
+    waferDetailByValue,
+    unknownWaferLabel: m('waferNameUnknown'),
+  }), [
+    visits.visits, visits.status, isWaferDenied, waferChunks, waferLinkStatuses,
+    wafer.lost, wafer.needsSummary, waferDetailByValue, m,
+  ]);
+  const activeWaferLineData = hasWaferLine ? waferLineData : undefined;
+  const lineContents = useMemo<readonly HighlightLineContent[]>(() => highlights.list.lines.map(line => {
+    const usesWafer = highlightUsesWaferData(line.target.field);
+    const refused = usesWafer && waferLineDenied;
+    const match = refused ? undefined : getLineMatch(line);
+    return projectHighlightLineContent(line, match, barLineData, usesWafer ? activeWaferLineData : undefined);
+  }), [highlights.list.lines, waferLineDenied, getLineMatch, barLineData, activeWaferLineData]);
+  const painted = useMemo(() => {
+    if (!lineContents.length && !highlights.list.grey) return undefined;
+    const paintLines: PaintHighlightLine[] = [];
+    for (const item of lineContents) {
+      if (item.status === 'refused' || item.label === null) continue;
+      paintLines.push({
+        id: item.id,
+        label: item.label,
+        color: item.line.color,
+        off: item.line.off,
+        match: item.match,
+      });
+    }
+    if (!paintLines.some(line => !line.off) && !highlights.list.grey) return undefined;
+    return paintHighlights(layers.timeline.paint, paintLines, highlights.list.grey, m('highlightAll'));
+  }, [lineContents, highlights.list.grey, layers.timeline.paint, m]);
+  const summaryByLineId = useMemo(
+    () => new Map(painted?.lines.map(entry => [entry.id, entry]) ?? []),
+    [painted],
+  );
+  const highlightLineViews = useMemo<HighlightLineView[]>(
+    () => lineContents.map(content => projectHighlightLineWalk(
+      content,
+      {
+        placements: rows.placements,
+        selectedBarId: barChoice.lineStarts.get(content.id) ?? selected?.id ?? null,
+        chosenStart,
+      },
+      summaryByLineId.get(content.id),
+    )),
+    [lineContents, rows.placements, barChoice.lineStarts, selected?.id, chosenStart, summaryByLineId],
+  );
+  const currentLineView = (askedLineId ? highlightLineViews.find(item => item.id === askedLineId) : undefined)
+    ?? highlightLineViews.find(item => !item.line.off);
+  const currentLineUsesLinks = !!currentLineView && highlightUsesWaferData(currentLineView.field);
+  const onHighlightCount = highlights.list.lines.filter(line => !line.off).length;
+  const computeInitialHighlightGeometry = (): FloatingGeometry => {
+    const box = chartHome.current?.getBoundingClientRect();
+    const canvasRect = chartHome.current?.querySelector('canvas[role="img"]')?.getBoundingClientRect();
+    const gutter = 208;
+    const rightInset = 12;
+    const hasBox = !!box && box.width > 0 && box.height > 0;
+    const area: FloatingArea = hasBox ? { left: 0, top: 0, width: box.width, height: box.height } : panelArea;
+    const hasCanvas = hasBox && !!canvasRect && canvasRect.width > gutter + rightInset && canvasRect.height > 0;
+    const plotRect = hasCanvas
+      ? {
+        left: canvasRect.left - box.left + gutter,
+        top: canvasRect.top - box.top,
+        width: canvasRect.width - gutter - rightInset,
+        height: canvasRect.height,
+      }
+      : { left: gutter, top: 72, width: Math.max(320, area.width - gutter - rightInset), height: Math.max(240, area.height - 112) };
+
+    const barRects: HighlightBarRect[] = [];
+    const { time, topRowId, rowHeight } = view.get();
+    const [from, to] = time ?? domain;
+    const span = to - from;
+    if (span > 0 && rows.rows.length > 0) {
+      const high = rowHeight === 'all' ? Math.max(1.5, Math.min(24, plotRect.height / rows.rows.length)) : rowHeight;
+      const topIdx = Math.max(0, topRowId ? rows.rows.findIndex(r => r.id === topRowId) : 0);
+      const activeIds = new Set<string>();
+      for (const item of highlightLineViews) {
+        if (item.line.off || item.status === 'refused') continue;
+        for (const bar of item.matches) activeIds.add(bar.id);
+      }
+      for (const chunk of layers.data.chunks) {
+        if (chunk.to <= from || chunk.from >= to) continue;
+        const placement = rows.placements.get(chunk.key);
+        if (!placement) continue;
+        const addRect = (barIdx: number, rowIdx: number) => {
+          const id = chunk.barId(barIdx);
+          const isChosen = id === selected?.id;
+          if (!isChosen && !activeIds.has(id)) return;
+          const s = chunk.start[barIdx] ?? 0, e = chunk.end[barIdx] ?? 0;
+          if (e <= from || s >= to) return;
+          const y = plotRect.top + (rowIdx - topIdx) * high;
+          if (y + high <= plotRect.top || y >= plotRect.top + plotRect.height) return;
+          barRects.push({
+            x: plotRect.left + ((s - from) / span) * plotRect.width,
+            to: plotRect.left + ((e - from) / span) * plotRect.width,
+            y,
+            bottom: y + high,
+            chosen: isChosen,
+          });
+        };
+        if ('bar' in placement) {
+          for (let i = 0; i < placement.bar.length; i++) addRect(placement.bar[i] ?? 0, placement.row[i] ?? -1);
+        } else {
+          for (let i = 0; i < chunk.start.length; i++) {
+            const r = placement.row[i] ?? TIMELINE_NO_ROW;
+            if (r < rows.rows.length) addRect(i, r);
+          }
+        }
+      }
+    }
+    return chooseHighlightWindowGeometry(area, plotRect, barRects);
+  };
+  const closeHighlightWindow = () => {
+    setHighlightOpen(false);
+    setFocusHighlightSearch(false);
+    setHighlightDraft(EMPTY_HIGHLIGHT_DRAFT);
+    highlightTriggerRef.current?.focus({ preventScroll: true });
+  };
+  const toggleHighlightWindow = () => {
+    if (highlightOpen) {
+      closeHighlightWindow();
+      return;
+    }
+    if (!highlightPlaced) setHighlightGeometry(computeInitialHighlightGeometry());
+    if (visits.status === 'visits-failed' && !(visits.read.status === 'error' && visits.read.response.outcome === 'too_large')) {
+      visits.read.retry();
+    }
+    setFocusHighlightSearch(true);
+    setHighlightOpen(true);
+  };
+  const undoFromHighlightWindow = () => {
+    view.undo?.();
+  };
+  const highlightTrigger = <Button ref={highlightTriggerRef} type="button" size="toolbar" variant="toggle"
+    data-highlight-trigger=""
+    aria-pressed={highlightOpen} aria-expanded={highlightOpen}
+    onClick={toggleHighlightWindow}>
+    <Highlighter className="size-3.5" aria-hidden />
+    <span>{m('highlight')}</span>
+    {onHighlightCount > 0 && <span className="tabular-nums">{formatNumber(onHighlightCount, lang)}</span>}
+  </Button>;
   const retryAction = (action: () => void, label = m('retryWafer')) =>
     <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
   // Each Retry asks again for what its own question needs: the comparison for the chosen bar's window, the timeline for its windows.
@@ -545,17 +757,39 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
   const linkRefused = !!wafer.denied;
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
-  const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
+  const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const waferNotice = !showWaferNotice ? null : linkRefused ? m('waferDenied')
-    : visits.status === 'visits-failed' ? m('waferVisitsFailed')
-    : linkChanged || linkFailed ? m('waferLinksFailed') : null;
-  const retryLinks = visits.status === 'visits-failed' ? visits.read.retry : () => wafer.retry(wafer.lost);
-  const waferRecovery = linkRefused ? retryAction(retryWaferAccess) : <>
-    {linkFailed && retryAction(retryLinks, highlightUsesLinks ? c('retry') : m('retryWafer'))}
-    {linkChanged && retryAction(refresh, m('refreshSummary'))}
-  </>;
-  const highlightLine = activeTarget && highlight && <span className="flex flex-wrap items-center gap-1"
+  const retryFailedRead = () => {
+    if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
+    wafer.retry(wafer.retryable);
+  };
+  const waferActionOf = {
+    denied: { label: m('retryWafer'), run: retryWaferAccess },
+    failed: { label: m('retryWafer'), run: retryFailedRead },
+    'too-large': null,
+    changed: { label: m('refreshSummary'), run: refresh },
+  };
+  const waferNotices = waferProblems({
+    denied: linkRefused,
+    visits: visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed',
+    linksFailed: wafer.retryable.length > 0,
+    linksTooLarge: wafer.lost.length > wafer.retryable.length,
+    linksChanged: linkChanged,
+  }).map(({ kind, names }) => ({
+    kind, action: waferActionOf[kind],
+    text: names.map(name => m(name)).join(' '),
+  }));
+  const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
+  const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
+  const noMotions = empty && !waferOn;
+  // The current line stands on the timeline, and its notices beside it: otherwise they stand above the chart, with those of the bar windows.
+  const besideLine = currentLineUsesLinks && !loading && !noMotions;
+  // On the chart the failed bar windows already say that the data changed, with the same button.
+  const chartNotices = showWaferNotice ? waferNotices.filter(({ kind }) => kind !== 'changed' || !barsChanged) : [];
+  const noticeAction = (action: (typeof chartNotices)[number]['action']) => action && retryAction(action.run, action.label);
+  const refreshOffered = barsChanged || chartNotices.some(({ kind }) => kind === 'changed');
+  const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
+  const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
     onBlur={e => {
       // A window switch keeps the control active, and a control that went away did not lose focus to the person.
@@ -563,26 +797,40 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         : e.target.isConnected && !e.target.matches(':disabled') && e.target.ownerDocument.activeElement !== e.target;
       if (left) focusedControl.current = null;
     }}>
-    <span role="status">{m('highlightValue', activeTarget)} · {m('highlightCount', { count: formatNumber(matches.length, lang) })}
-      {matchPending && <> · {m('highlightLoading')}</>}
-      {matchFailed && <> · {m('highlightPartial')}</>}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={!previousMatch} onClick={() => walk(previousMatch)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
-    <span>{formatNumber(matches.length ? matchIndex + 1 : 0, lang)}/{formatNumber(matches.length, lang)}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={!nextMatch} onClick={() => walk(nextMatch)}><ChevronRight className="size-3.5" aria-hidden /></Button>
-    <Button type="button" variant="ghost" size="toolbar" onClick={() => {
-      if (currentHighlight.current?.id !== highlight.id) return;
-      if (!view.undoRecorded?.(highlight.id)) restoreHighlight(highlight.id);
-    }}>{m('highlightUndo')}</Button>
-    {highlightUsesLinks && waferNotice && waferRecovery}
+    {currentLineView.status === 'refused' ? (
+      <span role="status">{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+    ) : currentLineView.count === 0 ? (
+      <span role="status">{currentLineLabel} · {
+        currentLineView.status === 'reading' ? m('highlightLoading')
+          : currentLineView.status === 'failed' || currentLineView.status === 'partial' ? m('highlightPartial')
+          : m('highlightNoMatch')
+      }{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+    ) : <>
+      <span role="status">{currentLineLabel} · {m('highlightCount', { count: formatNumber(currentLineView.count, lang) })}
+        {currentLineView.status === 'reading' && <> · {m('highlightLoading')}</>}
+        {(currentLineView.status === 'failed' || currentLineView.status === 'partial') && <> · {m('highlightPartial')}</>}
+        {currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+      <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={!currentLineView.previousBarId}
+        onClick={() => stepHighlightLine(currentLineView.id, currentLineView.previousBarId)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
+      {currentLineView.position !== null
+        && <span>{formatNumber(currentLineView.position, lang)}/{formatNumber(currentLineView.count, lang)}</span>}
+      <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={!currentLineView.nextBarId}
+        onClick={() => stepHighlightLine(currentLineView.id, currentLineView.nextBarId)}><ChevronRight className="size-3.5" aria-hidden /></Button>
+    </>}
+    <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
+    {besideLine && chartNotices.map(({ kind, text, action }) => <Fragment key={kind}>
+      {/* A refused line says so itself. */}
+      {currentLineView.status !== 'refused' && <span role="status">{text}</span>}
+      {noticeAction(action)}
+    </Fragment>)}
   </span>;
   useEffect(() => {
     if (!complete || !selected || selected.revision === summary.revision) return;
     // A changed version may remove the chosen bar. Only a complete read proves absence.
     const exists = layers.data.chunks.some(chunk => chunk.start.some((_start, index) => chunk.barId(index) === selected.id));
     const reconciled = exists ? { ...selected, revision: summary.revision } : null;
-    setSelected(current => current === selected ? reconciled : current);
-  }, [complete, selected, summary.revision, layers.data.chunks, setSelected]);
-  const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
+    setBarChoice(current => current.bar === selected ? { ...current, bar: reconciled } : current);
+  }, [complete, selected, summary.revision, layers.data.chunks, setBarChoice]);
   const describeGap = (gap: (typeof layers.gaps)[number]) => m('gapDetail', {
     module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to),
   });
@@ -608,17 +856,44 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       </li>)}
     </WindowDisclosure>}
   </div>;
-  const loading = !(waferOn && wafer.denied) && (!parts || (!layers.data.chunks.length && !layers.failures.length));
   if (loading && !compareOpen) return <>{status}<LoadingBlock /></>;
-  const chart = <MccChart home={chartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
-    renderTimeline={pending => loading ? <LoadingBlock /> : empty && !waferOn
+  const chart = <MccChart home={setChartHome} start={[waferOn, wafer.model, wafer.rows.placements, parts, view, domain, !awaitingVisible, undefined, placed ? visitRow : undefined]}
+    renderTimeline={pending => loading ? <LoadingBlock /> : noMotions
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
-          paint={highlighted?.paint ?? layers.timeline.paint} barActions={barActions} selectionActions={highlightLine}
+          paint={painted?.paint ?? layers.timeline.paint} toolbarStart={highlightTrigger} barActions={barActions} selectionActions={highlightLine}
           onSelectBar={chooseBar}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
+    {highlightOpen && <HighlightWindow
+      area={panelArea}
+      geometry={highlightGeometry}
+      onGeometryChange={next => { setHighlightGeometry(next); setHighlightPlaced(true); }}
+      onClose={closeHighlightWindow}
+      onUndo={undoFromHighlightWindow}
+      focusSearchOnOpen={focusHighlightSearch}
+      onFocusedSearch={() => setFocusHighlightSearch(false)}
+      draft={highlightDraft}
+      onDraftChange={setHighlightDraft}
+      lines={highlightLineViews}
+      grey={highlights.list.grey}
+      candidates={highlightCandidates}
+      namesKnown={visits.status === 'ready' && !isWaferDenied}
+      notices={waferNotices.length > 0 ? waferNotices
+        : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), action: null }] : []}
+      onAddMany={targets => {
+        const result = highlights.addMany(targets);
+        if (result.lines[0]) setAskedLineId(result.lines[0].id);
+        return result;
+      }}
+      onMove={highlights.move}
+      onRecolor={highlights.recolor}
+      onSetOff={highlights.setOff}
+      onRemove={highlights.remove}
+      onSetGrey={highlights.setGrey}
+      onStep={stepHighlightLine}
+    />}
     {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
-    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}
+    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')}{!refreshOffered && <> <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></>}</p>}
     {failures.map(({ id, windows }) => {
       const first = windows[0];
       return <div key={id}>
@@ -636,8 +911,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
         </WindowDisclosure>
       </div>;
     })}
-    {waferNotice && !(highlightUsesLinks && highlightLine) && <StateMessage compact tone="warning"
-      icon={<TriangleAlert className="size-4" aria-hidden />} title={waferNotice} action={waferRecovery} />}
+    {!besideLine && chartNotices.map(({ kind, text, action }) => <StateMessage key={kind} compact tone="warning"
+      icon={<TriangleAlert className="size-4" aria-hidden />} title={text} action={noticeAction(action)} />)}
   </MccChart>;
   return <>
     {status}
@@ -696,7 +971,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
                     const inView = Math.min(bar.end, to) - Math.max(bar.start, from) >= Math.min(bar.end - bar.start, (to - from) / 50);
                     view.set({ topRowId: row, ...(inView ? {} : { time: [middle - half, middle + half] as const }) }, { by: 'person' });
                   }
-                  setSelected({ id: bar.id, revision: summary.revision, start: Math.max(bar.start, domain[0]), visitId });
+                  setBarChoice({ bar: { id: bar.id, revision: summary.revision, start: Math.max(bar.start, domain[0]), visitId }, lineStarts: new Map() });
                   timelinePlot()?.focus();
                 }} />
             </Suspense>,
@@ -712,7 +987,7 @@ function MccChart({ home, start, children, renderTimeline }: {
   const [pending, setPending] = useState(true);
   const [enabled, model, placements, parts, view, domain, ready, , preferredRow] = start;
   const cancel = useWaferStart(enabled, model, placements, parts, view, domain, ready, setPending, preferredRow);
-  return <div ref={home} className="flex h-full min-h-0 flex-col" onWheelCapture={cancel} onPointerDownCapture={cancel} onKeyDownCapture={cancel}>
+  return <div ref={home} className="relative flex h-full min-h-0 flex-col" onWheelCapture={cancel} onPointerDownCapture={cancel} onKeyDownCapture={cancel}>
     {children}
     {renderTimeline(pending)}
   </div>;

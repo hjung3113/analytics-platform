@@ -282,6 +282,26 @@ describe('Timeline bar chooser', () => {
     expect(screen.queryByRole('menu', { name: '막대 선택' })).not.toBeInTheDocument();
   });
 
+  it('Case 5 (highlighted bar): both lists say which bar has the emphasised colour, also when the description is the whole name', () => {
+    const base = makeSharedData();
+    const paint: TimelinePaint = {
+      palette: [...base.paint.palette, { colorToken: 'chart-remainder', label: 'wafer W1', emphasis: true }],
+      colorOf: new Map([['k', Uint8Array.of(0, 2, 0)]]),
+    };
+    const onBarMenu = vi.fn();
+    renderTimeline({ paint, describeBar: id => `Desc ${id}`, describeBarAsName: true, onBarMenu }, base);
+    const names = () => within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem').map(item => item.textContent);
+    const marked = () => names().map(name => name?.includes('강조: wafer W1'));
+
+    pressAt(10);
+    expect(names()[1]).toContain('Desc s2');
+    expect(marked()).toEqual([false, true]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    fireEvent.contextMenu(canvas(), pt(10));
+    expect(marked()).toEqual([false, true]);
+  });
+
   it('Case 6: Escape from open submenu returns focus to the list item, second Escape closes chooser and returns focus', async () => {
     renderTimeline({
       describeBar: id => `Desc ${id}`,

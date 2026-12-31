@@ -3,7 +3,7 @@ import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
 import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
-import { clearGutterName } from '../gutterName';
+import { clearGutterName, showGutterName } from '../gutterName';
 import { timeWheelAction } from '../input/chartActions';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
@@ -76,15 +76,17 @@ export type ShownPlotNote = {
 
 export type TimelineBarPlace = BarPlace & { chosenRow: TimelineLayout['rows'][number] };
 export type TimelineBarTarget = TimelineBarPlace & { revision: TimelineData['revision'] };
-export type TimelineHoverTarget = { kind: 'bar'; target: TimelineBarTarget } | string;
+/** What the pointer is on, never its words: those are made from the present props when they are shown. */
+export type TimelineHoverTarget = { kind: 'bar'; target: TimelineBarTarget } | { kind: 'empty'; time: EmptyTime } | { kind: 'value'; rowId: string };
 
 function sameBarTarget(a: TimelineBarTarget | null, b: TimelineBarTarget | null) {
   return a === b || (a !== null && b !== null
     && a.revision === b.revision && a.chunk === b.chunk && a.bar === b.bar && a.chosenRow.id === b.chosenRow.id);
 }
 function sameHoverTarget(a: TimelineHoverTarget, b: TimelineHoverTarget) {
-  if (typeof a === 'string' || typeof b === 'string') return a === b;
-  return sameBarTarget(a.target, b.target);
+  if (a.kind === 'bar' && b.kind === 'bar') return sameBarTarget(a.target, b.target);
+  if (a.kind === 'value' && b.kind === 'value') return a.rowId === b.rowId;
+  return a.kind === 'empty' && b.kind === 'empty' && a.time.kind === b.time.kind && a.time.from === b.time.from && a.time.to === b.time.to;
 }
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
@@ -100,7 +102,7 @@ export type TimelineState = {
   keepSelectedRowOnResize?: boolean;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
-  formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
+  formatTick: ((time: number) => string) | undefined;
   rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
   barLabels?: readonly (string | undefined)[]; barLabelFont?: number;
   rowPresentation?: {
@@ -115,7 +117,7 @@ export type TimelineState = {
     thinSegments?: boolean;
     selectedOutline?: ThemeColorToken;
   };
-  ticks?: NamedTicks; formatTimes?: (from: number, to: number) => string;
+  ticks?: NamedTicks;
   gestureOf: GestureOf;
   /** Where the keyboard is, null without one. */ onFocus: (target: TimelineBarTarget | null) => void;
   onSelect: (id: string | null) => void;
@@ -155,8 +157,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let drawn: {
     revision: TimelineData['revision']; layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
-    emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
-    formatTimes: TimelineState['formatTimes']; rowValues: TimelineState['rowValues'];
+    emptyTimes: TimelineState['emptyTimes']; rowValues: TimelineState['rowValues'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[];
   } | null = null;
   let drawnHeadings: DrawnHeading[] = [];
@@ -164,6 +165,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const values = createRowValueColumn();
   let valueLabels: { row: number; top: number }[] | undefined;
   let pointedRow: number | undefined;
+  /** Where the pointer rests on a name, until it leaves or the rows scroll. The title stands only with it, and every paint of rows or marks reads it again. */
+  let namedPoint: { clientX: number; clientY: number } | null = null;
   const activeLabels = () => state.rowPresentation?.restingNames !== undefined;
   const ticksFor = (time: AxisRange, width: number) => state.ticks
     ? namedTicks(state.ticks(time, width), time) : timelineTicks(time, width, state.formatTick);
@@ -425,14 +428,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     drawn = {
       revision: data.revision, layout, paint, frame: at, raster, exact, window: plan.kind === 'windows' ? plan : undefined,
-      emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
-      formatTimes: state.formatTimes, rowValues: state.rowValues,
+      emptyTimes: state.emptyTimes, rowValues: state.rowValues,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings,
     };
     host.prepare(plan.kind === 'windows' || moving.heavy());
     return last !== null && (last.layout !== layout || last.paint !== paint || last.window?.level !== drawn.window?.level
       || last.frame.rowStretches !== at.rowStretches || last.frame.rowHeight !== at.rowHeight || last.frame.dpr !== at.dpr || last.emptyTimes !== drawn.emptyTimes
-      || last.emptyNames.gap !== drawn.emptyNames.gap || last.formatTimes !== drawn.formatTimes || last.rowValues !== drawn.rowValues);
+      || last.rowValues !== drawn.rowValues);
   }
 
   /** A line over the first row of each group, while the rows are high enough to spare it. */
@@ -509,6 +511,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let namedBy: TimelineState['nameOf'] | null = null;
   let restingBy: ReadonlyMap<string, string> | undefined;
   let namedNotes: ReadonlyMap<string, string> | undefined;
+  /** Without a picture no name stands in the page. The next frame writes them again; a heading keeps its button and with it the focus. */
+  function forgetNames() {
+    named = ''; clearGutterName(canvas); written.fill('');
+    for (const label of labels) label.replaceChildren();
+    for (const own of headingLabels.values()) { own.written = ''; own.name.replaceChildren(); own.count.textContent = ''; own.button.removeAttribute('aria-label'); }
+  }
   /** Index range `[start, end)` of headings whose button box crosses `[top, top + height)`. */
   function visibleHeadingRange(places: readonly { row: number; top: number }[], size: number, top: number, height: number): [number, number] {
     const inset = Math.max(0, (size - BUTTON_SIZE) / 2);
@@ -532,7 +540,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const key = `${gutter}|${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`;
     if (key === named && namedBy === state.nameOf && restingBy === quiet && namedNotes === notes && showValues === Boolean(valueLabels)) return;
     const namesChanged = namedBy !== state.nameOf;
-    if (namesChanged) clearGutterName(canvas);
     named = key; namedBy = state.nameOf; restingBy = quiet; namedNotes = notes;
     const visibleHeadings = grouped ? allPlaces.slice(hStart, hEnd) : [];
     valueLabels = showValues ? [...visibleHeadings] : undefined;
@@ -669,7 +676,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const time = view[0] + (column + 0.5) / columns * (view[1] - view[0]);
     const row = rowAtPixel(y, frame), box = rowBox(frame, row), pixel = Math.floor(y * dpr);
     const empty = emptyTimeAt(drawn.emptyTimes, time, pixel >= box.top && pixel < box.top + box.height ? layout.rows[row]?.id : undefined);
-    return { text: empty ? [drawn.emptyNames[empty.kind], drawn.describeTimes(empty.from, empty.to)].filter(Boolean).join(' · ') : null, ofFrame: empty ? 'recheck' : false };
+    return { text: empty ? { kind: 'empty', time: empty } : null, ofFrame: empty ? 'recheck' : false };
   }
 
   function boxVisible() {
@@ -938,7 +945,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         values.draw(ctx, frame, state.rowValues, state.layout.rows, stripFrame(frame), valueLabels ?? [], host,
           { dense, paired: !dense && !!state.rowPresentation?.nameNotes });
       },
-      hover: values.hover,
+      hover: (x, y) => {
+        const rowId = values.rowIdAt(x, y);
+        return rowId === undefined ? { text: null, ofFrame: false } : { text: { kind: 'value', rowId }, ofFrame: 'recheck' };
+      },
     },
     analysis: {
       during: run => view.during(run),
@@ -972,8 +982,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
-      drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; values.clear(); publishOverviewFrame();
-    }, drawMarks, drawSelection, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
+      drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; namedPoint = null; clearGutterName(canvas); values.clear(); publishOverviewFrame();
+    }, drawMarks, drawSelection, complete: marked => {
+      if (!marked) values.clearActive();
+      if (namedPoint) titleAtPointer();
+    }, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
     press: (x, y) => {
       const places = placesAt(x, y);
@@ -1012,6 +1025,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let plotNote = state.plotNote && observePlotNote(state.plotNote);
   if (plotNote) host.inspectWith(plotNote.inspect);
   let viewTarget: ViewTarget;
+  const goBack = () => view.during(() => {
+    if (host.dragging() || view.holding) return false;
+    const offset = look();
+    owner?.keep(read(offset));
+    const next = owner?.back();
+    if (!next) return false;
+    if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
+    move('person', () => {
+      const topRowId = topForUndo(next.topRowId);
+      if (topRowId === undefined) delete next.topRowId;
+      else next.topRowId = topRowId;
+      if (offset === null && wanted !== null && next.topRowId === undefined) {
+        // Resolve the request before clearing it, so a time-only undo opens on the same row.
+        const high = rowHeight(), top = boundedOffset(placeOffset(), high, 'request') / high;
+        const row = Math.floor(top);
+        setTop(state.layout.rows[row]?.id ?? null, top - row);
+      }
+      apply(next, true);
+    }, 'back');
+    return true;
+  });
   function attach() {
     viewTarget = {
       apply: (next, by, run) => {
@@ -1022,7 +1056,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           owner?.keep(read());
         });
       },
-      revealBar, read, effective,
+      revealBar, goBack, read, effective,
       ...(plotNote && { activityChanged: host.inspectSoon }),
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       leave: () => {
@@ -1186,7 +1220,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (next.rowPresentation?.plotNotes !== last.rowPresentation?.plotNotes) named = '';
       host.schedule();
     }
-    if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
+    if (next.emptyNames.gap !== last.emptyNames.gap) host.schedule();
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.layout !== last.layout || timeBoundsChanged) {
@@ -1219,6 +1253,37 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // It follows its bar and its row, whose name can be another, and may be gone.
     sayFocus();
   }
+  function nameAt(clientX: number, clientY: number) {
+    if (!drawn) return null;
+    const bounds = canvas.getBoundingClientRect();
+    const x = clientX - bounds.left, localY = clientY - bounds.top;
+    if (x < 0 || x >= drawn.raster.origin / drawn.frame.dpr || localY < 0 || localY >= drawn.frame.height) return null;
+    const offset = look(); if (offset === null) return null;
+    const y = localY + offset;
+    let low = 0, high = drawn.headings.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
+    const heading = drawn.headings[low];
+    if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
+    const dense = activeLabels();
+    const resting = dense ? gutterLabelAt(x, localY, drawn.frame, drawn.raster) : undefined;
+    const active = dense && x < drawn.raster.origin / drawn.frame.dpr - DENSE_NAME_LEADER_WIDTH ? resting?.row ?? values.activeNameAt(localY) : undefined;
+    const row = dense ? active ?? rowAtPixel(localY, drawn.frame)
+      : Math.floor(y / drawn.frame.rowHeight);
+    const whole = drawn.layout.rows[row]?.label;
+    if (dense && whole !== undefined) {
+      const value = active !== undefined && !resting ? rowValueText(drawn.rowValues, drawn.layout.rows[row]?.id ?? '') : undefined;
+      return { name: [whole, resting?.text, value].filter(Boolean).join(' · ') };
+    }
+    const id = drawn.layout.rows[row]?.id;
+    const note = id === undefined ? undefined : namedNotes?.get(id);
+    if (whole !== undefined && note) return { name: `${whole} · ${note}` };
+    return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+  }
+  function titleAtPointer() {
+    const hit = namedPoint && nameAt(namedPoint.clientX, namedPoint.clientY);
+    showGutterName(canvas, hit?.name, hit?.drawn);
+    return hit;
+  }
   publishPaletteColors(host.paletteColor);
   return {
     overview: {
@@ -1244,29 +1309,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       },
     },
     update: (next: TimelineState) => view.during(() => update(next)), view: host.view,
-    goBack() {
-      return view.during(() => {
-        if (host.dragging() || view.holding) return false;
-        const offset = look();
-        owner?.keep(read(offset));
-        const next = owner?.back();
-        if (!next) return false;
-        if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
-        move('person', () => {
-          const topRowId = topForUndo(next.topRowId);
-          if (topRowId === undefined) delete next.topRowId;
-          else next.topRowId = topRowId;
-          if (offset === null && wanted !== null && next.topRowId === undefined) {
-            // Resolve the request before clearing it, so a time-only undo opens on the same row.
-            const high = rowHeight(), top = boundedOffset(placeOffset(), high, 'request') / high;
-            const row = Math.floor(top);
-            setTop(state.layout.rows[row]?.id ?? null, top - row);
-          }
-          apply(next, true);
-        }, 'back');
-        return true;
-      });
+    /** Updates and draws at once: every name, tooltip and note the timeline gives is read from its picture, so none may be left of the last state. */
+    updateNow(next: TimelineState) {
+      view.during(() => update(next)); host.drawNow();
+      if (!drawn) forgetNames();
     },
+    /** Whether it was made for this view. It goes on with a copy once another timeline takes the view over. */
+    madeFor: (other: TimelineView) => other === initialView,
+    goBack,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
     showBar: (place: BarPlace | ChosenPlace) => {
@@ -1385,37 +1435,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (row !== pointedRow) { pointedRow = row; host.schedule(false); }
     },
     clearPointedRow() {
+      namedPoint = null;
       if (pointedRow !== undefined) {
         pointedRow = undefined;
         values.clearActive();
         host.schedule(false);
       }
     },
-    nameAt(clientX: number, clientY: number) {
-      if (!drawn) return null;
-      const bounds = canvas.getBoundingClientRect();
-      const x = clientX - bounds.left, localY = clientY - bounds.top;
-      if (x < 0 || x >= drawn.raster.origin / drawn.frame.dpr || localY < 0 || localY >= drawn.frame.height) return null;
-      const offset = look(); if (offset === null) return null;
-      const y = localY + offset;
-      let low = 0, high = drawn.headings.length;
-      while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
-      const heading = drawn.headings[low];
-      if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
-      const dense = activeLabels();
-      const resting = dense ? gutterLabelAt(x, localY, drawn.frame, drawn.raster) : undefined;
-      const active = dense && x < drawn.raster.origin / drawn.frame.dpr - DENSE_NAME_LEADER_WIDTH ? resting?.row ?? values.activeNameAt(localY) : undefined;
-      const row = dense ? active ?? rowAtPixel(localY, drawn.frame)
-        : Math.floor(y / drawn.frame.rowHeight);
-      const whole = drawn.layout.rows[row]?.label;
-      if (dense && whole !== undefined) {
-        const value = active !== undefined && !resting ? rowValueText(drawn.rowValues, drawn.layout.rows[row]?.id ?? '') : undefined;
-        return { name: [whole, resting?.text, value].filter(Boolean).join(' · ') };
-      }
-      const id = drawn.layout.rows[row]?.id;
-      const note = id === undefined ? undefined : namedNotes?.get(id);
-      if (whole !== undefined && note) return { name: `${whole} · ${note}` };
-      return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+    /** The name of the row under the pointer; the title keeps to it while the rows change under a pointer at rest. */
+    pointName(clientX: number, clientY: number) {
+      namedPoint = { clientX, clientY };
+      const hit = titleAtPointer();
+      if (!hit) namedPoint = null;
+      return hit;
     },
     mark: {
       read: () => view.mark,
@@ -1430,7 +1462,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.
       owner?.detach();
-      focus = chosen = null; drawnHeadings = []; sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
+      focus = chosen = null; drawnHeadings = []; namedPoint = null; clearGutterName(canvas); sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
     },
   };
 }

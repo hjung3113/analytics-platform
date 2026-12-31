@@ -28,7 +28,7 @@ function stateOf(revision: string, domain: Period, row = 'row'): TimelineState {
     headingTexts: () => ({ count: '', toggle: '' }), onFold: () => {},
     selectedId: null, range: null, overlays: [], height: 120, leastSpan: undefined,
     emptyTimes: [], emptyNames: { loading: '', gap: '', failed: '' },
-    formatTick: () => '', describeTimes: () => '', gestureOf: plainGesture,
+    formatTick: () => '', gestureOf: plainGesture,
     onFocus: () => {}, onSelect: () => {}, onRange: () => {}, onHover: () => {},
   };
 }

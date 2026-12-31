@@ -310,6 +310,7 @@ export const CHART_MESSAGES = {
   timelineBars: { ko: '막대 목록', en: 'Bar list' },
   timelineBarChooserTitle: { ko: '막대 선택', en: 'Choose bar' },
   timelineBarChooserNote: { ko: '막대 {count}개 겹침', en: '{count} overlapping bars' },
+  timelineBarChooserEmphasis: { ko: '강조: {label}', en: 'Highlighted: {label}' },
   timelineRow: { ko: '행', en: 'Row' },
   timelineRange: { ko: '구간', en: 'Range' },
   timelineCategory: { ko: '구분', en: 'Category' },

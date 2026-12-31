@@ -92,6 +92,8 @@ export type TimelineScene<H = string> = {
   /** Drawn on the overlay canvas, under and over the range band. */
   drawMarks: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
   drawSelection: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
+  /** The last step of every paint of rows or marks: what stands on the canvases is complete. `marked`: whether anything stands above the rows. */
+  complete?: (marked: boolean) => void;
   /** Both take a place on the canvas and are asked only while a frame is on screen. */
   hoverAt: (x: number, y: number) => TimelineHover<H>;
   sameHover?: (a: H, b: H) => boolean;
@@ -442,15 +444,16 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
   /** Marks, the range band, then the selection outline, on a canvas above the data layer: the outline is never covered by a later mark. */
   function drawOverlay(next: TimelineFrame & { canvas: CanvasSize }) {
     const band = brushDraft ?? brush?.range;
-    overlay.hidden = !band && scene.marked?.() === false; if (overlay.hidden) return;
-    const top = setup(overlay, next.canvas, next.ratio);
-    if (!top) return;
+    const top = band || scene.marked?.() !== false ? setup(overlay, next.canvas, next.ratio) : null;
+    overlay.hidden = !top;
+    if (!top) { scene.complete?.(false); return; }
     scene.drawMarks(top, next);
     if (band) inPlot(top, next, () => {
       const x = timelineX(next);
       paintRangeBand(top, color('chart-selection-outline'), x(Math.min(band[0], band[1])), x(Math.max(band[0], band[1])), next.height);
     });
     scene.drawSelection(top, next);
+    scene.complete?.(true);
   }
   function clearHover() { hoverOpen = false; lastHover = null; setDirectTooltipText(null); hoverOfFrame = false; hoverPoint = null; syncTooltip(); }
   function dropHover() { clearHover(); scene.onHover(null); }
@@ -706,7 +709,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     plotWidth: () => (size?.plot ?? plotGeometry(sharp())).plotWidth,
     plotGutter: () => (size?.plot ?? plotGeometry(sharp())).gutter,
     raster: () => size?.plot.raster,
-    /** Paint synchronously when an export needs the first frame. */
+    /** Paint synchronously: an export needs the first frame, and changed words must not wait for one. */
     drawNow() {
       if (raf !== null) cancelAnimationFrame(raf);
       frame();

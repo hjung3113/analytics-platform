@@ -1,7 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
 import { NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
-import { plotEnd, type TimelineFrame, type TimelineHover } from './timelineHost';
+import { plotEnd, type TimelineFrame } from './timelineHost';
 import { rowBox, type StripFrame } from './timelineStrip';
 
 type Cell = {
@@ -209,12 +209,11 @@ export function createRowValueColumn() {
     clear() { drawn = undefined; active = []; },
     clearActive() { active = []; },
     activeNameAt(y: number) { return denseRowAt(active, y); },
-    hover(x: number, y: number): TimelineHover {
-      if (!drawn || x < plotEnd(drawn.frame) || x >= drawn.frame.width || y < 0 || y >= drawn.frame.height) return { text: null, ofFrame: false };
-      const { rows, strip, values } = drawn;
-      const row = rowAtPixel(y, strip);
-      const id = rows[row]?.id, text = id === undefined ? '' : rowValueText(values, id);
-      return { text: text || null, ofFrame: text ? 'recheck' : false };
+    /** The row whose value stands at this point, if one does. */
+    rowIdAt(x: number, y: number): string | undefined {
+      if (!drawn || x < plotEnd(drawn.frame) || x >= drawn.frame.width || y < 0 || y >= drawn.frame.height) return undefined;
+      const id = drawn.rows[rowAtPixel(y, drawn.strip)]?.id;
+      return id !== undefined && drawn.values.of.has(id) ? id : undefined;
     },
   };
 }

@@ -13,6 +13,7 @@ import {
   MCC_BARS_DICTIONARY, MCC_VISIT_MOTIONS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
   mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
 } from '../endpoints';
+import { MCC_COMPARE_MESSAGES } from '../messages';
 import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
@@ -159,7 +160,9 @@ it('undoes replacement highlights before a view move and retires the highlight o
   key('Enter');
 
   const pick = (label: string) => {
-    act(() => namedButton('강조')?.click());
+    const button = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+      .find(el => el.textContent?.trim() === '강조');
+    act(() => button?.click());
     const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
     expect(entry !== undefined).toBe(true);
     act(() => entry?.click());
@@ -923,7 +926,7 @@ it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English M
 });
 
 it.each(([undefined, 'wafer'] as const).flatMap(basis =>
-  ['remove source', 'replace source', 'remove peer'].map(action => [action, basis] as const),
+  ['remove source', 'replace source', 'remove peer', 'find a changed target'].map(action => [action, basis] as const),
 ))('keeps the timeline selection when its comparison Lot changes (%s, %s)', async (action, basis) => {
   const origin = wallClockEpochMs(FROM)!;
   const chunks = splitMccChunks(origin, wallClockEpochMs(TO)!);
@@ -937,7 +940,7 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
     visitId: id, waferName: `W-${id}`, lotId: id.toUpperCase(),
     enteredAt: origin, leftAt: late + 30_000, enteredState: 'known', leftState: 'known',
   }));
-  let finish: (() => void) | undefined;
+  let finish: (() => void) | undefined, changed = false;
   await import('../compare/ComparePanel');
   load(async req => {
     switch (req.endpoint) {
@@ -948,7 +951,8 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
         })));
       case 'mcc.bars':
         if ((req.params as MccBarsParams).from === FROM) return new Promise(resolve => {
-          finish = () => resolve(good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
+          finish = () => resolve(changed ? { ...answer('error'), message: 'chunk_version_changed' }
+            : good(packColumnarRows([early], { dictionary: MCC_BARS_DICTIONARY })));
         });
         return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
       case 'mcc.waferVisits':
@@ -996,6 +1000,15 @@ it.each(([undefined, 'wafer'] as const).flatMap(basis =>
   press('시간선에서 보기');
   const finding = () => contains('[role="status"]', '시간선에서 Motion 찾는 중');
   await wait(() => { expect(finding()).toBe(true); expect(!!finish).toBe(true); });
+  if (action === 'find a changed target') {
+    changed = true;
+    await act(async () => finish?.());
+    await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
+    await wait(() => expect(finding()).toBe(false));
+    expect(contains('[role="status"]', MCC_COMPARE_MESSAGES.jumpMissing.ko)).toBe(true);
+    expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1);
+    return;
+  }
   press(action === 'replace source' ? 'Lot B 바꾸기' : action === 'remove peer' ? 'Lot A · A 제거' : 'Lot B · B 제거');
   const expectedPending = finding();
   const overview = () => host.querySelector('[role="slider"][aria-label^="전체 기간"]');
@@ -1426,13 +1439,20 @@ it.each(['some', 'all'] as const)('keeps pending Module time pending in the stri
 
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   .find(item => item.textContent === label);
+const barHighlightMenuButton = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+  .find(el => el.textContent?.trim() === '강조');
+const pressBarHighlightMenu = () => {
+  const button = barHighlightMenuButton();
+  expect(Boolean(button)).toBe(true);
+  act(() => button?.click());
+};
 const pressMcc = (name: string) => {
   const button = namedButton(name);
   expect(Boolean(button)).toBe(true);
   act(() => button?.click());
 };
 const chooseHighlight = (label: string) => {
-  pressMcc('강조');
+  pressBarHighlightMenu();
   const item = menuItem(label);
   expect(Boolean(item)).toBe(true);
   act(() => item?.click());
@@ -1458,28 +1478,32 @@ async function selectForHighlight(to = SHORT_TO) {
   key('Enter');
 }
 
-it.each([29, 30, 31])('undoes its own highlight independently of %i view moves', async moves => {
+it.each([29, 30, 31])('removes its own highlight independently of %i view moves and records the delete for Ctrl+Z', async moves => {
   await selectForHighlight();
   chooseHighlight('Module VTM1 강조');
   for (let index = 0; index < moves; index++) moveView(index);
   const before = timeReadout();
-  act(() => namedButton('되돌리기')?.focus());
-  pressMcc('되돌리기');
+  act(() => namedButton('강조 지우기')?.focus());
+  pressMcc('강조 지우기');
   expect(hasHighlight('Module VTM1')).toBe(false);
   expect(timeReadout()).toBe(before);
   expect(document.activeElement === plot()).toBe(true);
+  // Ctrl+Z first restores the deleted highlight, then undoes the view move.
+  ctrlZFromFocus();
+  expect(hasHighlight('Module VTM1')).toBe(true);
+  expect(timeReadout()).toBe(before);
   ctrlZFromFocus();
   expect(timeReadout()).not.toBe(before);
 });
 
 it.each([
   ['button', 'button'], ['button', 'key'], ['key', 'button'], ['key', 'key'], ['repeat', 'button'],
-] as const)('restores an expired predecessor with %s then uses %s', async (firstUndo, secondUndo) => {
+] as const)('falls back to an earlier line with %s then uses %s', async (firstUndo, secondUndo) => {
   await selectForHighlight();
   chooseHighlight('Module VTM1 강조');
   for (let index = 0; index < 29; index++) moveView(index);
   chooseHighlight('Motion Transfer 강조');
-  const button = namedButton('되돌리기');
+  const button = namedButton('강조 지우기');
   const before = timeReadout();
   act(() => button?.focus());
   if (firstUndo === 'key') ctrlZFromFocus();
@@ -1491,8 +1515,12 @@ it.each([
   expect(document.activeElement === button).toBe(true);
   expect(timeReadout()).toBe(before);
   if (secondUndo === 'button') {
-    pressMcc('되돌리기');
+    pressMcc('강조 지우기');
     expect(hasHighlight('Module VTM1')).toBe(false);
+    expect(timeReadout()).toBe(before);
+  } else if (firstUndo === 'button') {
+    ctrlZFromFocus();
+    expect(hasHighlight('Motion Transfer')).toBe(true);
     expect(timeReadout()).toBe(before);
   } else {
     ctrlZFromFocus();
@@ -1605,10 +1633,10 @@ it.each([...MCC_MODULE_BASES, 'wafer'].flatMap(basis =>
   await act(async () => finish?.());
   if (outcome === 'error') {
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
-    const retry = namedButton('다시 시도');
+    const retry = namedButton('다시 읽기');
     expect(retry?.parentElement?.textContent).toContain(`${field} 강조`);
     recovered = true;
-    pressMcc('다시 시도');
+    pressMcc('다시 읽기');
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(false));
   } else if (outcome === 'changed') {
     await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
@@ -1619,7 +1647,7 @@ it.each([...MCC_MODULE_BASES, 'wafer'].flatMap(basis =>
     pressMcc('다시 읽기');
     await wait(() => expect(recoveredLinks).toBeGreaterThan(0));
     await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
-    expect(hasHighlight(field)).toBe(false);
+    expect(hasHighlight(field)).toBe(true);
   }
 });
 
@@ -1630,18 +1658,27 @@ it('follows a single bounded history across generated view and highlight actions
       await selectForHighlight();
       const initialTime = timeReadout();
       let zoomedTime: string | null | undefined;
-      let active: { id: number; name: typeof targets[number] } | undefined;
+      let lines: Array<{ id: number; name: typeof targets[number] }> = [];
+      let askedId: number | undefined;
       let nextId = 0;
       let zoomed = false;
-      const history: ({ zoomed: boolean } | { id: number; before: typeof active })[] = [];
+      const history: ({ zoomed: boolean } | { lines: typeof lines })[] = [];
+      const currentLine = () => (askedId !== undefined ? lines.find(line => line.id === askedId) : undefined) ?? lines[0];
       try {
-        // Guarantee an eviction and an explicit undo before exploring arbitrary interleavings.
+        // Guarantee an eviction and an explicit remove before exploring arbitrary interleavings.
         for (const action of ['pick', ...Array<string>(30).fill('move'), 'button', ...generated]) {
           if (action === 'pick') {
-            const before = active;
-            const name = active?.name === targets[0] ? targets[1] : targets[0];
-            active = { id: nextId++, name };
-            history.push({ id: active.id, before });
+            const cur = currentLine();
+            const name = cur?.name === targets[0] ? targets[1] : targets[0];
+            const existing = lines.find(line => line.name === name);
+            if (existing) {
+              askedId = existing.id;
+            } else {
+              const created = { id: nextId++, name };
+              history.push({ lines });
+              lines = [created, ...lines];
+              askedId = created.id;
+            }
             chooseHighlight(`${name} 강조`);
           } else if (action === 'move') {
             moveView(zoomed ? 1 : 0);
@@ -1651,21 +1688,21 @@ it('follows a single bounded history across generated view and highlight actions
               zoomedTime = timeReadout();
               expect(zoomedTime).not.toBe(initialTime);
             }
-          } else if (action === 'button' && active) {
-            const id = active.id;
-            const index = history.findIndex(step => 'id' in step && step.id === id);
-            const step = index < 0 ? undefined : history.splice(index, 1)[0];
-            active = step && 'id' in step ? step.before : undefined;
-            pressMcc('되돌리기');
+          } else if (action === 'button' && currentLine()) {
+            const targetLine = currentLine()!;
+            history.push({ lines });
+            lines = lines.filter(line => line.id !== targetLine.id);
+            pressMcc('강조 지우기');
           } else if (action === 'key') {
             const step = history.pop();
-            if (step && 'id' in step) active = step.before;
+            if (step && 'lines' in step) lines = step.lines;
             if (step && 'zoomed' in step) zoomed = step.zoomed;
             act(() => plot()?.focus());
             ctrlZFromFocus();
           }
           if (history.length > 30) history.shift();
-          for (const name of targets) expect(hasHighlight(name)).toBe(active?.name === name);
+          const shown = currentLine();
+          for (const name of targets) expect(hasHighlight(name)).toBe(shown?.name === name);
           expect(timeReadout()).toBe(zoomed ? zoomedTime : initialTime);
         }
       } finally {
@@ -1758,8 +1795,14 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     await wait(() => expect(Boolean(failSecond)).toBe(true));
     await act(async () => failSecond?.());
     const expectedNotice = outcome === 'forbidden' ? 'wafer를 볼 권한 없음' : 'wafer 연결을 읽지 못함';
-    await wait(() => expect(host.textContent).toContain(expectedNotice));
-    expect(hasHighlight('wafer W01')).toBe(false);
+    if (outcome === 'forbidden') {
+      await wait(() => expect(host.textContent).toContain(expectedNotice));
+      expect(hasHighlight('wafer W01')).toBe(false);
+    } else {
+      await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
+      expect(hasHighlight('wafer W01')).toBe(true);
+      expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true);
+    }
     // Module and Motion remain available in the menu while wafer and Lot are disabled.
     act(() => plot()?.focus());
     key('ContextMenu');
@@ -1771,13 +1814,13 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     expect(menuItemDisabled('wafer')?.item.textContent).toContain(expectedNotice);
     closeHighlightMenu();
     if (outcome === 'forbidden') {
-      // Retry refused again keeps notice; retry succeeding clears it without resurrecting wafer highlight.
+      // Retry refused again keeps notice; retry succeeding clears it and brings wafer highlight back.
       pressMcc('다시 읽기');
       await wait(() => expect(host.textContent).toContain(expectedNotice));
       recovered = true;
       pressMcc('다시 읽기');
       await wait(() => expect(host.textContent).not.toContain(expectedNotice));
-      expect(hasHighlight('wafer W01')).toBe(false);
+      expect(hasHighlight('wafer W01')).toBe(true);
     } else {
       expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true);
     }
@@ -1797,7 +1840,8 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     expect(menuItemDisabled('Motion Transfer')?.disabled).toBe(false);
   });
   closeHighlightMenu();
-  await wait(() => expect(host.textContent).toContain(expectedNotice));
+  // The menu item says what is missing. The notice says why, so that reading the summary again makes sense.
+  await wait(() => expect(host.textContent).toContain(outcome === 'forbidden' ? expectedNotice : '일부 시간의 데이터가 바뀌었습니다.'));
   if (initial === 'module') {
     expect(hasHighlight('Module VTM1')).toBe(true);
   }
@@ -1815,7 +1859,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     await wait(() => expect(host.textContent).not.toContain(expectedNotice));
     if (initial === 'module') {
       expect(hasHighlight('Module VTM1')).toBe(true);
-      pressMcc('되돌리기');
+      pressMcc('강조 지우기');
       expect(hasHighlight('Module VTM1')).toBe(false);
     }
     act(() => plot()?.focus());
@@ -1847,11 +1891,54 @@ it('keeps a selected-bar-only refusal silent on module rows until the highlight 
   // No chart-level recovery button when only a bar is selected.
   expect(namedButton('다시 읽기')).toBeUndefined();
   // Opening the highlight menu reports the refusal with its recovery button and keeps Module/Motion enabled.
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   expect(menuItemDisabled('wafer')?.disabled).toBe(true);
   expect(menuItemDisabled('Module VTM1')?.disabled).toBe(false);
   closeHighlightMenu();
+});
+
+it('says once that the data changed when both bar and link windows changed version', async () => {
+  const second = '2026-09-25T10:00:00', changed = { ...answer('error'), message: 'chunk_version_changed' };
+  let linksAsked = false;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    const { from } = req.params as MccBarsParams;
+    if (req.endpoint === 'mcc.bars') return from === second ? changed : fixture(req);
+    linksAsked = true;
+    return from === FROM ? changed : good(chunkLinks(from));
+  }, [EQ], { basis: 'wafer' });
+  await wait(() => expect(linksAsked).toBe(true));
+  await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  await wait(() => expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1));
+  expect(host.textContent?.split('일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(2);
+});
+
+it.each([
+  ['a changed and an oversized link window beside changed bars', { bars: true, links: ['changed', 'too_large'], visits: 'ok' },
+    ['wafer 연결이 너무 많습니다. 조회 기간을 줄이세요.'], 0],
+  ['a failed and an oversized link window', { bars: false, links: ['error', 'too_large'], visits: 'ok' },
+    ['wafer 연결을 읽지 못함', 'wafer 연결이 너무 많습니다. 조회 기간을 줄이세요.'], 1],
+  ['oversized visits', { bars: false, links: ['ok', 'ok'], visits: 'too_large' },
+    ['wafer 방문이 너무 많습니다. 조회 기간을 줄이세요.'], 0],
+] as const)('names each reason beside what can be done about it: %s', async (_name, state, words, retries) => {
+  const changed = { ...answer('error'), message: 'chunk_version_changed' };
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    if (req.endpoint === 'mcc.waferVisits') return state.visits === 'ok' ? good(visitRows()) : answer(state.visits);
+    const { from } = req.params as MccBarsParams;
+    if (req.endpoint === 'mcc.bars') return state.bars && from === '2026-09-25T10:00:00' ? changed : fixture(req);
+    const link = from === FROM ? state.links[0] : from === '2026-09-25T09:30:00' ? state.links[1] : 'ok';
+    return link === 'ok' ? good(chunkLinks(from)) : link === 'changed' ? changed : answer(link);
+  }, [EQ], { basis: 'wafer' });
+  for (const text of words) {
+    await wait(() => expect([...host.querySelectorAll('*')].filter(node => node.textContent?.trim() === text).length).toBeGreaterThan(0));
+  }
+  const buttons = (label: string) => [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === label);
+  expect(buttons('다시 읽기')).toHaveLength(retries);
+  expect(buttons('기간 요약 다시 읽기')).toHaveLength(state.bars ? 1 : 0);
 });
 
 it('propagates a cached link version change to another chunk menu while keeping Module active', async () => {
@@ -1874,7 +1961,7 @@ it('propagates a cached link version change to another chunk menu while keeping 
   // Select the visible bar in secondChunk (10:00:00) whose own links were ready.
   key('End');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   expect(menuItemDisabled('wafer')?.disabled).toBe(true);
   expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함');
@@ -1917,11 +2004,11 @@ it.each([...MCC_MODULE_BASES, 'wafer'] as const)('keeps Module highlight alive a
   expect(hasHighlight('Module VTM1')).toBe(true);
   expect(Boolean(namedButton('다시 읽기'))).toBe(true);
   closeHighlightMenu();
-  pressMcc('되돌리기');
+  pressMcc('강조 지우기');
   expect(hasHighlight('Module VTM1')).toBe(false);
 });
 
-it('never restores a dead wafer predecessor on undo and keeps view steps in order', async () => {
+it('keeps an earlier wafer line across refusal and restores it with view steps in order on undo', async () => {
   let denyMenu: (() => void) | undefined;
   let recovered = false;
   load(async req => {
@@ -1947,42 +2034,41 @@ it('never restores a dead wafer predecessor on undo and keeps view steps in orde
   moveView(0);
   const t2 = timeReadout();
   expect(t2).not.toBe(t1);
-  // Replace wafer highlight with Module highlight (aborts pending 09:30 link read).
+  // Add Module highlight on top of wafer highlight.
   act(() => plot()?.focus());
   key('ContextMenu');
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   act(() => menuItem('Module VTM1 강조')?.click());
   expect(hasHighlight('Module VTM1')).toBe(true);
-  // Open menu on the 09:30 bar whose link read was not cached, and refuse it.
-  denyMenu = undefined;
-  act(() => plot()?.focus());
-  key('End');
-  key('ContextMenu');
+  // Refuse the pending 09:30 link read.
   await wait(() => expect(Boolean(denyMenu)).toBe(true));
   await act(async () => denyMenu?.());
-  closeHighlightMenu();
   await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
   expect(hasHighlight('Module VTM1')).toBe(true);
-  // Even if retry succeeds first, the dead wafer predecessor must not be resurrected.
+  // Retry succeeds: wafer W01 is still in the list below Module VTM1.
   recovered = true;
   pressMcc('다시 읽기');
   await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
   expect(hasHighlight('Module VTM1')).toBe(true);
-  // First Ctrl+Z undoes Module to NO highlight (never resurrects wafer W01).
+  // First Ctrl+Z undoes Module, revealing wafer W01 underneath.
   act(() => plot()?.focus());
   ctrlZFromFocus();
   expect(hasHighlight('Module VTM1')).toBe(false);
-  expect(hasHighlight('wafer W01')).toBe(false);
+  expect(hasHighlight('wafer W01')).toBe(true);
   expect(timeReadout()).toBe(t2);
   // Next Ctrl+Z undoes second zoom.
   ctrlZFromFocus();
   expect(timeReadout()).toBe(t1);
-  // Next Ctrl+Z skips dead wafer step and undoes first zoom.
+  // Next Ctrl+Z undoes adding wafer W01.
+  ctrlZFromFocus();
+  expect(hasHighlight('wafer W01')).toBe(false);
+  expect(timeReadout()).toBe(t1);
+  // Next Ctrl+Z undoes first zoom.
   ctrlZFromFocus();
   expect(timeReadout()).toBe(t0);
 });
 
-it('skips an unreachable Module predecessor when its active wafer successor ends on refusal', async () => {
+it('keeps Module underneath when wafer is refused and undoes both before zoom', async () => {
   let denySecond: (() => void) | undefined;
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
@@ -2009,16 +2095,23 @@ it('skips an unreachable Module predecessor when its active wafer successor ends
   await wait(() => expect(Boolean(denySecond)).toBe(true));
   await act(async () => denySecond?.());
   await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
+  expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
   expect(timeReadout()).toBe(t1);
-  // One Ctrl+Z goes straight back to t0 without consuming a no-op Module step.
+  // Ctrl+Z undoes wafer W01 (revealing Module VTM1), then Module VTM1, then zoom back to t0.
   act(() => plot()?.focus());
+  ctrlZFromFocus();
+  expect(hasHighlight('Module VTM1')).toBe(true);
+  expect(timeReadout()).toBe(t1);
+  ctrlZFromFocus();
+  expect(hasHighlight('Module VTM1')).toBe(false);
+  expect(timeReadout()).toBe(t1);
   ctrlZFromFocus();
   expect(timeReadout()).toBe(t0);
 });
 
 it.each(['none', 'module', 'wafer'].flatMap(initial =>
   (['forbidden', 'changed'] as const).map(outcome => ({ initial, outcome })),
-))('ends every highlight when bars fail with $outcome starting from $initial', async ({ initial, outcome }) => {
+))('blocks menus on $outcome bars and keeps lines on changed starting from $initial', async ({ initial, outcome }) => {
   let failBars: (() => void) | undefined;
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
@@ -2038,7 +2131,7 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
   key('Enter');
   if (initial !== 'none') {
     const label = initial === 'module' ? 'Module VTM1' : 'wafer W01';
-    pressMcc('강조');
+    pressBarHighlightMenu();
     await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
     act(() => menuItem(`${label} 강조`)?.click());
     expect(hasHighlight(label)).toBe(true);
@@ -2048,9 +2141,9 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     await wait(() => expect(plot()).toBeNull());
   } else {
     await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
-    expect(hasHighlight('Module VTM1')).toBe(false);
-    expect(hasHighlight('wafer W01')).toBe(false);
-    expect(namedButton('강조')).toBeUndefined();
+    expect(hasHighlight('Module VTM1')).toBe(initial === 'module');
+    expect(hasHighlight('wafer W01')).toBe(initial === 'wafer');
+    expect(barHighlightMenuButton()).toBeUndefined();
   }
 });
 
@@ -2067,7 +2160,7 @@ it.each(['none', 'module', 'wafer'] as const)('keeps highlight and menu alive wh
   key('Enter');
   if (initial !== 'none') {
     const label = initial === 'module' ? 'Module VTM1' : 'wafer W01';
-    pressMcc('강조');
+    pressBarHighlightMenu();
     await wait(() => expect(Boolean(menuItem(`${label} 강조`))).toBe(true));
     act(() => menuItem(`${label} 강조`)?.click());
     expect(hasHighlight(label)).toBe(true);
@@ -2076,7 +2169,7 @@ it.each(['none', 'module', 'wafer'] as const)('keeps highlight and menu alive wh
   await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
   if (initial === 'module') expect(hasHighlight('Module VTM1')).toBe(true);
   if (initial === 'wafer') expect(hasHighlight('wafer W01')).toBe(true);
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   expect(menuItemDisabled('Module VTM1')?.disabled).toBe(false);
   expect(menuItemDisabled('wafer W01')?.disabled).toBe(false);
@@ -2107,8 +2200,8 @@ it('returns focus to the plot when Ctrl+Z removes a focused Retry button so a se
   act(() => menuItem('Lot L01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
   await act(async () => failSecond?.());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
-  const retry = namedButton('다시 시도');
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
+  const retry = namedButton('다시 읽기');
   act(() => retry?.focus());
   expect(document.activeElement === retry).toBe(true);
   ctrlZFromFocus();
@@ -2166,15 +2259,15 @@ it('returns focus to the plot when a focused Retry button disappears after succe
   act(() => menuItem('Lot L01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
   await act(async () => failSecond?.());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   recovered = true;
-  const retry = namedButton('다시 시도');
+  const retry = namedButton('다시 읽기');
   act(() => { retry?.focus(); retry?.click(); });
-  await wait(() => expect(namedButton('다시 시도')).toBeUndefined());
+  await wait(() => expect(namedButton('다시 읽기')).toBeUndefined());
   expect(document.activeElement === plot()).toBe(true);
 });
 
-it.each(['forbidden', 'changed'] as const)('returns focus to the plot when %s ends a highlight while Undo is focused', async outcome => {
+it.each(['forbidden', 'changed'] as const)('keeps focus on Remove when %s keeps the highlight line alive', async outcome => {
   let failSecond: (() => void) | undefined;
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
@@ -2195,12 +2288,18 @@ it.each(['forbidden', 'changed'] as const)('returns focus to the plot when %s en
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
-  const undo = namedButton('되돌리기');
-  act(() => undo?.focus());
-  expect(document.activeElement === undo).toBe(true);
+  const remove = namedButton('강조 지우기');
+  act(() => remove?.focus());
+  expect(document.activeElement === remove).toBe(true);
   await act(async () => failSecond?.());
-  await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
-  expect(document.activeElement === plot()).toBe(true);
+  if (outcome === 'forbidden') {
+    await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
+    expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
+  } else {
+    await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
+    expect(hasHighlight('wafer W01')).toBe(true);
+  }
+  expect(document.activeElement === namedButton('강조 지우기')).toBe(true);
 });
 
 it('keeps focus in another panel when wafer refusal ends a highlight', async () => {
@@ -2220,7 +2319,7 @@ it('keeps focus in another panel when wafer refusal ends a highlight', async () 
   act(() => plot()?.focus());
   key('ArrowRight');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
@@ -2324,6 +2423,166 @@ it('restarts a refused comparison from the chosen bar while the window of a clos
   expect(host.textContent).not.toContain('wafer를 볼 권한 없음');
 });
 
+it('C15: offers summary refresh in comparison-only refusal after chunk_version_changed and asks each wanted window once per retry', async () => {
+  let version = 'v1';
+  let linksMode: 'forbid' | 'changed' | 'ok' = 'forbid';
+  const linkReads: string[] = [];
+  let summaryReads = 0;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      summaryReads++;
+      const res = fixture(req);
+      const data = Array.isArray(res.data)
+        ? (res.data as MccSummaryRow[]).map(row => ({ ...row, version }))
+        : res.data;
+      return { ...res, data };
+    }
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      linkReads.push(`${from}@${(req.params as MccBarsParams).version}`);
+      if (linksMode === 'forbid') return answer('forbidden');
+      if (linksMode === 'changed') return { ...answer('error'), message: 'chunk_version_changed' };
+      return good(chunkLinks(from));
+    }
+    if (req.endpoint === 'mcc.lotVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+    return fixture(req);
+  }, [EQ], { basis: 'module', to: SHORT_TO });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  await openComparePanel();
+  await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+
+  // Retry returns chunk_version_changed: must issue exactly ONE link request, and offer «기간 요약 다시 읽기» the ordinary way in comparison.
+  linksMode = 'changed';
+  linkReads.length = 0;
+  const alertBox = () => host.querySelector('[role="alert"]');
+  const retryBtn = () => [...(alertBox()?.querySelectorAll('button') ?? [])].find(b => b.textContent === '다시 읽기');
+  await act(async () => retryBtn()?.click());
+  await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
+  expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
+  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
+  expect(linkReads).toHaveLength(1);
+
+  // Clicking «기간 요약 다시 읽기» reloads summary and recovers comparison.
+  version = 'v2';
+  linksMode = 'ok';
+  const summariesBefore = summaryReads;
+  await act(async () => namedButton('기간 요약 다시 읽기')?.click());
+  await wait(() => expect(summaryReads).toBeGreaterThan(summariesBefore));
+  await wait(() => expect(host.textContent).toContain('W01'));
+});
+
+it('C1: never shows a retained pre-refusal menu window until asked and answered again, asks nothing before Retry, and asks once on Retry', async () => {
+  const latest = '2026-09-25T10:00:00', oldest = '2026-09-25T09:00:00';
+  let oldestMode: 'forbid' | 'ok' = 'forbid';
+  let latestMode: 'ok' | 'hold' = 'ok';
+  let resolveLatest: (() => void) | undefined;
+  const linkRequests: string[] = [];
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      linkRequests.push(from);
+      if (from === oldest) return oldestMode === 'forbid' ? answer('forbidden') : good(chunkLinks(from));
+      if (from === latest && latestMode === 'hold') {
+        return new Promise(resolve => { resolveLatest = () => resolve(good(chunkLinks(from))); });
+      }
+      return good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Open latest (10:00) bar menu -> completes with W01, then close it.
+  act(() => plot()?.focus());
+  key('End');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  closeHighlightMenu();
+
+  // Move to oldest (09:00) bar menu -> refused, then close it.
+  act(() => plot()?.focus());
+  key('Home');
+  for (let frame = 0; frame < 30; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  key('ArrowLeft');
+  key('ContextMenu');
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  closeHighlightMenu();
+
+  // Between refusal and Retry, nothing is asked even if we wait frames.
+  linkRequests.length = 0;
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(linkRequests).toEqual([]);
+
+  // Retry: oldest is allowed; latest is NOT wanted while its menu is closed, so only 1 request (first window / notice window) is issued, ONCE.
+  oldestMode = 'ok';
+  latestMode = 'hold';
+  await act(async () => namedButton('다시 읽기')?.click());
+  await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
+  expect(linkRequests).toEqual([oldest]);
+
+  // Now reopen latest (10:00) bar menu: its pre-refusal data MUST NOT show until asked and answered in the new epoch!
+  act(() => plot()?.focus());
+  key('End');
+  for (let frame = 0; frame < 30; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  key('ContextMenu');
+  await wait(() => expect(Boolean(resolveLatest)).toBe(true));
+  expect(menuItem('wafer W01 강조')).toBeUndefined();
+  expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결 읽는 중');
+
+  // Once the new-epoch answer arrives, W01 appears.
+  await act(async () => resolveLatest?.());
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  closeHighlightMenu();
+});
+
+it('C1: ignores an old-epoch link answer arriving late after refusal and Retry', async () => {
+  const middle = '2026-09-25T09:30:00', latest = '2026-09-25T10:00:00';
+  let phase: 'initial' | 'retry' = 'initial';
+  let refuseMiddle: (() => void) | undefined;
+  let resolveOldLatest: (() => void) | undefined;
+  const retryResolvers: Array<() => void> = [];
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (phase === 'initial') {
+        if (from === middle) return new Promise(resolve => { refuseMiddle = () => resolve(answer('forbidden')); });
+        if (from === latest) return new Promise(resolve => { resolveOldLatest = () => resolve(good(chunkLinks(from))); });
+        return good(chunkLinks(from));
+      }
+      return new Promise(resolve => { retryResolvers.push(() => resolve(good(chunkLinks(from)))); });
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'wafer' });
+  await wait(() => expect(Boolean(refuseMiddle && resolveOldLatest)).toBe(true));
+
+  // Refuse 09:30 while 10:00 is still pending.
+  await act(async () => refuseMiddle?.());
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+
+  // Press Retry (new Kernel epoch), then deliver the OLD 10:00 answer -> ignored! 10:00 links must stay loading.
+  phase = 'retry';
+  await act(async () => namedButton('다시 읽기')?.click());
+  await wait(() => expect(retryResolvers.length).toBeGreaterThan(0));
+  await act(async () => resolveOldLatest?.());
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(plot()?.textContent).toContain('읽는 중');
+  act(() => plot()?.focus());
+  key('End');
+  key('ContextMenu');
+  expect(menuItem('wafer W01 강조')).toBeUndefined();
+  closeHighlightMenu();
+
+  // Delivering new-epoch answers completes wafer links and stops loading.
+  await act(async () => { retryResolvers.splice(0).forEach(resolve => resolve()); });
+  await wait(() => expect(plot()?.textContent).not.toContain('읽는 중'));
+});
+
 it('retries a refused Lot without asking again for the failed windows of an active wafer highlight', async () => {
   let recovered = false;
   let chosenWindow: string | undefined;
@@ -2344,10 +2603,10 @@ it('retries a refused Lot without asking again for the failed windows of an acti
   act(() => plot()?.focus());
   key('ArrowRight');
   key('Enter');
-  pressMcc('강조');
+  pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   await openComparePanel();
   await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
 
@@ -2362,7 +2621,7 @@ it('retries a refused Lot without asking again for the failed windows of an acti
   expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
 });
 
-it('leaves focus alone when the person left the highlight line before a refusal removed it', async () => {
+it('leaves focus alone when the person left the highlight line before a refusal hid it', async () => {
   let failSecond: (() => void) | undefined;
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
@@ -2380,10 +2639,10 @@ it('leaves focus alone when the person left the highlight line before a refusal 
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
-  const undo = namedButton('되돌리기');
-  act(() => undo?.focus());
+  const remove = namedButton('강조 지우기');
+  act(() => remove?.focus());
   // A press on a place that takes no focus.
-  act(() => undo?.blur());
+  act(() => remove?.blur());
   expect(document.activeElement === document.body).toBe(true);
   await act(async () => failSecond?.());
   await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
