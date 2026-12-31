@@ -66,6 +66,7 @@ export type HighlightWindowProps = {
   candidates: readonly HighlightCandidate[];
   waferDenied: boolean;
   retryingAccess?: boolean;
+  accessNeedsSummary?: boolean;
   visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
   visitsTooLarge: boolean;
   linksFailed?: boolean;
@@ -172,6 +173,20 @@ function AddNames({
   );
   const missing = left.filter(each => !each.fits.length).map(each => each.name);
   const several = left.filter(each => each.fits.length > 1);
+  const currentSeveralKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const { fits } of several) {
+      for (const candidate of fits) keys.add(candidateKey(candidate.target));
+    }
+    return keys;
+  }, [several]);
+  const activePicked = useMemo(() => {
+    const valid = new Set<string>();
+    for (const key of picked) {
+      if (currentSeveralKeys.has(key)) valid.add(key);
+    }
+    return valid;
+  }, [picked, currentSeveralKeys]);
   const hasTarget = (target: HighlightTarget) =>
     lines.some(({ line }) => line.target.field === target.field && line.target.value === target.value);
 
@@ -224,7 +239,7 @@ function AddNames({
     const targets: HighlightTarget[] = [];
     const done: string[] = [];
     for (const { name, fits } of several) {
-      const chosenTargets = fits.filter(c => picked.has(candidateKey(c.target))).map(c => c.target);
+      const chosenTargets = fits.filter(c => activePicked.has(candidateKey(c.target))).map(c => c.target);
       if (chosenTargets.length) {
         targets.push(...chosenTargets);
         done.push(name);
@@ -368,9 +383,9 @@ function AddNames({
               {fits.map(candidate => {
                 const key = candidateKey(candidate.target);
                 return <label key={key} className="flex cursor-pointer items-center gap-2 px-2 py-1 text-text-primary hover:bg-surface-row-hover">
-                  <Checkbox checked={picked.has(key)} onCheckedChange={on => {
+                  <Checkbox checked={activePicked.has(key)} onCheckedChange={on => {
                     onDraftChange(prev => {
-                      const next = new Set(prev.picked);
+                      const next = new Set([...prev.picked].filter(id => currentSeveralKeys.has(id)));
                       if (on === true) next.add(key); else next.delete(key);
                       return { ...prev, picked: next };
                     });
@@ -385,8 +400,8 @@ function AddNames({
           <Button type="button" size="toolbar" variant="ghost" onClick={() => drop(several.map(each => each.name))}>
             {m('highlightCancel')}
           </Button>
-          <Button type="button" size="toolbar" variant="secondary" disabled={!picked.size} onClick={pickSelected}>
-            {m('highlightAddSelected', { count: formatNumber(picked.size, lang) })}
+          <Button type="button" size="toolbar" variant="secondary" disabled={!activePicked.size} onClick={pickSelected}>
+            {m('highlightAddSelected', { count: formatNumber(activePicked.size, lang) })}
           </Button>
         </div>
       </div>
@@ -397,7 +412,7 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    draft, onDraftChange, lines, grey, candidates, waferDenied, retryingAccess = false,
+    draft, onDraftChange, lines, grey, candidates, waferDenied, retryingAccess = false, accessNeedsSummary = false,
     visitsStatus, visitsTooLarge, linksFailed = false, linksVersionChanged = false,
     onRetryVisits, onRetryLinks, onRefreshSummary, onRetryAccess,
     onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
@@ -408,23 +423,34 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const windowBoxRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number } | null>(null);
+  const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number; readonly orderKey: string } | null>(null);
   const pendingFocusAfterDelete = useRef<{ kind: 'line'; id: string } | { kind: 'search' } | null>(null);
   const recoverFocusAfterUndo = useRef(false);
 
   const ids = useMemo(() => lines.map(item => item.id), [lines]);
+  const currentOrderKey = ids.join('\0');
 
   const movedItem = movedNotice ? lines.find(entry => entry.id === movedNotice.id) : undefined;
-  const announcement = movedNotice && movedItem && movedItem.label !== null
-    ? m('highlightMoved', { label: movedItem.label, position: formatNumber(movedNotice.position, lang) })
+  const noticeStale = Boolean(
+    movedNotice && (!movedItem || movedItem.status === 'refused' || movedItem.label === null || movedNotice.orderKey !== currentOrderKey),
+  );
+  if (noticeStale) {
+    setMovedNotice(null);
+  }
+  const activeMovedNotice = noticeStale ? null : movedNotice;
+  const announcement = activeMovedNotice && movedItem && movedItem.label !== null
+    ? m('highlightMoved', { label: movedItem.label, position: formatNumber(activeMovedNotice.position, lang) })
     : '';
 
   const moveByIndex = useCallback((id: string, toIndex: number) => {
     const from = ids.indexOf(id);
     if (from < 0 || from === toIndex) return;
     const beforeId = toIndex > from ? (ids[toIndex + 1] ?? null) : (ids[toIndex] ?? null);
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(from, 1);
+    if (moved !== undefined) nextIds.splice(toIndex, 0, moved);
     onMove(id, beforeId);
-    setMovedNotice({ id, position: toIndex + 1 });
+    setMovedNotice({ id, position: toIndex + 1, orderKey: nextIds.join('\0') });
   }, [ids, onMove]);
 
   const reorder = useListReorder({ ids, onMove: moveByIndex });
@@ -577,9 +603,16 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       : m('highlightVisitsLoading')}
             </span>
             {isDeniedBanner ? (
-              <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRetryAccess}>
-                {m('retryWafer')}
-              </Button>
+              <span className="flex shrink-0 items-center gap-1">
+                <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRetryAccess}>
+                  {m('retryWafer')}
+                </Button>
+                {accessNeedsSummary && onRefreshSummary && (
+                  <Button type="button" size="toolbar" variant="outline" disabled={retryingAccess} onClick={onRefreshSummary}>
+                    {m('refreshSummary')}
+                  </Button>
+                )}
+              </span>
             ) : visitsStatus === 'visits-failed' && !visitsTooLarge ? (
               <Button type="button" size="toolbar" variant="outline" onClick={onRetryVisits}>{m('retryWafer')}</Button>
             ) : linksVersionChanged && onRefreshSummary ? (
@@ -647,12 +680,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
               {!isRefused && (
                 <span className="inline-flex shrink-0 items-center tabular-nums text-text-secondary">
-                  {item.status === 'reading' ? (
-                    <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
-                  ) : isFailedOrPartial && item.count === 0 ? (
-                    <span className="px-1 text-xs text-text-warning-label">{m('highlightPartial')}</span>
-                  ) : item.count === 0 ? (
-                    <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
+                  {item.count === 0 ? (
+                    item.status === 'reading' ? (
+                      <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
+                    ) : isFailedOrPartial ? (
+                      <span className="px-1 text-xs text-text-warning-label">{m('highlightPartial')}</span>
+                    ) : (
+                      <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
+                    )
                   ) : (
                     <>
                       <span className={cn('flex', item.position === null && quiet)}>
@@ -713,9 +748,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 </DropdownMenu>
               </span>
 
-              {(isRefused || subDetail || covered || (isFailedOrPartial && item.count > 0)) && (
+              {(isRefused || subDetail || covered || ((item.status === 'reading' || isFailedOrPartial) && item.count > 0)) && (
                 <span className="basis-full pb-0.5 pl-14 pr-2 leading-4">
                   {isRefused && <span aria-busy={retryingAccess || undefined} className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
+                  {item.status === 'reading' && item.count > 0 && <span className="block text-text-muted">{m('highlightLoading')}</span>}
                   {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
                   {subDetail && <span className="block text-text-muted">{subDetail}</span>}
                   {covered && <span data-covered className="block text-text-secondary">{covered}</span>}

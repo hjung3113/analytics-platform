@@ -2323,8 +2323,9 @@ it('asks a refused Lot comparison again from its own Retry only, not from the ti
   await wait(() => expect(lotReads).toBeGreaterThan(refusedReads));
 });
 
-it('restarts a refused comparison from the chosen bar while the window of a closed highlight menu stays refused', async () => {
+it('keeps a refused comparison masked while an owed window from a closed highlight menu stays refused, and opens once all owed windows succeed', async () => {
   let lotAllowed = false;
+  let menuAllowed = false;
   let chosenWindow: string | undefined;
   const reads: string[] = [];
   const lateRefusals: Array<() => void> = [];
@@ -2334,6 +2335,7 @@ it('restarts a refused comparison from the chosen bar while the window of a clos
       const from = (req.params as MccBarsParams).from;
       chosenWindow ??= from;
       if (from === chosenWindow) return good(chunkLinks(from));
+      if (menuAllowed) return good(chunkLinks(from));
       return lotAllowed ? new Promise(resolve => { lateRefusals.push(() => resolve(answer('forbidden'))); }) : answer('forbidden');
     }
     reads.push(req.endpoint);
@@ -2357,15 +2359,21 @@ it('restarts a refused comparison from the chosen bar while the window of a clos
 
   lotAllowed = true;
   reads.length = 0;
-  const comparisonRetry = [...host.querySelectorAll('button')]
+  const comparisonRetry = () => [...host.querySelectorAll('button')]
     .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
-  await act(async () => comparisonRetry?.click());
+  await act(async () => comparisonRetry()?.click());
+  // While the owed window from the menu refusal is still pending or refused, access stays refused.
+  await wait(() => expect(lateRefusals.length).toBeGreaterThan(0));
+  expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.');
+  await act(async () => lateRefusals.splice(0).forEach(refuse => refuse()));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.');
+
+  // Once the owed window also succeeds on retry, access opens and comparison restarts.
+  menuAllowed = true;
+  await act(async () => comparisonRetry()?.click());
   await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
   await wait(() => expect(reads).toEqual(expect.arrayContaining(['mcc.lotVisits', 'mcc.visitMotions'])));
-  // A refusal of the menu's window that still arrives belongs to a question nobody asks any more.
-  await act(async () => lateRefusals.forEach(refuse => refuse()));
-  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
-  expect(host.textContent).not.toContain('wafer를 볼 권한 없음');
 });
 
 it('retries a refused Lot without asking again for the failed windows of an active wafer highlight', async () => {

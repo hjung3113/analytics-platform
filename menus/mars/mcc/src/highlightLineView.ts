@@ -20,6 +20,7 @@ export type HighlightLineView = {
   /** Full display label (`${field} ${name}`), or null when not readable (refused). */
   readonly label: string | null;
   readonly status: HighlightLineStatus;
+  readonly match: HighlightMatch;
   readonly matches: readonly HighlightMatchedBar[];
   readonly count: number;
   /** 1-based position in `matches` of the bar the walk stands on, or null when that is no bar of this line. */
@@ -50,8 +51,9 @@ export type HighlightLineProjectionData = {
 };
 
 const EMPTY_MATCHES: readonly HighlightMatchedBar[] = [];
+const EMPTY_MATCH: HighlightMatch = { byChunk: new Map(), bars: EMPTY_MATCHES };
 
-/** Resolves a target's current name from authorized summary/visits by stable ID; falls back to stored name only while naming data is absent and nothing refuses it. */
+/** Resolves a target's current name from authorized summary/visits by stable ID; keeps the stored name when naming data is absent or the target is missing from a present answer, and returns null when refused. */
 export function resolveHighlightTargetName(
   target: HighlightTarget,
   modules: ReadonlyMap<string, MccSummary['modules'][number]>,
@@ -101,6 +103,7 @@ export function projectHighlightLine(
       name: null,
       label: null,
       status: 'refused',
+      match: EMPTY_MATCH,
       matches: EMPTY_MATCHES,
       count: 0,
       position: null,
@@ -117,14 +120,16 @@ export function projectHighlightLine(
   let barReadyCount = 0;
   let linkPending = false;
   let linkFailed = false;
+  let linkMissing = false;
   let linkReadyCount = 0;
 
   if (usesWafer) {
     if (data.visitsStatus === 'visits-failed' || data.waferLost.length > 0 || data.waferNeedsSummary) {
       linkFailed = true;
     }
-    if (!line.off && data.visitsStatus === 'loading') {
-      linkPending = true;
+    if (data.visitsStatus === 'loading') {
+      if (line.off) linkMissing = true;
+      else linkPending = true;
     }
   }
 
@@ -147,9 +152,9 @@ export function projectHighlightLine(
         } else if (!line.off) {
           // On-line awaits links for ready bar chunks unless visits already failed.
           if (data.visitsStatus !== 'visits-failed') linkPending = true;
-        } else if (rawLinkStatus === 'reading' || rawLinkStatus === 'waiting') {
-          // Off-line never says reading for a read nobody asked for.
-          linkPending = true;
+        } else {
+          // Completeness is a fact about the data: an off line with unread chunks is partial, never reading.
+          linkMissing = true;
         }
       }
     } else if (barStatus === 'failed') {
@@ -168,11 +173,14 @@ export function projectHighlightLine(
     status = 'reading';
   } else if (hasFailure) {
     status = hasSomeReady ? 'partial' : 'failed';
+  } else if (linkMissing) {
+    status = 'partial';
   } else {
     status = 'complete';
   }
 
-  const matches = match?.bars ?? EMPTY_MATCHES;
+  const resolvedMatch = match ?? EMPTY_MATCH;
+  const matches = resolvedMatch.bars;
   const count = matches.length;
   const isPlaced = (bar: HighlightMatchedBar) => bar.chunks.some(key => data.placements.has(key));
 
@@ -201,7 +209,6 @@ export function projectHighlightLine(
         const bar = matches[i];
         if (bar && bar.start > data.chosenStart && isPlaced(bar)) { nextBarId = bar.id; break; }
       }
-      if (!nextBarId) nextBarId = matches.find(isPlaced)?.id;
     } else {
       nextBarId = matches.find(isPlaced)?.id;
     }
@@ -214,6 +221,7 @@ export function projectHighlightLine(
     name,
     label,
     status,
+    match: resolvedMatch,
     matches,
     count,
     position,

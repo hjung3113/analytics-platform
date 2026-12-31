@@ -58,6 +58,8 @@ describe('projectHighlightLine (Rule 1)', () => {
     expect(resolveHighlightTargetName({ field: 'Module', value: 'm1', name: 'VTM1' }, modules, visits, false)).toBe('VTM1-UPDATED');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, visits, false)).toBe('W01-UPDATED');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, null, false)).toBe('W01');
+    expect(resolveHighlightTargetName({ field: 'Module', value: 'missing-mod', name: 'OLD_MOD' }, modules, visits, false)).toBe('OLD_MOD');
+    expect(resolveHighlightTargetName({ field: 'wafer', value: 'missing-visit', name: 'OLD_W' }, modules, visits, false)).toBe('OLD_W');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, visits, true)).toBeNull();
     expect(resolveHighlightTargetName({ field: 'Lot', value: 'L01', name: 'L01' }, modules, null, true)).toBeNull();
   });
@@ -89,14 +91,14 @@ describe('projectHighlightLine (Rule 1)', () => {
     const lotLineOff = makeLine({ field: 'Lot', value: 'L01', name: 'L01' }, true);
     const bar: HighlightMatchedBar = { id: 'b1', start: 100, chunks: ['c1'] };
 
-    // Off line with c1 already read and c2 never requested -> keeps count, status complete (not reading!)
+    // Off line with c1 already read and c2 never requested -> keeps count, status partial (not reading, not complete!)
     const offView = projectHighlightLine(lotLineOff, makeMatch([bar]), baseData({
       chunkKeys: ['c1', 'c2'],
       parts: new Map([['c1', readyBarPart], ['c2', readyBarPart]]),
       waferChunks: new Map([['c1', readyWaferChunk]]),
       waferLinkStatuses: new Map([['c1', 'ready']]),
     }));
-    expect(offView.status).toBe('complete');
+    expect(offView.status).toBe('partial');
     expect(offView.count).toBe(1);
 
     // On line with c2 not yet read -> reading
@@ -196,8 +198,7 @@ describe('projectHighlightLine (Rule 1)', () => {
           expect(viewOn.position).toBeNull();
           if (chosenStart !== undefined) {
             const expectedPrev = [...bars].reverse().find(b => b.start < chosenStart && isPlaced(b.id))?.id;
-            const after = bars.find(b => b.start > chosenStart && isPlaced(b.id))?.id;
-            const expectedNext = after ?? bars.find(b => isPlaced(b.id))?.id;
+            const expectedNext = bars.find(b => b.start > chosenStart && isPlaced(b.id))?.id;
             expect(viewOn.previousBarId).toBe(expectedPrev);
             expect(viewOn.nextBarId).toBe(expectedNext);
           } else {
@@ -207,5 +208,33 @@ describe('projectHighlightLine (Rule 1)', () => {
         }
       },
     ), { numRuns: 100 });
+  });
+
+  it('C8 probe: marks an off wafer line with half of its link chunks unrequested as partial without reading', () => {
+    const lotLineOff = makeLine({ field: 'Lot', value: 'L01', name: 'L01' }, true);
+    const bar: HighlightMatchedBar = { id: 'b1', start: 100, chunks: ['c1'] };
+    const offHalf = projectHighlightLine(lotLineOff, makeMatch([bar]), baseData({
+      chunkKeys: ['c1', 'c2'],
+      parts: new Map([['c1', readyBarPart], ['c2', readyBarPart]]),
+      waferChunks: new Map([['c1', readyWaferChunk]]),
+      waferLinkStatuses: new Map([['c1', 'ready']]),
+    }));
+    expect(offHalf.status).toBe('partial');
+    expect(offHalf.count).toBe(1);
+  });
+
+  it('C9 probe: does not wrap nextBarId to the first match when a nonmatching chosen bar is past every match', () => {
+    const bars: HighlightMatchedBar[] = [
+      { id: 'b1', start: 100, chunks: ['c1'] },
+      { id: 'b2', start: 200, chunks: ['c1'] },
+    ];
+    const view = projectHighlightLine(
+      makeLine({ field: 'Module', value: 'm1', name: 'VTM1' }),
+      makeMatch(bars),
+      baseData({ selectedBarId: 'other-late', chosenStart: 300 }),
+    );
+    expect(view.position).toBeNull();
+    expect(view.previousBarId).toBe('b2');
+    expect(view.nextBarId).toBeUndefined();
   });
 });

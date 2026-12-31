@@ -1,10 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { TimelineChunk, TimelinePaint, TimelineView } from '@ap/components';
+import type { TimelineChunk, TimelineView } from '@ap/components';
 import {
-  highlightUsesWaferData, matchHighlightChunks, paintHighlights, waferTargetId,
-  type HighlightChunkRawMatch, type HighlightMatch, type HighlightTarget, type PaintHighlightLine,
+  highlightUsesWaferData, matchHighlightChunks, waferTargetId,
+  type HighlightChunkRawMatch, type HighlightMatch, type HighlightTarget,
 } from './barHighlight';
-import { resolveHighlightTargetName } from './highlightLineView';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
 import type { MccWaferVisits } from './waferLinks';
@@ -96,17 +95,13 @@ export function useHighlightList(view: TimelineView) {
   return { list, add, addMany, move, recolor, setOff, remove, setGrey };
 }
 
-export function useHighlightPaint(
-  list: HighlightList,
-  base: TimelinePaint,
+export function useHighlightMatcher(
   chunks: readonly TimelineChunk[],
   parts: ReadonlyMap<string, MccChunkPart> | undefined,
   kinds: MccSummary['kinds'],
-  modules: ReadonlyMap<string, MccSummary['modules'][number]>,
   visits: MccWaferVisits | null,
   waferChunks: ReadonlyMap<string, WaferLinkState>,
   waferDenied: boolean,
-  greyLabel = '',
 ) {
   const barMatchCache = useMemo(
     () => new Map<string, HighlightMatch>(),
@@ -128,7 +123,7 @@ export function useHighlightPaint(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- per-chunk wafer cache survives new chunks arriving for the same visit list
     [visits, waferDenied],
   );
-  const getLineMatch = useCallback((line: HighlightLine): HighlightMatch => {
+  return useCallback((line: HighlightLine): HighlightMatch => {
     const { field, value } = line.target;
     const key = `${field}\0${value}`;
     const usesWafer = highlightUsesWaferData(field);
@@ -179,25 +174,4 @@ export function useHighlightPaint(
     cache.set(key, match);
     return match;
   }, [barMatchCache, waferMatchCache, perChunkBarCache, perChunkWaferCache, chunks, parts, kinds, visits, waferChunks]);
-
-  const painted = useMemo(() => {
-    if (!list.lines.length && !list.grey) return undefined;
-    const paintLines: PaintHighlightLine[] = [];
-    for (const line of list.lines) {
-      if (highlightUsesWaferData(line.target.field) && waferDenied) continue;
-      const name = resolveHighlightTargetName(line.target, modules, visits, waferDenied);
-      if (name === null) continue;
-      paintLines.push({
-        id: line.id,
-        label: `${line.target.field} ${name}`,
-        color: line.color,
-        off: line.off,
-        match: getLineMatch(line),
-      });
-    }
-    if (!paintLines.some(line => !line.off) && !list.grey) return undefined;
-    return paintHighlights(base, paintLines, list.grey, greyLabel);
-  }, [list, waferDenied, modules, visits, getLineMatch, base, greyLabel]);
-
-  return { painted, getLineMatch };
 }

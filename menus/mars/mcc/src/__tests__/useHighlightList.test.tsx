@@ -20,7 +20,8 @@ import {
   type HighlightColor,
   type HighlightList,
 } from '../highlightList';
-import { useHighlightList, useHighlightPaint } from '../useHighlightList';
+import { useHighlightList, useHighlightMatcher } from '../useHighlightList';
+import { projectHighlightLine } from '../highlightLineView';
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 
@@ -350,7 +351,33 @@ describe('useHighlightList', () => {
     let api!: HookApi;
     function Probe({ currentChunks }: { currentChunks: readonly TimelineChunk[] }) {
       api = useHighlightList(view);
-      useHighlightPaint(api.list, base, currentChunks, parts, kinds, new Map(), null, waferChunks, false);
+      const getLineMatch = useHighlightMatcher(currentChunks, parts, kinds, null, waferChunks, false);
+      const views = api.list.lines.map(line => projectHighlightLine(line, getLineMatch(line), {
+        chunkKeys: currentChunks.map(c => c.key),
+        modules: new Map(),
+        parts,
+        barsFailed: false,
+        visits: null,
+        visitsStatus: 'ready',
+        waferDenied: false,
+        waferChunks,
+        waferLost: [],
+        waferNeedsSummary: false,
+        placements: new Map(),
+        selectedBarId: null,
+        chosenStart: undefined,
+      }));
+      barHighlight.paintHighlights(
+        base,
+        views.filter(v => v.status !== 'refused' && v.label !== null).map(v => ({
+          id: v.id,
+          label: v.label!,
+          color: v.line.color,
+          off: v.line.off,
+          match: v.match,
+        })),
+        api.list.grey,
+      );
       return null;
     }
     act(() => { root.render(createElement(Probe, { currentChunks: chunks })); });

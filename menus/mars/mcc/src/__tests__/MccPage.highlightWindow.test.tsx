@@ -875,4 +875,123 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     act(() => retryBtn?.click());
     await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
   });
+
+  it('C2 probe: undoing a reorder while refused does not replay the old move announcement after recovery', async () => {
+    let linksMode: 'defer' | 'ok' = 'defer';
+    let resolveForbid: (() => void) | undefined;
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        if (linksMode === 'defer') return new Promise(resolve => { resolveForbid = () => resolve(answer('forbidden')); });
+        return good(packLinks((req.params as MccBarsParams).from));
+      }
+      return undefined;
+    });
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    // Reorder L398 to top -> live region announces it
+    const lotRow = ruleRows().find(r => r.dataset.rule === 'Lot L398')!;
+    act(() => {
+      lotRow.focus();
+      lotRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    });
+    const live = floatingWindow()?.querySelector('[role="status"][aria-live="polite"]');
+    expect(live?.textContent).toContain('Lot L398');
+
+    // Links refused
+    await act(async () => resolveForbid?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(live?.textContent ?? '').not.toContain('L398');
+
+    // Undo the reorder while refused -> order reverts
+    const refusedRow = ruleRows().find(r => r.dataset.rule === 'Lot')!;
+    act(() => {
+      refusedRow.focus();
+      refusedRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Lot']);
+
+    // Retry succeeds -> list stays in undone order AND live region MUST NOT replay the old move!
+    linksMode = 'ok';
+    const retryBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.includes('다시 읽기'));
+    act(() => retryBtn?.click());
+    await wait(() => expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Lot L398']));
+    expect(live?.textContent ?? '').toBe('');
+  });
+
+  it('N1 probe: replacing a checked same-name choice on refresh disables Add and shows 0 selected', async () => {
+    let visitsList: MccWaferVisitRow[] = defaultVisits;
+    let version = 'v1';
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(visitsList));
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      return baseFixture(req, version);
+    }, { reload: true });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'W03');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')).toBeTruthy());
+
+    // Check the first W03 choice (v2, L398)
+    const checkboxesBefore = [...(floatingWindow()?.querySelectorAll<HTMLButtonElement>('[data-several] [role="checkbox"]') ?? [])];
+    expect(checkboxesBefore).toHaveLength(2);
+    act(() => checkboxesBefore[0]?.click());
+    const addSelectedBtn = () => [...(floatingWindow()?.querySelectorAll('button') ?? [])]
+      .find(b => b.textContent?.includes('선택한')) as HTMLButtonElement | undefined;
+    expect(addSelectedBtn()?.disabled).toBe(false);
+    expect(addSelectedBtn()?.textContent).toContain('1');
+
+    // Refresh replaces v2 (L398) with v4 (L400), keeping two W03 choices
+    visitsList = [
+      defaultVisits[0]!,
+      { visitId: 'v4', waferName: 'W03', lotId: 'L400', enteredAt: wallClockEpochMs('2026-09-25T09:03:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      defaultVisits[2]!,
+    ];
+    version = 'v2';
+    const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
+    act(() => reloadBtn?.click());
+    await wait(() => expect(floatingWindow()?.querySelector('[data-several]')?.textContent).toContain('L400'));
+
+    const checkboxesAfter = [...(floatingWindow()?.querySelectorAll<HTMLButtonElement>('[data-several] [role="checkbox"]') ?? [])];
+    expect(checkboxesAfter.every(cb => cb.getAttribute('data-state') !== 'checked')).toBe(true);
+    expect(addSelectedBtn()?.disabled).toBe(true);
+    expect(addSelectedBtn()?.textContent).toContain('0');
+  });
+
+  it('C8 probe: off wafer line with only half of link chunks read shows partial count without reading or retry', async () => {
+    let holdSecond: (() => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits());
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = (req.params as MccBarsParams).from;
+        if (from === '2026-09-25T09:30:00') return new Promise(() => { holdSecond = () => {}; });
+        return good(packLinks(from));
+      }
+      return baseFixture(req);
+    }, { to: '2026-09-25T10:00:00' });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    // Wait for first chunk links to settle while second chunk stays pending
+    await wait(() => expect(Boolean(holdSecond)).toBe(true));
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+
+    // Turn off L398 while 09:30 is still unread -> must show count so far + «일부를 읽지 못함», without «읽는 중» and without retry
+    const eyeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    act(() => eyeBtn?.click());
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('일부를 읽지 못함'));
+    expect(ruleRows()[0]?.textContent).toContain('3건');
+    expect(ruleRows()[0]?.textContent).not.toContain('읽는 중');
+    expect([...(floatingWindow()?.querySelectorAll('button') ?? [])].some(b => b.textContent?.includes('다시 읽기'))).toBe(false);
+  });
 });

@@ -5,6 +5,7 @@ import { useEndpointRefreshEpoch, usePlatformSelector, useProtectedChunks, useSc
 import { mcc } from './endpoints';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
+import { requiredWaferReads, type WaferAccessEvent, type WaferAccessState } from './waferAccess';
 import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, type WaferChunk, type WaferLinkState } from './waferRows';
 import type { useCompareVisits } from './compare/useCompareReads';
 
@@ -22,14 +23,6 @@ export function useWaferReadIdentity(revision: string) {
   return JSON.stringify([revision, scope, refresh, serializeGlobal(global)]);
 }
 
-type RefusalLatch = {
-  readonly identity: string;
-  readonly response: ApiResponse<ColumnarRows>;
-  readonly visitsRefused: boolean;
-  readonly linksRefused: boolean;
-  readonly retrying: boolean;
-};
-
 export function useWaferRows(
   enabled: boolean,
   summary: MccSummary,
@@ -39,6 +32,8 @@ export function useWaferRows(
   lang: 'ko' | 'en',
   identity: string,
   domain: readonly [number, number],
+  access: WaferAccessState,
+  dispatchAccess: (event: WaferAccessEvent) => void,
   choice?: string,
   anchor?: string,
   menu?: string,
@@ -46,21 +41,25 @@ export function useWaferRows(
 ) {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
-  const [refusal, setRefusal] = useState<RefusalLatch | null>(null);
+  const linkEpoch = access.epoch;
+
   const keep = completed?.identity === identity ? completed.keys : noKeys;
-  const activeRefusal = refusal?.identity === identity ? refusal : null;
+  const summaryKeys = useMemo(() => summary.chunks.map(chunk => chunk.key), [summary.chunks]);
+  const required = useMemo(() => requiredWaferReads(access, summaryKeys), [access, summaryKeys]);
   const liveVisitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
-  const visitsBlocked = Boolean(liveVisitDenial || activeRefusal?.visitsRefused);
+  const visitsBlocked = Boolean(liveVisitDenial || required.visits);
   const descriptors = useMemo(() => {
     if (visitsBlocked) return [];
-    const selected = summary.chunks.filter(
-      ({ key }) => enabled || key === choice || key === anchor || key === menu || linkedHighlight || keep.includes(key),
+    const owedSet = new Set(required.links);
+    const needed = summary.chunks.filter(
+      ({ key }) => owedSet.has(key) || enabled || key === choice || key === anchor || key === menu || linkedHighlight || keep.includes(key),
     );
-    const needed = selected.length > 0 || !(activeRefusal?.linksRefused && activeRefusal.retrying)
-      ? selected
-      : summary.chunks.slice(0, 1);
-    return needed.map(({ key, params }) => ({ key, params, readId: JSON.stringify([identity, key, attempts.get(key) ?? 0]) }));
-  }, [visitsBlocked, summary.chunks, enabled, choice, anchor, menu, linkedHighlight, keep, activeRefusal?.linksRefused, activeRefusal?.retrying, attempts, identity]);
+    return needed.map(({ key, params }) => ({
+      key,
+      params,
+      readId: JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]),
+    }));
+  }, [visitsBlocked, required.links, summary.chunks, enabled, choice, anchor, menu, linkedHighlight, keep, attempts, identity, linkEpoch]);
   const linkRead = useProtectedChunks(mcc.waferLinks, {
     chunks: descriptors.map(({ readId: key, params }) => ({ key, params })), first, decode: data => data, empty: emptyColumns,
     alsoInvalidatedBy: [mcc.summary.id],
@@ -79,46 +78,69 @@ export function useWaferRows(
     .map(([key]) => key)), [linkParts]);
   const liveLinkDenial = linkRead.status === 'denied' ? linkRead.response : undefined;
 
-  let nextRefusal: RefusalLatch | null = activeRefusal;
-  const liveDenial = liveVisitDenial ?? liveLinkDenial;
-  if (liveDenial) {
-    const visitsRefused = (activeRefusal?.visitsRefused ?? false) || Boolean(liveVisitDenial);
-    const linksRefused = (activeRefusal?.linksRefused ?? false) || Boolean(liveLinkDenial);
-    if (
-      !activeRefusal
-      || activeRefusal.response !== liveDenial
-      || activeRefusal.visitsRefused !== visitsRefused
-      || activeRefusal.linksRefused !== linksRefused
-      || activeRefusal.retrying
-    ) {
-      nextRefusal = { identity, response: liveDenial, visitsRefused, linksRefused, retrying: false };
-    }
-  } else if (activeRefusal?.retrying) {
-    const visitsPending = visits.read.status === 'loading';
-    const visitsConfirmed = visits.read.status === 'answered';
-    const linksPending = !activeRefusal.visitsRefused && descriptors.length > 0 && linkRead.status === 'open'
-      && descriptors.some(({ key }) => {
-        const s = linkParts.get(key)?.status;
-        return !s || s === 'waiting' || s === 'reading';
-      });
-    const linksConfirmed = !activeRefusal.linksRefused || (
-      linkRead.status === 'open'
-      && descriptors.length > 0
-      && !linksPending
-      && descriptors.some(({ key }) => linkParts.get(key)?.status === 'ready')
-    );
-    if (activeRefusal.visitsRefused && visitsConfirmed && activeRefusal.linksRefused) {
-      nextRefusal = { ...activeRefusal, visitsRefused: false, retrying: true };
-    } else if (!visitsPending && !linksPending) {
-      nextRefusal = visitsConfirmed && linksConfirmed ? null : { ...activeRefusal, retrying: false };
-    }
-  }
-  if (nextRefusal !== refusal && (nextRefusal !== null || activeRefusal !== null)) {
-    setRefusal(nextRefusal);
-  }
+  const lastVisitDenialRef = useRef<ApiResponse<ColumnarRows> | undefined>(undefined);
+  const lastLinkDenialRef = useRef<ApiResponse<ColumnarRows> | undefined>(undefined);
 
-  const denied: ApiResponse<ColumnarRows> | undefined = nextRefusal?.response ?? liveVisitDenial ?? liveLinkDenial;
-  const retryingAccess = Boolean(nextRefusal?.retrying);
+  // An answer that is too large to send was let through: only the access is in question here.
+  const visitsLetThrough = (visits.read.status === 'answered' && visits.visits !== null)
+    || (visits.read.status === 'error' && visits.read.response.outcome === 'too_large');
+  useLayoutEffect(() => {
+    if (liveVisitDenial) {
+      if (lastVisitDenialRef.current !== liveVisitDenial) {
+        lastVisitDenialRef.current = liveVisitDenial;
+        dispatchAccess({ type: 'refuse-visits', response: liveVisitDenial });
+      }
+      return;
+    }
+    lastVisitDenialRef.current = undefined;
+
+    if (liveLinkDenial) {
+      if (lastLinkDenialRef.current !== liveLinkDenial) {
+        lastLinkDenialRef.current = liveLinkDenial;
+        const askedKeys = descriptors.length > 0 ? descriptors.map(d => d.key) : summaryKeys.slice(0, 1);
+        dispatchAccess({ type: 'refuse-links', response: liveLinkDenial, askedKeys });
+      } else if (access.status === 'refused' && access.awaiting && !access.visitsOwed) {
+        linkRead.retry();
+      }
+      return;
+    }
+    lastLinkDenialRef.current = undefined;
+
+    if (access.status !== 'refused') return;
+
+    if (access.visitsOwed) {
+      if (visitsLetThrough) {
+        dispatchAccess({ type: 'answer-visits', summaryKeys });
+      } else if (visits.read.status === 'error' || (visits.read.status === 'answered' && visits.visits === null)) {
+        dispatchAccess({ type: 'fail-visits' });
+      }
+      return;
+    }
+
+    if (linkRead.status === 'open') {
+      for (const { key } of descriptors) {
+        const part = linkParts.get(key);
+        if (part?.status === 'ready' || (part?.status === 'failed' && part.response.outcome === 'too_large')) {
+          dispatchAccess({ type: 'answer-link', key, summaryKeys });
+        } else if (part?.status === 'failed') {
+          dispatchAccess({
+            type: 'fail-link',
+            key,
+            versionChanged: part.response.message === 'chunk_version_changed',
+            summaryKeys,
+          });
+        }
+      }
+    }
+  }, [
+    liveVisitDenial, liveLinkDenial, access, dispatchAccess, descriptors, summaryKeys,
+    visits.read.status, visits.visits, visitsLetThrough, linkRead, linkParts,
+  ]);
+
+  const denied: ApiResponse<ColumnarRows> | undefined =
+    (access.status === 'refused' ? access.response : undefined) ?? liveVisitDenial ?? liveLinkDenial;
+  const retryingAccess = access.status === 'refused' && access.awaiting;
+  const accessNeedsSummary = access.status === 'refused' && access.needsSummaryRefresh;
   // Keep the descriptors of completed reads under the same identity. The kernel owns their results.
   const readKeys = denied ? noKeys : descriptors.filter(({ key }) => {
     const status = linkParts.get(key)?.status;
@@ -176,7 +198,7 @@ export function useWaferRows(
     const reread: string[] = [];
     for (const key of keys) {
       if (versionChanged.has(key)) continue;
-      const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
+      const id = JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
       if (part?.status === 'failed' && part.response.outcome !== 'too_large') linkRead.retry(id);
       else reread.push(key);
@@ -195,25 +217,17 @@ export function useWaferRows(
     if (joined === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
     // Only this hook knows that a good answer does not join. Whether a failure may be asked again is the read's own, current state.
     if (joined === 'missing-visit' || joined === 'links-failed') retry([key]);
-    else linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
+    else linkRead.retry(JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]));
   };
   const retryAccess = () => {
-    if (denied) {
-      setRefusal(current => {
-        const base: RefusalLatch = current?.identity === identity ? current : {
-          identity,
-          response: denied,
-          visitsRefused: Boolean(liveVisitDenial),
-          linksRefused: Boolean(liveLinkDenial),
-          retrying: false,
-        };
-        return { ...base, retrying: true };
-      });
-    }
-    linkRead.retry();
+    dispatchAccess({ type: 'retry' });
+    const visitsNeedRetry = access.status === 'refused' ? access.visitsOwed : Boolean(liveVisitDenial);
     visits.read.retry();
+    if (!visitsNeedRetry) {
+      linkRead.retry();
+    }
   };
-  return { ...picture, model, denied, retryingAccess, linkParts, versionChanged, retry, retryWindow, retryAccess };
+  return { ...picture, model, denied, retryingAccess, accessNeedsSummary, linkParts, versionChanged, retry, retryWindow, retryAccess };
 }
 
 export function useWaferStart(

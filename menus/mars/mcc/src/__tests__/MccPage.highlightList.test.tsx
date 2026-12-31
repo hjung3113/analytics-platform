@@ -768,3 +768,313 @@ it('C12: disables new targets with limit reason in bar menu at 50 lines while ke
   act(() => workItem?.click());
   await wait(() => expect(workRow?.getAttribute('aria-label')).not.toContain('꺼짐'));
 });
+
+it('C1 probe 1: stays masked on same-query refresh with visits held across closed and opened surfaces (including bar menu and tooltip)', async () => {
+  type Deferred = (res: MenuQueryResponse<unknown>) => void;
+  let visitsMode: 'ok' | 'forbid' | 'defer' = 'ok';
+  let summaryVersion = 'v1';
+  const pendingVisits: Deferred[] = [];
+
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') {
+      if (visitsMode === 'forbid') return answer('forbidden');
+      if (visitsMode === 'defer') return new Promise(resolve => { pendingVisits.push(resolve); });
+      return good(visitRows());
+    }
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return twoBarFixture(req, summaryVersion);
+  }, { to: SHORT_TO, basis: 'module', reload: true });
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Select a bar so bar menu and selection description (tooltip/summary) are testable, and add Lot L01 while readable
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+
+  // Refresh 1: visits returns forbidden -> check closed and opened surfaces (window, bar menu, selection description/tooltip)
+  visitsMode = 'forbid';
+  summaryVersion = 'v2';
+  pressMcc('Refresh fixture summary');
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
+  expect(host.textContent).not.toContain('L01');
+  expect(host.textContent).not.toContain('W01');
+  expect(host.textContent).toContain('wafer를 볼 권한 없음');
+
+  // Refresh 2 (same query): hold the new visits reply! Must stay refused across ALL surfaces
+  visitsMode = 'defer';
+  summaryVersion = 'v3';
+  paintedPixels = [];
+  pressMcc('Refresh fixture summary');
+  await wait(() => expect(pendingVisits.length).toBeGreaterThan(0));
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+
+  expect(host.textContent).not.toContain('L01');
+  expect(host.textContent).not.toContain('W01');
+  expect(host.textContent).toContain('wafer를 볼 권한 없음');
+  expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
+  expect(countRgbPixels(HL_RGB[1]!)).toBe(0);
+  // Check bar menu while visits held: wafer and Lot items must be disabled with refusal reason, no names leaked
+  const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
+    .find(el => el.textContent?.trim() === '강조');
+  act(() => barMenuButton?.click());
+  const menuText = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent).join(' ');
+  expect(menuText).not.toContain('L01');
+  expect(menuText).not.toContain('W01');
+  expect(menuText).toContain('wafer를 볼 권한 없음');
+  act(() => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+
+  // Deliver the held visits reply -> access opens and surfaces restore (legend, summary, selection description, bar menu)
+  visitsMode = 'ok';
+  await act(async () => { pendingVisits.splice(0).forEach(r => r(good(visitRows()))); });
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+  expect(hasHighlight('Lot L01')).toBe(true);
+  expect(host.textContent).toContain('W01');
+  act(() => barMenuButton?.click());
+  const restoredMenuText = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent).join(' ');
+  expect(restoredMenuText).toContain('wafer W01 강조');
+  expect(restoredMenuText).toContain('Lot L01 강조');
+  act(() => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+});
+
+it('C1 probe 2: turning off the only Lot mid-retry does not let another chunk settle the refused chunk', async () => {
+  type Deferred = { from: string; resolve: (res: MenuQueryResponse<unknown>) => void };
+  let phase: 'initial' | 'defer' = 'initial';
+  const pendingLinks: Deferred[] = [];
+
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (phase === 'defer') return new Promise(resolve => { pendingLinks.push({ from, resolve }); });
+      if (from === '2026-09-25T09:30:00') return new Promise(resolve => { pendingLinks.push({ from, resolve }); });
+      return good(chunkLinks(from));
+    }
+    return twoBarFixture(req);
+  }, { to: TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(pendingLinks.some(p => p.from === '2026-09-25T09:30:00')).toBe(true));
+
+  // Refuse 09:30 links
+  phase = 'defer';
+  await act(async () => { pendingLinks.splice(0).forEach(p => p.resolve(answer('forbidden'))); });
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
+
+  // Begin Retry while deferring all links
+  const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+    .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
+  expect(retryBtn).toBeTruthy();
+  act(() => retryBtn?.click());
+  await wait(() => expect(pendingLinks.some(p => p.from === '2026-09-25T09:00:00')).toBe(true));
+
+  // Turn off the only Lot while retry is pending
+  const lotRow = host.querySelector<HTMLElement>('li[data-rule-id]');
+  act(() => lotRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')?.click());
+
+  // Answer ONLY 09:00 (not 09:30!) -> must stay masked!
+  await act(async () => {
+    const rest: Deferred[] = [];
+    for (const p of pendingLinks.splice(0)) {
+      if (p.from === '2026-09-25T09:00:00') p.resolve(good(chunkLinks(p.from)));
+      else rest.push(p);
+    }
+    pendingLinks.push(...rest);
+  });
+  await act(async () => { vi.advanceTimersToNextFrame(); });
+  expect(host.textContent).not.toContain('L01');
+  expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음');
+
+  // Now answer remaining owed windows (including 09:30) -> access opens!
+  await wait(() => expect(pendingLinks.length).toBeGreaterThan(0));
+  while (pendingLinks.length > 0) {
+    await act(async () => {
+      for (const p of pendingLinks.splice(0)) p.resolve(good(chunkLinks(p.from)));
+      vi.advanceTimersToNextFrame();
+    });
+  }
+  await wait(() => expect(host.textContent).toContain('Lot L01'));
+});
+
+it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed during retry and settles after refresh', async () => {
+  let summaryVersion = 'v1';
+  let linksMode: 'forbid-second' | 'version-changed' | 'ok' = 'forbid-second';
+  let resolveForbid: (() => void) | undefined;
+
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (linksMode === 'forbid-second' && from === '2026-09-25T09:30:00') {
+        return new Promise(resolve => { resolveForbid = () => resolve(answer('forbidden')); });
+      }
+      if (linksMode === 'version-changed' && from === '2026-09-25T09:30:00') {
+        return { ...answer('error'), message: 'chunk_version_changed' };
+      }
+      return good(chunkLinks(from));
+    }
+    return twoBarFixture(req, summaryVersion);
+  }, { to: TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(Boolean(resolveForbid)).toBe(true));
+
+  // Refuse 09:30 links
+  linksMode = 'version-changed';
+  await act(async () => resolveForbid?.());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
+
+  // Retry gets chunk_version_changed -> must stay refused AND offer «기간 요약 다시 읽기» beside the refusal
+  const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+    .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
+  act(() => retryBtn?.click());
+  await wait(() => {
+    const refreshBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+      .find(b => b.textContent?.includes('기간 요약 다시 읽기'));
+    expect(Boolean(refreshBtn)).toBe(true);
+  });
+  expect(host.textContent).not.toContain('L01');
+
+  // Clicking «기간 요약 다시 읽기» refreshes summary and settles the refusal
+  summaryVersion = 'v2';
+  linksMode = 'ok';
+  const refreshBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+    .find(b => b.textContent?.includes('기간 요약 다시 읽기')) as HTMLButtonElement | undefined;
+  act(() => refreshBtn?.click());
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+  expect(hasHighlight('Lot L01')).toBe(true);
+});
+
+it('opens again when an owed window is let through but too large to send', async () => {
+  let summaryVersion = 'v1';
+  let linksMode: 'forbid-second' | 'too-large' = 'forbid-second';
+  let resolveForbid: (() => void) | undefined;
+
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      if (linksMode === 'forbid-second' && from === '2026-09-25T09:30:00') {
+        return new Promise(resolve => { resolveForbid = () => resolve(answer('forbidden')); });
+      }
+      if (linksMode === 'too-large' && from === '2026-09-25T09:30:00') {
+        return answer('too_large');
+      }
+      return good(chunkLinks(from));
+    }
+    return twoBarFixture(req, summaryVersion);
+  }, { to: TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(Boolean(resolveForbid)).toBe(true));
+
+  // Refuse 09:30 links
+  linksMode = 'too-large';
+  await act(async () => resolveForbid?.());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
+
+  const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+    .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
+  act(() => retryBtn?.click());
+  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
+  expect(host.querySelector('[data-floating-window]')?.textContent).toContain('일부를 읽지 못함');
+  expect(host.textContent).not.toContain('볼 권한 없음');
+});
+
+it('C9 probe 4: Escape after stepping from a bar-menu start clears the start instead of resurrecting 1/2', async () => {
+  load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
+    ? twoBarFixture(req) : answer('empty'));
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Focus first bar WITHOUT selecting it, open bar menu via ContextMenu, add Module VTM1
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
+  act(() => menuItem('Module VTM1 강조')?.click());
+  await wait(() => expect(hasHighlight('Module VTM1')).toBe(true));
+
+  const summaryNext = namedButton('다음 강조 막대') as HTMLButtonElement | undefined;
+  expect(summaryNext?.previousElementSibling?.textContent?.trim()).toBe('1/2');
+
+  // Step Next -> 2/2 (selects bar 2)
+  act(() => summaryNext?.click());
+  await wait(() => expect(summaryNext?.previousElementSibling?.textContent?.trim()).toBe('2/2'));
+
+  // Press Escape on plot -> clears selection AND must NOT resurrect 1/2!
+  act(() => plot()?.focus());
+  key('Escape');
+  // No place is shown, and the count stands once, in the line's own text.
+  await wait(() => expect(summaryNext?.previousElementSibling?.getAttribute('aria-label')).toBe('이전 강조 막대'));
+  expect(summaryNext?.parentElement?.textContent?.match(/2건/gu)).toHaveLength(1);
+});
+
+it('C9 probe 5: adding a second line from another bar keeps the first line start, and re-picking an already-on line keeps its start', async () => {
+  load(async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
+    ? twoBarFixture(req) : answer('empty'));
+  await wait(() => expect(drawn()).toBe(true));
+
+  // Open highlight window so we can observe both rows' positions simultaneously
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+
+  // Focus bar 1 (shared: VTM1 + Transfer) without selecting, add Module VTM1 -> starts at 1/2
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
+  act(() => menuItem('Module VTM1 강조')?.click());
+  const rows = () => [...(host.querySelectorAll<HTMLElement>('[data-floating-window] li[data-rule-id]'))];
+  await wait(() => expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('1/2'));
+
+  // Focus bar 3 (transfer-only: PM1 + Transfer) without selecting, add Motion Transfer -> Transfer starts at 2/2, VTM1 MUST KEEP 1/2!
+  act(() => plot()?.focus());
+  key('ArrowDown');
+  key('ArrowDown');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('Motion Transfer 강조'))).toBe(true));
+  act(() => menuItem('Motion Transfer 강조')?.click());
+  await wait(() => expect(rows().find(r => r.dataset.rule === 'Motion Transfer')?.textContent).toContain('2/2'));
+  expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('1/2');
+
+  // Re-pick already-on Module VTM1 from bar 2 (vtm-only) -> VTM1 is already on, so its start stays 1/2 (unchanged!)
+  act(() => plot()?.focus());
+  key('ArrowUp');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
+  act(() => menuItem('Module VTM1 강조')?.click());
+  expect(rows().find(r => r.dataset.rule === 'Module VTM1')?.textContent).toContain('1/2');
+});
