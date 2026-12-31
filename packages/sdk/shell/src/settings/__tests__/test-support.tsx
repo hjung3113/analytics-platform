@@ -1,8 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { groupId, spaceId, type JsonValue, type PlatformAdapter } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { groupId, spaceId, type JsonValue, type MenuPermission, type Permission, type PlatformAdapter } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, type Registry } from '@ap/kernel';
 import { noContext, testAdapter, testScreen, testSession, testSpace } from '@ap/kernel/testing';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@ap/ui';
 import { AppShell } from '../../frame/AppShell';
@@ -11,20 +11,22 @@ import { ThemePreferenceHost } from '../../frame/ThemePreference';
 import { SettingsMenuItem } from '../SettingsMenuItem';
 import { SettingsWindowHost } from '../SettingsWindowHost';
 
-const menu = (id: string, primary = false) => ({
+const menu = (id: string, primary = false, extra: { chartKeys?: true; permission?: Permission } = {}) => ({
   id, path: `/${id}`, pageKeys: ['q'], group: groupId('g'), primary, label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House, component: testScreen,
-  permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'catalog' as const, features: { export: false, savedView: false, annotate: false, compare: false },
+  permission: 'platform:view' as Permission, requiresScope: false, context: noContext, pageType: 'catalog' as const, features: { export: false, savedView: false, annotate: false, compare: false }, ...extra,
 });
-export const registry = createRegistry({
+export const registryWith = (second: { chartKeys?: true; permission?: Permission } = {}, permissions: readonly MenuPermission[] = []) => createRegistry({
   spaces: [testSpace({ id: spaceId('mars'), homeMenuId: 'first' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }],
-  menus: [menu('first', true), menu('second')],
+  menus: [menu('first', true), menu('second', false, second)],
+  permissions,
 });
+export const registry = registryWith();
 export const OPEN = '/first?v=1&q=x&personal-settings=1';
 
 /** One account on a server. `refuse` makes every save fail, `readFails` every read. */
-export function server(values: Record<string, JsonValue> = {}) {
-  const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1' } });
+export function server(values: Record<string, JsonValue> = {}, permissions: readonly Permission[] = ['platform:view']) {
+  const session = testSession([...permissions], { user: { id: 'u1', name: 'u1' } });
   const control = { values, refuse: false, readFails: false, gate: null as Promise<void> | null, patches: [] as { set?: Readonly<Record<string, JsonValue>> }[] };
   const answer = (ok: boolean) => ({ outcome: ok ? 'ok' as const : 'error' as const, data: ok ? { values: { ...control.values }, importedAt: '2026-11-01T00:00:00Z' } : null, assessments: [], trust: null, correlationId: 'c' });
   const adapter: PlatformAdapter = testAdapter({
@@ -41,8 +43,8 @@ export function server(values: Record<string, JsonValue> = {}) {
 }
 
 /** The window as `AppShell` holds it, over a profile menu and whatever else the test covers. */
-export const app = (adapter: PlatformAdapter, { account = true, children }: { account?: boolean; children?: ReactNode } = {}) => <I18nProvider>
-  <PlatformProvider registry={registry} adapter={adapter} serverPreferences={account}>
+export const app = (adapter: PlatformAdapter, { account = true, registry: customRegistry = registry, children }: { account?: boolean; registry?: Registry; children?: ReactNode } = {}) => <I18nProvider>
+  <PlatformProvider registry={customRegistry} adapter={adapter} serverPreferences={account}>
     <MotionPreferenceHost /><ThemePreferenceHost />
     <SettingsWindowHost>
       <DropdownMenu><DropdownMenuTrigger asChild><button type="button" data-settings-opener>profile</button></DropdownMenuTrigger><DropdownMenuContent><SettingsMenuItem /></DropdownMenuContent></DropdownMenu>

@@ -13,6 +13,7 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities(MCC_CONTEXT),
     query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true, required: { context: MCC_REQUIRED_CONTEXT } },
     features: { ...NO_FEATURES, savedView: false },
+    chartKeys: true,
     pageKeys: [MCC_BASIS_KEY, MCC_RANGE_KEY],
     contextResetKeys: [MCC_RANGE_KEY],
     component: screenModule(() => import('./MccPage')),

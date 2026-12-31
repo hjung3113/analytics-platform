@@ -22,8 +22,17 @@ describe('contract error copy (#304)', () => {
     'time_domain_future: x',
     'Upstream mart query failed',
     undefined,
-  ])('maps unknown code %s to the general error', message => {
-    expect(errorGuidance(message)).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorAction', label: 'sharedOutcomeError', blocked: false });
+  ])('maps unknown code %s without retryable ground to the non-retry general error', message => {
+    expect(errorGuidance(message)).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorReportAction', label: 'sharedOutcomeError', blocked: false });
+    const action = userFacingEntries().find(entry => entry.key === 'stateErrorReportAction');
+    expect(action?.ko).toBe('관리자에게 아래 추적 번호를 전달하세요.');
+    expect(action?.en).toBe('Share the Trace ID below with your system administrator.');
+  });
+
+  it.each([undefined, 'Upstream mart query failed'])('asks to retry a general error only when recovery confirms retryable: true (%s)', message => {
+    expect(errorGuidance(message, { retryable: true })).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorAction', label: 'sharedOutcomeError', blocked: false });
+    expect(errorGuidance(message, {})).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorReportAction', label: 'sharedOutcomeError', blocked: false });
+    expect(errorGuidance(message, { retryable: true, maxHours: 8 })).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorReportAction', label: 'sharedOutcomeError', blocked: false });
   });
 
   it.each([undefined, 'Upstream mart query failed'])('does not ask to retry a general error whose recovery says retrying will not help (%s, #4702)', message => {
@@ -34,7 +43,6 @@ describe('contract error copy (#304)', () => {
   });
 
   it.each([
-    ['Upstream mart query failed', { retryable: true }],
     ['Upstream mart query failed', {}],
     ['contract_violation: x', { retryable: false }],
     ['time_domain_mismatch: TD-A, TD-B', { retryable: false }],

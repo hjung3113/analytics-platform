@@ -341,7 +341,7 @@ describe('chunks-state pure machine', () => {
       response: r3, now: 25_000, decode, empty: emptyData,
     });
     expect(s4.entries.get('c0')?.part).toEqual({ status: 'failed', response: r3 });
-    expect(s4.entries.get('c1')?.part).toEqual({ status: 'failed', response: r3 });
+    expect(s4.entries.get('c1')?.part).toEqual({ status: 'failed', response: { ...r3, correlationId: '' } });
     expect(s4.rateLimit).toEqual({ resumeAt: 45_000, refused: 0, probe: null, response: r3 });
 
     // Early retry() at t=30_000 (< 45_000) puts failed chunks to waiting, waits until 45_000, then sends 1 probe
@@ -351,6 +351,40 @@ describe('chunks-state pure machine', () => {
     const afterDelay = startChunks(retried, 45_000);
     expect(afterDelay.started).toHaveLength(1);
     expect(afterDelay.state.rateLimit?.probe).toBe(afterDelay.started[0]!.readId);
+  });
+
+  it('gives no trace number to unsent waiting chunks when rate-limit refusals reach the limit', () => {
+    const { state, started } = startChunks(openState(fiveChunks, ['2026-09-25T08:00:00', '2026-09-25T09:00:00']), 0);
+    expect(started.map(s => s.key)).toEqual(['c0', 'c1', 'c2']);
+    let s = stepChunks(state, {
+      type: 'answer', epoch: started[0]!.epoch, key: 'c0', readId: started[0]!.readId,
+      response: rateLimited(10, 'r1'), now: 0, decode, empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[1]!.epoch, key: 'c1', readId: started[1]!.readId,
+      response: rateLimited(10, 'r1b'), now: 0, decode, empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[2]!.epoch, key: 'c2', readId: started[2]!.readId,
+      response: rateLimited(10, 'r1c'), now: 0, decode, empty: emptyData,
+    });
+    const p1 = startChunks(s, 10_000);
+    s = stepChunks(p1.state, {
+      type: 'answer', epoch: p1.started[0]!.epoch, key: p1.started[0]!.key, readId: p1.started[0]!.readId,
+      response: rateLimited(10, 'r2'), now: 10_000, decode, empty: emptyData,
+    });
+    const p2 = startChunks(s, 20_000);
+    const r3 = rateLimited(10, 'r3');
+    s = stepChunks(p2.state, {
+      type: 'answer', epoch: p2.started[0]!.epoch, key: p2.started[0]!.key, readId: p2.started[0]!.readId,
+      response: r3, now: 20_000, decode, empty: emptyData,
+    });
+    expect(s.entries.get(p2.started[0]!.key)?.part).toEqual({ status: 'failed', response: r3 });
+    for (const key of ['c3', 'c4'] as const) {
+      const part = s.entries.get(key)?.part;
+      expect(part?.status).toBe('failed');
+      if (part?.status === 'failed') expect(part.response.correlationId).toBe('');
+    }
   });
 
   it('429 rule 4: any non-429 answer or rejection of the probe ends the episode; of another read has no effect on the episode', () => {

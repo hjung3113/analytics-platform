@@ -885,6 +885,7 @@ function MccTimeline({
         <span>{describeWindow(window)}</span>
         <DataTrustIndicator trust={window.response.trust} assessments={window.response.assessments}
           subjectLabel={describeWindow(window)} showWithoutTrust />
+        {window.response.correlationId && <span className="basis-full">{t('correlationId')} {window.response.correlationId}</span>}
       </li>)}
     </WindowDisclosure>}
   </div>;

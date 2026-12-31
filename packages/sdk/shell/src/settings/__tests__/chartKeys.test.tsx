@@ -1,12 +1,11 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JsonValue } from '@ap/contracts';
+import { menuPermission, type JsonValue } from '@ap/contracts';
 import { memoryStorage } from '@ap/kernel/testing';
-import { app, changeElsewhere, checked, choose, item, loaded, OPEN, page, press, server, settle } from './test-support';
+import { app, changeElsewhere, checked, choose, item, loaded, OPEN, page, press, registry, registryWith, server, settle } from './test-support';
 
-const { shown, platform } = vi.hoisted(() => ({ shown: { on: true }, platform: { mac: false } }));
-vi.mock('../chartKeysShown', () => ({ get CHART_KEYS_SHOWN() { return shown.on; } }));
+const { platform } = vi.hoisted(() => ({ platform: { mac: false } }));
 vi.mock('../Preview', () => ({ Preview: () => <p>preview</p> }));
 vi.mock('@ap/ui', async original => ({ ...await original<object>(), isMacPlatform: () => platform.mac }));
 
@@ -18,7 +17,7 @@ const context = () => new Proxy({} as Record<PropertyKey, unknown>, {
 });
 
 beforeEach(() => {
-  shown.on = true; platform.mac = false;
+  platform.mac = false;
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
@@ -46,10 +45,12 @@ const escape = () => down({ key: 'Escape', code: 'Escape' });
 const menu = async (action: string) => { await settle(() => { change(action).focus(); fireEvent.keyDown(change(action), { key: 'Enter', code: 'Enter' }); }); return screen.getByRole('menu'); };
 const pick = async (action: string, option: RegExp) => { const list = await menu(action); await settle(() => { fireEvent.click(within(list).getByRole('menuitemradio', { name: option })); }); };
 
-async function open(chartKeys?: JsonValue, before: (f: ReturnType<typeof server>) => void = () => {}) {
+const chartKeysRegistry = registryWith({ chartKeys: true });
+
+async function open(chartKeys?: JsonValue, before: (f: ReturnType<typeof server>) => void = () => {}, customRegistry = chartKeysRegistry) {
   const f = server(chartKeys === undefined ? {} : { chartKeys });
   before(f);
-  render(app(f.adapter));
+  render(app(f.adapter, { registry: customRegistry }));
   await loaded();
   await settle();
   return f;
@@ -63,13 +64,17 @@ async function openList(chartKeys?: JsonValue) {
 }
 
 describe('the row', () => {
-  it('does not show, and loads nothing, while it is not switched on', async () => {
-    shown.on = false;
-    await open();
+  it('does not show when no menu declares chartKeys', async () => {
+    await open(undefined, undefined, registry);
+    expect(within(page()).queryByRole('region', { name: CHART })).toBeNull();
+  });
+  it('does not show when the person cannot open any menu that declares chartKeys', async () => {
+    const restricted = menuPermission('chart:view');
+    await open(undefined, undefined, registryWith({ chartKeys: true, permission: restricted }, [restricted]));
     expect(within(page()).queryByRole('region', { name: CHART })).toBeNull();
   });
   it('does not show without an account, which alone holds the keys', async () => {
-    render(app(server().adapter, { account: false }));
+    render(app(server().adapter, { account: false, registry: chartKeysRegistry }));
     await loaded(); await settle();
     expect(within(page()).queryByRole('region', { name: CHART })).toBeNull();
   });
@@ -141,7 +146,7 @@ describe('the list', () => {
   it('is in English with a button «Turn off» beside the state «Off»', async () => {
     localStorage.setItem('platform:lang', 'en');
     const f = server({ lang: 'en' });
-    render(app(f.adapter));
+    render(app(f.adapter, { registry: chartKeysRegistry }));
     await waitFor(() => item('Theme')); await settle();
     await press('Change chart controls');
     const off = await within(page()).findByRole('button', { name: 'Turn off Zoom in' });
@@ -355,7 +360,7 @@ describe('the question', () => {
   it('is true in English for a held letter, from both sides', async () => {
     localStorage.setItem('platform:lang', 'en');
     const f = server({ lang: 'en', chartKeys: { v: 1, set: 'letters' } });
-    render(app(f.adapter));
+    render(app(f.adapter, { registry: chartKeysRegistry }));
     await waitFor(() => item('Theme')); await settle();
     await press('Change chart controls');
     await within(page()).findByRole('button', { name: 'Change the key for Full time range' });

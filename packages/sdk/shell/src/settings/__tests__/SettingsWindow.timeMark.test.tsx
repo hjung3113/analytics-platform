@@ -1,9 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
-import { app, loaded, OPEN, page, press, server, settle } from './test-support';
+import { app, loaded, OPEN, page, press, registryWith, server, settle } from './test-support';
 
-vi.mock('../chartKeysShown', () => ({ CHART_KEYS_SHOWN: true }));
 vi.mock('@ap/components', async original => {
   const components = await original<typeof import('@ap/components')>();
   return {
@@ -29,7 +28,7 @@ it.each(['label', 'strip'])('uses the held %s Escape before the settings window 
       : prop === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => {},
   }) as never);
   window.history.replaceState(null, '', OPEN);
-  render(app(server().adapter));
+  render(app(server().adapter, { registry: registryWith({ chartKeys: true }) }));
   await loaded();
   await press('차트 조작 바꾸기');
   const timeline = await screen.findByRole('region', { name: '써 보기' });

@@ -5,6 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { OutcomeView } from '../../StateView';
 
 const FINAL = '서버가 데이터를 보내지 못했습니다. 다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.';
+const REPORT = '서버가 데이터를 보내지 못했습니다. 관리자에게 아래 추적 번호를 전달하세요.';
 const PASSING = '서버가 데이터를 보내지 못했습니다. 다시 시도하세요. 문제가 계속되면 관리자에게 아래 추적 번호를 전달하세요.';
 const reply = (patch: Partial<ApiResponse<unknown>>): ApiResponse<unknown> =>
   ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'synthetic', ...patch });
@@ -19,10 +20,10 @@ it('does not ask for a retry that is not offered when the reply says retrying wi
 });
 
 it.each([
-  ['retryable: true', { recovery: { retryable: true } }, true],
-  ['no recovery', {}, false],
-] as const)('keeps the general sentence for %s', (_name, patch, retry) => {
+  ['retryable: true', { recovery: { retryable: true } }, PASSING, true],
+  ['no recovery', {}, REPORT, false],
+] as const)('matches the guidance to retry availability for %s', (_name, patch, text, retry) => {
   show(reply(patch));
-  expect(screen.getByText(PASSING)).toBeVisible();
+  expect(screen.getByText(text)).toBeVisible();
   expect(screen.queryByRole('button', { name: '다시 시도' }) !== null).toBe(retry);
 });

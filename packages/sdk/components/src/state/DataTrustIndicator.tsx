@@ -262,7 +262,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
               {a.reason && <span className="mt-0.5 block text-tiny text-text-secondary">{m(REASON_KEY[a.reason])}</span>}
               {a.state === 'unknown' && !a.reason && <span className="mt-0.5 block text-tiny text-text-secondary">{m('trustUnknownReasonFallback')}</span>}
               {a.detail && <span className="mt-0.5 block text-tiny text-text-secondary">{a.detail}</span>}
-              {a.state !== 'unknown' && (a.statusSource || a.observedAt) && <span className="mt-0.5 block text-tiny text-text-secondary">
+              {(a.statusSource || a.observedAt) && <span className="mt-0.5 block text-tiny text-text-secondary">
                 {[a.statusSource, a.observedAt && trustInstantText(a.observedAt, lang)].filter(Boolean).join(' · ')}
               </span>}
             </span>

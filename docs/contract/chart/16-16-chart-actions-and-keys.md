@@ -1,6 +1,6 @@
 ### 차트 조작 목록과 단축키 (Decided)
 
-> 구현 상태. `Timeline`의 조작과 도움말이 이 목록 및 개인 설정을 읽는다. 목록은 `@ap/components` 내부(`packages/sdk/components/src/chart/input/`)에 있고 메뉴에는 공개하지 않는다. 셸의 개인 설정만 `@ap/components/host`로 읽는다. 개인 설정 창의 «차트 조작» 항목은 만들었으나 꺼 두었다(`CHART_KEYS_SHOWN`, #4934). `Timeline`을 쓰는 메뉴가 아직 없어, 켜면 아무 화면도 바꾸지 않는 설정이 되기 때문이다. `Timeline`을 쓰는 첫 메뉴 화면(MCC)과 함께 켠다.
+> 구현 상태. `Timeline`의 조작과 도움말이 이 목록 및 개인 설정을 읽는다. 목록은 `@ap/components` 내부(`packages/sdk/components/src/chart/input/`)에 있고 메뉴에는 공개하지 않는다. 셸의 개인 설정만 `@ap/components/host`로 읽는다. 개인 설정 창의 «차트 조작» 항목은 계정이 있고 `chartKeys: true`를 선언한 메뉴를 열 수 있을 때만 보인다(#4934).
 
 차트의 휠·끌기·키 조작을 하나의 목록으로 선언한다. 휠·끌기·키 입력 처리, 도움말 안내, 단축키 설정은 모두 이 목록을 기준으로 삼는다.
 
