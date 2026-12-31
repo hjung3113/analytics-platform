@@ -15,7 +15,7 @@ import { MCC_PERMISSION } from '../permission';
 import type { MccSummary } from '../summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart } from '../useWaferRows';
 import { useTimelineLayers, type MccChunkPart } from '../timelineLayers';
-import { buildWaferRows, firstWaferInSight, readWaferChunk, waferWords, type WaferRows } from '../waferRows';
+import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, waferChunkState, waferWords, type WaferRows } from '../waferRows';
 
 const events = [
   'wafer', 'module', 'time', 'bars', 'bars-failed', 'bars-retry', 'visits', 'visits-failed', 'visits-denied',
@@ -124,7 +124,6 @@ function run(seed: number) {
           case 'release': picked = false; break;
         }
         const denied = visitRead === 'denied' || linkReads.includes('denied');
-        const unavailable = denied ? 'denied' : visitRead === 'failed' ? 'visits-failed' : 'loading';
         const model = visitRead === 'ready' && !denied ? buildWaferRows(visits, 'ko') : null;
         expect(model?.rows.map(row => row.id) ?? []).toEqual(visitRead === 'ready' && !denied ? order.map(id) : []);
         const visible = [];
@@ -134,24 +133,31 @@ function run(seed: number) {
         for (const slot of [0, 1]) {
           if (barReads[slot] !== 'ready') continue;
           const link = linkReads[slot];
-          const part = link === 'ready' || link === 'missing' ? { status: 'ready' as const, data: answer(slot, version, link === 'missing') }
-            : link === 'failed' ? { status: 'failed' as const } : undefined;
           const data = barChunk(slot, version);
           pieces.set(data.chunk.key, { status: 'ready', data, response });
-          const result = readWaferChunk(data, model, part, unavailable);
-          const expected = denied ? 'denied' : visitRead === 'failed' ? 'visits-failed'
-            : visitRead !== 'ready' || link === 'waiting' ? 'loading'
-            : link === 'failed' ? 'links-failed' : link === 'missing' ? 'missing-visit' : 'ready';
+          const part = { data: answer(slot, version, link === 'missing') };
+          const result = waferChunkState({
+            changed: false, denied, visits: visitRead === 'ready' ? 'ready' : visitRead === 'failed' ? 'visits-failed' : 'loading',
+            links: link === 'failed' ? 'failed' : link === 'ready' || link === 'missing'
+              ? () => model ? readWaferChunk(data, model, part) : readWaferLinks(data.chunk, null, part) : 'loading',
+          });
+          const expected = denied ? 'denied'
+            : link === 'failed' ? 'links-failed'
+            : visitRead === 'failed' ? 'visits-failed'
+            : link === 'waiting' ? 'loading'
+            : visitRead !== 'ready' ? 'loading'
+            : link === 'missing' ? 'missing-visit' : 'ready';
           expect(result.status).toBe(expected);
           if (result.status === 'links-failed' || result.status === 'visits-failed' || result.status === 'missing-visit') {
             failures.push({ from: data.chunk.from, to: data.chunk.to });
           }
-          if (result.status === 'ready' && model && 'bar' in result.placement) {
-            const rows = Array.from(result.placement.bar, (bar, index) => [bar, model.rows[result.placement.row[index]!]!.id]);
+          if (model && 'placement' in result && 'bar' in result.placement) {
+            const { placement } = result;
+            const rows = Array.from(result.placement.bar, (bar, index) => [bar, model.rows[placement.row[index]!]!.id]);
             const expectedRows = [[0, id('first')], [0, id(slot ? 'second' : 'outside')], [1, id('none')], [2, id('unknown-link')]];
             expect(rows).toEqual(expectedRows);
-            visible.push({ chunk: data.chunk, placement: result.placement });
-            placements.set(data.chunk.key, result.placement);
+            visible.push({ chunk: data.chunk, placement });
+            placements.set(data.chunk.key, placement);
           }
           if ((wafer || picked) && expected !== 'ready') {
             expect(waferWords(result, 1, model?.visits ?? null, 'ko')).not.toMatch(/wafer 없음|wafer 연결 모름/u);

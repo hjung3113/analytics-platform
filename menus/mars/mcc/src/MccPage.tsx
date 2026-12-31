@@ -786,9 +786,7 @@ function MccTimeline({
       return;
     }
     if (!highlightPlaced) setHighlightGeometry(computeInitialHighlightGeometry());
-    if (visits.status === 'visits-failed' && !(visits.read.status === 'error' && visits.read.response.outcome === 'too_large')) {
-      visits.read.retry();
-    }
+    visits.retry?.();
     setFocusHighlightSearch(true);
     setHighlightOpen(true);
   };
@@ -839,19 +837,20 @@ function MccTimeline({
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
   const noticesOf = (read: WaferSurfaceRead) => {
     const retryFailed = () => {
-      if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
+      visits.retry?.();
       if (read.retryable.length > 0) wafer.retry(read.retryable);
     };
+    const canRetryFailed = Boolean(visits.retry) || read.retryable.length > 0;
     const actionOf = {
       denied: { label: m('retryWafer'), run: retryWaferAccess },
-      failed: { label: m('retryWafer'), run: retryFailed },
+      failed: canRetryFailed ? { label: m('retryWafer'), run: retryFailed } : null,
       'too-large': null,
       changed: { label: m('refreshSummary'), run: refresh },
     };
     return waferProblems({
       denied: isWaferDenied,
       visits: visitsProblem,
-      linksFailed: read.retryable.length > 0,
+      linksFailed: read.lost.length > read.tooLarge.length,
       linksTooLarge: read.tooLarge.length > 0,
       linksChanged: read.changed,
     }).map(({ kind, names }) => ({

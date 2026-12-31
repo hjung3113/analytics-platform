@@ -145,21 +145,27 @@ export type MccWaferLinks = {
 /** `missing_visit`: a `visitId` of the chunk is not in the visit list, so the list and the links come from different reads and the screen offers a refresh. */
 export type MccWaferLinksResult = { readonly kind: 'links'; readonly links: MccWaferLinks } | { readonly kind: 'missing_visit' };
 
+/** When `visits` is omitted or null, structural checks still run and a valid chunk returns `{ kind: 'unjoined' }` without joining visit IDs. */
+export type MccWaferLinksCheckResult = MccWaferLinksResult | { readonly kind: 'unjoined' };
+
 /**
  * Reads one `mcc.waferLinks` chunk for the decoded bars of the same chunk.
  * Throws when the chunk is malformed: a bar that is not in the chunk, a bar without a row, two states or the same pair on one bar, a visit on a row that carries none.
+ * When `visits` is omitted or null, checks structure only and returns `{ kind: 'unjoined' }` if valid.
  * Keeps one byte and two offsets a bar: a day of the measuring equipment holds no object a bar.
  */
-export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visits: MccWaferVisits): MccWaferLinksResult {
+export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visits: MccWaferVisits): MccWaferLinksResult;
+export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visits?: MccWaferVisits | null): MccWaferLinksCheckResult;
+export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visits?: MccWaferVisits | null): MccWaferLinksCheckResult {
   const barCount = bars.start.length;
   const { count, columns } = requireColumnarAnswer(rows, MCC_WAFER_LINKS_DICTIONARY, ['barId', 'state', 'visitId'], 'decodeMccWaferLinks');
   const barIndex = new Map<string, number>();
   for (let i = 0; i < barCount; i++) barIndex.set(bars.barId(i), i);
   const state = new Uint8Array(barCount).fill(UNSET);
-  const visitOffset = new Uint32Array(barCount + 1);
+  const visitOffset = visits ? new Uint32Array(barCount + 1) : null;
   // Per link row: the bar's position and the index of any resolved visit.
-  const rowBar = new Int32Array(count);
-  const rowVisitIndex = new Int32Array(count).fill(-1);
+  const rowBar = visits ? new Int32Array(count) : null;
+  const rowVisitIndex = visits ? new Int32Array(count).fill(-1) : null;
   let missingVisit = false;
 
   if (count > 0) {
@@ -193,13 +199,15 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
       previousId = id;
       previousVisit = rowVisitId;
       state[bar] = code;
-      rowBar[i] = bar;
-      if (rowVisitId !== null) {
-        const index = visits.indexOf.get(rowVisitId);
-        if (index === undefined) missingVisit = true;
-        else {
-          rowVisitIndex[i] = index;
-          visitOffset[bar + 1] += 1;
+      if (visits && rowBar && rowVisitIndex && visitOffset) {
+        rowBar[i] = bar;
+        if (rowVisitId !== null) {
+          const index = visits.indexOf.get(rowVisitId);
+          if (index === undefined) missingVisit = true;
+          else {
+            rowVisitIndex[i] = index;
+            visitOffset[bar + 1] += 1;
+          }
         }
       }
     }
@@ -210,6 +218,7 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
     if (state[i] === UNSET) throw new Error(`decodeMccWaferLinks: bar ${i} of the chunk has no link row`);
   }
 
+  if (!visits || !visitOffset || !rowBar || !rowVisitIndex) return { kind: 'unjoined' };
   if (missingVisit) return { kind: 'missing_visit' };
   for (let i = 0; i < barCount; i++) visitOffset[i + 1] += visitOffset[i];
   const visitOf = new Int32Array(visitOffset[barCount] ?? 0);

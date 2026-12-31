@@ -328,7 +328,6 @@ export default function ComparePanel({
   }
   const sourceMessage = {
     choose: 'chooseBar', loading: 'linkLoading', failed: 'linkFailed', none: 'linkNone', unknown: 'linkUnknown',
-    empty: 'linkEmpty',
   } as const;
   const stepButtons = [
     { id: 'prevMotion', target: motionStep(-1) },
@@ -487,7 +486,7 @@ export default function ComparePanel({
         </div>}
       </div>
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{source.status === 'version-changed' ? mainText('changedChunk') : source.status === 'limited' ? mainText(source.kind === 'visits' ? 'waferVisitsTooLarge' : 'waferLinksTooLarge') : m(sourceMessage[source.status])}
-        {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
+        {source.status === 'failed' && source.retry && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
         {source.status === 'version-changed' && <> <Button type="button" variant="link" size="toolbar"
           onClick={onReloadSummary}>{mainText('refreshSummary')}</Button></>}
         {(source.status === 'none' || source.status === 'unknown') && <> · {m('chooseAnotherBar')}</>}
@@ -496,10 +495,10 @@ export default function ComparePanel({
       {cards.map(({ seed, label, lot }) => (lot.failed || lot.limited || lot.empty || lot.all.length > lot.visits.length) && <div key={seed}>
         {lot.empty && <span role="status">{m('lotEmpty', { lot: label })}</span>}
         {lot.limited && <span role="status">{m('lotLimited', { lot: label })}</span>}
-        {lot.failed && <span role="alert">{m('lotFailed', { lot: label })} <Button type="button" size="toolbar"
-          variant="link" onClick={lot.needsSummary ? onReloadSummary : lot.failed}>
+        {lot.failed && <span role="alert">{m('lotFailed', { lot: label })}{(lot.needsSummary || lot.retry) && <> <Button type="button" size="toolbar"
+          variant="link" onClick={lot.needsSummary ? onReloadSummary : lot.retry}>
           {lot.needsSummary ? mainText('refreshSummary') : m('retry')}
-        </Button></span>}
+        </Button></>}</span>}
         {lot.all.length > lot.visits.length && <span>{m('lotLimit', { lot: label, count: lot.all.length - lot.visits.length })}</span>}
       </div>)}
     </div>

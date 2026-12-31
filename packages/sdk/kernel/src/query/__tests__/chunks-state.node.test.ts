@@ -212,6 +212,46 @@ describe('chunks-state pure machine', () => {
     expect(afterUpdate.entries.get('c2')?.part.status).toBe('waiting');
   });
 
+  it('leaves retryable: false failures untouched on keyed and unkeyed retry, retries failures without recovery, and resets all on denial retry', () => {
+    const four = fiveChunks.slice(0, 4);
+    const { state, started } = startChunks(openState(four, ['2026-09-25T08:00:00', '2026-09-25T09:00:00']), 1000);
+    const finalError = errResp('permanent', { recovery: { retryable: false } });
+    const finalTimeout: MenuQueryResponse<Raw> = { ...timeoutResp, recovery: { retryable: false } };
+    const plainError = errResp('transient');
+    let s = stepChunks(state, {
+      type: 'answer', epoch: started[0]!.epoch, key: 'c0', readId: started[0]!.readId,
+      response: finalError, now: 1100, decode, empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[1]!.epoch, key: 'c1', readId: started[1]!.readId,
+      response: plainError, now: 1100, decode, empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[2]!.epoch, key: 'c2', readId: started[2]!.readId,
+      response: finalTimeout, now: 1100, decode, empty: emptyData,
+    });
+
+    expect(stepChunks(s, { type: 'retry', key: 'c0' })).toBe(s);
+    expect(stepChunks(s, { type: 'retry', key: 'c2' })).toBe(s);
+
+    const retried = stepChunks(s, { type: 'retry' });
+    expect(retried.entries.get('c0')?.part.status).toBe('failed');
+    expect(retried.entries.get('c1')?.part.status).toBe('waiting');
+    expect(retried.entries.get('c2')?.part.status).toBe('failed');
+
+    const { state: restarted, started: next } = startChunks(retried, 1200);
+    const denied = stepChunks(restarted, {
+      type: 'answer', epoch: next[0]!.epoch, key: next[0]!.key, readId: next[0]!.readId,
+      response: forbidden, now: 1300, decode, empty: emptyData,
+    });
+    expect(denied.denial).toBe(forbidden);
+    const reopened = stepChunks(denied, { type: 'retry' });
+    expect(reopened.denial).toBeNull();
+    for (const key of ['c0', 'c1', 'c2', 'c3']) {
+      expect(reopened.entries.get(key)?.part.status).toBe('waiting');
+    }
+  });
+
   it('latches forbidden denial across list, first and readIdentity changes, clears only on retry() or accessKey change, and drops late answers', () => {
     const { state, started } = startChunks(openState(), 1000);
     const denied = stepChunks(state, {

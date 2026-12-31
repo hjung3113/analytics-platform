@@ -1395,4 +1395,161 @@ describe('MCC range panels — specific contracts', () => {
     expect(region.isConnected).toBe(true);
     expect(heard('wafer 연결을 읽지 못함')).toBe(1);
   });
+
+  it('renders a list row with length 119,600 ms as 119.6초', async () => {
+    const base = makeFixture();
+    load(async req => {
+      if (req.endpoint === 'mcc.summary') {
+        const res = await base(req);
+        const rows = (res.data as MccSummaryRow[]).map(row =>
+          row.from === NEXT_TO && row.moduleId === 'pm1' ? { ...row, busyMs: 119_600 + 5_000 } : row);
+        return { ...res, data: rows };
+      }
+      if (req.endpoint === 'mcc.bars' && windowOf(req) === NEXT_TO) {
+        const start0 = wallClockEpochMs(NEXT_TO)! + LATER + 60_000;
+        const rows: MccBarRow[] = [
+          { ...modPM1, type: 'bar', id: 'b-1-0', start: start0, end: start0 + 119_600 },
+          { ...modVTM, type: 'bar', id: 'b-1-1', start: start0 + 60_000, end: start0 + 62_000 },
+          { ...modPM1, type: 'bar', id: 'b-1-2', start: start0 + 120_000, end: start0 + 125_000 },
+        ];
+        return good(packColumnarRows(rows, { dictionary: MCC_BARS_DICTIONARY }));
+      }
+      return base(req);
+    }, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()!.querySelector('[role="row"][data-row-id="b-1-0"] [data-column="length"]')?.textContent).toBe('119.6초');
+    });
+  });
+
+  it('shows wafer failure notices without a retry button on timeline, list and Highlight window when retryable is false', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const finalError = { ...answer('error', null), recovery: { retryable: false } };
+    load(async req => (req.endpoint === 'mcc.waferLinks' || req.endpoint === 'mcc.waferVisits') ? finalError : base(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    await openPanel('막대 목록');
+    act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
+
+    const timeline = () => host.querySelector<HTMLElement>('[data-dock-panel="timeline"]')!;
+    const floating = () => host.querySelector<HTMLElement>('[data-floating-window]')!;
+    await wait(() => {
+      expect(timeline().textContent).toContain(VISITS_FAILED);
+      expect(timeline().textContent).toContain('wafer 연결을 읽지 못함');
+      expect(listRegion()!.textContent).toContain(VISITS_FAILED);
+      expect(listRegion()!.textContent).toContain('wafer 연결을 읽지 못함');
+      expect(floating().textContent).toContain(VISITS_FAILED);
+    });
+    const retryButtons = (el: HTMLElement) => [...el.querySelectorAll('button')].filter(b => b.textContent?.trim() === '다시 읽기');
+    expect(retryButtons(timeline())).toEqual([]);
+    expect(retryButtons(listRegion()!)).toEqual([]);
+    expect(retryButtons(floating())).toEqual([]);
+  });
+
+  it('shows the link failure notice without a retry button in the Highlight window when a wafer line is on and links fail permanently', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const finalError = { ...answer('error', null), recovery: { retryable: false } };
+    load(async req => req.endpoint === 'mcc.waferLinks' ? finalError : base(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
+    await wait(() => { expect(host.querySelector('input[role="combobox"]')).toBeTruthy(); });
+    const search = host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'L-SYN-1');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+
+    const floating = () => host.querySelector<HTMLElement>('[data-floating-window]')!;
+    await wait(() => { expect(floating().textContent).toContain('wafer 연결을 읽지 못함'); });
+    const retryButtons = [...floating().querySelectorAll('button')].filter(b => b.textContent?.trim() === '다시 읽기');
+    expect(retryButtons).toEqual([]);
+  });
+
+  it.each([
+    ['final', { ...answer('error', null), recovery: { retryable: false } }, 1],
+    ['retryable', answer('error', null), 2],
+  ] as const)('sends %s visit failure requests correctly when Highlight opens and reopens', async (_kind, replyVisits, expectedCount) => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    let visitRequests = 0;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') {
+        visitRequests += 1;
+        return replyVisits;
+      }
+      return base(req);
+    }, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    // The list keeps the read in demand, so only the window's own Retry can ask again.
+    await openPanel('막대 목록');
+    await wait(() => { expect(listRegion()!.textContent).toContain(VISITS_FAILED); });
+    expect(visitRequests).toBe(1);
+
+    const floating = () => host.querySelector<HTMLElement>('[data-floating-window]')!;
+    act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
+    await wait(() => { expect(visitRequests).toBe(expectedCount); });
+    await wait(() => { expect(floating().textContent).toContain(VISITS_FAILED); });
+
+    await closeHighlight();
+    act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')!.click(); });
+    await wait(() => { expect(visitRequests).toBe(expectedCount * 2 - 1); });
+    await wait(() => { expect(floating().textContent).toContain(VISITS_FAILED); });
+  });
+
+  it('shows the list cell failure at once when wafer links fail while visits are still reading', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const holdVisits = held(base, req => req.endpoint === 'mcc.waferVisits');
+    load(async req => req.endpoint === 'mcc.waferLinks' ? answer('error', null) : holdVisits.query(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const waferCell = listRegion()!.querySelector('[role="row"][data-row-id="b-1-0"] [data-column="wafer"]')?.textContent;
+      expect(waferCell).toBe('읽지 못함');
+    });
+    expect(holdVisits.waiting.length).toBeGreaterThan(0);
+  });
+
+  it('shows the list cell failure at once when the visit list fails while wafer links are still reading', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const holdLinks = held(base, req => req.endpoint === 'mcc.waferLinks');
+    load(async req => req.endpoint === 'mcc.waferVisits' ? answer('error', null) : holdLinks.query(req), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const waferCell = listRegion()!.querySelector('[role="row"][data-row-id="b-1-0"] [data-column="wafer"]')?.textContent;
+      expect(waferCell).toBe('읽지 못함');
+    });
+    expect(holdLinks.waiting.length).toBeGreaterThan(0);
+  });
+
+  it('asks only for the retryable link window when a final window fails alongside it', async () => {
+    mockDesktopViewport();
+    const base = makeFixture();
+    const asked: string[] = [];
+    const finalError = { ...answer('error', null), recovery: { retryable: false } };
+    load(async req => {
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = windowOf(req);
+        asked.push(from);
+        return from === FROM ? finalError : answer('error', null);
+      }
+      return base(req);
+    });
+    await waitPlotReady();
+    act(() => { setPageRef({ basis: 'wafer' }); });
+    const retryButton = () => [...host.querySelectorAll<HTMLButtonElement>('[data-dock-panel="timeline"] button')]
+      .find(b => b.textContent?.trim() === '다시 읽기');
+    await wait(() => { expect(retryButton()).toBeTruthy(); });
+
+    asked.length = 0;
+    act(() => { retryButton()!.click(); });
+    await wait(() => { expect(asked).toEqual([NEXT_TO]); });
+    expect(asked).not.toContain(FROM);
+  });
 });

@@ -1,4 +1,4 @@
-import type { ApiResponse, MenuQueryResponse } from '@ap/contracts';
+import { isLostRead, type ApiResponse, type MenuQueryResponse } from '@ap/contracts';
 import { classifyProtectedRead } from './protected-read-result';
 import { errorEnvelope, errorMessage } from './query';
 
@@ -44,7 +44,7 @@ export type RateLimitEpisode<T> = {
   readonly response: MenuQueryResponse<T>;
 };
 
-export type ChunkFailureKind = 'version_changed' | 'too_large' | 'not_found' | 'other';
+export type ChunkFailureKind = 'version_changed' | 'other';
 
 
 export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
@@ -135,16 +135,11 @@ function parseFirstBounds(first: readonly [from: string, to: string]): readonly 
 }
 
 function classifyServerFailure(response: ApiResponse<unknown>): ChunkFailureKind {
-  if (response.outcome === 'too_large') return 'too_large';
-  if (response.outcome === 'error') {
-    if (response.message === CHUNK_VERSION_CHANGED_MESSAGE) return 'version_changed';
-    if (response.message === 'http_404' || response.message === 'not_found') return 'not_found';
-  }
-  return 'other';
+  return response.outcome === 'error' && response.message === CHUNK_VERSION_CHANGED_MESSAGE ? 'version_changed' : 'other';
 }
 
-function isRetryableFailure(failure: ChunkFailureKind | null): boolean {
-  return failure !== 'too_large' && failure !== 'version_changed';
+function isRetryableFailure(failure: ChunkFailureKind | null, response: ApiResponse<unknown>): boolean {
+  return failure !== 'version_changed' && !isLostRead(response);
 }
 
 export function rateLimitDelayMs(response: MenuQueryResponse<unknown>): number {
@@ -447,7 +442,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       }
       if (event.key !== undefined) {
         const entry = state.entries.get(event.key);
-        if (!entry || entry.part.status !== 'failed' || !isRetryableFailure(entry.failure)) return state;
+        if (!entry || entry.part.status !== 'failed' || !isRetryableFailure(entry.failure, entry.part.response)) return state;
         const nextEntries = new Map(state.entries);
         nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         return { ...state, entries: nextEntries };
@@ -455,7 +450,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       let changed = false;
       const nextEntries = new Map<string, ChunkEntry<P, D, T>>();
       for (const [key, entry] of state.entries) {
-        if (entry.part.status === 'failed' && isRetryableFailure(entry.failure)) {
+        if (entry.part.status === 'failed' && isRetryableFailure(entry.failure, entry.part.response)) {
           changed = true;
           nextEntries.set(key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         } else {

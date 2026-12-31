@@ -616,3 +616,35 @@ it('StrictMode: refresh while a retry runs asks each window once per version', a
   await wait(() => expect(host.textContent).toContain('W01'));
   expect(linkRequests).toEqual([`${FROM}@v1`, `${FROM}@v2`]);
 });
+
+it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)(
+  'StrictMode: reopening the bar menu does not ask again when %s failed with retryable: false',
+  async failingEndpoint => {
+    let calls = 0;
+    const finalError = { ...answer('error'), recovery: { retryable: false } };
+    loadStrict(async req => {
+      if (req.endpoint === failingEndpoint) {
+        calls += 1;
+        return finalError;
+      }
+      if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+      if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+      return fixture(req);
+    }, { basis: 'module' });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => plot()?.focus());
+    key('ArrowRight');
+    key('ContextMenu');
+    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+    const countAfterFirstOpen = calls;
+    expect(countAfterFirstOpen).toBeGreaterThanOrEqual(1);
+    closeMenu();
+
+    act(() => plot()?.focus());
+    key('ContextMenu');
+    await wait(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+    expect(calls).toBe(countAfterFirstOpen);
+    closeMenu();
+  },
+);

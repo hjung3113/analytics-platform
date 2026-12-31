@@ -3,7 +3,7 @@ import type { TimelineChunk } from '@ap/components';
 import type { ColumnarRows } from '@ap/contracts';
 import { useProtectedRead } from '@ap/kernel';
 import { mcc, MCC_VISIT_MOTIONS_MAX_VISITS, type MccWaferVisitRow } from '../endpoints';
-import type { useWaferRows } from '../useWaferRows';
+import { canRetryRead, type useWaferRows } from '../useWaferRows';
 import type { MccSummary } from '../summary';
 import {
   decodeMccVisitMotions, MCC_LINK_STATE, MCC_VISIT_MOTION_TYPE, readMccWaferVisits, type MccVisitMotions,
@@ -31,42 +31,47 @@ export function useCompareVisits(enabled: boolean, revision: string, identity: s
   const read = useProtectedRead(mcc.waferVisits, {}, { enabled: enabled || keep, readKey: revision, alsoInvalidatedBy: [mcc.summary.id] });
   const data = read.status === 'answered' ? read.data ?? (read.response.outcome === 'empty' ? emptyColumns : null) : null;
   const visits = useMemo(() => data ? decode(() => readMccWaferVisits(data)) : null, [data]);
-  if (!keep && (visits || read.status === 'denied')) setAnsweredFor(identity);
+  if (!keep && (visits || read.status === 'denied' || (read.status === 'error' && !canRetryRead(read.response)))) {
+    setAnsweredFor(identity);
+  }
   const status = read.status === 'denied' ? 'denied' : visits ? 'ready'
     : read.status === 'loading' ? 'loading' : 'visits-failed';
-  return { read, visits, status } as const;
+  const retry = status === 'visits-failed' && canRetryRead(read.status === 'loading' ? null : read.response)
+    ? read.retry
+    : undefined;
+  return { read, visits, status, retry } as const;
 }
 
 export function useCompareSource(
-  source: CompareSource | undefined, { read: visitRead, visits }: ReturnType<typeof useCompareVisits>,
-  wafer: Pick<ReturnType<typeof useWaferRows>, 'linkParts' | 'chunks' | 'denied' | 'versionChanged' | 'retryWindow'>,
+  source: CompareSource | undefined, { read: visitRead, visits, status: visitStatus, retry: retryVisits }: ReturnType<typeof useCompareVisits>,
+  wafer: Pick<ReturnType<typeof useWaferRows>, 'denied' | 'readOf' | 'retryWindow'>,
 ) {
   if (wafer.denied) return { status: 'denied', response: wafer.denied } as const;
   if (!source) return { status: 'choose' } as const;
   const key = source.chunk.key;
-  if (wafer.versionChanged.has(key)) return { status: 'version-changed' } as const;
-  const part = wafer.linkParts.get(key);
-  const result = wafer.chunks.get(key);
-  const retry = () => wafer.retryWindow(key);
-  const linksTooLarge = part?.status === 'failed' && part.response.outcome === 'too_large';
+  const read = wafer.readOf([key]);
+  if (read.changed) return { status: 'version-changed' } as const;
+  const linksTooLarge = read.tooLarge.length > 0;
   const visitsTooLarge = visitRead.status === 'error' && visitRead.response.outcome === 'too_large';
   if (linksTooLarge || visitsTooLarge) {
     return { status: 'limited', kind: linksTooLarge ? 'links' : 'visits' } as const;
   }
-  if (part?.status === 'ready' && part.response.outcome === 'empty') return { status: 'empty' } as const;
-  if (part?.status === 'failed' || visitRead.status === 'error') return { status: 'failed', retry } as const;
-  if (part?.status !== 'ready' || visitRead.status !== 'answered') return { status: 'loading' } as const;
-  if (result?.status !== 'ready' || !visits) {
-    return visitRead.response.outcome === 'empty'
-      ? { status: 'empty' } as const : { status: 'failed', retry } as const;
+  const retry = () => wafer.retryWindow(key);
+  const linksLost = read.lost.length > 0;
+  const visitsFailed = visitStatus === 'visits-failed';
+  if (linksLost || visitsFailed) {
+    return read.retryable.length > 0 || Boolean(retryVisits)
+      ? { status: 'failed', retry } as const
+      : { status: 'failed', retry: undefined } as const;
   }
+  const result = read.chunks.get(key);
+  if (result?.status !== 'ready' || !visits) return { status: 'loading' } as const;
   const { links } = result;
   const { index } = source;
   if (links.state[index] === MCC_LINK_STATE.none) return { status: 'none' } as const;
   if (links.state[index] === MCC_LINK_STATE.unknown) return { status: 'unknown' } as const;
-  // The decoder preserves visit-ID order within a bar.
+  // The decoder preserves visit-ID order within a bar and guarantees at least one visit for every wafer bar.
   const start = at(links.visitOffset, index);
-  if (start === at(links.visitOffset, index + 1)) return { status: 'failed', retry } as const;
   return { status: 'linked', visit: at(visits.visits, at(links.visitOf, start)), barId: source.id } as const;
 }
 
@@ -136,10 +141,15 @@ export function useCompareLot(seed: string | undefined, summary: MccSummary, ena
   const limited = (lot.status === 'error' && lot.response.outcome === 'too_large') ||
     (motions.status === 'error' && motions.response.outcome === 'too_large');
   const empty = lot.status === 'answered' && lot.response.outcome === 'empty' && !all.length;
-  const failed = limited || empty ? undefined :
-    lot.status === 'error' || (lot.status === 'answered' && !decoded?.indexOf.has(seed ?? '')) ? lot.retry :
-    motions.status === 'error' || (motions.status === 'answered' && !rows) ? motions.retry : undefined;
+  const lotFailed = !limited && !empty && (lot.status === 'error' || (lot.status === 'answered' && !decoded?.indexOf.has(seed ?? '')));
+  const motionsFailed = !limited && !empty && !lotFailed && (motions.status === 'error' || (motions.status === 'answered' && !rows));
+  const failed = lotFailed || motionsFailed;
+  const retry = lotFailed
+    ? (canRetryRead(lot.response) ? lot.retry : undefined)
+    : motionsFailed
+      ? (canRetryRead(motions.response) ? motions.retry : undefined)
+      : undefined;
   const loading = !!seed && enabled && !failed && !limited && !empty && (lot.status === 'loading' || motions.status === 'loading');
-  return useMemo(() => ({ all, visits, rows, denied, failed, needsSummary, loading, limited, empty }),
-    [all, visits, rows, denied, failed, needsSummary, loading, limited, empty]);
+  return useMemo(() => ({ all, visits, rows, denied, failed, retry, needsSummary, loading, limited, empty }),
+    [all, visits, rows, denied, failed, retry, needsSummary, loading, limited, empty]);
 }
