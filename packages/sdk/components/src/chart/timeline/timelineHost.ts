@@ -23,13 +23,13 @@ export type TimelineElements = {
 /** The opt-in range brush (#1860). While `mode` is on, a drag picks a time range instead of panning. */
 export type TimelineBrush = { mode: boolean; range: AxisRange | null; onSelect: (from: number, to: number) => void };
 /** `ofFrame`: `true` drops the text when the next frame differs (a bin of pixels); `'recheck'` judges the resting pointer again in that frame. */
-export type TimelineHover = { text: string | null; ofFrame: boolean | 'recheck' };
+export type TimelineHover<H = string> = { text: H | null; ofFrame: boolean | 'recheck' };
 
 /**
  * What a timeline shows. The host asks for everything at use, so a scene only keeps its latest values. `domain`, `contentHeight`,
  * `boxHeight` and `restyle` are called while the host is being created; the rest only from a later frame or event.
  */
-export type TimelineScene = {
+export type TimelineScene<H = string> = {
   /** Width kept for the row names. */
   gutter: number;
   /** Aligns the plot clip and pointer boundary to the first raster column. */
@@ -39,7 +39,7 @@ export type TimelineScene = {
     width: (available: number) => number;
     header: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
     rows: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
-    hover: (x: number, y: number) => TimelineHover;
+    hover: (x: number, y: number) => TimelineHover<H>;
   };
   /** Which gesture an event starts. Omitted, a drag moves the time and Ctrl+wheel zooms it. */
   gestureOf?: GestureOf;
@@ -93,7 +93,8 @@ export type TimelineScene = {
   drawMarks: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
   drawSelection: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
   /** Both take a place on the canvas and are asked only while a frame is on screen. */
-  hoverAt: (x: number, y: number) => TimelineHover;
+  hoverAt: (x: number, y: number) => TimelineHover<H>;
+  sameHover?: (a: H, b: H) => boolean;
   /** Whether the painted picture can recheck a stationary pointer without weighing bars. */
   exactHits?: () => boolean;
   press: (x: number, y: number) => void;
@@ -106,7 +107,7 @@ export type TimelineScene = {
   /** The offset supplied by the scene. `null` means there is no box to draw. */
   look?: (restore?: boolean) => number | null;
   box?: { visible: () => boolean; restore: () => number | null };
-  onHover: (text: string | null) => void;
+  onHover: (text: H | null) => void;
 };
 
 export function plotColumn(x: number, { origin, columns }: PlotRaster, ratio: number) {
@@ -151,7 +152,7 @@ export const canvasFont = (style: CSSStyleDeclaration) => `${style.fontSize || '
  * Owns the visible time, gestures, canvas sizes, theme colours, the time axis, the range band and frame scheduling. No React state, and
  * no knowledge of what a row or a bar is: the scene draws those.
  */
-export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer, tooltip }: TimelineElements, scene: TimelineScene, firstBrush: TimelineBrush | null) {
+export function createTimelineHost<H = string>({ root, canvas, overlay, axis, scroll, spacer, tooltip }: TimelineElements, scene: TimelineScene<H>, firstBrush: TimelineBrush | null) {
   let brush = firstBrush; const { gutter, analysis, gestureOf = plainGesture } = scene;
   // The range under an unfinished brush drag (time, in drag order); drawn instead of the committed range until the pointer lifts.
   let brushDraft: [number, number] | null = null;
@@ -173,7 +174,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   };
   let drag: Drag | null = null;
   let tooltipFrame: number | null = null;
-  let lastHover: string | null = null;
+  let lastHover: H | null = null;
+  const sameHover = (a: H | null, b: H | null) => a === b || (a !== null && b !== null && Boolean(scene.sameHover?.(a, b)));
   // Resolved once per theme/resize, never once per bar.
   let resolved = new Map<string, string>();
   const paletteColor: TimelineColor = (token, variable) => {
@@ -402,7 +404,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (!hit || hit.text === null) { dropHover(); return; }
     hoverOfFrame = hit.ofFrame;
     tooltip.hidden = false;
-    const renewed = lastHover !== hit.text;
+    const renewed = !sameHover(lastHover, hit.text);
     if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
     if (renewed || resized) placeTooltip(point.clientX, point.clientY);
   }
@@ -579,8 +581,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     hoverPoint = drawn && containsPlotPoint(drawn, x, y) ? { clientX: event.clientX, clientY: event.clientY } : null;
     const { text, ofFrame } = drawn ? hoverAt(x, y, drawn) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
-    if (lastHover !== text) { lastHover = text; scene.onHover(text); }
-    tooltip.hidden = !text;
+    if (!sameHover(lastHover, text)) { lastHover = text; scene.onHover(text); }
+    tooltip.hidden = text === null;
     placeTooltip(event.clientX, event.clientY);
   }
   function endDrag(event: PointerEvent) {
@@ -686,10 +688,6 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     /** The texts of the ticks are others: the rows stay as they are. */
     redrawAxis() { axisDirty = true; request(); },
     resize, openBox,
-    /** Description changes can reuse the current hit without repainting the plot. */
-    refreshTooltip() {
-      if (drawn && hoverOfFrame === 'recheck' && hoverPoint && !drag) recheckTooltip(drawn, hoverPoint);
-    },
     /** Whether the box could be seen when it was last looked at. */
     boxOpen: () => boxOpen,
     setView, inBounds, zoom, clearHover, closeTooltip, dropDrag, letDragGo,
