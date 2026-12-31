@@ -154,6 +154,28 @@ describe('<EditDescriptionModal>', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  // #5131: the form's title rule is the create rule (one shared schema): spaces only is refused before any request.
+  it('refuses a whitespace-only title before it saves', async () => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    const titleInput = screen.getByRole('textbox', { name: /제목/ });
+    await user.clear(titleInput);
+    await user.type(titleInput, '   ');
+
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleInput.nextElementSibling?.getAttribute('role')).toBe('alert');
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   // Test 3b: [REV-1 #8] stale_write: invalidates query + shows refresh toast (keeps modal open)
   // On conflict.stale_write the modal must invalidate ['voc', id] so the next render
   // re-opens with fresh data + new If-Match baseline. A specific toast message is shown.

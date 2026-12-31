@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -159,4 +160,36 @@ it('returns focus to the named list button when the VOC detail closes', async ()
   close.focus();
   fireEvent.click(close);
   expect(document.activeElement === opener).toBe(true);
+});
+
+// #5131: the detail takes focus on «상세 닫기» while the Enter that opened it is still held; its repeats must not close it.
+it('keeps the detail open under the held Enter that opened it and closes it on a separate press', async () => {
+  function Inbox() {
+    const [open, setOpen] = useState(false);
+    return (
+      <I18nProvider>
+        <DetailPanelSlotProvider>
+          <Host />
+          <ListTable label="VOC 목록" columns={[{ id: 'title', label: '제목' }]} openColumn="title" gridClassName="grid-cols-1">
+            <ListTableRow selected={open} onSelect={() => setOpen(true)}>
+              <ListTableCell column="title">범례가 겹칩니다</ListTableCell>
+            </ListTableRow>
+          </ListTable>
+          {open && <VocDetailDrawer vocId="voc" onClose={() => setOpen(false)} />}
+        </DetailPanelSlotProvider>
+      </I18nProvider>
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<Inbox />);
+  screen.getByRole('button', { name: /^제목 범례가 겹칩니다/ }).focus();
+  // One held Enter: its first keydown opens the row, its repeats reach the close button that then took focus.
+  await user.keyboard('{Enter>3}');
+  expect(document.activeElement === screen.getByRole('button', { name: '상세 닫기' })).toBe(true);
+  expect(screen.getByRole('dialog') !== null).toBe(true);
+
+  await user.keyboard('{/Enter}');
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.queryByRole('dialog') === null).toBe(true));
 });

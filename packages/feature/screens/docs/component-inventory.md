@@ -252,10 +252,14 @@ Rich content constraints:
 `packages/feature/screens/src/components/ListLoadMore.tsx` composes the existing ghost,
 small Button with the Entity Link inventory's centred footer placement. Finding,
 Task list and Task Request queue consume it. It is absent without another page,
-disabled while loading, and offers retry after a next-page failure without
-replacing loaded rows or counts. Copy reuses `HOME_INBOX_COPY`'s load-more,
-loading and retry strings. Ordinary Button keyboard focus remains available;
-permission-blocked and initial-error screens do not render the control.
+busy while loading (`aria-disabled`, like the inventory's own control, so it keeps
+keyboard focus; a repeated press joins the running load), and offers retry after a
+next-page failure without replacing loaded rows or counts. A load started from the
+focused button keeps focus on it; when the last page removes the button, focus goes
+to the first newly loaded row unless the user moved focus in the meantime. Copy
+reuses `HOME_INBOX_COPY`'s load-more, loading and retry strings. Ordinary Button
+keyboard focus remains available; permission-blocked and initial-error screens do
+not render the control.
 
 ### PermissionScopeTargetFields (Site·공정 permission target)
 

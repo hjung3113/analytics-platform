@@ -1170,7 +1170,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
 
       fireEvent.click(loadMore);
 
-      await waitFor(() => expect(loadMore).toBeDisabled());
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
       expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
 
       await act(async () => {
@@ -1211,7 +1211,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       loadMore.focus();
       fireEvent.click(loadMore);
 
-      await waitFor(() => expect(loadMore).toBeDisabled());
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
       expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' }));
 
       await act(async () => {
@@ -1255,7 +1255,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       expect(document.activeElement).toBe(loadMore);
 
       fireEvent.click(loadMore);
-      await waitFor(() => expect(loadMore).toBeDisabled());
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
 
       await act(async () => {
         pending.resolve(failWith(403, 'permission.denied')());
@@ -1290,7 +1290,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       loadMore.focus();
       fireEvent.click(loadMore);
 
-      await waitFor(() => expect(loadMore).toBeDisabled());
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
       const searchInput = screen.getByRole('searchbox');
       searchInput.focus();
       expect(document.activeElement).toBe(searchInput);
@@ -1328,10 +1328,13 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       loadMore.focus();
       fireEvent.click(loadMore);
 
-      await waitFor(() => expect(loadMore).toBeDisabled());
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
       const section = screen.getByRole('region', { name: 'VOC 목록' });
       expect(document.activeElement).toBe(section);
 
+      // A press on an empty place begins with pointerdown, as in the browser; the shared load-more control watches
+      // that press to know focus was moved by the reader and not lost with the control (#5131).
+      fireEvent.pointerDown(section);
       section.blur();
       expect(document.activeElement).toBe(document.body);
 
@@ -1403,7 +1406,7 @@ describe('paused load-more focus handover, empty-body retry lock, and scroll-pre
         loadMore.focus();
         fireEvent.click(loadMore);
 
-        await waitFor(() => expect(loadMore).toBeDisabled());
+        await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
         const section = screen.getByRole('region', { name: 'VOC 목록' });
         expect(document.activeElement).toBe(section);
 
@@ -1581,7 +1584,7 @@ describe('paused load-more focus handover, empty-body retry lock, and scroll-pre
         loadMore.focus();
         fireEvent.click(loadMore);
 
-        await waitFor(() => expect(loadMore).toBeDisabled());
+        await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
         listBody.scrollTop = scrollAfterPress;
         focusCalls.length = 0;
 

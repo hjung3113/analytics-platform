@@ -9,7 +9,7 @@ import { focusManager, QueryClient, QueryClientProvider, QueryObserver } from '@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FindingsScreen } from '../FindingsScreen';
 
 const shell = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
@@ -205,15 +205,6 @@ function expectAllFindingsCardTitle() {
   expect(screen.queryByRole('heading', { name: 'Finding' })).toBeNull();
 }
 
-/** Until the test ends, the browser frame that drops focus from a disabled button does not come. */
-async function holdFocusDrop() {
-  // jsdom asks its own window for that frame; in Vitest the global `window` is another object.
-  const { window: own } = (globalThis as unknown as { jsdom: { window: { _requestFocusFixup(): void } } }).jsdom;
-  const request = vi.spyOn(own, '_requestFocusFixup').mockImplementation(() => {});
-  onTestFinished(() => { request.mockRestore(); });
-  // One that is already due still comes: let it pass.
-  await nextFrame();
-}
 const nextFrame = () => new Promise(resolve => { requestAnimationFrame(resolve); });
 
 describe('FindingsScreen under a host seam', () => {
@@ -707,13 +698,10 @@ describe('FindingsScreen under a host seam', () => {
   });
 
   it.each([
-    { scenario: 'more pages before the browser drops focus', hasMore: true, dropped: false, focusMoved: false },
-    { scenario: 'more pages after the browser drops focus', hasMore: true, dropped: true, focusMoved: false },
-    { scenario: 'the last page after the browser drops focus', hasMore: false, dropped: true, focusMoved: false },
-    { scenario: 'the last page after the user focuses search', hasMore: false, dropped: true, focusMoved: true },
-  ])('records load-more focus for $scenario', async ({ hasMore, dropped, focusMoved }) => {
-    // The answer comes before the browser drops focus.
-    if (!dropped) await holdFocusDrop();
+    { scenario: 'more pages', hasMore: true, focusMoved: false },
+    { scenario: 'the last page', hasMore: false, focusMoved: false },
+    { scenario: 'the last page after the user focuses search', hasMore: false, focusMoved: true },
+  ])('keeps keyboard focus through load-more for $scenario', async ({ hasMore, focusMoved }) => {
     const next = { ...F1, id: GONE_ID, display_id: 'FND-102', title: '두 번째 Finding' };
     const page = deferredResponse();
     const original = fetch;
@@ -730,9 +718,11 @@ describe('FindingsScreen under a host seam', () => {
     more.focus();
     expect(more).toHaveFocus();
     fireEvent.click(more);
-    await waitFor(() => expect(more).toBeDisabled());
-    if (dropped) await waitFor(() => expect(document.body).toHaveFocus());
-    else { await nextFrame(); await nextFrame(); expect(more).toHaveFocus(); }
+    // Busy, not disabled (#5131): the browser has no disabled control to drop focus from.
+    await waitFor(() => expect(more).toHaveAttribute('aria-disabled', 'true'));
+    expect(more).not.toBeDisabled();
+    await nextFrame();
+    expect(more).toHaveFocus();
     if (focusMoved) {
       search.focus();
       expect(search).toHaveFocus();
@@ -745,12 +735,12 @@ describe('FindingsScreen under a host seam', () => {
     if (hasMore) {
       expect(screen.getByRole('button', { name: '더 불러오기' }) === more).toBe(true);
       expect(more).toBeEnabled();
+      expect(more).toHaveFocus();
     } else {
-      expect(more).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '더 불러오기' })).not.toBeInTheDocument();
+      if (focusMoved) expect(search).toHaveFocus();
+      else expect(screen.getByText(next.title).closest('[data-list-row]')?.contains(document.activeElement)).toBe(true);
     }
-    // Findings currently has no focus recovery after the browser blurs the control.
-    expect(focusMoved ? search : dropped ? document.body : more).toHaveFocus();
   });
 
   it('keeps the domain exit and suppresses a grant CTA for a Finding role denial', async () => {

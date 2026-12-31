@@ -93,6 +93,16 @@ describe('editDescriptionRequestSchema', () => {
     ).toThrow(z.ZodError);
   });
 
+  // #5131: the edit rule is the create rule: trimmed, then at least one character.
+  it('rejects a whitespace-only title', () => {
+    const result = editDescriptionRequestSchema.safeParse({ title: '   ' });
+    expect(result.success).toBe(false);
+  });
+
+  it('trims the title it accepts, like the create rule', () => {
+    expect(editDescriptionRequestSchema.parse({ title: '  실제 제목  ' }).title).toBe('실제 제목');
+  });
+
   it('rejects title too long (201 chars)', () => {
     expect(() =>
       editDescriptionRequestSchema.parse({ title: 'a'.repeat(201) }),

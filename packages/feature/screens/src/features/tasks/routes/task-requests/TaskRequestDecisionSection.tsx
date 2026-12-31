@@ -154,8 +154,9 @@ export function TaskRequestDecisionSection({
                   variant="outline"
                   size="sm"
                   className={
+                    // The label is the shared danger text colour: on the 10% hover tint it clears 4.5:1, the vivid accent does not (#5131).
                     // eslint-disable-next-line shadcn/no-restyle -- the reject action stays full-width danger outline so it remains secondary to approval
-                    'w-full border-accent-danger text-accent-danger hover:bg-accent-danger/10'
+                    'w-full border-accent-danger text-text-danger-label hover:bg-accent-danger/10'
                   }
                   loading={decision.isPending}
                   onClick={decision.reject}
