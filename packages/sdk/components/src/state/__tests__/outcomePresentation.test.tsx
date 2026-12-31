@@ -30,15 +30,16 @@ it.each([{}, { recovery: { retryable: true } }, { recovery: { retryable: false }
 });
 
 it.each([
-  ['a known cause', { message: 'declarations_stale: synthetic' }, /새로고침|추적 번호/],
-  ['a timeout', { outcome: 'timeout' as const }, /다시 시도|추적 번호|줄이/],
-  ['an equipment limit', { message: 'time_domain_unverified · fixed_equipment_limit: 36/24' }, /줄이/],
-])('asks for nothing in a preview after %s', (_name, patch, asks) => {
+  ['a known cause', { message: 'declarations_stale: synthetic' }, /새로고침|추적 번호/, null],
+  ['a timeout', { outcome: 'timeout' as const }, /다시 시도|추적 번호|줄이/, null],
+  ['an equipment limit', { message: 'time_domain_unverified · fixed_equipment_limit: 36/24' }, /줄이/, /36대.*24대/],
+])('asks for nothing in a preview after %s', (_name, patch, asks, fact) => {
   show(reply(patch));
   expect(screen.getAllByText(asks).length).toBeGreaterThan(0);
   cleanup();
   render(<I18nProvider><PanelPreviewContext.Provider value><OutcomeView response={reply(patch)} onRetry={vi.fn()}>{() => null}</OutcomeView></PanelPreviewContext.Provider></I18nProvider>);
   expect(screen.queryAllByText(asks)).toEqual([]);
+  if (fact) expect(screen.getByText(fact)).toBeVisible();
 });
 
 it.each([
