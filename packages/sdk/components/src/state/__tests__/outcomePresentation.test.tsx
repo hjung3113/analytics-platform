@@ -32,6 +32,7 @@ it.each([{}, { recovery: { retryable: true } }, { recovery: { retryable: false }
 it.each([
   ['a known cause', { message: 'declarations_stale: synthetic' }, /새로고침|추적 번호/],
   ['a timeout', { outcome: 'timeout' as const }, /다시 시도|추적 번호|줄이/],
+  ['an equipment limit', { message: 'time_domain_unverified · fixed_equipment_limit: 36/24' }, /줄이/],
 ])('asks for nothing in a preview after %s', (_name, patch, asks) => {
   show(reply(patch));
   expect(screen.getAllByText(asks).length).toBeGreaterThan(0);

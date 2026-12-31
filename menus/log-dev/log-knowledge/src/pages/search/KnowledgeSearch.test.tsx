@@ -31,7 +31,7 @@ const adapter = testAdapter({
     if (request.endpoint === 'logKnowledge.searchSuggest') return ok({ version: 'v0', suggestions: [{ kind: 'eventKey', text: 'CHAMBER/START' }] });
     if (request.endpoint !== 'logKnowledge.search') return ok({ rows: [], total: 0 });
     if (hold) await hold;
-    if (fail) return { ...ok(null), outcome: 'error', ...(typeof fail === 'string' && { message: fail }) };
+    if (fail) return { ...ok(null), outcome: 'error', ...(typeof fail === 'string' && { message: fail }), ...(fail === 'http_429' && { recovery: { retryable: true } }) };
     const params = request.params as KnowledgeSearchParams;
     if (params.cursor === rejectedCursor) return { ...ok(null), outcome: 'error' };
     const reply = structuredClone(data);
@@ -316,6 +316,17 @@ describe('confirmed knowledge search', () => {
     fireEvent.click(await screen.findByRole('button', { name: '더 보기' }).then(button => { fail = 'declarations_stale: synthetic'; return button; }));
     expect(await screen.findByText(/새로고침하세요/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '처음부터 다시 검색' })).toBeNull();
+  });
+  it('asks for the same page again when a continuation was refused for a moment, and keeps the pages before it', async () => {
+    data = { ...data, hasMore: true, nextCursor: 'next' };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '더 보기' }).then(button => { fail = 'http_429'; return button; }));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('다음 페이지 Item')).toBeTruthy();
+    expect(screen.getByText(item.title)).toBeTruthy();
+    expect(requests.filter(r => r.endpoint === 'logKnowledge.search').map(r => (r.params as { cursor?: string }).cursor)).toEqual([undefined, 'next', 'next']);
   });
   it('commits text with Enter and offers server suggestions with keyboard access', async () => {
     mount('');
