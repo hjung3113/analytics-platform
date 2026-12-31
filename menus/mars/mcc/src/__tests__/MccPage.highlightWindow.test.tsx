@@ -374,24 +374,24 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     // Now refuse wafer links while the window is open with L398 in it
     await act(async () => refuseLinks?.());
     await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
-    // Refused Lot line shows ONLY its field and «볼 권한 없음», no name L398, no count, no step buttons
+    // Refused Lot line shows ONLY its kind + present place and «볼 권한 없음», no name L398, no count, no step buttons
     expect(floatingWindow()?.textContent).not.toContain('L398');
     const refusedRow = ruleRows().find(r => r.textContent?.includes('볼 권한 없음'));
     expect(refusedRow).toBeTruthy();
-    expect(refusedRow?.dataset.rule).toBe('Lot');
+    expect(refusedRow?.dataset.rule).toBe('Lot · 4번째 줄');
     expect(refusedRow?.querySelector('button[aria-label*="다음 막대"]')).toBeNull();
     // Eye, colour, order and delete still work on refused line
     const refusedEye = refusedRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
     expect(refusedEye).toBeTruthy();
     act(() => refusedEye?.click());
     expect(refusedRow?.getAttribute('aria-label')).toContain('꺼짐');
-    // Alt+ArrowUp moves refused line up
+    // Alt+ArrowUp moves refused line up and updates its present place
     const beforeIndex = ruleRows().indexOf(refusedRow!);
     act(() => {
       refusedRow?.focus();
       refusedRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
     });
-    expect(ruleRows().findIndex(r => r.dataset.rule === 'Lot')).toBe(beforeIndex - 1);
+    expect(ruleRows().findIndex(r => r.dataset.rule === 'Lot · 3번째 줄')).toBe(beforeIndex - 1);
   });
 
   it('3: refuses a 51st line when 50 lines are already in the list', async () => {
@@ -907,12 +907,12 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(live?.textContent ?? '').not.toContain('L398');
 
     // Undo the reorder while refused -> order reverts
-    const refusedRow = ruleRows().find(r => r.dataset.rule === 'Lot')!;
+    const refusedRow = ruleRows().find(r => r.dataset.rule === 'Lot · 1번째 줄')!;
     act(() => {
       refusedRow.focus();
       refusedRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
     });
-    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Lot']);
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(['Module VTM1', 'Lot · 2번째 줄']);
 
     // Retry succeeds -> list stays in undone order AND live region MUST NOT replay the old move!
     linksMode = 'ok';
@@ -1024,5 +1024,216 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(ruleRows()[0]?.textContent).toContain('일부를 읽지 못함'));
     expect(ruleRows()[0]?.textContent).toContain('3건');
     expect(ruleRows()[0]?.textContent).not.toContain('읽는 중');
+  });
+
+  it('C19: labels hidden rows with kind and present 1-based place across row and all controls, following reorder, without changing named rows', async () => {
+    let refuseLinks: (() => void) | undefined;
+    const twoWafers: MccWaferVisitRow[] = [
+      { visitId: 'v1', waferName: 'W01', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      { visitId: 'v2', waferName: 'W02', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:02:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ];
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(twoWafers));
+      if (req.endpoint === 'mcc.waferLinks') {
+        return new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+      }
+      return undefined;
+    });
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, W01, W02');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(3));
+    const [namedId, firstWaferId, secondWaferId] = ruleRows().map(r => r.dataset.ruleId);
+
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+
+    const rows = ruleRows();
+    // Named row does not change
+    expect(rows[0]?.dataset.ruleId).toBe(namedId);
+    expect(rows[0]?.getAttribute('aria-label')).toBe('Module VTM1');
+    expect(rows[0]?.textContent).toContain('Module VTM1');
+
+    // Hidden rows show kind and present place («wafer · 2번째 줄», «wafer · 3번째 줄»)
+    const row2 = rows[1]!;
+    const row3 = rows[2]!;
+    expect(row2.dataset.ruleId).toBe(firstWaferId);
+    expect(row3.dataset.ruleId).toBe(secondWaferId);
+    expect(row2.textContent).toContain('wafer · 2번째 줄');
+    expect(row3.textContent).toContain('wafer · 3번째 줄');
+    expect(row2.getAttribute('aria-label')).toBe('wafer · 2번째 줄');
+    expect(row3.getAttribute('aria-label')).toBe('wafer · 3번째 줄');
+    expect(row2.querySelector('button[aria-label="wafer · 2번째 줄 끄기"]')).toBeTruthy();
+    expect(row2.querySelector('button[aria-label="wafer · 2번째 줄 색 바꾸기"]')).toBeTruthy();
+    expect(row2.querySelector('button[aria-label="wafer · 2번째 줄 더 보기"]')).toBeTruthy();
+    expect(row3.querySelector('button[aria-label="wafer · 3번째 줄 끄기"]')).toBeTruthy();
+    expect(row3.querySelector('button[aria-label="wafer · 3번째 줄 색 바꾸기"]')).toBeTruthy();
+    expect(row3.querySelector('button[aria-label="wafer · 3번째 줄 더 보기"]')).toBeTruthy();
+
+    // Reorder: move row 3 (secondWaferId) up -> becomes 2번째 줄, firstWaferId becomes 3번째 줄
+    act(() => {
+      row3.focus();
+      row3.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+    });
+    const afterReorder = ruleRows();
+    expect(afterReorder[1]?.dataset.ruleId).toBe(secondWaferId);
+    expect(afterReorder[1]?.getAttribute('aria-label')).toBe('wafer · 2번째 줄');
+    expect(afterReorder[1]?.querySelector('button[aria-label="wafer · 2번째 줄 끄기"]')).toBeTruthy();
+    expect(afterReorder[2]?.dataset.ruleId).toBe(firstWaferId);
+    expect(afterReorder[2]?.getAttribute('aria-label')).toBe('wafer · 3번째 줄');
+    expect(afterReorder[2]?.querySelector('button[aria-label="wafer · 3번째 줄 더 보기"]')).toBeTruthy();
+  });
+
+  it('C20: moves focus to the surviving row when its focused control disappears, keeps focus on a surviving control, and never steals moved focus', async () => {
+    let refuseSecond: (() => void) | undefined;
+    const twoWafers: MccWaferVisitRow[] = [
+      { visitId: 'v1', waferName: 'W01', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      { visitId: 'v2', waferName: 'W02', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:02:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ];
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(twoWafers));
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = (req.params as MccBarsParams).from;
+        if (from === '2026-09-25T09:30:00') {
+          return new Promise(resolve => { refuseSecond = () => resolve(answer('forbidden')); });
+        }
+        return good(packLinks(from));
+      }
+      return baseFixture(req);
+    }, { to: '2026-09-25T10:00:00' });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'W01, W02');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    await wait(() => expect(Boolean(refuseSecond)).toBe(true));
+
+    // Focus the Next button inside W01 row (row 0)
+    const w01Row = ruleRows()[0]!;
+    const nextBtn = w01Row.querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]');
+    expect(nextBtn).toBeTruthy();
+    act(() => nextBtn?.focus());
+    expect(document.activeElement === nextBtn).toBe(true);
+
+    // Refusal removes Next button -> focus must land on the surviving W01 row (<li>)
+    await act(async () => refuseSecond?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(document.activeElement === w01Row).toBe(true);
+  });
+
+  it('C20: keeps focus on a surviving control and respects user-moved focus across refusal', async () => {
+    let refuseSecond: (() => void) | undefined;
+    let linksMode: 'defer' | 'ok' = 'defer';
+    const twoWafers: MccWaferVisitRow[] = [
+      { visitId: 'v1', waferName: 'W01', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      { visitId: 'v2', waferName: 'W02', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:02:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ];
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(twoWafers));
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = (req.params as MccBarsParams).from;
+        if (linksMode === 'defer' && from === '2026-09-25T09:30:00') {
+          return new Promise(resolve => { refuseSecond = () => resolve(answer('forbidden')); });
+        }
+        return good(packLinks(from));
+      }
+      return baseFixture(req);
+    }, { to: '2026-09-25T10:00:00' });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'W01, W02');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    await wait(() => expect(Boolean(refuseSecond)).toBe(true));
+
+    // Focus the Hide button on W02 (survives refusal)
+    const eyeBtn = ruleRows()[1]!.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
+    expect(eyeBtn).toBeTruthy();
+    act(() => eyeBtn?.focus());
+    expect(document.activeElement === eyeBtn).toBe(true);
+
+    await act(async () => refuseSecond?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(document.activeElement === eyeBtn).toBe(true);
+
+    // Recover, focus Next on W01, then move focus to searchInput before a second refusal -> must stay on searchInput
+    linksMode = 'defer';
+    refuseSecond = undefined;
+    const retryBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.includes('다시 읽기'));
+    act(() => retryBtn?.click());
+    await wait(() => expect(Boolean(refuseSecond)).toBe(true));
+    await wait(() => expect(ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]')).toBeTruthy());
+    const nextBtn = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]')!;
+    act(() => nextBtn.focus());
+    expect(document.activeElement === nextBtn).toBe(true);
+    act(() => searchInput()?.focus());
+    expect(document.activeElement === searchInput()).toBe(true);
+
+    await act(async () => refuseSecond?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    expect(document.activeElement === searchInput()).toBe(true);
+  });
+
+  it('C15: shows both Retry and Reload period summary side by side in the Highlights banner when visits fail and links version changes together', async () => {
+    let summaryVersion = 'v1';
+    let visitsMode: 'ok' | 'error' = 'ok';
+    let linksMode: 'forbid' | 'changed' | 'ok' = 'forbid';
+    let refuseLinks: (() => void) | undefined;
+
+    await openStandard(req => {
+      if (req.endpoint === 'mcc.summary') return baseFixture(req, summaryVersion);
+      if (req.endpoint === 'mcc.bars') return baseFixture(req, summaryVersion);
+      if (req.endpoint === 'mcc.waferVisits') {
+        return visitsMode === 'error' ? answer('error') : good(packVisits());
+      }
+      if (req.endpoint === 'mcc.waferLinks') {
+        if (linksMode === 'forbid') {
+          return new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); });
+        }
+        if (linksMode === 'changed') {
+          return { ...answer('error'), message: 'chunk_version_changed' };
+        }
+        return good(packLinks((req.params as MccBarsParams).from));
+      }
+      return undefined;
+    });
+
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(Boolean(refuseLinks)).toBe(true));
+
+    // Refuse links -> banner offers ONLY «다시 읽기»
+    visitsMode = 'error';
+    linksMode = 'changed';
+    await act(async () => refuseLinks?.());
+    await wait(() => expect(floatingWindow()?.textContent).toContain('볼 권한 없음'));
+    const winButtons = () => [...(floatingWindow()?.querySelectorAll('button') ?? [])].map(b => b.textContent?.trim());
+    expect(winButtons()).toContain('다시 읽기');
+    expect(winButtons()).not.toContain('기간 요약 다시 읽기');
+
+    // Retry returns visits=error AND links=chunk_version_changed -> Highlights banner MUST offer BOTH actions side by side!
+    const retryBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.trim() === '다시 읽기');
+    act(() => retryBtn?.click());
+    await wait(() => {
+      const labels = winButtons();
+      expect(labels).toContain('다시 읽기');
+      expect(labels).toContain('기간 요약 다시 읽기');
+    });
+
+    // Clicking «기간 요약 다시 읽기» inside Highlights reloads summary and recovers
+    summaryVersion = 'v2';
+    visitsMode = 'ok';
+    linksMode = 'ok';
+    const refreshBtn = [...(floatingWindow()?.querySelectorAll('button') ?? [])].find(b => b.textContent?.trim() === '기간 요약 다시 읽기');
+    act(() => refreshBtn?.click());
+    await wait(() => expect(ruleRows()[0]?.textContent).toContain('3건'));
   });
 });

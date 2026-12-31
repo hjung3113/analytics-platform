@@ -66,6 +66,7 @@ export const MCC_MESSAGES = {
   highlightEmptyGuide: { ko: '이름을 입력하거나 막대를 오른쪽 클릭하세요.', en: 'Enter a name or right-click a bar.' },
   highlightNoMatch: { ko: '이 조회에 없음', en: 'Not in this query' },
   highlightNoPermission: { ko: '볼 권한 없음', en: 'No permission' },
+  highlightHiddenRow: { ko: '{field} · {position}번째 줄', en: '{field} · line {position}' },
   highlightVisitsLoading: { ko: 'wafer 방문 목록 읽는 중', en: 'Reading wafer visit list' },
   highlightReorder: { ko: '순서 바꾸기', en: 'Reorder' },
   highlightOff: { ko: '꺼짐', en: 'Off' },

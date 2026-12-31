@@ -23,7 +23,7 @@ import { useCompareLot, useCompareSource, useCompareVisits, type CompareSource }
 import { highlightUsesWaferData, linkedVisits, paintHighlights, waferTargetId, type HighlightTarget, type PaintHighlightLine } from './barHighlight';
 import { MAX_HIGHLIGHT_LINES } from './highlightList';
 import {
-  projectHighlightLineContent, projectHighlightLineWalk,
+  projectHighlightLineContent, projectHighlightLineWalk, waferRecoveryActions,
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
@@ -601,9 +601,10 @@ function MccTimeline({
     waferLost: wafer.lost,
     waferNeedsSummary: wafer.needsSummary,
     waferDetailByValue,
+    unknownWaferLabel: m('waferNameUnknown'),
   }), [
     visits.visits, visits.status, isWaferDenied, waferChunks, waferLinkStatuses,
-    wafer.lost, wafer.needsSummary, waferDetailByValue,
+    wafer.lost, wafer.needsSummary, waferDetailByValue, m,
   ]);
   const activeWaferLineData = hasWaferLine ? waferLineData : undefined;
   const lineContents = useMemo<readonly HighlightLineContent[]>(() => highlights.list.lines.map(line => {
@@ -760,19 +761,28 @@ function MccTimeline({
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
   const linkRefused = !!wafer.denied;
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
+  const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
   const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
   const waferNotice = !showWaferNotice ? null : linkRefused ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : linkChanged || linkFailed ? m('waferLinksFailed') : null;
-  const retryLinks = visits.status === 'visits-failed' ? visits.read.retry : () => wafer.retry(wafer.lost);
-  const waferRecovery = linkRefused ? retryAction(retryWaferAccess) : <>
-    {linkFailed && retryAction(retryLinks, highlightUsesLinks ? c('retry') : m('retryWafer'))}
-    {linkChanged && retryAction(refresh, m('refreshSummary'))}
+  const recovery = waferRecoveryActions({
+    denied: linkRefused,
+    visitsFailed: visits.status === 'visits-failed',
+    visitsTooLarge,
+    linksFailed: wafer.lost.length > 0,
+    linksVersionChanged: linkChanged,
+  });
+  const retryFailedRead = () => {
+    if (visits.status === 'visits-failed' && !visitsTooLarge) visits.read.retry();
+    if (wafer.lost.length > 0) wafer.retry(wafer.lost);
+  };
+  const waferRecovery = recovery.retryAccess ? retryAction(retryWaferAccess) : <>
+    {recovery.retryRead && retryAction(retryFailedRead, highlightUsesLinks ? c('retry') : m('retryWafer'))}
+    {recovery.refreshSummary && retryAction(refresh, m('refreshSummary'))}
   </>;
-  const currentLineLabel = currentLineView && (currentLineView.name !== null
-    ? m('highlightValue', { field: currentLineView.field, name: currentLineView.name })
-    : m('highlightField', { field: currentLineView.field }));
+  const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
     onBlur={e => {
@@ -862,7 +872,7 @@ function MccTimeline({
       waferDenied={isWaferDenied}
       onRetryAccess={retryWaferAccess}
       visitsStatus={visits.status}
-      visitsTooLarge={visits.read.status === 'error' && visits.read.response.outcome === 'too_large'}
+      visitsTooLarge={visitsTooLarge}
       linksFailed={wafer.lost.length > 0}
       linksVersionChanged={linkChanged}
       onRetryVisits={visits.read.retry}

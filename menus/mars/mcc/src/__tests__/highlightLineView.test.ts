@@ -5,7 +5,7 @@ import type { HighlightMatch, HighlightMatchedBar, HighlightTarget } from '../ba
 import type { HighlightLine } from '../highlightList';
 import {
   projectHighlightLine, projectHighlightLineContent, projectHighlightLineWalk, resolveHighlightTargetName,
-  type HighlightLineProjectionData,
+  waferRecoveryActions, type HighlightLineProjectionData,
 } from '../highlightLineView';
 import type { MccSummary } from '../summary';
 import type { MccChunkPart } from '../timelineLayers';
@@ -282,6 +282,61 @@ describe('projectHighlightLine (Rule 1)', () => {
     expect(view.position).toBeNull();
     expect(view.previousBarId).toBe('b2');
     expect(view.nextBarId).toBeUndefined();
+  });
+
+  it('C21: shows unknown wafer name for a present unnamed visit and keeps saved name only when absent', () => {
+    const modules = new Map([['m1', { id: 'm1', name: 'VTM1', type: 'VTM' } as MccSummary['modules'][number]]]);
+    const visits: MccWaferVisits = {
+      visits: [
+        { visitId: 'v1', waferName: null, lotId: null, enteredAt: 1000, enteredState: 'known', leftAt: null, leftState: 'outside' },
+      ],
+      indexOf: new Map([['v1', 0]]),
+    };
+    const bar: HighlightMatchedBar = { id: 'b1', start: 100, chunks: ['c1'] };
+
+    // Present visit with waferName: null -> resolveHighlightTargetName returns null, label is «wafer 이름 모름»
+    expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, visits, false)).toBeNull();
+    const unnamedView = projectHighlightLine(
+      makeLine({ field: 'wafer', value: 'v1', name: 'W01' }),
+      makeMatch([bar]),
+      baseData({ visits }),
+    );
+    expect(unnamedView.name).toBeNull();
+    expect(unnamedView.label).toBe('wafer 이름 모름');
+    expect(unnamedView.count).toBe(1);
+    expect(unnamedView.status).toBe('complete');
+
+    // Absent visit in a present answer -> keeps saved name
+    expect(resolveHighlightTargetName({ field: 'wafer', value: 'missing-v', name: 'W99' }, modules, visits, false)).toBe('W99');
+    const missingView = projectHighlightLine(
+      makeLine({ field: 'wafer', value: 'missing-v', name: 'W99' }),
+      makeMatch([]),
+      baseData({ visits }),
+    );
+    expect(missingView.name).toBe('W99');
+    expect(missingView.label).toBe('wafer W99');
+  });
+
+  it('C15: waferRecoveryActions keeps refusal exclusive and offers side-by-side actions for combined ordinary causes', () => {
+    expect(waferRecoveryActions({
+      denied: true, visitsFailed: true, linksFailed: true, linksVersionChanged: true,
+    })).toEqual({ retryAccess: true, retryRead: false, refreshSummary: false });
+
+    expect(waferRecoveryActions({
+      denied: false, visitsFailed: true, linksFailed: false, linksVersionChanged: true,
+    })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
+
+    expect(waferRecoveryActions({
+      denied: false, visitsFailed: true, visitsTooLarge: true, linksFailed: false, linksVersionChanged: true,
+    })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: true });
+
+    expect(waferRecoveryActions({
+      denied: false, visitsFailed: false, linksFailed: true, linksVersionChanged: true,
+    })).toEqual({ retryAccess: false, retryRead: true, refreshSummary: true });
+
+    expect(waferRecoveryActions({
+      denied: false, visitsFailed: false, linksFailed: false, linksVersionChanged: false,
+    })).toEqual({ retryAccess: false, retryRead: false, refreshSummary: false });
   });
 
   it('Q1: projectHighlightLineContent for a Module line needs only bar data and projectHighlightLineWalk extends it', () => {

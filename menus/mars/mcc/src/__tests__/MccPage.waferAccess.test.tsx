@@ -479,8 +479,8 @@ it('StrictMode: hides saved wafer and Lot names while loading after Retry and on
   expect(legendEntries().includes('Module VTM1')).toBe(true);
   expect(legendEntries().some(l => l.includes('L01') || l.includes('W01'))).toBe(false);
   const rows = [...host.querySelectorAll<HTMLElement>('[data-floating-window] li[data-rule-id]')];
-  expect(rows.find(r => r.dataset.rule === 'Lot')?.textContent).toContain('읽는 중');
-  expect(rows.find(r => r.dataset.rule === 'wafer')?.textContent).toContain('읽는 중');
+  expect(rows.find(r => r.dataset.rule === 'Lot · 1번째 줄')?.textContent).toContain('읽는 중');
+  expect(rows.find(r => r.dataset.rule === 'wafer · 2번째 줄')?.textContent).toContain('읽는 중');
   const allAria = [...host.querySelectorAll('[aria-label]')].map(el => el.getAttribute('aria-label') ?? '').join(' ');
   expect(allAria).not.toContain('L01');
   expect(allAria).not.toContain('W01');
@@ -493,8 +493,8 @@ it('StrictMode: hides saved wafer and Lot names while loading after Retry and on
   expect(host.textContent).not.toContain('L01');
   expect(host.textContent).not.toContain('W01');
   expect(host.textContent).toContain('Module VTM1');
-  expect(rows.find(r => r.dataset.rule === 'Lot')?.textContent).toContain('일부를 읽지 못함');
-  expect(rows.find(r => r.dataset.rule === 'wafer')?.textContent).toContain('일부를 읽지 못함');
+  expect(rows.find(r => r.dataset.rule === 'Lot · 1번째 줄')?.textContent).toContain('일부를 읽지 못함');
+  expect(rows.find(r => r.dataset.rule === 'wafer · 2번째 줄')?.textContent).toContain('일부를 읽지 못함');
 });
 
 it('StrictMode: handles chunk_version_changed in comparison the ordinary way after Retry', async () => {

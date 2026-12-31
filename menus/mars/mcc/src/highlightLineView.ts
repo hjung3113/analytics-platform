@@ -4,6 +4,7 @@ import {
   type HighlightLineSummary, type HighlightMatch, type HighlightMatchedBar, type HighlightTarget,
 } from './barHighlight';
 import type { HighlightLine } from './highlightList';
+import { MCC_MESSAGES } from './messages';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
 import type { MccWaferVisits } from './waferLinks';
@@ -50,7 +51,40 @@ export type WaferLineProjectionData = {
   readonly waferLost: readonly string[];
   readonly waferNeedsSummary: boolean;
   readonly waferDetailByValue?: ReadonlyMap<string, string>;
+  readonly unknownWaferLabel?: string;
 };
+
+export type WaferRecoveryInput = {
+  readonly denied: boolean;
+  readonly visitsFailed: boolean;
+  readonly visitsTooLarge?: boolean;
+  readonly linksFailed: boolean;
+  readonly linksVersionChanged: boolean;
+};
+
+export type WaferRecoveryActions = {
+  readonly retryAccess: boolean;
+  readonly retryRead: boolean;
+  readonly refreshSummary: boolean;
+};
+
+/** Decides which recovery actions to offer for wafer/link read states. While refused, only access retry is offered; otherwise each failure cause contributes its own action. */
+export function waferRecoveryActions({
+  denied,
+  visitsFailed,
+  visitsTooLarge = false,
+  linksFailed,
+  linksVersionChanged,
+}: WaferRecoveryInput): WaferRecoveryActions {
+  if (denied) {
+    return { retryAccess: true, retryRead: false, refreshSummary: false };
+  }
+  return {
+    retryAccess: false,
+    retryRead: (visitsFailed && !visitsTooLarge) || linksFailed,
+    refreshSummary: linksVersionChanged,
+  };
+}
 
 export type HighlightLineWalkData = {
   readonly placements: ReadonlyMap<string, TimelinePlacement>;
@@ -64,7 +98,7 @@ export type HighlightLineProjectionData = BarLineProjectionData & WaferLineProje
 const EMPTY_MATCHES: readonly HighlightMatchedBar[] = [];
 const EMPTY_MATCH: HighlightMatch = { byChunk: new Map(), bars: EMPTY_MATCHES };
 
-/** Resolves a target's current name from authorized summary/visits by stable ID; hides wafer/Lot names whenever visits has no answer (loading, failed, too_large, or denied), and keeps the stored name only when a target is absent from a present answer. */
+/** Resolves a target's current name from authorized summary/visits by stable ID; returns null when visits has no answer (loading, failed, too_large, or denied) or when a present visit has an unknown wafer name, and keeps the stored name only when a target is absent from a present answer. */
 export function resolveHighlightTargetName(
   target: HighlightTarget,
   modules: ReadonlyMap<string, MccSummary['modules'][number]>,
@@ -80,10 +114,10 @@ export function resolveHighlightTargetName(
   if (waferDenied || visits === null) return null;
   if (target.field === 'Lot') {
     const visit = visits.visits.find(v => v.lotId === target.value);
-    return visit?.lotId ?? target.name;
+    return visit ? visit.lotId : target.name;
   }
   const visit = visits.visits.find(v => waferTargetId(v) === target.value);
-  return visit?.waferName ?? target.name;
+  return visit ? visit.waferName : target.name;
 }
 
 /**
@@ -115,13 +149,18 @@ export function projectHighlightLineContent(
     };
   }
 
+  const visitsAnswer = usesWafer ? (waferData?.visits ?? null) : null;
   const name = resolveHighlightTargetName(
     line.target,
     barData.modules,
-    usesWafer ? (waferData?.visits ?? null) : null,
+    visitsAnswer,
     waferDenied,
   );
-  const label = name === null ? null : `${field} ${name}`;
+  const label = usesWafer && visitsAnswer === null
+    ? null
+    : name === null
+      ? (waferData?.unknownWaferLabel ?? MCC_MESSAGES.waferNameUnknown.ko)
+      : `${field} ${name}`;
 
   let barPending = false;
   let barMissing = false;

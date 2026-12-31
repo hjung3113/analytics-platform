@@ -557,7 +557,7 @@ it.each(['visits', 'links'] as const)('C1: stays refused across deferred retry (
   assertAllSurfacesMasked(endpoint === 'links');
 
   // Undo while refused must NOT unmask protected data
-  const lotRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot');
+  const lotRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot · 1번째 줄');
   expect(lotRow).toBeTruthy();
   const eyeBtn = lotRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]');
   act(() => eyeBtn?.click());
@@ -1106,4 +1106,102 @@ it('Q1: keeps the exact same paint object after a step, a press on a bar, and an
   } finally {
     spy.mockRestore();
   }
+});
+
+it('Q1: keeps the exact same paint object for a settled Module and Lot list on steps across a window border, a bar press, and Escape', async () => {
+  const spy = vi.spyOn(barHighlight, 'paintHighlights');
+  try {
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+      if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+      return twoBarFixture(req);
+    }, { to: '2026-09-25T10:00:00', basis: 'module' });
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Open highlight window and add both Module VTM1 and Lot L01
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+    act(() => trigger?.click());
+    await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+    await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+    const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => { setter?.call(input, 'VTM1, L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    // Wait until both chunks (09:00 and 09:30) settle -> Lot L01 has 4 bars total (2 per chunk)
+    await wait(() => {
+      const lotRow = [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot L01');
+      expect(lotRow?.textContent).toContain('4건');
+      expect(lotRow?.textContent).not.toContain('읽는 중');
+    });
+
+    const paintBefore = spy.mock.results.at(-1)?.value?.paint;
+    expect(paintBefore).toBeDefined();
+    const callsBefore = spy.mock.calls.length;
+
+    // Step Next on Lot L01 from count-only -> 1/4 -> 2/4 -> 3/4 (crossing the 09:00 / 09:30 window border!)
+    const lotRow = () => [...host.querySelectorAll<HTMLElement>('li[data-rule-id]')].find(r => r.dataset.rule === 'Lot L01')!;
+    const stepNext = () => lotRow().querySelector<HTMLButtonElement>('button[aria-label*="다음 막대"]')!;
+    act(() => stepNext().click());
+    await wait(() => expect(lotRow().textContent).toContain('1/4'));
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    act(() => stepNext().click());
+    await wait(() => expect(lotRow().textContent).toContain('2/4'));
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    act(() => stepNext().click());
+    await wait(() => expect(lotRow().textContent).toContain('3/4'));
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    // Press on a bar (ArrowDown + Enter)
+    act(() => plot()?.focus());
+    key('ArrowDown');
+    key('Enter');
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(spy.mock.calls.length).toBe(callsBefore);
+
+    // Press Escape
+    act(() => plot()?.focus());
+    key('Escape');
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    expect(spy.mock.calls.length).toBe(callsBefore);
+    expect(spy.mock.results.at(-1)?.value?.paint).toBe(paintBefore);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('C21: shows «wafer 이름 모름» in row, legend and chart summary when a present visit has an unknown wafer name', async () => {
+  let version = 'v1';
+  let unnamed = false;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') {
+      return good(packColumnarRows([
+        { visitId: 'v1', waferName: unnamed ? null : 'W01', lotId: null, enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      ], { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
+    }
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return twoBarFixture(req, version);
+  }, { reload: true, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]');
+  act(() => trigger?.click());
+  await wait(() => expect(host.querySelector('[data-floating-window]')).toBeTruthy());
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = host.querySelector<HTMLInputElement>('[data-floating-window] input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'W01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(legendEntries().some(e => e.label === 'wafer W01')).toBe(true));
+
+  // Refresh where visit v1 is still present, now with waferName: null
+  unnamed = true;
+  version = 'v2';
+  pressMcc('Refresh fixture summary');
+  await wait(() => expect(legendEntries().some(e => e.label === 'wafer 이름 모름')).toBe(true));
+  expect(host.textContent).not.toContain('W01');
+  const row = host.querySelector<HTMLElement>('[data-floating-window] li[data-rule-id]');
+  expect(row?.textContent).toContain('wafer 이름 모름');
+  expect(contains('[role="status"]', 'wafer 이름 모름 강조 · 2건')).toBe(true);
 });

@@ -12,7 +12,7 @@ import {
 } from '@ap/ui';
 import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
-import { type HighlightLineView } from './highlightLineView';
+import { waferRecoveryActions, type HighlightLineView } from './highlightLineView';
 import {
   findHighlightCandidates, HIGHLIGHT_WINDOW_MIN, suggestHighlightCandidates, type HighlightCandidate,
 } from './highlightSearch';
@@ -424,6 +424,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number; readonly orderKey: string } | null>(null);
   const pendingFocusAfterDelete = useRef<{ kind: 'line'; id: string } | { kind: 'search' } | null>(null);
   const recoverFocusAfterUndo = useRef(false);
+  const focusedRow = useRef<{ readonly id: string; readonly element: HTMLElement } | null>(null);
 
   const ids = useMemo(() => lines.map(item => item.id), [lines]);
   const currentOrderKey = ids.join('\0');
@@ -476,10 +477,23 @@ export function HighlightWindow(props: HighlightWindowProps) {
         else searchInputRef.current?.focus({ preventScroll: true });
       }
     }
-    if (!pendingFocusAfterDelete.current) return;
-    applyPendingDeleteFocus(false);
-    const frame = requestAnimationFrame(() => { applyPendingDeleteFocus(true); });
-    return () => cancelAnimationFrame(frame);
+    if (pendingFocusAfterDelete.current) {
+      applyPendingDeleteFocus(false);
+      const frame = requestAnimationFrame(() => { applyPendingDeleteFocus(true); });
+      return () => cancelAnimationFrame(frame);
+    }
+    const tracked = focusedRow.current;
+    if (!tracked) return;
+    const { id, element } = tracked;
+    const doc = element.ownerDocument;
+    if (!isFocusUnclaimed(doc) && doc.activeElement !== element) {
+      focusedRow.current = null;
+      return;
+    }
+    if (!element.isConnected || element.matches(':disabled')) {
+      focusedRow.current = null;
+      if (lines.some(entry => entry.id === id)) focusRow(id);
+    }
   }, [lines, focusRow, applyPendingDeleteFocus]);
 
   const labels = useMemo<FloatingWindowLabels>(() => ({
@@ -564,6 +578,21 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const isDeniedBanner = waferDenied || visitsStatus === 'denied';
   const showBanner = isDeniedBanner || visitsStatus === 'visits-failed'
     || visitsStatus === 'loading' || linksFailed || linksVersionChanged;
+  const recovery = waferRecoveryActions({
+    denied: isDeniedBanner,
+    visitsFailed: visitsStatus === 'visits-failed',
+    visitsTooLarge,
+    linksFailed,
+    linksVersionChanged,
+  });
+  const canRetryVisits = visitsStatus === 'visits-failed' && !visitsTooLarge;
+  const canRetryRead = recovery.retryRead && (canRetryVisits || Boolean(onRetryLinks));
+  const retryFailedRead = () => {
+    if (canRetryVisits) onRetryVisits();
+    if (linksFailed) onRetryLinks?.();
+  };
+  const rowLabel = (item: HighlightLineView, index: number) =>
+    item.label ?? m('highlightHiddenRow', { field: item.field, position: formatNumber(index + 1, lang) });
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
   return <div ref={windowBoxRef} onKeyDown={handleWindowKeyDown}>
@@ -599,28 +628,51 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       ? m('waferLinksFailed')
                       : m('highlightVisitsLoading')}
             </span>
-            {isDeniedBanner && onRetryAccess ? (
-              <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>
-                {m('retryWafer')}
-              </Button>
-            ) : visitsStatus === 'visits-failed' && !visitsTooLarge ? (
-              <Button type="button" size="toolbar" variant="outline" onClick={onRetryVisits}>{m('retryWafer')}</Button>
-            ) : linksVersionChanged && onRefreshSummary ? (
-              <Button type="button" size="toolbar" variant="outline" onClick={onRefreshSummary}>{m('refreshSummary')}</Button>
-            ) : linksFailed && onRetryLinks ? (
-              <Button type="button" size="toolbar" variant="outline" onClick={onRetryLinks}>{m('retryWafer')}</Button>
-            ) : null}
+            {((recovery.retryAccess && onRetryAccess) || canRetryRead || (recovery.refreshSummary && onRefreshSummary)) && (
+              <span className="flex shrink-0 items-center gap-1">
+                {recovery.retryAccess && onRetryAccess && (
+                  <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>
+                    {m('retryWafer')}
+                  </Button>
+                )}
+                {canRetryRead && (
+                  <Button type="button" size="toolbar" variant="outline" onClick={retryFailedRead}>
+                    {m('retryWafer')}
+                  </Button>
+                )}
+                {recovery.refreshSummary && onRefreshSummary && (
+                  <Button type="button" size="toolbar" variant="outline" onClick={onRefreshSummary}>
+                    {m('refreshSummary')}
+                  </Button>
+                )}
+              </span>
+            )}
           </div>
         )}
 
-        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative flex-1 border-t border-border-subtle">
+        <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative flex-1 border-t border-border-subtle"
+          onFocus={event => {
+            if (!(event.target instanceof HTMLElement)) return;
+            const rowEl = event.target.closest<HTMLElement>('li[data-rule-id]');
+            if (rowEl?.dataset.ruleId) focusedRow.current = { id: rowEl.dataset.ruleId, element: event.target };
+          }}
+          onBlur={event => {
+            const related = event.relatedTarget;
+            if (related instanceof Node && !event.currentTarget.contains(related)) {
+              focusedRow.current = null;
+            } else if (related === null && event.target instanceof HTMLElement
+              && event.target.isConnected && !event.target.matches(':disabled')
+              && event.target.ownerDocument.activeElement !== event.target) {
+              focusedRow.current = null;
+            }
+          }}>
           {!lines.length && (
             <li className="px-3 py-2 text-xs text-text-muted">{m('highlightEmptyGuide')}</li>
           )}
           {lines.map((item, i) => {
             const { line } = item;
             const isRefused = item.status === 'refused';
-            const displayLabel = item.label ?? item.field;
+            const displayLabel = rowLabel(item, i);
             const row = reorder.row(item.id);
             const usedByOther = new Set(
               lines.filter(entry => entry.id !== item.id).map(entry => entry.line.color),
