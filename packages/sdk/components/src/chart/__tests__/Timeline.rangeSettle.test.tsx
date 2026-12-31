@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { I18nProvider } from '@ap/kernel';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { Timeline, type TimelineProps } from '../Timeline';
@@ -265,7 +265,7 @@ describe('Timeline onRangeSettle', () => {
     expect(onRangeSettle).not.toHaveBeenCalled();
   });
 
-  it('the held arrow stays with the range after Shift is up: its repeats step it and go to no bar', () => {
+  it('the held arrow stays with the range after Shift is up: its repeats step nothing and go to no bar', () => {
     const { rendered, root, onRangeChange, onRangeSettle } = renderControlled();
     const said = () => rendered.container.querySelector('[aria-live]')?.textContent;
     shift(root, 'keyDown', 'ArrowRight');
@@ -273,8 +273,47 @@ describe('Timeline onRangeSettle', () => {
     shift(root, 'keyUp', 'ShiftLeft', { shiftKey: false });
     shift(root, 'keyDown', 'ArrowRight', { repeat: true, shiftKey: false });
     expect(said()).toBe(before);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
     shift(root, 'keyUp', 'ArrowRight', { shiftKey: false });
     expect(onRangeSettle.mock.calls).toEqual([[onRangeChange.mock.lastCall![0]]]);
+  });
+
+  it.each(['another range', 'Escape'] as const)('an arrow still held after %s ended its pick does nothing until it is pressed again', ending => {
+    const { rendered, root, onRangeChange, onRangeSettle, setRange } = renderControlled({ initialRange: [10 * S, 20 * S] });
+    const said = () => rendered.container.querySelector('[aria-live]')?.textContent;
+    shift(root, 'keyDown', 'ArrowRight');
+    if (ending === 'Escape') fireEvent.keyDown(root, { key: 'Escape', code: 'Escape' });
+    else act(() => setRange([200 * S, 300 * S]));
+    const calls = onRangeChange.mock.calls.length, before = said();
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true });
+    shift(root, 'keyDown', 'ArrowRight', { repeat: true, shiftKey: false });
+    expect(said()).toBe(before);
+    shift(root, 'keyUp', 'ArrowRight', { shiftKey: false });
+    expect(onRangeChange).toHaveBeenCalledTimes(calls);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+    shift(root, 'keyDown', 'ArrowRight', { shiftKey: false });
+    expect(said()).not.toBe(before);
+  });
+
+  it.each([null, [10 * S, 20 * S] as AxisRange])('Escape on the clear button ends the drag that is still held (settled: %s)', settled => {
+    const { rendered, dataCanvas, onRangeSettle, range } = renderControlled({ initialRange: settled });
+    pointer('pointerdown', 50, dataCanvas); pointer('pointermove', 140);
+    fireEvent.keyDown(within(rendered.container).getByRole('button', { name: '구간 지우기' }), { key: 'Escape', code: 'Escape' });
+    pointer('pointermove', 180); pointer('pointerup', 180);
+    expect(range()).toEqual(settled);
+    expect(onRangeSettle).not.toHaveBeenCalled();
+  });
+
+  it.each([null, [10 * S, 20 * S] as AxisRange])('clearing by keyboard ends the drag that is still held (settled: %s)', settled => {
+    const { rendered, dataCanvas, onRangeChange, onRangeSettle, range } = renderControlled({ initialRange: settled });
+    pointer('pointerdown', 50, dataCanvas); pointer('pointermove', 140);
+    const drafts = onRangeChange.mock.calls.length;
+    act(() => { within(rendered.container).getByRole('button', { name: '구간 지우기' }).click(); });
+    pointer('pointermove', 180); pointer('pointerup', 180);
+    expect(range()).toBeNull();
+    expect(onRangeSettle.mock.calls).toEqual(settled ? [[null]] : []);
+    expect(onRangeChange.mock.calls.slice(drafts)).toEqual(settled ? [] : [[null]]);
+    expect(within(rendered.container).queryByRole('button', { name: '구간 지우기' })).toBeNull();
   });
 
   it.each(['drag', 'key'] as const)('says nothing more when the timeline goes away under a %s', hand => {

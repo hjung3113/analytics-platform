@@ -387,12 +387,15 @@ export function Timeline(props: TimelineProps) {
   }
   function dropDraft() { setDraft(null); props.onRangeChange?.(settledRange); }
   const rangeKey = useRef<{ code: string; hand: HeldHand } | null>(null);
+  /** The key whose pick ended before it was let go: its repeats do nothing until it is pressed again. */
+  const spentKey = useRef<string | null>(null);
   const endRangeKey = useRef<(settled: boolean) => void>(() => {});
   useLayoutEffect(() => { endRangeKey.current = settled => { if (!draft) return; if (settled) settleRange(draft.range); else dropDraft(); }; });
   /** Ends a held key without a word: its range has another owner now, or nobody is there for it any more. */
   const letRangeKeyGo = useCallback(() => {
-    const held = rangeKey.current; rangeKey.current = null;
-    held?.hand.cancel();
+    const held = rangeKey.current; if (!held) return;
+    rangeKey.current = null; spentKey.current = held.code;
+    held.hand.cancel();
   }, []);
   useLayoutEffect(() => {
     if (settles) engine.current?.letRangeGo();
@@ -572,7 +575,9 @@ export function Timeline(props: TimelineProps) {
   /** The button goes away with the range. */
   function clearRange() {
     root.current?.focus({ preventScroll: true });
-    if (settles) settleRange(null); else brush.clear();
+    if (!settles) { brush.clear(); return; }
+    letRangeKeyGo(); engine.current?.letRangeGo();
+    if (settledRange) settleRange(null); else dropDraft();
   }
   function toggleAllRows() {
     const { rowHeight } = attached.get();
@@ -613,6 +618,8 @@ export function Timeline(props: TimelineProps) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
+    if (!event.repeat) spentKey.current = null;
+    else if (spentKey.current === code) { event.preventDefault(); return; }
     // The key that picks a range is the range's until it is let go, also once Shift is up.
     if (rangeKey.current?.code === code) { event.preventDefault(); brush.keyDown(event, at.view()); return; }
     if (onPlot && barActions && (key === 'ContextMenu' || (key === 'F10' && event.shiftKey))) {
@@ -621,7 +628,7 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     const onMarkStop = props.timeMark && (mark.current?.focused() || (target instanceof Node && overviewStop.current?.contains(target)));
-    if (key === 'Escape' && (onPlot || onMarkStop)) {
+    if (key === 'Escape' && (onPlot || onMarkStop || at.dragging())) {
       const handled = props.timeMark
         ? event.repeat ? escapeHandled.current : attachedStore.escape(escapeTarget.current)
         : endDrag() || endPlace();
@@ -667,6 +674,7 @@ export function Timeline(props: TimelineProps) {
       const hand = holdKey(currentTarget, native, () => {}, up => {
         if (!rangeKey.current) return;
         rangeKey.current = null;
+        if (!up) spentKey.current = code;
         endRangeKey.current(up !== undefined);
       });
       if (!hand) return;
