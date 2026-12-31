@@ -191,8 +191,18 @@ describe('table drag lifetime (#3650)', () => {
     }
     continueOrder(handle);
     expect(row?.isConnected && row?.classList.contains('opacity-60')).toBe(false);
-    expect(orderRows().some(item => item.classList.contains('border-t-border-control'))).toBe(false);
+    expect(orderRows().some(item => /border-[tb]-border-control/.test(item.className))).toBe(false);
     expect(read()).toBeNull();
+  });
+
+  it('draws the drop line under the row that a downward drag will follow', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const { handle } = await startOrder();
+    fireEvent.pointerMove(handle, pointer(100, 900));
+    const lines = orderRows().map(item => /border-([tb])-border-control/.exec(item.className)?.[1] ?? '');
+    expect(lines).toEqual([...lines.slice(1).map(() => ''), 'b']);
   });
 
   it('column reorder ends on Escape without committing the drop or closing the popover', async () => {
@@ -204,7 +214,7 @@ describe('table drag lifetime (#3650)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(row).not.toHaveClass('opacity-60');
-    expect(orderRows().some(item => item.classList.contains('border-t-border-control'))).toBe(false);
+    expect(orderRows().some(item => /border-[tb]-border-control/.test(item.className))).toBe(false);
     continueOrder(handle);
     expect(read()).toBeNull();
   });

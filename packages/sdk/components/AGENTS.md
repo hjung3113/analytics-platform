@@ -70,4 +70,4 @@ For protected Issue detail re-reads, see [LOG-09](../../../menus/log-dev/AGENTS.
 
 ## Repository-side reading (not in the shipped README, #1603)
 
-- [First menu screen](../../../docs/guides/first-menu-screen.md); contract sources [common components](../../../docs/contract/components.md) and [chart contract](../../../docs/contract/chart.md); TopN·Lane chart usage [docs/charts.md](docs/charts.md).
+- [First menu screen](../../../docs/guides/first-menu-screen.md); contract sources [common components](../../../docs/contract/components.md) and [chart contract](../../../docs/contract/chart.md); TopN·Lane chart usage [docs/charts.md](docs/charts.md); reorderable lists [docs/list-reorder.md](docs/list-reorder.md).

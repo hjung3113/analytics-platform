@@ -40,6 +40,9 @@ export type ColumnsPopoverProps<T> = {
   columnsOutside: RefObject<boolean>;
 };
 
+/** A group takes the line under all of its columns, a single column under its row. */
+const DROP_AFTER = 'border-b border-b-border-control';
+
 function useColumnsPopoverState() {
   const [orderNote, setOrderNote] = useState('');
   const pendingFocus = useRef<Partial<Record<'group' | 'pin' | 'move', () => HTMLElement | null>>>({});
@@ -89,7 +92,7 @@ function ColumnPrefList<T>({
   return <ul className="space-y-2">{units.map(unit => {
     const rowState = reorder.row(unit.column.id);
     return unit.column.columns.length ?
-      <li key={unit.column.id} data-column-pref-block ref={rowState.rowProps.ref}>
+      <li key={unit.column.id} data-column-pref-block ref={rowState.rowProps.ref} className={cn(rowState.insertion === 'after' && DROP_AFTER)}>
         <ul>{renderRow(unit.column, rowState, false)}</ul>
         <div className="ml-3 mt-2"><ColumnPrefList members={unit.members} depth={depth + 1} paths={paths} engineColumns={engineColumns} preferenceKey={preferenceKey} onMove={onMove} renderRow={renderRow} /></div>
       </li> : renderRow(unit.column, rowState, true);
@@ -230,7 +233,7 @@ export function ColumnsPopover<T>({
     const editable = !!editableColumnGroups && isGroup && !c.parent;
     const canPin = !c.parent;
     const name = columnName(c);
-    return <li key={c.id} ref={attachRowRef ? rowState.rowProps.ref : undefined} onKeyDown={rowState.rowProps.onKeyDown} data-column-pref-row data-column-pref-group={editable ? c.id : undefined} className={cn('flex items-center gap-2', rowState.dragging && 'opacity-60', rowState.insertion && 'border-t border-t-border-control')}>
+    return <li key={c.id} ref={attachRowRef ? rowState.rowProps.ref : undefined} onKeyDown={rowState.rowProps.onKeyDown} data-column-pref-row data-column-pref-group={editable ? c.id : undefined} className={cn('flex items-center gap-2', rowState.dragging && 'opacity-60', rowState.insertion === 'before' && 'border-t border-t-border-control', attachRowRef && rowState.insertion === 'after' && DROP_AFTER)}>
       <span {...rowState.handleProps} role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted"><GripVertical className="size-3.5" /></span>
       {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
       <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id

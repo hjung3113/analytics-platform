@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useListReorder } from '../useListReorder';
@@ -79,7 +79,7 @@ function ReorderHarness({
               key={id}
               data-testid={`row-${id}`}
               data-dragging={r.dragging ? 'true' : 'false'}
-              data-insertion={r.insertion ? 'true' : 'false'}
+              data-insertion={r.insertion ? 'true' : 'false'} data-side={r.insertion ?? undefined}
               {...r.rowProps}
             >
               {hideHandleFor !== id && (
@@ -532,6 +532,21 @@ describe('useListReorder', () => {
     expect(onMove).toHaveBeenCalledTimes(3);
   });
 
+  it('shows the line where the row will land: after the row on the way down, before it on the way up', () => {
+    const onMove = vi.fn();
+    render(<ReorderHarness onMoveSpy={onMove} />);
+    const rows = ['a', 'b', 'c'].map(id => screen.getByTestId(`row-${id}`));
+    setRowRects(rows);
+    fireEvent.pointerDown(screen.getByTestId('handle-b'), pointer(45));
+    fireEvent.pointerMove(window, pointer(75));
+    expect(rows[2]).toHaveAttribute('data-side', 'after');
+    fireEvent.pointerMove(window, pointer(10));
+    expect(rows[0]).toHaveAttribute('data-side', 'before');
+    expect(rows[2]).not.toHaveAttribute('data-side');
+    fireEvent.pointerUp(window, pointer(10));
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('b', 0);
+  });
+
   it.each(['button', 'key'] as const)('never takes focus back after a move by %s that the caller declined', how => {
     const onMove = vi.fn();
     const tree = (ids: string[]) => <><ReorderHarness externalIds={ids} onMoveSpy={onMove} /><button type="button">Elsewhere</button></>;
@@ -560,6 +575,27 @@ describe('useListReorder', () => {
     rerender(tree(['a', 'c', 'b'], false));
     expect(document.body).toHaveFocus();
     rerender(tree(['b', 'a', 'c'], false));
+    expect(document.body).toHaveFocus();
+  });
+
+  it('does not take focus again when a hidden list is shown again', () => {
+    const tree = (mode: 'visible' | 'hidden', elsewhere = true) => <>
+      <Activity mode={mode}><ReorderHarness /></Activity>{elsewhere && <button type="button">Elsewhere</button>}</>;
+    const { rerender } = render(tree('visible'));
+    act(() => screen.getByRole('button', { name: 'up b' }).focus());
+    fireEvent.click(screen.getByRole('button', { name: 'up b' }));
+    expect(screen.getByRole('button', { name: 'down b' })).toHaveFocus();
+    act(() => screen.getByRole('button', { name: 'Elsewhere' }).focus());
+    rerender(tree('hidden'));
+    rerender(tree('hidden', false));
+    rerender(tree('visible', false));
+    expect(document.body).toHaveFocus();
+  });
+
+  it('leaves focus where a caller put it when it declines the move', () => {
+    render(<ReorderHarness externalIds={['a', 'b', 'c']} onMoveSpy={() => { (document.activeElement as HTMLElement).blur(); }} />);
+    act(() => screen.getByRole('button', { name: 'down a' }).focus());
+    fireEvent.click(screen.getByRole('button', { name: 'down a' }));
     expect(document.body).toHaveFocus();
   });
 

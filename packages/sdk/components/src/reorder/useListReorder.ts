@@ -1,6 +1,7 @@
 import {
   useCallback,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -22,8 +23,8 @@ export type ListReorderOptions = {
 export type ListReorderRow = {
   /** True while this row's handle is held or being dragged. */
   dragging: boolean;
-  /** True when the dragged row would be inserted at this row's place. */
-  insertion: boolean;
+  /** The side of this row on which the dragged row will land, else null. */
+  insertion: 'before' | 'after' | null;
   /** Attach to the row element (measurement for drag target and Alt+ArrowUp/Down). */
   rowProps: {
     ref: (node: HTMLElement | null) => void;
@@ -61,8 +62,8 @@ type DragState = {
   overIndex: number | null;
 };
 
-/** Where a person moved a row from. It lasts for the render that the move causes, and no longer. */
-type FocusPlan = { id: string; node: HTMLElement; dir: 'up' | 'down' };
+/** A move that a person asked for from `node`. The commit that follows spends it, whatever comes of it. */
+type FocusPlan = { id: string; node: HTMLElement; held: boolean; dir: 'up' | 'down'; before: readonly string[] };
 
 const TEXT_INPUT = 'textarea, select, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset])';
 
@@ -115,7 +116,10 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
   const idsRef = useRef(ids);
   const onMoveRef = useRef(onMove);
   const activeDragIds = useRef<readonly string[] | null>(null);
-  const [focusPlan, setFocusPlan] = useState<FocusPlan | null>(null);
+
+  const focusPlan = useRef<FocusPlan | null>(null);
+  // A caller that declines a move renders nothing, so a plan brings its own commit.
+  const [, commitPlan] = useReducer((count: number) => count + 1, 0);
 
   const rowNodes = useRef(new Map<string, HTMLElement>());
   const upButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -136,28 +140,32 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     }
   }, [ids, stop]);
 
-  // Focus comes back in the render of the move itself, and only when that render took it away.
+  const commitMove = useCallback((id: string, toIndex: number) => {
+    const current = idsRef.current;
+    const from = current.indexOf(id);
+    const to = Math.max(0, Math.min(current.length - 1, toIndex));
+    if (from >= 0 && to !== from) onMoveRef.current(id, to);
+  }, []);
+
+  const moveFrom = (node: HTMLElement, id: string, toIndex: number, dir: 'up' | 'down') => {
+    focusPlan.current = { id, node, held: node.ownerDocument.activeElement === node, dir, before: idsRef.current };
+    commitPlan();
+    commitMove(id, toIndex);
+  };
+
+  // Focus comes back only if this very commit moved the row and took focus from the control that asked for it.
   useLayoutEffect(() => {
-    if (!focusPlan) return;
-    const { id, node, dir } = focusPlan;
+    const plan = focusPlan.current;
+    focusPlan.current = null;
+    if (!plan?.held || sameIds(plan.before, ids)) return;
+    const { id, node, dir } = plan;
     const doc = node.ownerDocument;
-    const stranded = doc.activeElement === node && node.matches(':disabled');
-    if (!stranded && !isFocusUnclaimed(doc)) return;
+    if (doc.activeElement === node ? !node.matches(':disabled') : !isFocusUnclaimed(doc)) return;
     const up = upButtons.current.get(id);
     const down = downButtons.current.get(id);
     [node, ...(dir === 'up' ? [up, down] : [down, up])]
       .find(each => each?.isConnected && !each.matches(':disabled'))?.focus();
-  }, [focusPlan]);
-
-  const commitMove = useCallback((id: string, toIndex: number, focus?: Pick<FocusPlan, 'node' | 'dir'>) => {
-    const current = idsRef.current;
-    const from = current.indexOf(id);
-    if (from < 0) return;
-    const to = Math.max(0, Math.min(current.length - 1, toIndex));
-    if (to === from) return;
-    if (focus) setFocusPlan({ ...focus, id });
-    onMoveRef.current(id, to);
-  }, []);
+  });
 
   const startDrag = useCallback(
     (id: string, event: ReactPointerEvent<HTMLElement>) => {
@@ -336,12 +344,8 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     const at = ids.indexOf(id);
     const inList = at >= 0;
     const dragging = dragState?.id === id;
-    const insertion =
-      inList &&
-      dragState !== null &&
-      dragState.started &&
-      dragState.id !== id &&
-      dragState.overIndex === at;
+    const over = inList && dragState?.started && dragState.id !== id && dragState.overIndex === at;
+    const insertion = over ? (at < ids.indexOf(dragState.id) ? 'before' : 'after') : null;
 
     return {
       dragging,
@@ -360,10 +364,7 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
           event.stopPropagation();
           const dir = event.key === 'ArrowUp' ? 'up' : 'down';
           const delta = dir === 'up' ? -1 : 1;
-          commitMove(id, at + delta, {
-            node,
-            dir: node === upButtons.current.get(id) ? 'up' : node === downButtons.current.get(id) ? 'down' : dir,
-          });
+          moveFrom(node, id, at + delta, node === upButtons.current.get(id) ? 'up' : node === downButtons.current.get(id) ? 'down' : dir);
         },
       },
       handleProps: {
@@ -373,12 +374,12 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
       upProps: {
         ref: getButtonRef(upRefCache.current, upButtons.current, id),
         disabled: !inList || at === 0,
-        onClick: event => commitMove(id, at - 1, { node: event.currentTarget, dir: 'up' }),
+        onClick: event => moveFrom(event.currentTarget, id, at - 1, 'up'),
       },
       downProps: {
         ref: getButtonRef(downRefCache.current, downButtons.current, id),
         disabled: !inList || at === ids.length - 1,
-        onClick: event => commitMove(id, at + 1, { node: event.currentTarget, dir: 'down' }),
+        onClick: event => moveFrom(event.currentTarget, id, at + 1, 'down'),
       },
     };
   };
