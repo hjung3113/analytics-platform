@@ -6,6 +6,7 @@ export type ViewRows = Omit<TimelineViewState, 'time'>;
 export type ViewStep<Owner> = {
   time?: Time;
   rows?: { owner: Owner; before: ViewRows };
+  action?: { id?: symbol; undo: () => void; signal: AbortSignal };
 };
 
 function sameTime(a: Time, b: Time) {
@@ -66,6 +67,15 @@ export class ViewSteps<Owner> {
   record(step: ViewStep<Owner>) {
     this.#steps.push(step);
     if (this.#steps.length > 30) this.#steps.shift();
+  }
+
+  take(matches: (step: ViewStep<Owner>) => boolean) {
+    for (let index = this.#steps.length - 1; index >= 0; index--) {
+      const step = itemAt(this.#steps, index);
+      if (!matches(step)) continue;
+      this.#steps.splice(index, 1);
+      return step;
+    }
   }
 
   back(

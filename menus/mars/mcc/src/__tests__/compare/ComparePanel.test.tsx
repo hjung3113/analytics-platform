@@ -914,6 +914,26 @@ it.each(['mode', 'step', 'bar', 'picker', 'add', 'remove'] as const)(
   },
 );
 
+it('retires the duplicate Lot notice when the highlight walk chooses a bar of another Lot', async () => {
+  const notice = '이미 넣은 Lot입니다.';
+  load(); await open(); await selected();
+  chooseFirstLotAgain();
+  await wait(() => seen(notice));
+  key(plot(), 'ContextMenu');
+  const item = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => /^Module .*강조/.test(node.textContent ?? ''));
+  await wait(() => expect(!!item()).toBe(true));
+  act(() => item()?.click());
+  await wait(() => expect(!!named('다음 강조 막대')).toBe(true));
+  const place = () => named('다음 강조 막대')?.previousElementSibling?.textContent;
+  for (let step = 0; step < 10 && !named('다음 강조 막대')?.matches(':disabled'); step++) {
+    const before = place();
+    click('다음 강조 막대');
+    expect(place(), `press ${step + 1} from ${before}`).not.toBe(before);
+  }
+  expect(named('다음 강조 막대')?.matches(':disabled')).toBe(true);
+  await wait(() => expect(host.textContent).not.toContain(notice));
+});
+
 it('keeps a retired duplicate Lot notice hidden after a summary refresh', async () => {
   const notice = '이미 넣은 Lot입니다.';
   let revision = 'v1';

@@ -26,6 +26,7 @@
 | §16 (7) | 범주 차트의 Top N과 기타 | [16-07-top-n-and-others.md](chart/16-07-top-n-and-others.md) |
 | §16 (8) | TopN·Lane 시간선 (Decided) | [16-08-topn-lane-timelines.md](chart/16-08-topn-lane-timelines.md) |
 | §16 (8) | 분석용 시간선의 행 묶음과 접기 (Decided) | [16-08-timeline-row-groups.md](chart/16-08-timeline-row-groups.md) |
+| §16 (8) | 분석용 시간선의 막대 동작과 소비자 되돌리기 (Decided) | [16-08-bar-actions.md](chart/16-08-bar-actions.md) |
 | §16 (8) | 분석용 시간선의 보기·픽셀 판정 (Decided) | [16-08-timeline-view-and-hits.md](chart/16-08-timeline-view-and-hits.md) |
 | §16 (8) | 분석용 시간선의 글자와 전체 기간 띠 (Decided) | [16-08-timeline-labels.md](chart/16-08-timeline-labels.md) |
 | §16 (8) | 시간선 계산 조각 (Decided) | [16-08-timeline-calculations.md](chart/16-08-timeline-calculations.md) |

@@ -249,7 +249,7 @@ export function useFramePointSelection(
 export function useFramePointMenu(
   { menu, pointEntries, selectedPoint, selectedActions, actionsFor, brushMode, openPointMenu,
     measureMenuPlot, menuPointIndex, measureBasis }: {
-    menu: ReturnType<typeof usePointMenu>;
+    menu: ReturnType<typeof usePointMenu<string>>;
     pointEntries: FramePointEntry[];
     selectedPoint: ChartPoint | undefined;
     selectedActions: readonly ChartPointAction[];

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import fc from 'fast-check';
 import { stepFor, timeChanged, ViewSteps } from '../viewSteps';
 import { TimelineViewStore, type TimelineViewState } from '../timelineView';
 
@@ -17,6 +18,26 @@ function move(
 }
 
 const available = (steps: ViewSteps<string>) => steps.has(() => true);
+
+it('undoes successive external actions in order, and retires the previous owner', () => {
+  fc.assert(fc.property(fc.array(fc.integer(), { minLength: 2, maxLength: 20 }), values => {
+    const view = new TimelineViewStore();
+    const owner = new AbortController();
+    let value: number | undefined;
+    for (const next of values) {
+      const before = value;
+      view.recordUndo(() => { value = before; }, owner.signal);
+      value = next;
+    }
+    expect(view.steps.canGoBack()).toBe(true);
+    expect(view.back()).toEqual({});
+    expect(value).toBe(values.at(-2));
+    owner.abort();
+    expect(view.steps.canGoBack()).toBe(false);
+    expect(view.back()).toBeUndefined();
+    expect(value).toBe(values.at(-2));
+  }));
+});
 
 function back(steps: ViewSteps<string>, now: TimelineViewState) {
   return steps.back((step) =>

@@ -1,1 +1,5 @@
 @source "./src";
+
+:root {
+  --mcc-highlight-1: 0 180 255;
+}

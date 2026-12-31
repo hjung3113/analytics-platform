@@ -28,7 +28,7 @@ import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, storeOf, type Mo
 
 export type OverviewEnvironment = {
   ratio: number;
-  pixelColor: (token: ThemeColorToken, soft?: boolean) => number;
+  pixelColor: (token: ThemeColorToken, soft?: boolean, colorVariable?: `--${string}`) => number;
 };
 
 export type OverviewDisplay = {
@@ -77,6 +77,7 @@ export type ShownPlotNote = {
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
+  onPaletteColors?: (colors: readonly (string | undefined)[]) => void;
   /** The name of a row as it fits the gutter; another function when the names are fitted anew. */
   nameOf: (row: number) => string;
   /** The numbers of the rows that head a group, and what they say beside its name. */
@@ -181,7 +182,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const barLabels = timelineBarLabelPainter();
   function pixelColors() {
     colors ??= {
-      bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.color))]),
+      bars: Uint32Array.from([0, ...state.paint.palette.map(entry => timelinePalettePixel(entry, host.paletteColor))]),
       ground: timelinePalettePixel({ colorToken: GROUND }, host.color),
     };
     return colors;
@@ -814,8 +815,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
-  function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft) => timelinePalettePixel({ colorToken, soft }, color) }, view, frame: frameSource };
+  function publishOverviewEnvironment(ratio: number) {
+    overviewDisplay = { environment: { ratio, pixelColor: (colorToken, soft, colorVariable) =>
+      timelinePalettePixel({ colorToken, soft, colorVariable }, host.paletteColor) }, view, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function paintMarkFrame(frame: TimelineFrame | null) {
@@ -927,12 +929,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ticks: ticksFor,
     naturalTicks: () => state.ticks !== undefined,
     restyle: (color, ratio, appearanceChanged) => {
+      if (appearanceChanged) publishPaletteColors(color);
       needsSwatches = true;
       colors = null;
       sheets.clear();
       values.restyle();
       if (appearanceChanged) barLabels.restyle();
-      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(color, ratio);
+      if (appearanceChanged || overviewDisplay?.environment.ratio !== ratio) publishOverviewEnvironment(ratio);
     },
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
@@ -1069,6 +1072,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const row = nearestRow(bar, { height, scroll: offset });
     if ((row + 1) * high > offset && row * high < offset + height) return state.layout.rows[row]?.id;
   }
+  function publishPaletteColors(color: typeof host.paletteColor) {
+    state.onPaletteColors?.(state.paint.palette.map(entry =>
+      entry.colorVariable ? color(entry.colorToken, entry.colorVariable) : undefined));
+  }
   function update(next: TimelineState) {
     const last = state;
     const rowsChanged = next.layout.rows !== last.layout.rows, heightChanged = plotHeight(next.height) !== plotHeight(last.height);
@@ -1153,6 +1160,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.stand(); fine = undefined;
     }
     if (next.paint !== last.paint) { needsSwatches = true; colors = null; host.schedule(); }
+    if (next.paint.palette !== last.paint.palette) publishPaletteColors(host.paletteColor);
     if (next.onMarkFrame !== last.onMarkFrame || next.markPanelShown !== last.markPanelShown) {
       if (next.onMarkFrame && next.markPanelShown !== false) host.schedule();
       else {
@@ -1178,6 +1186,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // It follows its bar and its row, whose name can be another, and may be gone.
     sayFocus();
   }
+  publishPaletteColors(host.paletteColor);
   return {
     overview: {
       time: host.view,
@@ -1209,6 +1218,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         owner?.keep(read(offset));
         const next = owner?.back();
         if (!next) return false;
+        if (next.time === undefined && next.topRowId === undefined && next.rowHeight === undefined) return true;
         move('person', () => {
           const topRowId = topForUndo(next.topRowId);
           if (topRowId === undefined) delete next.topRowId;

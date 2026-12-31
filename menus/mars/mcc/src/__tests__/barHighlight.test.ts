@@ -1,0 +1,28 @@
+import fc from 'fast-check';
+import { expect, it } from 'vitest';
+import type { TimelineChunk, TimelinePaint } from '@ap/components';
+import { highlightChunks } from '../barHighlight';
+
+it('declares the MCC highlight palette variable', () => {
+  const { paint } = highlightChunks([], { palette: [], colorOf: new Map() }, 'Highlight', () => false);
+  expect(paint.palette[0]).toMatchObject({ colorVariable: '--mcc-highlight-1', emphasis: true });
+});
+
+it('counts carried bars once and keeps their identity through out-of-order reads', () => {
+  fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 0, max: 30 }), { minLength: 2 }), ids => {
+    const build = (key: string, from: number, carried: number, bars: number[]): TimelineChunk => ({
+      key, from, to: from + 10, carried, start: Float64Array.from(bars), end: Float64Array.from(bars, bar => bar + 10),
+      barId: index => String(bars[index]),
+    });
+    const first = build('first', 0, 0, ids.slice(0, 2)), second = build('second', 10, 1, ids.slice(0, 1));
+    const colorOf = new Map([[first.key, Uint8Array.of(2, 1)], [second.key, Uint8Array.of(2)]]);
+    const paint: TimelinePaint = { palette: [], colorOf };
+    const match = (chunk: TimelineChunk, index: number) => chunk.barId(index) === String(ids[0]);
+    const highlighted = highlightChunks([second, first], paint, 'Highlight', match);
+    expect(highlighted.bars.map(({ id }) => id)).toEqual([String(ids[0])]);
+    expect(highlighted.paint.colorOf.get(first.key)).toEqual(Uint8Array.of(0, 1));
+    expect(highlighted.paint.colorOf.get(second.key)).toEqual(Uint8Array.of(0));
+    expect(highlighted.paint.palette[0]?.emphasis).toBe(true);
+    expect(colorOf.get(first.key)).toEqual(Uint8Array.of(2, 1));
+  }));
+});

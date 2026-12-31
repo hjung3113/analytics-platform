@@ -108,6 +108,10 @@ export type TimelineView = {
   set: (next: Partial<TimelineViewState>, options?: ViewSetOptions) => void;
   /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. With `row`, only that row’s copy qualifies. With `step: true`, a change by a person gets its own undo step. */
   revealBar: (barId: string, options?: RevealOptions) => boolean;
+  /** Records a consumer action in view history. Its direct undo can expire or be cancelled. Abort when its data owner ends. */
+  recordUndo?: (undo: () => void, signal: AbortSignal, id?: symbol) => () => void;
+  /** Consumes a live action by identity without taking other steps. Returns false when the step is unavailable. */
+  undoRecorded?: (id: symbol) => boolean;
   /** The saved view and the effective time of that frame. `settled` waits until the frame has rested. Returns the way to stop. */
   subscribe: (listener: ReportListener, options: { when: 'frame' | 'settled' }) => () => void;
   /** The start and the end of every move of the view, so that a screen can keep steps to go back to. Returns the way to stop. */
@@ -134,6 +138,8 @@ class SharingView implements TimelineView {
   get() { return this.store.readRows(this.key); }
   set(next: Partial<TimelineViewState>, options?: ViewSetOptions) { this.store.writeRows(this.key, next, options); }
   revealBar(barId: string, options?: RevealOptions) { return this.store.revealBar(barId, options, this.key); }
+  recordUndo(undo: () => void, signal: AbortSignal, id?: symbol) { return this.store.recordUndo(undo, signal, id); }
+  undoRecorded(id: symbol) { return this.store.undoRecorded(id); }
   subscribe(listener: ReportListener, options: { when: 'frame' | 'settled' }) { return this.store.subscribe(listener, options); }
   onMove(listener: (move: TimelineMove) => void) { return this.store.onMove(listener); }
 }
@@ -440,9 +446,26 @@ export class TimelineViewStore implements TimelineView {
     const current = () => state ??= this.#effective(draft ? run.before : undefined);
     // Undo can finish an open run first. A draft supplies its own step only when it is committed.
     return Boolean(run && !draft && this.#stepFor(run, current)) ||
-      this.#history.has(step => this.#restore(step, current) !== undefined);
+      this.#history.has(step => step.action ? !step.action.signal.aborted : this.#restore(step, current) !== undefined);
   }
   refreshSteps() { this.#undo.send(undefined); }
+  recordUndo(undo: () => void, signal: AbortSignal, id?: symbol) {
+    this.end();
+    const step = { action: { id, undo, signal } };
+    this.#history.record(step);
+    this.refreshSteps();
+    return () => { this.#undoAction(saved => saved === step); };
+  }
+  undoRecorded(id: symbol) {
+    return this.#undoAction(saved => saved.action?.id === id);
+  }
+  #undoAction(matches: (step: ViewStep<RowKey>) => boolean) {
+    const action = this.#history.take(step => !!step.action && !step.action.signal.aborted && matches(step))?.action;
+    if (!action) return false;
+    action.undo();
+    this.refreshSteps();
+    return true;
+  }
   back(): Partial<TimelineViewState> | undefined {
     if (this.#hold) return;
     this.end();
@@ -450,11 +473,17 @@ export class TimelineViewStore implements TimelineView {
     const current = () => now ??= this.#effective();
     let next: Partial<TimelineViewState> | undefined;
     const before = this.#history.back(saved => {
+      if (saved.action) return saved.action.signal.aborted ? 'unchanged' : 'visible';
       next = this.#restore(saved, current);
       if (next) return 'visible';
       const rows = saved.rows;
       return rows && rows.owner !== this.#shown && rowsChanged(rows.before, this.#rowSet(rows.owner).state, true) ? 'hidden' : 'unchanged';
     });
+    if (before?.action) {
+      before.action.undo();
+      this.refreshSteps();
+      return {};
+    }
     if (before?.rows && before.rows.owner !== this.#shown) {
       const { owner, before: rows } = before.rows;
       const set = this.#rowSet(owner);

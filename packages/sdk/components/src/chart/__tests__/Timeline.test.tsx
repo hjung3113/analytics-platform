@@ -6,8 +6,9 @@ import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
 import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readColorToken } from '@ap/ui/theme';
 import { itemAt } from '../../itemAt';
 import * as detachFocus from '../../state/useDetachFocusFallback';
 import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
@@ -55,10 +56,12 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    readonly pointerType: string;
     readonly pointerId: number;
     readonly isPrimary: boolean;
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
+      this.pointerType = init.pointerType ?? '';
       this.pointerId = init.pointerId ?? 0;
       this.isPrimary = init.isPrimary ?? true;
     }
@@ -707,6 +710,125 @@ describe('the time range', () => {
 });
 
 describe('the menu of a bar', () => {
+  it.each(['pointer', 'keyboard', 'button'] as const)('opens the same bar actions via %s and returns focus', async entry => {
+    const onSelect = vi.fn(), onRangeChange = vi.fn();
+    shown({
+      selectedBarId: entry === 'button' ? 'a' : undefined, range: [100 * S, 200 * S], onRangeChange,
+      barActions: { label: 'Highlight', title: id => id, items: () => [{ id: 'mark', label: 'Mark this bar', onSelect }] },
+    });
+    let opener = region();
+    opener.focus();
+    if (entry === 'pointer') {
+      expect(fireEvent.contextMenu(canvas(), point(120))).toBe(true);
+      fireEvent.contextMenu(canvas(), point(20));
+    } else if (entry === 'keyboard') {
+      fireEvent.keyDown(region(), { key: 'ArrowRight' });
+      fireEvent.keyDown(region(), { key: 'F10', shiftKey: true });
+    } else {
+      opener = screen.getByRole('button', { name: 'Highlight' });
+      opener.focus();
+      fireEvent.click(opener);
+    }
+    const menu = screen.getByRole('menu', { name: 'a' });
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(onRangeChange).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each(['append', 'replace', 'revision'] as const)('binds actions to the original bar through %s', change => {
+    const onSelect = vi.fn();
+    const barActions: NonNullable<TimelineProps['barActions']> = {
+      label: 'Highlight', title: id => id, revision: 'v1', items: () => [{ id: 'mark', label: 'Mark this bar', onSelect }],
+    };
+    const result = shown({ barActions });
+    fireEvent.contextMenu(canvas(), point(20));
+    expect(screen.getByRole('menuitem', { name: 'Mark this bar' })).toBeInTheDocument();
+    const extra = { ...chunk, key: 'other' };
+    const next = change === 'append' ? { ...data, chunks: [chunk, extra] }
+      : change === 'replace' ? { ...data, chunks: [{ ...chunk }] } : data;
+    result.rerender(tree({ data: next, barActions: { ...barActions, revision: change === 'revision' ? 'v2' : 'v1' } }));
+    if (change === 'append') {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Mark this bar' }));
+      expect(onSelect).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
+    }
+  });
+
+  it('shows an outlined highlight trigger with a decorative icon', () => {
+    shown({ selectedBarId: 'a', barActions: { label: 'Highlight', title: id => id, items: () => [{ id: 'mark', label: 'Mark', onSelect: vi.fn() }] } });
+    const trigger = screen.getByRole('button', { name: 'Highlight' });
+    expect(trigger).toHaveClass('border-border-default');
+    expect(trigger.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
+  it('only exposes a summary trigger for its own available menu', () => {
+    const actions = { label: 'Highlight', title: (id: string) => id };
+    const { rerender } = shown({ selectedBarId: 'a', barActions: { ...actions, items: () => [] } });
+    expect(screen.queryByRole('button', { name: 'Highlight' })).not.toBeInTheDocument();
+    rerender(tree({ selectedBarId: 'a', barActions: { ...actions, items: () => [{ id: 'mark', label: 'Mark', onSelect: vi.fn() }] } }));
+    const trigger = screen.getByRole('button', { name: 'Highlight' });
+    fireEvent.contextMenu(canvas(), point(60));
+    expect(screen.getByRole('menu', { name: 'b' })).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it.each(['wafer', 'Lot'])('discards a queued %s hover when Escape dismisses the clicked submenu', field => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      shown({ barActions: { label: 'Highlight', title: () => 'Bar', items: () => [
+        { id: field, label: field, title: `Choose ${field}`, items: [{ id: 'one', label: 'One', onSelect: vi.fn() }] },
+      ] } });
+      fireEvent.contextMenu(canvas(), point(20));
+      const trigger = screen.getByRole('menuitem', { name: field });
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+      fireEvent.click(trigger);
+      fireEvent.keyDown(screen.getByRole('menu', { name: `Choose ${field}` }), { key: 'Escape' });
+      expect(screen.queryByRole('menu', { name: `Choose ${field}` })).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(150));
+      expect(screen.queryByRole('menu', { name: `Choose ${field}` })).not.toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: field })).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps focus on the current action when choices arrive and returns from the submenu', async () => {
+    const choose = vi.fn();
+    const module = { id: 'module', label: 'Module', onSelect: vi.fn() };
+    const items: ReturnType<NonNullable<TimelineProps['barActions']>['items']> = [
+      { id: 'wafer', label: 'Wafer', title: 'Choose wafer', items: [{ id: 'w1', label: 'W1', onSelect: choose }] },
+      module,
+    ];
+    const actions = { label: 'Highlight', title: () => 'Bar' };
+    const result = shown({ barActions: { ...actions, items: () => [module] } });
+    region().focus();
+    fireEvent.contextMenu(canvas(), point(20));
+    const moduleItem = screen.getByRole('menuitem', { name: 'Module' });
+    moduleItem.focus();
+    result.rerender(tree({ barActions: { ...actions, items: () => items } }));
+    expect(moduleItem).toHaveFocus();
+    const wafer = screen.getByRole('menuitem', { name: 'Wafer' });
+    expect(wafer).toHaveAttribute('aria-haspopup', 'menu');
+    wafer.focus();
+    fireEvent.keyDown(wafer, { key: 'ArrowRight' });
+    const choices = screen.getByRole('menu', { name: 'Choose wafer' });
+    expect(within(choices).getByRole('menuitem', { name: 'W1' })).toBeInTheDocument();
+    fireEvent.keyDown(choices, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Choose wafer' })).not.toBeInTheDocument();
+    const dismissedTrigger = screen.getByRole('menuitem', { name: 'Wafer' });
+    expect(dismissedTrigger).toHaveFocus();
+    fireEvent.keyDown(dismissedTrigger, { key: 'Escape' });
+    await waitFor(() => expect(region()).toHaveFocus());
+    expect(choose).not.toHaveBeenCalled();
+  });
+
   it('opens for the bar under the pointer, and nowhere else', () => {
     const onBarMenu = vi.fn(); shown({ onBarMenu });
     expect(fireEvent.contextMenu(canvas(), point(60))).toBe(false);
@@ -5436,4 +5558,29 @@ describe('plot notes', () => {
     fireEvent.click(go);
     expect(move.mock.calls).toHaveLength(2);
   });
+});
+
+it.each([
+  ['0 180 255', 'rgb(0,180,255)'],
+  ['0 180.5 255', undefined],
+  ['0 180 256', undefined],
+  ['0, 180, 255', undefined],
+])('uses one RGB variable grammar for the legend and the canvas: %s', (channels, color) => {
+  const variable = '--timeline-test-palette';
+  const entry = { ...itemAt(paint.palette, 0), colorVariable: variable } satisfies TimelinePaint['palette'][number];
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+    style.getPropertyValue = name => name === variable ? channels : resolve(name);
+    return style;
+  });
+  const samples: number[][] = [];
+  plotUpload = image => samples.push(Array.from(image.data.subarray(11 * 4, 12 * 4)));
+  shown({ paint: { ...paint, palette: [entry, ...paint.palette.slice(1)] } });
+  const swatch = screen.getByText(entry.label).querySelector<HTMLElement>('[data-legend-sample]');
+  const expected = document.createElement('span');
+  const ink = color ?? readColorToken(entry.colorToken, region());
+  expected.style.backgroundColor = ink;
+  expect(swatch?.style.backgroundColor).toBe(expected.style.backgroundColor);
+  expect(samples).toContainEqual([...ink.slice(4, -1).split(',').map(Number), 255]);
 });

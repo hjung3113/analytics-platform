@@ -23,9 +23,11 @@
 | 보기 | 확대와 위치, 행 높이 | 분석 결과를 바꾸지 않는다 |
 
 - 오른쪽 클릭 강조, 강조 목록, 조건 규칙, 같은 구간 찾기는 모두 **조건부 강조** 하나다.
+- 막대에서 바로 고른 강조는 한 번에 하나를 표시한다. 원래 Motion 범례에 강조 항목을 더하고, 맞는 막대에만 강조색을 쓰며, 강조를 바꿀 때마다 Ctrl+Z 한 걸음을 기록한다.
+- 한 픽셀에 겹친 막대를 고르는 «막대 선택»은 아직 구현하지 않았다.
 - 위에 보이는 순서는 고른 막대 테두리, 구간 띠, 강조 색, 회색, 원래 색이다. 한 막대에 규칙이 여럿 맞으면 목록에서 위의 색을 쓴다.
 - 패널은 고른 구간만 센다. 구간이 없으면 조회 기간 전체를 센다. 확대로 숫자가 바뀌지 않는다. 구간을 끄는 동안에는 바로 따라 움직인다.
-- 시간선에서 Ctrl+Z(맥에서는 ⌘Z)는 보기를 먼저 되돌린다. 되돌릴 보기가 없을 때 분석 선택을 되돌리는 조건은 [고정 조작](../contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)과 [분석 선택 되돌리기](../contract/chart/16-16-chart-actions-and-keys.md#분석-선택-되돌리기)를 따른다. Esc는 끄던 것, 메뉴, 맞춰 보기, 최대화만 취소하고 다 고른 구간은 지우지 않는다.
+- 시간선에서 Ctrl+Z(맥에서는 ⌘Z)는 [시간선 되돌리기 기록](../contract/chart/16-08-timeline-view-and-hits.md#되돌리기-기록의-수명)을 따른다. Esc는 끄던 것, 메뉴, 맞춰 보기, 최대화만 취소하고 다 고른 구간은 지우지 않는다.
 - 구간은 링크에 담기고 저장 뷰에는 담기지 않는다. 강조 목록과 행 구성은 저장 뷰에 담는다.
 
 ## 화면
@@ -138,7 +140,7 @@
 | 오른쪽과 아래로도 접는다 | [작업 영역 접기](../contract/components/13-04-panelworkspace-edge-collapse-peek-float.md), `GLOSSARY.md` «패널 접기» | 5 |
 | 끌기는 구간, Shift+끌기와 Shift+휠은 이동이다 | [차트 틀](../contract/chart/16-00-analysis-chart-contract.md), [종류별 상호작용](../contract/chart/16-05-interaction-by-chart-type.md), [Chart §16.9](../contract/chart/16-09-orderedintervaltrack.md) | 6 |
 | Esc는 다 고른 구간을 지우지 않는다 | 위 세 문서와 [Chart §16.8](../contract/chart/16-08-topn-lane-timelines.md) | 7 |
-| Ctrl+Z가 강조와 행 구성도 되돌린다 | [분석 선택 되돌리기](../contract/chart/16-16-chart-actions-and-keys.md#분석-선택-되돌리기) | 8 |
+| Ctrl+Z가 강조와 행 구성도 되돌린다 | [시간선 되돌리기 기록](../contract/chart/16-08-timeline-view-and-hits.md#되돌리기-기록의-수명) | 8 |
 | 저장 뷰가 강조 목록과 행 구성을 담는다 | [Kernel §21.1](../contract/kernel/21-01-save-unit.md) | 8, 9 |
 | Site와 공정 단위 공개, 편집자 지정, 작성자의 수정을 따라가는 규칙 | [Kernel §21.2](../contract/kernel/21-02-ownership-sharing.md) | 12 |
 
