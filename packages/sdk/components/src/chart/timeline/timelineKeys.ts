@@ -41,7 +41,13 @@ export function overviewKeyLabels(lang: 'ko' | 'en') {
   return { start: label('start'), end: label('end') };
 }
 
-export function timelineGesture(event: WheelEvent | PointerEvent, part: TimelinePart, keymap: ChartKeymap, held: string | null): TimelineGesture | null {
+export function timelineGesture(
+  event: WheelEvent | PointerEvent,
+  part: TimelinePart,
+  keymap: ChartKeymap,
+  held: string | null,
+  rangeSnap?: 'bars',
+): TimelineGesture | null {
   const { ctrlKey, metaKey, shiftKey, altKey, button } = event;
   const modifiers = { ctrlKey, metaKey, shiftKey, altKey };
   if (event.type === 'wheel') {
@@ -53,5 +59,10 @@ export function timelineGesture(event: WheelEvent | PointerEvent, part: Timeline
   if (part === 'axis') return 'time.zoom';
   if (part === 'names') return 'rows.zoom';
   const action = actionOf(keymap, { kind: 'drag', button, ...modifiers }, held);
-  return action === 'range.pick' || action === 'view.drag' ? action : 'press';
+  if (action === 'range.pick' || action === 'view.drag') return action;
+  if (rangeSnap === 'bars' && altKey && action === null
+    && actionOf(keymap, { kind: 'drag', button, ...modifiers, altKey: false }, held) === 'range.pick') {
+    return 'range.pick';
+  }
+  return 'press';
 }
