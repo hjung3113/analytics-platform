@@ -906,6 +906,41 @@ it('C1 probe 2: turning off the only Lot mid-retry hides its name until visits a
   expect(host.textContent).not.toContain('볼 권한 없음');
 });
 
+it.each(['visits', 'links'] as const)('says once under the chart that the data changed when bars and links changed version and %s failed', async failing => {
+  const second = '2026-09-25T09:30:00', third = '2026-09-25T10:00:00';
+  const changed = { ...answer('error'), message: 'chunk_version_changed' };
+  let refused = false, refuseLinks: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return refused && failing === 'visits' ? answer('error') : good(visitRows());
+    const { from } = req.params as MccBarsParams;
+    if (req.endpoint === 'mcc.bars' && from === third) return changed;
+    if (req.endpoint !== 'mcc.waferLinks') return twoBarFixture(req, 'v1');
+    if (!refused) return from === second ? new Promise(resolve => { refuseLinks = () => resolve(answer('forbidden')); }) : good(chunkLinks(from));
+    return from === FROM || failing === 'visits' ? changed : answer('error');
+  }, { to: TO, basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  const floating = () => host.querySelector('[data-floating-window]');
+  act(() => host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')?.click());
+  await wait(() => expect(floating()).toBeTruthy());
+  await wait(() => expect(floating()?.textContent).not.toContain('방문 목록 읽는 중'));
+  const input = floating()!.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => { setter?.call(input, 'L01'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  await wait(() => expect(Boolean(refuseLinks)).toBe(true));
+  refused = true;
+  await act(async () => refuseLinks?.());
+  await wait(() => expect(floating()?.textContent).toContain('볼 권한 없음'));
+  act(() => [...floating()!.querySelectorAll('button')].find(button => button.textContent?.trim() === '다시 읽기')?.click());
+  await wait(() => expect(floating()?.textContent).toContain('기간 요약 다시 읽기'));
+  const under = (text: string) => [...host.querySelectorAll('*')]
+    .filter(node => !node.children.length && node.textContent?.trim() === text && !floating()?.contains(node));
+  expect(under('다시 읽기')).toHaveLength(1);
+  expect(under('기간 요약 다시 읽기')).toHaveLength(1);
+  const sentence = '일부 시간의 데이터가 바뀌었습니다.', said = (node: Element | null) => (node?.textContent?.split(sentence).length ?? 1) - 1;
+  expect(said(host) - said(floating())).toBe(1);
+});
+
 it('C1 probe 3: offers summary refresh the ordinary way on chunk_version_changed after retry and settles after refresh', async () => {
   let summaryVersion = 'v1';
   let linksMode: 'forbid-second' | 'version-changed' | 'ok' = 'forbid-second';

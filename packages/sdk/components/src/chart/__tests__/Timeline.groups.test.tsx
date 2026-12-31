@@ -3851,4 +3851,23 @@ describe('words of the last picture', () => {
     fireEvent.pointerMove(canvas(), point(341, 0));
     expect(screen.getByRole('tooltip').textContent).toBe('New gap · new – new');
   });
+
+  it.each(['another selection', 'Escape'])('a title under a pointer at rest follows the dense label that %s moves away', how => {
+    const view = new TimelineViewStore();
+    const rowValues = { name: 'Measure', of: new Map(plain.rows.map(row => [row.id, { text: `value ${row.id}` }])) };
+    const rowPresentation = { restingNames: new Map() };
+    const at = (selectedBarId: string | null) => tree({ rows: plain, view, rowValues, rowPresentation, selectedBarId });
+    const { rerender } = render(at(how === 'Escape' ? null : 'b')); flush();
+    act(() => { view.set({ rowHeight: 10 }); }); flush();
+    if (how === 'Escape') { fireEvent.keyDown(region(), { key: 'ArrowRight' }); flush(); }
+    // PM1's label stands over the first rows, so that of the pointed row is pushed below its own row.
+    const rest = () => { fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 17 }); };
+    rest(); flush(); rest();
+    expect(canvas().title).toBe('PM2 · Measure · value pm2');
+    if (how === 'Escape') fireEvent.keyDown(region(), { key: 'Escape' }); else rerender(at(null));
+    flush();
+    expect(canvas().title).toBe('PM2');
+    rest();
+    expect(canvas().title).toBe('PM2');
+  });
 });

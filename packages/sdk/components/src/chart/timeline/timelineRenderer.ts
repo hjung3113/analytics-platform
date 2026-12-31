@@ -165,7 +165,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const values = createRowValueColumn();
   let valueLabels: { row: number; top: number }[] | undefined;
   let pointedRow: number | undefined;
-  /** Where the pointer rests on a name, until it leaves or the rows scroll. The title stands only with it, and each picture reads it again. */
+  /** Where the pointer rests on a name, until it leaves or the rows scroll. The title stands only with it, and every paint of rows or marks reads it again. */
   let namedPoint: { clientX: number; clientY: number } | null = null;
   const activeLabels = () => state.rowPresentation?.restingNames !== undefined;
   const ticksFor = (time: AxisRange, width: number) => state.ticks
@@ -983,7 +983,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
       drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; namedPoint = null; clearGutterName(canvas); values.clear(); publishOverviewFrame();
-    }, drawMarks, drawSelection, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
+    }, drawMarks, drawSelection, complete: marked => {
+      if (!marked) values.clearActive();
+      if (namedPoint) titleAtPointer();
+    }, hoverAt, sameHover: sameHoverTarget, externalTooltipText: true, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
     press: (x, y) => {
       const places = placesAt(x, y);
@@ -1008,7 +1011,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (!drawn) return;
       shown = { ...shown, time: host.savedTime(), topRowId: shown.topRowId ?? drawn.layout.rows[0]?.id ?? null };
       paintMarkFrame(frame);
-      if (namedPoint) titleAtPointer();
       if (state.onOverviewDisplay) publishOverviewFrame(frame.view);
       owner?.report(shown, frame.view);
     },

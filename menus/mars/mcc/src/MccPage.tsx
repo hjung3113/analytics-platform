@@ -759,13 +759,17 @@ function MccTimeline({
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const waferProblem = linkRefused ? m('waferDenied')
-    : visits.status === 'visits-failed' ? m('waferVisitsFailed')
-    : linkChanged ? m('changedChunk')
-    : wafer.lost.length > 0 ? m('waferLinksFailed') : null;
-  // The failed bar windows already say that the data changed, with the same button.
-  const saidByBars = barsChanged && !linkRefused && linkChanged && visits.status !== 'visits-failed' && wafer.retryable.length === 0;
-  const waferNotice = showWaferNotice && !saidByBars ? waferProblem : null;
+  const waferCause = linkRefused ? 'waferDenied'
+    : visits.status === 'visits-failed' ? 'waferVisitsFailed'
+    : linkChanged ? 'changedChunk'
+    : wafer.lost.length > 0 ? 'waferLinksFailed' : null;
+  const waferProblem = waferCause && m(waferCause);
+  // Under the chart the failed bar windows own the words and the button for changed data. What is left here is what they do not say.
+  const linkChangeShown = linkChanged && !linkRefused && !barsChanged;
+  const chartProblem = barsChanged && waferCause === 'changedChunk'
+    ? wafer.retryable.length > 0 ? m('waferLinksFailed') : null
+    : waferProblem;
+  const waferNotice = showWaferNotice ? chartProblem : null;
   const recovery = waferRecoveryActions({
     denied: linkRefused,
     visitsFailed: visits.status === 'visits-failed',
@@ -782,7 +786,7 @@ function MccTimeline({
     ...(recovery.retryRead ? [{ label: m('retryWafer'), run: retryFailedRead }] : []),
     ...(recovery.refreshSummary ? [{ label: m('refreshSummary'), run: refresh }] : []),
   ];
-  const waferRecovery = waferActions.map(({ label, run }) => <Fragment key={label}>{retryAction(run, label)}</Fragment>);
+  const waferRecovery = waferActions.filter(({ run }) => !barsChanged || run !== refresh).map(({ label, run }) => <Fragment key={label}>{retryAction(run, label)}</Fragment>);
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
@@ -814,7 +818,7 @@ function MccTimeline({
     </>}
     <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
     {currentLineUsesLinks && waferNotice && <>
-      {linkChanged && !linkRefused && <span role="status">{m('changedChunk')}</span>}
+      {linkChangeShown && <span role="status">{m('changedChunk')}</span>}
       {waferRecovery}
     </>}
   </span>;
