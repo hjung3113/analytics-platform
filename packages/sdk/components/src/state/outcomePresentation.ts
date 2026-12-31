@@ -49,8 +49,8 @@ function fixedEquipmentGuidance({ outcome, message }: ApiResponse<unknown>, lang
 /** The general sentences that ask for the trace number, so they need a number the place shows. */
 const ASKS_FOR_TRACE = new Set<string>(['stateErrorAction', 'stateErrorReportAction', 'stateErrorFinalAction']);
 
-/** A place that shows no trace number passes an empty `correlationId`: the words then give the cause only. */
-export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }: ReturnType<typeof useI18n>) {
+/** `inert`: the place offers no action and shows no number, so a failure gives its cause only. */
+export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }: ReturnType<typeof useI18n>, inert = false) {
   switch (response.outcome) {
     case 'empty': return { ...emptyOutcomeText(emptyCauses(response), t), label: t('sharedOutcomeEmpty'), Icon: Inbox };
     case 'forbidden': return { title: t('stateForbidden'), body: t('stateForbiddenBody'), label: t('sharedOutcomeForbidden'), Icon: Ban };
@@ -58,13 +58,13 @@ export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }:
       const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
       return { title: t('stateTooLarge'), body: fixedEquipmentReason ?? t('stateTooLargeBody'), fixedEquipmentReason, label: t('sharedOutcomeTooLarge'), Icon: Maximize2 };
     }
-    case 'timeout': return { title: t('stateTimeout'), body: t('stateTimeoutBody'), label: t('sharedOutcomeTimeout'), Icon: Clock };
+    case 'timeout': return { title: t('stateTimeout'), body: inert ? undefined : t('stateTimeoutBody'), label: t('sharedOutcomeTimeout'), Icon: Clock };
     case 'error': {
       const guide = errorGuidance(response.message, response.recovery);
       const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
       return {
         title: t(guide.blocked ? 'stateQueryBlocked' : 'stateError'),
-        body: fixedEquipmentReason ?? (!response.correlationId && ASKS_FOR_TRACE.has(guide.action) ? t(guide.cause) : `${t(guide.cause)} ${t(guide.action)}`),
+        body: fixedEquipmentReason ?? (inert || (!response.correlationId && ASKS_FOR_TRACE.has(guide.action)) ? t(guide.cause) : `${t(guide.cause)} ${t(guide.action)}`),
         fixedEquipmentReason,
         label: t(guide.label),
         Icon: guide.blocked ? SlidersHorizontal : ServerCrash,

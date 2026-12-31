@@ -30,6 +30,17 @@ it.each([{}, { recovery: { retryable: true } }, { recovery: { retryable: false }
 });
 
 it.each([
+  ['a known cause', { message: 'declarations_stale: synthetic' }, /새로고침|추적 번호/],
+  ['a timeout', { outcome: 'timeout' as const }, /다시 시도|추적 번호|줄이/],
+])('asks for nothing in a preview after %s', (_name, patch, asks) => {
+  show(reply(patch));
+  expect(screen.getAllByText(asks).length).toBeGreaterThan(0);
+  cleanup();
+  render(<I18nProvider><PanelPreviewContext.Provider value><OutcomeView response={reply(patch)} onRetry={vi.fn()}>{() => null}</OutcomeView></PanelPreviewContext.Provider></I18nProvider>);
+  expect(screen.queryAllByText(asks)).toEqual([]);
+});
+
+it.each([
   ['retryable: true', { recovery: { retryable: true } }, PASSING, true],
   ['no recovery', {}, REPORT, false],
 ] as const)('matches the guidance to retry availability for %s', (_name, patch, text, retry) => {

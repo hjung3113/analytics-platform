@@ -66,8 +66,7 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, e
   const recovery = useOutcomeRecovery(response, onRetry, { busy, current: !outcomeIsBlocked(response) && current !== false, emptyAction });
   if (response.outcome === 'ok') return <>{children(response.data as T)}</>;
   const detail = outcomeDiagnostic(response);
-  // A preview draws neither the button nor the number.
-  const state = outcomePresentation(preview ? { ...response, correlationId: '' } : response, i18n);
+  const state = outcomePresentation(response, i18n, preview);
   if (state && hasDeclaredEmptyText(response, emptyText)) {
     const evidence = recovery.evidence && <p className={cn('break-words', emptyBody && 'mt-1')}>{recovery.evidence}</p>;
     return <OutcomeStateMessage widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}

@@ -34,9 +34,9 @@ export function SearchOutcome({ response, onRetry, emptyText, restartFromFirstPa
   const { t, tx } = useI18n();
   // The search service can reject a continuation cursor. Keep the established search recovery
   // for legacy errors without recovery metadata, including restarting without that cursor.
-  // This card always offers another try, so a first page gets it only for a failure whose words ask for one.
+  // This card always offers another try, so only a failure whose words ask for one gets it.
   const guide = errorGuidance(response.message, { retryable: true });
-  if (response.outcome === 'error' && response.recovery === undefined && (restartFromFirstPage ? !guide.blocked : guide.action === 'stateErrorAction')) {
+  if (response.outcome === 'error' && response.recovery === undefined && guide.action === 'stateErrorAction') {
     return <StateMessage compact tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
       body={restartFromFirstPage ? tx(s.restartNote) : `${t(guide.cause)} ${t(guide.action)}`}
       correlationId={response.correlationId} detail={response.message}
