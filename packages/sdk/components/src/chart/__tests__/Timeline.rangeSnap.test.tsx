@@ -1126,6 +1126,23 @@ describe('Timeline rangeSnap', () => {
     expect((logs.get(overlay) ?? []).some(([name, x]) => name === 'strokeRect' && Number(x) > GUTTER + 415)).toBe(true);
   });
 
+  it.each([
+    ['left', [0, 1_000], 0.5], ['right', [423_000, 424_000], 423.5],
+  ] as const)('the outline of a one-pixel bar at the %s border is whole inside the plot', (side, [from, to], x) => {
+    const { onRangeChange, data, overlay } = lowRow({ span: 424_000, bars: [[from, to, 0]] });
+    flush();
+    pointer(data, 'pointerdown', GUTTER + x, 2);
+    logs.get(overlay)!.length = 0;
+    pointer(data, 'pointermove', GUTTER + 200, 2);
+    flush();
+    expect(onRangeChange).toHaveBeenCalled();
+    // A stroke of 2 px reaches 1 px outside its rectangle.
+    const outline = (logs.get(overlay) ?? []).find(([name, , , wide]) => name === 'strokeRect' && Number(wide) < 10);
+    expect(outline, side).toBeDefined();
+    expect(Number(outline![1]) - 1).toBeGreaterThanOrEqual(GUTTER);
+    expect(Number(outline![1]) + Number(outline![3]) + 1).toBeLessThanOrEqual(GUTTER + 424);
+  });
+
   it('C5: a start painted before its rounded column attaches, and keeps its mark when a cover comes over the rest', () => {
     const onRangeChange = vi.fn();
     const shortChunk: TimelineChunk = {

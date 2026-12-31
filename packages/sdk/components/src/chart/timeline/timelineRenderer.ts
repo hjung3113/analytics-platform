@@ -613,12 +613,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
     return { x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high };
   }
-  /** The bar of a snapped edge, or at the plot border, where no column of its outline is left, the edge itself. */
+  /** The bar of a snapped edge, or at the plot border, where no column of its outline is left, the edge itself. A mark widened over the border moves inside it. */
   function snapBoxes({ chunk, bar, liveRow: row, columns: { from, to } }: LiveSnap, frame: TimelineFrame) {
-    const boxes = boxesOf({ chunk, bar, rows: [row] }, frame);
-    if (boxes.length || !drawn) return boxes;
-    const { layout, frame: strip } = drawn, { top, height } = barLineBox(layout, strip, { chunk, bar, row }), { dpr } = strip;
-    return [markBox({ x: from / dpr, y: top / dpr, width: (to - from) / dpr, height: height / dpr }, frame)];
+    let boxes = boxesOf({ chunk, bar, rows: [row] }, frame);
+    if (!boxes.length && drawn) {
+      const { layout, frame: strip } = drawn, { top, height } = barLineBox(layout, strip, { chunk, bar, row }), { dpr } = strip;
+      boxes = [markBox({ x: from / dpr, y: top / dpr, width: (to - from) / dpr, height: height / dpr }, frame)];
+    }
+    return boxes.map(box => ({ ...box, x: Math.max(frame.gutter, Math.min(box.x, plotEnd(frame) - box.width)) }));
   }
   let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces>; outlined: ReadonlySet<string> } | null = null;
   function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
