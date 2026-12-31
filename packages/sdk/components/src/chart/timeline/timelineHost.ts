@@ -706,7 +706,7 @@ export function createTimelineHost<H = string>({ root, canvas, overlay, axis, sc
     plotWidth: () => (size?.plot ?? plotGeometry(sharp())).plotWidth,
     plotGutter: () => (size?.plot ?? plotGeometry(sharp())).gutter,
     raster: () => size?.plot.raster,
-    /** Paint synchronously when an export needs the first frame. */
+    /** Paint synchronously: an export needs the first frame, and changed words must not wait for one. */
     drawNow() {
       if (raf !== null) cancelAnimationFrame(raf);
       frame();

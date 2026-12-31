@@ -212,7 +212,7 @@ function AddNames({
     const seen: { name: string; target?: HighlightTarget }[] = [];
     for (const { at, name } of parts) {
       if (chosen?.from === at) {
-        seen.push({ name, target: chosen.target });
+        seen.push({ name: chosen.target.name, target: chosen.target });
         continue;
       }
       if (!name) continue;

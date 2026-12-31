@@ -324,6 +324,9 @@ describe('review fixes C1-C9', () => {
     fireEvent.keyDown(region(), { key: 'ArrowDown' });  // LL1 b
     expect(status()).toMatch(/^LL1 · /);
 
+    // PM1's gap, then its bar b (row 1).
+    fireEvent.pointerMove(canvas(), point(340, 1));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^데이터 없음/);
     // Hover PM1's bar b (row 1).
     fireEvent.pointerMove(canvas(), point(55, 1));
     expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
@@ -332,10 +335,10 @@ describe('review fixes C1-C9', () => {
 
     // Without a frame in between: PM1's row is gone, so its tooltip is, and the place names nothing of it.
     expect(screen.queryByRole('tooltip')).toBeNull();
-    for (const second of [55, 340]) {
-      fireEvent.pointerMove(canvas(), point(second, 1));
-      expect(screen.queryByRole('tooltip')?.textContent ?? '').not.toContain('PM1');
-    }
+    fireEvent.pointerMove(canvas(), point(55, 1));
+    expect(screen.queryByRole('tooltip')?.textContent ?? '').not.toContain('PM1');
+    fireEvent.pointerMove(canvas(), point(340, 1));
+    expect(screen.queryByRole('tooltip')).toBeNull();
 
     // The keyboard menu uses LL1's new drawn y (row 2 -> 60).
     fireEvent.contextMenu(region());
@@ -3809,5 +3812,43 @@ describe('words of the last picture', () => {
     expect(canvas().title).toBe(long);
     rerender(tree({ rows: { ...plain, rows: other }, view }));
     expect(canvas().title).toBe(long);
+  });
+
+  it('a title under a pointer at rest follows the note of its row', () => {
+    const noted = (note: string) => ({ nameNotes: new Map([['pm1', note]]) });
+    const { rerender } = shown({ rows: plain, rowPresentation: noted('Old note') });
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    expect(canvas().title).toBe('PM1 · Old note');
+    rerender(tree({ rows: plain, rowPresentation: noted('New note') }));
+    expect(canvas().title).toBe('PM1 · New note');
+    rerender(tree({ rows: plain, rowPresentation: { nameNotes: new Map() } }));
+    expect(canvas().title).toBe('PM1');
+  });
+
+  it('a title under a pointer at rest is the name of the row that stands there after a change of height', () => {
+    const view = new TimelineViewStore();
+    shown({ rows: { ...plain, rows: plain.rows.map(row => ({ ...row, label: `${row.label} ${long}` })) }, view });
+    act(() => { view.set({ rowHeight: 24 }); }); flush();
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 36 });
+    const second = canvas().title;
+    act(() => { view.set({ rowHeight: 48 }); }); flush();
+    expect(second).not.toBe('');
+    expect(canvas().title).not.toBe(second);
+    expect(canvas().title).toContain(plain.rows[0]!.label);
+  });
+
+  it('the words of a gap under a pointer at rest are the present ones', () => {
+    const gapped: TimelineData = { ...data, gaps: [{ from: 320 * S, to: 360 * S, rowIds: ['pm1'] }] };
+    const at = (gapName: string, unit: string) => tree({ data: gapped, rows: plain, gapName, formatTick: () => unit });
+    const { rerender } = render(at('Old gap', 'old')); flush();
+    fireEvent.pointerMove(canvas(), point(340, 0));
+    expect(screen.getByRole('tooltip').textContent).toBe('Old gap · old – old');
+    rerender(at('New gap', 'old'));
+    expect(screen.getByRole('tooltip').textContent).toBe('New gap · old – old');
+    rerender(at('New gap', 'new'));
+    expect(screen.getByRole('tooltip').textContent).toBe('New gap · new – new');
+    flush();
+    fireEvent.pointerMove(canvas(), point(341, 0));
+    expect(screen.getByRole('tooltip').textContent).toBe('New gap · new – new');
   });
 });

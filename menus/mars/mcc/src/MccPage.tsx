@@ -813,7 +813,10 @@ function MccTimeline({
         onClick={() => stepHighlightLine(currentLineView.id, currentLineView.nextBarId)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     </>}
     <Button type="button" variant="ghost" size="toolbar" onClick={() => highlights.remove(currentLineView.id)}>{m('highlightRemove')}</Button>
-    {currentLineUsesLinks && waferNotice && waferRecovery}
+    {currentLineUsesLinks && waferNotice && <>
+      {linkChanged && !linkRefused && <span role="status">{m('changedChunk')}</span>}
+      {waferRecovery}
+    </>}
   </span>;
   useEffect(() => {
     if (!complete || !selected || selected.revision === summary.revision) return;

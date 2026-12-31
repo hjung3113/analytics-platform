@@ -481,8 +481,8 @@ export function Timeline(props: TimelineProps) {
         props.rowValues?.of.get(`group:${heading.groupId}`)?.text].filter(Boolean).join(' · '),
     }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
-    formatTick: props.formatTick, describeTimes: timesText,
-    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
+    formatTick: props.formatTick,
+    rowValues: props.rowValues, rowPresentation: props.rowPresentation, rowKey: props.rowKey, ticks: props.ticks,
     gestureOf: (event, part) => {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
@@ -714,7 +714,9 @@ export function Timeline(props: TimelineProps) {
       return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
     });
   const chosenText = chosenBar && describe(chosenBar, chosenRows ?? [], (chosen?.rows ?? []).map(row => layout.rows[row]?.id ?? ''));
-  const hoverText = hover === null ? null : typeof hover === 'string' ? hover : describeTarget(hover.target);
+  const hoverText = hover === null ? null : hover.kind === 'bar' ? describeTarget(hover.target)
+    : hover.kind === 'value' ? rowValueText(props.rowValues, hover.rowId)
+    : [emptyNames[hover.time.kind], timesText(hover.time.from, hover.time.to)].filter(Boolean).join(' · ');
   // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
   const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);

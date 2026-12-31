@@ -1354,6 +1354,38 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(floatingWindow()?.textContent).not.toContain('찾음');
   });
 
+  it('a suggestion over the limit leaves its own name in the field, not what was typed', async () => {
+    const all = Array.from({ length: 51 }, (_, i): MccWaferVisitRow =>
+      ({ ...defaultVisits[0]!, visitId: `v${i}`, waferName: `X${i}`, lotId: 'LX' }));
+    await openStandard(req => req.endpoint === 'mcc.waferVisits' ? good(packVisits(all)) : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'X50');
+    await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
+    typeAndEnter(all.slice(0, 50).map(visit => visit.waferName).join(', '));
+    await wait(() => expect(ruleRows()).toHaveLength(50));
+    expect(searchInput()?.value).toBe('');
+    setInputValue(searchInput()!, '50');
+    await wait(() => expect(document.querySelector('[role="option"]')?.textContent).toContain('X50'));
+    act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
+    expect(ruleRows()).toHaveLength(50);
+    expect(floatingWindow()?.textContent).toContain('최대 50개까지');
+    expect(searchInput()?.value).toBe('X50');
+  });
+
+  it('says beside the line under the chart that the data changed when only the links changed version', async () => {
+    await openStandard(req => req.endpoint === 'mcc.waferVisits' ? good(packVisits())
+      : req.endpoint === 'mcc.waferLinks' ? { ...answer('error'), message: 'chunk_version_changed' } : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'L398');
+    await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
+    typeAndEnter('L398');
+    await wait(() => expect(floatingWindow()?.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
+    const outside = [...host.querySelectorAll('[role="status"]')].filter(node => !floatingWindow()?.contains(node));
+    expect(outside.filter(node => node.textContent === '일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(1);
+  });
+
   it('P3: Escape clears a typed name without opening the list of all names, and the next one closes the window', async () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
