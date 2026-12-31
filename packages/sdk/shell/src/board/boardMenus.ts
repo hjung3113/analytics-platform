@@ -1,24 +1,8 @@
 import { routeParamNames, withPagePreset, type MenuEntry, type MenuSuccessor, type Registry } from '@ap/kernel';
-import { hasPaneAddress as hasAddress, type PaneScreen } from '@ap/kernel/host';
+import type { PaneScreen } from '@ap/kernel/host';
 import type { Board } from './boardTypes';
 
-export { hasAddress };
-
-/**
- * Whether a saved pane screen may be mounted (docs/16 §7, PaneScreenProvider's preconditions): it has an address and its menu declares
- * board support. Never throws. A registered board menu the user cannot open is admitted: the pane shows the permission state itself.
- */
-export function admitPaneScreen(registry: Registry, screen: PaneScreen): boolean {
-  return hasAddress(registry, screen) && registry.menuById(screen.menuId).features.board === true;
-}
-
-/**
- * Whether a saved pane's menu screen would actually mount its page: admitted, and both the space entry and the menu permission pass
- * (the gate order of `ScreenOutlet`). The pane's Context bar uses it so a denied pane asks for nothing.
- */
-export function canMountPaneScreen(registry: Registry, canOpen: (menuId: string) => boolean, screen: PaneScreen): boolean {
-  return admitPaneScreen(registry, screen) && canOpen(screen.menuId);
-}
+export { admitPaneScreen, canMountPaneScreen, hasPaneAddress as hasAddress } from '@ap/kernel/host';
 
 /**
  * A saved pane screen of a retired menu id as its successor's screen (`createRegistry({ retiredMenus })`, #2330): the successor's id, the

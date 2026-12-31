@@ -36,6 +36,14 @@ function stateOutcome(record: GestureRecord, outcome: 'edited' | 'unchanged' | '
   observe('dock-gesture', { kind: record.kind, boundary: record.descriptor.identity, outcome });
 }
 
+function reportInterrupted(record: GestureRecord) {
+  const { adapter, reportInterrupted: report } = record;
+  if (!report || adapter?.kind !== 'split' || record.phase === 'Starting') return;
+  const edit = adapter.materializeEdit(record.proposal ?? adapter.captureProposal());
+  // Finish teardown before the host decides where to store the proposal.
+  if (edit?.kind === 'resize') queueMicrotask(() => { report(edit); });
+}
+
 type Settings = {
   root: RefObject<HTMLElement | null>;
   surface: RefObject<HTMLElement | null>;
@@ -52,6 +60,7 @@ type Settings = {
   gestureScope?: object;
   visible?: ReadonlySet<string>;
   onEdit: (edit: DockEdit) => void;
+  onInterruptedResize?: GestureRecord['reportInterrupted'];
 };
 
 export function useDockSash(settings: Settings) {
@@ -74,8 +83,9 @@ export function useDockSash(settings: Settings) {
     }
   }, []);
 
-  const revoke = useCallback((record: GestureRecord | null) => {
+  const revoke = useCallback((record: GestureRecord | null, layoutChanged = false) => {
     if (!record || record.phase === 'Closed') return;
+    if (layoutChanged) reportInterrupted(record);
     clearTimer(record);
     record.stopAdapter();
     const hadPreview = record.previewInstalled && !record.notified;
@@ -150,6 +160,7 @@ export function useDockSash(settings: Settings) {
       throw error;
     }
     if (!canCommit(record)) {
+      if (slotRef.current === record) reportInterrupted(record);
       if (slotRef.current === record) slotRef.current = null;
       stateOutcome(record, 'refused');
       record.phase = 'Closed';
@@ -169,17 +180,17 @@ export function useDockSash(settings: Settings) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      revoke(slotRef.current);
+      revoke(slotRef.current, true);
       cancel();
     };
   }, [cancel, revoke]);
   useLayoutEffect(() => () => {
     ownerRevRef.current += 1;
-    revoke(slotRef.current);
+    revoke(slotRef.current, true);
   }, [revoke, settings.scope, settings.gestureScope, settings.enabled, settings.root, settings.surface]);
   useLayoutEffect(() => () => {
     splitRevRef.current += 1;
-    if (slotRef.current?.kind === 'split') revoke(slotRef.current);
+    if (slotRef.current?.kind === 'split') revoke(slotRef.current, true);
   }, [revoke, settings.generation]);
   useLayoutEffect(() => () => {
     rowRevRef.current += 1;
@@ -189,7 +200,7 @@ export function useDockSash(settings: Settings) {
     const record = slotRef.current;
     if (!record || record.phase === 'Closed') return;
     if (!isCompatibleOwner(record) || !isCompatibleTarget(record) || (record.adapter !== null && !isCompatibleBaseline(record))) {
-      revoke(record);
+      revoke(record, true);
       return;
     }
     if (record.phase === 'Held') {
@@ -262,6 +273,7 @@ export function useDockSash(settings: Settings) {
       ownerRev,
       revision: getRevision(kind),
       report: current.onEdit,
+      reportInterrupted: current.onInterruptedResize,
     });
     slotRef.current = record;
 

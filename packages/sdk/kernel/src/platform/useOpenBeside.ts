@@ -4,10 +4,9 @@ import { placeableMenus, type MenuEntry } from '../registry/registry';
 import { MainTabContext, SideScreenContext } from './contexts';
 import { useHostPlatformOptional, useScreenPlace } from './platform';
 import { useTabKey } from './useMainTab';
+import { MAX_SIDE_SCREENS } from './tab-stamp';
 
 const noSubscribe = () => () => {};
-/** At most seven side screens beside the first one (eight screens in a tab). */
-const MAX_SIDE_SCREENS = 7;
 
 type Period = { [K in 'from' | 'to']: NonNullable<GlobalContext[K]> };
 export type OpenBeside = {

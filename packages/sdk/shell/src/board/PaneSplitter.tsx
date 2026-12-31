@@ -7,7 +7,7 @@ import type { SplitBounds } from './layout';
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
  * puts back `kept` as it was at the press and saves nothing. `kept` is the owner's own ratio; `value` is what the bounds of the present size leave of it.
  * `grip` is the handle's fill class where the floor under it is not the canvas.
- * `target` names what this splitter resizes (tab and side for a plain pair; omitted on the board): when it changes mid-drag, the drag ends
+ * `target` names what this splitter resizes (tab and both places for a plain pair; omitted on the board): when it changes mid-drag, the drag ends
  * where it stopped, reports once to the target it began in, and releases pointer capture without remounting the splitter.
  */
 export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, grip = 'bg-border-default', target, onChange }: {

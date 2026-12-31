@@ -49,6 +49,25 @@ const remember = (page: Page, ids: string[]) => page.evaluate(names => {
 }, ids.map(id => (id === '' ? 'platform-main' : `platform-side-${id}`)));
 const same = (page: Page, id: string) => card(page, id).evaluate(element => (element as HTMLElement & { wasHere?: boolean }).wasHere === true);
 
+for (const count of [2, 3]) {
+  test(`닫기와 더보기의 세로 가운데가 화면 ${count}개에서 맞는다`, async ({ page }, testInfo) => {
+    const tree = count === 2 ? split('row', group('p0'), group('p1')) : THREE;
+    await open(page, count, tree, ['hw-time']);
+    for (const id of front(tree)) {
+      const panel = card(page, id === 'p0' ? '' : id);
+      const close = panel.locator('[data-pane-close]');
+      const more = panel.locator('[data-workspace-query-row]').getByRole('button', { name: '더보기', exact: true });
+      await expect(close).toBeVisible();
+      await expect(more).toBeVisible();
+      await expect.poll(async () => {
+        const [a, b] = await Promise.all([close.boundingBox(), more.boundingBox()]);
+        return a && b ? Math.abs(a.y + a.height / 2 - b.y - b.height / 2) : Infinity;
+      }, id).toBeLessThanOrEqual(0.5);
+    }
+    await evidence(page, testInfo, `화면 ${count}개 닫기와 더보기`);
+  });
+}
+
 /** What scrolls in a side card, and where it is. */
 const scroller = (page: Page, id: string) => card(page, id).locator('[data-side-scroll]');
 const topOf = (page: Page, id: string) => scroller(page, id).evaluate(element => element.scrollTop);

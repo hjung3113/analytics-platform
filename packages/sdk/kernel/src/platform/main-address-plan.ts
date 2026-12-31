@@ -5,6 +5,7 @@ import { enterPane, stripDetailExpansion } from '../links/detail-expansion';
 import { withPagePreset, type Registry, type RouteMatch } from '../registry/registry';
 import type { MyMenuPick } from '../saved-view/my-menus';
 import type { CommitOptions } from './contexts';
+import type { TabHandover } from './tab-memory';
 import type { Invalidation, OriginMemo, SelectionOrigin, SelectionStep } from './entry-memos';
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
@@ -28,6 +29,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   arrives?: boolean;
   /** One change to the list of side screens, applied at each write preparation. */
   sideEdit?: SideEdit;
+  /** Record handover for this accepted side write, carried only by the request and plan. */
+  handover?: TabHandover;
   /** Closes the first screen and shows the named side in its place. */
   promote?: string;
   /** `sideEdit` opens a screen or replaces the one there; an edit made in it does not. */
@@ -138,7 +141,7 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   if (options.sideEdit) changes = 'side';
   else if (options.settings !== undefined || opensHere) changes = 'window';
   else if (options.promote !== undefined || options.tab && entry.stamp && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
-  const how = covered ? 'replace' : request.how;
+  const how = covered && options.sideEdit?.do !== 'append' ? 'replace' : request.how;
   // The person is in the window, so a move of the screen under it takes no focus.
   let focus: Focus = { kind: 'advance', url, focus: covered ? undefined : options.focus };
   if (changes === 'tab') focus = { kind: 'activate', url };
@@ -218,6 +221,7 @@ export type Plan =
     opened?: string;
     /** The request's `onWritten`, run once the write is accepted. */
     onWritten?: () => void;
+    handover?: TabHandover;
     focus?: Focus;
     memos: MemoChange[];
     scroll: boolean;
@@ -329,7 +333,7 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
   // An edit keeps the items it leaves alone, so the opened screen is the one that was not there.
   const opened = request.options.opens ? stamp?.side.find(item => !entry.stamp?.side.includes(item))?.id : undefined;
   return {
-    kind: 'ready', calls, memos: [], opened, onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
+    kind: 'ready', calls, memos: [], opened, onWritten: request.options.onWritten, handover: request.options.handover, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The number is the one of the entry the browser is on: a number ahead of it would make the next Forward look like no move, and no input would be asked about.
     nextEntry: written => ({
       entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp', by: 'write' },

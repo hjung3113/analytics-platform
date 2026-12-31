@@ -51,31 +51,26 @@ export function deliverPanels(
   answer: Omit<PanelAnswer, 'stored' | 'lifetime'>,
   to: {
     slots: ViewSlots | undefined;
-    work: ((answer: PanelAnswer) => boolean) | null;
+    work: ((answer: PanelAnswer, deliver: (receive: () => boolean) => boolean) => boolean) | null;
     /** For a host without `lifetime`: main's condition, `unmoved()` or the holder is this view. */
     unmovedHost: () => boolean;
   },
 ): boolean {
-  if (receipt.lifetime !== undefined && receipt.seq < (takenSeq.get(receipt.lifetime) ?? 0)) return false;
-  const full: PanelAnswer = { ...answer, stored: receipt.stored, lifetime: receipt.lifetime };
-  let taken = false;
-  let threw = false;
-  try {
-    if (receipt.lifetime !== undefined) {
-      const slotResult = to.slots ? to.slots.takeSave('panels', 'panels', full) : null;
-      if (slotResult !== null) taken = slotResult;
-      else if (to.work) taken = to.work(full);
-    } else if (receipt.isCurrent() && to.unmovedHost()) {
-      const slotResult = to.slots ? to.slots.takeSave('panels', 'panels', full) : null;
-      taken = slotResult === true;
+  const { lifetime, seq } = receipt;
+  const full: PanelAnswer = { ...answer, stored: receipt.stored, lifetime };
+  const takeSlot = () => to.slots?.takeSave('panels', 'panels', full) ?? null;
+  if (lifetime === undefined) return receipt.isCurrent() && to.unmovedHost() && takeSlot() === true;
+
+  // A moved record may receive the answer when its pane mounts. Order it when the receiver takes it.
+  const take = (receive: () => boolean | null) => {
+    if (seq < (takenSeq.get(lifetime) ?? 0)) return false;
+    let taken: boolean | null = true;
+    try {
+      taken = receive();
+      return taken;
+    } finally {
+      if (taken) takenSeq.set(lifetime, Math.max(takenSeq.get(lifetime) ?? 0, seq));
     }
-  } catch (error) {
-    threw = true;
-    throw error;
-  } finally {
-    if ((taken || threw) && receipt.lifetime !== undefined) {
-      takenSeq.set(receipt.lifetime, Math.max(takenSeq.get(receipt.lifetime) ?? 0, receipt.seq));
-    }
-  }
-  return taken;
+  };
+  return take(takeSlot) ?? to.work?.(full, receive => take(receive) === true) ?? false;
 }

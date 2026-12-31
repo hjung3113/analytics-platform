@@ -31,7 +31,7 @@ export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Elemen
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
  * the accent is always on it then, so there is no second outline. Forced colours drop the ring and one colour both borders: there the outline marks it.
  */
-export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surface-canvas outline-none data-[working=true]:border-accent-primary data-[working=true]:ring-1 data-[working=true]:ring-accent-primary data-[working=true]:forced-active-outline';
+export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surface-canvas outline-none data-[working=true]:border-accent-primary data-[working=true]:ring-1 data-[working=true]:ring-accent-primary data-[working=true]:forced-active-outline has-[[data-workspace-query-row]+[data-page-head-corner]]:[&_[data-pane-close]]:top-1';
 /** Space around and between the two cards, px: `p-2` and `gap-2` of `SPLIT_AREA`. */
 export const GAP = 8;
 export const SPLIT_AREA = 'flex gap-2 bg-surface-pane-floor p-2';
@@ -42,27 +42,28 @@ export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) 
 
 /**
  * The two halves of the content area. Where a half would fall under a pane's narrowest width they stack, without a splitter. `share` is the
- * width of the first one in percent, which the shown tab keeps (`useMenuTabs`). `pair` names the tab and side being resized so the splitter
- * ends a drag if either changes and reports each share to the pair it was made in. Without `onShare` nothing can keep a width, so there is no splitter.
+ * width of the first one in percent, which the shown tab keeps (`useMenuTabs`). `pair` names the tab and both places so the splitter ends
+ * a drag on a change of set and reports to the pair it began in. Without `onShare` nothing can keep a width, so there is no splitter.
  */
 export function sideSplit(
   width: number,
-  pair: { tab: string; side: string } | null,
+  pair: { owner: string; tab: string; ids: readonly [string, string] } | null,
   share: number,
-  onShare: ((tab: string, side: string, share: number) => void) | null,
+  onShare: ((owner: string, tab: string, pair: readonly [string, string], share: number, final: boolean) => void) | null,
+  preview = share,
 ) {
   const track = width - 3 * GAP;
   const stacked = track > 0 && drawnColumns(2, track + GRID_GAP) === 1;
   const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 0;
-  const drawn = Math.max(least, Math.min(100 - least, share));
+  const drawn = Math.max(least, Math.min(100 - least, preview));
   return {
     stacked,
     /** Width of the first card while the two stand side by side. */
     basis: `calc((100% - ${GAP}px) * ${drawn / 100})`,
     splitter: stacked || track <= 0 || !pair || !onShare ? null : {
-      target: JSON.stringify([pair.tab, pair.side]),
+      target: JSON.stringify([pair.owner, pair.tab, ...pair.ids]),
       value: drawn, kept: [share, 100 - share], bounds: { min: least, max: 100 - least }, extent: track, placement: { left: GAP + track * drawn / 100, top: GAP, width: GAP, height: `calc(100% - ${2 * GAP}px)` },
-      onChange: ([first]: number[]) => { onShare(pair.tab, pair.side, first); },
+      onChange: ([first]: number[], final: boolean) => { onShare(pair.owner, pair.tab, pair.ids, first, final); },
     },
   };
 }

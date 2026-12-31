@@ -1,7 +1,7 @@
-import type { PaneScreen } from '@ap/kernel/host';
+import { recordPlace, sidePlace, type PaneScreen, type Place } from '@ap/kernel/host';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { boardVersionFor, samePane, type Board, type Sheet } from '../board/boardModel';
-import { closeTab, dockSheetOf, MAX_LIVE_TABS, openLinkTo, placesOf, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
+import { closeTab, dockSheetOf, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, placesOf, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
@@ -18,21 +18,23 @@ export type TabAction =
   | { do: 'new' }
   | { do: 'show' | 'close'; id: string }
   | { do: 'duplicate'; id: string; newId: string }
+  | { do: 'put'; id: string }
   /** `show` false puts the tab back in its place only. */
   | { do: 'reopen'; id: string; show: boolean }
   /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
   | { do: 'layout'; board: Board; id: string; newId: string };
 /**
  * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
- * that nobody sees, null where the app no longer has its menu.
+ * that nobody sees, null where the app no longer has its menu. `canMount` admits a concrete screen for a side pane.
  */
-export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null };
+export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null; canMount: (screen: PaneScreen) => boolean };
 
 /**
  * `here`: the shown tab goes to the menu, as in a shell without tabs. `open`: a new tab arrives at it. For both the write gives focus. `show`: a tab as it was
  * left, as one Back step or in the place of the entry (`replace`). `none`: the history stays.
  */
-export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean };
+export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean }
+  | { do: 'put'; source: string; places: readonly { place: Place; screen: PaneScreen }[]; shown: ShownTab };
 /**
  * `caller`: it stays with who asked. `{ side }`: the screen with that pane id, the first one (`MAIN_PANE`) too when it stands behind another. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
  * `cards`: the card of the first of these other tabs that is still there and still hidden, else as `tab`.
@@ -49,6 +51,7 @@ export type TabMove = {
   full?: boolean;
   /** The app has the menu of no screen of the layout any more. Nothing else happens. */
   removed?: boolean;
+  putBlocked?: 'full' | 'noMenu' | 'unavailable';
 };
 
 /** Whether the app still has the menu of a screen, with the params that the screen names. */
@@ -159,6 +162,17 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
         return { ...held, board: { ...held.board, v: boardVersionFor(sheets), sheets } };
       } });
     }
+    case 'put': {
+      const source = tabOf(now, action.id);
+      if (!source || source.id === shown.tab) return stay('caller');
+      if (shown.screens.length === 0) return { ...stay('caller'), putBlocked: 'noMenu' };
+      const places = source.panes.flatMap(({ id, screen }, at) => screen ? [{ place: at === 0 ? recordPlace(source.first) : sidePlace(id), screen }] : []);
+      if (shown.screens.length + places.length > MAX_SCREENS) return { ...stay('caller'), putBlocked: 'full' };
+      if (places.length === 0 || places.some(({ screen }) => !facts.canMount(screen))) {
+        return { ...stay('caller'), putBlocked: 'unavailable' };
+      }
+      return { ...stay('caller'), write: { do: 'put', source: source.id, places, shown } };
+    }
     case 'reopen': {
       const closed = now.closed.find(({ sheet }) => sheet.id === action.id);
       if (!closed) return action.show ? planMove(state, { do: 'show', id: action.id }, facts) : stay('tab');
@@ -205,7 +219,14 @@ export type FocusSpot = { card: string } | { side: string } | 'title' | null;
  * The list and the place of focus once the write of `move` is done; `tab` is the one the entry then belongs to. `callerGone`: who asked cannot keep
  * focus, because a question about unsaved input took it first or, like a toast, it goes as it is pressed.
  */
-export function landMove(move: TabMove, held: LiveTabs | null, tab: string, callerGone: boolean): { tabs: LiveTabs | null; focus: FocusSpot } {
+export function landMove(move: TabMove, held: LiveTabs | null, tab: string, callerGone: boolean, putIds: readonly string[] = []): { tabs: LiveTabs | null; focus: FocusSpot } {
+  if (move.write.do === 'put') {
+    const { source, places, shown } = move.write;
+    const first = putIds[0];
+    if (!held || first === undefined || putIds.length !== places.length) return { tabs: held, focus: null };
+    const expanded = showTab(held, { ...shown, screens: [...shown.screens, ...places.map(({ screen }) => screen)], sideIds: [...shown.sideIds ?? [], ...putIds] });
+    return { tabs: closeTab(expanded, source)?.tabs ?? expanded, focus: { side: first } };
+  }
   const tabs = move.list(held);
   if (typeof move.focus === 'object' && 'side' in move.focus) return { tabs, focus: move.focus };
   if (move.write.do === 'here' || move.write.do === 'open') return { tabs, focus: null };

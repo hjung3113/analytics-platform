@@ -124,5 +124,5 @@ export function useMainTabOptional() {
     if (!tabs) return false;
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
+  return tabs && { screenKey, tab, first, canCloseFirst: tabs.canCloseFirst, closeFirst: tabs.closeFirst, putBeside: tabs.putBeside, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
 }

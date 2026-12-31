@@ -4,7 +4,7 @@ import { cellOf, drawnPane, recordPlace, sideIdsOver, sidePlace, type Place } fr
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../board/boardDockTree';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
 import type { LayoutNode, Sheet } from '../board/boardTypes';
-import type { PanePlaces } from '../tabs/menuPick';
+import type { LiveTabsHandle, PanePlaces } from '../tabs/menuPick';
 import { GAP, MAIN_PANE } from './sideSplit';
 import type { Box as FrameBox, Drawn, Picture } from './usePanes';
 
@@ -122,7 +122,7 @@ export function fitPicture(rollback: DockPicture, measured: FrameBox | null, pan
 }
 
 export function showPicture(dock: DockPicture, part: DockPicture['part'] | null, canWrite: boolean,
-  restoreFocus: RefObject<Place | null>, setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
+  restoreFocus: RefObject<Place | null>, setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: LiveTabsHandle['arrange'],
   closePane?: (pane: string, onWritten?: () => void) => void) {
   const redraw = (patch: Partial<Pick<DockPicture['layout'], 'tree' | 'enlarged'>>) => {
     if (!part || !canWrite) return;
@@ -140,9 +140,9 @@ export function showPicture(dock: DockPicture, part: DockPicture['part'] | null,
     restoreFocus.current = panel === null ? null : recordPlace(dock.first, panel === dock.layout.firstPaneId ? 'main' : sidePlace(panel));
     redraw({ enlarged });
   };
-  const writeDock = canWrite ? (tab: string | null, tree: LayoutNode) => {
+  const writeDock = canWrite ? (tab: string | null, tree: LayoutNode, interrupted?: boolean) => {
     if (!dock.sheet) redraw({ tree });
-    else if (tab === dock.sheet.id) arrange?.(tab, tree);
+    else if (tab === dock.sheet.id) arrange?.(dock.owner, tab, tree, interrupted);
   } : undefined;
   return {
     kind: dock.kind, places: dock.layout.places, scrollArea: dock.layout.scrolls ? scrollArea(dock.layout.width) : undefined,

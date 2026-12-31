@@ -14,6 +14,36 @@ const openBeside = async (page: Page) => {
 };
 const width = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())?.width ?? 0;
 const workspace = (page: Page) => page.locator('#platform-main [data-panel-workspace]');
+
+test('키보드로 숨은 탭을 옆에 놓고 뒤로 간 다음 닫은 탭을 다시 연다', async ({ page }, testInfo) => {
+  await page.goto(SOURCE);
+  const title = page.locator('#platform-main').getByRole('heading', { level: 1 });
+  await expect(title).toBeVisible();
+  const sourceTitle = (await title.innerText()).trim();
+  const search = page.getByRole('button', { name: /메뉴 검색/ });
+  await search.click();
+  await page.getByRole('option', { name: /생산성 개요/ }).first().click();
+  await expect(title).toHaveText('생산성 개요');
+  const tabs = page.locator('[data-tab-strip]').getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  await page.locator('[data-tab-strip]').getByRole('tab', { selected: true }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(tabs.first()).toBeFocused();
+  await page.keyboard.press('Shift+F10');
+  const put = page.getByRole('menuitem', { name: '지금 탭 옆에 놓기' });
+  await expect(put).toBeVisible();
+  await put.press('Enter');
+  await expect(side(page)).toBeFocused();
+  await expect(side(page).getByRole('heading', { name: sourceTitle, exact: true })).toBeVisible();
+  await expect(title).toHaveText('생산성 개요');
+  await evidence(page, testInfo, '지금 탭 옆에 놓기');
+  await page.goBack();
+  await expect(side(page)).toHaveCount(0);
+  await page.getByRole('button', { name: /^최근 닫은 탭/ }).press('Enter');
+  await expect(page.getByRole('group', { name: '최근 닫은 탭' }).getByRole('option')).toHaveCount(1);
+  await page.getByRole('combobox', { name: '탭 찾기' }).press('Enter');
+  await expect(title).toHaveText(sourceTitle);
+});
 /** How far the panels in view reach past either side of their workspace, px. */
 const past = (page: Page) => workspace(page).evaluate(root => Math.max(...[...root.querySelectorAll('[data-dock-panel][data-dock-visible="true"]')].map(panel => {
   const [inner, outer] = [panel.getBoundingClientRect(), root.getBoundingClientRect()];

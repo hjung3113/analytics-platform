@@ -122,14 +122,14 @@ it.each([false, true])('compares every place record after each seeded move (wind
     };
     /** The host tells its lists some time after they changed. */
     const tell = () => { if (!lagging || below(2) === 0) hold(); };
-    function arrive(address: Address) {
+    function arrive(address: Address, handover?: Parameters<typeof memory.arrive>[1]) {
       shown = address;
       const places = new Map<Place, ReturnType<typeof tagged>>();
       for (const side of [address.side, address.other]) if (side) places.set(`side:${side.id}`, tagged(side.menu, null));
       const entry: TabEntry = address.board
         ? { kind: 'none', tab: address.tab }
         : { kind: 'menu', tab: address.tab, first: address.first, main: tagged(address.menu, address.scope), sides: places };
-      memory.arrive(entry);
+      memory.arrive(entry, handover);
       // The entry is told before React takes the old screens down.
       for (const release of unmount.splice(0)) release();
       // The board says nothing of the places of its tab, and does not list it.
@@ -332,6 +332,49 @@ it.each([false, true])('compares every place record after each seeded move (wind
       }
       check(`step ${step}, event ${act}`);
     }
+    const source = { ...main, tab: `source-${seed}` };
+    const host = { ...main, tab: `host-${seed}` };
+    const side = { id: `put-${serial++}`, menu: main.menu };
+    const pairedByPut = { ...host, side };
+    write(source);
+    putFirst();
+    observe('source prepared');
+    write(host);
+    putFirst();
+    observe('host prepared');
+    const from: WorkPlace = { tab: source.tab, place: 'main', screen: screenName(main.menu, {}), scopeId: null };
+    const to: WorkPlace = { ...from, tab: host.tab, place: `side:${side.id}` };
+    const sourceRecords = held.get(JSON.stringify(from))!.records;
+    const moved = { ...NONE, work: sourceRecords.work, display: sourceRecords.display };
+    Object.assign(sourceRecords, { work: undefined, display: false, recents: false });
+    const targetKey = JSON.stringify(to);
+    held.set(targetKey, { at: to, records: moved });
+    const targetSelection = mainSelectionKey(userId, main.menu, to.tab, to.place);
+    const targetDraft = memory.drafts.of(placeKey(to.tab, to.place));
+    readers.set(targetKey, () => ({
+      ...NONE,
+      work: memory.work.read(to) as string | undefined,
+      display: memory.display.read(to, 'display') === true,
+      recents: memory.recents.of(to.place, to.tab).read(owner).length > 0,
+      draft: targetDraft.get() !== null,
+      history: targetDraft.history.get().raw.length > 0,
+      selection: storage.getItem(targetSelection),
+      version: storage.getItem(openVersionKey(targetSelection)),
+      open: openRecords.at(targetSelection) !== null,
+      groups: openRecords.openings.at(targetSelection) !== null,
+    }));
+    let workWhenEnding: unknown;
+    vi.stubGlobal('window', { get sessionStorage() { workWhenEnding = memory.work.read(to); return storage; } });
+    arrive(pairedByPut, { tab: source.tab, places: new Map([[to.place, from.place]]) });
+    expect(workWhenEnding).toBe(moved.work);
+    vi.stubGlobal('window', { sessionStorage: storage });
+    observe('put');
+    arrive(host);
+    observe('Back past put');
+    arrive(pairedByPut);
+    observe('Forward to put');
+    arrive(source);
+    observe('reopen source');
     expect(transitions.get('board, jump')).toBeGreaterThan(0);
     for (const pair of ['close first, Back', 'close first, Forward', 'close first, close first']) expect(transitions.get(pair), pair).toBeGreaterThan(0);
     if (listed) for (const pair of ['evict, jump', 'evict under its board, leave the board']) expect(transitions.get(pair)).toBeGreaterThan(0);

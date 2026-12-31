@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { LayoutNode, Sheet } from '../../board/boardModel';
 import * as shell from '../../tabs/__tests__/test-support';
+import { treeKeyOf } from '../../tabs/liveTabs';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';
 import { tabDockModule } from '../usePanes';
 
@@ -459,15 +460,111 @@ it('a returning plain pair starts at its share when the area widened while docke
 });
 
 
-const storedLayout = () => {
+const storedLayout = (tab = shell.main.tab) => {
   const { board } = JSON.parse(sessionStorage.getItem(`platform:tabs:${window.location.origin}/ ${shell.session.user.id}`)!) as { board: { sheets: Sheet[] } };
-  const { tree, arrangements, gridMemory } = board.sheets.find(sheet => sheet.id === shell.main.tab)!;
+  const { tree, arrangements, gridMemory } = board.sheets.find(sheet => sheet.id === tab)!;
   return { tree, arrangements, gridMemory };
 };
 const pointer = (element: HTMLElement | Document, type: string, clientX: number, pointerType = 'mouse', pointerId = 7) => {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX });
   fireEvent(element, Object.assign(event, { pointerId, pointerType, isPrimary: true }));
 };
+
+it.each(['Back', 'close first', 'put', 'switch tabs'] as const)('keeps a pressed pair resize with its two places through %s', async move => {
+  const pair = split(group(['p0']), group(['s1']));
+  // Give Back the single-screen departure as well as a remembered pair.
+  seed(pair, ['s1'], undefined, 'p0', false, move === 'Back' ? [] : ['s1']);
+  let source: string | undefined;
+  if (move === 'Back') {
+    await screen.findByRole('textbox', { name: 'a note' });
+    await act(async () => { shell.main.setSide(address('b')); });
+  }
+  if (move === 'put') {
+    await screen.findByRole('textbox', { name: 'a note' });
+    await shell.search('c');
+    await waitFor(() => { expect(shell.cards()).toHaveLength(2); });
+    source = shell.main.tab;
+    await shell.click(shell.cards().find(card => card.dataset.sheetId !== source)!);
+  }
+  const grip = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
+  const tab = shell.main.tab;
+  const sideId = shell.main.sides[0].id;
+  grip.setPointerCapture = () => {};
+  grip.hasPointerCapture = () => false;
+  pointer(grip, 'pointerdown', 600);
+  pointer(grip, 'pointermove', 660);
+  const width = Number(grip.getAttribute('aria-valuenow'));
+  expect(width).toBeGreaterThan(50);
+  if (move === 'Back') await shell.go(() => { history.back(); });
+  if (move === 'close first') await act(async () => { shell.main.closeFirst(sideId); });
+  if (move === 'put') {
+    const hidden = shell.cards().find(card => card.dataset.sheetId === source)!;
+    fireEvent.contextMenu(hidden);
+    await shell.click(await screen.findByRole('menuitem', { name: '지금 탭 옆에 놓기' }));
+  }
+  if (move === 'switch tabs') await act(async () => { shell.main.activate('other', '/mars/a?v=1', [{ id: 's1', screen: address('b') }]); });
+  pointer(grip, 'pointerup', 660);
+  await shell.settle();
+  if (move === 'switch tabs') {
+    expect(storedLayout().tree).toMatchObject({ type: 'branch', sizes: [50, 50] });
+    await act(async () => { shell.main.activate(tab, '/mars/a?v=1', [{ id: sideId, screen: address('b') }]); });
+  } else {
+    await shell.go(() => { if (move === 'Back') history.forward(); else history.back(); });
+  }
+  const restored = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
+  expect(Number(restored.getAttribute('aria-valuenow'))).toBe(width);
+});
+
+it.each(['Back', 'close first', 'put', 'switch tabs'] as const)('saves an interrupted dock boundary in its original set through %s', async move => {
+  const tree = split(group(['p0', 's1']), group(['s2']));
+  seed(tree, ['s1', 's2'], undefined, 'p0', false, move === 'Back' ? ['s1'] : ['s1', 's2']);
+  await screen.findByRole('textbox', { name: 'a note' });
+  const source = shell.main.tab;
+  let target: string | undefined;
+  let copy: LayoutNode | undefined;
+  if (move === 'Back') await act(async () => { addThird(); });
+  if (move === 'switch tabs' || move === 'put') {
+    await shell.search('news');
+    await waitFor(() => { expect(shell.cards()).toHaveLength(2); });
+    const originalTab = shell.cards().find(card => card.dataset.sheetId === source)!;
+    if (move === 'switch tabs') {
+      fireEvent.contextMenu(originalTab);
+      await shell.click(await screen.findByRole('menuitem', { name: '복제' }));
+      copy = storedLayout().tree;
+    }
+    target = shell.main.tab;
+    await shell.click(originalTab);
+  }
+  const original = await waitFor(() => {
+    const divider = dock()?.querySelector<HTMLElement>('[data-dock-separator]');
+    expect(divider).toBeTruthy();
+    return divider!;
+  });
+  const before = storedLayout(source).tree;
+  const layout = original.closest('[data-dock-layout]');
+  pointer(original, 'pointerdown', 604);
+  expect(layout).toHaveAttribute('data-dock-resizing');
+  await act(async () => {
+    pointer(document, 'pointermove', 660);
+    await new Promise(resolve => { requestAnimationFrame(resolve); });
+  });
+  const sides = shell.main.sides;
+  if (move === 'Back') await shell.go(() => { history.back(); });
+  if (move === 'close first') await act(async () => { shell.main.closeFirst(sides[0].id); });
+  if (move === 'put') {
+    fireEvent.contextMenu(shell.cards().find(card => card.dataset.sheetId === target)!);
+    await shell.click(await screen.findByRole('menuitem', { name: '지금 탭 옆에 놓기' }));
+  }
+  if (move === 'switch tabs') await act(async () => { shell.main.activate(target!, '/mars/a?v=1', sides); });
+  pointer(document, 'pointerup', 660);
+  await shell.settle();
+  expect(layout).not.toHaveAttribute('data-dock-resizing');
+  const origin = storedLayout(source);
+  const saved = [origin.tree, ...(origin.arrangements ?? [])].find(candidate => treeKeyOf(candidate) === treeKeyOf(before));
+  expect(saved).toBeDefined();
+  expect(saved).not.toEqual(before);
+  if (copy) expect(storedLayout().tree).toEqual(copy);
+});
 
 it.each(['pointer', 'keyboard'])('a kept pair ignores a new %s resize and preserves focus and all stored arrangements', async method => {
   const pair = { ...split(group(['p0']), group(['s1'])), sizes: [40, 60] } as LayoutNode;

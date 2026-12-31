@@ -8,7 +8,6 @@ import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
-import type { LayoutNode } from '../board/boardModel';
 import { setKeyOf, usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
 import { RAIL_BUTTON } from './railButton';
 import { readStoredPairArrangement } from './storedArrangement';
@@ -113,8 +112,8 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
     setRailHost,
   } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab]);
   // A report made as the list goes away has no list to be kept in.
-  const resize = useCallback((tab: string, side: string, next: number) => { handle.current?.resize(tab, side, next); }, []);
-  const arrange = useCallback((tab: string, tree: LayoutNode) => { handle.current?.arrange(tab, tree); }, []);
+  const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
+  const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);
   const giveUp = useCallback(() => { setGaveUp(true); runWaiting(); }, [runWaiting]);
 
   const readPlatform = useReadHostPlatform();

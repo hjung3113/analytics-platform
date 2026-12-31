@@ -37,7 +37,7 @@ export type Action =
  * `none`: nothing. `here`: the shown tab goes to the menu, as in a shell without tabs. `open`: a new tab. `show`: a tab as it was left, one Back
  * step. `swap`: the same in the place of the entry.
  */
-export type Write = 'none' | 'here' | 'open' | 'show' | 'swap';
+export type Write = 'none' | 'here' | 'open' | 'show' | 'swap' | 'put';
 /** `caller`: what was pressed, or what opened the search or menu that is gone. `title`: the page's. */
 export type Focus = 'caller' | 'title' | 'side' | `card ${number}`;
 export type Row = [state: keyof typeof STATES, action: Action, write: Write, after: string, focus: Focus];
@@ -110,3 +110,9 @@ export const TABLE: Row[] = [
   ['the board opened anew at its address', { do: 'pick', menu: 'a' }, 'show', '*a|b', 'caller'],
 ];
 export const nameOf = ([state, action, write]: Row) => `${state}: ${Object.values(action).filter(value => value !== true).join(' ')}${'row' in action ? ' in the sidebar' : ''} → ${write}`;
+
+export const PUT_TABLE = [
+  ['two tabs', 1, ['a'], '*b+a'],
+  ['a menu only beside another in a hidden tab', 1, ['a', 'c'], '*b+a+c'],
+  ['a menu beside the shown one that another tab shows first', 2, ['c'], 'a|*b+c+c'],
+] as const;

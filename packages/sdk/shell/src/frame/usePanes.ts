@@ -1,10 +1,9 @@
 import { cloneElement, createElement, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createScreenModule, drawnPane, recordPlace, sidePlace, useScreenModule, type Place, type useMainTabOptional } from '@ap/kernel/host';
-import type { LayoutNode } from '../board/boardModel';
 import { canTakeFocus, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { useLatestRef } from '../latestRef';
-import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
+import { setKeyOf, type Arranged, type LiveTabsHandle, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, LAYER, OPEN_POPOVER, OPEN_WINDOW, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, revealPane, sideSplit } from './sideSplit';
 import { focusedPane } from './useSideFocus';
@@ -32,7 +31,7 @@ function paneAt(place: Place, drawing: Picture): string | undefined {
 }
 export type Picture = Scope & (
   | { kind: 'one' }
-  | { kind: 'pair'; side: string; share: number; box: Box }
+  | { kind: 'pair'; side: string; firstPane?: string; share: number; box: Box }
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
       ids: readonly string[]; requested: Place | null; working: Place; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
@@ -77,8 +76,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   /** The code of the tab list could not be loaded. */ gaveUp: boolean;
   /** The address has a menu screen. */ page: boolean;
   area: RefObject<HTMLElement | null>; working: Place;
-  resize?: ((tab: string, side: string, share: number) => void) | null;
-  arrange?: (tab: string, tree: LayoutNode) => void;
+  resize?: LiveTabsHandle['resize'] | null;
+  arrange?: LiveTabsHandle['arrange'];
   onWork?: (place: Place) => void;
   closePane?: (pane: string, onWritten?: () => void) => void;
   firstCloseReason?: string;
@@ -92,6 +91,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const set = setKeyOf(ids);
   const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, first, set]);
   const [box, setBox] = useState<Box | null>(null);
+  const [preview, setPreview] = useState<{ key: string; share: number } | null>(null);
   if (key === null && box !== null) setBox(null);
   const matching = arranged.tab === tab && arranged.first === first && arranged.sides === set;
   const listed = matching ? arranged.dock : null;
@@ -124,8 +124,9 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     if (kind === 'pair') {
       const [side] = ids;
       const share = matching ? arranged.share : 50;
+      const firstPane = matching ? arranged.firstPane : undefined;
       const size = measured.width === 0 && kept?.kind === 'pair' && kept.box.key === measured.key ? kept.box : measured;
-      if (kept?.kind !== 'pair' || kept.box !== size || kept.share !== share) view = { owner, tab, first, kind, side, share, box: size };
+      if (kept?.kind !== 'pair' || kept.box !== size || kept.share !== share || kept.firstPane !== firstPane) view = { owner, tab, first, kind, side, firstPane, share, box: size };
       current = true;
     } else if (kind === 'dock' && part) {
       const sheet = listed?.sheet ?? null;
@@ -202,7 +203,16 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // A picture that is still waiting for its replacement keeps the places of the screens it drew.
   const drawnShown = !exposed ? null : exposed.kind === 'pair' ? {
     kind: exposed.kind, places: pairPlaces(exposed.side), share: exposed.share,
-    ...sideSplit(exposed.box.width, exposed.tab === null ? null : { tab: exposed.tab, side: exposed.side }, exposed.share, resize ? (canWrite ? resize : ignoreLayoutWrite) : null),
+    ...sideSplit(exposed.box.width, exposed.tab === null || exposed.firstPane === undefined ? null : { owner: exposed.owner, tab: exposed.tab, ids: [exposed.firstPane, exposed.side] }, exposed.share,
+      resize ? (canWrite ? (owner, tab, pair, share, final) => {
+        const key = exposed.box.key;
+        if (final) {
+          setPreview(previous => previous?.key === key ? null : previous);
+          resize(owner, tab, pair, share);
+        } else {
+          setPreview(share === exposed.share ? null : { key, share });
+        }
+      } : ignoreLayoutWrite) : null, preview?.key === exposed.box.key ? preview.share : undefined),
   } : exposed.kind === 'dock' ? exposed.part.showPicture(exposed, part, !!canWrite, restoreFocus, setDrawn, arrange, closePane)
     : { kind: exposed.kind, places: ALONE };
   const shown = !drawnShown || !exposed || exposed.first === first ? drawnShown : {
@@ -296,8 +306,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const tree = sheet ? dock?.layout.tree : undefined;
   const differs = !!(sheet && tree && requestedPane !== undefined && part?.needsConfirmation(sheet, requestedPane));
   useEffect(() => {
-    if (differs && canWrite && committed.current === dock && sheet && tree && sideFocus?.get() === request) arrange?.(sheet.id, tree);
-  }, [differs, canWrite, dock, sheet, tree, arrange, request, sideFocus]);
+    if (differs && canWrite && committed.current === dock && sheet && tree && sideFocus?.get() === request) arrange?.(owner, sheet.id, tree);
+  }, [differs, canWrite, dock, sheet, tree, arrange, owner, request, sideFocus]);
 
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {

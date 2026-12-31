@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowRight, CopyPlus, Plus, X } from 'lucide-react';
-import { useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { ArrowLeft, ArrowRight, CopyPlus, PanelRightOpen, Plus, X } from 'lucide-react';
+import { useId, useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip, isFocusUnclaimed } from '@ap/ui';
 import type { Sheet } from '../board/boardModel';
@@ -33,17 +33,20 @@ type Props = {
   onShow: (id: string) => void;
   onClose: (id: string) => void;
   onDuplicate: (id: string) => void;
+  putReason: (id: string) => string | undefined;
+  onPut: (id: string) => void;
   onMove: (id: string, toIndex: number) => void;
 };
 type MenuAt = { id: string; x: number; y: number };
 
 /** The row of live tabs above the screens (#4523): the shown one is a card like the page below it. */
-export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, text, list: tabList, hasClosed, layouts, onShow, onClose, onDuplicate, onMove }: Props) {
+export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, text, list: tabList, hasClosed, layouts, onShow, onClose, onDuplicate, putReason, onPut, onMove }: Props) {
   const { list, dragging, tabOf, onKeyDown, dragProps } = useTabRow({ ids: sheets.map(({ id }) => id), onMove });
   const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   const { setNextInNewTab } = useMenuPick();
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const picked = useRunOnClose();
+  const putReasonId = useId();
   const [overflows, setOverflows] = useState(false);
   const width = useElementWidth(list);
   useImperativeHandle(ref, () => ({ focus: id => { const tab = tabOf(id); tab?.focus(); return tab !== undefined; } }));
@@ -54,8 +57,16 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
   useLayoutEffect(() => { tabOf(entryId)?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the shown tab, or of the row it sits in, brings it into view
   }, [entryId, sheets.length, width]);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const id = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.sheetId : undefined;
+    const active = document.activeElement;
+    const id = active instanceof HTMLElement ? active.dataset.sheetId : undefined;
     if (event.key === 'Delete' && id !== undefined) { event.preventDefault(); onClose(id); return; }
+    if (active && id !== undefined && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      const box = active.getBoundingClientRect();
+      picked.clear();
+      setMenuAt({ id, x: box.left, y: box.bottom });
+      return;
+    }
     onKeyDown(event);
   };
   /** The tab first gets the focus that a refused question gives back. */
@@ -63,6 +74,8 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
   const stopId = stopOf(sheets, entryId);
   const menuIndex = sheets.findIndex(({ id }) => id === menuAt?.id);
   const menuSheet = menuIndex === -1 ? null : sheets[menuIndex];
+  const canOfferPut = menuSheet !== null && menuSheet.id !== entryId;
+  const putOff = canOfferPut ? putReason(menuSheet.id) : undefined;
 
   return <div data-tab-strip className="flex h-10 shrink-0 items-center gap-1 bg-surface-canvas px-2">
     <div ref={list} role="tablist" aria-label={text.tabs} onKeyDown={onKey} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
@@ -108,6 +121,12 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
         onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); if (isFocusUnclaimed()) tab?.focus(); picked.run(event, tab); }}>
         <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
+        {/* Put belongs to the receiving entry at selection. Menu cleanup only handles focus. */}
+        {canOfferPut && <DropdownMenuItem aria-label={text.put} aria-disabled={putOff ? true : undefined} aria-describedby={putOff ? putReasonId : undefined}
+          onSelect={event => { if (putOff) event.preventDefault(); else onPut(menuSheet.id); }}>
+          <PanelRightOpen className={cn('mr-2 size-3.5 shrink-0', putOff && 'text-text-muted')} aria-hidden />
+          <span className={putOff && 'text-text-muted'}>{text.put}{putOff && <span id={putReasonId} className="block text-caption text-text-secondary">{putOff}</span>}</span>
+        </DropdownMenuItem>}
         <DropdownMenuItem disabled={menuIndex === 0} onSelect={() => { onMove(menuSheet.id, menuIndex - 1); }}><ArrowLeft className="mr-2 size-3.5" aria-hidden />{text.moveLeft}</DropdownMenuItem>
         <DropdownMenuItem disabled={menuIndex === sheets.length - 1} onSelect={() => { onMove(menuSheet.id, menuIndex + 1); }}><ArrowRight className="mr-2 size-3.5" aria-hidden />{text.moveRight}</DropdownMenuItem>
         <DropdownMenuSeparator />

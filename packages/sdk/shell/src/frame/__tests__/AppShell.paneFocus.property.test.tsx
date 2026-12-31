@@ -1204,3 +1204,93 @@ it('follows the lasting values through a first-screen promotion (generated recor
     }
   }
 }, 20_000);
+
+const putValues = fc.sample(fc.stringMatching(/^[a-z]{1,5}$/), { seed: 452309, numRuns: 4 });
+const putPlans = [false, true].flatMap((promote, index) => [false, true].map((reverse, order) => ({ promote, reverse, value: putValues[2 * index + order] })));
+
+it.each(putPlans)('hands records to new places in generated sequences of hidden-tab puts (first screen closed: $promote, reversed: $reverse)', async ({ promote, reverse, value }) => {
+  geometry.width = 1600;
+  installGeometry();
+  resetLiveTabsForTests();
+  shell.inPage.draw = () => <><RecordWork /><RecordDisplay /></>;
+  const view = seed(group(['p0']), []);
+  const record = (card: HTMLElement) => ({
+    work: within(card).getByRole<HTMLInputElement>('textbox', { name: 'Record work' }),
+    display: within(card).getByRole<HTMLInputElement>('textbox', { name: 'Record display' }),
+  });
+  const write = (card: HTMLElement, label: string) => {
+    const fields = record(card);
+    fireEvent.change(fields.work, { target: { value: label } });
+    fireEvent.change(fields.display, { target: { value: label.toUpperCase() } });
+  };
+  const verify = (card: HTMLElement, label: string) => {
+    const fields = record(card);
+    expect(fields.work).toHaveValue(label);
+    expect(fields.display).toHaveValue(label.toUpperCase());
+  };
+  const stash = (id: string) => shell.cards().find(card => card.dataset.sheetId === id);
+  try {
+    await within(first()).findByRole('textbox', { name: 'Record work' });
+    write(first(), `host-${value}`);
+    const host = shell.main.tab;
+    await shell.open('c');
+    const one = shell.main.tab;
+    write(first(), `one-${value}`);
+    await shell.open('b');
+    const many = shell.main.tab;
+    await act(async () => { shell.main.setSide(address('b-detail')); });
+    const other = shell.main.sides[0].id;
+    await waitFor(() => { expect(side(other)).toBeVisible(); record(side(other)); });
+    write(first(), `many-${value}`);
+    write(side(other), `side-${value}`);
+    if (promote) {
+      await shell.click(within(first()).getByRole('button', { name: '첫 화면 닫기' }));
+      await waitFor(() => { expect(shell.main.first).toBe(other); verify(first(), `side-${value}`); });
+    }
+    await shell.click(stash(host)!);
+    verify(first(), `host-${value}`);
+    const sources = [
+      { tab: one, menus: ['c'], labels: [`one-${value}`] },
+      { tab: many, menus: promote ? ['b-detail'] : ['b', 'b-detail'], labels: promote ? [`side-${value}`] : [`many-${value}`, `side-${value}`] },
+    ];
+    if (reverse) sources.reverse();
+    const model: { menu: string; label: string }[] = [];
+    for (const source of sources) {
+      const firstPut = model.length;
+      fireEvent.contextMenu(stash(source.tab)!);
+      await shell.click(await screen.findByRole('menuitem', { name: '지금 탭 옆에 놓기' }));
+      model.push(...source.menus.map((menu, index) => ({ menu, label: source.labels[index] })));
+      await waitFor(() => {
+        expect(stash(source.tab)).toBeUndefined();
+        expect(shell.main.sides.map(({ screen }) => screen.menuId)).toEqual(model.map(({ menu }) => menu));
+        expect(side(shell.main.sides[firstPut].id)).toHaveFocus();
+        verify(first(), `host-${value}`);
+        shell.main.sides.forEach(({ id }, index) => verify(side(id), model[index].label));
+      });
+    }
+    const last = sources.at(-1)!;
+    const beforeLast = model.length - last.menus.length;
+    await shell.go(() => history.back());
+    expect(shell.main.sides.map(({ screen }) => screen.menuId)).toEqual(model.slice(0, beforeLast).map(({ menu }) => menu));
+    shell.main.sides.forEach(({ id }, index) => verify(side(id), model[index].label));
+    await shell.go(() => history.forward());
+    expect(shell.main.sides.map(({ screen }) => screen.menuId)).toEqual(model.map(({ menu }) => menu));
+    await waitFor(() => {
+      shell.main.sides.forEach(({ id }, index) => verify(side(id), index < beforeLast ? model[index].label : ''));
+    });
+    const reopen = screen.getByRole('button', { name: /^(탭 목록|최근 닫은 탭)/ });
+    await shell.click(reopen);
+    await shell.click(within(screen.getByRole('group', { name: '최근 닫은 탭' })).getAllByRole('option')[0]);
+    expect(shell.main.tab).toBe(last.tab);
+    expect([shell.host.route?.menu.id, ...shell.main.sides.map(({ screen }) => screen.menuId)]).toEqual(last.menus);
+    verify(first(), '');
+    await shell.go(() => history.back());
+    expect(shell.main.tab).toBe(host);
+    expect(shell.main.sides.map(({ screen }) => screen.menuId)).toEqual(model.map(({ menu }) => menu));
+    verify(first(), `host-${value}`);
+  } finally {
+    view.unmount();
+    view.container.remove();
+    shell.inPage.draw = null;
+  }
+}, 20_000);

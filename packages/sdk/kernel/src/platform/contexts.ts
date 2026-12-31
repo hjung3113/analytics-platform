@@ -99,6 +99,9 @@ export type MainTabs = {
   first: () => string | undefined;
   canCloseFirst: (id: string) => boolean;
   closeFirst: (id: string, options?: Pick<CommitOptions, 'onWritten' | 'run'>) => boolean;
+  /** Adds the hidden tab's screens in order in one history push. The host updates its tab list in `onWritten`. */
+  putBeside: (tab: string, places: readonly { place: Place; screen: PaneScreen }[],
+    options?: Pick<CommitOptions, 'run'> & { onWritten?: (ids: readonly string[]) => void }) => boolean;
   /** The id of the live tab that is shown. */
   tab: () => string;
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */

@@ -7,7 +7,7 @@ import { nameOf, STATES, TABLE, type Action, type Focus, type State, type Write 
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const addressOf = ({ menuId, query }: PaneScreen) => `/${menuId}${query}`;
-const facts: MenuFacts = { startMenuId: 'start', rowOf: id => (id.endsWith('-detail') ? id.replace('-detail', '') : undefined), addressOf };
+const facts: MenuFacts = { startMenuId: 'start', rowOf: id => (id.endsWith('-detail') ? id.replace('-detail', '') : undefined), addressOf, canMount: () => true };
 
 it.each(['grouped', 'resized'])('duplicates the %s drawing of a promoted tab', arrangement => {
   const tab = 'a';
@@ -79,6 +79,32 @@ describe('where each action leads from each state (#4523)', () => {
     // A question takes focus from who asked, so nobody is left to keep it.
     if (write === 'show' || write === 'swap') expect(focusOf(carryOut(state, move, menu, { callerGone: true }))).toBe(focus === 'caller' ? `card ${after.split('|').findIndex(tab => tab.startsWith('*')) + 1}` : focus);
   });
+});
+
+it.each(['full', 'noMenu', 'removed', 'denied', 'shown'] as const)('plans a refused put for %s', condition => {
+  const base = given(STATES['two tabs']);
+  const shown = condition === 'full' ? { ...base.shown, screens: Array.from({ length: 8 }, () => screen('b')) }
+    : condition === 'noMenu' ? { ...base.shown, screens: [] } : base.shown;
+  const sourceMenu = screen('a').menuId;
+  const move = planMove({ ...base, shown }, { do: 'put', id: condition === 'shown' ? shown.tab : 't1' }, {
+    ...facts,
+    addressOf: pane => condition === 'removed' && pane.menuId === sourceMenu ? null : addressOf(pane),
+    canMount: pane => pane.menuId !== sourceMenu || (condition !== 'removed' && condition !== 'denied'),
+  });
+  expect(move.write.do).toBe('none');
+  expect(move.putBlocked).toBe(condition === 'removed' || condition === 'denied' ? 'unavailable' : condition === 'shown' ? undefined : condition);
+  expect(landMove(move, base.tabs, shown.tab, false)).toEqual({ tabs: base.tabs, focus: null });
+});
+
+it('refuses to put an addressable, permitted screen that cannot be shown beside another', () => {
+  const state = given(STATES['two tabs']);
+  const source = state.tabs!.board.sheets[0];
+  const [mainOnly] = screensOf(source);
+  const admission = { ...facts, canMount: (pane: PaneScreen) => pane.menuId !== mainOnly.menuId };
+  const move = planMove(state, { do: 'put', id: source.id }, admission);
+  expect(move.write.do).toBe('none');
+  expect(move.putBlocked).toBe('unavailable');
+  expect(landMove(move, state.tabs, state.shown.tab, false)).toEqual({ tabs: state.tabs, focus: null });
 });
 
 describe('the record of a tab, the limit and a list that changed', () => {
