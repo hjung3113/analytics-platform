@@ -2517,6 +2517,42 @@ it.each(([['error', 'module'], ['error', 'wafer'], ['unknown visit', 'module'], 
   },
 );
 
+it('restarts a refused comparison when the chosen window fails just before the press', async () => {
+  const middle = '2026-09-25T09:30:00';
+  let failMiddle: (() => void) | undefined;
+  let recovered = false;
+  const reads: string[] = [];
+  load(async req => {
+    reads.push(req.endpoint);
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      return from === middle && !recovered ? new Promise(resolve => { failMiddle = () => resolve(answer('error')); }) : good(chunkLinks(from));
+    }
+    if (req.endpoint === 'mcc.lotVisits') return recovered ? good(visitRows()) : answer('forbidden');
+    if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight'); key('Enter');
+  await openComparePanel();
+  await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+  act(() => plot()?.focus());
+  key('ArrowLeft'); key('Enter');
+  await chooseRows('Module', 'wafer');
+  await wait(() => expect(Boolean(failMiddle)).toBe(true));
+
+  recovered = true;
+  reads.length = 0;
+  // The failure has arrived, but the screen has not drawn it yet.
+  await act(async () => { failMiddle?.(); await Promise.resolve(); await Promise.resolve(); });
+  const comparisonRetry = [...host.querySelectorAll('button')]
+    .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
+  await act(async () => comparisonRetry?.click());
+  await wait(() => expect(reads).toEqual(expect.arrayContaining(['mcc.waferLinks', 'mcc.lotVisits', 'mcc.visitMotions'])));
+});
+
 it('does not read a window over the size limit again when the highlight menu opens again', async () => {
   let requests = 0;
   load(async req => {

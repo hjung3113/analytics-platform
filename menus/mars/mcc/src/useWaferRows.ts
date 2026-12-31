@@ -134,10 +134,12 @@ export function useWaferRows(
   /** Asks again for one window that its owner needs, and only when its last answer cannot be used and another may differ. */
   const retryWindow = (key: string) => {
     const bar = bars?.get(key), part = linkParts.get(key);
-    const usable = bar?.status === 'ready' && part ? join(bar, part, versionChanged.has(key)).status : undefined;
+    const joined = bar?.status === 'ready' && part?.status === 'ready' ? join(bar, part, false).status : undefined;
     const { read } = visits;
-    if (usable === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
-    if (part?.status === 'failed' ? part.response.outcome !== 'too_large' : usable === 'missing-visit' || usable === 'links-failed') retry([key]);
+    if (joined === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
+    // Only this hook knows that a good answer does not join. Whether a failure may be asked again is the read's own, current state.
+    if (joined === 'missing-visit' || joined === 'links-failed') retry([key]);
+    else linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
   };
   const retryAccess = () => {
     linkRead.retry();
