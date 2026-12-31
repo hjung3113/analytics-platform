@@ -1248,6 +1248,84 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     },
   );
 
+  it('T10: does not re-fetch conversation if a still-mounted child renders after client.clear() removes a deciding detail (#5018)', async () => {
+    let rerenderChild!: () => void;
+    let convMounts = true;
+    let rerenderHost!: () => void;
+
+    function StaleTimelineChild() {
+      const [, setTick] = React.useState(0);
+      rerenderChild = () => setTick((t) => t + 1);
+      useVocConversation({ vocId: VOC_1 });
+      return null;
+    }
+
+    function Wrapper() {
+      const [, setTick] = React.useState(0);
+      rerenderHost = () => setTick((t) => t + 1);
+      // Keep detail observed directly so the test controls when the child unmounts.
+      React.useEffect(() => {
+        const obs = client.getQueryCache().build(client, vocDetailQueryOptions(client, VOC_1));
+        return () => {
+          void obs;
+        };
+      }, []);
+      return convMounts ? <StaleTimelineChild /> : null;
+    }
+
+    // Seed detail with an observer so followDetailDecision enters deciding on 403.
+    const detailQuery = client.getQueryCache().build(client, vocDetailQueryOptions(client, VOC_1));
+    detailQuery.setData(detailEnvelope(VOC_1, '첫 번째 VOC'));
+    const noopObserver = {
+      onQueryUpdate: () => undefined,
+      getCurrentQuery: () => detailQuery,
+    };
+    detailQuery.addObserver(noopObserver as never);
+
+    mount(<Wrapper />);
+    await waitFor(() => expect(conversationRequests).toBe(1));
+
+    const decidingDetail = deferred<Response>();
+    detailAnswer = () => decidingDetail.promise;
+    conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+    });
+    expect(withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1)).toBe(true);
+    const convAfterRefusal = conversationRequests;
+
+    // Simulate client.clear() removing the deciding detail query while the child renders before unmounting.
+    act(() => {
+      client.clear();
+      rerenderChild();
+    });
+    expect(conversationRequests).toBe(convAfterRefusal);
+
+    // Unmount the stale child and resolve the late 200 detail answer: nothing is written or fetched.
+    convMounts = false;
+    act(() => {
+      rerenderHost();
+    });
+    await act(async () => {
+      decidingDetail.resolve(json(detailEnvelope(VOC_1, '늦은 응답 제목', [])));
+      await Promise.resolve();
+    });
+    expect(client.getQueryData(['voc', VOC_1])).toBeUndefined();
+    expect(conversationRequests).toBe(convAfterRefusal);
+
+    // Re-opening the same VOC adds a fresh detail query, which lifts the hold and lets conversation load.
+    const freshDetail = client.getQueryCache().build(client, vocDetailQueryOptions(client, VOC_1));
+    freshDetail.setData(detailEnvelope(VOC_1, '새 상세 제목'));
+    expect(withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1)).toBe(false);
+    conversationAnswer = () => json({ items: [entry(uid(11), 'public_update', '재오픈 대화')], page: { has_more: false } });
+    convMounts = true;
+    act(() => {
+      rerenderHost();
+    });
+    await waitFor(() => expect(conversationRequests).toBe(convAfterRefusal + 1));
+  });
+
   it('T2: holds all conversation reads while deciding across tab change, focus and reconnect, then asks open tab once', async () => {
     await openAndWaitReady();
 
