@@ -64,32 +64,26 @@ export type HighlightLineProjectionData = BarLineProjectionData & WaferLineProje
 const EMPTY_MATCHES: readonly HighlightMatchedBar[] = [];
 const EMPTY_MATCH: HighlightMatch = { byChunk: new Map(), bars: EMPTY_MATCHES };
 
-/** Resolves a target's current name from authorized summary/visits by stable ID; keeps the stored name when naming data is absent or the target is missing from a present answer, and returns null when refused. */
+/** Resolves a target's current name from authorized summary/visits by stable ID; hides wafer/Lot names whenever visits has no answer (loading, failed, too_large, or denied), and keeps the stored name only when a target is absent from a present answer. */
 export function resolveHighlightTargetName(
   target: HighlightTarget,
   modules: ReadonlyMap<string, MccSummary['modules'][number]>,
   visits: MccWaferVisits | null,
   waferDenied: boolean,
 ): string | null {
-  if (highlightUsesWaferData(target.field) && waferDenied) return null;
   if (target.field === 'Module') {
     return modules.get(target.value)?.name ?? target.name;
   }
   if (target.field === 'Motion') {
     return target.value;
   }
+  if (waferDenied || visits === null) return null;
   if (target.field === 'Lot') {
-    if (visits) {
-      const visit = visits.visits.find(v => v.lotId === target.value);
-      if (visit?.lotId) return visit.lotId;
-    }
-    return target.name;
+    const visit = visits.visits.find(v => v.lotId === target.value);
+    return visit?.lotId ?? target.name;
   }
-  if (visits) {
-    const visit = visits.visits.find(v => waferTargetId(v) === target.value);
-    if (visit?.waferName != null) return visit.waferName;
-  }
-  return target.name;
+  const visit = visits.visits.find(v => waferTargetId(v) === target.value);
+  return visit?.waferName ?? target.name;
 }
 
 /**

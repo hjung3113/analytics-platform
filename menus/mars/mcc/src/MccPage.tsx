@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Highlighter, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatPeriodLength, isAnswered, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
@@ -27,7 +27,6 @@ import {
   type BarLineProjectionData, type HighlightLineContent, type HighlightLineView, type WaferLineProjectionData,
 } from './highlightLineView';
 import { useHighlightList, useHighlightMatcher } from './useHighlightList';
-import { INITIAL_WAFER_ACCESS, reduceWaferAccess, waferAccessRecovery, type WaferAccessEvent, type WaferAccessState } from './waferAccess';
 import {
   buildHighlightCandidates, chooseHighlightWindowGeometry, HIGHLIGHT_WINDOW_DEFAULT, type HighlightBarRect,
 } from './highlightSearch';
@@ -36,6 +35,7 @@ import { MCC_LINK_STATE } from './waferLinks';
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
+const EMPTY_WAFER_CHUNKS: ReadonlyMap<string, WaferLinkState> = new Map();
 const WAFER_NOTE = {
   above: 'waferAwayAbove', below: 'waferAwayBelow', none: 'waferAwayNone', unknown: 'waferAwayUnknown', empty: 'waferAwayEmpty',
 } as const;
@@ -152,10 +152,9 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   parts: ReadonlyMap<string, MccChunkPart> | undefined;
   retry: (key: string) => void;
 }) {
-  // This view, selection, wafer access and highlight list live with the authorized applied query, across every summary outcome.
+  // This view, selection and highlight list live with the authorized applied query, across every summary outcome.
   const view = useTimelineView({ initial: { time: initialTime } });
   const [barChoice, setBarChoice] = useState<BarChoiceState>(EMPTY_BAR_CHOICE);
-  const [waferAccess, dispatchWaferAccess] = useReducer(reduceWaferAccess, INITIAL_WAFER_ACCESS);
   const [compare, setCompare] = useState(initialCompare);
   const highlights = useHighlightList(view);
   const [highlightOpen, setHighlightOpen] = useState(false);
@@ -163,19 +162,10 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   const [highlightPlaced, setHighlightPlaced] = useState(false);
   const [focusHighlightSearch, setFocusHighlightSearch] = useState(false);
   const [highlightDraft, setHighlightDraft] = useState<HighlightSearchDraft>(EMPTY_HIGHLIGHT_DRAFT);
-  const prevGenerationRef = useRef<number | undefined>(accepted?.generation);
-  useLayoutEffect(() => {
-    const nextGen = accepted?.generation;
-    if (nextGen !== undefined && prevGenerationRef.current !== undefined && nextGen !== prevGenerationRef.current) {
-      dispatchWaferAccess({ type: 'ask', kind: 'refresh' });
-    }
-    if (nextGen !== undefined) prevGenerationRef.current = nextGen;
-  }, [accepted?.generation]);
   useEffect(() => view.subscribe((_saved, range) => onVisibleTime(range), { when: 'settled' }), [view, onVisibleTime]);
   return <QueryView query={query} fill>{(_rows, response) => accepted
     ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
         barChoice={barChoice} setBarChoice={setBarChoice}
-        waferAccess={waferAccess} dispatchWaferAccess={dispatchWaferAccess}
         compare={compare} setCompare={setCompare}
         highlights={highlights}
         highlightOpen={highlightOpen} setHighlightOpen={setHighlightOpen}
@@ -183,7 +173,7 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
         highlightPlaced={highlightPlaced} setHighlightPlaced={setHighlightPlaced}
         focusHighlightSearch={focusHighlightSearch} setFocusHighlightSearch={setFocusHighlightSearch}
         highlightDraft={highlightDraft} setHighlightDraft={setHighlightDraft}
-        refresh={query.refetch} summaryRefreshing={query.status === 'refreshing'} />
+        refresh={query.refetch} />
     : <SummaryUnavailable refresh={query.refetch} busy={query.status === 'refreshing'} />}</QueryView>;
 }
 
@@ -232,16 +222,15 @@ function BasisControl({ basis }: { basis: MccScreenBasis }) {
 
 function MccTimeline({
   owner, period, domain, summary, count, generation, response, first, parts, retry, view,
-  barChoice, setBarChoice, waferAccess, dispatchWaferAccess, compare, setCompare, highlights,
+  barChoice, setBarChoice, compare, setCompare, highlights,
   highlightOpen, setHighlightOpen, highlightGeometry, setHighlightGeometry, highlightPlaced, setHighlightPlaced,
-  focusHighlightSearch, setFocusHighlightSearch, highlightDraft, setHighlightDraft, refresh, summaryRefreshing,
+  focusHighlightSearch, setFocusHighlightSearch, highlightDraft, setHighlightDraft, refresh,
 }: {
-  owner: string; period: QueryPeriod; domain: [number, number]; refresh: () => void; summaryRefreshing: boolean;
+  owner: string; period: QueryPeriod; domain: [number, number]; refresh: () => void;
   response: SummaryReply;
   first: readonly [string, string];
   parts: ReadonlyMap<string, MccChunkPart> | undefined; retry: (key: string) => void;
   view: TimelineView; barChoice: BarChoiceState; setBarChoice: Dispatch<SetStateAction<BarChoiceState>>;
-  waferAccess: WaferAccessState; dispatchWaferAccess: (event: WaferAccessEvent) => void;
   compare: CompareState; setCompare: Dispatch<SetStateAction<CompareState>>;
   highlights: ReturnType<typeof useHighlightList>;
   highlightOpen: boolean; setHighlightOpen: Dispatch<SetStateAction<boolean>>;
@@ -314,11 +303,9 @@ function MccTimeline({
     setMenuOwner(waferIdentity); setWaferNoticeChunk(undefined); setMenuRead(undefined);
   }
   const highlightUsesLinks = highlights.list.lines.some(line => !line.off && highlightUsesWaferData(line.target.field));
-  const visitsOwed = waferAccess.status === 'refused' && waferAccess.visits && waferAccess.awaiting;
-  const visits = useCompareVisits(visitsOwed || waferOn || highlightOpen || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
+  const visits = useCompareVisits(waferOn || highlightOpen || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
     (!refused && !!(selected || opening || (compareOpen && compare.lots.length))), readKey, waferIdentity);
   const wafer = useWaferRows(waferOn, summary, first, parts, visits, lang, waferIdentity, domain,
-    waferAccess, dispatchWaferAccess,
     candidate?.chunk.key, opening?.chunk.key, menuRead ?? waferNoticeChunk, highlightUsesLinks);
   const source = useCompareSource(candidate, visits, wafer);
   const original = useCompareSource(opening?.id === candidate?.id ? undefined : opening, visits, wafer);
@@ -385,11 +372,11 @@ function MccTimeline({
     } else if (source.status !== 'loading' && source.status !== 'choose') retireLotNotice();
   }
   useEffect(() => {
-    if (!compareOpen || !denied || refused || wafer.retryingAccess) return;
+    if (!compareOpen || !denied || refused) return;
     setCompare(initialCompare());
     setAnchor(null);
     if (lotDenied) setRefused(true);
-  }, [compareOpen, denied, lotDenied, refused, wafer.retryingAccess, setCompare]);
+  }, [compareOpen, denied, lotDenied, refused, setCompare]);
   useEffect(() => {
     if (!compareOpen || denied || refused || !linked || !anchor) return;
     setCompare(current => current.lots.length ? current : {
@@ -451,7 +438,16 @@ function MccTimeline({
   const { rows } = layers.timeline;
   const rowIds = useMemo(() => new Set(rows.rows.map(row => row.id)), [rows.rows]);
   const modules = useMemo(() => new Map(summary.modules.map(module => [module.id, module])), [summary.modules]);
-  const getLineMatch = useHighlightMatcher(layers.data.chunks, parts, summary.kinds, visits.visits, waferChunks, isWaferDenied);
+  const hasWaferLine = highlights.list.lines.some(line => highlightUsesWaferData(line.target.field));
+  const waferLineDenied = hasWaferLine && isWaferDenied;
+  const getLineMatch = useHighlightMatcher(
+    layers.data.chunks,
+    parts,
+    summary.kinds,
+    hasWaferLine ? visits.visits : null,
+    hasWaferLine ? waferChunks : EMPTY_WAFER_CHUNKS,
+    waferLineDenied,
+  );
   const formatWaferDetail = useCallback((visit: { lotId: string | null; enteredAt: number | null }) =>
     `${visit.lotId === null ? m('waferLotUnknown') : `Lot ${visit.lotId}`} · ${visit.enteredAt === null
       ? m('waferEntryUnknown') : m('highlightEntered', { time: timeText(visit.enteredAt).slice(11) })}`, [m]);
@@ -609,47 +605,13 @@ function MccTimeline({
     visits.visits, visits.status, isWaferDenied, waferChunks, waferLinkStatuses,
     wafer.lost, wafer.needsSummary, waferDetailByValue,
   ]);
-  const lineContentCacheRef = useRef<{
-    byId: Map<string, {
-      line: HighlightLineContent['line'];
-      match: HighlightLineContent['match'] | undefined;
-      barData: BarLineProjectionData;
-      waferData: WaferLineProjectionData | undefined;
-      content: HighlightLineContent;
-    }>;
-    list: readonly HighlightLineContent[];
-  }>({ byId: new Map(), list: [] });
-  const lineContents = useMemo<readonly HighlightLineContent[]>(() => {
-    const prev = lineContentCacheRef.current;
-    const nextById = new Map<string, {
-      line: HighlightLineContent['line'];
-      match: HighlightLineContent['match'] | undefined;
-      barData: BarLineProjectionData;
-      waferData: WaferLineProjectionData | undefined;
-      content: HighlightLineContent;
-    }>();
-    let unchanged = prev.list.length === highlights.list.lines.length;
-    const nextList: HighlightLineContent[] = highlights.list.lines.map((line, index) => {
-      const usesWafer = highlightUsesWaferData(line.target.field);
-      const refused = usesWafer && isWaferDenied;
-      const match = refused ? undefined : getLineMatch(line);
-      const lineWaferData = usesWafer ? waferLineData : undefined;
-      const cached = prev.byId.get(line.id);
-      const content = cached
-        && cached.line === line
-        && cached.match === match
-        && cached.barData === barLineData
-        && cached.waferData === lineWaferData
-        ? cached.content
-        : projectHighlightLineContent(line, match, barLineData, lineWaferData);
-      nextById.set(line.id, { line, match, barData: barLineData, waferData: lineWaferData, content });
-      if (unchanged && prev.list[index] !== content) unchanged = false;
-      return content;
-    });
-    const list = unchanged ? prev.list : nextList;
-    lineContentCacheRef.current = { byId: nextById, list };
-    return list;
-  }, [highlights.list.lines, isWaferDenied, getLineMatch, barLineData, waferLineData]);
+  const activeWaferLineData = hasWaferLine ? waferLineData : undefined;
+  const lineContents = useMemo<readonly HighlightLineContent[]>(() => highlights.list.lines.map(line => {
+    const usesWafer = highlightUsesWaferData(line.target.field);
+    const refused = usesWafer && waferLineDenied;
+    const match = refused ? undefined : getLineMatch(line);
+    return projectHighlightLineContent(line, match, barLineData, usesWafer ? activeWaferLineData : undefined);
+  }), [highlights.list.lines, waferLineDenied, getLineMatch, barLineData, activeWaferLineData]);
   const painted = useMemo(() => {
     if (!lineContents.length && !highlights.list.grey) return undefined;
     const paintLines: PaintHighlightLine[] = [];
@@ -776,8 +738,8 @@ function MccTimeline({
     <span>{m('highlight')}</span>
     {onHighlightCount > 0 && <span className="tabular-nums">{formatNumber(onHighlightCount, lang)}</span>}
   </Button>;
-  const retryAction = (action: () => void, label = m('retryWafer'), disabled = false) =>
-    <Button type="button" variant="outline" size="toolbar" disabled={disabled} onClick={action}>{label}</Button>;
+  const retryAction = (action: () => void, label = m('retryWafer')) =>
+    <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
   // Each Retry asks again for what its own question needs: the comparison for the chosen bar's window, the timeline for its windows.
   // The wafer links are one shared access, so a refusal of them is the one thing that both ask for again.
   const retryWaferAccess = () => {
@@ -791,56 +753,26 @@ function MccTimeline({
       if (chosen) wafer.retryWindow(chosen.chunk.key);
       return;
     }
+    // The window a closed highlight menu asked for is the timeline's question: the comparison does not wait for it.
     setWaferNoticeChunk(undefined);
     wafer.retryAccess();
   };
-  const refreshFromComparison = () => {
-    if (compareOpen) setAnchor(selected);
-    setRefused(false);
-    setWaferNoticeChunk(undefined);
-    refresh();
-  };
-  const timelineAccessRecovery = waferAccessRecovery(wafer.access, {
-    message: m('waferDenied'),
-    retryLabel: m('retryWafer'),
-    refreshLabel: m('refreshSummary'),
-    onRetry: retryWaferAccess,
-    onRefreshSummary: refresh,
-    summaryRefreshing,
-  });
-  const compareAccessRecovery = waferAccessRecovery(wafer.access, {
-    message: c('forbidden'),
-    retryLabel: m('retryWafer'),
-    refreshLabel: m('refreshSummary'),
-    onRetry: retryComparison,
-    onRefreshSummary: refreshFromComparison,
-    summaryRefreshing,
-  });
-  const accessNotice = compareAccessRecovery
-    ? <p role="alert" aria-busy={compareAccessRecovery.busy || undefined} className="p-3 text-text-warning-label">
-        {compareAccessRecovery.message}{' '}
-        {retryAction(compareAccessRecovery.onRetry, compareAccessRecovery.retryLabel, compareAccessRecovery.busy)}
-        {compareAccessRecovery.onRefreshSummary && compareAccessRecovery.refreshLabel && (
-          <> {retryAction(compareAccessRecovery.onRefreshSummary, compareAccessRecovery.refreshLabel, compareAccessRecovery.busy)}</>
-        )}
-      </p>
-    : <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
-  const linkRefused = !!timelineAccessRecovery;
+  const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
+  const linkRefused = !!wafer.denied;
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
-  const waferNotice = !showWaferNotice ? null : timelineAccessRecovery ? timelineAccessRecovery.message
+  const waferNotice = !showWaferNotice ? null : linkRefused ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : linkChanged || linkFailed ? m('waferLinksFailed') : null;
   const retryLinks = visits.status === 'visits-failed' ? visits.read.retry : () => wafer.retry(wafer.lost);
-  const waferRecovery = timelineAccessRecovery ? <>
-    {retryAction(timelineAccessRecovery.onRetry, timelineAccessRecovery.retryLabel, timelineAccessRecovery.busy)}
-    {timelineAccessRecovery.onRefreshSummary && timelineAccessRecovery.refreshLabel
-      && retryAction(timelineAccessRecovery.onRefreshSummary, timelineAccessRecovery.refreshLabel, timelineAccessRecovery.busy)}
-  </> : <>
+  const waferRecovery = linkRefused ? retryAction(retryWaferAccess) : <>
     {linkFailed && retryAction(retryLinks, highlightUsesLinks ? c('retry') : m('retryWafer'))}
     {linkChanged && retryAction(refresh, m('refreshSummary'))}
   </>;
+  const currentLineLabel = currentLineView && (currentLineView.name !== null
+    ? m('highlightValue', { field: currentLineView.field, name: currentLineView.name })
+    : m('highlightField', { field: currentLineView.field }));
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
     onBlur={e => {
@@ -850,15 +782,15 @@ function MccTimeline({
       if (left) focusedControl.current = null;
     }}>
     {currentLineView.status === 'refused' ? (
-      <span role="status" aria-busy={wafer.retryingAccess || undefined}>{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
+      <span role="status">{m('highlightField', { field: currentLineView.field })} · {m('waferDenied')}{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
     ) : currentLineView.count === 0 ? (
-      <span role="status">{m('highlightValue', { field: currentLineView.field, name: currentLineView.name ?? '' })} · {
+      <span role="status">{currentLineLabel} · {
         currentLineView.status === 'reading' ? m('highlightLoading')
           : currentLineView.status === 'failed' || currentLineView.status === 'partial' ? m('highlightPartial')
           : m('highlightNoMatch')
       }{currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
     ) : <>
-      <span role="status">{m('highlightValue', { field: currentLineView.field, name: currentLineView.name ?? '' })} · {m('highlightCount', { count: formatNumber(currentLineView.count, lang) })}
+      <span role="status">{currentLineLabel} · {m('highlightCount', { count: formatNumber(currentLineView.count, lang) })}
         {currentLineView.status === 'reading' && <> · {m('highlightLoading')}</>}
         {(currentLineView.status === 'failed' || currentLineView.status === 'partial') && <> · {m('highlightPartial')}</>}
         {currentLineView.line.off && <> · {m('highlightOff')}</>}</span>
@@ -928,7 +860,7 @@ function MccTimeline({
       grey={highlights.list.grey}
       candidates={highlightCandidates}
       waferDenied={isWaferDenied}
-      accessRecovery={timelineAccessRecovery}
+      onRetryAccess={retryWaferAccess}
       visitsStatus={visits.status}
       visitsTooLarge={visits.read.status === 'error' && visits.read.response.outcome === 'too_large'}
       linksFailed={wafer.lost.length > 0}

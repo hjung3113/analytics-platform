@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, useReducer } from 'react';
+import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
@@ -14,7 +14,6 @@ import { manifests } from '../index';
 import { MCC_PERMISSION } from '../permission';
 import type { MccSummary } from '../summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart } from '../useWaferRows';
-import { INITIAL_WAFER_ACCESS, reduceWaferAccess } from '../waferAccess';
 import { useTimelineLayers, type MccChunkPart } from '../timelineLayers';
 import { buildWaferRows, firstWaferInSight, readWaferChunk, waferWords, type WaferRows } from '../waferRows';
 
@@ -241,9 +240,8 @@ it.each(Array.from({ length: extra ? 200 : 12 }, (_, i) => 492200 + i))('joins h
   }) {
     const identity = useWaferReadIdentity(summary.revision);
     const key = summary.chunks[chosen]!.key;
-    const [access, dispatchAccess] = useReducer(reduceWaferAccess, INITIAL_WAFER_ACCESS);
     const read = useCompareVisits(true, summary.revision, identity);
-    const wafer = useWaferRows(enabled, summary, [times[0], times[2]], parts, read, 'ko', identity, actualDomain, access, dispatchAccess, key);
+    const wafer = useWaferRows(enabled, summary, [times[0], times[2]], parts, read, 'ko', identity, actualDomain, key);
     const part = parts.get(key);
     const chunk = part?.status === 'ready' ? part.data.chunk : undefined;
     const index = chunk ? chunk.start.findIndex((_start, i) => chunk.barId(i) === chosenId) : -1;

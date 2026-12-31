@@ -52,19 +52,43 @@ const makeMatch = (bars: readonly HighlightMatchedBar[]): HighlightMatch => ({
 });
 
 describe('projectHighlightLine (Rule 1)', () => {
-  it('resolves Module and wafer names from current data by stable id, falling back only when absent and not refused', () => {
+  it('resolves Module and wafer names from current data by stable id, hiding wafer/Lot names when visits has no answer', () => {
     const modules = new Map([['m1', { id: 'm1', name: 'VTM1-UPDATED', type: 'VTM' } as MccSummary['modules'][number]]]);
     const visits: MccWaferVisits = {
-      visits: [{ visitId: 'v1', waferName: 'W01-UPDATED', lotId: null, enteredAt: 1000, enteredState: 'known', leftAt: null, leftState: 'outside' }],
-      indexOf: new Map([['v1', 0]]),
+      visits: [
+        { visitId: 'v1', waferName: 'W01-UPDATED', lotId: null, enteredAt: 1000, enteredState: 'known', leftAt: null, leftState: 'outside' },
+        { visitId: 'v2', waferName: 'W02', lotId: 'L01', enteredAt: 2000, enteredState: 'known', leftAt: null, leftState: 'outside' },
+      ],
+      indexOf: new Map([['v1', 0], ['v2', 1]]),
     };
     expect(resolveHighlightTargetName({ field: 'Module', value: 'm1', name: 'VTM1' }, modules, visits, false)).toBe('VTM1-UPDATED');
+    expect(resolveHighlightTargetName({ field: 'Module', value: 'm1', name: 'VTM1' }, modules, null, false)).toBe('VTM1-UPDATED');
+    expect(resolveHighlightTargetName({ field: 'Motion', value: 'Transfer', name: 'Transfer' }, modules, null, false)).toBe('Transfer');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, visits, false)).toBe('W01-UPDATED');
-    expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, null, false)).toBe('W01');
+    expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, null, false)).toBeNull();
+    expect(resolveHighlightTargetName({ field: 'Lot', value: 'L01', name: 'L01' }, modules, null, false)).toBeNull();
     expect(resolveHighlightTargetName({ field: 'Module', value: 'missing-mod', name: 'OLD_MOD' }, modules, visits, false)).toBe('OLD_MOD');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'missing-visit', name: 'OLD_W' }, modules, visits, false)).toBe('OLD_W');
+    expect(resolveHighlightTargetName({ field: 'Lot', value: 'missing-lot', name: 'OLD_L' }, modules, visits, false)).toBe('OLD_L');
     expect(resolveHighlightTargetName({ field: 'wafer', value: 'v1', name: 'W01' }, modules, visits, true)).toBeNull();
     expect(resolveHighlightTargetName({ field: 'Lot', value: 'L01', name: 'L01' }, modules, null, true)).toBeNull();
+  });
+
+  it('hides saved wafer/Lot names in projectHighlightLineContent while visits is loading or failed', () => {
+    const lotLine = makeLine({ field: 'Lot', value: 'L01', name: 'L01' });
+    const waferLine = makeLine({ field: 'wafer', value: 'v1', name: 'W01' });
+    const loadingData = baseData({ visits: null, visitsStatus: 'loading', waferChunks: new Map(), waferLinkStatuses: new Map() });
+    const failedData = baseData({ visits: null, visitsStatus: 'visits-failed', waferChunks: new Map(), waferLinkStatuses: new Map() });
+
+    const lotLoading = projectHighlightLine(lotLine, makeMatch([]), loadingData);
+    expect(lotLoading.status).toBe('reading');
+    expect(lotLoading.name).toBeNull();
+    expect(lotLoading.label).toBeNull();
+
+    const waferFailed = projectHighlightLine(waferLine, makeMatch([]), failedData);
+    expect(waferFailed.status).toBe('failed');
+    expect(waferFailed.name).toBeNull();
+    expect(waferFailed.label).toBeNull();
   });
 
   it('masks wafer/Lot lines completely when refused while keeping Module/Motion readable', () => {

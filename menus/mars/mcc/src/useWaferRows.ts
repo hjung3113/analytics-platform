@@ -5,7 +5,6 @@ import { useEndpointRefreshEpoch, usePlatformSelector, useProtectedChunks, useSc
 import { mcc } from './endpoints';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
-import type { WaferAccessEvent, WaferAccessState } from './waferAccess';
 import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, type WaferChunk, type WaferLinkState } from './waferRows';
 import type { useCompareVisits } from './compare/useCompareReads';
 
@@ -32,40 +31,19 @@ export function useWaferRows(
   lang: 'ko' | 'en',
   identity: string,
   domain: readonly [number, number],
-  access: WaferAccessState,
-  dispatchAccess: (event: WaferAccessEvent) => void,
   choice?: string,
   anchor?: string,
   menu?: string,
   linkedHighlight = false,
 ) {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const [completed, setCompleted] = useState<{ identity: string; epoch: number; keys: readonly string[] }>();
-  const linkEpoch = access.epoch;
-
-  const keep = completed?.identity === identity && completed?.epoch === linkEpoch ? completed.keys : noKeys;
-  const liveVisitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
-  const descriptors = useMemo(() => {
-    if (liveVisitDenial) return [];
-    let needed: MccSummary['chunks'];
-    if (access.status === 'refused') {
-      // Between refusal and retry/refresh nothing is asked; visits go first when owed.
-      if (!access.awaiting || access.visits) return [];
-      const demanded = summary.chunks.filter(
-        ({ key }) => enabled || key === choice || key === anchor || key === menu || linkedHighlight,
-      );
-      needed = demanded.length > 0 ? demanded : summary.chunks.slice(0, 1);
-    } else {
-      needed = summary.chunks.filter(
-        ({ key }) => enabled || key === choice || key === anchor || key === menu || linkedHighlight || keep.includes(key),
-      );
-    }
-    return needed.map(({ key, params }) => ({
-      key,
-      params,
-      readId: JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]),
-    }));
-  }, [liveVisitDenial, access, summary.chunks, enabled, choice, anchor, menu, linkedHighlight, keep, attempts, identity, linkEpoch]);
+  const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
+  const keep = completed?.identity === identity ? completed.keys : noKeys;
+  const visitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
+  const descriptors = useMemo(() => visitDenial ? [] : summary.chunks
+    .filter(({ key }) => enabled || key === choice || key === anchor || key === menu || linkedHighlight || keep.includes(key))
+    .map(({ key, params }) => ({ key, params, readId: JSON.stringify([identity, key, attempts.get(key) ?? 0]) })),
+  [visitDenial, summary.chunks, enabled, choice, anchor, menu, linkedHighlight, keep, attempts, identity]);
   const linkRead = useProtectedChunks(mcc.waferLinks, {
     chunks: descriptors.map(({ readId: key, params }) => ({ key, params })), first, decode: data => data, empty: emptyColumns,
     alsoInvalidatedBy: [mcc.summary.id],
@@ -82,109 +60,15 @@ export function useWaferRows(
   const versionChanged = useMemo(() => new Set(Array.from(linkParts)
     .filter(([, part]) => part.status === 'failed' && part.response.message === 'chunk_version_changed')
     .map(([key]) => key)), [linkParts]);
-  const liveLinkDenial = linkRead.status === 'denied' ? linkRead.response : undefined;
-
-  const lastVisitDenialRef = useRef<ApiResponse<ColumnarRows> | undefined>(undefined);
-  const lastLinkDenialRef = useRef<ApiResponse<ColumnarRows> | undefined>(undefined);
-  const retriedVisitsEpochRef = useRef<number>(-1);
-  const retriedLinksEpochRef = useRef<number>(-1);
-
-  // An answer that is too large to send was let through: only the access is in question here.
-  const visitsLetThrough = (visits.read.status === 'answered' && visits.visits !== null)
-    || (visits.read.status === 'error' && visits.read.response.outcome === 'too_large');
-  useLayoutEffect(() => {
-    if (liveVisitDenial) {
-      if (lastVisitDenialRef.current !== liveVisitDenial) {
-        lastVisitDenialRef.current = liveVisitDenial;
-        dispatchAccess({ type: 'refuse', read: 'visits', response: liveVisitDenial });
-      } else if (access.status === 'refused' && access.awaiting && access.visits && retriedVisitsEpochRef.current !== access.epoch) {
-        retriedVisitsEpochRef.current = access.epoch;
-        lastVisitDenialRef.current = undefined;
-        visits.read.retry();
-      }
-      return;
-    }
-    lastVisitDenialRef.current = undefined;
-
-    if (liveLinkDenial) {
-      if (lastLinkDenialRef.current !== liveLinkDenial) {
-        lastLinkDenialRef.current = liveLinkDenial;
-        dispatchAccess({ type: 'refuse', read: 'links', response: liveLinkDenial });
-      } else if (access.status === 'refused' && access.awaiting && !access.visits && access.links && retriedLinksEpochRef.current !== access.epoch) {
-        retriedLinksEpochRef.current = access.epoch;
-        lastLinkDenialRef.current = undefined;
-        visits.read.retry();
-        linkRead.retry();
-      }
-      return;
-    }
-    lastLinkDenialRef.current = undefined;
-
-    if (access.status !== 'refused' || !access.awaiting) return;
-
-    if (access.visits) {
-      if (visits.read.status === 'error' && !visitsLetThrough && retriedVisitsEpochRef.current !== access.epoch) {
-        retriedVisitsEpochRef.current = access.epoch;
-        visits.read.retry();
-        return;
-      }
-      if (visitsLetThrough) {
-        dispatchAccess({ type: 'answer', read: 'visits' });
-      } else if (visits.read.status === 'error' || (visits.read.status === 'answered' && visits.visits === null)) {
-        dispatchAccess({ type: 'fail', read: 'visits', versionChanged: false });
-      }
-      return;
-    }
-
-    if (access.links && linkRead.status === 'open' && descriptors.length > 0) {
-      let anyAnswered = false;
-      let anyFailed = false;
-      let anyPending = false;
-      let anyVersionChanged = false;
-      for (const { key } of descriptors) {
-        const part = linkParts.get(key);
-        if (part?.status === 'ready' || (part?.status === 'failed' && part.response.outcome === 'too_large')) {
-          anyAnswered = true;
-        } else if (part?.status === 'failed') {
-          anyFailed = true;
-          if (part.response.message === 'chunk_version_changed') anyVersionChanged = true;
-        } else {
-          anyPending = true;
-        }
-      }
-      if (anyAnswered) {
-        dispatchAccess({ type: 'answer', read: 'links' });
-      } else if (anyFailed) {
-        dispatchAccess({
-          type: 'fail',
-          read: 'links',
-          versionChanged: anyVersionChanged,
-          pending: anyPending,
-        });
-      }
-    }
-  }, [
-    liveVisitDenial, liveLinkDenial, access, dispatchAccess, descriptors,
-    visits.read, visits.visits, visitsLetThrough, linkRead, linkParts,
-  ]);
-
-  const effectiveAccess: WaferAccessState = access.status === 'refused'
-    ? access
-    : liveVisitDenial
-      ? { status: 'refused', response: liveVisitDenial, visits: true, links: false, awaiting: false, needsSummaryRefresh: false, epoch: access.epoch }
-      : liveLinkDenial
-        ? { status: 'refused', response: liveLinkDenial, visits: false, links: true, awaiting: false, needsSummaryRefresh: false, epoch: access.epoch }
-        : access;
-  const denied: ApiResponse<ColumnarRows> | undefined = effectiveAccess.status === 'refused' ? effectiveAccess.response : undefined;
-  const retryingAccess = effectiveAccess.status === 'refused' && effectiveAccess.awaiting;
-  const accessNeedsSummary = effectiveAccess.status === 'refused' && effectiveAccess.needsSummaryRefresh;
-  // Keep completed descriptors for the current identity and epoch only.
+  const denied: ApiResponse<ColumnarRows> | undefined = visitDenial ??
+    (linkRead.status === 'denied' ? linkRead.response : undefined);
+  // Keep the descriptors of completed reads under the same identity. The kernel owns their results.
   const readKeys = denied ? noKeys : descriptors.filter(({ key }) => {
     const status = linkParts.get(key)?.status;
     return status === 'ready' || status === 'failed';
   }).map(({ key }) => key);
   if (readKeys.length !== keep.length || readKeys.some((key, index) => key !== keep[index])) {
-    setCompleted({ identity, epoch: linkEpoch, keys: readKeys });
+    setCompleted({ identity, keys: readKeys });
   }
   const answer = denied ? null : visits.visits;
   const model = useMemo(() => enabled && answer ? buildWaferRows(answer, lang) : null, [enabled, answer, lang]);
@@ -208,14 +92,18 @@ export function useWaferRows(
     const lost: string[] = [];
     let needsSummary = false;
     for (const { key } of descriptors) {
+      const demanded = enabled || key === choice || key === anchor || key === menu || linkedHighlight;
       const link = linkParts.get(key);
       const changed = versionChanged.has(key);
-      if (changed) needsSummary = true;
-      else if (link?.status === 'failed') lost.push(key);
+      if (demanded) {
+        if (changed) needsSummary = true;
+        else if (link?.status === 'failed') lost.push(key);
+      }
       const bar = bars?.get(key);
       if (bar?.status !== 'ready') continue;
       const result = join(bar, link, changed);
       chunks.set(key, result);
+      if (!demanded) continue;
       if ('placement' in result) placements.set(key, result.placement);
       if (result.status === 'visits-failed' || result.status === 'links-failed' || result.status === 'missing-visit') {
         const { from, to } = bar.data.chunk;
@@ -228,15 +116,14 @@ export function useWaferRows(
       }
     }
     return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost };
-  }, [bars, join, linkParts, descriptors, model, denied, domain, versionChanged]);
+  }, [bars, join, linkParts, descriptors, model, denied, domain, enabled, anchor, choice, menu, linkedHighlight, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
-    if (denied) return;
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.
     const reread: string[] = [];
     for (const key of keys) {
       if (versionChanged.has(key)) continue;
-      const id = JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]);
+      const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
       if (part?.status === 'failed' && part.response.outcome !== 'too_large') linkRead.retry(id);
       else reread.push(key);
@@ -249,19 +136,19 @@ export function useWaferRows(
   };
   /** Asks again for one window that its owner needs, and only when its last answer cannot be used and another may differ. */
   const retryWindow = (key: string) => {
-    if (denied) return;
     const bar = bars?.get(key), part = linkParts.get(key);
     const joined = bar?.status === 'ready' && part?.status === 'ready' ? join(bar, part, false).status : undefined;
     const { read } = visits;
     if (joined === 'missing-visit' || (visits.status === 'visits-failed' && !(read.status === 'error' && read.response.outcome === 'too_large'))) read.retry();
     // Only this hook knows that a good answer does not join. Whether a failure may be asked again is the read's own, current state.
     if (joined === 'missing-visit' || joined === 'links-failed') retry([key]);
-    else linkRead.retry(JSON.stringify([identity, key, linkEpoch, attempts.get(key) ?? 0]));
+    else linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
   };
   const retryAccess = () => {
-    dispatchAccess({ type: 'ask', kind: 'retry' });
+    linkRead.retry();
+    visits.read.retry();
   };
-  return { ...picture, model, access: effectiveAccess, denied, retryingAccess, accessNeedsSummary, linkParts, versionChanged, retry, retryWindow, retryAccess };
+  return { ...picture, model, denied, linkParts, versionChanged, retry, retryWindow, retryAccess };
 }
 
 export function useWaferStart(

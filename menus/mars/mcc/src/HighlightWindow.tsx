@@ -17,7 +17,6 @@ import {
   findHighlightCandidates, HIGHLIGHT_WINDOW_MIN, suggestHighlightCandidates, type HighlightCandidate,
 } from './highlightSearch';
 import { MCC_MESSAGES } from './messages';
-import type { WaferAccessRecovery } from './waferAccess';
 
 const SPLIT = /[,，\r\n]+/;
 const MAX_CANDIDATES = 40;
@@ -66,7 +65,7 @@ export type HighlightWindowProps = {
   grey: boolean;
   candidates: readonly HighlightCandidate[];
   waferDenied: boolean;
-  accessRecovery?: WaferAccessRecovery | null;
+  onRetryAccess?: () => void;
   visitsStatus: 'loading' | 'ready' | 'visits-failed' | 'denied';
   visitsTooLarge: boolean;
   linksFailed?: boolean;
@@ -411,7 +410,7 @@ function AddNames({
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
     area, geometry, onGeometryChange, onClose, onUndo, focusSearchOnOpen = true, onFocusedSearch,
-    draft, onDraftChange, lines, grey, candidates, waferDenied, accessRecovery = null,
+    draft, onDraftChange, lines, grey, candidates, waferDenied, onRetryAccess,
     visitsStatus, visitsTooLarge, linksFailed = false, linksVersionChanged = false,
     onRetryVisits, onRetryLinks, onRefreshSummary,
     onAddMany, onMove, onRecolor, onSetOff, onRemove, onSetGrey, onStep,
@@ -562,10 +561,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
     }
   }
 
-  const isDeniedBanner = Boolean(accessRecovery) || waferDenied || visitsStatus === 'denied';
+  const isDeniedBanner = waferDenied || visitsStatus === 'denied';
   const showBanner = isDeniedBanner || visitsStatus === 'visits-failed'
     || visitsStatus === 'loading' || linksFailed || linksVersionChanged;
-  const retryingAccess = Boolean(accessRecovery?.busy);
   const quiet = 'opacity-0 group-hover/line:opacity-100 has-[[data-state=open]]:opacity-100 group-has-[:focus-visible]/line:opacity-100 group-focus-visible/line:opacity-100';
 
   return <div ref={windowBoxRef} onKeyDown={handleWindowKeyDown}>
@@ -589,11 +587,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
           draft={draft} onDraftChange={onDraftChange} lines={lines} candidates={candidates} onAddMany={onAddMany} />
 
         {showBanner && (
-          <div aria-busy={retryingAccess || undefined}
-            className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
             <span role={!isDeniedBanner && visitsStatus === 'loading' ? 'status' : 'alert'} className="min-w-0 truncate">
               {isDeniedBanner
-                ? (accessRecovery?.message ?? m('waferDenied'))
+                ? m('waferDenied')
                 : visitsStatus === 'visits-failed'
                   ? m('waferVisitsFailed')
                   : linksVersionChanged
@@ -602,17 +599,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       ? m('waferLinksFailed')
                       : m('highlightVisitsLoading')}
             </span>
-            {isDeniedBanner && accessRecovery ? (
-              <span className="flex shrink-0 items-center gap-1">
-                <Button type="button" size="toolbar" variant="outline" disabled={accessRecovery.busy} onClick={accessRecovery.onRetry}>
-                  {accessRecovery.retryLabel}
-                </Button>
-                {accessRecovery.onRefreshSummary && accessRecovery.refreshLabel && (
-                  <Button type="button" size="toolbar" variant="outline" disabled={accessRecovery.busy} onClick={accessRecovery.onRefreshSummary}>
-                    {accessRecovery.refreshLabel}
-                  </Button>
-                )}
-              </span>
+            {isDeniedBanner && onRetryAccess ? (
+              <Button type="button" size="toolbar" variant="outline" onClick={onRetryAccess}>
+                {m('retryWafer')}
+              </Button>
             ) : visitsStatus === 'visits-failed' && !visitsTooLarge ? (
               <Button type="button" size="toolbar" variant="outline" onClick={onRetryVisits}>{m('retryWafer')}</Button>
             ) : linksVersionChanged && onRefreshSummary ? (
@@ -750,7 +740,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
               {(isRefused || subDetail || covered || ((item.status === 'reading' || isFailedOrPartial) && item.count > 0)) && (
                 <span className="basis-full pb-0.5 pl-14 pr-2 leading-4">
-                  {isRefused && <span aria-busy={retryingAccess || undefined} className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
+                  {isRefused && <span className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
                   {item.status === 'reading' && item.count > 0 && <span className="block text-text-muted">{m('highlightLoading')}</span>}
                   {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
                   {subDetail && <span className="block text-text-muted">{subDetail}</span>}

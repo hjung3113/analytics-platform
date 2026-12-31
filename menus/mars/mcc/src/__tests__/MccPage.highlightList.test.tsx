@@ -567,18 +567,21 @@ it.each(['visits', 'links'] as const)('C1: stays refused across deferred retry (
   });
   assertAllSurfacesMasked();
 
-  // Click Retry while deferring BOTH endpoints -> must stay refused + busy, NOT unmask!
+  // Click Retry while deferring BOTH endpoints -> clears denial into ordinary loading state, still hiding L01/W01!
   visitsPhase = 'defer';
   linksPhase = 'defer';
   paintedPixels = [];
-  const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
+  const retryButton = () => [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
     .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
-  expect(retryBtn).toBeTruthy();
-  act(() => retryBtn?.click());
+  expect(retryButton()).toBeTruthy();
+  act(() => retryButton()?.click());
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  // Pending retry: still masked AND busy!
-  assertAllSurfacesMasked();
-  expect(retryBtn?.disabled).toBe(true);
+  // Pending retry: ordinary loading state, NO saved names L01/W01 on any surface!
+  expect(host.textContent).not.toContain('L01');
+  expect(host.textContent).not.toContain('W01');
+  expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
+  expect(legendEntries().some(e => e.label === 'Module VTM1')).toBe(true);
+  expect(countRgbPixels(HL_RGB[2]!)).toBe(0);
 
   // First retry answer: refused again!
   await act(async () => {
@@ -590,15 +593,16 @@ it.each(['visits', 'links'] as const)('C1: stays refused across deferred retry (
       pendingLinks.splice(0).forEach(r => r(answer('forbidden')));
     }
   });
-  await wait(() => expect(retryBtn?.disabled).toBe(false));
+  await wait(() => expect(Boolean(retryButton())).toBe(true));
   assertAllSurfacesMasked();
 
-  // Second retry: defer first, verify still masked, then succeed!
+  // Second retry: defer first, verify still hiding L01/W01 while loading, then succeed!
   paintedPixels = [];
-  act(() => retryBtn?.click());
+  act(() => retryButton()?.click());
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  assertAllSurfacesMasked();
-  expect(retryBtn?.disabled).toBe(true);
+  expect(host.textContent).not.toContain('L01');
+  expect(host.textContent).not.toContain('W01');
+  expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
 
   visitsPhase = 'ok';
   linksPhase = 'ok';
@@ -810,7 +814,7 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   expect(host.textContent).not.toContain('W01');
   expect(host.textContent).toContain('wafer를 볼 권한 없음');
 
-  // Refresh 2 (same query): hold the new visits reply! Must stay refused across ALL surfaces
+  // Refresh 2 (same query): hold the new visits reply! Must hide L01/W01 across ALL surfaces while loading
   visitsMode = 'defer';
   summaryVersion = 'v3';
   paintedPixels = [];
@@ -820,17 +824,16 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
 
   expect(host.textContent).not.toContain('L01');
   expect(host.textContent).not.toContain('W01');
-  expect(host.textContent).toContain('wafer를 볼 권한 없음');
   expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(false);
   expect(countRgbPixels(HL_RGB[1]!)).toBe(0);
-  // Check bar menu while visits held: wafer and Lot items must be disabled with refusal reason, no names leaked
+  // Check bar menu while visits held: wafer and Lot items must be disabled with loading reason, no names leaked
   const barMenuButton = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
     .find(el => el.textContent?.trim() === '강조');
   act(() => barMenuButton?.click());
   const menuText = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent).join(' ');
   expect(menuText).not.toContain('L01');
   expect(menuText).not.toContain('W01');
-  expect(menuText).toContain('wafer를 볼 권한 없음');
+  expect(menuText).toContain('wafer 연결 읽는 중');
   act(() => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 
   // Deliver the held visits reply -> access opens and surfaces restore (legend, summary, selection description, bar menu)
@@ -846,13 +849,18 @@ it('C1 probe 1: stays masked on same-query refresh with visits held across close
   act(() => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 });
 
-it('C1 probe 2: turning off the only Lot mid-retry keeps access refused until the fallback window succeeds in the current epoch', async () => {
+it('C1 probe 2: turning off the only Lot mid-retry hides its name until visits answers, then shows partial off row', async () => {
   type Deferred = { from: string; resolve: (res: MenuQueryResponse<unknown>) => void };
   let phase: 'initial' | 'defer' = 'initial';
+  let holdVisits = false;
+  const pendingVisits: Array<(res: MenuQueryResponse<unknown>) => void> = [];
   const pendingLinks: Deferred[] = [];
 
   load(async req => {
-    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferVisits') {
+      if (holdVisits) return new Promise(resolve => { pendingVisits.push(resolve); });
+      return good(visitRows());
+    }
     if (req.endpoint === 'mcc.waferLinks') {
       const from = (req.params as MccBarsParams).from;
       if (phase === 'defer') return new Promise(resolve => { pendingLinks.push({ from, resolve }); });
@@ -875,34 +883,30 @@ it('C1 probe 2: turning off the only Lot mid-retry keeps access refused until th
 
   // Refuse 09:30 links
   phase = 'defer';
+  holdVisits = true;
   await act(async () => { pendingLinks.splice(0).forEach(p => p.resolve(answer('forbidden'))); });
   await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
 
-  // Begin Retry while deferring all links
+  // Begin Retry while deferring visits and links
   const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
     .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
   expect(retryBtn).toBeTruthy();
   act(() => retryBtn?.click());
-  await wait(() => expect(pendingLinks.some(p => p.from === '2026-09-25T09:00:00')).toBe(true));
+  await wait(() => expect(pendingVisits.length).toBeGreaterThan(0));
 
-  // Turn off the only Lot while retry is pending -> stays refused while fallback first window is pending
+  // Turn off the only Lot while visits is still loading -> name stays hidden!
   const lotRow = host.querySelector<HTMLElement>('li[data-rule-id]');
   act(() => lotRow?.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')?.click());
   await act(async () => { vi.advanceTimersToNextFrame(); });
   expect(host.textContent).not.toContain('L01');
-  expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음');
 
-  // Answer the fallback first window (09:00) in the current epoch -> pays links endpoint and opens access!
-  await act(async () => {
-    for (const p of pendingLinks.splice(0)) {
-      if (p.from === '2026-09-25T09:00:00') p.resolve(good(chunkLinks(p.from)));
-    }
-  });
+  // Answer visits -> off Lot L01 restores its name with partial status (no refusal)
+  await act(async () => { pendingVisits.splice(0).forEach(r => r(good(visitRows()))); });
   await wait(() => expect(host.textContent).toContain('Lot L01'));
   expect(host.textContent).not.toContain('볼 권한 없음');
 });
 
-it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed during retry and settles after refresh', async () => {
+it('C1 probe 3: offers summary refresh the ordinary way on chunk_version_changed after retry and settles after refresh', async () => {
   let summaryVersion = 'v1';
   let linksMode: 'forbid-second' | 'version-changed' | 'ok' = 'forbid-second';
   let resolveForbid: (() => void) | undefined;
@@ -938,7 +942,7 @@ it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed d
   await act(async () => resolveForbid?.());
   await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('볼 권한 없음'));
 
-  // Retry gets chunk_version_changed -> must stay refused AND offer «기간 요약 다시 읽기» beside the refusal
+  // Retry gets chunk_version_changed -> goes the ordinary way with «기간 요약 다시 읽기»
   const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
     .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
   act(() => retryBtn?.click());
@@ -947,9 +951,9 @@ it('C1 probe 3: offers summary refresh beside refusal on chunk_version_changed d
       .find(b => b.textContent?.includes('기간 요약 다시 읽기'));
     expect(Boolean(refreshBtn)).toBe(true);
   });
-  expect(host.textContent).not.toContain('L01');
+  expect(host.querySelector('[data-floating-window]')?.textContent).not.toContain('볼 권한 없음');
 
-  // Clicking «기간 요약 다시 읽기» refreshes summary and settles the refusal
+  // Clicking «기간 요약 다시 읽기» refreshes summary and restores matches
   summaryVersion = 'v2';
   linksMode = 'ok';
   const refreshBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
@@ -998,8 +1002,8 @@ it('opens again when an owed window is let through but too large to send', async
   const retryBtn = [...(host.querySelector('[data-floating-window]')?.querySelectorAll('button') ?? [])]
     .find(b => b.textContent?.includes('다시 읽기')) as HTMLButtonElement | undefined;
   act(() => retryBtn?.click());
-  await wait(() => expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true));
-  expect(host.querySelector('[data-floating-window]')?.textContent).toContain('일부를 읽지 못함');
+  await wait(() => expect(host.querySelector('[data-floating-window]')?.textContent).toContain('일부를 읽지 못함'));
+  expect(legendEntries().some(e => e.label === 'Lot L01')).toBe(true);
   expect(host.textContent).not.toContain('볼 권한 없음');
 });
 

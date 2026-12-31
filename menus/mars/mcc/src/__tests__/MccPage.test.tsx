@@ -2401,23 +2401,24 @@ it('C15: offers summary refresh in comparison-only refusal after chunk_version_c
   await openComparePanel();
   await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
 
-  // Retry returns chunk_version_changed: must issue exactly ONE link request, and offer «기간 요약 다시 읽기» in comparison.
+  // Retry returns chunk_version_changed: must issue exactly ONE link request, and offer «기간 요약 다시 읽기» the ordinary way in comparison.
   linksMode = 'changed';
   linkReads.length = 0;
   const alertBox = () => host.querySelector('[role="alert"]');
   const retryBtn = () => [...(alertBox()?.querySelectorAll('button') ?? [])].find(b => b.textContent === '다시 읽기');
   await act(async () => retryBtn()?.click());
-  await wait(() => expect(alertBox()?.textContent).toContain('기간 요약 다시 읽기'));
+  await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
+  expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.');
+  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
   expect(linkReads).toHaveLength(1);
 
   // Clicking «기간 요약 다시 읽기» reloads summary and recovers comparison.
   version = 'v2';
   linksMode = 'ok';
   const summariesBefore = summaryReads;
-  const refreshBtn = () => [...(alertBox()?.querySelectorAll('button') ?? [])].find(b => b.textContent === '기간 요약 다시 읽기');
-  await act(async () => refreshBtn()?.click());
+  await act(async () => namedButton('기간 요약 다시 읽기')?.click());
   await wait(() => expect(summaryReads).toBeGreaterThan(summariesBefore));
-  await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
+  await wait(() => expect(host.textContent).toContain('W01'));
 });
 
 it('C1: never shows a retained pre-refusal menu window until asked and answered again, asks nothing before Retry, and asks once on Retry', async () => {
@@ -2509,17 +2510,22 @@ it('C1: ignores an old-epoch link answer arriving late after refusal and Retry',
   await act(async () => refuseMiddle?.());
   await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
 
-  // Press Retry (new epoch), then deliver the OLD 10:00 answer -> must stay refused!
+  // Press Retry (new Kernel epoch), then deliver the OLD 10:00 answer -> ignored! 10:00 links must stay loading.
   phase = 'retry';
   await act(async () => namedButton('다시 읽기')?.click());
   await wait(() => expect(retryResolvers.length).toBeGreaterThan(0));
   await act(async () => resolveOldLatest?.());
   await act(async () => { vi.advanceTimersToNextFrame(); });
-  expect(host.textContent).toContain('wafer를 볼 권한 없음');
+  expect(plot()?.textContent).toContain('읽는 중');
+  act(() => plot()?.focus());
+  key('End');
+  key('ContextMenu');
+  expect(menuItem('wafer W01 강조')).toBeUndefined();
+  closeHighlightMenu();
 
-  // Delivering a new-epoch answer opens access.
-  await act(async () => retryResolvers.shift()?.());
-  await wait(() => expect(host.textContent).not.toContain('wafer를 볼 권한 없음'));
+  // Delivering new-epoch answers completes wafer links and stops loading.
+  await act(async () => { retryResolvers.splice(0).forEach(resolve => resolve()); });
+  await wait(() => expect(plot()?.textContent).not.toContain('읽는 중'));
 });
 
 it('retries a refused Lot without asking again for the failed windows of an active wafer highlight', async () => {
