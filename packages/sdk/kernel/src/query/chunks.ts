@@ -75,17 +75,12 @@ const subscribeOnline = (listener: () => void) => onlineManager.subscribe(() => 
 const getOnline = () => onlineManager.isOnline();
 const getServerOnline = () => true;
 
-function projectSnapshot<P extends ChunkTimeParams, D, T>(
-  state: ChunksMachineState<P, D, T>,
-): ViewSnapshot<D, T> {
-  if (state.denial !== null) return { status: 'denied', response: state.denial };
-  return { status: 'open', parts: toPartsMap(state.entries), outdated: isChunksOutdated(state) };
-}
-
 export function createChunksStore<P extends ChunkTimeParams, T, D>(
   committed: { readonly current: (ChunkReadInputs<P, T, D> & { binding: ChunksBinding<P> }) | null },
 ) {
   type Inputs = ChunkReadInputs<P, T, D>;
+  type State = ChunksMachineState<P, D, T>;
+  const partsByEntries = new WeakMap<State['entries'], ReadonlyMap<string, ChunkPart<D, T>>>();
   let state: ChunksMachineState<P, D, T> | null = null;
   let publishedState: ChunksMachineState<P, D, T> | null = null;
   let snapshot: ViewSnapshot<D, T> | null = null;
@@ -101,6 +96,18 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(
   let publishTimeout: ReturnType<typeof setTimeout> | null = null;
   // Always ask the live online manager at the read-starting boundary (as `activation-read.ts` does).
   const canRead = () => mounted && visible && committed.current?.binding.gateOpen && onlineManager.isOnline();
+
+  const projectSnapshot = (next: State): ViewSnapshot<D, T> => {
+    if (next.denial !== null) return { status: 'denied', response: next.denial };
+    // Read priority lives outside entries. Render previews and publishes share the same parts
+    // until entries change, so consumers can keep their derived data.
+    let parts = partsByEntries.get(next.entries);
+    if (!parts) {
+      parts = toPartsMap(next.entries);
+      partsByEntries.set(next.entries, parts);
+    }
+    return { status: 'open', parts, outdated: isChunksOutdated(next) };
+  };
 
   const setPublished = (next: ChunksMachineState<P, D, T>) => {
     publishedState = next;

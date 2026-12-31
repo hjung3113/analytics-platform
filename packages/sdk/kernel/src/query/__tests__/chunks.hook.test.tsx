@@ -436,6 +436,38 @@ describe('useProtectedChunks', () => {
     expect(h.calls[3]!.params.from).toBe('2026-09-25T12:00:00');
   });
 
+  it('lets consumers derive ready data once across changes to the read priority', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2) });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['first']));
+      h.calls[1]!.resolve(ok(['second']));
+    });
+    await h.flushFrame();
+
+    const start = h.commits.length - 1;
+    const ready = h.state();
+    expect(ready.status).toBe('open');
+    if (ready.status !== 'open') throw new Error('Expected ready chunks');
+    expect([...ready.parts.values()].map(part => part.status)).toEqual(['ready', 'ready']);
+    act(() => { h.update({ first: ['2026-09-25T09:00:00', '2026-09-25T10:00:00'] }); });
+    act(() => { h.update({ first: ['2026-09-25T08:30:00', '2026-09-25T09:30:00'] }); });
+
+    // Each parts identity change makes a consumer rebuild its derived data.
+    const parts = h.commits.slice(start).map(commit => {
+      if (commit.status !== 'open') throw new Error('Expected ready chunks');
+      return commit.parts;
+    });
+    const builds = parts.filter((part, index) => part !== parts[index - 1]);
+    expect(builds).toHaveLength(1);
+
+    act(() => { h.update({ chunks: fiveChunks.slice(0, 1) }); });
+    const reduced = h.state();
+    expect(reduced.status).toBe('open');
+    if (reduced.status !== 'open') throw new Error('Expected remaining chunks');
+    expect(reduced.parts).not.toBe(ready.parts);
+    expect([...reduced.parts.keys()]).toEqual(['c0']);
+  });
+
   it('retries only the failed chunk of five, leaving ready and too_large chunks untouched', async () => {
     const h = mountChunks();
     await act(async () => {
