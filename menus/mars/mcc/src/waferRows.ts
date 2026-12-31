@@ -54,17 +54,17 @@ export type WaferLinkState =
   | { status: 'loading' | 'visits-failed' | 'links-failed' | 'missing-visit' | 'denied' }
   | { status: 'ready'; links: MccWaferLinks };
 
+/** Without a visit list, a sound link answer is still `loading`: it waits for the list. */
 export function readWaferLinks(
   bars: MccLinkBars,
   visits: MccWaferVisits | null,
   part: LinksPart | undefined,
-  visitUnavailable: 'visits-failed' | 'loading' = 'loading',
 ): WaferLinkState {
   if (!part || part.status === 'loading') return { status: 'loading' };
   if (part.status !== 'ready') return { status: 'links-failed' };
   try {
     const answer = decodeMccWaferLinks(part.data, bars, visits);
-    if (answer.kind === 'unjoined') return { status: visitUnavailable };
+    if (answer.kind === 'unjoined') return { status: 'loading' };
     return answer.kind === 'links' ? { status: 'ready', links: answer.links } : { status: 'missing-visit' };
   } catch {
     return { status: 'links-failed' };

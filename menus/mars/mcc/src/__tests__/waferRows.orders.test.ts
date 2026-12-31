@@ -138,12 +138,13 @@ function run(seed: number) {
           const data = barChunk(slot, version);
           pieces.set(data.chunk.key, { status: 'ready', data, response });
           const chunkResult = !denied && model ? readWaferChunk(data, model, part) : null;
+          const alone = readWaferLinks(data.chunk, null, part);
           const result: WaferChunk | WaferLinkState = chunkResult ?? (denied ? { status: 'denied' }
-            : readWaferLinks(data.chunk, null, part, visitRead === 'failed' ? 'visits-failed' : 'loading'));
+            : visitRead === 'failed' && alone.status !== 'links-failed' ? { status: 'visits-failed' } : alone);
           const expected = denied ? 'denied'
             : link === 'failed' ? 'links-failed'
-            : link === 'waiting' ? 'loading'
             : visitRead === 'failed' ? 'visits-failed'
+            : link === 'waiting' ? 'loading'
             : visitRead !== 'ready' ? 'loading'
             : link === 'missing' ? 'missing-visit' : 'ready';
           expect(result.status).toBe(expected);

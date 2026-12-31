@@ -2886,6 +2886,21 @@ it('shows the bar menu link failure at once when links fail while visits are sti
   expect(Boolean(resolveVisits)).toBe(true);
 });
 
+it('shows the bar menu failure at once when the visit list fails while links are still reading', async () => {
+  let linksHeld = false;
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return answer('error');
+    if (req.endpoint === 'mcc.waferLinks') { linksHeld = true; return new Promise(() => {}); }
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+  expect(linksHeld).toBe(true);
+});
+
 it('does not read a window over the size limit again when the highlight menu opens again', async () => {
   let requests = 0;
   load(async req => {

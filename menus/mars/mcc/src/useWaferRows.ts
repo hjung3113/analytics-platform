@@ -128,22 +128,25 @@ export function useWaferRows(
   const answer = denied ? null : visits.visits;
   const model = useMemo(() => enabled && answer ? buildWaferRows(answer, lang) : null, [enabled, answer, lang]);
   const visitUnavailable = visits.status === 'visits-failed' ? 'visits-failed' : 'loading';
-  const join = useMemo(() => {
+  // Reads each pair of bodies once. Without a visit list only an unusable link answer can be told, so its state is kept apart from the list's.
+  const readBodies = useMemo(() => {
     const cache = new WeakMap<MccChunkPart, { part: LinkPart; result: WaferChunk | WaferLinkState }>();
-    return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
-      if (changed) return STATE_BY_STATUS['links-failed'];
-      if (denied) return STATE_BY_STATUS.denied;
-      if (part?.status === 'failed') return STATE_BY_STATUS['links-failed'];
-      if (!part || part.status === 'reading' || part.status === 'waiting') return STATE_BY_STATUS.loading;
+    return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: Extract<LinkPart, { status: 'ready' }>): WaferChunk | WaferLinkState => {
       const entry = cache.get(bar);
       if (entry?.part === part) return entry.result;
-      const result = !answer
-        ? readWaferLinks(bar.data.chunk, null, part, visitUnavailable)
-        : model ? readWaferChunk(bar.data, model, part) : readWaferLinks(bar.data.chunk, answer, part);
+      const result = model ? readWaferChunk(bar.data, model, part) : readWaferLinks(bar.data.chunk, answer, part);
       cache.set(bar, { part, result });
       return result;
     };
-  }, [answer, model, denied, visitUnavailable]);
+  }, [answer, model]);
+  const join = useCallback((bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
+    if (changed) return STATE_BY_STATUS['links-failed'];
+    if (denied) return STATE_BY_STATUS.denied;
+    if (part?.status === 'failed') return STATE_BY_STATUS['links-failed'];
+    const read = part?.status === 'ready' ? readBodies(bar, part) : STATE_BY_STATUS.loading;
+    // One failure is enough to know that the names cannot be shown: a read still on its way never hides it.
+    return !answer && read.status !== 'links-failed' ? STATE_BY_STATUS[visitUnavailable] : read;
+  }, [readBodies, answer, denied, visitUnavailable]);
   const picture = useMemo(() => {
     const chunks = new Map<string, WaferLinkState>();
     const placements = new Map<string, TimelinePlacement>();
