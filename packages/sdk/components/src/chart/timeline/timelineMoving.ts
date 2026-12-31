@@ -285,7 +285,15 @@ function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFra
       owners[dest + x] = itemAt(strip.owners, at);
     }
   }
-  return { layout, paint, frame, width, lines, pixels, scores, owners, bands: bandsOf(lines), whole: true, spare: null, spareScores: null, spareOwners: null };
+  const sample = (px: number) => {
+    for (const { left, right, edge, frame: windowFrame } of windows) {
+      if (px >= left && px < right) {
+        return { frame: windowFrame, px: edge + Math.floor((px + 0.5 - left) * WINDOW_STEPS / (right - left)) };
+      }
+    }
+    return null;
+  };
+  return { layout, paint, frame, width, lines, pixels, scores, owners, bands: bandsOf(lines), whole: true, sample, spare: null, spareScores: null, spareOwners: null };
 }
 
 /** Project the marked bar's source span through the same nearest-neighbour sampling as its window. */

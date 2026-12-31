@@ -308,6 +308,8 @@ export const CHART_MESSAGES = {
   timelineVisibleDuration: { ko: '화면 {duration}', en: 'Visible {duration}' },
   timelineVisibleRange: { ko: '보이는 구간', en: 'Visible range' },
   timelineBars: { ko: '막대 목록', en: 'Bar list' },
+  timelineBarChooserTitle: { ko: '막대 선택', en: 'Choose bar' },
+  timelineBarChooserNote: { ko: '막대 {count}개 겹침', en: '{count} overlapping bars' },
   timelineRow: { ko: '행', en: 'Row' },
   timelineRange: { ko: '구간', en: 'Range' },
   timelineCategory: { ko: '구분', en: 'Category' },

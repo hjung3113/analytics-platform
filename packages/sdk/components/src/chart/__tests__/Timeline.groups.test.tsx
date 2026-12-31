@@ -1014,6 +1014,7 @@ it('C1: opens the menu on the only copy in sight also when it owns nothing', () 
   shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
   scrollTo(16);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
   expect(onBarMenu).toHaveBeenCalledWith('b', expect.any(Object));
   onBarMenu.mockClear();
   fireEvent.contextMenu(region());
@@ -1043,6 +1044,7 @@ it('opens the menu of a covered bar on its copy in sight also after a scroll cut
   shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) }, height: 100, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
   scrollTo(2);
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 4 });
+  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
   expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
   onBarMenu.mockClear(); fireEvent.contextMenu(region());
   // The middle of the visible part of r0, the first copy in drawn order.
@@ -1066,6 +1068,7 @@ it('hands the menu of a pressed copy that is covered since to the copy that stil
   fireEvent.pointerUp(canvas(), { clientX: GUTTER + 4, clientY: own, pointerId: 1, button: 0 }); flush();
   act(() => { view.set({ rowHeight: 4 }); }); flush();
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 6 });
+  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
   expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
   onBarMenu.mockClear(); fireEvent.contextMenu(region());
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 4, y: 2 });
@@ -1132,17 +1135,19 @@ it('C6: opens the menu after bounded row reads with 50,000 ordinary overlapping 
 it('C7: reads changed emphasis from a new paint with the same palette', () => {
   const overlap = { ...edgeChunk, start: Float64Array.of(0, 4 * S), end: Float64Array.of(20 * S, 5 * S) };
   const colors = { palette: paint.palette.map(color => ({ ...color })), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
-  const draws = vi.spyOn(strips, 'drawStrip'), onBarMenu = vi.fn();
-  const props = { data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: colors, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu };
+  const draws = vi.spyOn(strips, 'drawStrip');
+  const props = {
+    data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: colors,
+    view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), describeBar: (id: string) => id, describeBarAsName: true,
+  };
   const { rerender } = shown(props);
-  const hit = () => fireEvent.contextMenu(canvas(), { clientX: GUTTER + 5.5, clientY: 2 });
-  hit();
-  expect(onBarMenu).toHaveBeenLastCalledWith('a', expect.any(Object));
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 5.5, clientY: 2 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^a · /);
   itemAt(colors.palette, 1).emphasis = true;
   rerender(tree({ ...props, paint: { ...colors } })); flush();
   expect.soft(draws.mock.results.at(-1)?.value.pixels[5]).toBe(2);
-  hit();
-  expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
+  fireEvent.pointerMove(canvas(), { clientX: GUTTER + 5.5, clientY: 2 });
+  expect(screen.getByRole('tooltip').textContent).toMatch(/^b · /);
 });
 
 const sampledTokens = ['chart-series-1', 'chart-series-2', 'chart-series-3'] as const;
@@ -1305,6 +1310,7 @@ it('opens the menu on the pixel the left-clipped bar wins inside its rounded spa
   const onBarMenu = vi.fn();
   shown({ data: edgeData, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), selectedBarId: 'a', onBarMenu });
   fireEvent.contextMenu(canvas(), point(0.5));
+  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 0));
   expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: GUTTER + 0.5, y: 12 });
   onBarMenu.mockClear();
   fireEvent.contextMenu(region());
@@ -1326,6 +1332,7 @@ it('moves the menu to the nearest pixel of the focused bar when an emphasis cove
   const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
   shown({ data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: overlapPaint, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu });
   fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  fireEvent.click(itemAt(within(screen.getByRole('menu', { name: '막대 선택' })).getAllByRole('menuitem'), 1));
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('b', { x: GUTTER + 4, y: 2 });
   onBarMenu.mockClear();
   fireEvent.keyDown(region(), { key: 'ArrowRight' });
@@ -3635,6 +3642,7 @@ it.each([false, true])('C6: resize during an active press retires hover (dragged
   expect(plans.mock.results.at(-1)?.value.kind).toBe('windows');
   expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.pointerUp(on, at);
+  if (!dragged) fireEvent.keyDown(screen.getByRole('menu', { name: '막대 선택' }), { key: 'Escape' });
   act(() => { vi.advanceTimersByTime(120); }); flush();
   expect(plans.mock.results.at(-1)?.value.kind).toBe('exact');
   expect(screen.queryByRole('tooltip')).toBeNull();

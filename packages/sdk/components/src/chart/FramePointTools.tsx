@@ -34,6 +34,12 @@ function FramePointMenuContent({ menu, menuAnchor, menuActions, pointMenuOpen, m
 type ChartMenuChoice = { id: string; label: string; note?: string; disabled?: boolean; disabledReason?: string; onSelect: () => void };
 type ChartMenuGroup = { id: string; label: string; title: string; items: readonly ChartMenuChoice[] };
 export type ChartMenuItem = ChartMenuChoice | ChartMenuGroup;
+type ChartMenuEntryGroup = {
+  id: string; label: string; note?: string; title: string;
+  items: readonly ChartMenuEntry[];
+  onOpenChange?: (open: boolean) => void;
+};
+export type ChartMenuEntry = ChartMenuChoice | ChartMenuEntryGroup;
 
 function ChartActionChoice({ action }: { action: ChartMenuChoice }) {
   if (action.disabledReason) return <PanelListRows presentation="named-menu"
@@ -44,7 +50,7 @@ function ChartActionChoice({ action }: { action: ChartMenuChoice }) {
     </span> : action.label}</DropdownMenuItem>;
 }
 
-function ChartActionGroup({ action }: { action: ChartMenuGroup }) {
+function ChartActionGroup({ action }: { action: ChartMenuEntryGroup }) {
   const [open, setOpen] = useState(false);
   const [triggerRevision, setTriggerRevision] = useState(0);
   const returnFocus = useRef(false);
@@ -54,14 +60,20 @@ function ChartActionGroup({ action }: { action: ChartMenuGroup }) {
     node.focus({ preventScroll: true });
   }, []);
   const heading = useId();
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    action.onOpenChange?.(next);
+  };
   const dismiss = () => {
     // Unmount the Radix trigger to cancel its private hover timer.
     returnFocus.current = true;
-    setOpen(false);
+    handleOpenChange(false);
     setTriggerRevision(revision => revision + 1);
   };
-  return <DropdownMenuSub open={open} onOpenChange={setOpen}>
-    <DropdownMenuSubTrigger key={triggerRevision} ref={trigger}>{action.label}</DropdownMenuSubTrigger>
+  return <DropdownMenuSub open={open} onOpenChange={handleOpenChange}>
+    <DropdownMenuSubTrigger key={triggerRevision} ref={trigger} className="[&>svg]:shrink-0">{action.note ? <span className="min-w-0 break-words">{action.label}
+      <span className="block text-xs text-text-secondary">{action.note}</span>
+    </span> : action.label}</DropdownMenuSubTrigger>
     <DropdownMenuPortal>
       <DropdownMenuSubContent aria-labelledby={heading}
         className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-96 overflow-y-auto"
@@ -77,14 +89,15 @@ function ChartActionGroup({ action }: { action: ChartMenuGroup }) {
           dismiss();
         }}>
         <DropdownMenuLabel id={heading}>{action.title}</DropdownMenuLabel>
-        {action.items.map(item => <ChartActionChoice key={item.id} action={item} />)}
+        {action.items.map(item => 'items' in item ? <ChartActionGroup key={item.id} action={item} />
+          : <ChartActionChoice key={item.id} action={item} />)}
       </DropdownMenuSubContent>
     </DropdownMenuPortal>
   </DropdownMenuSub>;
 }
 export function ChartActionMenuContent({ anchor, contentRef, onCloseAutoFocus, actions, title, note }: {
   anchor?: PointMenuAnchor; contentRef: Ref<HTMLDivElement>; onCloseAutoFocus: (event: Event) => void;
-  actions: readonly ChartMenuItem[]; title?: string; note?: string;
+  actions: readonly ChartMenuEntry[]; title?: string; note?: string;
 }) {
   const heading = useId();
   return <DropdownMenuContent ref={contentRef} align={anchor ? 'start' : 'end'} side={anchor?.kind === 'point' ? 'right' : 'bottom'}

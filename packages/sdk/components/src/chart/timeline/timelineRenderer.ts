@@ -14,7 +14,7 @@ import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, placesOf, type BarPlaces, type TimelineBar, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, barsAtColumn, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -74,6 +74,8 @@ export type ShownPlotNote = {
   left: number; width: number; height: number;
 };
 
+export type TimelineBarPlace = BarPlace & { chosenRow: TimelineLayout['rows'][number] };
+
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
@@ -107,7 +109,9 @@ export type TimelineState = {
   ticks?: NamedTicks; formatTimes?: (from: number, to: number) => string;
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
-  onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+  onSelect: (id: string | null) => void;
+  onChooseBar?: (places: readonly TimelineBarPlace[], point: { x: number; y: number }) => void;
+  onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
   plotNote?: { read: TimelinePlotNote; publish: (note: ShownPlotNote | null) => void };
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
   markPanelShown?: boolean;
@@ -627,6 +631,21 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const chosenRow = place && drawn.layout.rows[place.row];
     return place && chosenRow ? { ...place, chosenRow } : null;
   }
+  function placesAt(x: number, y: number): ChosenPlace[] {
+    if (!drawn) return [];
+    const { frame, exact, window, raster } = drawn, column = plotColumn(x, raster, frame.dpr);
+    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return [];
+    const row = rowAtPixel(y, frame);
+    if (!drawn.layout.rows[row] && !exact) return [];
+    const picture = exact ?? window?.row(row);
+    if (!picture) return [];
+    const places: ChosenPlace[] = [];
+    for (const place of barsAtColumn(picture, column, y)) {
+      const chosenRow = drawn.layout.rows[place.row];
+      if (chosenRow) places.push({ ...place, chosenRow });
+    }
+    return places;
+  }
   function hoverAt(x: number, y: number): TimelineHover {
     const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn) return { text: null, ofFrame: false };
@@ -943,8 +962,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }, drawMarks, drawSelection, hoverAt, exactHits: () => drawn?.exact !== undefined,
     marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null || pointedRow !== undefined,
     press: (x, y) => {
+      const places = placesAt(x, y);
+      if (places.length > 1) {
+        const box = canvas.getBoundingClientRect();
+        host.clearHover(); state.onHover(null);
+        state.onChooseBar?.(places, { x: box.left + x, y: box.top + y });
+        return;
+      }
       focus = null; sayFocus();
-      const place = placeAt(x, y);
+      const place = places[0] ?? null;
       chosen = place ? { id: place.chunk.barId(place.bar), row: place.chosenRow } : null;
       state.onSelect(chosen?.id ?? null);
       host.schedule(false);
@@ -1285,6 +1311,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     clearFocus() { if (focus) { focus = null; host.schedule(false); sayFocus(); } },
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
+    barsAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placesAt(clientX - box.left, clientY - box.top); },
+    choosePlace(place: TimelineBarPlace) {
+      focus = null; sayFocus();
+      chosen = { id: place.chunk.barId(place.bar), row: place.chosenRow };
+      state.onSelect(chosen.id);
+      host.schedule(false);
+    },
     pointOf(place: BarPlace) {
       if (!drawn) return null;
       const frame = drawn;
