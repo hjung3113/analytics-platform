@@ -2279,6 +2279,47 @@ it('asks a refused Lot comparison again from its own Retry only, not from the ti
   await wait(() => expect(lotReads).toBeGreaterThan(refusedReads));
 });
 
+it('restarts a refused comparison from the chosen bar while the window of a closed highlight menu stays refused', async () => {
+  let lotAllowed = false;
+  let chosenWindow: string | undefined;
+  const lateRefusals: Array<() => void> = [];
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      chosenWindow ??= from;
+      if (from === chosenWindow) return good(chunkLinks(from));
+      return lotAllowed ? new Promise(resolve => { lateRefusals.push(() => resolve(answer('forbidden'))); }) : answer('forbidden');
+    }
+    if (req.endpoint === 'mcc.lotVisits') return lotAllowed ? good(visitRows()) : answer('forbidden');
+    if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  await openComparePanel();
+  await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+  act(() => plot()?.focus());
+  key('Home');
+  for (let frame = 0; frame < 30; frame++) await act(async () => { vi.advanceTimersToNextFrame(); });
+  key('ArrowLeft');
+  key('ContextMenu');
+  await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  closeHighlightMenu();
+
+  lotAllowed = true;
+  const comparisonRetry = [...host.querySelectorAll('button')]
+    .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
+  await act(async () => comparisonRetry?.click());
+  await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
+  // A refusal of the menu's window that still arrives belongs to a question nobody asks any more.
+  await act(async () => lateRefusals.forEach(refuse => refuse()));
+  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
+  expect(host.textContent).not.toContain('wafer를 볼 권한 없음');
+});
+
 it('leaves focus alone when the person left the highlight line before a refusal removed it', async () => {
   let failSecond: (() => void) | undefined;
   load(async req => {
@@ -2307,17 +2348,17 @@ it('leaves focus alone when the person left the highlight line before a refusal 
   expect(document.activeElement === plot()).toBe(false);
 });
 
-it('offers no walk through a Module highlight while refused wafer rows place no bar', async () => {
+it.each(['wafer', 'module'] as const)('after a link refusal walks a Module highlight only where the rows still place its bars (%s)', async basis => {
   let deny: (() => void) | undefined;
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
     if (req.endpoint === 'mcc.waferLinks') {
       const from = (req.params as MccBarsParams).from;
-      if (from !== '2026-09-25T09:30:00') return good(chunkLinks(from));
+      if (basis === 'wafer' && from !== '2026-09-25T09:30:00') return good(chunkLinks(from));
       return new Promise(resolve => { deny = () => resolve(answer('forbidden')); });
     }
     return fixture(req);
-  }, [EQ], { basis: 'wafer' });
+  }, [EQ], { basis });
   await wait(() => expect(drawn()).toBe(true));
   act(() => plot()?.focus());
   key('Home');
@@ -2326,9 +2367,17 @@ it('offers no walk through a Module highlight while refused wafer rows place no 
   act(() => menuItem('Module VTM1 강조')?.click());
   const walks = () => ['이전 강조 막대', '다음 강조 막대'].map(name => namedButton(name)?.disabled);
   expect(walks()).toContain(false);
+  if (basis === 'module') {
+    // Module rows read links only for an open menu.
+    deny = undefined;
+    act(() => plot()?.focus());
+    key('ContextMenu');
+  }
   await wait(() => expect(Boolean(deny)).toBe(true));
   await act(async () => deny?.());
   await wait(() => expect(host.textContent).toContain('wafer를 볼 권한 없음'));
+  closeHighlightMenu();
   expect(hasHighlight('Module VTM1')).toBe(true);
-  expect(walks()).toEqual([true, true]);
+  if (basis === 'wafer') expect(walks()).toEqual([true, true]);
+  else expect(walks()).toContain(false);
 });

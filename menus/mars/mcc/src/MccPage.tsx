@@ -519,6 +519,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const retryComparison = () => {
     if (compareOpen) setAnchor(selected);
     setRefused(false);
+    // The window a closed highlight menu asked for is the timeline's question: the comparison does not wait for it.
+    setWaferNoticeChunk(undefined);
     wafer.retryAccess();
   };
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
