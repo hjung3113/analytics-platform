@@ -61,9 +61,12 @@ export const FORBIDDEN_CREATE_FIELDS = [
 ] as const;
 export type ForbiddenCreateField = (typeof FORBIDDEN_CREATE_FIELDS)[number];
 
+/** One title rule for every VOC write (#5131): trimmed, then 1..200 characters. A read takes the stored value as it is. */
+export const vocTitleSchema = z.string().trim().min(1).max(200);
+
 export const createVocRequestSchema = z.object({
   primary_managed_system_id: z.string().uuid(),
-  title: z.string().trim().min(1).max(200),
+  title: vocTitleSchema,
   // Korean because `VocComposeScreen` renders this message verbatim under the
   // editor. The schema's other messages are still zod's English defaults —
   // pre-existing, and not something this change should widen into.

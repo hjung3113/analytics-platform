@@ -251,11 +251,23 @@ Rich content constraints:
 
 `packages/feature/screens/src/components/ListLoadMore.tsx` composes the existing ghost,
 small Button with the Entity Link inventory's centred footer placement. Finding,
-Task list and Task Request queue consume it. It is absent without another page,
-disabled while loading, and offers retry after a next-page failure without
-replacing loaded rows or counts. Copy reuses `HOME_INBOX_COPY`'s load-more,
-loading and retry strings. Ordinary Button keyboard focus remains available;
-permission-blocked and initial-error screens do not render the control.
+Task list, Task Request queue, Recovery queue, Task board columns, the Add VOC
+dialog, Inbox and the public VOC list consume it. It never moves focus, and a
+change of focus never changes the layout. It is absent without another page, busy
+while loading (`aria-disabled`, like the inventory's own control, so it keeps
+keyboard focus and a press does nothing; a held Enter is one press), and offers
+retry after a next-page failure without replacing loaded rows or counts. When there is no next page while
+the button has focus, it stays `aria-disabled` under the same name; switching to
+another window is not leaving, because `document.activeElement` stays on the
+button. Once focus leaves, the button goes and its place stays empty until there is
+a page to ask for again: a press elsewhere takes focus at pointer down, and a footer
+closing then would move the pressed control away. Without focus it leaves at once.
+It never says that everything is loaded: a replaced list that has not answered or
+that failed has no next page either. A list that wants focus on a newly loaded row moves it itself, as the public
+VOC list does (`specs/voc.md` §8.2). Copy reuses `HOME_INBOX_COPY`'s load-more,
+loading and retry strings. Ordinary Button keyboard focus remains
+available; permission-blocked and initial-error screens do not render the
+control.
 
 ### PermissionScopeTargetFields (Site·공정 permission target)
 

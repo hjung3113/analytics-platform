@@ -42,6 +42,11 @@ Current reachable Finding task paths are in the `/findings/:id` family.
 rate limiting. Its strict request body is `{ type: 'discovery' | 'validation' |
 'outcome', title, description?, primary_managed_system_id, analytics_area_id?,
 operator_actor_id?, responses_identity_protected, starting_point?, outcome_task_id? }`.
+`title` has at least one non-space character on every Survey write (#5131) —
+here, in `PATCH /surveys/:id` and in the draft `PUT /surveys/:id/draft` — else
+`422 validation.failed` at path `title`. It is not trimmed: the value is stored
+as it was sent, so an exact retry of an accepted write keeps the request identity
+it had. A stored title is read as it is.
 `outcome_task_id` is optional and accepted only for an Outcome Survey. The Task
 must be readable with `finding.read` and belong to the Survey's Managed System.
 Missing, foreign-workspace, or unreadable Tasks return `422 validation.failed`

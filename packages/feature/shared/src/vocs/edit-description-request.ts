@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { ErrorCode } from '../core/errors/codes.js';
-import { attachmentIdsSchema, tipTapDocSchema } from './create-request.js';
+import { attachmentIdsSchema, tipTapDocSchema, vocTitleSchema } from './create-request.js';
 import { isTipTapDocBlank } from './rich-content.js';
 
 // ── editDescriptionRequestSchema ───────────────────────────────────────────
@@ -18,7 +18,7 @@ import { isTipTapDocBlank } from './rich-content.js';
 // before recording the audit event.
 export const editDescriptionRequestSchema = z
   .object({
-    title: z.string().min(1).max(200).optional(),
+    title: vocTitleSchema.optional(),
     description_rich_content: tipTapDocSchema
       .refine((doc) => !isTipTapDocBlank(doc), {
         message: '상세 설명을 입력해 주세요.',

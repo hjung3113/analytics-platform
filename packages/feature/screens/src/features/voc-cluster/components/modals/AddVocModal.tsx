@@ -249,7 +249,9 @@ function AddVocPicker({
             })}
           </ul>
         )}
+        {/* Another search is another list: it does not take over the place of a finished pager. */}
         <ListLoadMore
+          key={q}
           hasMore={candidatePeers.hasNextPage}
           loadingMore={candidatePeers.isFetchingNextPage}
           failed={candidatePeers.isFetchNextPageError}

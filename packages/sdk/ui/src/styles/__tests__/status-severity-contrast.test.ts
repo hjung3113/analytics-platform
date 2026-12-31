@@ -16,6 +16,7 @@ import postcss from 'postcss';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { StatusBadgeFrame } from '../../badges/StatusBadgeFrame';
+import { DetailPanelHeader, type DetailPanelKind } from '../../panel/DetailPanelHeader';
 import { checkTheme } from '../../theme/checkTheme';
 import { themeVariables } from '../../theme/themePreference';
 
@@ -108,6 +109,7 @@ describe('#4765 tinted badge contrast (WCAG AA)', () => {
   it.each([
     { label: 'Dashboard permission request', tint: '--accent-warn', color: '--text-warning-label', surfaces: ['card', 'row-hover'] },
     { label: 'Integration information queue', tint: '--accent-info', color: '--text-info-label', surfaces: ['card'] },
+    { label: 'Task request reject action on hover', tint: '--accent-danger', color: '--text-danger-label', surfaces: ['card'] },
   ])('keeps the $label label readable on its 10% tint', ({ tint, color, surfaces }) => {
     for (const { name, props } of badgeThemes) {
       for (const surface of surfaces) {
@@ -377,6 +379,41 @@ describe('#750 semantic text label contrast (WCAG AA)', () => {
       contrastRatio(resolveRgb(props, '--text-danger-label'), selectedTint),
     ).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
   });
+});
+
+// #5131: the entity name chip in a detail head is small text on its kind tint (DESIGN.md: a badge label clears 4.5:1 on the
+// surface mixed with the tint). The colour is read from the rendered chip, so a kind that goes back to its vivid accent fails.
+describe('#5131 detail head entity name contrast (WCAG AA)', () => {
+  const props = parseCustomProps(TOKENS_CSS_PATH);
+  const card = resolveRgb(props, '--surface-card');
+  const kindLabels: Record<DetailPanelKind, string> = {
+    voc: 'VOC',
+    finding: 'Finding',
+    task: 'Task',
+    task_request: 'Task 요청',
+    survey: '설문',
+    cluster: '반복 VOC',
+    milestone: 'Milestone',
+  };
+
+  it.each(Object.keys(kindLabels) as DetailPanelKind[])(
+    'kind="%s": the entity name clears 4.5:1 on its 12% kind tint over card',
+    (kind) => {
+      const { container, getByText } = render(
+        createElement(DetailPanelHeader, { kind, id: 'X-1', onClose: () => {} }),
+      );
+      const chip = getByText(kindLabels[kind]);
+      const header = container.querySelector(`[data-kind="${kind}"]`) as HTMLElement;
+      const text = [...chip.classList].find((part) => /^text-(text|accent|status)-/.test(part));
+      const tintToken = header.style
+        .getPropertyValue('--detail-panel-kind-tint')
+        .match(/rgb\(var\((--[\w-]+)\)\s*\/\s*0\.12\)/)?.[1];
+      if (text === undefined || tintToken === undefined) throw new Error(`Missing chip colours for ${kind}`);
+
+      const tint = blend(resolveRgb(props, tintToken), card, 0.12).map(Math.round) as [number, number, number];
+      expect(contrastRatio(resolveRgb(props, `--${text.slice('text-'.length)}`), tint)).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+    },
+  );
 });
 
 

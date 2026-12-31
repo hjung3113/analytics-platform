@@ -154,6 +154,90 @@ describe('<EditDescriptionModal>', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  // #5131: the form's title rule is the create rule (one shared schema): spaces only is refused before any request.
+  it('refuses a whitespace-only title before it saves', async () => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    const titleInput = screen.getByRole('textbox', { name: /제목/ });
+    await user.clear(titleInput);
+    await user.type(titleInput, '   ');
+
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleInput.nextElementSibling?.getAttribute('role')).toBe('alert');
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  // #5131: the stored title is not part of the edit until the reporter changes it.
+  // The same VOC is read again while the dialog is open (another session saved a new title).
+  it.each([
+    ['an untouched title of spaces', '   ', undefined],
+    ['an untouched padded title', ' 옛 제목 ', undefined],
+    ['an untouched title', '옛 제목', undefined],
+    ['a title the reporter changed', '옛 제목', '옛 제목 고침'],
+  ])('after a newer read, sends %s only when it was changed', async (_kind, title, sent) => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <EditDescriptionModal voc={{ ...VOC, title }} open={true} onClose={vi.fn()} />,
+      { wrapper: makeQueryWrapper() },
+    );
+    if (sent) await user.type(screen.getByRole('textbox', { name: /제목/ }), ' 고침');
+    await user.type(screen.getByTestId('rich-editor-voc-description'), ' 덧붙임');
+    rerender(
+      <EditDescriptionModal
+        voc={{ ...VOC, title: '남이 바꾼 제목', updated_at: '2026-05-02T00:00:00Z' }}
+        open={true}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    const body: unknown = mutate.mock.calls[0]?.[0].body;
+    // The save is checked against the record the form was filled from, so it cannot overwrite the newer one.
+    expect(mutate.mock.calls[0]?.[0].ifMatch).toBe(VOC.updated_at);
+    if (sent) expect(body).toHaveProperty('title', sent);
+    else expect(body).not.toHaveProperty('title');
+  });
+
+  it.each([
+    ['a title of spaces', '   '],
+    ['a padded title', '  실제 제목  '],
+  ])('saves an edit of the description alone without sending %s', async (_kind, title) => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    render(<EditDescriptionModal voc={{ ...VOC, title }} open={true} onClose={vi.fn()} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    const titleInput = screen.getByRole('textbox', { name: /제목/ });
+    expect(titleInput).toHaveValue(title);
+    await user.type(screen.getByTestId('rich-editor-voc-description'), ' 덧붙임');
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    const body: unknown = mutate.mock.calls[0]?.[0].body;
+    expect(body).toHaveProperty('description_rich_content');
+    expect(body).not.toHaveProperty('title');
+    expect(titleInput).toHaveAttribute('aria-invalid', 'false');
+  });
+
   // Test 3b: [REV-1 #8] stale_write: invalidates query + shows refresh toast (keeps modal open)
   // On conflict.stale_write the modal must invalidate ['voc', id] so the next render
   // re-opens with fresh data + new If-Match baseline. A specific toast message is shown.

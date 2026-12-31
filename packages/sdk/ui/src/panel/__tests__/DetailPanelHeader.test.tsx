@@ -1,6 +1,7 @@
 /// <reference types="@testing-library/jest-dom" />
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useRef } from 'react';
 import { DetailPanelFullscreenContext, useDetailPanelEscape } from '../DetailPanelFullscreenContext.js';
 import { DetailPanelHeader } from '../DetailPanelHeader.js';
 import type { DetailPanelKind } from '../DetailPanelHeader.js';
@@ -8,6 +9,8 @@ import type { DetailPanelKind } from '../DetailPanelHeader.js';
 // #525: the tokens are raw RGB triplets, so tint CSS needs an `rgb(...)`
 // wrapper. The exact tint assertion below catches a bare `var(--color-X)`,
 // which jsdom's CSSOM does not validate when reading the style back.
+// #5131: the chip text is the shared `-label` colour of its hue (DESIGN.md badge rule: 4.5:1 on the surface mixed with
+// the 12% kind tint); the stripe and dot keep the vivid accent.
 type KindAccent = { token: string; bgClass: string; textClass: string };
 
 const KIND_ACCENT = {
@@ -15,24 +18,24 @@ const KIND_ACCENT = {
   finding: {
     token: '--color-emerald',
     bgClass: 'bg-accent-success',
-    textClass: 'text-accent-success',
+    textClass: 'text-text-success-label',
   },
-  task: { token: '--color-amethyst', bgClass: 'bg-accent-task', textClass: 'text-accent-task' },
+  task: { token: '--color-amethyst', bgClass: 'bg-accent-task', textClass: 'text-status-internal-review-label' },
   task_request: {
     token: '--color-amber',
     bgClass: 'bg-accent-warn',
-    textClass: 'text-accent-warn',
+    textClass: 'text-text-warning-label',
   },
   survey: {
     token: '--color-cyan-spark',
     bgClass: 'bg-accent-info',
-    textClass: 'text-accent-info',
+    textClass: 'text-text-info-label',
   },
-  cluster: { token: '--color-amber', bgClass: 'bg-accent-warn', textClass: 'text-accent-warn' },
+  cluster: { token: '--color-amber', bgClass: 'bg-accent-warn', textClass: 'text-text-warning-label' },
   milestone: {
     token: '--color-amber',
     bgClass: 'bg-accent-warn',
-    textClass: 'text-accent-warn',
+    textClass: 'text-text-warning-label',
   },
 } satisfies Record<DetailPanelKind, KindAccent>;
 
@@ -346,6 +349,33 @@ describe('DetailPanelHeader — onClose', () => {
   it('omits the close button when no callback is provided', () => {
     render(<DetailPanelHeader kind="survey" id="SRV-1" />);
     expect(screen.queryByRole('button', { name: '패널 닫기' })).not.toBeInTheDocument();
+  });
+
+  // #5131: a detail opened from a list row with Enter takes focus on its close button while that Enter is still held.
+  // The repeats of the held key are part of the press that opened the detail, not a press of the close button.
+  it('ignores the repeats of a key that was already held when the close button took focus; a separate press closes once', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    function Opener() {
+      const close = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button type="button" onClick={() => close.current?.focus()}>open</button>
+          <DetailPanelHeader onClose={onClose} closeRef={close} />
+        </>
+      );
+    }
+    render(<Opener />);
+    screen.getByRole('button', { name: 'open' }).focus();
+
+    // One held Enter: its first keydown presses the opener, its repeats reach the close button that then took focus.
+    await user.keyboard('{Enter>3}');
+    expect(screen.getByRole('button', { name: '패널 닫기' })).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard('{/Enter}');
+    await user.keyboard('{Enter}');
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

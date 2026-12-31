@@ -28,10 +28,13 @@ const options = z
   .array(z.object({ key: z.string().min(1), label: z.string().min(1) }).strict())
   .min(2)
   .max(50);
+// #5131: a Survey title has at least one non-space character on every write. It is not trimmed here: the parsed value is
+// what was sent, so an exact retry keeps the request identity it had, and a stored title is read as it is.
+const title = z.string().refine((value) => value.trim() !== '', { message: 'required' });
 const create = z
   .object({
     type: surveyTypeSchema,
-    title: z.string().min(1),
+    title,
     description: z.string().optional(),
     primary_managed_system_id: uuid,
     analytics_area_id: uuid.optional(),
@@ -44,7 +47,7 @@ const create = z
 const update = z
   .object({
     type: surveyTypeSchema.optional(),
-    title: z.string().min(1).optional(),
+    title: title.optional(),
     description: z.string().optional(),
     primary_managed_system_id: uuid.optional(),
     analytics_area_id: uuid.optional(),
@@ -72,7 +75,7 @@ const question = z
   .strict();
 const draftSave = z
   .object({
-    title: z.string().min(1),
+    title,
     description: z.string().nullable(),
     questions: z.array(
       question.omit({ sort_order: true }).extend({

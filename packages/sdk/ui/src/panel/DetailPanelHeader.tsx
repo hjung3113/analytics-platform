@@ -4,6 +4,7 @@ import type * as React from 'react';
 import { StatusBadgeFrame } from '../badges/StatusBadgeFrame.js';
 import { Button } from '../components/Button.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/shadcn/tooltip.js';
+import { blockRepeat } from '../keyPress.js';
 import { cn } from '../utils/cn.js';
 import {
   DetailPanelFullscreenContext,
@@ -65,6 +66,8 @@ const KIND_LABELS: Record<DetailPanelKind, string> = {
   milestone: 'Milestone',
 };
 
+// The stripe and dot keep the vivid accent; the chip text takes the label colour of the same hue, because small badge text
+// clears 4.5:1 on the surface mixed with its 12% tint (DESIGN.md). The VOC blue already clears it (#5131).
 type KindAccent = { token: string; bgClass: string; textClass: string };
 
 const KIND_ACCENT = {
@@ -72,24 +75,24 @@ const KIND_ACCENT = {
   finding: {
     token: '--color-emerald',
     bgClass: 'bg-accent-success',
-    textClass: 'text-accent-success',
+    textClass: 'text-text-success-label',
   },
   task_request: {
     token: '--color-amber',
     bgClass: 'bg-accent-warn',
-    textClass: 'text-accent-warn',
+    textClass: 'text-text-warning-label',
   },
-  task: { token: '--color-amethyst', bgClass: 'bg-accent-task', textClass: 'text-accent-task' },
+  task: { token: '--color-amethyst', bgClass: 'bg-accent-task', textClass: 'text-status-internal-review-label' },
   survey: {
     token: '--color-cyan-spark',
     bgClass: 'bg-accent-info',
-    textClass: 'text-accent-info',
+    textClass: 'text-text-info-label',
   },
-  cluster: { token: '--color-amber', bgClass: 'bg-accent-warn', textClass: 'text-accent-warn' },
+  cluster: { token: '--color-amber', bgClass: 'bg-accent-warn', textClass: 'text-text-warning-label' },
   milestone: {
     token: '--color-amber',
     bgClass: 'bg-accent-warn',
-    textClass: 'text-accent-warn',
+    textClass: 'text-text-warning-label',
   },
 } satisfies Record<DetailPanelKind, KindAccent>;
 
@@ -190,9 +193,11 @@ export function DetailPanelHeader({
               {...(expandLabel !== undefined ? { expandLabel } : {})}
               {...(collapseLabel !== undefined ? { collapseLabel } : {})} />}
             {onClose && (
+              // The repeats of a key held since the detail took focus on the close button are not a press of it (#5131).
               <TooltipProvider><Tooltip><TooltipTrigger asChild>
                 <Button ref={closeRef} type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={closeLabel}
                   data-detail-panel-close
+                  onKeyDown={(event) => blockRepeat(event.nativeEvent)}
                   onFocus={event => { if (event.currentTarget.hasAttribute('data-detail-initial-focus')) event.preventDefault(); }}>
                   <X className="size-4" aria-hidden />
                 </Button>

@@ -29,6 +29,15 @@ const THIRD = MEMBERS[2];
 const REMOVE_NAME = 'VOC 제거';
 const DELETE_PATH = `/voc-clusters/${CLUSTER}/vocs/${SECOND.voc_id}`;
 
+/** Two pages of VOCs that can be added: twenty, then five. */
+const CANDIDATES = Array.from({ length: 25 }, (_, index) => ({
+  voc_id: `d5131000-0000-4000-8000-0000000000${String(index + 10)}`,
+  display_id: `VOC-${5201 + index}`,
+  title: `샘플 후보 ${index + 1}`,
+  severity: null,
+  reporter_facing_status: 'received',
+}));
+
 function cluster(members: typeof MEMBERS) {
   return {
     id: CLUSTER,
@@ -71,6 +80,7 @@ async function openClusterDetail(page: Page) {
   /** Each held DELETE waits for its release; the handler answers it only then (a handler that returns without answering lets the request through). */
   const held: Array<() => void> = [];
   const deletes: string[] = [];
+  const added: string[] = [];
   let committed = false;
   const defaults: Record<string, unknown> = {
     '/me': { actor: ADMIN, workspace_id: WORKSPACE },
@@ -88,6 +98,16 @@ async function openClusterDetail(page: Page) {
       deletes.push(endpoint);
       await new Promise<void>(release => { held.push(release); });
       await route.fulfill({ status: 204 });
+    } else if (endpoint === `/voc-clusters/${CLUSTER}/vocs`) {
+      added.push((route.request().postDataJSON() as { voc_id: string }).voc_id);
+      await route.fulfill({ status: 204 });
+    } else if (endpoint === `/voc-clusters/${CLUSTER}/candidate-peers`) {
+      const last = new URL(route.request().url()).searchParams.has('cursor');
+      await route.fulfill({ json: {
+        candidate_basis: 'same_managed_system_active_voc',
+        candidates: last ? CANDIDATES.slice(20) : CANDIDATES.slice(0, 20),
+        page: last ? { has_more: false } : { has_more: true, cursor: 'second' },
+      } });
     } else if (endpoint === `/voc-clusters/${CLUSTER}`) {
       await route.fulfill({ json: cluster(committed ? MEMBERS.filter(member => member.voc_id !== SECOND.voc_id) : MEMBERS) });
     } else {
@@ -102,6 +122,8 @@ async function openClusterDetail(page: Page) {
     drawer,
     /** Every DELETE that reached the route, held or answered. */
     deletes,
+    /** The VOC of every add that reached the route. */
+    added,
     async answer() {
       await expect.poll(() => held.length).toBe(1);
       committed = true;
@@ -197,4 +219,33 @@ test.describe('줄을 지우는 동안 기다리는 제거 버튼과 그 뒤의 
     await expect(removeButtons(drawer).and(page.locator(':focus'))).toHaveCount(0);
     expect(deletes).toEqual([DELETE_PATH]);
   });
+});
+
+/**
+ * The paging button of a list after its last page (#5131): it keeps focus, and the press that takes focus away must still land. A press takes focus at pointer
+ * down; if the footer closed then, the centred dialog would move the pressed button away before pointer up and no click would come. This needs a browser: jsdom
+ * has no layout.
+ */
+test('마지막 쪽까지 불러온 뒤 처음 누른 «추가»가 헛눌리지 않는다', async ({ page }, testInfo) => {
+  const { drawer, added } = await openClusterDetail(page);
+  await drawer.getByRole('button', { name: 'VOC 추가', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'VOC 추가' });
+  const more = dialog.getByRole('button', { name: '더 불러오기' });
+  const button = (await more.elementHandle())!;
+  await more.click();
+  await expect(dialog.getByText('샘플 후보 25', { exact: false })).toHaveCount(1);
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute('aria-disabled', 'true');
+  await nextFrames(page);
+
+  const add = dialog.getByRole('button', { name: 'VOC-5203 추가', exact: true });
+  const box = (await add.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await nextFrames(page);
+  await page.mouse.up();
+
+  await expect.poll(() => added).toEqual([CANDIDATES[2].voc_id]);
+  expect(await button.evaluate(node => node.isConnected)).toBe(false);
+  await evidence(page, testInfo, 'load-more-first-press');
 });

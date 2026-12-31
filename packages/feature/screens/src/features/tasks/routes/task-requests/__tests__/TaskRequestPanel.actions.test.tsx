@@ -330,7 +330,7 @@ describe('TaskRequestPanel next actions', () => {
     expect(approve).toHaveClass('bg-accent-primary', 'text-text-on-accent');
     const reject = within(secondaryGroup).getByRole('button', { name: '반려' });
     expect(reject).toBeVisible();
-    expect(reject).toHaveClass('bg-transparent', 'border-accent-danger', 'text-accent-danger');
+    expect(reject).toHaveClass('bg-transparent', 'border-accent-danger', 'text-text-danger-label');
     expect(reject).not.toHaveClass('bg-accent-danger');
     expect(reject).not.toHaveClass('bg-accent-primary');
     const requestEvidence = within(secondaryGroup).getByRole('button', { name: '근거 추가 요청' });
