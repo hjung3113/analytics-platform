@@ -5,8 +5,9 @@ import { Button } from '@ap/ui';
 
 // Same control placement and states as the shipped Entity Link inventory (#4819). Its one rule: it never moves focus,
 // and it does not leave the page while it holds focus. Busy is `aria-disabled`, so the button keeps keyboard focus while
-// it loads and a press does nothing. When the last page arrives while it has focus, it stays `aria-disabled`, saying
-// everything is loaded, until focus leaves it; without focus it leaves at once.
+// it loads and a press does nothing. When there is no page to ask for while it has focus, it stays `aria-disabled`
+// under the same name until focus leaves it; without focus it leaves at once. It never says that everything is loaded: no
+// next page also means a replaced list that has not answered yet, or that failed.
 export function ListLoadMore({
   hasMore,
   loadingMore,
@@ -20,7 +21,7 @@ export function ListLoadMore({
   onLoadMore: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
-  // True while the button has focus: the last page keeps the control mounted only for that long.
+  // True while the button has focus: without a next page the control stays mounted only for that long.
   const [focused, setFocused] = useState(false);
   const gone = !hasMore;
   if (gone && !focused) return null;
@@ -45,11 +46,9 @@ export function ListLoadMore({
       >
         {loadingMore
           ? HOME_INBOX_COPY.loadingMore
-          : gone
-            ? HOME_INBOX_COPY.allLoaded
-            : failed
-              ? HOME_INBOX_COPY.retry
-              : HOME_INBOX_COPY.loadMore}
+          : failed && !gone
+            ? HOME_INBOX_COPY.retry
+            : HOME_INBOX_COPY.loadMore}
       </Button>
     </div>
   );

@@ -62,7 +62,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     view.rerender(tree({ hasMore: false, loadingMore: false, onLoadMore }));
 
-    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.allLoaded });
+    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(done === button).toBe(true);
     expect(done).toHaveAttribute('aria-disabled', 'true');
     expect(done).not.toBeDisabled();
@@ -74,7 +74,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     // Tabbing away: the next control takes focus, and the control leaves with it.
     const next = screen.getByRole('button', { name: 'outside' });
     act(() => { next.focus(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.allLoaded }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
     expect(document.activeElement === next).toBe(true);
   });
 
@@ -85,7 +85,7 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     view.rerender(list(['a', 'b', 'c'], { hasMore: false, loadingMore: false, onLoadMore: vi.fn() }));
 
     expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.allLoaded }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
     expect(document.activeElement === document.body).toBe(true);
   });
 
@@ -105,13 +105,13 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     view.rerender(list(['a', 'c'], { hasMore: false, loadingMore: false, onLoadMore }));
 
-    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.allLoaded });
+    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(done).toHaveAttribute('aria-disabled', 'true');
     expect(document.activeElement === done).toBe(true);
 
     // A real departure still ends it.
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.allLoaded }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
     expect(document.activeElement === document.body).toBe(true);
   });
 
@@ -134,10 +134,10 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     view.rerender(list(['a', 'c'], { hasMore: false, loadingMore: false, onLoadMore }));
 
-    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.allLoaded });
+    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(document.activeElement === done).toBe(true);
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.allLoaded }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
   });
 
   it.each([
@@ -163,6 +163,24 @@ describe('ListLoadMore focus continuity (#5131)', () => {
 
     expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
     expect(document.activeElement === target).toBe(true);
+  });
+
+  it.each([
+    ['is still unanswered', { failed: false }],
+    ['failed', { failed: true }],
+  ])('claims nothing while it has focus and the list that replaced this one %s', (_kind, { failed }) => {
+    const onLoadMore = vi.fn();
+    const view = render(list(['a'], { hasMore: true, loadingMore: false, onLoadMore }));
+    const button = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
+    button.focus();
+
+    view.rerender(list([], { hasMore: false, loadingMore: false, onLoadMore, failed }));
+
+    expect(button).toHaveAccessibleName(HOME_INBOX_COPY.loadMore);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement === button).toBe(true);
+    fireEvent.click(button);
+    expect(onLoadMore).not.toHaveBeenCalled();
   });
 
   it('moves nothing after a press that did not start from the button', () => {
@@ -218,14 +236,14 @@ describe('ListLoadMore under a replaced query (#5131)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'search b' }));
     await screen.findByText('b3');
 
-    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.allLoaded });
+    const done = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
     expect(done === button).toBe(true);
     expect(done).toHaveAttribute('aria-disabled', 'true');
     expect(document.activeElement === done).toBe(true);
     expect(document.activeElement === screen.getByText('b2')).toBe(false);
 
     act(() => { done.blur(); });
-    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.allLoaded }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: HOME_INBOX_COPY.loadMore }) === null).toBe(true);
 
     await act(async () => { secondPage.resolve({ items: ['a2'] }); await secondPage.promise; });
     client.clear();

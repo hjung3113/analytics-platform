@@ -256,13 +256,14 @@ dialog, Inbox and the public VOC list consume it. Its one rule: it never moves
 focus, and it does not leave the page while it holds focus. It is absent without
 another page, busy while loading (`aria-disabled`, like the inventory's own
 control, so it keeps keyboard focus and a press does nothing), and offers retry
-after a next-page failure without replacing loaded rows or counts. When the last
-page arrives while the button has focus, it stays `aria-disabled` with the
-all-loaded text until focus leaves it; switching to another window is not leaving,
+after a next-page failure without replacing loaded rows or counts. When there is
+no next page while the button has focus, it stays `aria-disabled` under the same
+name until focus leaves it, and it never says that everything is loaded: a replaced
+list that has not answered or that failed has no next page either; switching to another window is not leaving,
 because `document.activeElement` stays on the button. Without focus it leaves at
 once. A list that wants focus on a newly loaded row moves it itself, as the public
 VOC list does (`specs/voc.md` §8.2). Copy reuses `HOME_INBOX_COPY`'s load-more,
-loading, all-loaded and retry strings. Ordinary Button keyboard focus remains
+loading and retry strings. Ordinary Button keyboard focus remains
 available; permission-blocked and initial-error screens do not render the
 control.
 

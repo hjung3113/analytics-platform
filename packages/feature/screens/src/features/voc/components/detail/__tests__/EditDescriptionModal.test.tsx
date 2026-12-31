@@ -177,6 +177,40 @@ describe('<EditDescriptionModal>', () => {
   });
 
   // #5131: the stored title is not part of the edit until the reporter changes it.
+  // The same VOC is read again while the dialog is open (another session saved a new title).
+  it.each([
+    ['an untouched title of spaces', '   ', undefined],
+    ['an untouched padded title', ' 옛 제목 ', undefined],
+    ['an untouched title', '옛 제목', undefined],
+    ['a title the reporter changed', '옛 제목', '옛 제목 고침'],
+  ])('after a newer read, sends %s only when it was changed', async (_kind, title, sent) => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <EditDescriptionModal voc={{ ...VOC, title }} open={true} onClose={vi.fn()} />,
+      { wrapper: makeQueryWrapper() },
+    );
+    if (sent) await user.type(screen.getByRole('textbox', { name: /제목/ }), ' 고침');
+    await user.type(screen.getByTestId('rich-editor-voc-description'), ' 덧붙임');
+    rerender(
+      <EditDescriptionModal
+        voc={{ ...VOC, title: '남이 바꾼 제목', updated_at: '2026-05-02T00:00:00Z' }}
+        open={true}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    const body: unknown = mutate.mock.calls[0]?.[0].body;
+    if (sent) expect(body).toHaveProperty('title', sent);
+    else expect(body).not.toHaveProperty('title');
+  });
+
   it.each([
     ['a title of spaces', '   '],
     ['a padded title', '  실제 제목  '],

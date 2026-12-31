@@ -86,13 +86,14 @@ type EditFormValues = EditDescriptionRequest & {
   description_rich_content?: TipTapDoc;
 };
 
-// The request rule, for the form only: a title the reporter did not change is neither checked nor sent (#5131). A
+// The request rule, for the form only: a title the reporter did not change is neither checked nor sent (#5131).
+// Changed means: different from the title the form was filled with, not from the latest read, which can be newer. A
 // stored title of spaces or with padding then stays as it is and does not block an edit of the description or the
 // attachments. A title changed to spaces is still refused here and on the server.
-function editFormResolver(storedTitle: string): Resolver<EditFormValues> {
+function editFormResolver(filledTitle: React.RefObject<string>): Resolver<EditFormValues> {
   const request = zodResolver(editDescriptionRequestSchema);
   return (values, context, options) =>
-    request(values.title === storedTitle ? { ...values, title: undefined } : values, context, options);
+    request(values.title === filledTitle.current ? { ...values, title: undefined } : values, context, options);
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -120,8 +121,9 @@ export function EditDescriptionModal({
   const [attachmentIds, setAttachmentIds] = React.useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
 
+  const filledTitle = React.useRef(voc.title);
   const form = useForm<EditFormValues>({
-    resolver: editFormResolver(voc.title),
+    resolver: editFormResolver(filledTitle),
     defaultValues: {
       title: voc.title,
       description_rich_content: voc.description_rich_content as TipTapDoc,
@@ -151,6 +153,7 @@ export function EditDescriptionModal({
   vocRef.current = voc;
 
   React.useEffect(() => {
+    filledTitle.current = voc.title;
     form.reset({
       title: voc.title,
       description_rich_content: voc.description_rich_content as TipTapDoc,
@@ -175,6 +178,7 @@ export function EditDescriptionModal({
     }
     const cached = queryClient.getQueryData<EditDescriptionModalVoc>(vocDetailQueryKey(voc.id));
     const fresh = cached ?? vocRef.current;
+    filledTitle.current = fresh.title;
     form.reset({
       title: fresh.title,
       description_rich_content: fresh.description_rich_content as TipTapDoc,

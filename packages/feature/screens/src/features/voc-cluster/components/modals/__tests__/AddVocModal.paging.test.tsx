@@ -63,14 +63,14 @@ describe('AddVocModal paging control (#5131)', () => {
     peers.hasNextPage = false;
     rerender(<AddVocModal {...props} />);
 
-    const done = screen.queryByRole('button', { name: '모두 불러왔습니다' });
+    const done = screen.queryByRole('button', { name: '더 불러오기' });
     if (focused) {
       expect(done === more).toBe(true);
       expect(done).toHaveAttribute('aria-disabled', 'true');
       expect(document.activeElement === done).toBe(true);
       expect(document.activeElement === screen.getByTestId(`add-voc-add-${candidateId}`)).toBe(false);
       act(() => { more.blur(); });
-      expect(screen.queryByRole('button', { name: '모두 불러왔습니다' }) === null).toBe(true);
+      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
     } else {
       expect(done === null).toBe(true);
       expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
