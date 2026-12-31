@@ -550,14 +550,34 @@ describe('useListReorder', () => {
     expect(elsewhere).toHaveFocus();
   });
 
-  it('gives focus to the opposite button when a late answer disables the pressed one', () => {
-    const tree = (ids: string[]) => <ReorderHarness externalIds={ids} />;
-    const { rerender } = render(tree(['a', 'b']));
-    const down = screen.getByRole('button', { name: 'down a' });
-    act(() => down.focus());
-    fireEvent.click(down);
-    rerender(tree(['a', 'b']));
-    rerender(tree(['b', 'a']));
-    expect(screen.getByRole('button', { name: 'up a' })).toHaveFocus();
+  it('never claims a later order that happens to match a declined move', () => {
+    const tree = (ids: string[], elsewhere = true) => <><ReorderHarness externalIds={ids} />{elsewhere && <button type="button">Elsewhere</button>}</>;
+    const { rerender } = render(tree(['a', 'b', 'c']));
+    act(() => screen.getByRole('button', { name: 'down a' }).focus());
+    fireEvent.click(screen.getByRole('button', { name: 'down a' }));
+    act(() => screen.getByRole('button', { name: 'Elsewhere' }).focus());
+    rerender(tree(['a', 'c', 'b']));
+    rerender(tree(['a', 'c', 'b'], false));
+    expect(document.body).toHaveFocus();
+    rerender(tree(['b', 'a', 'c'], false));
+    expect(document.body).toHaveFocus();
+  });
+
+  it('treats controls in an iframe like those of its own document', () => {
+    const onMove = vi.fn();
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    try {
+      const doc = frame.contentDocument!;
+      const list = render(<ReorderHarness onMoveSpy={onMove} withTextInput />, { container: doc.body.appendChild(doc.createElement('div')) });
+      fireEvent.keyDown(list.getByLabelText('edit a'), { key: 'ArrowDown', altKey: true });
+      expect(onMove).not.toHaveBeenCalled();
+      fireEvent.keyDown(list.getByLabelText('check a'), { key: 'ArrowDown', altKey: true });
+      expect(onMove).toHaveBeenCalledExactlyOnceWith('a', 1);
+      const down = list.getByLabelText('down a');
+      act(() => down.focus());
+      fireEvent.click(down);
+      expect(down).toBeDisabled();
+      expect(doc.activeElement).toBe(list.getByLabelText('up a'));
+    } finally { cleanup(); frame.remove(); }
   });
 });

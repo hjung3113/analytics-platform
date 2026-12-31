@@ -41,7 +41,7 @@ const reorder = useListReorder({
   - `insertion`: 끌고 있는 행이 이 행의 자리에 놓일 때 `true`(4px 넘게 움직인 뒤부터, 자기 행에서는 항상 `false`).
   - `rowProps`: 행 요소에 붙여 끌기 목표 위치 측정과 `Alt+ArrowUp`/`Alt+ArrowDown` 이동을 처리한다. 이미 처리된 키(`defaultPrevented`), 포털 등 행 바깥 DOM에서 온 키, 텍스트 입력 요소 안의 키는 가로채지 않는다.
   - `handleProps`: 끌기 손잡이에 붙인다. 손잡이가 없는 목록(`MatrixLevelOrder` 등)은 쓰지 않아도 된다.
-  - `upProps`·`downProps`: 위/아래 단추에 붙인다(`ref`·`disabled`·`onClick`). 이동 뒤 같은 단추에 초점을 유지하고, 끝에 닿아 비활성화되면 반대 단추로 옮긴다. 초점은 요청한 순서가 반영됐고 그 이동으로 초점을 잃었을 때만 되찾는다. 사람이 이미 다른 곳으로 옮긴 초점은 가져오지 않는다.
+  - `upProps`·`downProps`: 위/아래 단추에 붙인다(`ref`·`disabled`·`onClick`). 이동 뒤 같은 단추에 초점을 유지하고, 끝에 닿아 비활성화되면 반대 단추로 옮긴다. 초점은 이동을 반영한 그 렌더에서 잃었을 때만 되찾으므로 `onMove`에서 `ids`를 바로 바꾼다. 나중에 바뀐 순서에는 초점을 옮기지 않는다. 사람이 이미 다른 곳으로 옮긴 초점은 가져오지 않는다.
 - `cancel()`: 진행 중인 끌기를 커밋 없이 끝낸다.
 
 ## 끌기 규칙

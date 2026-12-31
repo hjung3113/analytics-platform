@@ -61,28 +61,10 @@ type DragState = {
   overIndex: number | null;
 };
 
-/** Focus as it was when a person asked for a move, and the order they asked for. */
-type FocusPlan = { id: string; node: HTMLElement; dir: 'up' | 'down'; ids: readonly string[] };
+/** Where a person moved a row from. It lasts for the render that the move causes, and no longer. */
+type FocusPlan = { id: string; node: HTMLElement; dir: 'up' | 'down' };
 
-function isTextInput(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
-  if (target instanceof HTMLInputElement) {
-    return !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(target.type);
-  }
-  return false;
-}
-
-function isDisabledControl(node: HTMLElement): boolean {
-  return (
-    (node instanceof HTMLButtonElement ||
-      node instanceof HTMLInputElement ||
-      node instanceof HTMLSelectElement ||
-      node instanceof HTMLTextAreaElement) &&
-    node.disabled
-  );
-}
+const TEXT_INPUT = 'textarea, select, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset])';
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -133,7 +115,7 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
   const idsRef = useRef(ids);
   const onMoveRef = useRef(onMove);
   const activeDragIds = useRef<readonly string[] | null>(null);
-  const pendingFocus = useRef<FocusPlan | null>(null);
+  const [focusPlan, setFocusPlan] = useState<FocusPlan | null>(null);
 
   const rowNodes = useRef(new Map<string, HTMLElement>());
   const upButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -154,19 +136,18 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     }
   }, [ids, stop]);
 
-  // Focus comes back only with the order that was asked for, and only when the move itself took it away.
+  // Focus comes back in the render of the move itself, and only when that render took it away.
   useLayoutEffect(() => {
-    const plan = pendingFocus.current;
-    if (!plan || !sameIds(plan.ids, ids)) return;
-    pendingFocus.current = null;
-    const doc = plan.node.ownerDocument;
-    const stranded = doc.activeElement === plan.node && isDisabledControl(plan.node);
+    if (!focusPlan) return;
+    const { id, node, dir } = focusPlan;
+    const doc = node.ownerDocument;
+    const stranded = doc.activeElement === node && node.matches(':disabled');
     if (!stranded && !isFocusUnclaimed(doc)) return;
-    const up = upButtons.current.get(plan.id);
-    const down = downButtons.current.get(plan.id);
-    [plan.node, ...(plan.dir === 'up' ? [up, down] : [down, up])]
-      .find(node => node?.isConnected && !isDisabledControl(node))?.focus();
-  }, [ids]);
+    const up = upButtons.current.get(id);
+    const down = downButtons.current.get(id);
+    [node, ...(dir === 'up' ? [up, down] : [down, up])]
+      .find(each => each?.isConnected && !each.matches(':disabled'))?.focus();
+  }, [focusPlan]);
 
   const commitMove = useCallback((id: string, toIndex: number, focus?: Pick<FocusPlan, 'node' | 'dir'>) => {
     const current = idsRef.current;
@@ -174,9 +155,7 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     if (from < 0) return;
     const to = Math.max(0, Math.min(current.length - 1, toIndex));
     if (to === from) return;
-    const next = current.filter(each => each !== id);
-    next.splice(to, 0, id);
-    pendingFocus.current = focus ? { ...focus, id, ids: next } : null;
+    if (focus) setFocusPlan({ ...focus, id });
     onMoveRef.current(id, to);
   }, []);
 
@@ -371,16 +350,16 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
         ref: getRowRef(id),
         onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
           if (event.defaultPrevented) return;
-          if (!event.currentTarget.contains(event.target as Node)) return;
+          if (!event.currentTarget.contains(event.target as HTMLElement)) return;
           if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-          if (isTextInput(event.target)) return;
+          const node = event.target as HTMLElement;
+          if (node.isContentEditable || node.matches(TEXT_INPUT)) return;
           if (!inList) return;
           event.preventDefault();
           event.stopPropagation();
           const dir = event.key === 'ArrowUp' ? 'up' : 'down';
           const delta = dir === 'up' ? -1 : 1;
-          const node = event.target as HTMLElement;
           commitMove(id, at + delta, {
             node,
             dir: node === upButtons.current.get(id) ? 'up' : node === downButtons.current.get(id) ? 'down' : dir,
