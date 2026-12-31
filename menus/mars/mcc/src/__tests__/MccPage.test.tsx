@@ -140,7 +140,6 @@ it('formats the highlight walk ordinal with the same grouping as the match count
   await wait(() => expect(drawn()).toBe(true));
   act(() => plot()?.focus());
   key('ArrowRight');
-  key('Enter');
   key('ContextMenu');
   const module = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Module VTM1 강조');
   expect(module !== undefined).toBe(true);
@@ -2504,7 +2503,6 @@ it('walks past a window whose bars the wafer rows cannot place', async () => {
   await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   act(() => plot()?.focus());
   key('ArrowRight');
-  key('Enter');
   key('ContextMenu');
   await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
   act(() => menuItem('Module VTM1 강조')?.click());

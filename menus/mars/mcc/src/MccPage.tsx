@@ -288,6 +288,8 @@ function MccTimeline({
   const readKey = JSON.stringify([generation, summary.revision]);
   const waferIdentity = useWaferReadIdentity(readKey);
   const [askedLineId, setAskedLineId] = useState<string>();
+  // A line added from a bar's menu starts its walk at that bar, until another bar is chosen.
+  const [walkStart, setWalkStart] = useState<{ lineId: string; barId: string; chosenId: string | undefined }>();
   const [waferNoticeChunk, setWaferNoticeChunk] = useState<string>();
   const [menuRead, setMenuRead] = useState<string>();
   const [menuOwner, setMenuOwner] = useState(waferIdentity);
@@ -481,6 +483,7 @@ function MccTimeline({
             const result = highlights.add(target);
             if (result.line) {
               setAskedLineId(result.line.id);
+              setWalkStart({ lineId: result.line.id, barId: id, chosenId: selected?.id });
             }
           },
         };
@@ -596,7 +599,8 @@ function MccTimeline({
     return projectHighlightLine(
       line,
       refused ? undefined : getLineMatch(line),
-      lineProjectionData,
+      walkStart?.lineId === line.id && walkStart.chosenId === selected?.id
+        ? { ...lineProjectionData, selectedBarId: walkStart.barId } : lineProjectionData,
       summaryByLineId.get(line.id),
     );
   });

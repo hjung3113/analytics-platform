@@ -22,7 +22,7 @@ export type HighlightLineView = {
   readonly status: HighlightLineStatus;
   readonly matches: readonly HighlightMatchedBar[];
   readonly count: number;
-  /** 1-based position of the chosen bar in `matches`, or null until a bar of this line is chosen. */
+  /** 1-based position in `matches` of the bar the walk stands on, or null when that is no bar of this line. */
   readonly position: number | null;
   readonly previousBarId: string | undefined;
   readonly nextBarId: string | undefined;
@@ -43,6 +43,7 @@ export type HighlightLineProjectionData = {
   readonly waferLost: readonly string[];
   readonly waferNeedsSummary: boolean;
   readonly placements: ReadonlyMap<string, TimelinePlacement>;
+  /** The bar the line's walk stands on: the chosen bar, or the bar whose menu added the line. */
   readonly selectedBarId: string | null;
   readonly chosenStart: number | undefined;
   readonly waferDetailByValue?: ReadonlyMap<string, string>;
