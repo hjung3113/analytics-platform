@@ -3,6 +3,7 @@ import { MARK_KEYS, OVERVIEW_KEYS } from '../input/chartActions';
 import { bindingLabel } from '../input/chartBinding';
 import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
 import { markStep, roundMark, stepMark, type MarkGeometry } from './timelineMark';
+import { isPlainAlt } from './timelineRangeSnap';
 
 type SliderKey = Pick<KeyboardEvent, 'code'> & Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode'>>;
 
@@ -60,7 +61,7 @@ export function timelineGesture(
   if (part === 'names') return 'rows.zoom';
   const action = actionOf(keymap, { kind: 'drag', button, ...modifiers }, held);
   if (action === 'range.pick' || action === 'view.drag') return action;
-  if (rangeSnap === 'bars' && altKey && action === null
+  if (rangeSnap === 'bars' && isPlainAlt(event) && action === null
     && actionOf(keymap, { kind: 'drag', button, ...modifiers, altKey: false }, held) === 'range.pick') {
     return 'range.pick';
   }

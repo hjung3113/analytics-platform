@@ -116,6 +116,7 @@ export function nearestBarEdge(
   time: number,
   reachMs: number,
   visible: readonly [number, number],
+  accept?: (candidate: TimelineBarEdge) => boolean,
 ): TimelineBarEdge | null {
   if (row < 0 || row >= layout.rows.length || !Number.isFinite(time) || !Number.isFinite(reachMs) || reachMs < 0) return null;
   const [visFrom, visTo] = visible;
@@ -129,10 +130,11 @@ export function nearestBarEdge(
     if (edgeTime < visFrom || edgeTime > visTo) return;
     const dist = Math.abs(edgeTime - time);
     if (dist > reachMs) return;
-    if (!best || dist < bestDist || (dist === bestDist && edgeTime < best.time)) {
-      bestDist = dist;
-      best = { chunk, bar, edge, time: edgeTime };
-    }
+    if (best && (dist > bestDist || (dist === bestDist && edgeTime >= best.time))) return;
+    const candidate: TimelineBarEdge = { chunk, bar, edge, time: edgeTime };
+    if (accept && !accept(candidate)) return;
+    bestDist = dist;
+    best = candidate;
   };
   barsInRow(layout, row, searchFrom, searchTo, (chunk, bar) => {
     consider(chunk, bar, 'start', itemAt(chunk.start, bar));

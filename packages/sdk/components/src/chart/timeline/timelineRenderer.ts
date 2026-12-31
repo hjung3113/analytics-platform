@@ -11,10 +11,11 @@ import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import type { GroupHeading } from './timelineFold';
 import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
-import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover, type TimelineSnapHit } from './timelineHost';
+import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
+import { placeSnapTags, type SnapPoint, type SnapTagInput } from './timelineRangeSnap';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, nearestBarEdge, placedRows, placesOf, type BarPlaces, type TimelineBar, type TimelineBarEdge, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, barsAtColumn, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, barsAtColumn, barSpan, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -176,8 +177,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Where the pointer rests on a name, until it leaves or the rows scroll. The title stands only with it, and every paint of rows or marks reads it again. */
   let namedPoint: { clientX: number; clientY: number } | null = null;
   type RangeSnapTarget = TimelineBarEdge & { rowId: string; barId: string };
+  type LiveSnap = RangeSnapTarget & { liveRow: number };
   let snapAnchor: RangeSnapTarget | null = null;
   let snapMoving: RangeSnapTarget | null = null;
+  let snapCache: { layout: TimelineLayout; entries: WeakMap<RangeSnapTarget, LiveSnap | null> } | null = null;
   const activeLabels = () => state.rowPresentation?.restingNames !== undefined;
   const ticksFor = (time: AxisRange, width: number) => state.ticks
     ? namedTicks(state.ticks(time, width), time) : timelineTicks(time, width, state.formatTick);
@@ -622,31 +625,36 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame),
       resolve: host.color, font: host.font(), thinSegments: state.rowPresentation?.thinSegments });
   }
-  function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[], outer: number) {
+  function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[], outer: number, boxes = boxesOf(bar, frame)) {
     ctx.strokeStyle = host.color(token); ctx.lineWidth = width; ctx.setLineDash(dash);
-    for (const box of boxesOf(bar, frame)) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
+    for (const box of boxes) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
+    return boxes;
   }
-  function liveSnap(snap: RangeSnapTarget | null): (RangeSnapTarget & { liveRow: number }) | null {
+  function liveSnap(snap: RangeSnapTarget | null): LiveSnap | null {
     if (!snap || !drawn) return null;
     const { layout, frame: strip } = drawn;
     if (snap.time < strip.view[0] || snap.time > strip.view[1]) return null;
+    if (snapCache?.layout !== layout) snapCache = { layout, entries: new WeakMap() };
+    if (snapCache.entries.has(snap)) return snapCache.entries.get(snap) ?? null;
     let { chunk, bar } = snap;
     const direct = layout.chunks.find(entry => entry.chunk === chunk);
     if (!direct || bar >= chunk.start.length || direct.elsewhere.has(bar) || chunk.barId(bar) !== snap.barId) {
-      const found = placesOf(layout, snap.barId);
-      if (!found) return null;
+      const found = findBars(layout, [snap.barId]).get(snap.barId);
+      if (!found) { snapCache.entries.set(snap, null); return null; }
       chunk = found.chunk; bar = found.bar;
     }
     const edgeTime = snap.edge === 'start' ? itemAt(chunk.start, bar) : itemAt(chunk.end, bar);
-    if (edgeTime !== snap.time) return null;
+    if (edgeTime !== snap.time) { snapCache.entries.set(snap, null); return null; }
     const row = rowNumber(snap.rowId, layout);
-    if (row === undefined) return null;
+    if (row === undefined) { snapCache.entries.set(snap, null); return null; }
     const part = layout.chunks.find(entry => entry.chunk === chunk);
-    if (!part || !placedRows(part.placement, bar, layout.rows.length).includes(row)) return null;
-    return { ...snap, chunk, bar, liveRow: row };
+    if (!part || !placedRows(part.placement, bar, layout.rows.length).includes(row)) { snapCache.entries.set(snap, null); return null; }
+    const resolved: LiveSnap = { ...snap, chunk, bar, liveRow: row };
+    snapCache.entries.set(snap, resolved);
+    return resolved;
   }
   function drawSnap(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const active = [liveSnap(snapAnchor), liveSnap(snapMoving)].filter((item): item is RangeSnapTarget & { liveRow: number } => item !== null);
+    const active = [liveSnap(snapAnchor), liveSnap(snapMoving)].filter((item): item is LiveSnap => item !== null);
     if (!active.length) return;
     const bandColor = host.color('chart-selection-outline');
     const cardColor = host.color('surface-card');
@@ -654,59 +662,94 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const xOf = timelineX(frame);
     inPlot(ctx, frame, () => {
       ctx.save();
-      ctx.strokeStyle = bandColor;
-      ctx.lineWidth = CHART_MARKS.rangeOutlineWidth;
-      ctx.setLineDash([]);
-      let drawnOutline: (RangeSnapTarget & { liveRow: number }) | undefined;
-      for (const snap of active) {
-        if (drawnOutline && drawnOutline.chunk === snap.chunk && drawnOutline.bar === snap.bar && drawnOutline.liveRow === snap.liveRow) continue;
-        drawnOutline = snap;
-        for (const box of boxesOf({ chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, frame)) {
-          strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, CHART_MARKS.rangeOutlineWidth / 2);
-        }
-      }
       ctx.font = host.font();
       ctx.textBaseline = 'middle';
+      const tags: SnapTagInput[] = [];
+      let drawnOutline: LiveSnap | undefined;
       for (const snap of active) {
-        const box = boxesOf({ chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, frame)[0];
+        const boxes = boxesOf({ chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, frame);
+        if (!drawnOutline || drawnOutline.chunk !== snap.chunk || drawnOutline.bar !== snap.bar || drawnOutline.liveRow !== snap.liveRow) {
+          drawnOutline = snap;
+          outline(ctx, frame, { chunk: snap.chunk, bar: snap.bar, rows: [snap.liveRow] }, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, [], 0, boxes);
+        }
+        const box = boxes[0];
         if (!box) continue;
         const text = snap.edge === 'start' ? state.snapLabels?.start ?? 'Start' : state.snapLabels?.end ?? 'End';
-        const textWidth = ctx.measureText(text).width;
-        const tagW = Math.min(Math.max(0, plotRight - plotLeft - 2), textWidth + SNAP_TAG_PAD_X * 2);
-        const tagH = Math.min(SNAP_TAG_HEIGHT, Math.max(0, frame.height - 2));
-        if (tagW <= 0 || tagH <= 0) continue;
-        const edgeX = xOf(snap.time);
-        const rawX = snap.edge === 'start' ? edgeX - tagW - SNAP_TAG_GAP : edgeX + SNAP_TAG_GAP;
-        const tagX = Math.max(plotLeft + 1, Math.min(plotRight - tagW - 1, rawX));
-        const aboveY = box.y - tagH - SNAP_TAG_GAP;
-        const belowY = box.y + box.height + SNAP_TAG_GAP;
-        const rawY = aboveY >= 1 ? aboveY : belowY + tagH <= frame.height - 1 ? belowY : aboveY;
-        const tagY = Math.max(1, Math.min(frame.height - tagH - 1, rawY));
+        const w = Math.min(Math.max(0, plotRight - plotLeft - 2), ctx.measureText(text).width + SNAP_TAG_PAD_X * 2);
+        const h = Math.min(SNAP_TAG_HEIGHT, Math.max(0, frame.height - 2));
+        if (w <= 0 || h <= 0) continue;
+        tags.push({ box, edge: snap.edge, edgeX: xOf(snap.time), text, w, h });
+      }
+      for (const tag of placeSnapTags(tags, plotLeft, plotRight, frame.height, SNAP_TAG_GAP)) {
         ctx.fillStyle = cardColor;
-        ctx.fillRect(tagX, tagY, tagW, tagH);
+        ctx.fillRect(tag.x, tag.y, tag.w, tag.h);
         ctx.strokeStyle = bandColor;
         ctx.lineWidth = 1;
-        ctx.strokeRect(tagX + 0.5, tagY + 0.5, Math.max(0, tagW - 1), Math.max(0, tagH - 1));
+        ctx.setLineDash([]);
+        ctx.strokeRect(tag.x + 0.5, tag.y + 0.5, Math.max(0, tag.w - 1), Math.max(0, tag.h - 1));
         ctx.fillStyle = bandColor;
-        ctx.fillText(text, tagX + SNAP_TAG_PAD_X, tagY + tagH / 2, Math.max(0, tagW - SNAP_TAG_PAD_X * 2));
+        ctx.fillText(tag.text, tag.x + SNAP_TAG_PAD_X, tag.y + tag.h / 2, Math.max(0, tag.w - SNAP_TAG_PAD_X * 2));
       }
       ctx.restore();
     });
   }
-  function snapAt(clientX: number, clientY: number, time: number): RangeSnapTarget | null {
-    if (!drawn || state.rangeSnap !== 'bars') return null;
+  function snapPoint(clientX: number, clientY: number, snap: boolean): SnapPoint<RangeSnapTarget> | null {
+    if (!drawn) return null;
     const bounds = canvas.getBoundingClientRect();
     const x = clientX - bounds.left, y = clientY - bounds.top;
-    const { frame, layout, raster } = drawn;
-    const column = plotColumn(x, raster, frame.dpr);
-    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return null;
-    const row = rowAtPixel(y, frame);
-    if (row < 0 || row >= layout.rows.length) return null;
+    const { frame, layout, raster, exact, window: win } = drawn;
+    const plotLeft = raster.origin / frame.dpr;
     const plotWidth = frame.columns / frame.dpr;
+    const ratio = Math.max(0, Math.min(1, (x - plotLeft) / Math.max(1, plotWidth)));
+    const rawTime = frame.view[0] + ratio * (frame.view[1] - frame.view[0]);
+    if (!snap) return { rawTime, hit: null };
+    const column = plotColumn(x, raster, frame.dpr);
+    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return { rawTime, hit: null };
+    const row = rowAtPixel(y, frame);
+    if (row < 0 || row >= layout.rows.length) return { rawTime, hit: null };
     const reachMs = (SNAP_REACH_PX / Math.max(1, plotWidth)) * (frame.view[1] - frame.view[0]);
-    const hit = nearestBarEdge(layout, row, time, reachMs, frame.view);
-    if (!hit) return null;
-    return { ...hit, rowId: itemAt(layout.rows, row).id, barId: hit.chunk.barId(hit.bar) };
+    let picture: Strip | undefined;
+    let bandYs: number[] | undefined;
+    const ownsEdge = (candidate: TimelineBarEdge): boolean => {
+      if (bandYs === undefined) {
+        picture = exact ?? win?.row(row);
+        bandYs = [];
+        if (picture) {
+          const bottom = Math.min(frame.height * frame.dpr, Math.round(frame.height * frame.dpr));
+          for (const band of picture.bands) {
+            if (band.row > row) break;
+            if (band.row !== row) continue;
+            const top = Math.max(0, band.top), end = Math.min(bottom, band.top + band.height);
+            if (top < end) bandYs.push((top + end) / (2 * frame.dpr));
+          }
+        }
+      }
+      if (!picture || !bandYs.length) return false;
+      let col: number;
+      if (win) {
+        const boxes = win.boxes({ chunk: candidate.chunk, bar: candidate.bar, row });
+        const edgeBox = candidate.edge === 'start' ? boxes[0] : boxes[boxes.length - 1];
+        if (!edgeBox) return false;
+        col = candidate.edge === 'start'
+          ? Math.max(0, Math.min(frame.columns - 1, Math.round(edgeBox.x * frame.dpr)))
+          : Math.max(0, Math.min(frame.columns - 1, Math.round((edgeBox.x + edgeBox.width) * frame.dpr) - 1));
+      } else {
+        const span = barSpan(frame, itemAt(candidate.chunk.start, candidate.bar), itemAt(candidate.chunk.end, candidate.bar));
+        if (!span || span.from >= span.to) return false;
+        col = candidate.edge === 'start' ? span.from : span.to - 1;
+      }
+      for (const sampleY of bandYs) {
+        const owner = barAtColumn(picture, col, sampleY);
+        if (owner && owner.row === row && owner.chunk === candidate.chunk && owner.bar === candidate.bar) return true;
+      }
+      return false;
+    };
+    const hit = nearestBarEdge(layout, row, rawTime, reachMs, frame.view, ownsEdge);
+    if (!hit) return { rawTime, hit: null };
+    return {
+      rawTime,
+      hit: { time: hit.time, mark: { ...hit, rowId: itemAt(layout.rows, row).id, barId: hit.chunk.barId(hit.bar) } },
+    };
   }
   function drawSelection(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     drawSnap(ctx, frame);
@@ -1028,7 +1071,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     return { inspect, clear };
   }
-  const host = createTimelineHost<TimelineHoverTarget>(elements, {
+  const host = createTimelineHost<TimelineHoverTarget, RangeSnapTarget>(elements, {
     gutter: NAME_GUTTER, pixelPlot: true, ground: GROUND, gestureOf: (event, part) => state.gestureOf(event, part), leastSpan: () => state.leastSpan,
     right: {
       width: available => rowValuesWidth(available, state.rowValues),
@@ -1063,10 +1106,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       onViewChange: offset => { owner?.keep(read(offset)); },
       snap: {
         enabled: () => state.rangeSnap === 'bars',
-        at: (clientX, clientY, time) => snapAt(clientX, clientY, time),
-        show: (anchor: TimelineSnapHit | null, moving: TimelineSnapHit | null) => {
-          snapAnchor = anchor as RangeSnapTarget | null;
-          snapMoving = moving as RangeSnapTarget | null;
+        point: (clientX, clientY, snap) => snapPoint(clientX, clientY, snap),
+        show: (anchor, moving) => {
+          snapAnchor = anchor;
+          snapMoving = moving;
         },
       },
     }, moved: () => { fine = undefined; }, sharpen, warm,

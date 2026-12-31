@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { useTimelineView, type TimelineView } from '../timeline/timelineView';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import type { AxisRange } from '../useRangeBrush';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
@@ -369,14 +370,22 @@ describe('Timeline rangeSnap', () => {
     flush();
     expect(overlayTexts(overlay)).toHaveLength(0);
 
-    // Blur also clears snap indicators.
-    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
-    pointer(dataCanvas, 'pointermove', GUTTER + 223, 10);
+    // Blur restores the range, clears snap indicators, and stops Alt interception.
+    const blurOnRange = vi.fn();
+    const blurred = renderTimeline({ rangeSnap: 'bars', range: [1000, 2000], onRangeChange: blurOnRange });
+    pointer(blurred.dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(blurred.dataCanvas, 'pointermove', GUTTER + 223, 10);
     flush();
-    logs.get(overlay)!.length = 0;
-    act(() => { window.dispatchEvent(new Event('blur')); });
+    expect(overlayTexts(blurred.overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+    logs.get(blurred.overlay)!.length = 0;
+    act(() => { window.dispatchEvent(new FocusEvent('blur')); });
     flush();
-    expect(overlayTexts(overlay)).toHaveLength(0);
+    expect(blurOnRange).toHaveBeenLastCalledWith([1000, 2000]);
+    expect(overlayTexts(blurred.overlay)).toHaveLength(0);
+    const altAfterBlur = new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, cancelable: true });
+    act(() => { window.dispatchEvent(altAfterBlur); });
+    expect(altAfterBlur.defaultPrevented).toBe(false);
+    blurred.unmount();
 
     // Lost pointer capture also clears snap indicators.
     pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
@@ -502,5 +511,384 @@ describe('Timeline rangeSnap', () => {
       expect(y as number).toBeLessThan(172);
     }
     pointer(dataCanvas, 'pointerup', GUTTER + 422, 4);
+  });
+
+  it('C1: stationary release commits the last preview draft even after data updates under the pointer', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas, rerender } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
+
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 216, 10);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
+
+    // Same-revision data update moves BAR_B_END from 220_000 to 213_000 while pointer stays at 216.
+    const movedChunk: TimelineChunk = {
+      ...baseChunk,
+      end: Float64Array.of(BAR_A_END, 213_000, BAR_C_END),
+    };
+    rerender(
+      <I18nProvider>
+        <WithLang lang="ko">
+          <Timeline
+            ariaLabel="Snap timeline"
+            data={{ ...baseData, chunks: [movedChunk] }}
+            rows={baseRows}
+            paint={paint}
+            height={200}
+            rangeSnap="bars"
+            onRangeChange={onRangeChange}
+          />
+        </WithLang>
+      </I18nProvider>,
+    );
+    flush();
+
+    // Release at the exact same point (216, 10) commits the previewed [BAR_A_START, 220_000], not 213_000.
+    pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
+  });
+
+  it('C2: threshold-crossing drag never publishes an empty range when raw moving time equals snapped anchor', () => {
+    const onRangeChange = vi.fn();
+    const exactChunk: TimelineChunk = {
+      key: 'k',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(40_000),
+      end: Float64Array.of(120_000),
+      barId: () => 'bar',
+    };
+    const { dataCanvas, overlay } = renderTimeline({
+      rangeSnap: 'bars',
+      onRangeChange,
+      data: { revision: 'c2', domain: [0, 424 * S], chunks: [exactChunk] },
+      rows: { rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['k', { row: Uint32Array.of(0) }]]) },
+      paint: { palette: [{ label: 'Run', colorToken: 'chart-blue', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0)]]) },
+    });
+
+    // Press at x=35 (snaps to 40_000), drag 5px past threshold to x=40 (raw time = 40_000 = snapped anchor).
+    pointer(dataCanvas, 'pointerdown', GUTTER + 35, 10);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 40, 10);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([35_000, 40_000]);
+    expect(overlayTexts(overlay)).toHaveLength(0);
+    pointer(dataCanvas, 'pointerup', GUTTER + 40, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([35_000, 40_000]);
+
+    // Opposite direction: press at x=45 (snaps to 40_000), drag 5px to x=40 -> [40_000, 45_000], no tags.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 45, 10);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 40, 10);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([40_000, 45_000]);
+    expect(overlayTexts(overlay)).toHaveLength(0);
+    pointer(dataCanvas, 'pointerup', GUTTER + 40, 10);
+  });
+
+  it('C3: uses the single drawn frame for time, reach, rows and bars after a mid-drag zoom', () => {
+    const onRangeChange = vi.fn();
+    let handle!: TimelineView;
+    function Harness() {
+      handle = useTimelineView();
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={baseData}
+              rows={baseRows}
+              paint={paint}
+              height={200}
+              view={handle}
+              rangeSnap="bars"
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    flush();
+
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    // Zoom to half the domain [0, 212_000] during the drag and wait for paint.
+    act(() => { handle.set({ time: [0, 212_000] }); });
+    flush();
+
+    // At view [0, 212_000] over 424px, 1px = 500ms, so x = 161.3 is 80_650ms (0.008px from BAR_A_END = 80_654.321).
+    pointer(dataCanvas, 'pointermove', GUTTER + 161.3, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_A_END]);
+    pointer(dataCanvas, 'pointerup', GUTTER + 161.3, 10);
+
+    // Press between a view.set call and its first paint: must use the drawn [0, 212_000] frame, not the unpainted [0, 424_000].
+    act(() => { handle.set({ time: [0, 424_000] }); });
+    // Still painted at [0, 212_000] -> BAR_A_START (40_123.456) is at x = 80.25.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 80, 10);
+    flush();
+    // Now painted at [0, 424_000] -> BAR_B_END (220_000) is at x = 220.
+    pointer(dataCanvas, 'pointermove', GUTTER + 220, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
+    pointer(dataCanvas, 'pointerup', GUTTER + 220, 10);
+  });
+
+  it('C4: controlled rerender mid-drag still clears snap overlay on release, and prop change counts from next press', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas, overlay, rerender } = renderTimeline({
+      rangeSnap: 'bars',
+      range: [1000, 2000],
+      onRangeChange,
+    });
+
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 223, 10);
+    flush();
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+
+    // Unrelated controlled rerender with the same range while dragging.
+    rerender(
+      <I18nProvider>
+        <WithLang lang="ko">
+          <Timeline
+            ariaLabel="Snap timeline"
+            data={baseData}
+            rows={baseRows}
+            paint={paint}
+            height={200}
+            rangeSnap={undefined}
+            range={[1000, 2000]}
+            onRangeChange={onRangeChange}
+          />
+        </WithLang>
+      </I18nProvider>,
+    );
+    flush();
+
+    // Release must still schedule an overlay redraw that clears the painted snap markers.
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointerup', GUTTER + 223, 10);
+    flush();
+    expect((logs.get(overlay) ?? []).length).toBeGreaterThan(0);
+    expect(overlayTexts(overlay)).toHaveLength(0);
+
+    // Alt is no longer intercepted after release.
+    const altAfter = new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, cancelable: true });
+    act(() => { window.dispatchEvent(altAfter); });
+    expect(altAfter.defaultPrevented).toBe(false);
+
+    // Next press sees rangeSnap=undefined and does not snap.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 216, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([44 * S, 216 * S]);
+    pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
+  });
+
+  it('C5: occluded bar in a 4px row does not attach when another bar owns its edge pixels', () => {
+    const onRangeChange = vi.fn();
+    const occChunk: TimelineChunk = {
+      key: 'occ',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(30_000, 40_000),
+      end: Float64Array.of(90_000, 80_000),
+      barId: i => (i === 0 ? 'outer' : 'inner'),
+    };
+    const occPaint: TimelinePaint = {
+      palette: [
+        { label: 'Emph', colorToken: 'chart-status-critical', emphasis: true },
+        { label: 'Norm', colorToken: 'chart-blue', emphasis: false },
+      ],
+      colorOf: new Map([['occ', Uint8Array.of(0, 1)]]),
+    };
+    let handle!: TimelineView;
+    function Harness() {
+      handle = useTimelineView({ initial: { rowHeight: 4 } });
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={{ revision: 'occ', domain: [0, 424 * S], chunks: [occChunk] }}
+              rows={{ rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['occ', { row: Uint32Array.of(0, 0) }]]) }}
+              paint={occPaint}
+              height={200}
+              view={handle}
+              rangeSnap="bars"
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    const overlay = canvases[2]!;
+    flush();
+
+    // Inner bar [40_000, 80_000] is occluded by emphasized outer [30_000, 90_000] in 4px row.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 42, 2);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 78, 2);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([42_000, 78_000]);
+    expect(overlayTexts(overlay)).toHaveLength(0);
+    pointer(dataCanvas, 'pointerup', GUTTER + 78, 2);
+
+    // At 28px row height, outer and inner split into two visible lanes: inner attaches even from outer's lane.
+    act(() => { handle.set({ rowHeight: 28 }); });
+    flush();
+    pointer(dataCanvas, 'pointerdown', GUTTER + 42, 4);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 78, 4);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([40_000, 80_000]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+    pointer(dataCanvas, 'pointerup', GUTTER + 78, 4);
+  });
+
+  it('C6: missing anchor plus selectedId does not rescan the dataset on every pointer move', () => {
+    const count = 400;
+    let idCalls = 0;
+    const makeChunk = (includeAnchor: boolean): TimelineChunk => {
+      const n = includeAnchor ? count + 1 : count;
+      const start = new Float64Array(n);
+      const end = new Float64Array(n);
+      const ids: string[] = [];
+      let idx = 0;
+      if (includeAnchor) {
+        start[idx] = BAR_A_START;
+        end[idx] = BAR_A_END;
+        ids.push('anchor-gone');
+        idx++;
+      }
+      for (let i = 0; i < count; i++) {
+        start[idx] = 150_000 + i * 500;
+        end[idx] = 150_000 + i * 500 + 200;
+        ids.push(i === count - 1 ? 'selected-last' : `b-${i}`);
+        idx++;
+      }
+      return {
+        key: 'big',
+        from: 0,
+        to: 424 * S,
+        carried: 0,
+        start,
+        end,
+        barId: i => {
+          idCalls++;
+          return ids[i]!;
+        },
+      };
+    };
+
+    const chunk1 = makeChunk(true);
+    const makeProps = (c: TimelineChunk): Partial<TimelineProps> => ({
+      rangeSnap: 'bars',
+      selectedBarId: 'selected-last',
+      data: { revision: 'c6', domain: [0, 424 * S], chunks: [c] },
+      rows: { rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['big', { row: new Uint32Array(c.start.length) }]]) },
+      paint: { palette: [{ label: 'Run', colorToken: 'chart-blue', emphasis: false }], colorOf: new Map([['big', new Uint8Array(c.start.length)]]) },
+    });
+
+    const { dataCanvas, rerender } = renderTimeline(makeProps(chunk1));
+    pointer(dataCanvas, 'pointerdown', GUTTER + 42, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 160, 10);
+    flush();
+
+    // Replace chunk without 'anchor-gone', keeping 'selected-last' at the end.
+    const chunk2 = makeChunk(false);
+    const nextProps = makeProps(chunk2);
+    rerender(
+      <I18nProvider>
+        <WithLang lang="ko">
+          <Timeline {...nextProps as TimelineProps} ariaLabel="Snap timeline" height={200} />
+        </WithLang>
+      </I18nProvider>,
+    );
+    flush();
+
+    // After the replacement frame has reconciled once, subsequent moves must not rescan all 400 bars.
+    idCalls = 0;
+    for (let step = 0; step < 3; step++) {
+      pointer(dataCanvas, 'pointermove', GUTTER + 170 + step * 5, 10);
+      flush();
+    }
+    expect(idCalls).toBeLessThan(count);
+    pointer(dataCanvas, 'pointerup', GUTTER + 180, 10);
+  });
+
+  it('C7: AltGraph key event is not consumed as bare Alt and does not alter the range', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas } = renderTimeline({ rangeSnap: 'bars', onRangeChange });
+
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 216, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
+
+    const altGr = new KeyboardEvent('keydown', { key: 'AltGraph', code: 'AltRight', altKey: false, cancelable: true });
+    vi.spyOn(altGr, 'getModifierState').mockImplementation(key => key === 'AltGraph');
+    act(() => { window.dispatchEvent(altGr); });
+
+    expect(altGr.defaultPrevented).toBe(false);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_A_START, BAR_B_END]);
+    pointer(dataCanvas, 'pointerup', GUTTER + 216, 10);
+  });
+
+  it('C8: two snap tags at the plot border never overlap each other or leave the plot', () => {
+    const tinyChunk: TimelineChunk = {
+      key: 'tiny',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(0),
+      end: Float64Array.of(2000),
+      barId: () => 'tiny',
+    };
+    const { dataCanvas, overlay } = renderTimeline({
+      rangeSnap: 'bars',
+      data: { revision: 'c8', domain: [0, 424 * S], chunks: [tinyChunk] },
+      rows: { rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['tiny', { row: Uint32Array.of(0) }]]) },
+      paint: { palette: [{ label: 'Run', colorToken: 'chart-blue', emphasis: false }], colorOf: new Map([['tiny', Uint8Array.of(0)]]) },
+    });
+
+    // 2px bar at left border; drag 6px so both start (0) and end (2000) attach.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 0, 10);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 6, 10);
+    flush();
+
+    const texts = overlayTexts(overlay);
+    expect(texts.map(entry => entry[1])).toEqual(['시작', '끝']);
+    // Tag background rects are the fillRects with height === 16 (range band has height === 172).
+    const tagRects = (logs.get(overlay) ?? [])
+      .filter(entry => entry[0] === 'fillRect' && (entry[4] as number) <= 20)
+      .map(([, x, y, w, h]) => ({ x: x as number, y: y as number, w: w as number, h: h as number }));
+    expect(tagRects).toHaveLength(2);
+    const [a, b] = tagRects as [{ x: number; y: number; w: number; h: number }, { x: number; y: number; w: number; h: number }];
+    for (const rect of [a, b]) {
+      expect(rect.x).toBeGreaterThanOrEqual(GUTTER + 1);
+      expect(rect.x + rect.w).toBeLessThanOrEqual(600 - 1);
+      expect(rect.y).toBeGreaterThanOrEqual(1);
+      expect(rect.y + rect.h).toBeLessThanOrEqual(172 - 1);
+    }
+    const overlaps = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    expect(overlaps).toBe(false);
+    pointer(dataCanvas, 'pointerup', GUTTER + 6, 10);
   });
 });
