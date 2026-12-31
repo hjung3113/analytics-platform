@@ -501,6 +501,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   });
   const matchFailed = layers.failures.length > 0 || (highlightUsesLinks &&
     (wafer.lost.length > 0 || wafer.needsSummary || visits.status === 'visits-failed'));
+  // Refused wafer rows place no bar, so there is none to walk to.
+  const canWalk = !(waferOn && wafer.denied);
   const walk = (step: number) => {
     const id = matches[matchIndex + step];
     if (!highlight || !id || !view.revealBar(id)) return;
@@ -509,12 +511,17 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   };
   const retryAction = (action: () => void, label = m('retryWafer')) =>
     <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
-  const retryAccess = () => {
+  // Each Retry asks again only for the reads its own notice names: a refused Lot comparison restarts from the comparison.
+  const retryWaferAccess = () => {
+    if (compareOpen && !refused) setAnchor(selected);
+    wafer.retryAccess();
+  };
+  const retryComparison = () => {
     if (compareOpen) setAnchor(selected);
     setRefused(false);
     wafer.retryAccess();
   };
-  const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryAccess)}</p>;
+  const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
   const linkRefused = !!wafer.denied;
   const linkChanged = wafer.needsSummary || wafer.versionChanged.size > 0;
   const linkFailed = visits.status === 'visits-failed' || wafer.lost.length > 0;
@@ -523,19 +530,24 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
     : linkChanged || linkFailed ? m('waferLinksFailed') : null;
   const retryLinks = visits.status === 'visits-failed' ? visits.read.retry : () => wafer.retry(wafer.lost);
-  const waferRecovery = linkRefused ? retryAction(retryAccess) : <>
+  const waferRecovery = linkRefused ? retryAction(retryWaferAccess) : <>
     {linkFailed && retryAction(retryLinks, highlightUsesLinks ? c('retry') : m('retryWafer'))}
     {linkChanged && retryAction(refresh, m('refreshSummary'))}
   </>;
   const highlightLine = activeTarget && highlight && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}
-    onBlur={e => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) focusedControl.current = null; }}>
+    onBlur={e => {
+      // A window switch keeps the control active, and a control that went away did not lose focus to the person.
+      const left = e.relatedTarget instanceof Node ? !e.currentTarget.contains(e.relatedTarget)
+        : e.target.isConnected && !e.target.matches(':disabled') && e.target.ownerDocument.activeElement !== e.target;
+      if (left) focusedControl.current = null;
+    }}>
     <span role="status">{m('highlightValue', activeTarget)} · {m('highlightCount', { count: formatNumber(matches.length, lang) })}
       {matchPending && <> · {m('highlightLoading')}</>}
       {matchFailed && <> · {m('highlightPartial')}</>}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={matchIndex <= 0} onClick={() => walk(-1)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={!canWalk || matchIndex <= 0} onClick={() => walk(-1)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
     <span>{formatNumber(matches.length ? matchIndex + 1 : 0, lang)}/{formatNumber(matches.length, lang)}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={matchIndex + 1 >= matches.length} onClick={() => walk(1)}><ChevronRight className="size-3.5" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={!canWalk || matchIndex + 1 >= matches.length} onClick={() => walk(1)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     <Button type="button" variant="ghost" size="toolbar" onClick={() => {
       if (currentHighlight.current?.id !== highlight.id) return;
       if (!view.undoRecorded?.(highlight.id)) restoreHighlight(highlight.id);
