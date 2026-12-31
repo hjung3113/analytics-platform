@@ -45,6 +45,7 @@ export function PermissionGrantActionForm({
   const copy = PERMISSION_GRANTS_COPY[lang];
   const [reason, setReason] = useState('');
   const reasonId = useId();
+  const selfDenyReasonId = useId();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const mutation = useRevokePermission(onGrantRevoked);
   const me = useMeBridge();
@@ -89,6 +90,10 @@ export function PermissionGrantActionForm({
     [reason.trim().length === 0, copy.reasonRequired],
   ];
   const blockedReason = blockers.find(([blocking]) => blocking)?.[1];
+  const showSelfDenyRetry =
+    selfDenyRetryTarget !== null && selfDenyBlockedReason !== undefined;
+  const selfDenyDescribedByButton =
+    showSelfDenyRetry && blockedReason === selfDenyBlockedReason;
   const canSubmit = blockedReason === undefined && !mutation.isPending;
   const surface = useFormSurface({
     values: { reason },
@@ -128,7 +133,8 @@ export function PermissionGrantActionForm({
     <Button
       type="button"
       disabled={!canSubmit}
-      disabledReason={blockedReason}
+      disabledReason={selfDenyDescribedByButton ? undefined : blockedReason}
+      aria-describedby={selfDenyDescribedByButton ? selfDenyReasonId : undefined}
       loading={mutation.isPending}
       onClick={kind === 'denies' ? submit : undefined}
       data-testid="permission-grants-submit"
@@ -150,26 +156,6 @@ export function PermissionGrantActionForm({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
-      {selfDenyRetryTarget !== null && selfDenyBlockedReason !== undefined ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
-          <span>{selfDenyBlockedReason}</span>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              if (selfDenyRetryTarget === 'identity') {
-                void me.refetch();
-                if (workspaceSettings.isError) void workspaceSettings.refetch();
-              } else {
-                void workspaceSettings.refetch();
-              }
-            }}
-          >
-            {copy.retry}
-          </Button>
-        </div>
-      ) : null}
       {kind === 'grants' ? (
         <DecisionImpactConfirmDialog
           kind="irreversible"
@@ -180,7 +166,33 @@ export function PermissionGrantActionForm({
           confirmLabel={copy.revokeConfirm}
           cancelLabel={copy.cancel}
         />
-      ) : submitButton}
+      ) : (
+        <div className="flex flex-col items-start gap-1">
+          {submitButton}
+          {showSelfDenyRetry ? (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+              <span id={selfDenyReasonId} className="break-keep break-words">
+                {selfDenyBlockedReason}
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  if (selfDenyRetryTarget === 'identity') {
+                    void me.refetch();
+                    if (workspaceSettings.isError) void workspaceSettings.refetch();
+                  } else {
+                    void workspaceSettings.refetch();
+                  }
+                }}
+              >
+                {copy.retry}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
       {surface.confirmation}
     </section>
   );

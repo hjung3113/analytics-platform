@@ -402,6 +402,8 @@ export function PermissionRequestDecisionForm({
         : null;
   const selfApprovalRetryVisible =
     selfApprovalDecision.verdict === 'unknown' && selfApprovalDecision.retry === 'policy';
+  const selfApprovalPending =
+    selfApprovalDecision.verdict === 'unknown' && selfApprovalDecision.cause === 'policy_pending';
   const showSelfApprovalCapture = isSelfApproval && action === 'approve';
   const selfApprovalReady =
     !showSelfApprovalCapture ||
@@ -631,7 +633,9 @@ export function PermissionRequestDecisionForm({
             </Button>
           </div>
         ) : (
-          <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
+          <p className={selfApprovalPending ? 'text-xs text-text-secondary' : 'text-xs text-text-danger-label'}>
+            {selfApprovalBlockReason}
+          </p>
         )
       ) : null}
       <label
@@ -883,7 +887,9 @@ export function PermissionRequestDecisionForm({
             </span>
           </div>
           {selfApprovalForbidden && selfApprovalBlockReason !== null ? (
-            <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
+            <p className={selfApprovalPending ? 'text-xs text-text-secondary' : 'text-xs text-text-danger-label'}>
+              {selfApprovalBlockReason}
+            </p>
           ) : null}
           <p className="text-xs text-text-muted">
             {decisionCopy.auditFooterNote}

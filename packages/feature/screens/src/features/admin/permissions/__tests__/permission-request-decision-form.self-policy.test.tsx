@@ -366,4 +366,98 @@ describe('PermissionRequestDecisionForm self-approval policy gate (C11, #4989)',
     fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
     await waitFor(() => expect(submit).toBeEnabled());
   });
+
+  it('uses secondary text colour while checking policy and keeps danger colour for refusal and failure (#5040)', async () => {
+    const heldInitial = createDeferred<Response>();
+    const heldReread = createDeferred<Response>();
+    let settingsMode: 'hold-initial' | 'error' | 'forbidden' | 'allowed' | 'hold-reread' =
+      'hold-initial';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (settingsMode === 'hold-initial') return heldInitial.promise;
+          if (settingsMode === 'error') {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          if (settingsMode === 'forbidden') {
+            return jsonResponse(makeSettings({ permission_self_approval: 'forbidden' }));
+          }
+          if (settingsMode === 'allowed') {
+            return jsonResponse(makeSettings({ permission_self_approval: 'allowed' }));
+          }
+          return heldReread.promise;
+        }
+        if (url.includes('/me')) return meResponse();
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const ownRequest = makeRequest(true, 'allowed');
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionRequestDecisionForm request={ownRequest} actorName="Admin One" />
+      </QueryClientProvider>,
+    );
+
+    // 1. Checking (policy_pending): secondary text colour, not danger colour.
+    const checkingText = screen.getByText('직접 승인 정책을 확인하는 중입니다.');
+    expect(checkingText).toHaveClass('text-text-secondary');
+    expect(checkingText).not.toHaveClass('text-text-danger-label');
+
+    // 2. Failure (policy_failed): danger colour on the alert container.
+    await act(async () => {
+      heldInitial.resolve(jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500));
+      await Promise.resolve();
+    });
+    const failureAlert = await screen.findByRole('alert');
+    expect(failureAlert).toHaveTextContent(
+      '직접 승인 정책을 확인할 수 없어 본인 요청을 승인할 수 없습니다.',
+    );
+    expect(failureAlert).toHaveClass('text-text-danger-label');
+    expect(failureAlert).not.toHaveClass('text-text-secondary');
+
+    // 3. Refusal (forbidden): danger colour.
+    settingsMode = 'forbidden';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    const refusalText = await screen.findByText(
+      '운영 정책에서 직접 승인을 금지합니다. 다른 관리자가 이 요청을 승인해야 합니다.',
+    );
+    expect(refusalText).toHaveClass('text-text-danger-label');
+    expect(refusalText).not.toHaveClass('text-text-secondary');
+
+    // 4. Checking inside self-approval capture section after picking Approve -> secondary colour.
+    settingsMode = 'allowed';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['workspace-settings'] });
+    });
+    const approveToggle = screen.getByRole('radio', { name: '승인' });
+    await waitFor(() => expect(approveToggle).toBeEnabled());
+    fireEvent.click(approveToggle);
+    expect(screen.getByTestId('self-approval-audit-capture')).toBeInTheDocument();
+
+    settingsMode = 'hold-reread';
+    act(() => {
+      void client.resetQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText('직접 승인 정책을 확인하는 중입니다.').length).toBeGreaterThanOrEqual(2),
+    );
+    const checkingNodes = screen
+      .getAllByText('직접 승인 정책을 확인하는 중입니다.')
+      .filter((node) => node.tagName === 'P');
+    expect(checkingNodes.length).toBeGreaterThanOrEqual(2);
+    for (const node of checkingNodes) {
+      expect(node).toHaveClass('text-text-secondary');
+      expect(node).not.toHaveClass('text-text-danger-label');
+    }
+
+    await act(async () => {
+      heldReread.resolve(jsonResponse(makeSettings({ permission_self_approval: 'allowed' })));
+      await Promise.resolve();
+    });
+  });
 });

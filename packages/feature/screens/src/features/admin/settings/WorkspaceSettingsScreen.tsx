@@ -514,6 +514,7 @@ export function WorkspaceSettingsForm({
 
   function updateSelfApproval(value: PermissionSelfApproval) {
     if (!serverSettings || saving) return;
+    updateMutation.reset();
     setFormState((current) => {
       const { permission_self_approval: _removed, ...rest } = current.edits;
       const nextEdits: SettingsEdits =
@@ -526,6 +527,7 @@ export function WorkspaceSettingsForm({
 
   function updateThresholdRaw(raw: string) {
     if (!serverSettings || saving) return;
+    updateMutation.reset();
     setFormState((current) => {
       const { survey_anonymity_threshold: _removed, ...rest } = current.edits;
       const nextEdits: SettingsEdits =
@@ -538,6 +540,7 @@ export function WorkspaceSettingsForm({
 
   function updateSuggestionsEnabled(value: boolean) {
     if (!serverSettings || saving) return;
+    updateMutation.reset();
     setFormState((current) => {
       const { voc_cluster_suggestions_enabled: _removed, ...rest } = current.edits;
       const nextEdits: SettingsEdits =
@@ -550,6 +553,7 @@ export function WorkspaceSettingsForm({
 
   function updateCoverageBand(metric: CoverageMetricId, field: BandField, raw: string) {
     if (!serverSettings || saving) return;
+    updateMutation.reset();
     setFormState((current) => {
       const serverValue = serverSettings.coverage_thresholds[metric][field];
       const { coverage_thresholds: currentCoverage, ...restEdits } = current.edits;
@@ -591,6 +595,7 @@ export function WorkspaceSettingsForm({
 
   function discard() {
     if (!serverSettings || saving) return;
+    updateMutation.reset();
     setFormState({ edits: {}, editing: null });
   }
 
@@ -816,12 +821,13 @@ export function WorkspaceSettingsForm({
               변경사항 {GLOSSARY.save}
             </Button>
           </div>
+          {/* In the bar on purpose: once a re-read holds the edited values, nothing is unsaved and the failure goes with the bar. */}
+          {updateMutation.isError && (
+            <p className="break-keep text-xs text-text-danger-label" role="alert">
+              플랫폼 설정 저장에 실패했습니다.
+            </p>
+          )}
         </div>
-      )}
-      {updateMutation.isError && (
-        <p className="text-sm text-accent-danger" role="alert">
-          플랫폼 설정 저장에 실패했습니다.
-        </p>
       )}
     </div>
   );
