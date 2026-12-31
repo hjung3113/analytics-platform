@@ -4,8 +4,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { useHandleDrag } from './useHandleDrag';
 
 const DRAG_THRESHOLD_PX = 4;
@@ -36,13 +38,13 @@ export type ListReorderRow = {
   upProps: {
     ref: (node: HTMLButtonElement | null) => void;
     disabled: boolean;
-    onClick: () => void;
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   };
   /** Attach to the move-down button. */
   downProps: {
     ref: (node: HTMLButtonElement | null) => void;
     disabled: boolean;
-    onClick: () => void;
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   };
 };
 
@@ -59,9 +61,8 @@ type DragState = {
   overIndex: number | null;
 };
 
-type FocusPlan =
-  | { kind: 'button'; id: string; dir: 'up' | 'down' }
-  | { kind: 'control'; id: string; node: HTMLElement; dir: 'up' | 'down' };
+/** Focus as it was when a person asked for a move, and the order they asked for. */
+type FocusPlan = { id: string; node: HTMLElement; dir: 'up' | 'down'; ids: readonly string[] };
 
 function isTextInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -153,27 +154,29 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     }
   }, [ids, stop]);
 
+  // Focus comes back only with the order that was asked for, and only when the move itself took it away.
   useLayoutEffect(() => {
     const plan = pendingFocus.current;
-    if (!plan) return;
+    if (!plan || !sameIds(plan.ids, ids)) return;
     pendingFocus.current = null;
-    if (plan.kind === 'control' && plan.node.isConnected && !isDisabledControl(plan.node)) {
-      plan.node.focus();
-      return;
-    }
-    const first = plan.dir === 'up' ? upButtons.current.get(plan.id) : downButtons.current.get(plan.id);
-    const opposite = plan.dir === 'up' ? downButtons.current.get(plan.id) : upButtons.current.get(plan.id);
-    const target = first && !first.disabled ? first : opposite && !opposite.disabled ? opposite : null;
-    target?.focus();
-  });
+    const doc = plan.node.ownerDocument;
+    const stranded = doc.activeElement === plan.node && isDisabledControl(plan.node);
+    if (!stranded && !isFocusUnclaimed(doc)) return;
+    const up = upButtons.current.get(plan.id);
+    const down = downButtons.current.get(plan.id);
+    [plan.node, ...(plan.dir === 'up' ? [up, down] : [down, up])]
+      .find(node => node?.isConnected && !isDisabledControl(node))?.focus();
+  }, [ids]);
 
-  const commitMove = useCallback((id: string, toIndex: number, focus?: FocusPlan) => {
+  const commitMove = useCallback((id: string, toIndex: number, focus?: Pick<FocusPlan, 'node' | 'dir'>) => {
     const current = idsRef.current;
     const from = current.indexOf(id);
     if (from < 0) return;
     const to = Math.max(0, Math.min(current.length - 1, toIndex));
     if (to === from) return;
-    if (focus) pendingFocus.current = focus;
+    const next = current.filter(each => each !== id);
+    next.splice(to, 0, id);
+    pendingFocus.current = focus ? { ...focus, id, ids: next } : null;
     onMoveRef.current(id, to);
   }, []);
 
@@ -368,7 +371,7 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
         ref: getRowRef(id),
         onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
           if (event.defaultPrevented) return;
-          if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+          if (!event.currentTarget.contains(event.target as Node)) return;
           if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
           if (isTextInput(event.target)) return;
@@ -377,17 +380,11 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
           event.stopPropagation();
           const dir = event.key === 'ArrowUp' ? 'up' : 'down';
           const delta = dir === 'up' ? -1 : 1;
-          let focus: FocusPlan;
-          if (event.target === upButtons.current.get(id)) {
-            focus = { kind: 'button', id, dir: 'up' };
-          } else if (event.target === downButtons.current.get(id)) {
-            focus = { kind: 'button', id, dir: 'down' };
-          } else if (event.target instanceof HTMLElement) {
-            focus = { kind: 'control', id, node: event.target, dir };
-          } else {
-            focus = { kind: 'button', id, dir };
-          }
-          commitMove(id, at + delta, focus);
+          const node = event.target as HTMLElement;
+          commitMove(id, at + delta, {
+            node,
+            dir: node === upButtons.current.get(id) ? 'up' : node === downButtons.current.get(id) ? 'down' : dir,
+          });
         },
       },
       handleProps: {
@@ -397,12 +394,12 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
       upProps: {
         ref: getButtonRef(upRefCache.current, upButtons.current, id),
         disabled: !inList || at === 0,
-        onClick: () => commitMove(id, at - 1, { kind: 'button', id, dir: 'up' }),
+        onClick: event => commitMove(id, at - 1, { node: event.currentTarget, dir: 'up' }),
       },
       downProps: {
         ref: getButtonRef(downRefCache.current, downButtons.current, id),
         disabled: !inList || at === ids.length - 1,
-        onClick: () => commitMove(id, at + 1, { kind: 'button', id, dir: 'down' }),
+        onClick: event => commitMove(id, at + 1, { node: event.currentTarget, dir: 'down' }),
       },
     };
   };

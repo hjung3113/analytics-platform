@@ -531,4 +531,33 @@ describe('useListReorder', () => {
     fireEvent.keyDown(editB, { key: 'ArrowUp', altKey: true });
     expect(onMove).toHaveBeenCalledTimes(3);
   });
+
+  it.each(['button', 'key'] as const)('never takes focus back after a move by %s that the caller declined', how => {
+    const onMove = vi.fn();
+    const tree = (ids: string[]) => <><ReorderHarness externalIds={ids} onMoveSpy={onMove} /><button type="button">Elsewhere</button></>;
+    const { rerender } = render(tree(['a', 'b', 'c']));
+    const down = screen.getByRole('button', { name: 'down a' });
+    act(() => down.focus());
+    if (how === 'button') fireEvent.click(down);
+    else fireEvent.keyDown(down, { key: 'ArrowDown', altKey: true });
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('a', 1);
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    act(() => elsewhere.focus());
+    rerender(tree(['a', 'b', 'c']));
+    expect(elsewhere).toHaveFocus();
+    // The late answer moves the row, but the person has gone on.
+    rerender(tree(['b', 'a', 'c']));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it('gives focus to the opposite button when a late answer disables the pressed one', () => {
+    const tree = (ids: string[]) => <ReorderHarness externalIds={ids} />;
+    const { rerender } = render(tree(['a', 'b']));
+    const down = screen.getByRole('button', { name: 'down a' });
+    act(() => down.focus());
+    fireEvent.click(down);
+    rerender(tree(['a', 'b']));
+    rerender(tree(['b', 'a']));
+    expect(screen.getByRole('button', { name: 'up a' })).toHaveFocus();
+  });
 });
