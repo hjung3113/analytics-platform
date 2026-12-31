@@ -47,6 +47,8 @@ export function ListLoadMore({
           setFocused(false);
           setPlaceKept(gone);
         }}
+        // One hold is one press: the button keeps focus after a page, so the key's repeats would ask for page after page.
+        onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
         onClick={() => {
           if (loadingMore || gone) return;
           onLoadMore();

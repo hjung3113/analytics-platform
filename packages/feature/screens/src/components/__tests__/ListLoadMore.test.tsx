@@ -8,7 +8,7 @@ import { ListLoadMore } from '../ListLoadMore';
 
 // #5131: «더 불러오기» never moves focus, and it does not leave the page while it holds focus. Busy is `aria-disabled`,
 // so the button keeps keyboard focus while it loads and a press does nothing. When the last page arrives while it has
-// focus, it stays `aria-disabled`, saying everything is loaded, until focus leaves it; without focus it leaves at once.
+// focus, it stays `aria-disabled` under the same name until focus leaves it; without focus it leaves at once.
 
 type Props = { hasMore: boolean; loadingMore: boolean; onLoadMore: () => void; failed?: boolean };
 
@@ -86,6 +86,17 @@ describe('ListLoadMore focus continuity (#5131)', () => {
     view.rerender(tree({ hasMore: false, loadingMore: false, onLoadMore }));
     expect(before?.nextElementSibling ?? null).toBeNull();
     expect(document.activeElement === next).toBe(true);
+  });
+
+  it('takes one press from a held Enter, so the next page waits for a new press', () => {
+    const view = render(list(['a'], { hasMore: true, loadingMore: true, onLoadMore: vi.fn() }));
+    view.rerender(list(['a', 'b'], { hasMore: true, loadingMore: false, onLoadMore: vi.fn() }));
+    const button = screen.getByRole('button', { name: HOME_INBOX_COPY.loadMore });
+    button.focus();
+    // The browser clicks a button for each Enter keydown that is not prevented (`fireEvent` returns false when it is).
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(button, { key: 'Tab', repeat: true })).toBe(true);
   });
 
   it('leaves at once after the last page when it has no focus', () => {

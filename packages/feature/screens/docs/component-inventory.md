@@ -255,8 +255,8 @@ Task list, Task Request queue, Recovery queue, Task board columns, the Add VOC
 dialog, Inbox and the public VOC list consume it. It never moves focus, and a
 change of focus never changes the layout. It is absent without another page, busy
 while loading (`aria-disabled`, like the inventory's own control, so it keeps
-keyboard focus and a press does nothing), and offers retry after a next-page
-failure without replacing loaded rows or counts. When there is no next page while
+keyboard focus and a press does nothing; a held Enter is one press), and offers
+retry after a next-page failure without replacing loaded rows or counts. When there is no next page while
 the button has focus, it stays `aria-disabled` under the same name; switching to
 another window is not leaving, because `document.activeElement` stays on the
 button. Once focus leaves, the button goes and its place stays empty until there is
