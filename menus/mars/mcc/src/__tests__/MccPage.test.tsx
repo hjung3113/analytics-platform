@@ -2282,6 +2282,7 @@ it('asks a refused Lot comparison again from its own Retry only, not from the ti
 it('restarts a refused comparison from the chosen bar while the window of a closed highlight menu stays refused', async () => {
   let lotAllowed = false;
   let chosenWindow: string | undefined;
+  const reads: string[] = [];
   const lateRefusals: Array<() => void> = [];
   load(async req => {
     if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
@@ -2291,6 +2292,7 @@ it('restarts a refused comparison from the chosen bar while the window of a clos
       if (from === chosenWindow) return good(chunkLinks(from));
       return lotAllowed ? new Promise(resolve => { lateRefusals.push(() => resolve(answer('forbidden'))); }) : answer('forbidden');
     }
+    reads.push(req.endpoint);
     if (req.endpoint === 'mcc.lotVisits') return lotAllowed ? good(visitRows()) : answer('forbidden');
     if (req.endpoint === 'mcc.visitMotions') return answer('empty');
     return fixture(req);
@@ -2310,14 +2312,54 @@ it('restarts a refused comparison from the chosen bar while the window of a clos
   closeHighlightMenu();
 
   lotAllowed = true;
+  reads.length = 0;
   const comparisonRetry = [...host.querySelectorAll('button')]
     .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
   await act(async () => comparisonRetry?.click());
   await wait(() => expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.'));
+  await wait(() => expect(reads).toEqual(expect.arrayContaining(['mcc.lotVisits', 'mcc.visitMotions'])));
   // A refusal of the menu's window that still arrives belongs to a question nobody asks any more.
   await act(async () => lateRefusals.forEach(refuse => refuse()));
   expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
   expect(host.textContent).not.toContain('wafer를 볼 권한 없음');
+});
+
+it('retries a refused Lot without asking again for the failed windows of an active wafer highlight', async () => {
+  let recovered = false;
+  let chosenWindow: string | undefined;
+  const reads: string[] = [];
+  load(async req => {
+    reads.push(req.endpoint);
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      chosenWindow ??= from;
+      return from === chosenWindow ? good(chunkLinks(from)) : answer(recovered ? 'forbidden' : 'error');
+    }
+    if (req.endpoint === 'mcc.lotVisits') return recovered ? good(visitRows()) : answer('forbidden');
+    if (req.endpoint === 'mcc.visitMotions') return answer('empty');
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+  pressMcc('강조');
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+  act(() => menuItem('wafer W01 강조')?.click());
+  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
+  await openComparePanel();
+  await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
+
+  recovered = true;
+  reads.length = 0;
+  const comparisonRetry = [...host.querySelectorAll('button')]
+    .find(button => button.textContent === '다시 읽기' && button.closest('[role="alert"]'));
+  await act(async () => comparisonRetry?.click());
+  await wait(() => expect(reads).toEqual(expect.arrayContaining(['mcc.lotVisits', 'mcc.visitMotions'])));
+  expect(reads).not.toContain('mcc.waferLinks');
+  expect(hasHighlight('wafer W01')).toBe(true);
+  expect(host.textContent).not.toContain('비교 데이터를 볼 권한이 없습니다.');
 });
 
 it('leaves focus alone when the person left the highlight line before a refusal removed it', async () => {
@@ -2380,4 +2422,53 @@ it.each(['wafer', 'module'] as const)('after a link refusal walks a Module highl
   expect(hasHighlight('Module VTM1')).toBe(true);
   if (basis === 'wafer') expect(walks()).toEqual([true, true]);
   else expect(walks()).toContain(false);
+});
+
+it.each(['mcc.waferLinks', 'mcc.waferVisits'] as const)('reads again when the highlight menu opens again after %s failed', async endpoint => {
+  let failing = true;
+  load(async req => {
+    if (req.endpoint === endpoint && failing) return answer('error');
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') return good(chunkLinks((req.params as MccBarsParams).from));
+    return fixture(req);
+  }, [EQ], { basis: 'module' });
+  await wait(() => expect(drawn()).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(menuItemDisabled('wafer')?.item.textContent).toContain('wafer 연결을 읽지 못함'));
+  closeHighlightMenu();
+
+  failing = false;
+  act(() => plot()?.focus());
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
+});
+
+it('walks past a window whose bars the wafer rows cannot place', async () => {
+  const lost = '2026-09-25T09:30:00';
+  load(async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(visitRows());
+    if (req.endpoint === 'mcc.waferLinks') {
+      const from = (req.params as MccBarsParams).from;
+      return from === lost ? answer('error') : good(chunkLinks(from));
+    }
+    return fixture(req);
+  }, [EQ], { basis: 'wafer' });
+  await wait(() => expect(drawn()).toBe(true));
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('ContextMenu');
+  await wait(() => expect(Boolean(menuItem('Module VTM1 강조'))).toBe(true));
+  act(() => menuItem('Module VTM1 강조')?.click());
+  const line = () => namedButton('다음 강조 막대')?.previousElementSibling?.textContent;
+  await wait(() => expect(line()).toBe('3/3'));
+  // The second of the three bars lies in the lost window: it has no place, and the walk goes over it both ways.
+  pressMcc('이전 강조 막대');
+  await wait(() => expect(line()).toBe('1/3'));
+  expect(namedButton('이전 강조 막대')?.disabled).toBe(true);
+  pressMcc('다음 강조 막대');
+  await wait(() => expect(line()).toBe('3/3'));
+  expect(namedButton('다음 강조 막대')?.disabled).toBe(true);
 });

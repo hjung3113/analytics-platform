@@ -16,7 +16,7 @@ export function linkedVisits(links: MccWaferLinks, index: number, answer: MccWaf
 export function highlightChunks(chunks: readonly TimelineChunk[], base: TimelinePaint, label: string,
   match: (chunk: TimelineChunk, index: number) => boolean) {
   const colorOf = new Map(base.colorOf);
-  const bars = new Map<string, number>();
+  const bars = new Map<string, { start: number; chunks: string[] }>();
   for (const chunk of chunks) {
     const original = base.colorOf.get(chunk.key);
     if (!original) continue;
@@ -25,14 +25,15 @@ export function highlightChunks(chunks: readonly TimelineChunk[], base: Timeline
       if (!match(chunk, i)) continue;
       colors ??= original.slice();
       colors[i] = base.palette.length;
-      bars.set(chunk.barId(i), chunk.start[i] ?? chunk.from);
+      const id = chunk.barId(i), bar = bars.get(id);
+      if (bar) bar.chunks.push(chunk.key);
+      else bars.set(id, { start: chunk.start[i] ?? chunk.from, chunks: [chunk.key] });
     }
     if (colors) colorOf.set(chunk.key, colors);
   }
-  const ids = Array.from(bars, ([id, start]) => ({ id, start }))
-    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(({ id }) => id);
   return {
-    ids,
+    /** The matching bars in time order, each once, with the chunks that hold a part of it. */
+    bars: Array.from(bars, ([id, bar]) => ({ id, ...bar })).sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)),
     paint: { colorOf, palette: [...base.palette, { label, colorToken: 'chart-remainder', colorVariable: '--mcc-highlight-1', emphasis: true }] } satisfies TimelinePaint,
   };
 }

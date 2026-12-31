@@ -259,8 +259,6 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const [highlight, setHighlight] = useState<ActiveHighlight>();
   const [waferNoticeChunk, setWaferNoticeChunk] = useState<string>();
   const [menuRead, setMenuRead] = useState<string>();
-  const openMenuRead = useCallback(({ chunk }: { chunk: TimelineChunk }) => setMenuRead(chunk.key), []);
-  const closeMenuRead = useCallback(() => setMenuRead(undefined), []);
   const [highlightOwner, setHighlightOwner] = useState(waferIdentity);
   if (highlightOwner !== waferIdentity) {
     setHighlightOwner(waferIdentity); setHighlight(undefined); setWaferNoticeChunk(undefined); setMenuRead(undefined);
@@ -409,7 +407,12 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const moduleName = (id: string) => modules.get(id)?.name ?? id;
   const barActions: TimelineProps['barActions'] = !barsChanged ? {
     label: m('highlight'), revision: JSON.stringify([waferIdentity, basis]),
-    onOpen: openMenuRead, onClose: closeMenuRead,
+    onOpen: ({ chunk }) => {
+      // Each opening asks anew: a read that failed for an earlier one is not its answer.
+      if (wafer.linkParts.get(chunk.key)?.status === 'failed') wafer.retry([chunk.key]);
+      setMenuRead(chunk.key);
+    },
+    onClose: () => setMenuRead(undefined),
     title: (id, location) => { const kind = barKind(location); return kind ? `${moduleName(kind.moduleId)} · ${kind.motion}` : id; },
     items: (id, location) => {
       const { chunk, index } = location;
@@ -492,8 +495,8 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
-  const matches = highlighted?.ids ?? [];
-  const matchIndex = Math.max(0, highlight ? matches.indexOf(highlight.at) : 0);
+  const matches = highlighted?.bars ?? [];
+  const matchIndex = Math.max(0, highlight ? matches.findIndex(({ id }) => id === highlight.at) : 0);
   const matchPending = !!activeTarget && summary.chunks.some(({ key }) => {
     const status = parts?.get(key)?.status;
     if (status !== 'ready') return status !== 'failed';
@@ -501,17 +504,27 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   });
   const matchFailed = layers.failures.length > 0 || (highlightUsesLinks &&
     (wafer.lost.length > 0 || wafer.needsSummary || visits.status === 'visits-failed'));
-  // Refused wafer rows place no bar, so there is none to walk to.
-  const canWalk = !(waferOn && wafer.denied);
-  const walk = (step: number) => {
-    const id = matches[matchIndex + step];
+  // Wafer rows place no bar of a window whose links are missing: the walk goes on to the nearest bar that has a place.
+  const nearestPlaced = (step: 1 | -1) => {
+    for (let i = matchIndex + step; matches[i]; i += step) {
+      if (matches[i]?.chunks.some(key => rows.placements.has(key))) return matches[i]?.id;
+    }
+    return undefined;
+  };
+  const previousMatch = highlight && nearestPlaced(-1), nextMatch = highlight && nearestPlaced(1);
+  const chooseBar = (id: string | null) => {
+    if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
+    else retireLotNotice();
+    setSelected(id === null ? null : { id, revision: summary.revision });
+  };
+  const walk = (id: string | undefined) => {
     if (!highlight || !id || !view.revealBar(id)) return;
     setHighlight({ ...highlight, at: id });
-    setSelected({ id, revision: summary.revision });
+    chooseBar(id);
   };
   const retryAction = (action: () => void, label = m('retryWafer')) =>
     <Button type="button" variant="outline" size="toolbar" onClick={action}>{label}</Button>;
-  // Each Retry asks again only for the reads its own notice names: a refused Lot comparison restarts from the comparison.
+  // A Retry asks again only for what was refused. The wafer links are one shared access; a Lot refusal is the comparison's alone.
   const retryWaferAccess = () => {
     if (compareOpen && !refused) setAnchor(selected);
     wafer.retryAccess();
@@ -519,6 +532,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
   const retryComparison = () => {
     if (compareOpen) setAnchor(selected);
     setRefused(false);
+    if (!wafer.denied) return;
     // The window a closed highlight menu asked for is the timeline's question: the comparison does not wait for it.
     setWaferNoticeChunk(undefined);
     wafer.retryAccess();
@@ -547,9 +561,9 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
     <span role="status">{m('highlightValue', activeTarget)} · {m('highlightCount', { count: formatNumber(matches.length, lang) })}
       {matchPending && <> · {m('highlightLoading')}</>}
       {matchFailed && <> · {m('highlightPartial')}</>}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={!canWalk || matchIndex <= 0} onClick={() => walk(-1)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightPrevious')} disabled={!previousMatch} onClick={() => walk(previousMatch)}><ChevronLeft className="size-3.5" aria-hidden /></Button>
     <span>{formatNumber(matches.length ? matchIndex + 1 : 0, lang)}/{formatNumber(matches.length, lang)}</span>
-    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={!canWalk || matchIndex + 1 >= matches.length} onClick={() => walk(1)}><ChevronRight className="size-3.5" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="toolbar" aria-label={m('highlightNext')} disabled={!nextMatch} onClick={() => walk(nextMatch)}><ChevronRight className="size-3.5" aria-hidden /></Button>
     <Button type="button" variant="ghost" size="toolbar" onClick={() => {
       if (currentHighlight.current?.id !== highlight.id) return;
       if (!view.undoRecorded?.(highlight.id)) restoreHighlight(highlight.id);
@@ -596,11 +610,7 @@ function MccTimeline({ owner, period, domain, summary, count, generation, respon
       ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} timeMark plotNote={model && !pending ? plotNote : undefined} selectedBarId={selected?.id ?? null}
           paint={highlighted?.paint ?? layers.timeline.paint} barActions={barActions} selectionActions={highlightLine}
-          onSelectBar={id => {
-            if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
-            else retireLotNotice();
-            setSelected(id === null ? null : { id, revision: summary.revision });
-          }}
+          onSelectBar={chooseBar}
           keepSelectedRowOnResize={compareOpen} fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}>
     {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
     {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')} <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></p>}

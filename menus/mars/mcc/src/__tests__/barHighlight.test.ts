@@ -19,7 +19,7 @@ it('counts carried bars once and keeps their identity through out-of-order reads
     const paint: TimelinePaint = { palette: [], colorOf };
     const match = (chunk: TimelineChunk, index: number) => chunk.barId(index) === String(ids[0]);
     const highlighted = highlightChunks([second, first], paint, 'Highlight', match);
-    expect(highlighted.ids).toEqual([String(ids[0])]);
+    expect(highlighted.bars.map(({ id }) => id)).toEqual([String(ids[0])]);
     expect(highlighted.paint.colorOf.get(first.key)).toEqual(Uint8Array.of(0, 1));
     expect(highlighted.paint.colorOf.get(second.key)).toEqual(Uint8Array.of(0));
     expect(highlighted.paint.palette[0]?.emphasis).toBe(true);
