@@ -42,11 +42,13 @@ export type ColumnsPopoverProps<T> = {
 
 function useColumnsPopoverState() {
   const [orderNote, setOrderNote] = useState('');
-  const pendingFocus = useRef<Partial<Record<'group' | 'pin', () => HTMLElement | null>>>({});
+  const pendingFocus = useRef<Partial<Record<'group' | 'pin' | 'move', () => HTMLElement | null>>>({});
   useEffect(() => {
-    const { pin } = pendingFocus.current;
+    const { pin, move } = pendingFocus.current;
     delete pendingFocus.current.pin;
+    delete pendingFocus.current.move;
     pin?.()?.focus();
+    move?.()?.focus();
   });
   return { orderNote, setOrderNote, pendingFocus };
 }
@@ -190,6 +192,24 @@ export function ColumnsPopover<T>({
     const sequence = group.map(g => g.id);
     const to = Math.max(0, Math.min(sequence.length - 1, toIndex));
     if (to === sequence.indexOf(c.id)) return;
+    // Moving across lists (e.g. a column reparented in the same commit) can drop focus.
+    // Recover only if focus was lost, keeping the same direction or the opposite button when disabled.
+    const active = document.activeElement;
+    const dir: 'up' | 'down' | null =
+      active && active === document.getElementById(`${columnPrefsId}-${c.id}-up`) ? 'up' :
+      active && active === document.getElementById(`${columnPrefsId}-${c.id}-down`) ? 'down' :
+      null;
+    if (dir) {
+      pendingFocus.current.move = () => {
+        if (!isFocusUnclaimed()) return null;
+        const button = (direction: 'up' | 'down') =>
+          document.getElementById(`${columnPrefsId}-${c.id}-${direction}`) as HTMLButtonElement | null;
+        const first = button(dir);
+        if (first && !first.disabled) return first;
+        const opposite = button(dir === 'up' ? 'down' : 'up');
+        return opposite && !opposite.disabled ? opposite : null;
+      };
+    }
     // No saved order yet: start from what is shown (pins in their pin order, then the rest), so the untouched group keeps its sequence.
     const base = groupedOrder(columns, hasSavedOrder ? orderedIds : [...pinnedIds, ...orderedIds.filter(id => !pinnedIds.includes(id))]);
     const leafIds = (column: Column<T>) => column.columns.length ? column.getLeafColumns().map(leaf => leaf.id) : [column.id];

@@ -12,14 +12,6 @@ const DRAG_THRESHOLD_PX = 4;
 const EDGE_SCROLL_ZONE_PX = 32;
 const EDGE_SCROLL_MAX_STEP_PX = 12;
 
-export type ListReorderMove = {
-  id: string;
-  /** 0-based destination index in `ids`. */
-  index: number;
-  /** 1-based destination position (`index + 1`), for spoken announcements. */
-  position: number;
-};
-
 export type ListReorderOptions = {
   ids: readonly string[];
   onMove: (id: string, toIndex: number) => void;
@@ -57,8 +49,6 @@ export type ListReorderRow = {
 export type ListReorder = {
   /** Per-row state and props for `id`. */
   row: (id: string) => ListReorderRow;
-  /** Last move committed by this hook, for wording a spoken announcement. */
-  moved: ListReorderMove | null;
   /** End an active drag without committing a move. */
   cancel: () => void;
 };
@@ -93,20 +83,23 @@ function isDisabledControl(node: HTMLElement): boolean {
   );
 }
 
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function findScrollContainer(start: HTMLElement): HTMLElement | null {
+  const doc = start.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return null;
   let node = start.parentElement;
-  while (node) {
-    if (node.scrollHeight > node.clientHeight) {
-      const overflowY = node.ownerDocument.defaultView?.getComputedStyle(node).overflowY ?? '';
-      if (
-        overflowY === 'auto' ||
-        overflowY === 'scroll' ||
-        overflowY === 'overlay' ||
-        overflowY === '' ||
-        node === node.ownerDocument.scrollingElement
-      ) {
-        return node;
-      }
+  while (node && node !== doc.body && node !== doc.documentElement && node !== doc.scrollingElement) {
+    const overflowY = view.getComputedStyle(node).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      return node.scrollHeight > node.clientHeight ? node : null;
     }
     node = node.parentElement;
   }
@@ -135,11 +128,10 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
   const drag = useHandleDrag();
   const { stop } = drag;
   const [dragState, setDragState] = useState<DragState | null>(null);
-  const [moved, setMoved] = useState<ListReorderMove | null>(null);
 
   const idsRef = useRef(ids);
   const onMoveRef = useRef(onMove);
-  const activeDragId = useRef<string | null>(null);
+  const activeDragIds = useRef<readonly string[] | null>(null);
   const pendingFocus = useRef<FocusPlan | null>(null);
 
   const rowNodes = useRef(new Map<string, HTMLElement>());
@@ -156,7 +148,7 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
   }, [ids, onMove]);
 
   useLayoutEffect(() => {
-    if (activeDragId.current !== null && !ids.includes(activeDragId.current)) {
+    if (activeDragIds.current !== null && !sameIds(activeDragIds.current, ids)) {
       stop();
     }
   }, [ids, stop]);
@@ -183,7 +175,6 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     if (to === from) return;
     if (focus) pendingFocus.current = focus;
     onMoveRef.current(id, to);
-    setMoved({ id, index: to, position: to + 1 });
   }, []);
 
   const startDrag = useCallback(
@@ -277,8 +268,9 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
         if (!drag.ownsPointer(ev)) return;
         const shouldCommit = started;
         const finalIndex = targetIndex;
+        const expectedIds = activeDragIds.current;
         drag.stop();
-        if (shouldCommit && idsRef.current.includes(id)) {
+        if (shouldCommit && expectedIds !== null && sameIds(expectedIds, idsRef.current)) {
           commitMove(id, finalIndex);
         }
       };
@@ -302,11 +294,11 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
         if (ev.button !== 0 || ev.pointerId !== pointerId) drag.stop();
       };
 
-      activeDragId.current = id;
+      activeDragIds.current = idsRef.current.slice();
       drag.start(
         handle,
         () => {
-          activeDragId.current = null;
+          activeDragIds.current = null;
           stopScroll();
           ownerWindow.removeEventListener('pointermove', onPointerMove);
           ownerWindow.removeEventListener('pointerup', onPointerUp);
@@ -375,6 +367,8 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
       rowProps: {
         ref: getRowRef(id),
         onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
+          if (event.defaultPrevented) return;
+          if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
           if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
           if (isTextInput(event.target)) return;
@@ -413,5 +407,5 @@ export function useListReorder({ ids, onMove }: ListReorderOptions): ListReorder
     };
   };
 
-  return { row, moved, cancel: drag.stop };
+  return { row, cancel: drag.stop };
 }

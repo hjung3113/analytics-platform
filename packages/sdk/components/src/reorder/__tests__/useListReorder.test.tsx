@@ -100,9 +100,6 @@ function ReorderHarness({
           );
         })}
       </ul>
-      <p data-testid="moved">
-        {reorder.moved ? `${reorder.moved.id}:${reorder.moved.position}` : ''}
-      </p>
     </div>
   );
 }
@@ -168,7 +165,6 @@ describe('useListReorder', () => {
     fireEvent.pointerUp(handle, pointer(75));
     expect(onMove).toHaveBeenCalledTimes(1);
     expect(onMove).toHaveBeenCalledWith('a', 2);
-    expect(screen.getByTestId('moved')).toHaveTextContent('a:3');
     expect(screen.getByTestId('row-a')).toHaveAttribute('data-dragging', 'false');
     expect(screen.getByTestId('row-c')).toHaveAttribute('data-insertion', 'false');
   });
@@ -279,6 +275,54 @@ describe('useListReorder', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
+  it('cancels drag without committing when parent changes the order of ids during drag', () => {
+    const onMove = vi.fn();
+    const { rerender } = render(
+      <ReorderHarness externalIds={['a', 'b', 'c']} onMoveSpy={onMove} />,
+    );
+    const rows = ['a', 'b', 'c'].map(id => screen.getByTestId(`row-${id}`));
+    setRowRects(rows);
+    const handle = screen.getByTestId('handle-a');
+
+    fireEvent.pointerDown(handle, pointer(10));
+    fireEvent.pointerMove(window, pointer(75));
+    expect(rows[0]).toHaveAttribute('data-dragging', 'true');
+    expect(rows[2]).toHaveAttribute('data-insertion', 'true');
+
+    // Same members in a different order -> drag belongs to the starting order, so it ends
+    rerender(<ReorderHarness externalIds={['a', 'c', 'b']} onMoveSpy={onMove} />);
+    expect(screen.getByTestId('row-a')).toHaveAttribute('data-dragging', 'false');
+    expect(screen.getByTestId('row-c')).toHaveAttribute('data-insertion', 'false');
+    expect(screen.getByTestId('row-b')).toHaveAttribute('data-insertion', 'false');
+
+    fireEvent.pointerUp(window, pointer(75));
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('keeps an active drag and commits once when parent rerenders with an equal new ids array', () => {
+    const onMove = vi.fn();
+    const { rerender } = render(
+      <ReorderHarness externalIds={['a', 'b', 'c']} onMoveSpy={onMove} />,
+    );
+    const rows = ['a', 'b', 'c'].map(id => screen.getByTestId(`row-${id}`));
+    setRowRects(rows);
+    const handle = screen.getByTestId('handle-a');
+
+    fireEvent.pointerDown(handle, pointer(10));
+    fireEvent.pointerMove(window, pointer(75));
+    expect(rows[0]).toHaveAttribute('data-dragging', 'true');
+    expect(rows[2]).toHaveAttribute('data-insertion', 'true');
+
+    // Fresh array reference with identical ids -> drag continues
+    rerender(<ReorderHarness externalIds={['a', 'b', 'c']} onMoveSpy={onMove} />);
+    expect(screen.getByTestId('row-a')).toHaveAttribute('data-dragging', 'true');
+    expect(screen.getByTestId('row-c')).toHaveAttribute('data-insertion', 'true');
+
+    fireEvent.pointerUp(window, pointer(75));
+    expect(onMove).toHaveBeenCalledTimes(1);
+    expect(onMove).toHaveBeenCalledWith('a', 2);
+  });
+
   it('scrolls a scrolling list when the pointer is near its bottom or top edge', () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     const onMove = vi.fn();
@@ -359,6 +403,84 @@ describe('useListReorder', () => {
     expect(scrollTop).toBe(atRelease);
   });
 
+  it('does not scroll the page or an outer scroller when the list fits', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    function FittingListHarness({ withInnerScroller }: { withInnerScroller: boolean }) {
+      const [ids] = useState(['a', 'b', 'c']);
+      const reorder = useListReorder({ ids, onMove: vi.fn() });
+      const list = (
+        <ul>
+          {ids.map(id => {
+            const r = reorder.row(id);
+            return (
+              <li key={id} data-testid={`row-${id}`} {...r.rowProps}>
+                <span data-testid={`handle-${id}`} {...r.handleProps}>drag</span>
+                <span>{id}</span>
+              </li>
+            );
+          })}
+        </ul>
+      );
+      return withInnerScroller
+        ? <div data-testid="inner" style={{ overflowY: 'auto' }}>{list}</div>
+        : list;
+    }
+
+    const page = document.documentElement;
+    const savedClientHeight = Object.getOwnPropertyDescriptor(page, 'clientHeight');
+    const savedScrollHeight = Object.getOwnPropertyDescriptor(page, 'scrollHeight');
+    const savedScrollTop = Object.getOwnPropertyDescriptor(page, 'scrollTop');
+    const savedOverflowY = page.style.overflowY;
+    const savedGetRect = page.getBoundingClientRect;
+    let pageScrollTop = 790;
+    page.style.overflowY = 'auto';
+    Object.defineProperty(page, 'clientHeight', { configurable: true, value: 800 });
+    Object.defineProperty(page, 'scrollHeight', { configurable: true, value: 1600 });
+    Object.defineProperty(page, 'scrollTop', {
+      configurable: true,
+      get: () => pageScrollTop,
+      set: (value: number) => { pageScrollTop = Math.max(0, Math.min(800, value)); },
+    });
+    page.getBoundingClientRect = () => ({
+      top: 0, bottom: 800, left: 0, right: 1200, width: 1200, height: 800, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    try {
+      for (const withInnerScroller of [true, false]) {
+        pageScrollTop = 790;
+        const view = render(<FittingListHarness withInnerScroller={withInnerScroller} />);
+        if (withInnerScroller) {
+          const inner = screen.getByTestId('inner');
+          Object.defineProperty(inner, 'clientHeight', { configurable: true, value: 90 });
+          Object.defineProperty(inner, 'scrollHeight', { configurable: true, value: 90 });
+          inner.getBoundingClientRect = () => ({
+            top: 700, bottom: 790, left: 0, right: 200, width: 200, height: 90, x: 0, y: 700, toJSON: () => ({}),
+          });
+        }
+        const rows = ['a', 'b', 'c'].map(id => screen.getByTestId(`row-${id}`));
+        setRowRects(rows, 30, 700);
+
+        const handle = screen.getByTestId('handle-a');
+        fireEvent.pointerDown(handle, pointer(710));
+        fireEvent.pointerMove(window, pointer(795));
+        act(() => { vi.advanceTimersToNextFrame(); });
+        expect(pageScrollTop).toBe(790);
+
+        fireEvent.pointerUp(window, pointer(795));
+        view.unmount();
+      }
+    } finally {
+      page.style.overflowY = savedOverflowY;
+      page.getBoundingClientRect = savedGetRect;
+      if (savedClientHeight) Object.defineProperty(page, 'clientHeight', savedClientHeight);
+      else Reflect.deleteProperty(page, 'clientHeight');
+      if (savedScrollHeight) Object.defineProperty(page, 'scrollHeight', savedScrollHeight);
+      else Reflect.deleteProperty(page, 'scrollHeight');
+      if (savedScrollTop) Object.defineProperty(page, 'scrollTop', savedScrollTop);
+      else Reflect.deleteProperty(page, 'scrollTop');
+    }
+  });
+
   it('moves up and down by button and keeps focus on the same button or opposite when disabled', () => {
     render(<ReorderHarness />);
 
@@ -366,18 +488,15 @@ describe('useListReorder', () => {
     const upB = screen.getByRole('button', { name: 'up b' });
     upB.focus();
     fireEvent.click(upB);
-    expect(screen.getByTestId('moved')).toHaveTextContent('b:1');
     expect(screen.getByRole('button', { name: 'up b' })).toBeDisabled();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'down b' }));
 
     // Move 'b' down to index 1 -> 'down b' still enabled, focus stays on 'down b'
     fireEvent.click(screen.getByRole('button', { name: 'down b' }));
-    expect(screen.getByTestId('moved')).toHaveTextContent('b:2');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'down b' }));
 
     // Move 'b' down to index 2 (last) -> 'down b' becomes disabled, focus moves to 'up b'
     fireEvent.click(screen.getByRole('button', { name: 'down b' }));
-    expect(screen.getByTestId('moved')).toHaveTextContent('b:3');
     expect(screen.getByRole('button', { name: 'down b' })).toBeDisabled();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'up b' }));
   });
@@ -391,7 +510,6 @@ describe('useListReorder', () => {
     checkB.focus();
     fireEvent.keyDown(checkB, { key: 'ArrowUp', altKey: true });
     expect(onMove).toHaveBeenLastCalledWith('b', 0);
-    expect(screen.getByTestId('moved')).toHaveTextContent('b:1');
     expect(document.activeElement).toBe(checkB);
 
     // Alt+ArrowUp at index 0 is a no-op
