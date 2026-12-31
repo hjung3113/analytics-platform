@@ -71,6 +71,7 @@ describe('envelope methods (contract §2.1)', () => {
       trust: null,
       correlationId: 'srv-7',
       message: 'http_429',
+      recovery: { retryable: true },
     });
   });
 
@@ -98,9 +99,9 @@ describe('envelope methods (contract §2.1)', () => {
     ['404', () => new Response('', { status: 404, headers: SERVER_ID }), { outcome: 'error', message: 'http_404', id: 'srv-7', recheck: false }],
     ['413', () => new Response('', { status: 413 }), { outcome: 'error', message: 'http_413', id: 'request', recheck: false }],
     ['422', () => new Response('', { status: 422, headers: SERVER_ID }), { outcome: 'error', message: 'http_422', id: 'srv-7', recheck: false }],
-    ['429', () => new Response('', { status: 429, headers: SERVER_ID }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit' } }],
-    ['429 with Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': '12' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit', retryAfterSeconds: 12 } }],
-    ['429 with invalid Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': 'soon' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit' } }],
+    ['429', () => new Response('', { status: 429, headers: SERVER_ID }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, retryable: true, capacity: { reason: 'rate_limit' } }],
+    ['429 with Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': '12' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, retryable: true, capacity: { reason: 'rate_limit', retryAfterSeconds: 12 } }],
+    ['429 with invalid Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': 'soon' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, retryable: true, capacity: { reason: 'rate_limit' } }],
     ['500', () => new Response('Traceback ...', { status: 500, headers: SERVER_ID }), { outcome: 'error', message: 'http_500', id: 'srv-7', recheck: false }],
     ['502 (Core rejected an invalid upstream envelope)', () => json({ code: 'upstream.unavailable' }, { status: 502, headers: SERVER_ID }), { outcome: 'error', message: 'http_502', id: 'srv-7', recheck: false }],
     ['503 without a retry signal', () => new Response('', { status: 503, headers: SERVER_ID }), { outcome: 'error', message: 'http_503', id: 'srv-7', recheck: false }],

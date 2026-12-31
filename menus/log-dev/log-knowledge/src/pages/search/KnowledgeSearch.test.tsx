@@ -315,7 +315,7 @@ describe('confirmed knowledge search', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '더 보기' }).then(button => { fail = 'declarations_stale: synthetic'; return button; }));
     expect(await screen.findByText(/새로고침하세요/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '검색 다시 시작' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '처음부터 다시 검색' })).toBeNull();
   });
   it('commits text with Enter and offers server suggestions with keyboard access', async () => {
     mount('');
