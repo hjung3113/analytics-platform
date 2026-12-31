@@ -44,7 +44,7 @@ export type RateLimitEpisode<T> = {
   readonly response: MenuQueryResponse<T>;
 };
 
-export type ChunkFailureKind = 'version_changed' | 'too_large' | 'not_found' | 'other';
+export type ChunkFailureKind = 'version_changed' | 'other';
 
 
 export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
@@ -135,12 +135,7 @@ function parseFirstBounds(first: readonly [from: string, to: string]): readonly 
 }
 
 function classifyServerFailure(response: ApiResponse<unknown>): ChunkFailureKind {
-  if (response.outcome === 'too_large') return 'too_large';
-  if (response.outcome === 'error') {
-    if (response.message === CHUNK_VERSION_CHANGED_MESSAGE) return 'version_changed';
-    if (response.message === 'http_404' || response.message === 'not_found') return 'not_found';
-  }
-  return 'other';
+  return response.outcome === 'error' && response.message === CHUNK_VERSION_CHANGED_MESSAGE ? 'version_changed' : 'other';
 }
 
 function isRetryableFailure(failure: ChunkFailureKind | null, response: ApiResponse<unknown>): boolean {

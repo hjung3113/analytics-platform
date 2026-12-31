@@ -43,7 +43,10 @@ export type ProtectedChunksOptions<P extends ChunkTimeParams, T, D> = {
 };
 
 export type ProtectedChunks<D, T> = {
-  /** Reads failed chunks again (`retry()`) or one failed chunk (`retry(key)`). Also the only way out of `denied` for the same access. */
+  /**
+   * Reads failed chunks again (`retry()`) or one failed chunk (`retry(key)`). Also the only way out of `denied` for the same access.
+   * Leaves a failure that would get the same answer (`too_large`, `chunk_version_changed`, `recovery.retryable: false`): offer no button for it.
+   */
   retry: (key?: string) => void;
 } & (
   | { status: 'idle'; missing: readonly QueryMissing[] }

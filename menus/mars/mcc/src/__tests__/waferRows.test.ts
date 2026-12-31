@@ -49,8 +49,6 @@ describe('wafer rows', () => {
   });
 
   it.each([
-    ['not requested', undefined, 'loading'],
-    ['failed', { status: 'failed' as const }, 'links-failed'],
     ['unreadable', ready({ count: 0, columns: {} }), 'links-failed'],
     ['missing visit', ready(links('missing')), 'missing-visit'],
   ])('shows the state of %s links', (_name, read, status) => {

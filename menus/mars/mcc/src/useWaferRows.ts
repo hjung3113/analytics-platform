@@ -5,7 +5,7 @@ import { useEndpointRefreshEpoch, usePlatformSelector, useProtectedChunks, useSc
 import { mcc } from './endpoints';
 import type { MccSummary } from './summary';
 import type { MccChunkPart } from './timelineLayers';
-import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, type WaferChunk, type WaferLinkState } from './waferRows';
+import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, waferChunkState, type WaferChunk, type WaferLinkState } from './waferRows';
 import type { useCompareVisits } from './compare/useCompareReads';
 
 type LinkPart = ProtectedChunkPart<ColumnarRows, ColumnarRows>;
@@ -15,14 +15,6 @@ const emptyPlacements: TimelineRows['placements'] = new Map();
 const emptyFailed: NonNullable<TimelineRows['failed']> = [];
 const emptyChunks: ReadonlyMap<string, WaferLinkState> = new Map();
 const noKeys: readonly string[] = [];
-
-const STATE_BY_STATUS: Record<Exclude<WaferLinkState['status'], 'ready'>, WaferLinkState> = {
-  loading: { status: 'loading' },
-  'visits-failed': { status: 'visits-failed' },
-  'links-failed': { status: 'links-failed' },
-  'missing-visit': { status: 'missing-visit' },
-  denied: { status: 'denied' },
-};
 
 export type WaferSurfaceRead = {
   readonly chunks: ReadonlyMap<string, WaferLinkState>;
@@ -139,14 +131,11 @@ export function useWaferRows(
       return result;
     };
   }, [answer, model]);
-  const join = useCallback((bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
-    if (changed) return STATE_BY_STATUS['links-failed'];
-    if (denied) return STATE_BY_STATUS.denied;
-    if (part?.status === 'failed') return STATE_BY_STATUS['links-failed'];
-    const read = part?.status === 'ready' ? readBodies(bar, part) : STATE_BY_STATUS.loading;
-    // One failure is enough to know that the names cannot be shown: a read still on its way never hides it.
-    return !answer && read.status !== 'links-failed' ? STATE_BY_STATUS[visitUnavailable] : read;
-  }, [readBodies, answer, denied, visitUnavailable]);
+  const join = useCallback((bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean) =>
+    waferChunkState({
+      changed, denied: denied !== undefined, visits: answer ? 'ready' : visitUnavailable,
+      links: part?.status === 'failed' ? 'failed' : part?.status === 'ready' ? () => readBodies(bar, part) : 'loading',
+    }), [readBodies, answer, denied, visitUnavailable]);
   const picture = useMemo(() => {
     const chunks = new Map<string, WaferLinkState>();
     const placements = new Map<string, TimelinePlacement>();
@@ -241,7 +230,7 @@ export function useWaferRows(
     linkRead.retry();
     visits.read.retry();
   };
-  return { ...picture, model, denied, linkParts, versionChanged, readOf, retry, retryWindow, retryAccess };
+  return { ...picture, model, denied, linkParts, readOf, retry, retryWindow, retryAccess };
 }
 
 export function useWaferStart(

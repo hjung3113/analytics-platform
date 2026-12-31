@@ -49,19 +49,17 @@ export function buildWaferRows(answer: MccWaferVisits, lang: Language) {
 }
 
 export type WaferRows = ReturnType<typeof buildWaferRows>;
-type LinksPart = { status: 'ready'; data: ColumnarRows } | { status: 'failed' | 'loading' };
+type LinksPart = { data: ColumnarRows };
 export type WaferLinkState =
   | { status: 'loading' | 'visits-failed' | 'links-failed' | 'missing-visit' | 'denied' }
   | { status: 'ready'; links: MccWaferLinks };
 
-/** Without a visit list, a sound link answer is still `loading`: it waits for the list. */
+/** What a link answer says about the bars of its window. Without a visit list, a sound link answer is still `loading`: it waits for the list. */
 export function readWaferLinks(
   bars: MccLinkBars,
   visits: MccWaferVisits | null,
-  part: LinksPart | undefined,
+  part: LinksPart,
 ): WaferLinkState {
-  if (!part || part.status === 'loading') return { status: 'loading' };
-  if (part.status !== 'ready') return { status: 'links-failed' };
   try {
     const answer = decodeMccWaferLinks(part.data, bars, visits);
     if (answer.kind === 'unjoined') return { status: 'loading' };
@@ -74,7 +72,7 @@ export function readWaferLinks(
 export type WaferChunk = Exclude<WaferLinkState, { status: 'ready' }> |
   { status: 'ready'; links: MccWaferLinks; placement: TimelinePlacement };
 
-export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows, part: LinksPart | undefined): WaferChunk {
+export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows, part: LinksPart): WaferChunk {
   const result = readWaferLinks(bars.chunk, rows.visits, part);
   if (result.status !== 'ready') return result;
   const { links } = result;
@@ -92,6 +90,32 @@ export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows, part
   }
   const { placement } = placeTimelineBars({ ...bars.columns, members: { at, id } }, rows.basis);
   return { status: 'ready', links, placement };
+}
+
+const STATE_BY_STATUS: Record<Exclude<WaferLinkState['status'], 'ready'>, WaferLinkState> = {
+  loading: { status: 'loading' },
+  'visits-failed': { status: 'visits-failed' },
+  'links-failed': { status: 'links-failed' },
+  'missing-visit': { status: 'missing-visit' },
+  denied: { status: 'denied' },
+};
+
+/**
+ * The state of one window for every surface, by one order: changed data, refusal, a link failure, a visit failure, then what is still read.
+ * One failure is enough to know that the names cannot be shown, so a read still on its way never hides it.
+ */
+export function waferChunkState({ changed, denied, visits, links }: {
+  changed: boolean;
+  denied: boolean;
+  visits: 'ready' | 'visits-failed' | 'loading';
+  /** The link window: failed, still read, or a reader of its answer. */
+  links: 'failed' | 'loading' | (() => WaferChunk | WaferLinkState);
+}): WaferChunk | WaferLinkState {
+  if (changed) return STATE_BY_STATUS['links-failed'];
+  if (denied) return STATE_BY_STATUS.denied;
+  if (links === 'failed') return STATE_BY_STATUS['links-failed'];
+  const read = links === 'loading' ? STATE_BY_STATUS.loading : links();
+  return visits !== 'ready' && read.status !== 'links-failed' ? STATE_BY_STATUS[visits] : read;
 }
 
 export type PicturedWaferChunk = { chunk: TimelineChunk; placement: TimelinePlacement };

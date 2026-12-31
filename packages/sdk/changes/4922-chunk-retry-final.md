@@ -1,1 +1,1 @@
-| 다음 릴리스 (#4922) | `@ap/kernel` | `useProtectedChunks`의 `retry()`와 `retry(key)`가 `recovery.retryable`이 `false`인 실패 조각을 다시 요청하지 않는다(`recovery`가 없는 실패는 그대로 다시 읽고, 권한 거부 뒤 전체 `retry()`는 모든 조각을 다시 읽는다). | 바꿀 것이 없다. 화면에서 최종 실패를 따로 걸러 내지 않아도 저장소가 같은 실패를 다시 보내지 않는다. |
+| 다음 릴리스 (#4922) | `@ap/kernel` | `useProtectedChunks`의 `retry()`와 `retry(key)`가 `recovery.retryable`이 `false`인 실패 조각을 다시 요청하지 않는다(`recovery`가 없는 실패는 그대로 다시 읽고, 권한 거부 뒤 전체 `retry()`는 모든 조각을 다시 읽는다). | 실패한 조각마다 다시 읽기 버튼을 두는 화면은 이 실패에서 버튼을 감춘다. 화면에서 최종 실패를 따로 걸러 내지 않아도 저장소가 같은 실패를 다시 보내지 않는다. |

@@ -15,7 +15,7 @@ import { MCC_PERMISSION } from '../permission';
 import type { MccSummary } from '../summary';
 import { useWaferReadIdentity, useWaferRows, useWaferStart } from '../useWaferRows';
 import { useTimelineLayers, type MccChunkPart } from '../timelineLayers';
-import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, waferWords, type WaferChunk, type WaferLinkState, type WaferRows } from '../waferRows';
+import { buildWaferRows, firstWaferInSight, readWaferChunk, readWaferLinks, waferChunkState, waferWords, type WaferRows } from '../waferRows';
 
 const events = [
   'wafer', 'module', 'time', 'bars', 'bars-failed', 'bars-retry', 'visits', 'visits-failed', 'visits-denied',
@@ -133,14 +133,14 @@ function run(seed: number) {
         for (const slot of [0, 1]) {
           if (barReads[slot] !== 'ready') continue;
           const link = linkReads[slot];
-          const part = link === 'ready' || link === 'missing' ? { status: 'ready' as const, data: answer(slot, version, link === 'missing') }
-            : link === 'failed' ? { status: 'failed' as const } : undefined;
           const data = barChunk(slot, version);
           pieces.set(data.chunk.key, { status: 'ready', data, response });
-          const chunkResult = !denied && model ? readWaferChunk(data, model, part) : null;
-          const alone = readWaferLinks(data.chunk, null, part);
-          const result: WaferChunk | WaferLinkState = chunkResult ?? (denied ? { status: 'denied' }
-            : visitRead === 'failed' && alone.status !== 'links-failed' ? { status: 'visits-failed' } : alone);
+          const part = { data: answer(slot, version, link === 'missing') };
+          const result = waferChunkState({
+            changed: false, denied, visits: visitRead === 'ready' ? 'ready' : visitRead === 'failed' ? 'visits-failed' : 'loading',
+            links: link === 'failed' ? 'failed' : link === 'ready' || link === 'missing'
+              ? () => model ? readWaferChunk(data, model, part) : readWaferLinks(data.chunk, null, part) : 'loading',
+          });
           const expected = denied ? 'denied'
             : link === 'failed' ? 'links-failed'
             : visitRead === 'failed' ? 'visits-failed'
@@ -151,12 +151,13 @@ function run(seed: number) {
           if (result.status === 'links-failed' || result.status === 'visits-failed' || result.status === 'missing-visit') {
             failures.push({ from: data.chunk.from, to: data.chunk.to });
           }
-          if (chunkResult?.status === 'ready' && 'bar' in chunkResult.placement) {
-            const rows = Array.from(chunkResult.placement.bar, (bar, index) => [bar, model!.rows[chunkResult.placement.row[index]!]!.id]);
+          if (model && 'placement' in result && 'bar' in result.placement) {
+            const { placement } = result;
+            const rows = Array.from(result.placement.bar, (bar, index) => [bar, model.rows[placement.row[index]!]!.id]);
             const expectedRows = [[0, id('first')], [0, id(slot ? 'second' : 'outside')], [1, id('none')], [2, id('unknown-link')]];
             expect(rows).toEqual(expectedRows);
-            visible.push({ chunk: data.chunk, placement: chunkResult.placement });
-            placements.set(data.chunk.key, chunkResult.placement);
+            visible.push({ chunk: data.chunk, placement });
+            placements.set(data.chunk.key, placement);
           }
           if ((wafer || picked) && expected !== 'ready') {
             expect(waferWords(result, 1, model?.visits ?? null, 'ko')).not.toMatch(/wafer 없음|wafer 연결 모름/u);
