@@ -175,5 +175,6 @@ export { KernelFormSurfaceHost } from './forms/FormSurface';
 export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome, type BatchUndoResult } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
+export { useListReorder, type ListReorder, type ListReorderMove, type ListReorderOptions, type ListReorderRow } from './reorder/useListReorder';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
 export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

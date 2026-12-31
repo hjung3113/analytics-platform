@@ -1,0 +1,49 @@
+# 목록 순서 바꾸기 (`useListReorder`)
+
+`@ap/components`는 순서 있는 `id` 목록을 손잡이 끌기·위/아래 단추·`Alt+ArrowUp`/`Alt+ArrowDown`으로 재배열하는 도메인 없는 훅 `useListReorder`를 공개한다. 표 «컬럼» 팝오버와 `MatrixLevelOrder`가 같은 훅을 쓰고, 메뉴 목록도 그대로 쓸 수 있다.
+
+```tsx
+import { useListReorder } from '@ap/components';
+
+const reorder = useListReorder({
+  ids: items.map(item => item.id),
+  onMove: (id, toIndex) => setItems(prev => moveItem(prev, id, toIndex)),
+});
+
+<ul>
+  {items.map(item => {
+    const row = reorder.row(item.id);
+    return (
+      <li key={item.id} {...row.rowProps} className={row.insertion ? 'border-t border-t-border-control' : undefined}>
+        <span {...row.handleProps} role="presentation" aria-hidden>⋮⋮</span>
+        <span>{item.label}</span>
+        <button type="button" {...row.upProps}>위로</button>
+        <button type="button" {...row.downProps}>아래로</button>
+      </li>
+    );
+  })}
+</ul>;
+<p className="sr-only" aria-live="polite">
+  {reorder.moved ? `${labelOf(reorder.moved.id)}을(를) ${reorder.moved.position}번째로 이동했습니다.` : ''}
+</p>;
+```
+
+## 입력과 반환값
+
+- `useListReorder({ ids, onMove })`:
+  - `ids: readonly string[]`: 순서를 바꿀 수 있는 항목 ID 목록. `ids`에 없는 항목은 단추가 비활성화되고 끌기·키보드 이동 대상에서 빠진다.
+  - `onMove(id, toIndex)`: 확정된 이동을 0 기반 목표 색인 `toIndex`로 한 번 알린다. 핀·묶음·부분집합·저장 순서는 호출자가 맡는다.
+- `row(id): ListReorderRow`:
+  - `dragging`: 해당 행의 손잡이를 잡거나 끄는 동안 `true`.
+  - `insertion`: 끌고 있는 행이 이 행의 자리에 놓일 때 `true`(4px 넘게 움직인 뒤부터, 자기 행에서는 항상 `false`).
+  - `rowProps`: 행 요소에 붙여 끌기 목표 위치 측정과 `Alt+ArrowUp`/`Alt+ArrowDown` 이동을 처리한다. 텍스트 입력 요소 안에서는 키를 가로채지 않는다.
+  - `handleProps`: 끌기 손잡이에 붙인다. 손잡이가 없는 목록(`MatrixLevelOrder` 등)은 쓰지 않아도 된다.
+  - `upProps`·`downProps`: 위/아래 단추에 붙인다(`ref`·`disabled`·`onClick`). 이동 뒤 같은 단추에 초점을 유지하고, 끝에 닿아 비활성화되면 반대 단추로 옮긴다.
+- `moved: ListReorderMove | null`: 마지막 이동 결과 `{ id, index, position }` (`position = index + 1`). 화면 읽기 문구는 호출자가 만든다.
+- `cancel()`: 진행 중인 끌기를 커밋 없이 끝낸다.
+
+## 끌기 규칙
+
+- 주 버튼(`button === 0`)과 시작한 포인터 하나만 따르고, 4px를 넘겨 움직여야 끌기를 시작한다.
+- 스크롤되는 목록 가장자리(32px 안쪽)에 포인터가 닿으면 자동으로 스크롤하며 놓일 자리를 다시 계산한다.
+- 포인터를 놓을 때 한 번만 `onMove`를 부른다. `Escape`, 창 `blur`, 포인터 캡처 상실(`lostpointercapture`), `pointercancel`, 보조 버튼 입력, 손잡이 제거, 또는 끌던 `id`가 `ids`에서 사라지면 커밋 없이 끝낸다.

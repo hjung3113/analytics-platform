@@ -195,6 +195,20 @@ describe('table drag lifetime (#3650)', () => {
     expect(read()).toBeNull();
   });
 
+  it('column reorder ends on Escape without committing the drop or closing the popover', async () => {
+    const f = fixture();
+    render(f.tree());
+    await ready(f);
+    const { handle, row } = await startOrder();
+    fireEvent.pointerMove(handle, pointer(100, 900));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(row).not.toHaveClass('opacity-60');
+    expect(orderRows().some(item => item.classList.contains('border-t-border-control'))).toBe(false);
+    continueOrder(handle);
+    expect(read()).toBeNull();
+  });
+
   it.each(['window blur', 'handle removal', 'preference key change'] as const)('armed group pan ends on %s before capturing', async boundary => {
     const f = fixture();
     const view = render(f.tree());
