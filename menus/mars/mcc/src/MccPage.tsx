@@ -21,7 +21,7 @@ import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
 import {
-  canRetryRead, EMPTY_WAFER_SURFACE_READ, useStableWaferChunks, useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches,
+  EMPTY_WAFER_SURFACE_READ, useStableWaferChunks, useWaferReadIdentity, useWaferRows, useWaferStart, waferTimeTouches,
   type WaferSurfaceRead,
 } from './useWaferRows';
 import { waferAway, waferRowId, waferWords, type WaferLinkState } from './waferRows';
@@ -786,9 +786,7 @@ function MccTimeline({
       return;
     }
     if (!highlightPlaced) setHighlightGeometry(computeInitialHighlightGeometry());
-    if (visits.status === 'visits-failed' && !(visits.read.status === 'error' && visits.read.response.outcome === 'too_large')) {
-      visits.read.retry();
-    }
+    visits.retry?.();
     setFocusHighlightSearch(true);
     setHighlightOpen(true);
   };
@@ -835,15 +833,14 @@ function MccTimeline({
   };
   const accessNotice = <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')} {retryAction(retryComparison)}</p>;
   const visitsTooLarge = visits.read.status === 'error' && visits.read.response.outcome === 'too_large';
-  const visitsRetryable = visits.status === 'visits-failed' && canRetryRead(visits.read.status === 'loading' ? null : visits.read.response);
   const visitsProblem = visits.status !== 'visits-failed' ? 'ok' : visitsTooLarge ? 'too-large' : 'failed';
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
   const noticesOf = (read: WaferSurfaceRead) => {
     const retryFailed = () => {
-      if (visitsRetryable) visits.read.retry();
+      visits.retry?.();
       if (read.retryable.length > 0) wafer.retry(read.retryable);
     };
-    const canRetryFailed = visitsRetryable || read.retryable.length > 0;
+    const canRetryFailed = Boolean(visits.retry) || read.retryable.length > 0;
     const actionOf = {
       denied: { label: m('retryWafer'), run: retryWaferAccess },
       failed: canRetryFailed ? { label: m('retryWafer'), run: retryFailed } : null,

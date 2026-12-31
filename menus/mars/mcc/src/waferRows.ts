@@ -54,11 +54,17 @@ export type WaferLinkState =
   | { status: 'loading' | 'visits-failed' | 'links-failed' | 'missing-visit' | 'denied' }
   | { status: 'ready'; links: MccWaferLinks };
 
-export function readWaferLinks(bars: MccLinkBars, visits: MccWaferVisits, part: LinksPart | undefined): WaferLinkState {
+export function readWaferLinks(
+  bars: MccLinkBars,
+  visits: MccWaferVisits | null,
+  part: LinksPart | undefined,
+  visitUnavailable: 'visits-failed' | 'loading' = 'loading',
+): WaferLinkState {
   if (!part || part.status === 'loading') return { status: 'loading' };
   if (part.status !== 'ready') return { status: 'links-failed' };
   try {
     const answer = decodeMccWaferLinks(part.data, bars, visits);
+    if (answer.kind === 'unjoined') return { status: visitUnavailable };
     return answer.kind === 'links' ? { status: 'ready', links: answer.links } : { status: 'missing-visit' };
   } catch {
     return { status: 'links-failed' };
@@ -68,9 +74,7 @@ export function readWaferLinks(bars: MccLinkBars, visits: MccWaferVisits, part: 
 export type WaferChunk = Exclude<WaferLinkState, { status: 'ready' }> |
   { status: 'ready'; links: MccWaferLinks; placement: TimelinePlacement };
 
-export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows | null, part: LinksPart | undefined,
-  unavailable: 'denied' | 'visits-failed' | 'loading' = 'loading'): WaferChunk {
-  if (!rows) return { status: unavailable };
+export function readWaferChunk(bars: DecodedTimelineChunk, rows: WaferRows, part: LinksPart | undefined): WaferChunk {
   const result = readWaferLinks(bars.chunk, rows.visits, part);
   if (result.status !== 'ready') return result;
   const { links } = result;

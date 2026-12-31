@@ -1912,7 +1912,8 @@ it.each(MCC_MODULE_BASES.flatMap(basis => sourceCases.flatMap(test =>
     const firstOutcome = visitsFirst ? visitOutcome : linkOutcome;
     const firstMessage = firstOutcome === 'forbidden' ? '비교 데이터를 볼 권한이 없습니다.'
       : firstOutcome === 'too_large' ? (visitsFirst ? 'wafer 방문이 너무 많습니다.' : 'wafer 연결이 너무 많습니다.')
-      : firstOutcome === 'error' || (firstOutcome === 'malformed' && visitsFirst) ? 'wafer 연결을 읽지 못했습니다.'
+      : firstOutcome === 'error' || firstOutcome === 'malformed' || (firstOutcome === 'empty' && !visitsFirst)
+        ? 'wafer 연결을 읽지 못했습니다.'
       : 'wafer 연결 확인 중';
     await act(async () => held.get(first)?.());
     await wait(() => seen(firstMessage));
@@ -1937,6 +1938,59 @@ it('keeps a good links answer when only the visits are asked again from Compare'
   const asked = read.mock.calls.map(([req]) => req.endpoint);
   expect(asked.filter(endpoint => endpoint === 'mcc.waferVisits')).toHaveLength(1);
   expect(asked).not.toContain('mcc.waferLinks');
+});
+
+it.each(
+  (['empty', 'malformed', 'error', 'final'] as const).flatMap(linkOutcome =>
+    (['held', 'malformed', 'error', 'final'] as const).map(visitOutcome => [linkOutcome, visitOutcome] as const),
+  ),
+)('classifies and retries %s links with %s visits in Compare', async (linkOutcome, visitOutcome) => {
+  const linksRetryable = linkOutcome !== 'final';
+  const visitsRetryable = visitOutcome === 'malformed' || visitOutcome === 'error';
+  let recovered = false;
+  let visitsAsked = 0;
+  let linksAsked = 0;
+  const read = vi.fn(async (req: Parameters<typeof reply>[0]) => {
+    if (req.endpoint === 'mcc.waferLinks') {
+      linksAsked += 1;
+      if (recovered) return reply(req);
+      if (linkOutcome === 'empty') return { ...accepted(null), outcome: 'empty' as const };
+      if (linkOutcome === 'malformed') return accepted({ count: 1, columns: {} });
+      if (linkOutcome === 'error') return { ...accepted(null), outcome: 'error' as const };
+      return { ...accepted(null), outcome: 'error' as const, recovery: { retryable: false } };
+    }
+    if (req.endpoint === 'mcc.waferVisits') {
+      visitsAsked += 1;
+      if (recovered) return reply(req);
+      if (visitOutcome === 'held') return new Promise<ReturnType<typeof reply>>(() => {});
+      if (visitOutcome === 'malformed') return accepted({ count: 1, columns: {} });
+      if (visitOutcome === 'error') return { ...accepted(null), outcome: 'error' as const };
+      return { ...accepted(null), outcome: 'error' as const, recovery: { retryable: false } };
+    }
+    return reply(req);
+  });
+  load(read, false, to, 'module');
+  await open();
+  await wait(() => {
+    expect(linksAsked).toBeGreaterThanOrEqual(1);
+    expect(visitsAsked).toBeGreaterThanOrEqual(1);
+    seen('wafer 연결을 읽지 못했습니다.');
+  });
+  const expectButton = linksRetryable || visitsRetryable;
+  expect(Boolean(named('다시 시도'))).toBe(expectButton);
+  if (!expectButton) return;
+
+  recovered = true;
+  read.mockClear();
+  click('다시 시도');
+  await wait(() => {
+    const asked = read.mock.calls.map(([req]) => req.endpoint);
+    if (linksRetryable) expect(asked).toContain('mcc.waferLinks');
+    if (visitsRetryable) expect(asked).toContain('mcc.waferVisits');
+  });
+  const asked = read.mock.calls.map(([req]) => req.endpoint);
+  expect(asked.includes('mcc.waferLinks')).toBe(linksRetryable);
+  expect(asked.includes('mcc.waferVisits')).toBe(visitsRetryable);
 });
 
 it('jumps on Module rows after wafer access is retried', async () => {

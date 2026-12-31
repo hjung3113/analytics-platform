@@ -36,11 +36,14 @@ export function useCompareVisits(enabled: boolean, revision: string, identity: s
   }
   const status = read.status === 'denied' ? 'denied' : visits ? 'ready'
     : read.status === 'loading' ? 'loading' : 'visits-failed';
-  return { read, visits, status } as const;
+  const retry = status === 'visits-failed' && canRetryRead(read.status === 'loading' ? null : read.response)
+    ? read.retry
+    : undefined;
+  return { read, visits, status, retry } as const;
 }
 
 export function useCompareSource(
-  source: CompareSource | undefined, { read: visitRead, visits, status: visitStatus }: ReturnType<typeof useCompareVisits>,
+  source: CompareSource | undefined, { read: visitRead, visits, status: visitStatus, retry: retryVisits }: ReturnType<typeof useCompareVisits>,
   wafer: Pick<ReturnType<typeof useWaferRows>, 'denied' | 'readOf' | 'retryWindow'>,
 ) {
   if (wafer.denied) return { status: 'denied', response: wafer.denied } as const;
@@ -57,8 +60,7 @@ export function useCompareSource(
   const linksLost = read.lost.length > 0;
   const visitsFailed = visitStatus === 'visits-failed';
   if (linksLost || visitsFailed) {
-    const visitsRetryable = visitsFailed && canRetryRead(visitRead.status === 'loading' ? null : visitRead.response);
-    return read.retryable.length > 0 || visitsRetryable
+    return read.retryable.length > 0 || Boolean(retryVisits)
       ? { status: 'failed', retry } as const
       : { status: 'failed', retry: undefined } as const;
   }
@@ -68,9 +70,8 @@ export function useCompareSource(
   const { index } = source;
   if (links.state[index] === MCC_LINK_STATE.none) return { status: 'none' } as const;
   if (links.state[index] === MCC_LINK_STATE.unknown) return { status: 'unknown' } as const;
-  // The decoder preserves visit-ID order within a bar.
+  // The decoder preserves visit-ID order within a bar and guarantees at least one visit for every wafer bar.
   const start = at(links.visitOffset, index);
-  if (start === at(links.visitOffset, index + 1)) return { status: 'failed', retry } as const;
   return { status: 'linked', visit: at(visits.visits, at(links.visitOf, start)), barId: source.id } as const;
 }
 

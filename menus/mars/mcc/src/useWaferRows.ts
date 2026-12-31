@@ -127,19 +127,23 @@ export function useWaferRows(
   }
   const answer = denied ? null : visits.visits;
   const model = useMemo(() => enabled && answer ? buildWaferRows(answer, lang) : null, [enabled, answer, lang]);
-  const unavailable = denied ? 'denied' : visits.status === 'visits-failed' ? 'visits-failed' : 'loading';
+  const visitUnavailable = visits.status === 'visits-failed' ? 'visits-failed' : 'loading';
   const join = useMemo(() => {
     const cache = new WeakMap<MccChunkPart, { part: LinkPart; result: WaferChunk | WaferLinkState }>();
     return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
       if (changed) return STATE_BY_STATUS['links-failed'];
-      if (!answer || !part || part.status === 'reading' || part.status === 'waiting') return STATE_BY_STATUS[unavailable];
+      if (denied) return STATE_BY_STATUS.denied;
+      if (part?.status === 'failed') return STATE_BY_STATUS['links-failed'];
+      if (!part || part.status === 'reading' || part.status === 'waiting') return STATE_BY_STATUS.loading;
       const entry = cache.get(bar);
       if (entry?.part === part) return entry.result;
-      const result = model ? readWaferChunk(bar.data, model, part) : readWaferLinks(bar.data.chunk, answer, part);
+      const result = !answer
+        ? readWaferLinks(bar.data.chunk, null, part, visitUnavailable)
+        : model ? readWaferChunk(bar.data, model, part) : readWaferLinks(bar.data.chunk, answer, part);
       cache.set(bar, { part, result });
       return result;
     };
-  }, [answer, model, unavailable]);
+  }, [answer, model, denied, visitUnavailable]);
   const picture = useMemo(() => {
     const chunks = new Map<string, WaferLinkState>();
     const placements = new Map<string, TimelinePlacement>();
@@ -207,13 +211,10 @@ export function useWaferRows(
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.
     const reread: string[] = [];
     for (const key of keys) {
-      if (versionChanged.has(key)) continue;
-      const id = JSON.stringify([identity, key, attempts.get(key) ?? 0]);
       const part = linkParts.get(key);
-      // The Kernel does not ask again for a window over the size limit, and a rebind must not go round that.
       if (part?.status === 'failed') {
-        if (canRetryRead(part.response)) linkRead.retry(id);
-      } else {
+        linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
+      } else if (part?.status === 'ready') {
         reread.push(key);
       }
     }
@@ -227,15 +228,11 @@ export function useWaferRows(
   const retryWindow = (key: string) => {
     const bar = bars?.get(key), part = linkParts.get(key);
     const joined = bar?.status === 'ready' && part?.status === 'ready' ? join(bar, part, false).status : undefined;
-    const { read } = visits;
-    if (joined === 'missing-visit' || (visits.status === 'visits-failed' && canRetryRead(read.status === 'loading' ? null : read.response))) {
-      read.retry();
-    }
+    if (joined === 'missing-visit') visits.read.retry();
+    else visits.retry?.();
     // Only this hook knows that a good answer does not join. Whether a failure may be asked again is the read's own, current state.
     if (joined === 'missing-visit' || joined === 'links-failed') retry([key]);
-    else if (!versionChanged.has(key) && canRetryRead(part?.status === 'failed' ? part.response : null)) {
-      linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
-    }
+    else linkRead.retry(JSON.stringify([identity, key, attempts.get(key) ?? 0]));
   };
   const retryAccess = () => {
     linkRead.retry();
