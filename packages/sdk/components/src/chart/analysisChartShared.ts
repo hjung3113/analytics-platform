@@ -37,7 +37,7 @@ export type KindProjection = {
   numericColumns?: readonly number[];
   /** Columns of unbounded free text (outlier lists, status reasons): the table view lets them wrap instead of widening the table. */
   wrapColumns?: readonly number[];
-  legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
+  legend: { label: string; color: ThemeColorToken | { resolved: string }; soft?: boolean; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
   /** The value axes whose name says a unit, the one of the chart's unit first. Absent = none, so the unit goes to the legend row. */
   unitAxes?: () => UnitAxis[];

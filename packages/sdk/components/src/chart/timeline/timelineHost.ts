@@ -18,7 +18,7 @@ export type TimelineFrame = { view: [number, number]; /** Width of the row names
 /** A tick of the time axis. */
 export type AxisTick = { time: number; text: string };
 export type TimelineElements = {
-  root: HTMLElement; scroll: HTMLDivElement; canvas: HTMLCanvasElement; overlay: HTMLCanvasElement; axis: HTMLCanvasElement;
+  root: HTMLElement; plotBox?: HTMLElement; scroll: HTMLDivElement; canvas: HTMLCanvasElement; overlay: HTMLCanvasElement; axis: HTMLCanvasElement;
   spacer: HTMLDivElement; tooltip: HTMLDivElement;
 };
 /** The opt-in range brush (#1860). While `mode` is on, a drag picks a time range instead of panning. */

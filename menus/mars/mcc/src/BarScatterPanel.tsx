@@ -98,13 +98,14 @@ export const BarScatterPanel = memo(function BarScatterPanel({
       };
     });
     const groups = paint.palette.flatMap((entry, i) =>
-      used.has(i) ? [{ id: String(i), label: entry.label, color: entry.colorToken }] : [],
+      used.has(i) ? [{ id: String(i), label: entry.label, color: entry.colorToken, ...(entry.soft && { soft: true }) }] : [],
     );
     return {
       kind: 'scatter',
       xType: 'time',
       density: 'quiet',
       timeView: view,
+      xTitle: false,
       xLabel: m('barListColStart'),
       yLabel: m('barListColLength'),
       points,
@@ -159,7 +160,7 @@ export const BarScatterPanel = memo(function BarScatterPanel({
         unit={m('secondsUnit')}
         trust={null}
         showSelectionSummary={false}
-        legendCaption={<span role="status" className="tabular-nums">{caption}</span>}
+        legendCaption={<span role="status" title={caption} className="block truncate tabular-nums">{caption}</span>}
         spec={spec}
       />
     </div>

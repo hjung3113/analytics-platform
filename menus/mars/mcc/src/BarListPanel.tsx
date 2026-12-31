@@ -157,12 +157,12 @@ export const BarListPanel = memo(function BarListPanel({
   );
 
   const columns = useMemo<PlatformColumn<BarListRow>[]>(() => [
-    { id: 'start', header: m('barListColStart'), size: 128, value: row => row.startMs, cell: row => row.startText },
-    { id: 'module', header: m('barListColModule'), size: 104 },
-    { id: 'motion', header: m('barListColMotion'), size: 148 },
-    { id: 'length', header: m('barListColLength'), size: 120, align: 'right', value: row => row.durationMs, cell: row => row.durationText },
-    { id: 'wafer', header: m('barListColWafer'), size: 120, isCellEmpty: row => row.waferEmpty },
-    { id: 'lot', header: m('barListColLot'), size: 100, isCellEmpty: row => row.lotEmpty },
+    { id: 'start', header: m('barListColStart'), size: 128, cellKind: 'instant-seconds', value: row => row.startMs, cell: row => row.startText },
+    { id: 'module', header: m('barListColModule'), size: 104, cellKind: 'longText' },
+    { id: 'motion', header: m('barListColMotion'), size: 148, cellKind: 'longText' },
+    { id: 'length', header: m('barListColLength'), size: 120, align: 'right', value: row => row.durationMs, cell: row => <span className="min-w-0 truncate tabular">{row.durationText}</span> },
+    { id: 'wafer', header: m('barListColWafer'), size: 120, cellKind: 'longText', isCellEmpty: row => row.waferEmpty, cell: row => <span className="min-w-0 truncate">{row.wafer}</span> },
+    { id: 'lot', header: m('barListColLot'), size: 100, cellKind: 'longText', isCellEmpty: row => row.lotEmpty, cell: row => <span className="min-w-0 truncate">{row.lot}</span> },
   ], [m]);
 
   const rows = useMemo<BarListRow[]>(() => {

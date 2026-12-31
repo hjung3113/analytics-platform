@@ -483,3 +483,52 @@ it.each<ChartSpec>([
   click(0, 0); expect(checkbox).not.toBeChecked();
   expect(selection()).toHaveTextContent('선택 없음');
 });
+
+it('omits the x-axis title and tightens grid when scatter sets xTitle: false while keeping xLabel in tooltip and table', async () => {
+  const user = userEvent.setup();
+  mount({ ...scatter, xLabel: '시작', xTitle: false });
+  await screen.findByRole('img');
+  const option = plot.option as { xAxis: { name?: string }; grid: { top?: number; bottom?: number }; tooltip?: { formatter?: (p: unknown) => string } };
+  expect(option.xAxis.name).toBe('');
+  expect(option.grid.top).toBe(24);
+  expect(option.grid.bottom).toBe(24);
+  const tip = option.tooltip?.formatter?.({ seriesIndex: 0, dataIndex: 0 });
+  expect(tip).toContain('시작');
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(screen.getByRole('columnheader', { name: /시작/ })).toBeInTheDocument();
+});
+
+it('lets legendCaption use free width without max-w-56 and exposes full text via title', async () => {
+  const full = '23:45:17–23:51:15의 1,516건 · 구간 전 시작 12건 제외';
+  render(<I18nProvider><AnalysisChart chartId="cap" title="Scatter" unit="s" chrome="standard" legendCaption={full} spec={scatter} /></I18nProvider>);
+  await screen.findByRole('img');
+  const captionEl = screen.getByText(full);
+  expect(captionEl.className).not.toContain('max-w-56');
+  expect(captionEl.className).toContain('truncate');
+  expect(captionEl).toHaveAttribute('title', full);
+});
+
+it('paints soft scatter groups with the timeline soft shade in both legend and canvas', async () => {
+  mount({
+    kind: 'scatter', xUnit: 's', xLabel: '시작', yLabel: '길이',
+    groups: [
+      { id: 'pump', label: 'Pumping', color: 'chart-series-3' },
+      { id: 'vent', label: 'Vent', color: 'chart-series-3', soft: true },
+    ],
+    points: [
+      { id: 'p1', x: 1, y: 10, group: 'pump' },
+      { id: 'p2', x: 2, y: 20, group: 'vent' },
+    ],
+  });
+  await screen.findByRole('img');
+  const option = plot.option as { series: { data: { itemStyle: { color: string } }[] }[] };
+  const pumpColor = option.series[0]?.data[0]?.itemStyle.color;
+  const ventColor = option.series[1]?.data[0]?.itemStyle.color;
+  expect(pumpColor).toBeTruthy();
+  expect(ventColor).toBeTruthy();
+  expect(ventColor).not.toBe(pumpColor);
+  const legend = screen.getByRole('list', { name: '범례' });
+  const pumpSwatch = within(legend).getByText('Pumping').querySelector('circle');
+  const ventSwatch = within(legend).getByText('Vent').querySelector('circle');
+  expect(ventSwatch?.getAttribute('fill')).not.toBe(pumpSwatch?.getAttribute('fill'));
+});

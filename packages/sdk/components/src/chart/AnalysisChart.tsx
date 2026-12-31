@@ -1,5 +1,6 @@
+import { createPortal } from 'react-dom';
 import { usePanelPreview } from '../workspace/panelPreview';
-import { useDockChartHead } from '../dock/DockChartHead';
+import { DockChartToolbarWidth, useDockChartHead } from '../dock/DockChartHead';
 import { ChartGestureHint, ChartInteractionToolbar, useChartGestureHint } from './ChartInteractionToolbar';
 import { fillChosen, fillPart, fittedTable, usePanelFit } from './usePanelFit';
 import { chartToolVariant, type ChartChromeOptions } from './chartChrome';
@@ -139,12 +140,14 @@ export type ScatterSpec = ChartReferenceOptions & {
   kind: 'scatter'; points: ScatterPoint[]; xUnit: string; xLabel: string; yLabel: string;
   /** Display text for a non-null y reading, without its unit. The x reading and the bounds keep the chart's own digits; status and CSV stay raw. */
   valueFormat?: (v: number) => string;
+  /** False leaves out the title of the x axis, where a chart above says it already; the plot gets its line. Tooltip, table and CSV keep the label. */
+  xTitle?: false;
   selectedId?: string | null;
   /** Selection only, separate from Details. Clicking a point reports its id; Reset reports null. */
   onSelectedChange?: (id: string | null) => void;
   /** Opt-in calmer dense scatter; table, CSV and summary remain unchanged. */
   density?: 'default' | 'quiet';
-  groups?: { id: string; label: string; color?: ThemeColorToken }[];
+  groups?: { id: string; label: string; color?: ThemeColorToken; soft?: boolean }[];
   referenceLines?: { axis: 'x' | 'y'; value: number; label: string }[];
   onPointClick?: (id: string) => void;
   xCategories?: {
@@ -858,7 +861,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     </>} />;
   const emptyBody = empty ? (p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? m('chartNoData')}</p>) : null;
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
-  useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: false });
+  // A scatter alone in its panel gives its tools to the head of the panel, as a Chart Frame does.
+  const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: spec.kind === 'scatter' && chrome === 'standard' });
   if (!rendered) return null;
   /** zrender keeps its last hovered cell when the pointer leaves the canvas, so a return to that cell sends `mousemove` and no `mouseover` (#4531). */
   const hoverCell = (params: PlotEvent, instance: ECharts) => {
@@ -885,9 +889,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     changeSelection(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
   };
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
-  const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
+  const categoryToolbar = !topN && <ChartInteractionToolbar {...(dockHead?.toolbar && { dockToolsRevealed: true, dockMaximize: <div ref={setDockMaximize} className="flex empty:hidden" />, dockLayoutActions })} chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={extraSummaryHints} metricVersion={p.metricVersion}
+    heading={dockHead?.toolbar ? null : <ChartHeading titleId={titleId} title={p.title} description={p.description} hints={extraSummaryHints} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
     brush={brushable && <Button type="button" size={toolbarButtonSize} variant={chartToolVariant(compactChrome, brushMode)}
       aria-label={m('chartBrush')} title={m('chartBrush')} aria-pressed={brushMode} onClick={() => setBrushMode(!brushMode)}><BrushIcon className="size-3.5" aria-hidden />{!compactChrome && <span className="t-chart-tool">{m('chartBrush')}</span>}</Button>}
@@ -909,7 +913,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
-      </> : <>{categoryToolbar}
+      </> : <>{dockHead?.toolbar ? <><h2 id={titleId} className="sr-only">{p.title}</h2>{createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{categoryToolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}</> : categoryToolbar}
         {hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </>}

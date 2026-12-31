@@ -58,8 +58,11 @@ export function rowMemberIds(node: FreeNode, arrivingTabs?: ReadonlySet<string>)
 }
 
 export function sharedDeclaration(node: FreeNode, declarations: readonly SharedRow[] = []): SharedRow | undefined {
-  const ids = rowMemberIds(node);
-  return ids.length ? declarations.find(({ panels }) => ids.every((id) => panels.includes(id))) : undefined;
+  const rowIds = rowMemberIds(node);
+  return declarations.find(({ panels, as }) => {
+    if (as === 'tabs') return node.type === 'group' && node.panels.length > 0 && node.panels.every(id => panels.includes(id));
+    return rowIds.length > 0 && rowIds.every(id => panels.includes(id));
+  });
 }
 
 /** One member per track holding a declared panel or a panel split from it. */

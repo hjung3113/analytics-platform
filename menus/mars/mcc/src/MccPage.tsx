@@ -1049,7 +1049,7 @@ function MccTimeline({
             </Suspense>,
       },
       bars: {
-        title: MCC_MESSAGES.barListTitle, placement: { below: 45 },
+        title: MCC_MESSAGES.barListTitle, placement: { row: 'range', as: 'tabs', below: 45 },
         render: () => rangeBars && <BarListPanel
           result={rangeBars}
           hasRange={settledRange !== null}
@@ -1067,7 +1067,7 @@ function MccTimeline({
         />,
       },
       scatter: {
-        title: MCC_MESSAGES.scatterTitle, placement: { below: 45 },
+        title: MCC_MESSAGES.scatterTitle, placement: { row: 'range', as: 'tabs', below: 45 },
         render: () => rangeBars && <BarScatterPanel
           result={rangeBars}
           hasRange={settledRange !== null}

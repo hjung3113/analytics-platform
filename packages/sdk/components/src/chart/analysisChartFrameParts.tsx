@@ -118,7 +118,7 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
     // eslint-disable-next-line shadcn/no-inline-styles -- the height of the lines that the panel has room for
     style={cut && (side ? { maxHeight: 'none' } : { height: cut.height, maxHeight: 'none' })}>
     {legend}
-    {caption && <span className="min-w-0 max-w-56 truncate text-text-muted" title={typeof caption === 'string' ? caption : undefined}>{caption}</span>}
+    {caption && <span className="min-w-0 max-w-full truncate text-text-muted" title={typeof caption === 'string' ? caption : undefined}>{caption}</span>}
     {cut && <ChartOverflowPopover label={m('chartLegend')} trigger={
       <button type="button" {...fillPart('more')} aria-label={m('chartLegendMore', { count: cut.hidden })}
         className="absolute flex items-center rounded border border-border-control px-1 text-xs leading-none text-text-secondary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"

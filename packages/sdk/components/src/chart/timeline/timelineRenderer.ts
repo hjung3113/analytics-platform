@@ -147,7 +147,7 @@ export type TimelineState = {
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
 export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, initialView: TimelineView) {
   let handle = initialView, view = storeOf(handle);
-  let state = first; const { root, scroll, spacer, canvas } = elements;
+  let state = first; const { root, plotBox, scroll, spacer, canvas } = elements;
   let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? handle.get() : view.initialFor(handle);
   /** How far, in rows, the top of the view stands under the top of its row. */
   let topPart = 0, wanted: string | null = null;
@@ -1010,7 +1010,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function readPlot() {
     if (!scroll.isConnected || !canvas.isConnected) return null;
-    const outer = scroll.getBoundingClientRect();
+    const frame = plotBox?.isConnected ? plotBox.getBoundingClientRect() : null;
+    const outer = frame && frame.width > 0 ? frame : scroll.getBoundingClientRect();
     const inner = canvas.getBoundingClientRect();
     if (outer.width <= 0) return null;
     return { boxLeft: outer.left, boxWidth: outer.width, plotLeft: inner.left + host.plotGutter(), plotWidth: host.plotWidth(), ...(markRaster && { raster: markRaster }) };

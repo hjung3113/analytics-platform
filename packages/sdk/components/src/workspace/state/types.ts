@@ -72,7 +72,7 @@ export type PanelWorkspaceLayout =
 
 export type WorkspacePreset = { id: string; layout: PanelWorkspaceLayout };
 export type WorkspacePanelSplit = { before: string; share: number } | { below: number };
-export type SharedRow = { id: string; panels: readonly string[] };
+export type SharedRow = { id: string; panels: readonly string[]; as?: 'tabs' };
 
 export type WorkspaceSpec = {
   panelIds: readonly string[];

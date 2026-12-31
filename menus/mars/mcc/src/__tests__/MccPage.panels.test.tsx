@@ -73,6 +73,7 @@ type FixtureMode = {
   refuseLinks?: boolean;
   overLimit?: boolean;
   gapChunk?: number;
+  multiWafer?: boolean;
   version?: string;
   onQuery?: (req: Parameters<PlatformAdapter['menuQuery']>[0]) => void;
 };
@@ -141,9 +142,15 @@ function makeFixture(mode: FixtureMode = {}): PlatformAdapter['menuQuery'] {
 
     if (req.endpoint === 'mcc.waferVisits') {
       if (mode.refuseLinks) return answer('forbidden', null);
-      const visits: MccWaferVisitRow[] = [
-        { visitId: 'v-1', waferName: 'W-SYN-01', lotId: 'L-SYN-1', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
-      ];
+      const visits: MccWaferVisitRow[] = mode.multiWafer
+        ? [
+          { visitId: 'v-1', waferName: 'WF-2DF4EBA4', lotId: 'LOT-83A1687A', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
+          { visitId: 'v-2', waferName: 'WF-834E4702', lotId: 'LOT-82A166F7', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
+          { visitId: 'v-3', waferName: 'WF-991C3011', lotId: 'LOT-83A1687A', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
+        ]
+        : [
+          { visitId: 'v-1', waferName: 'W-SYN-01', lotId: 'L-SYN-1', enteredAt: wallClockEpochMs(FROM), enteredState: 'known', leftAt: wallClockEpochMs(TO), leftState: 'known' },
+        ];
       return good(packColumnarRows(visits, { dictionary: MCC_WAFER_VISITS_DICTIONARY }));
     }
 
@@ -160,11 +167,19 @@ function makeFixture(mode: FixtureMode = {}): PlatformAdapter['menuQuery'] {
         }));
         return good(packColumnarRows(links, { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
       }
-      const links: MccWaferLinkRow[] = [
-        { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-1' },
-        { barId: `b-${idx}-1`, state: 'none', visitId: null },
-        { barId: `b-${idx}-2`, state: 'unknown', visitId: null },
-      ];
+      const links: MccWaferLinkRow[] = mode.multiWafer
+        ? [
+          { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-1' },
+          { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-2' },
+          { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-3' },
+          { barId: `b-${idx}-1`, state: 'none', visitId: null },
+          { barId: `b-${idx}-2`, state: 'unknown', visitId: null },
+        ]
+        : [
+          { barId: `b-${idx}-0`, state: 'wafer', visitId: 'v-1' },
+          { barId: `b-${idx}-1`, state: 'none', visitId: null },
+          { barId: `b-${idx}-2`, state: 'unknown', visitId: null },
+        ];
       return good(packColumnarRows(links, { dictionary: MCC_WAFER_LINKS_DICTIONARY }));
     }
 
@@ -621,5 +636,75 @@ describe('MCC range panels — specific contracts', () => {
       expect(scatterRegion()).not.toBeNull();
     });
     expect(scatterRegion()!.querySelector('section[aria-label="선택 요약"]')).toBeNull();
+  });
+
+  const useDesktopViewport = () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const h = this.getAttribute('role') === 'row' ? 32 : 700;
+      return new DOMRect(0, 0, 1200, h);
+    });
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly cb: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.cb([{ target, contentRect: new DOMRect(0, 0, 1200, 700) } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+  };
+
+  it('places BarList and BarScatter as tabs in one row below while keeping the timeline share', async () => {
+    useDesktopViewport();
+    load(makeFixture(), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await openPanel('산점도');
+    await wait(() => {
+      const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+      const timelineTab = tabs.find(el => el.textContent?.includes('Motion 시간선'));
+      const listTab = tabs.find(el => el.textContent?.includes('막대 목록'));
+      const scatterTab = tabs.find(el => el.textContent?.includes('산점도'));
+      expect(timelineTab).toBeTruthy();
+      expect(listTab).toBeTruthy();
+      expect(scatterTab).toBeTruthy();
+      expect(listTab!.closest('.dv-tabs-container')).toBe(scatterTab!.closest('.dv-tabs-container'));
+      expect(timelineTab!.closest('.dv-tabs-container')).not.toBe(listTab!.closest('.dv-tabs-container'));
+    });
+    const rowSeparators = [...host.querySelectorAll<HTMLElement>('[role="separator"]')]
+      .filter(el => el.getAttribute('aria-label')?.endsWith('사이 높이'));
+    expect(rowSeparators).toHaveLength(1);
+    expect(rowSeparators[0]!.getAttribute('aria-valuenow')).toBe('55');
+  });
+
+  it('places the scatter tools in the panel head rather than a second toolbar row', async () => {
+    useDesktopViewport();
+    load(makeFixture(), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('산점도');
+    await wait(() => {
+      expect(scatterRegion()).not.toBeNull();
+      expect(scatterRegion()!.querySelector('[role="toolbar"]')).toBeNull();
+    });
+    const scatterTab = [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(el => el.textContent?.includes('산점도'));
+    const head = scatterTab?.closest('.dv-tabs-and-actions-container');
+    expect(head?.querySelector('[data-dock-chart-head] [role="toolbar"]')).not.toBeNull();
+  });
+
+  it('renders list rows on one line with truncation when a bar carries several wafers and lots', async () => {
+    load(makeFixture({ multiWafer: true }), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      expect(listRegion()?.textContent).toContain('WF-2DF4EBA4');
+      expect(listRegion()?.textContent).toContain('LOT-82A166F7');
+    });
+    const row = listRegion()!.querySelector<HTMLElement>('[role="row"][data-row-id="b-1-0"]')!;
+    for (const col of ['module', 'motion', 'wafer', 'lot']) {
+      const cell = row.querySelector<HTMLElement>(`[data-column="${col}"]`);
+      const span = cell?.querySelector('span');
+      expect(span?.className, `${col} cell span`).toContain('truncate');
+    }
+    const startCell = row.querySelector<HTMLElement>('[data-column="start"]');
+    expect(startCell?.className).toContain('whitespace-nowrap');
   });
 });

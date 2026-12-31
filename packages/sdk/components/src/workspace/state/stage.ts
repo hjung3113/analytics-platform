@@ -24,9 +24,10 @@ function rowShare(id: string, spec: WorkspaceSpec): Share {
   return split && 'below' in split ? { ofBranch: split.below } : { ofBranch: FULL / 2 };
 }
 
-function sharedNode(ids: string[], widths: Record<string, number> | undefined): StackRow['node'] {
+function sharedNode(ids: string[], widths: Record<string, number> | undefined, as?: SharedRow['as']): StackRow['node'] {
   const [first] = ids;
   if (ids.length === 1 && first !== undefined) return singleGroup(first);
+  if (as === 'tabs' && first !== undefined) return { type: 'group', panels: ids, active: first };
   const weights = ids.map((id) => widths?.[id] ?? Math.floor(FULL / ids.length));
   return {
     type: 'branch', dir: 'row',
@@ -64,7 +65,18 @@ function applySharedArrival(
     const panels = panelOrder(node);
     return panels.some(id => protectedIds.has(id)) && panels.some(id => memberIds.includes(id));
   });
-  const node = sharedNode(ids, memory?.widths);
+  if (declaration.as === 'tabs' && old && old.node.type === 'group') {
+    const existingGroup = old.node;
+    const added = memberIds.filter(id => arrivals.includes(id) && !existingGroup.panels.includes(id));
+    const last = added.at(-1);
+    if (last === undefined) return { layout, reserved };
+    const group: StackRow['node'] = { type: 'group', panels: [...existingGroup.panels, ...added], active: last };
+    const next: Layout = layout.mode === 'stack'
+      ? { mode: 'stack', rows: layout.rows.map((row, at) => at === matching ? { ...row, node: group } : row) }
+      : { mode: 'fit', root: isColumn(layout.root) ? { ...layout.root, children: layout.root.children.map((child, at) => at === matching ? group : child) } : group };
+    return { layout: next, reserved };
+  }
+  const node = sharedNode(ids, memory?.widths, declaration.as);
   const without = old ? removePanels(layout, new Set(existing)).layout : layout;
   // The saved layout can hold nothing but this row's members, and the arriving primary must still be placed.
   if (!without) return { layout: layout.mode === 'fit' ? { mode: 'fit', root: node }
@@ -75,8 +87,9 @@ function applySharedArrival(
   const at = beforeOrdinary
     ? indexAfter(layoutRows(without), predecessorIds, spec)
     : matching >= 0 ? matching : layoutRows(without).length;
+  const declared = declaredShare(declaration, spec);
   const size = sizeOf((reserved ? answerRow({ node: singleGroup(spec.primaryId) }, NEW_ROW_HEIGHT, ctx) : old) ?? {});
-  return { layout: insert(without, node, { rowAt: at, ...size }, memory?.share ? { exact: memory.share } : half).layout, reserved };
+  return { layout: insert(without, node, { rowAt: at, ...size }, memory?.share ? { exact: memory.share } : declared ? { ofBranch: declared.w } : half).layout, reserved };
 }
 
 /**
@@ -88,6 +101,14 @@ function joinSharedRow(layout: Layout, declaration: SharedRow, arrivals: readonl
   const index = rows.findIndex(({ node }) => sharedDeclaration(node, [declaration]) && panelOrder(node).some(id => placed.has(id)));
   const old = rows[index]?.node;
   if (!old) return undefined;
+  if (declaration.as === 'tabs' && old.type === 'group') {
+    const added = declaration.panels.filter(id => arrivals.includes(id) && !old.panels.includes(id));
+    const last = added.at(-1);
+    if (last === undefined) return layout;
+    const node: StackRow['node'] = { type: 'group', panels: [...old.panels, ...added], active: last };
+    if (layout.mode === 'stack') return { mode: 'stack', rows: layout.rows.map((row, at) => at === index ? { ...row, node } : row) };
+    return { mode: 'fit', root: isColumn(layout.root) ? { ...layout.root, children: layout.root.children.map((child, at) => at === index ? node : child) } : node };
+  }
   const tracks = old.type === 'branch' ? old.children.map((node, at) => ({ node, weight: itemAt(old.sizes, at) })) : [{ node: old, weight: FULL }];
   const weight = Math.max(1, Math.round(sumWeights(tracks.map(track => track.weight)) / tracks.length));
   for (const id of declaration.panels.filter(panelId => arrivals.includes(panelId))) {
@@ -106,7 +127,13 @@ function gcd(left: bigint, right: bigint): bigint {
   return left;
 }
 
-function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state: WorkspaceState): Layout {
+/** The share a member declares with `{ below }`: what a shared row starts with before anybody dragged it. */
+function declaredShare({ panels }: SharedRow, spec: WorkspaceSpec) {
+  for (const id of panels) { const split = spec.panelSplits?.[id]; if (split && 'below' in split) return { w: split.below, of: FULL }; }
+  return undefined;
+}
+
+function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state: WorkspaceState, spec: WorkspaceSpec): Layout {
   if (layout.mode !== 'fit' || !isColumn(layout.root)) return layout;
   const { root } = layout;
   const ordered = declarations.flatMap(declaration => root.children.flatMap((node, index) =>
@@ -123,7 +150,7 @@ function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state
   if (!base.length) return layout;
 
   const fractions = ordered.map(({ node, declaration }) => ({
-    node, share: state.sharedRows?.[declaration.id]?.share ?? { w: 1, of: root.children.length },
+    node, share: state.sharedRows?.[declaration.id]?.share ?? declaredShare(declaration, spec) ?? { w: 1, of: root.children.length },
   }));
   const denominator = fractions.reduce((total, { share: { of } }) => total / gcd(total, BigInt(of)) * BigInt(of), 1n);
   const declared = fractions.map(({ node, share: { w, of } }) => ({ node, weight: BigInt(w) * (denominator / BigInt(of)) }));
@@ -393,7 +420,7 @@ export function reconcileStage(
 
   if (fittedSharedArrival && sharedRows.length > 1) {
     const declarations = sharedRows.filter(({ panels }) => !panels.some(id => restored.has(id) || marked?.includes(id) || placed.has(id)));
-    layout = fitSharedRows(layout, declarations, state);
+    layout = fitSharedRows(layout, declarations, state, spec);
   }
   // Settle row lineage before the split pass. Ordinary tabs can preserve a row's membership,
   // but cannot be split anchors in the same transition (C4).
