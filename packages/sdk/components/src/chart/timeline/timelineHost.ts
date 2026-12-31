@@ -648,8 +648,12 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
   }
   function finishDrag(held: Drag, event: PointerEvent) {
     if (held.moved && held.gesture === 'range.pick') {
-      if (held.snap) pick(held.snap.release(event.clientX, event.clientY, isPlainAlt(event)));
-      else pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      if (held.snap) {
+        const range = held.snap.release(event.clientX, event.clientY, isPlainAlt(event));
+        if (range) pick(range);
+      } else {
+        pick([held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft)]);
+      }
     } else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (held.moved && event.type === 'pointerup') brush.onSelect(held.time, timeAt(scene.pixelPlot ? held.on : canvas, event.clientX, held.view, held.plotWidth, held.plotLeft));
@@ -680,8 +684,16 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
       held.snap.end();
       held.snap = undefined;
     }
-    inspectSoon();
-    if (brushDraft || hadSnap) { brushDraft = null; schedule(false); }
+    if (!destroyed) inspectSoon();
+    if (brushDraft || hadSnap) {
+      brushDraft = null;
+      if (destroyed) {
+        overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+        overlay.hidden = true;
+      } else {
+        schedule(false);
+      }
+    }
     if (analysis) {
       hand?.cancel();
       hand = undefined;
@@ -762,10 +774,12 @@ export function createTimelineHost<H = string, S = unknown>({ root, canvas, over
     savedTime: () => savedTime,
     /** Whether a drag is under way. */
     dragging: () => drag !== null,
+    /** Whether a snap session is active. */
+    snapping: () => drag?.snap !== undefined,
     showAll: () => setView(null),
     setBrush(next: TimelineBrush | null) {
       const last = brush; brush = next;
-      if (!brush?.mode && drag?.gesture !== 'range.pick') brushDraft = null;
+      if (!brush?.mode && !drag?.snap) brushDraft = null;
       if (last?.mode !== brush?.mode || last?.range?.[0] !== brush?.range?.[0] || last?.range?.[1] !== brush?.range?.[1]) schedule(false);
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */

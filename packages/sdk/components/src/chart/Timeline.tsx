@@ -469,7 +469,6 @@ export function Timeline(props: TimelineProps) {
   const [paletteColors, setPaletteColors] = useState<readonly (string | undefined)[]>([]);
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, rangeSnap: props.rangeSnap,
-    snapLabels: { start: m('chartStart'), end: m('chartEnd') },
     overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPaletteColors: paint.palette.some(entry => entry.colorVariable) ? setPaletteColors : undefined,
     barLabels: props.barLabels, barLabelFont, keepSelectedRowOnResize: props.keepSelectedRowOnResize,
@@ -498,7 +497,11 @@ export function Timeline(props: TimelineProps) {
     },
     onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
-  const handOver = (): TimelineState => props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+  const handOver = (): TimelineState => {
+    const snapLabels = props.rangeSnap || engine.current?.snapping() ? { start: m('chartStart'), end: m('chartEnd') } : undefined;
+    const next = snapLabels ? { ...state, snapLabels } : state;
+    return props.plotNote && publishPlotNote ? { ...next, plotNote: { read: props.plotNote, publish: publishPlotNote } } : next;
+  };
   // One rule for the words the renderer writes or answers with: a commit that changes them draws at once, so the picture never speaks for rows
   // that are gone. Anything else waits for the next frame. A renderer of another view ends here for the same reason.
   useLayoutEffect(() => {

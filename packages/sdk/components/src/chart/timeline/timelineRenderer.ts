@@ -15,7 +15,7 @@ import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd
 import { placeSnapTags, type SnapPoint, type SnapTagInput } from './timelineRangeSnap';
 import { markStep, roundMark } from './timelineMark';
 import { findBars, nearestBarEdge, placedRows, placesOf, type BarPlaces, type TimelineBar, type TimelineBarEdge, type TimelineLayout } from './timelineLayout';
-import { barAtColumn, barBox, barsAtColumn, barSpan, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
+import { barAtColumn, barBox, barsAtColumn, drawStrip, edgeOwned, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
@@ -163,12 +163,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** What the frame on screen was drawn from: hits, texts and heading boxes read it. */
   type DrawnHeading = { id: string; top: number; bottom: number; whole: string; short: string; folded: boolean };
-  let drawn: {
+  type DrawnPicture = {
     revision: TimelineData['revision']; layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; raster: NonNullable<TimelineFrame['raster']>;
     exact?: Strip; window?: WindowPicture;
     emptyTimes: TimelineState['emptyTimes']; rowValues: TimelineState['rowValues'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[];
-  } | null = null;
+  };
+  let drawn: DrawnPicture | null = null;
   let drawnHeadings: DrawnHeading[] = [];
   let restingNames: { row: number; text: string; top: number; bottom: number }[] = [];
   const values = createRowValueColumn();
@@ -180,7 +181,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   type LiveSnap = RangeSnapTarget & { liveRow: number };
   let snapAnchor: RangeSnapTarget | null = null;
   let snapMoving: RangeSnapTarget | null = null;
-  let snapCache: { layout: TimelineLayout; entries: WeakMap<RangeSnapTarget, LiveSnap | null> } | null = null;
+  let snapCache: { drawn: DrawnPicture; entries: WeakMap<RangeSnapTarget, LiveSnap | null> } | null = null;
   const activeLabels = () => state.rowPresentation?.restingNames !== undefined;
   const ticksFor = (time: AxisRange, width: number) => state.ticks
     ? namedTicks(state.ticks(time, width), time) : timelineTicks(time, width, state.formatTick);
@@ -630,11 +631,24 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (const box of boxes) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
     return boxes;
   }
+  function edgeVisible(d: DrawnPicture, picture: Strip, place: BarPlace, edge: 'start' | 'end'): boolean {
+    let footprint: { from: number; to: number } | undefined;
+    if (d.window) {
+      const boxes = d.window.boxes(place);
+      const first = boxes[0], last = boxes[boxes.length - 1];
+      if (!first || !last) return false;
+      footprint = {
+        from: Math.round(first.x * d.frame.dpr),
+        to: Math.round((last.x + last.width) * d.frame.dpr),
+      };
+    }
+    return edgeOwned(picture, place, edge, footprint);
+  }
   function liveSnap(snap: RangeSnapTarget | null): LiveSnap | null {
     if (!snap || !drawn) return null;
-    const { layout, frame: strip } = drawn;
+    const { layout, frame: strip, exact, window: win } = drawn;
     if (snap.time < strip.view[0] || snap.time > strip.view[1]) return null;
-    if (snapCache?.layout !== layout) snapCache = { layout, entries: new WeakMap() };
+    if (snapCache?.drawn !== drawn) snapCache = { drawn, entries: new WeakMap() };
     if (snapCache.entries.has(snap)) return snapCache.entries.get(snap) ?? null;
     let { chunk, bar } = snap;
     const direct = layout.chunks.find(entry => entry.chunk === chunk);
@@ -649,12 +663,21 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (row === undefined) { snapCache.entries.set(snap, null); return null; }
     const part = layout.chunks.find(entry => entry.chunk === chunk);
     if (!part || !placedRows(part.placement, bar, layout.rows.length).includes(row)) { snapCache.entries.set(snap, null); return null; }
+    const picture = exact ?? win?.row(row);
+    if (!picture || !edgeVisible(drawn, picture, { chunk, bar, row }, snap.edge)) {
+      snapCache.entries.set(snap, null);
+      return null;
+    }
     const resolved: LiveSnap = { ...snap, chunk, bar, liveRow: row };
     snapCache.entries.set(snap, resolved);
     return resolved;
   }
   function drawSnap(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const active = [liveSnap(snapAnchor), liveSnap(snapMoving)].filter((item): item is LiveSnap => item !== null);
+    const a = liveSnap(snapAnchor);
+    const m = liveSnap(snapMoving);
+    const active: LiveSnap[] = [];
+    if (a) active.push(a);
+    if (m) active.push(m);
     if (!active.length) return;
     const bandColor = host.color('chart-selection-outline');
     const cardColor = host.color('surface-card');
@@ -693,66 +716,39 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       ctx.restore();
     });
   }
+  function plotRowAt(x: number, y: number) {
+    if (!drawn) return null;
+    const { frame, exact, window, raster, layout } = drawn;
+    const column = plotColumn(x, raster, frame.dpr);
+    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return null;
+    const row = rowAtPixel(y, frame);
+    if (!layout.rows[row] && !exact) return null;
+    const picture = exact ?? window?.row(row);
+    return picture ? { drawn, frame, layout, column, row, picture } : null;
+  }
   function snapPoint(clientX: number, clientY: number, snap: boolean): SnapPoint<RangeSnapTarget> | null {
     if (!drawn) return null;
     const bounds = canvas.getBoundingClientRect();
     const x = clientX - bounds.left, y = clientY - bounds.top;
-    const { frame, layout, raster, exact, window: win } = drawn;
+    const { frame, raster } = drawn;
     const plotLeft = raster.origin / frame.dpr;
     const plotWidth = frame.columns / frame.dpr;
     const ratio = Math.max(0, Math.min(1, (x - plotLeft) / Math.max(1, plotWidth)));
     const rawTime = frame.view[0] + ratio * (frame.view[1] - frame.view[0]);
     if (!snap) return { rawTime, hit: null };
-    const column = plotColumn(x, raster, frame.dpr);
-    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return { rawTime, hit: null };
-    const row = rowAtPixel(y, frame);
-    if (row < 0 || row >= layout.rows.length) return { rawTime, hit: null };
+    const at = plotRowAt(x, y);
+    if (!at || at.row >= at.layout.rows.length) return { rawTime, hit: null };
     const reachMs = (SNAP_REACH_PX / Math.max(1, plotWidth)) * (frame.view[1] - frame.view[0]);
-    let picture: Strip | undefined;
-    let bandYs: number[] | undefined;
-    const ownsEdge = (candidate: TimelineBarEdge): boolean => {
-      if (bandYs === undefined) {
-        picture = exact ?? win?.row(row);
-        bandYs = [];
-        if (picture) {
-          const bottom = Math.min(frame.height * frame.dpr, Math.round(frame.height * frame.dpr));
-          for (const band of picture.bands) {
-            if (band.row > row) break;
-            if (band.row !== row) continue;
-            const top = Math.max(0, band.top), end = Math.min(bottom, band.top + band.height);
-            if (top < end) bandYs.push((top + end) / (2 * frame.dpr));
-          }
-        }
-      }
-      if (!picture || !bandYs.length) return false;
-      let col: number;
-      if (win) {
-        const boxes = win.boxes({ chunk: candidate.chunk, bar: candidate.bar, row });
-        const edgeBox = candidate.edge === 'start' ? boxes[0] : boxes[boxes.length - 1];
-        if (!edgeBox) return false;
-        col = candidate.edge === 'start'
-          ? Math.max(0, Math.min(frame.columns - 1, Math.round(edgeBox.x * frame.dpr)))
-          : Math.max(0, Math.min(frame.columns - 1, Math.round((edgeBox.x + edgeBox.width) * frame.dpr) - 1));
-      } else {
-        const span = barSpan(frame, itemAt(candidate.chunk.start, candidate.bar), itemAt(candidate.chunk.end, candidate.bar));
-        if (!span || span.from >= span.to) return false;
-        col = candidate.edge === 'start' ? span.from : span.to - 1;
-      }
-      for (const sampleY of bandYs) {
-        const owner = barAtColumn(picture, col, sampleY);
-        if (owner && owner.row === row && owner.chunk === candidate.chunk && owner.bar === candidate.bar) return true;
-      }
-      return false;
-    };
-    const hit = nearestBarEdge(layout, row, rawTime, reachMs, frame.view, ownsEdge);
+    const hit = nearestBarEdge(at.layout, at.row, rawTime, reachMs, frame.view, candidate =>
+      edgeVisible(at.drawn, at.picture, { chunk: candidate.chunk, bar: candidate.bar, row: at.row }, candidate.edge));
     if (!hit) return { rawTime, hit: null };
     return {
       rawTime,
-      hit: { time: hit.time, mark: { ...hit, rowId: itemAt(layout.rows, row).id, barId: hit.chunk.barId(hit.bar) } },
+      hit: { time: hit.time, mark: { ...hit, rowId: itemAt(at.layout.rows, at.row).id, barId: hit.chunk.barId(hit.bar) } },
     };
   }
   function drawSelection(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    drawSnap(ctx, frame);
+    if (snapAnchor || snapMoving) drawSnap(ctx, frame);
     const chosen = state.selectedId === null || !drawn ? undefined : placesOf(drawn.layout, state.selectedId), at = focus;
     if (chosen || at) inPlot(ctx, frame, () => {
       ctx.save();
@@ -779,27 +775,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
 
   function placeAt(x: number, y: number): ChosenPlace | null {
-    if (!drawn) return null;
-    const { frame, exact, window, raster } = drawn, column = plotColumn(x, raster, frame.dpr);
-    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return null;
-    const row = rowAtPixel(y, frame);
-    if (!drawn.layout.rows[row] && !exact) return null;
-    const picture = exact ?? window?.row(row);
-    const place = picture && barAtColumn(picture, column, y);
-    const chosenRow = place && drawn.layout.rows[place.row];
+    const at = plotRowAt(x, y);
+    if (!at) return null;
+    const place = barAtColumn(at.picture, at.column, y);
+    const chosenRow = place && at.layout.rows[place.row];
     return place && chosenRow ? { ...place, chosenRow } : null;
   }
   function placesAt(x: number, y: number): ChosenPlace[] {
-    if (!drawn) return [];
-    const { frame, exact, window, raster } = drawn, column = plotColumn(x, raster, frame.dpr);
-    if (column < 0 || column >= frame.columns || y < 0 || y >= frame.height) return [];
-    const row = rowAtPixel(y, frame);
-    if (!drawn.layout.rows[row] && !exact) return [];
-    const picture = exact ?? window?.row(row);
-    if (!picture) return [];
+    const at = plotRowAt(x, y);
+    if (!at) return [];
     const places: ChosenPlace[] = [];
-    for (const place of barsAtColumn(picture, column, y)) {
-      const chosenRow = drawn.layout.rows[place.row];
+    for (const place of barsAtColumn(at.picture, at.column, y)) {
+      const chosenRow = at.layout.rows[place.row];
       if (chosenRow) places.push({ ...place, chosenRow });
     }
     return places;
@@ -1110,6 +1097,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         show: (anchor, moving) => {
           snapAnchor = anchor;
           snapMoving = moving;
+          if (!anchor && !moving) snapCache = null;
         },
       },
     }, moved: () => { fine = undefined; }, sharpen, warm,
@@ -1127,7 +1115,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     drawHeader, drawRows, drawnNothing: () => {
       paintMarkFrame(null);
-      drawn = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; namedPoint = null; clearGutterName(canvas); values.clear(); publishOverviewFrame();
+      drawn = null; snapCache = null; fine = undefined; windowSheets.clear(); pointedRow = undefined; namedPoint = null; clearGutterName(canvas); values.clear(); publishOverviewFrame();
     }, drawMarks, drawSelection, complete: marked => {
       if (!marked) values.clearActive();
       if (namedPoint) titleAtPointer();
@@ -1600,14 +1588,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       take: (release: () => void) => owner?.takeMark(release),
       set: (time: number | null) => owner?.setMark(time),
     },
-    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
+    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding, snapping: host.snapping,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       plotNote?.clear();
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.
       owner?.detach();
-      focus = chosen = null; drawnHeadings = []; namedPoint = null; clearGutterName(canvas); sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
+      focus = chosen = null; drawnHeadings = []; namedPoint = null; clearGutterName(canvas); sayFocus(); host.destroy(); moving.clear(); windowSheets.clear(); drawn = null; snapCache = null; past = fine = undefined; dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
     },
   };
 }

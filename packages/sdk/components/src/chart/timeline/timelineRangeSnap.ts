@@ -34,8 +34,9 @@ export type TimelineRangeSnap<M = unknown> = {
  * Resolves a moving point against the press anchor into `{ range, marks }`.
  * When both ends would be equal: first the moving end lets go and takes its pointer time;
  * if still equal, the anchor lets go too and takes its press raw time. An end that let go has no mark.
+ * Returns null when every proposed endpoint coincides (no zero-width draft).
  */
-export function resolveSnapDraft<M>(anchor: SnapAnchor<M>, moving: SnapPoint<M>): SnapDraft<M> {
+export function resolveSnapDraft<M>(anchor: SnapAnchor<M>, moving: SnapPoint<M>): SnapDraft<M> | null {
   let aTime = anchor.time;
   let aMark = anchor.mark;
   let mTime = moving.hit ? moving.hit.time : moving.rawTime;
@@ -48,13 +49,14 @@ export function resolveSnapDraft<M>(anchor: SnapAnchor<M>, moving: SnapPoint<M>)
     aTime = anchor.rawTime;
     aMark = null;
   }
+  if (mTime === aTime) return null;
   return { range: [aTime, mTime], marks: [aMark, mMark] };
 }
 
 export type SnapSession<M> = {
   readonly anchorTime: number;
   move: (clientX: number, clientY: number, altHeld: boolean) => [number, number] | null;
-  release: (clientX: number, clientY: number, altHeld: boolean) => [number, number];
+  release: (clientX: number, clientY: number, altHeld: boolean) => [number, number] | null;
   end: () => void;
 };
 
@@ -80,8 +82,10 @@ export function createSnapSession<M>(
 
   function apply(clientX: number, clientY: number, alt: boolean): [number, number] | null {
     const moving = snap.point(clientX, clientY, !alt);
-    if (!moving) return draft?.range ?? null;
-    draft = resolveSnapDraft(anchor, moving);
+    if (!moving) return null;
+    const next = resolveSnapDraft(anchor, moving);
+    if (!next) return null;
+    draft = next;
     snap.show(draft.marks[0], draft.marks[1]);
     return draft.range;
   }
@@ -118,7 +122,7 @@ export function createSnapSession<M>(
         const range = apply(clientX, clientY, alt);
         if (range) return range;
       }
-      return draft ? draft.range : [anchor.time, anchor.time];
+      return draft ? draft.range : null;
     },
     end() {
       if (ended) return;

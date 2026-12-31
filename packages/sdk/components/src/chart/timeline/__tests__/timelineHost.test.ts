@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GestureOf } from '../timelineGestures';
 import { analysisGesture } from './analysisGesture';
 import type { TimelineBrush, TimelineFrame, TimelineScene } from '../timelineHost';
+import { createSnapSession, type SnapPoint } from '../timelineRangeSnap';
 
 let color = 'rgb(1, 1, 1)';
 vi.mock('@ap/ui/theme', async original => ({ ...await original<object>(), readColorToken: () => color }));
@@ -37,13 +38,14 @@ function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScen
     hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {}, ...more,
   };
   const canvas = document.createElement('canvas');
+  const overlay = document.createElement('canvas');
   const tooltip = document.createElement('div');
-  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip }, scene, brush);
+  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay, axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip }, scene, brush);
   const held = new Set<number>();
   Object.assign(canvas, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
   const point = (type: string, clientX: number, pointerId = 1) => canvas.dispatchEvent(new PointerEvent(type, { clientX, clientY: 10, pointerId, button: 0 }));
   const wheel = (init: WheelEventInit) => { const event = new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init }); canvas.dispatchEvent(event); return event; };
-  return { host, frames, held, pressed, point, wheel, tooltip, setDomain: (next: [number, number]) => { domain = next; } };
+  return { host, overlay, frames, held, pressed, point, wheel, tooltip, setDomain: (next: [number, number]) => { domain = next; } };
 }
 
 it('leaves a plain wheel to the page and zooms with Ctrl', () => {
@@ -473,4 +475,65 @@ it.each([false, true])('C6: ends hover once when the plot resizes during a held 
   host.schedule(); flush();
   expect(hoverAt).toHaveBeenCalledTimes(1);
   expect(onHover.mock.calls).toEqual([['Bar'], [null]]);
+});
+
+it('C2: snap session keeps last valid draft when returning to press point, and returns null when released with no valid draft', () => {
+  const shown: Array<[string | null, string | null]> = [];
+  const points = new Map<number, SnapPoint<string>>([
+    [150, { rawTime: 150_000, hit: { time: 150_000, mark: 'b-start' } }],
+    [174, { rawTime: 174_000, hit: null }],
+  ]);
+  const snap = {
+    enabled: () => true,
+    point: (x: number) => points.get(x) ?? null,
+    show: (a: string | null, m: string | null) => { shown.push([a, m]); },
+  };
+  const session = createSnapSession(snap, { clientX: 150, clientY: 10, altHeld: false }, vi.fn(), fn => fn())!;
+  expect(session.move(174, 10, false)).toEqual([150_000, 174_000]);
+  expect(shown.at(-1)).toEqual(['b-start', null]);
+  expect(session.move(150, 10, false)).toBeNull();
+  expect(shown.at(-1)).toEqual(['b-start', null]);
+  expect(session.release(150, 10, false)).toEqual([150_000, 174_000]);
+  session.end();
+
+  const emptySession = createSnapSession(snap, { clientX: 150, clientY: 10, altHeld: false }, vi.fn(), fn => fn())!;
+  expect(emptySession.move(150, 10, false)).toBeNull();
+  expect(emptySession.release(150, 10, false)).toBeNull();
+  emptySession.end();
+});
+
+it('C4: destroying a host during a snap drag clears the overlay immediately and requests no frame', () => {
+  const shown: Array<[unknown, unknown]> = [];
+  const view = new TimelineViewStore();
+  const owner = view.attach({
+    apply: () => {}, read: () => view.get(), effective: s => s ?? view.get(),
+    revealBar: () => false, limits: () => ({ domain: [0, 1000] }),
+  });
+  const { host, point, overlay } = timeline(null, {
+    gestureOf: () => 'range.pick',
+    analysis: {
+      during: run => view.during(run), onRange: () => {}, rowHeight: () => 24,
+      resizeRows: () => {}, holdRows: () => () => {},
+      take: (restore, release) => owner.take('drag', restore, release),
+      beginWheel: () => owner.begin('wheel') ?? false, endWheel: () => owner.end('wheel'), endKey: owner.endKey,
+      snap: {
+        enabled: () => true,
+        point: x => ({ rawTime: x * 10, hit: { time: x * 10, mark: `m-${x}` } }),
+        show: (a, m) => { shown.push([a, m]); },
+      },
+    },
+  });
+  mountedHosts.push(host.destroy);
+  flush();
+  point('pointerdown', 220);
+  point('pointermove', 260);
+  flush();
+  expect(overlay.hidden).toBe(false);
+  expect(host.snapping()).toBe(true);
+
+  queue.clear();
+  host.destroy();
+  expect(overlay.hidden).toBe(true);
+  expect(queue.size).toBe(0);
+  expect(shown.at(-1)).toEqual([null, null]);
 });

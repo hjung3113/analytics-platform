@@ -891,4 +891,357 @@ describe('Timeline rangeSnap', () => {
     expect(overlaps).toBe(false);
     pointer(dataCanvas, 'pointerup', GUTTER + 6, 10);
   });
+
+  it('C2: returning to the exact press point keeps the last valid draft, and releasing with no valid draft publishes nothing', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas, overlay } = renderTimeline({
+      rangeSnap: 'bars',
+      range: [1000, 2000],
+      onRangeChange,
+    });
+
+    // Press at exact BAR_B_START (150_000 -> x = 150), drag to 174, return to 150, release at 150.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 150, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 174, 10);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_B_START, 174 * S]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작']);
+
+    pointer(dataCanvas, 'pointermove', GUTTER + 150, 10);
+    flush();
+    // Never publishes an empty [150_000, 150_000] range and keeps the last valid preview + mark.
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_B_START, 174 * S]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작']);
+
+    pointer(dataCanvas, 'pointerup', GUTTER + 150, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([BAR_B_START, 174 * S]);
+    for (const [arg] of onRangeChange.mock.calls) {
+      expect(arg[0]).not.toBe(arg[1]);
+    }
+
+    // Release before any valid draft: press at left border (x = 0, raw = 0), drag left past threshold (clamped to 0), release.
+    onRangeChange.mockClear();
+    pointer(dataCanvas, 'pointerdown', GUTTER + 0, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER - 10, 10);
+    pointer(dataCanvas, 'pointerup', GUTTER - 10, 10);
+    expect(onRangeChange).not.toHaveBeenCalled();
+  });
+
+  it('C5: narrow subpixel bar [100800, 101400] beside 101700 in 4px row owns its visible end edge', () => {
+    const onRangeChange = vi.fn();
+    const narrowChunk: TimelineChunk = {
+      key: 'n',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(100_800, 101_700),
+      end: Float64Array.of(101_400, 140_000),
+      barId: i => (i === 0 ? 'narrow' : 'neighbour'),
+    };
+    let handle!: TimelineView;
+    function Harness() {
+      handle = useTimelineView({ initial: { rowHeight: 4 } });
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={{ revision: 'narrow', domain: [0, 424 * S], chunks: [narrowChunk] }}
+              rows={{ rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['n', { row: Uint32Array.of(0, 0) }]]) }}
+              paint={{ palette: [{ label: 'Run', colorToken: 'chart-blue', emphasis: false }], colorOf: new Map([['n', Uint8Array.of(0, 0)]]) }}
+              height={200}
+              view={handle}
+              rangeSnap="bars"
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    const overlay = canvases[2]!;
+    flush();
+
+    // Press at x = 101.4 (closest to narrow bar end 101_400 which owns column 101).
+    pointer(dataCanvas, 'pointerdown', GUTTER + 101.4, 2);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 180, 2);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([101_400, 180_000]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['끝']);
+    pointer(dataCanvas, 'pointerup', GUTTER + 180, 2);
+  });
+
+  it('C5: adding an emphasized cover over a held bar hides its retained marks while keeping the chosen range', () => {
+    const onRangeChange = vi.fn();
+    const shortChunk: TimelineChunk = {
+      key: 'c',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(55_000),
+      end: Float64Array.of(85_000),
+      barId: () => 'short',
+    };
+    const coveredChunk: TimelineChunk = {
+      key: 'c',
+      from: 0,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(50_000, 55_000),
+      end: Float64Array.of(90_000, 85_000),
+      barId: i => (i === 0 ? 'cover' : 'short'),
+    };
+    const coverPaint: TimelinePaint = {
+      palette: [
+        { label: 'Emph', colorToken: 'chart-status-critical', emphasis: true },
+        { label: 'Norm', colorToken: 'chart-blue', emphasis: false },
+      ],
+      colorOf: new Map([['c', Uint8Array.of(1)]]),
+    };
+    const coveredPaint: TimelinePaint = {
+      palette: coverPaint.palette,
+      colorOf: new Map([['c', Uint8Array.of(0, 1)]]),
+    };
+    let handle!: TimelineView;
+    function Harness({ covered }: { covered: boolean }) {
+      handle = useTimelineView({ initial: { rowHeight: 4 } });
+      const chunk = covered ? coveredChunk : shortChunk;
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={{ revision: 'same-rev', domain: [0, 424 * S], chunks: [chunk] }}
+              rows={{
+                rows: [{ id: 'r0', label: 'Row 0' }],
+                placements: new Map([['c', { row: new Uint32Array(chunk.start.length) }]]),
+              }}
+              paint={covered ? coveredPaint : coverPaint}
+              height={200}
+              view={handle}
+              rangeSnap="bars"
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness covered={false} />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    const overlay = canvases[2]!;
+    flush();
+
+    // Snap both ends to short [55_000, 85_000].
+    pointer(dataCanvas, 'pointerdown', GUTTER + 55, 2);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 85, 2);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([55_000, 85_000]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+
+    // Add emphasized cover [50_000, 90_000] in the same revision, keeping short's ID, times and row.
+    logs.get(overlay)!.length = 0;
+    rendered.rerender(<Harness covered />);
+    flush();
+    expect(overlayTexts(overlay)).toHaveLength(0);
+
+    // Releasing without moving keeps the chosen times [55_000, 85_000].
+    pointer(dataCanvas, 'pointerup', GUTTER + 85, 2);
+    expect(onRangeChange).toHaveBeenLastCalledWith([55_000, 85_000]);
+  });
+
+  it('C5: bar cut by the left plot border attaches only to its visible end edge', () => {
+    const onRangeChange = vi.fn();
+    const cutChunk: TimelineChunk = {
+      key: 'cut',
+      from: -10_000,
+      to: 424 * S,
+      carried: 0,
+      start: Float64Array.of(-5_000),
+      end: Float64Array.of(6_500),
+      barId: () => 'cut',
+    };
+    let handle!: TimelineView;
+    function Harness() {
+      handle = useTimelineView({ initial: { time: [0, 424 * S] } });
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={{ revision: 'cut', domain: [-10_000, 424 * S], chunks: [cutChunk] }}
+              rows={{ rows: [{ id: 'r0', label: 'Row 0' }], placements: new Map([['cut', { row: Uint32Array.of(0) }]]) }}
+              paint={{ palette: [{ label: 'Run', colorToken: 'chart-blue', emphasis: false }], colorOf: new Map([['cut', Uint8Array.of(0)]]) }}
+              height={200}
+              view={handle}
+              rangeSnap="bars"
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    const overlay = canvases[2]!;
+    flush();
+
+    // Press at x = 2 (within 8px of 6_500 end, and 7px from out-of-view -5_000 start) -> attaches to 6_500 end.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 2, 10);
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 50, 10);
+    flush();
+    expect(onRangeChange).toHaveBeenLastCalledWith([6_500, 50_000]);
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['끝']);
+    pointer(dataCanvas, 'pointerup', GUTTER + 50, 10);
+  });
+
+  it('C10: without rangeSnap, a controlled range update during a drag paints the controlled range immediately', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas, overlay, rerender } = renderTimeline({
+      range: [10_000, 20_000],
+      onRangeChange,
+    });
+
+    // Drag [44_000, 216_000] without rangeSnap.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 216, 10);
+    flush();
+
+    // Controlled consumer supplies [60_000, 70_000] in a commit that also renames rows (synchronous updateNow).
+    logs.get(overlay)!.length = 0;
+    const renamedRows: TimelineRows = {
+      rows: [
+        { id: 'r0', label: 'Row 0 renamed' },
+        { id: 'r1', label: 'Row 1' },
+      ],
+      placements: baseRows.placements,
+    };
+    rerender(
+      <I18nProvider>
+        <WithLang lang="ko">
+          <Timeline
+            ariaLabel="Snap timeline"
+            data={baseData}
+            rows={renamedRows}
+            paint={paint}
+            height={200}
+            range={[60_000, 70_000]}
+            onRangeChange={onRangeChange}
+          />
+        </WithLang>
+      </I18nProvider>,
+    );
+    // Before the next RAF, the synchronous redraw must paint the 10px controlled band at x = GUTTER + 60, not the 172px draft.
+    const bandRects = (logs.get(overlay) ?? [])
+      .filter(entry => entry[0] === 'fillRect' && (entry[4] as number) === 160)
+      .map(([, x, , w]) => ({ x: x as number, w: w as number }));
+    expect(bandRects).toContainEqual({ x: GUTTER + 60, w: 10 });
+    pointer(dataCanvas, 'pointerup', GUTTER + 203, 10);
+    expect(onRangeChange).toHaveBeenLastCalledWith([44 * S, 203 * S]);
+  });
+
+  it('C9: active snap session keeps its translated tags even after rangeSnap is turned off mid-drag', () => {
+    const onRangeChange = vi.fn();
+    const { dataCanvas, overlay, rerender } = renderTimeline({
+      rangeSnap: 'bars',
+      onRangeChange,
+    });
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 223, 10);
+    flush();
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+
+    // Turn rangeSnap off mid-drag: the active session must still render translated tags on move.
+    rerender(
+      <I18nProvider>
+        <WithLang lang="ko">
+          <Timeline
+            ariaLabel="Snap timeline"
+            data={baseData}
+            rows={baseRows}
+            paint={paint}
+            height={200}
+            rangeSnap={undefined}
+            onRangeChange={onRangeChange}
+          />
+        </WithLang>
+      </I18nProvider>,
+    );
+    logs.get(overlay)!.length = 0;
+    pointer(dataCanvas, 'pointermove', GUTTER + 152, 10);
+    flush();
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '시작']);
+    pointer(dataCanvas, 'pointerup', GUTTER + 152, 10);
+  });
+
+  it('C4: replacing Timeline.view during a snap drag clears the overlay immediately without scheduling on the destroyed host', () => {
+    const onRangeChange = vi.fn();
+    function Harness({ second }: { second: boolean }) {
+      const viewA = useTimelineView();
+      const viewB = useTimelineView();
+      return (
+        <I18nProvider>
+          <WithLang lang="ko">
+            <Timeline
+              ariaLabel="Snap timeline"
+              data={baseData}
+              rows={baseRows}
+              paint={paint}
+              height={200}
+              view={second ? viewB : viewA}
+              rangeSnap="bars"
+              range={[1000, 2000]}
+              onRangeChange={onRangeChange}
+            />
+          </WithLang>
+        </I18nProvider>
+      );
+    }
+    const rendered = render(<Harness second={false} />);
+    const canvases = rendered.container.querySelectorAll('canvas');
+    for (const el of canvases) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, right: 600, bottom: 172, width: 600, height: 172, x: 0, y: 0, toJSON: () => {},
+      });
+    }
+    const dataCanvas = canvases[1]!;
+    const overlay = canvases[2]!;
+    flush();
+
+    // Drag to paint two snap tags on the overlay.
+    pointer(dataCanvas, 'pointerdown', GUTTER + 44, 10);
+    pointer(dataCanvas, 'pointermove', GUTTER + 223, 10);
+    flush();
+    expect(overlayTexts(overlay).map(entry => entry[1])).toEqual(['시작', '끝']);
+
+    // Replace Timeline.view mid-drag -> old renderer is destroyed synchronously in useLayoutEffect.
+    logs.get(overlay)!.length = 0;
+    rendered.rerender(<Harness second />);
+    // Immediately at that commit (before RAF), the old overlay pixels must be cleared or hidden.
+    const cleared = (logs.get(overlay) ?? []).some(entry => entry[0] === 'clearRect');
+    expect(cleared || overlay.hidden).toBe(true);
+    flush();
+    expect(overlayTexts(overlay)).toHaveLength(0);
+  });
 });

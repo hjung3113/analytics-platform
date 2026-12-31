@@ -36,6 +36,9 @@ describe('timelineRangeSnap helpers', () => {
       range: [35_000, 40_000],
       marks: [null, null],
     });
+    // C2: every proposed endpoint coincides -> no draft (null).
+    const exactAnchor = { rawTime: 150_000, time: 150_000, mark: 'anchor' };
+    expect(resolveSnapDraft(exactAnchor, { rawTime: 150_000, hit: { time: 150_000, mark: 'moving' } })).toBeNull();
   });
 
   it('places two tags without overlap: side-by-side at borders, above/below in middle row, one line each at first/last row', () => {

@@ -513,24 +513,70 @@ export function barsAtColumn(strip: Strip, px: number, y: number): BarPlace[] {
   return found.map(entry => entry.place);
 }
 
-/** The closest owned device column in the visible row, then the closest band by CSS y. */
-export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: number) {
+function visibleRowBands(strip: Strip, row: number) {
   const { dpr, height } = strip.frame, bottom = Math.min(height * dpr, Math.round(height * dpr));
-  const { top } = rowBox(strip.frame, place.row);
-  const bars = rowBars(strip.layout, place.row);
-  let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
+  const { top } = rowBox(strip.frame, row);
+  const bands: Band[] = [];
   for (let i = firstBand(strip, Math.max(0, top)); i < strip.bands.length; i++) {
     const band = itemAt(strip.bands, i);
-    if (band.top >= bottom || band.row > place.row) break;
-    if (band.row !== place.row) continue;
+    if (band.top >= bottom || band.row > row) break;
+    if (band.row !== row) continue;
+    if (Math.max(0, band.top) < Math.min(bottom, band.top + band.height)) bands.push(band);
+  }
+  return { bands, bottom };
+}
+
+function ownsColumn(strip: Strip, band: Band, px: number, bars: RowBars, place: BarPlace) {
+  const at = winningPixel(strip, band, px);
+  if (at < 0) return false;
+  const owner = itemAt(strip.owners, at);
+  return bars.bar[owner] === place.bar && strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk === place.chunk;
+}
+
+/** Whether `place` owns a painted pixel at its displayed `start` or `end` edge in `strip`, in any visible lane of its row. */
+export function edgeOwned(
+  strip: Strip,
+  place: BarPlace,
+  edge: 'start' | 'end',
+  footprint?: { from: number; to: number },
+): boolean {
+  const { frame } = strip;
+  const origin = frame.viewOrigin ?? 0;
+  const [viewFrom, viewTo] = frame.view;
+  const start = itemAt(place.chunk.start, place.bar), end = itemAt(place.chunk.end, place.bar);
+  const edgeTime = edge === 'start' ? start : end;
+  if (edgeTime - origin < viewFrom || edgeTime - origin > viewTo) return false;
+  const span = footprint ?? barSpan(frame, start, end);
+  if (!span || span.from >= span.to) return false;
+  const from = Math.max(0, span.from), to = Math.min(strip.width, span.to);
+  if (from >= to) return false;
+  const scale = strip.width / (viewTo - viewFrom);
+  const edgePx = (edgeTime - origin - viewFrom) * scale;
+  const edgeFrom = edge === 'start' ? from : Math.min(to - 1, Math.max(from, Math.ceil(edgePx) - 1));
+  const edgeTo = edge === 'start' ? Math.min(to - 1, Math.max(from, Math.floor(edgePx))) : to - 1;
+  const { bands } = visibleRowBands(strip, place.row);
+  if (!bands.length) return false;
+  const bars = rowBars(strip.layout, place.row);
+  for (const band of bands) {
+    for (let px = edgeFrom; px <= edgeTo; px++) {
+      if (ownsColumn(strip, band, px, bars, place)) return true;
+    }
+  }
+  return false;
+}
+
+/** The closest owned device column in the visible row, then the closest band by CSS y. */
+export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: number) {
+  const { dpr } = strip.frame;
+  const { bands, bottom } = visibleRowBands(strip, place.row);
+  const bars = rowBars(strip.layout, place.row);
+  let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
+  for (const band of bands) {
     const fromY = Math.max(0, band.top), toY = Math.min(bottom, band.top + band.height);
     const sampleY = y * dpr >= fromY && y * dpr < toY ? y : (fromY + toY) / (2 * dpr);
     const distanceY = Math.abs(sampleY - y);
     for (let px = 0; px < strip.width; px++) {
-      const at = winningPixel(strip, band, px);
-      if (at < 0) continue;
-      const owner = itemAt(strip.owners, at);
-      if (bars.bar[owner] !== place.bar || strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk !== place.chunk) continue;
+      if (!ownsColumn(strip, band, px, bars, place)) continue;
       const centreX = px + 0.5, distanceX = Math.abs(centreX - x);
       if (distanceX < dx || (distanceX === dx && (best === null || px < best.x || (px === best.x && distanceY < dy)))) {
         best = { x: px, y: sampleY }; dx = distanceX; dy = distanceY;
