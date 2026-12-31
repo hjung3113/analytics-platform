@@ -5345,7 +5345,7 @@ describe('live bar description in the first commit', () => {
     expect(screen.getByRole('tooltip').textContent).toContain('arrived text');
   });
 
-  it('C2: resolves focused bar live text in the first commit across row move, copy removal, fold/reopen, and chunk replacement', () => {
+  it('C2: live text is right or empty in the first commit and right after effects across moved row, copy removal, fold/reopen, and chunk replacement', () => {
     const snapshots: CommitSnapshot[] = [];
     let version = 0;
     const threeRows: TimelineRows = {
@@ -5363,6 +5363,7 @@ describe('live bar description in the first commit', () => {
         ['r0', { text: 'v-r0' }],
         ['r1', { text: 'v-r1' }],
         ['r2', { text: 'v-r2' }],
+        ['r-top', { text: 'v-top' }],
         ['group:g1', { text: 'v-g1' }],
       ]),
     };
@@ -5385,7 +5386,28 @@ describe('live bar description in the first commit', () => {
     expect(screen.getByRole('status').textContent).toContain('Row 0');
     expect(screen.getByRole('tooltip').textContent).toContain('Row 0');
 
-    // 1. Copy of 'a' on r0 removed (only r2 survives): keyboard follows r2 in first commit; pointer hides vanished r0 copy.
+    // 0. Moved row (prepended row shifts r0 to index 2 while r0 stays shown as itself): right in first commit and after effects.
+    snapshots.length = 0;
+    version += 1;
+    const shiftedRows: TimelineRows = {
+      rows: [{ id: 'r-top', label: 'Top' }, ...threeRows.rows],
+      groups: threeRows.groups,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(1, 3, 1) }]]),
+    };
+    rerender(wrap({ rows: shiftedRows }));
+    expect(snapshots[0]?.status).toContain('Row 0');
+    expect(snapshots[0]?.status).toContain('v-r0');
+    expect(snapshots[0]?.status).not.toContain('Top');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-r0');
+    // Restore original rows before next checks.
+    rerender(wrap({ rows: threeRows }));
+    flush();
+    fireEvent.pointerMove(canvas(), point(20, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('Row 0');
+
+    // 1. Copy of 'a' on r0 removed (only r2 survives): first commit is empty (never Row 0), right after effects is Row 2; pointer hides vanished r0 copy.
     snapshots.length = 0;
     version += 1;
     const onlyR2: TimelineRows = {
@@ -5393,12 +5415,13 @@ describe('live bar description in the first commit', () => {
       placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(2, 0) }]]),
     };
     rerender(wrap({ rows: onlyR2 }));
-    expect(snapshots[0]?.status).toContain('Row 2');
-    expect(snapshots[0]?.status).not.toContain('Row 0');
+    expect(snapshots[0]?.status).toBe('');
     expect(snapshots[0]?.tooltip).toBeNull();
     flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 2');
+    expect(screen.getByRole('status').textContent).not.toContain('Row 0');
 
-    // 2. Bar 'a' moves back to r0 (child of g1), then g1 folds -> first commit announces folded heading & group value.
+    // 2. Bar 'a' moves back to r0 (child of g1), then g1 folds -> first commit is empty, right after effects announces folded heading & group value.
     rerender(wrap({ rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) } }));
     flush();
     expect(screen.getByRole('status').textContent).toContain('Row 0');
@@ -5408,23 +5431,25 @@ describe('live bar description in the first commit', () => {
       rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) },
       collapsedGroups: new Set(['g1']),
     }));
-    expect(snapshots[0]?.status).toContain('Row 0');
-    expect(snapshots[0]?.status).toContain('v-g1');
+    expect(snapshots[0]?.status).toBe('');
     flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-g1');
 
-    // 3. Reopen g1 -> first commit resolves back to child r0 and its value.
+    // 3. Reopen g1 -> first commit is empty, right after effects resolves back to child r0 and its value.
     snapshots.length = 0;
     version += 1;
     rerender(wrap({
       rows: { ...threeRows, placements: new Map([['k', { bar: Uint32Array.of(0, 1), row: Uint32Array.of(0, 0) }]]) },
       collapsedGroups: new Set(),
     }));
-    expect(snapshots[0]?.status).toContain('Row 0');
-    expect(snapshots[0]?.status).toContain('v-r0');
-    expect(snapshots[0]?.status).not.toContain('v-g1');
+    expect(snapshots[0]?.status).toBe('');
     flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
+    expect(screen.getByRole('status').textContent).toContain('v-r0');
+    expect(screen.getByRole('status').textContent).not.toContain('v-g1');
 
-    // 4. Chunk replaced (same revision) with same bar ID 'a' at index 1 instead of 0 -> first commit announces 'bar a'.
+    // 4. Chunk replaced (same revision) with same bar ID 'a' at index 1 instead of 0 -> first commit is empty, right after effects announces 'bar a'.
     const sameBarIds = ['z', 'a'];
     const sameBarChunk: TimelineChunk = {
       key: 'k', from: 0, to: 100 * S, carried: 0,
@@ -5439,11 +5464,12 @@ describe('live bar description in the first commit', () => {
     snapshots.length = 0;
     version += 1;
     rerender(wrap({ data: { ...data, chunks: [sameBarChunk] }, rows: sameBarRows, collapsedGroups: new Set() }));
-    expect(snapshots[0]?.status).toContain('bar a');
-    expect(snapshots[0]?.status).toContain('Row 0');
+    expect(snapshots[0]?.status).toBe('');
     flush();
+    expect(screen.getByRole('status').textContent).toContain('bar a');
+    expect(screen.getByRole('status').textContent).toContain('Row 0');
 
-    // 5. Chunk replaced (same revision) with another bar ID 'x' at index 1 (and no 'a') -> first commit is empty, never 'bar x'.
+    // 5. Chunk replaced (same revision) with another bar ID 'x' at index 1 (and no 'a') -> first commit and after effects are both empty, never 'bar x'.
     const otherBarIds = ['z', 'x'];
     const otherBarChunk: TimelineChunk = {
       key: 'k', from: 0, to: 100 * S, carried: 0,
@@ -5455,6 +5481,8 @@ describe('live bar description in the first commit', () => {
     version += 1;
     rerender(wrap({ data: { ...data, chunks: [otherBarChunk] }, rows: sameBarRows, collapsedGroups: new Set() }));
     expect(snapshots[0]?.status).toBe('');
+    flush();
+    expect(screen.getByRole('status').textContent).toBe('');
   });
 
   it('C4: reclamps a resting tooltip at the viewport edge when committed text grows after placement settled, and never reopens a closed tooltip', () => {
@@ -5563,6 +5591,72 @@ describe('live bar description in the first commit', () => {
     expect(screen.getByRole('tooltip').textContent).toContain('many-bar');
     // Quadratic scan was > 2,000,000 reads; linear is O(count) (~4x count across layout/fold/index).
     expect(idReads).toBeLessThan(count * 12);
+  });
+
+  it('C2 (off-screen copies): never announces row 0 in the first commit when focus moves from row 7 to rows 0 and 9', () => {
+    const snapshots: CommitSnapshot[] = [];
+    let version = 0;
+    const tenRows = Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` }));
+    const oneBarChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 100 * S, carried: 0,
+      start: Float64Array.of(10 * S),
+      end: Float64Array.of(40 * S),
+      barId: () => 'a',
+    };
+    const oneBarData: TimelineData = { revision: 'v-ten', domain: [0, 100 * S], chunks: [oneBarChunk] };
+    const oneBarPaint: TimelinePaint = {
+      palette: [{ colorToken: 'chart-series-1', label: 'Work', emphasis: false }],
+      colorOf: new Map([['k', Uint8Array.of(0)]]),
+    };
+    const onRow7: TimelineRows = {
+      rows: tenRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(7) }]]),
+    };
+    const onRows0And9: TimelineRows = {
+      rows: tenRows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 9) }]]),
+    };
+    const wrap = (extra: Partial<TimelineProps>) => (
+      <>
+        {tree({ data: oneBarData, rows: onRow7, paint: oneBarPaint, height: 100, describeBar: id => `bar ${id}`, ...extra })}
+        <Probe version={version} onCommit={snapshot => { snapshots.push(snapshot); }} />
+      </>
+    );
+    const { rerender } = render(wrap({}));
+    flush();
+
+    // Focus the lone bar 'a' on row 7 so the viewport scrolls to row 7.
+    const plot = region();
+    act(() => plot.focus());
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 7');
+
+    // Move 'a' to rows 0 and 9 while the viewport stands at row 7.
+    snapshots.length = 0;
+    version += 1;
+    rerender(wrap({ rows: onRows0And9 }));
+    expect(snapshots[0]?.status).not.toContain('Row 0');
+    flush();
+    expect(screen.getByRole('status').textContent).toContain('Row 9');
+    expect(screen.getByRole('status').textContent).not.toContain('Row 0');
+  });
+
+  it('clears an open bar tooltip when a palette failure switches the timeline to unavailable', () => {
+    const { rerender } = render(tree({ describeBar: id => `desc ${id}` }));
+    flush();
+
+    fireEvent.pointerMove(canvas(), point(60, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('desc b');
+
+    const invalid: TimelinePaint = {
+      ...paint,
+      palette: [{ ...itemAt(paint.palette, 0), colorToken: 'invalid-token' as 'chart-remainder' }],
+    };
+    rerender(tree({ describeBar: id => `desc ${id}`, paint: invalid }));
+    flush();
+    expect(screen.getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
 

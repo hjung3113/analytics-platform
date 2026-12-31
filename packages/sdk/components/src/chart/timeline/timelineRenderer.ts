@@ -13,7 +13,7 @@ import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PAIR_HEIGHT, NAME_PITCH } from './timelineFit';
 import { columnCentre, createTimelineHost, hasRight, inPlot, plotColumn, plotEnd, plotHeight, ROW_STEP, timelineX, type PlotRaster, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { markStep, roundMark } from './timelineMark';
-import { findBars, placesOf, resolveBarPlace, barIdentity, sameBarIdentity, shownRowIndex, type BarPlaces, type TimelineBar, type TimelineBarIdentity, type TimelineLayout } from './timelineLayout';
+import { findBars, placesOf, type BarPlaces, type TimelineBar, type TimelineLayout } from './timelineLayout';
 import { barAtColumn, barBox, barsAtColumn, drawStrip, enoughInView, nearestOwnedPoint, rowBox, stretchBandHeight, visibleRows, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { createTimelineMoving, type WindowPicture } from './timelineMoving';
 import { createWindowSheets } from './timelineWindowSheets';
@@ -75,15 +75,16 @@ export type ShownPlotNote = {
 };
 
 export type TimelineBarPlace = BarPlace & { chosenRow: TimelineLayout['rows'][number] };
-export type TimelineBarTarget = TimelineBarIdentity;
-export type TimelineHoverTarget = { kind: 'bar'; target: TimelineBarIdentity } | string;
+export type TimelineBarTarget = TimelineBarPlace & { revision: TimelineData['revision'] };
+export type TimelineHoverTarget = { kind: 'bar'; target: TimelineBarTarget } | string;
 
 function sameBarTarget(a: TimelineBarTarget | null, b: TimelineBarTarget | null) {
-  return a === b || (a !== null && b !== null && sameBarIdentity(a, b));
+  return a === b || (a !== null && b !== null
+    && a.revision === b.revision && a.chunk === b.chunk && a.bar === b.bar && a.chosenRow.id === b.chosenRow.id);
 }
 function sameHoverTarget(a: TimelineHoverTarget, b: TimelineHoverTarget) {
   if (typeof a === 'string' || typeof b === 'string') return a === b;
-  return sameBarIdentity(a.target, b.target);
+  return sameBarTarget(a.target, b.target);
 }
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
@@ -118,7 +119,7 @@ export type TimelineState = {
   gestureOf: GestureOf;
   /** Where the keyboard is, null without one. */ onFocus: (target: TimelineBarTarget | null) => void;
   onSelect: (id: string | null) => void;
-  onChooseBar?: (places: readonly TimelineBarIdentity[], point: { x: number; y: number }) => void;
+  onChooseBar?: (places: readonly TimelineBarPlace[], point: { x: number; y: number }) => void;
   onRange: (range: AxisRange | null) => void; onHover: (target: TimelineHoverTarget | null) => void;
   plotNote?: { read: TimelinePlotNote; publish: (note: ShownPlotNote | null) => void };
   onPlotWidth?: (width: number, gutter: number, columns?: number) => void;
@@ -139,12 +140,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let focus: BarPlace | null = null;
   type ChosenRow = TimelineLayout['rows'][number];
   type ChosenPlace = BarPlace & { chosenRow: ChosenRow };
-  /** The row chosen by a press or key, kept as identity (never old member arrays). */
-  let chosen: { id: string; rowId: string; headingGroupId?: string } | null = null;
+  /** The row chosen by a press or key, including the children of a heading that may open. */
+  let chosen: { id: string; row: ChosenRow } | null = null;
   let said: TimelineBarTarget | null = null;
   function sayFocus() {
     const chosenRow = focus ? state.layout.rows[focus.row] : undefined;
-    const next: TimelineBarTarget | null = focus && chosenRow ? barIdentity(state.data.revision, focus.chunk, focus.bar, chosenRow) : null;
+    const next: TimelineBarTarget | null = focus && chosenRow
+      ? { ...focus, chosenRow, revision: state.data.revision }
+      : null;
     if (!sameBarTarget(said, next)) { said = next; state.onFocus(next); }
   }
   /** What the frame on screen was drawn from: hits, texts and heading boxes read it. */
@@ -325,14 +328,28 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     painted.className = 'before:content-[attr(data-painted-text)]'; painted.setAttribute('aria-hidden', 'true'); painted.dataset.paintedText = short;
     label.replaceChildren(whole, painted);
   }
-  const rowNumber = (id: string, { rows } = state.layout) => shownRowIndex(rows).get(id);
+  const rowNumbers = new WeakMap<TimelineLayout['rows'], Map<string, number>>();
+  /** Where a row is shown: a folded one at the heading of its group. */
+  function rowIndex(rows: TimelineLayout['rows']) {
+    let byId = rowNumbers.get(rows);
+    if (!byId) {
+      byId = new Map();
+      for (const [at, { id, heading }] of rows.entries()) {
+        byId.set(id, at);
+        if (heading?.folded) for (const row of heading.rows) byId.set(row.id, at);
+      }
+      rowNumbers.set(rows, byId);
+    }
+    return byId;
+  }
+  const rowNumber = (id: string, { rows } = state.layout) => rowIndex(rows).get(id);
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame): boolean {
     const last = drawn;
     let palette: ReturnType<typeof pixelColors>;
     try {
       palette = pixelColors();
     } catch (cause) {
-      host.stand(); drawn = null; fine = undefined; windowSheets.clear();
+      host.stand(); host.closeTooltip(); drawn = null; fine = undefined; windowSheets.clear();
       paintMarkFrame(null);
       publishOverviewFrame();
       reportChartUnavailable(cause);
@@ -644,7 +661,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return places;
   }
   function hoverAt(x: number, y: number): TimelineHover<TimelineHoverTarget> {
-    const place = placeAt(x, y); if (place && drawn) return { text: { kind: 'bar', target: barIdentity(drawn.revision, place.chunk, place.bar, place.chosenRow) }, ofFrame: 'recheck' };
+    const place = placeAt(x, y); if (place && drawn) return { text: { kind: 'bar', target: { ...place, revision: drawn.revision } }, ofFrame: 'recheck' };
     if (!drawn) return { text: null, ofFrame: false };
     const { frame, layout, raster } = drawn, { view, dpr, columns, height } = frame;
     const column = plotColumn(x, raster, dpr);
@@ -962,14 +979,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const places = placesAt(x, y);
       if (places.length > 1) {
         const box = canvas.getBoundingClientRect();
-        const revision = drawn?.revision ?? state.data.revision;
         host.clearHover(); state.onHover(null);
-        state.onChooseBar?.(places.map(place => barIdentity(revision, place.chunk, place.bar, place.chosenRow)), { x: box.left + x, y: box.top + y });
+        state.onChooseBar?.(places, { x: box.left + x, y: box.top + y });
         return;
       }
       focus = null; sayFocus();
       const place = places[0] ?? null;
-      chosen = place ? { id: place.chunk.barId(place.bar), rowId: place.chosenRow.id, headingGroupId: place.chosenRow.heading?.groupId } : null;
+      chosen = place ? { id: place.chunk.barId(place.bar), row: place.chosenRow } : null;
       state.onSelect(chosen?.id ?? null);
       host.schedule(false);
     },
@@ -1062,16 +1078,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     setTop(topId, 0);
   }
-  function copiesOn(layout: TimelineLayout, id: string, asked: { rowId: string; headingGroupId?: string } | undefined = chosen?.id === id ? chosen : undefined, hint?: TimelineBar) {
-    if (asked) {
-      const resolved = resolveBarPlace(
-        { revision: state.data.revision, barId: id, rowId: asked.rowId, headingGroupId: asked.headingGroupId, hint },
-        { revision: state.data.revision, layout, mode: 'follow', fallbackRow: copies => nearestRow(copies) },
-      );
-      return resolved ? { copies: resolved.copies, home: resolved.home } : undefined;
-    }
+  function copiesOn(layout: TimelineLayout, id: string, asked = chosen?.id === id ? chosen.row : undefined) {
     const copies = placesOf(layout, id);
-    return copies?.rows.length ? { copies, home: undefined } : undefined;
+    if (!copies?.rows.length) return;
+    let home = asked && rowNumber(asked.id, layout);
+    if (home === undefined || !copies.rows.includes(home)) {
+      home = undefined;
+      for (const child of asked?.heading?.rows ?? []) {
+        const row = rowNumber(child.id, layout);
+        if (row !== undefined && copies.rows.includes(row)) { home = row; break; }
+      }
+    }
+    return { copies, home };
   }
   function activePlace() {
     if (focus) return focus;
@@ -1115,7 +1133,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       // Another query: nothing of the old one stays to be hit, and the place starts again. That is no move of the view to go back over.
       state = next;
       shown = view.initial; topPart = 0; focus = chosen = wanted = null; colors = null;
-      shownRowIndex(state.layout.rows);
+      rowIndex(state.layout.rows);
       host.restart(shown.time);
     } else {
       let offset = rowsChanged || heightChanged ? look(false) : null;
@@ -1123,7 +1141,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       // Row changes preserve the top at the old box height. The height change then judges that picture.
       state = heightChanged ? { ...next, height: last.height } : next;
       if (rowsChanged) {
-        shownRowIndex(state.layout.rows);
+        rowIndex(state.layout.rows);
         sameTop(last.layout.rows, shown.topRowId, topPart);
         if (wantedRow() === undefined) wanted = null;
         host.resize();
@@ -1141,16 +1159,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       if (timeBoundsChanged) { host.setView(); publishOverviewFrame(); }
       if (next.layout !== last.layout) {
         if (focus) {
-          const barId = focus.chunk.barId(focus.bar);
-          const fallbackRow = last.layout.rows[focus.row];
-          const asked = chosen?.id === barId ? chosen : fallbackRow ? { rowId: fallbackRow.id, headingGroupId: fallbackRow.heading?.groupId } : undefined;
-          const resolved = asked
-            ? resolveBarPlace(
-                { revision: next.data.revision, barId, rowId: asked.rowId, headingGroupId: asked.headingGroupId, hint: focus },
-                { revision: next.data.revision, layout: next.layout, mode: 'follow', fallbackRow: copies => nearestRow(copies) },
-              )
-            : null;
-          focus = resolved ? { chunk: resolved.chunk, bar: resolved.bar, row: resolved.row } : null;
+          const same = copiesOn(next.layout, focus.chunk.barId(focus.bar));
+          focus = same ? { ...same.copies, row: same.home ?? nearestRow(same.copies) } : null;
         }
         host.schedule();
       }
@@ -1260,8 +1270,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
     showBar: (place: BarPlace | ChosenPlace) => {
-      const asked = 'chosenRow' in place ? { rowId: place.chosenRow.id, headingGroupId: place.chosenRow.heading?.groupId } : undefined;
-      const found = copiesOn(state.layout, place.chunk.barId(place.bar), asked, place);
+      const found = copiesOn(state.layout, place.chunk.barId(place.bar), 'chosenRow' in place ? place.chosenRow : undefined);
       if (!found) return;
       move('person', () => {
         if (rowHeight() < NAME_PITCH) setRowHeight(NAME_PITCH, 0);
@@ -1297,10 +1306,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const from = activePlace();
       focus = from ? stepFocus(state.layout, from, key, state.rowKey) : firstFocus(state.layout, Math.floor(top / rowHeight()), { view: host.view() });
       if (focus) {
-        if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) {
-          const row = itemAt(state.layout.rows, focus.row);
-          chosen = { id: focus.chunk.barId(focus.bar), rowId: row.id, headingGroupId: row.heading?.groupId };
-        }
+        if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) chosen = { id: focus.chunk.barId(focus.bar), row: itemAt(state.layout.rows, focus.row) };
         revealPlace(focus);
         owner?.keep(read());
         host.schedule(false);
@@ -1315,7 +1321,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     barsAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placesAt(clientX - box.left, clientY - box.top); },
     choosePlace(place: TimelineBarPlace) {
       focus = null; sayFocus();
-      chosen = { id: place.chunk.barId(place.bar), rowId: place.chosenRow.id, headingGroupId: place.chosenRow.heading?.groupId };
+      chosen = { id: place.chunk.barId(place.bar), row: place.chosenRow };
       state.onSelect(chosen.id);
       host.schedule(false);
     },

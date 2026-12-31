@@ -1,5 +1,5 @@
 import { itemAt } from '../../itemAt';
-import type { RowFold, ShownRow } from './timelineFold';
+import type { ShownRow } from './timelineFold';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, TimelineRows } from '../timelineTypes';
 
 /**
@@ -144,170 +144,12 @@ export function findBars(layout: TimelineLayout, ids: Iterable<string>): Map<str
   }
   return found;
 }
-const cachedPlaces = new WeakMap<TimelineLayout, Map<string, BarPlaces | undefined>>();
-/** Where a bar is drawn: its rows, none when it is on no row. `undefined` when no chunk with rows has it. Results are cached per layout. */
+const lastPlaces = new WeakMap<TimelineLayout, { id: string; places: BarPlaces | undefined }>();
+/** Where a bar is drawn: its rows, none when it is on no row. `undefined` when no chunk with rows has it. The last answer is kept: the picture and the text ask for the same bar. */
 export function placesOf(layout: TimelineLayout, id: string): BarPlaces | undefined {
-  let byId = cachedPlaces.get(layout);
-  if (byId?.has(id)) return byId.get(id);
-  const places = findBars(layout, [id]).get(id);
-  if (!byId) cachedPlaces.set(layout, byId = new Map());
-  byId.set(id, places);
+  const last = lastPlaces.get(layout); if (last?.id === id) return last.places;
+  const places = findBars(layout, [id]).get(id); lastPlaces.set(layout, { id, places });
   return places;
-}
-
-const shownRowNumbers = new WeakMap<readonly ShownRow[], Map<string, number>>();
-/** Where each row ID is shown in `rows`: a folded child maps to its group's heading row. */
-export function shownRowIndex(rows: readonly ShownRow[]): ReadonlyMap<string, number> {
-  let byId = shownRowNumbers.get(rows);
-  if (!byId) {
-    byId = new Map();
-    for (const [at, { id, heading }] of rows.entries()) {
-      byId.set(id, at);
-      if (heading?.folded) for (const row of heading.rows) byId.set(row.id, at);
-    }
-    shownRowNumbers.set(rows, byId);
-  }
-  return byId;
-}
-
-/** Identity of a bar at one shown row of a timeline. */
-export type TimelineBarIdentity = {
-  revision: TimelineData['revision'];
-  barId: string;
-  rowId: string;
-  /** Group ID when captured on a group heading row, so reopening finds the bar's first child in that group. */
-  headingGroupId?: string;
-  /** Optional fast-path hint from the chunk/index where it was captured; always verified against `barId`. */
-  hint?: TimelineBar;
-};
-
-export function barIdentity(
-  revision: TimelineData['revision'],
-  chunk: TimelineChunk,
-  bar: number,
-  shownRow: ShownRow,
-): TimelineBarIdentity {
-  return {
-    revision,
-    barId: chunk.barId(bar),
-    rowId: shownRow.id,
-    ...(shownRow.heading ? { headingGroupId: shownRow.heading.groupId } : undefined),
-    hint: { chunk, bar },
-  };
-}
-
-export function sameBarIdentity(a: TimelineBarIdentity, b: TimelineBarIdentity): boolean {
-  return a.revision === b.revision && a.barId === b.barId && a.rowId === b.rowId
-    && a.headingGroupId === b.headingGroupId
-    && a.hint?.chunk === b.hint?.chunk && a.hint?.bar === b.hint?.bar;
-}
-
-const rawRowNumbers = new WeakMap<TimelineRows['rows'], Map<string, number>>();
-function rawRowIndex(rows: TimelineRows['rows']): ReadonlyMap<string, number> {
-  let byId = rawRowNumbers.get(rows);
-  if (!byId) {
-    byId = new Map();
-    for (const [at, { id }] of rows.entries()) byId.set(id, at);
-    rawRowNumbers.set(rows, byId);
-  }
-  return byId;
-}
-
-export type ResolveBarPlaceInput = {
-  revision: TimelineData['revision'];
-  layout: TimelineLayout;
-  placements?: TimelineRows['placements'];
-  rawRows?: TimelineRows['rows'];
-  fold?: RowFold | null;
-  /** `'exact'` stays tied to the hit shown row ID (pointer, chooser); `'follow'` follows moved, folded, reopened or fallback copies (keyboard). */
-  mode: 'exact' | 'follow';
-  /** Fallback row selector for `'follow'` mode when the remembered row is gone (defaults to the topmost remaining copy). */
-  fallbackRow?: (copies: BarPlaces) => number;
-};
-
-export type ResolvedBarPlace = {
-  chunk: TimelineChunk;
-  bar: number;
-  /** Current row index in `layout.rows`. */
-  row: number;
-  /** Current shown row in `layout.rows`. */
-  shownRow: ShownRow;
-  /** All current shown rows for this bar in `layout.rows`, sorted ascending. */
-  copies: BarPlaces;
-  /** Matched home row index in `layout.rows`, or `undefined` when fallback was used. */
-  home: number | undefined;
-  /** Current given row indices in `rows.rows` for this shown row. */
-  givenRows: readonly number[];
-};
-
-function hasSortedNumber(sorted: readonly number[], value: number): boolean {
-  let low = 0, high = sorted.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    const at = itemAt(sorted, mid);
-    if (at < value) low = mid + 1;
-    else if (at > value) high = mid;
-    else return true;
-  }
-  return false;
-}
-
-function resolveCopies(layout: TimelineLayout, barId: string, hint?: TimelineBar): BarPlaces | undefined {
-  if (hint) {
-    const placed = layout.chunks.find(part => part.chunk === hint.chunk);
-    if (placed && hint.bar >= 0 && hint.bar < placed.chunk.start.length
-      && !placed.elsewhere.has(hint.bar) && placed.chunk.barId(hint.bar) === barId) {
-      return { chunk: placed.chunk, bar: hint.bar, rows: placedRows(placed.placement, hint.bar, layout.rows.length) };
-    }
-  }
-  return placesOf(layout, barId);
-}
-
-/**
- * Turns a stored bar identity into its present place in `layout`, using the row-ID index and fold mapping
- * without scanning all rows, group members or bars.
- */
-export function resolveBarPlace(target: TimelineBarIdentity, input: ResolveBarPlaceInput): ResolvedBarPlace | null {
-  if (target.revision !== input.revision) return null;
-  const { layout, mode, fold, placements, rawRows } = input;
-  const copies = resolveCopies(layout, target.barId, target.hint);
-  if (!copies?.rows.length) return null;
-  const byId = shownRowIndex(layout.rows);
-  const direct = byId.get(target.rowId);
-  let home: number | undefined;
-  if (mode === 'exact') {
-    if (direct === undefined || !hasSortedNumber(copies.rows, direct)) return null;
-    if (layout.rows[direct]?.id !== target.rowId) {
-      // Between frames, a child row that just folded is still drawn on screen until the next frame paints.
-      // Confirm the bar still has a copy on that exact raw row before describing it.
-      if (!layout.rows[direct]?.heading?.folded || !rawRows || !placements) return null;
-      const rawRow = rawRowIndex(rawRows).get(target.rowId);
-      if (rawRow === undefined) return null;
-      const rawPlaced = placedRows(placements.get(copies.chunk.key), copies.bar, rawRows.length);
-      if (!hasSortedNumber(rawPlaced, rawRow)) return null;
-      const rawShown = rawRows[rawRow];
-      if (!rawShown) return null;
-      return { chunk: copies.chunk, bar: copies.bar, row: direct, shownRow: rawShown, copies, home: direct, givenRows: [rawRow] };
-    }
-    home = direct;
-  } else if (direct !== undefined && hasSortedNumber(copies.rows, direct)) {
-    home = direct;
-  } else if (target.headingGroupId !== undefined) {
-    for (const row of copies.rows) {
-      if (layout.rows[row]?.group === target.headingGroupId) { home = row; break; }
-    }
-  }
-  const row = home ?? (input.fallbackRow ? input.fallbackRow(copies) : itemAt(copies.rows, 0));
-  const shownRow = layout.rows[row];
-  if (!shownRow) return null;
-  const givenRows = !fold
-    ? [row]
-    : shownRow.heading
-      ? (placements && rawRows
-          ? placedRows(placements.get(copies.chunk.key), copies.bar, rawRows.length).filter(r => fold.shownOf[r] === row)
-          : [])
-      : [itemAt(fold.givenOf, row)];
-  return { chunk: copies.chunk, bar: copies.bar, row, shownRow, copies, home, givenRows };
 }
 
 /** What a byte of the picture can tell apart beside «empty». A higher number is taken for the last one, in the picture as in every text. */
