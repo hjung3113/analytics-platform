@@ -55,7 +55,7 @@ export const MCC_MESSAGES = {
   highlightCandidates: { ko: '이름 후보', en: 'Name candidates' },
   highlightCandidatesMore: { ko: '{total}개 중 {shown}개', en: '{shown} of {total}' },
   highlightInList: { ko: '목록에 있음', en: 'In list' },
-  highlightNotChecked: { ko: '아직 확인하지 못함: {names}', en: 'Not checked yet: {names}' },
+  highlightNotChecked: { ko: '확인하지 못함: {names}', en: 'Not checked: {names}' },
   highlightFound: { ko: '찾음: {names}', en: 'Found: {names}' },
   highlightNotFound: { ko: '찾을 수 없음: {names}', en: 'Not found: {names}' },
   highlightLimitReached: { ko: '최대 {max}개까지 강조할 수 있습니다.', en: 'Up to {max} highlights can be added.' },

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineChunk, TimelineView } from '@ap/components';
 import {
-  highlightUsesWaferData, matchHighlightChunks, waferTargetId,
+  highlightUsesWaferData, matchHighlightChunks, visitsOfTarget,
   type HighlightChunkRawMatch, type HighlightMatch, type HighlightTarget,
 } from './barHighlight';
 import type { MccSummary } from './summary';
@@ -130,12 +130,7 @@ export function useHighlightMatcher(
     const cache = usesWafer ? waferMatchCache : barMatchCache;
     const cached = cache.get(key);
     if (cached) return cached;
-    const matchingVisits = usesWafer ? new Set<number>() : null;
-    if (matchingVisits) {
-      visits?.visits.forEach((visit, i) => {
-        if ((field === 'wafer' ? waferTargetId(visit) : visit.lotId) === value) matchingVisits.add(i);
-      });
-    }
+    const matchingVisits = usesWafer ? new Set(visits ? visitsOfTarget(visits, line.target) : []) : null;
     const getCachedChunk = (chunk: TimelineChunk): HighlightChunkRawMatch | undefined => {
       if (usesWafer) {
         const entry = perChunkWaferCache.get(chunk)?.get(key);

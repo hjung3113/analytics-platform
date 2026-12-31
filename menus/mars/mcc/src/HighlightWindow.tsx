@@ -199,6 +199,9 @@ function AddNames({
     setUntouched(true);
   }
 
+  const isIn = (result: AddHighlightsResult | null, target: HighlightTarget) =>
+    Boolean(result?.lines.some(({ target: added }) => candidateKey(added) === candidateKey(target)));
+
   function enter(chosen?: { from: number; target: HighlightTarget }) {
     let from = 0;
     const parts = text.split(/[,，\r\n]/).map(part => {
@@ -222,11 +225,10 @@ function AddNames({
     const result = targets.length ? onAddMany(targets) : null;
     setLimitAlert(Boolean(result?.full));
 
-    const rest = new Set<string>();
-    for (const each of seen) {
-      if (!each.target) rest.add(each.name);
-    }
-    write([...rest].join(', '), rest, new Set());
+    // What was not added stays in the field: a name without one match, and a name over the limit.
+    const unmatched = new Set(seen.flatMap(each => each.target ? [] : [each.name]));
+    const rest = new Set(seen.flatMap(each => each.target && isIn(result, each.target) ? [] : [each.name]));
+    write([...rest].join(', '), unmatched, new Set());
   }
 
   function drop(names: readonly string[], nextPicked?: ReadonlySet<string>) {
@@ -238,19 +240,18 @@ function AddNames({
 
   function pickSelected() {
     const targets: HighlightTarget[] = [];
-    const done: string[] = [];
+    const chosen: { name: string; targets: HighlightTarget[] }[] = [];
     for (const { name, fits } of several) {
       const chosenTargets = fits.filter(c => activePicked.has(candidateKey(c.target))).map(c => c.target);
       if (chosenTargets.length) {
         targets.push(...chosenTargets);
-        done.push(name);
+        chosen.push({ name, targets: chosenTargets });
       }
     }
-    if (targets.length) {
-      const result = onAddMany(targets);
-      setLimitAlert(result.full);
-    }
-    drop(done, new Set());
+    const result = targets.length ? onAddMany(targets) : null;
+    setLimitAlert(Boolean(result?.full));
+    const over = targets.filter(target => !isIn(result, target));
+    drop(chosen.filter(each => !each.targets.some(target => over.includes(target))).map(each => each.name), new Set(over.map(candidateKey)));
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
@@ -315,7 +316,7 @@ function AddNames({
             onValueChange={next => {
               onDraftChange(prev => ({ ...prev, text: next }));
               setCaret(inputRef.current?.selectionStart ?? next.length);
-              setOpen(true);
+              setOpen(next.length > 0);
               setActiveKey(null);
               setUntouched(next.length === 0);
               setLimitAlert(false);

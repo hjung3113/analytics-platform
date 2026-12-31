@@ -1302,12 +1302,12 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(Boolean(answerVisits)).toBe(true));
     typeAndEnter('W01, NOPE99');
-    expect(floatingWindow()?.textContent).toContain('아직 확인하지 못함: W01, NOPE99');
+    expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01, NOPE99');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
     await act(async () => answerVisits?.());
     await wait(() => expect(floatingWindow()?.textContent).toContain('찾음: W01'));
     expect(floatingWindow()?.textContent).toContain('찾을 수 없음: NOPE99');
-    expect(floatingWindow()?.textContent).not.toContain('아직 확인하지 못함');
+    expect(floatingWindow()?.textContent).not.toContain('확인하지 못함');
     expect(ruleRows()).toHaveLength(0);
     act(() => [...floatingWindow()!.querySelectorAll('button')].find(button => button.textContent === '추가')?.click());
     await wait(() => expect(ruleRows()).toHaveLength(1));
@@ -1321,7 +1321,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(searchInput()).toBeTruthy());
     await wait(() => expect(floatingWindow()?.querySelector('[role="alert"]')).toBeTruthy());
     typeAndEnter('W01');
-    expect(floatingWindow()?.textContent).toContain('아직 확인하지 못함: W01');
+    expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');
   });
 
@@ -1337,5 +1337,36 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(ruleRows()[0]?.textContent).toContain('09-24 23:53:58 들어옴');
     expect(ruleRows()[0]?.textContent).not.toContain('09:04:00');
+  });
+
+  it('P1: names over the limit stay in the field, and are not called found', async () => {
+    const all = Array.from({ length: 51 }, (_, i): MccWaferVisitRow =>
+      ({ ...defaultVisits[0]!, visitId: `v${i}`, waferName: `X${i}`, lotId: 'LX' }));
+    await openStandard(req => req.endpoint === 'mcc.waferVisits' ? good(packVisits(all)) : undefined);
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'X50');
+    await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
+    typeAndEnter(all.map(visit => visit.waferName).join(', '));
+    await wait(() => expect(ruleRows()).toHaveLength(50));
+    expect(searchInput()?.value).toBe('X50');
+    expect(floatingWindow()?.textContent).toContain('최대 50개까지');
+    expect(floatingWindow()?.textContent).not.toContain('찾음');
+  });
+
+  it('P3: Escape clears a typed name without opening the list of all names, and the next one closes the window', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'W0');
+    await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
+    const escape = () => act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    escape();
+    expect(document.querySelector('[role="option"]')).toBeNull();
+    escape();
+    expect(searchInput()?.value).toBe('');
+    expect(document.querySelector('[role="option"]')).toBeNull();
+    escape();
+    expect(floatingWindow()).toBeFalsy();
   });
 });

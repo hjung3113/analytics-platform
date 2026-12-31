@@ -505,21 +505,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
 
   // Names of the rows in sight, moved only when other rows come into it.
-  const labels: HTMLDivElement[] = [], written: string[] = [], labelled: (TimelineLayout['rows'][number] | undefined)[] = []; let named = '';
+  const labels: HTMLDivElement[] = [], written: string[] = []; let named = '';
   let namedBy: TimelineState['nameOf'] | null = null;
   let restingBy: ReadonlyMap<string, string> | undefined;
   let namedNotes: ReadonlyMap<string, string> | undefined;
-  /** Takes the names away that `rows` no longer has. The page calls it as it changes, so no name outlives its row until the next frame. */
-  function retireNames(rows: TimelineLayout['rows']) {
-    if (rows === state.layout.rows) return;
-    const present = new Map(rows.map(row => [row.id, row.label]));
-    const gone = (row: TimelineLayout['rows'][number]) => present.get(row.id) !== row.label;
-    clearGutterName(canvas);
-    for (const [at, row] of labelled.entries()) if (row && gone(row)) { itemAt(labels, at).replaceChildren(); written[at] = ''; labelled[at] = undefined; named = ''; }
-    for (const { heading, id, label } of state.layout.rows) {
-      const own = heading && headingLabels.get(heading.groupId);
-      if (own && present.get(id) !== label) { own.name.replaceChildren(); own.button.removeAttribute('aria-label'); own.written = ''; named = ''; }
-    }
+  /** Without a picture no name stands in the page. The next frame writes them again; a heading keeps its button and with it the focus. */
+  function forgetNames() {
+    named = ''; clearGutterName(canvas); written.fill('');
+    for (const label of labels) label.replaceChildren();
+    for (const own of headingLabels.values()) { own.written = ''; own.name.replaceChildren(); own.count.textContent = ''; own.button.removeAttribute('aria-label'); }
   }
   /** Index range `[start, end)` of headings whose button box crosses `[top, top + height)`. */
   function visibleHeadingRange(places: readonly { row: number; top: number }[], size: number, top: number, height: number): [number, number] {
@@ -567,7 +561,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const at = row / every % labels.length, label = itemAt(labels, at), short = resting ?? state.nameOf(row), name = resting ?? entry?.label ?? '';
       const mark = JSON.stringify([row, high, short, name, note, paired]); used.add(at);
       label.hidden = false; label.style.width = `${gutter}px`; if (written[at] === mark) continue;
-      written[at] = mark; labelled[at] = entry;
+      written[at] = mark;
       writeName(label, name, short);
       label.style.lineHeight = `${paired ? NAME_PITCH : size}px`;
       label.style.height = `${paired ? NAME_PAIR_HEIGHT : size}px`;
@@ -584,7 +578,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       label.hidden = true;
       if (namesChanged) {
         label.replaceChildren();
-        written[at] = ''; labelled[at] = undefined;
+        written[at] = '';
       }
     }
   }
@@ -1277,6 +1271,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       },
     },
     update: (next: TimelineState) => view.during(() => update(next)), view: host.view,
+    /** Updates and draws at once: every name, tooltip and note the timeline gives is read from its picture, so none may be left of the last state. */
+    updateNow(next: TimelineState) {
+      view.during(() => update(next)); host.drawNow();
+      if (!drawn) forgetNames();
+    },
+    drawsFor: (other: TimelineView) => storeOf(other) === view,
     goBack,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => apply(fitRange(range, state.layout, plotHeight(state.height), rowHeight()), true)); },
@@ -1434,7 +1434,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       take: (release: () => void) => owner?.takeMark(release),
       set: (time: number | null) => owner?.setMark(time),
     },
-    clearHover: host.clearHover, retireNames, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
+    clearHover: host.clearHover, syncTooltip: host.setTooltipText, dragging: () => host.dragging() || view.holding,
     dropDrag: () => view.during(() => { owner?.cancelHold(); host.dropDrag(); }),
     destroy() {
       plotNote?.clear();

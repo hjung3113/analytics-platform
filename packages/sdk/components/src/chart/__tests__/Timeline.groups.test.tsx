@@ -312,7 +312,7 @@ describe('review fixes C1-C9', () => {
     expect(view.get().topRowId).toBe('n10'); expect(scroller().scrollTop).toBe(12 * 24);
   });
 
-  it('C2: keeps hover, gap text and keyboard menu on the drawn frame, and drops stale bar tooltips on a new frame', () => {
+  it('C2: hover, gap text and keyboard menu follow a fold in its own commit, and the stale bar tooltip goes', () => {
     const onBarMenu = vi.fn();
     const gapped: TimelineData = { ...data, gaps: [{ from: 320 * S, to: 360 * S, rowIds: ['pm1'] }] };
     const { rerender } = shown({ data: gapped, rows: grouped, collapsedGroups: new Set(), onBarMenu });
@@ -328,28 +328,16 @@ describe('review fixes C1-C9', () => {
     fireEvent.pointerMove(canvas(), point(55, 1));
     expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
 
-    // Fold PM WITHOUT flushing the new frame yet.
     rerender(tree({ data: gapped, rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
 
-    // Between frames: pointer over PM1 bar still describes the drawn frame (PM1), not the new layout.
-    fireEvent.pointerMove(canvas(), point(55, 1));
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
-
-    // Between frames: keyboard menu for LL1's b uses the drawn frame's y (108), not PM2's 54.
-    fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 108 }));
-
-    // Between frames: pointer over PM1 gap still reads drawn frame's emptyTimes.
-    fireEvent.pointerMove(canvas(), point(340, 1));
-    expect(screen.getByRole('tooltip').textContent).toContain('데이터 없음');
-
-    // Re-open bar tooltip before flush, then flush: the new frame must close the stale bar tooltip.
-    fireEvent.pointerMove(canvas(), point(55, 1));
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
-    flush();
+    // Without a frame in between: PM1's row is gone, so its tooltip is, and the place names nothing of it.
     expect(screen.queryByRole('tooltip')).toBeNull();
+    for (const second of [55, 340]) {
+      fireEvent.pointerMove(canvas(), point(second, 1));
+      expect(screen.queryByRole('tooltip')?.textContent ?? '').not.toContain('PM1');
+    }
 
-    // After flush: keyboard menu uses LL1's new drawn y (row 2 -> 60).
+    // The keyboard menu uses LL1's new drawn y (row 2 -> 60).
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 60 }));
   });
@@ -604,7 +592,7 @@ describe('review fixes C10, C11, C2, C6', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('C2: opens the keyboard menu at the drawn copy of a bar on two rows of one group before and after the fold is drawn', () => {
+  it('C2: opens the keyboard menu at the drawn copy of a bar on two rows of one group before a fold and in its commit', () => {
     const onBarMenu = vi.fn();
     const { rerender } = shown({ rows: grouped, collapsedGroups: new Set(), onBarMenu });
 
@@ -619,18 +607,13 @@ describe('review fixes C10, C11, C2, C6', () => {
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 54 }));
 
-    // Fold PM WITHOUT flushing the new frame yet: menu must still open on PM2's drawn copy (y = 54), not PM1's (36).
+    // Folded, without a frame in between: b overlaps c on the PM heading and takes the upper line (y = 6).
     rerender(tree({ rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
-    fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 54 }));
-
-    // After flushing the folded frame: b overlaps c on the PM heading and takes the upper line (y = 6).
-    flush();
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 6 }));
   });
 
-  it('C6: hovering a heading name before the next frame is drawn reads the name written at that box', () => {
+  it('C6: hovering a heading name right after a fold reads the name written at that box', () => {
     const view = new TimelineViewStore({ rowHeight: 5 });
     const rows = many(60, 10);
     const { rerender } = shown({ view, rows, collapsedGroups: new Set() });
@@ -639,13 +622,10 @@ describe('review fixes C10, C11, C2, C6', () => {
     fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
     expect(canvas().title).toBe('Group 1');
 
-    // Fold Group 0 WITHOUT flushing the next frame yet.
+    // Fold Group 0, without a frame in between.
     rerender(tree({ view, rows, collapsedGroups: new Set(['g0']) }));
-    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
-    expect(canvas().title).toBe('Group 1');
 
-    // After flushing, Group 0 occupies 0..16px (skipping too-close Group 1), y = 58px is Row 19, and Group 2 is at 60..76px.
-    flush();
+    // Group 0 occupies 0..16px (skipping too-close Group 1), y = 58px is Row 19, and Group 2 is at 60..76px.
     fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
     expect(canvas().title).toBe('Row 19');
     fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 65 });
@@ -664,29 +644,25 @@ describe('review fixes C12, C13, C14', () => {
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
 
-    // 2. Same bar (copy on two rows) before and after a fold is drawn.
+    // 2. Same bar (copy on two rows) before a fold and in its commit.
     fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 b
     fireEvent.keyDown(region(), { key: 'ArrowDown' });  // PM2 b (y = 54)
     flush();
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
 
-    // Fold PM without flushing: same bar still opens at PM2's drawn copy.
-    rerender(tree({ data: dataBefore, rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
+    // Fold PM without flushing: the same bar opens on the PM heading, on the upper of two lines.
+    const folded = new Set(['pm']);
+    rerender(tree({ data: dataBefore, rows: grouped, collapsedGroups: folded, onBarMenu }));
     fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 6 });
 
-    // 3. Fold, then Home, then menu key before the frame: id and place both belong to bar a (190, 36).
+    // 3. Home, then menu key: id and place both belong to bar a, drawn on the PM heading (row 0 -> y = 12).
     fireEvent.keyDown(region(), { key: 'Home' });
-    fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
-
-    // After flushing the folded frame, bar a is drawn on the PM heading (row 0 -> y = 12).
-    flush();
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 12 });
 
-    // Bar not present in the drawn frame opens no menu.
+    // The same rows with one more bar wait for the frame: a bar not present in the drawn frame opens no menu.
     const chunk2: TimelineChunk = {
       key: 'k2', from: first.to, to: 424 * S, carried: 0,
       start: Float64Array.of(320 * S), end: Float64Array.of(360 * S), barId: () => 'e',
@@ -696,7 +672,7 @@ describe('review fixes C12, C13, C14', () => {
       placements: new Map([...grouped.placements, ['k2', { row: Uint32Array.of(4) }]]),
     };
     fireEvent.keyDown(region(), { key: 'Escape' });
-    rerender(tree({ data: { ...data, chunks: [first, chunk2] }, rows: withNewBar, collapsedGroups: new Set(['pm']), selectedBarId: 'e', onBarMenu }));
+    rerender(tree({ data: { ...data, chunks: [first, chunk2] }, rows: withNewBar, collapsedGroups: folded, selectedBarId: 'e', onBarMenu }));
     const callsBeforeMissing = onBarMenu.mock.calls.length;
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenCalledTimes(callsBeforeMissing);
@@ -2297,7 +2273,7 @@ describe('kept Timeline row', () => {
   it.each([
     { input: 'keyboard', folded: 36, opened: 60, reordered: 36 },
     { input: 'chosen bar', folded: 12, opened: 12, reordered: 36 },
-  ])('uses drawn copies for $input menus before and after each frame', ({ input, folded, opened, reordered }) => {
+  ])('uses drawn copies for $input menus in the commit that changes the rows', ({ input, folded, opened, reordered }) => {
     const rows = (ids: string[]): TimelineRows => ({
       rows: ids.map(id => ({ id, label: id, ...(id === 'child' ? { group: 'g' } : {}) })),
       groups: [{ id: 'g', label: 'Group' }],
@@ -2316,13 +2292,23 @@ describe('kept Timeline row', () => {
       expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 190, y });
     };
     menuAt(folded);
-    for (const { update, before, after } of [
-      { update: { collapsedGroups: new Set<string>() }, before: folded, after: opened },
-      { update: { rows: rows(['child', 'outside']) }, before: opened, after: reordered },
-      { update: { rows: rows(['outside']) }, before: reordered, after: 12 },
+    for (const { update, after } of [
+      { update: { collapsedGroups: new Set<string>() }, after: opened },
+      { update: { rows: rows(['child', 'outside']) }, after: reordered },
+      { update: { rows: rows(['outside']) }, after: 12 },
     ]) {
-      t.update(update); menuAt(before); flush(); menuAt(after);
+      t.update(update); menuAt(after); flush(); menuAt(after);
     }
+  });
+
+  it('a hidden timeline keeps no name of rows that changed, and names the new ones when it opens', () => {
+    const t = mount(), first = names().map(({ name }) => name).find(name => name !== '') ?? '';
+    expect(first).not.toBe('');
+    t.hide();
+    t.update({ rows: { rows: Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, label: `Other ${i}` })), placements: new Map() } });
+    expect(screen.getByRole('region', { name: 'Bars', hidden: true }).textContent).not.toContain(first);
+    t.show(); flush();
+    expect(names().map(({ name }) => name)).toContain('Other 0');
   });
 
   it('P1 hidden frames do not read, write or report and retain the fractional drawn place', () => {
@@ -2803,7 +2789,7 @@ describe('kept Timeline row', () => {
     expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 20, y: 4 });
   });
 
-  it('C31 resolves the newly keyed row by ID before its first frame', () => {
+  it('C31 resolves the newly keyed row by ID right after the rows changed', () => {
     const overlap = { ...edgeChunk, start: Float64Array.of(0, 4 * S), end: Float64Array.of(20 * S, 5 * S) };
     const colors = {
       palette: [itemAt(paint.palette, 0), { ...itemAt(paint.palette, 1), emphasis: true }],
@@ -2822,7 +2808,7 @@ describe('kept Timeline row', () => {
     t.update({ rows: rows(['added', 'r0', 'r1'], [1, 2, 2]) });
     fireEvent.keyDown(region(), { key: 'ArrowDown' });
     fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 3.5, y: 6 });
+    expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 3.5, y: 10 });
   });
 
   it('C33 draws selection at the sampled scroll before a frame subscriber hides the box', () => {
@@ -3717,7 +3703,7 @@ it('C4: TimelineView.undo steps back recorded consumer actions and view moves di
   expect((view as { undo?: () => boolean }).undo?.()).toBe(false);
 });
 
-it('takes the names of rows and headings that went away off the page before the next frame, and leaves the others', () => {
+it('writes other names of rows and headings in the commit that brings them, and leaves the others', () => {
   const { rerender } = shown({ rows: grouped });
   const kept = button('LL');
   kept.focus();
@@ -3729,10 +3715,55 @@ it('takes the names of rows and headings that went away off the page before the 
   };
   const seen = () => names().map(({ name }) => name);
   rerender(tree({ rows: next }));
-  expect(seen().filter(name => name !== '')).toEqual(['PM2', 'LL', 'LL2', 'VTM1']);
-  expect(region().querySelector('[aria-label^="PM 그룹"]')).toBeNull();
-  expect(document.activeElement).toBe(kept);
-  flush();
   expect(seen()).toEqual(['PM new', 'PM2', 'LL', 'LL1 new', 'LL2', 'VTM1']);
+  expect(document.activeElement).toBe(kept);
   expect(button('LL')).toBe(kept);
+});
+
+describe('words of the last picture', () => {
+  const long = 'PM1 ' + 'long name '.repeat(35);
+  const renamed = (label: string): TimelineRows => ({ ...plain, rows: plain.rows.map(row => row.id === 'pm1' ? { ...row, label } : row) });
+
+  it('a pointer that moves right after the rows changed finds no name of the last picture', () => {
+    const { rerender } = shown({ rows: renamed(long) });
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    expect(canvas().title).toBe(long);
+    rerender(tree({ rows: renamed('New') }));
+    expect(canvas().title).toBe('');
+    fireEvent.pointerMove(canvas(), { clientX: 61, clientY: 12 });
+    expect(canvas().title).not.toContain('PM1');
+    expect(region().textContent).not.toContain(long);
+  });
+
+  it('a heading and the right column give other values in the commit that brings them', () => {
+    const value = (text: string) => ({ name: 'Score', of: new Map([['group:pm', { text }], ['pm1', { text }]]) });
+    const note = (text: string) => ({ plotNotes: new Map([['group:pm', text]]) });
+    const { rerender } = shown({ rows: grouped, rowValues: value('Old value'), rowPresentation: note('Old note') });
+    const heading = button('PM'); heading.focus();
+    const column = { clientX: 545, clientY: 36, pointerId: 1 };
+    fireEvent.pointerMove(canvas(), column);
+    expect(screen.getByRole('tooltip').textContent).toContain('Old value');
+    rerender(tree({ rows: grouped, rowValues: { name: 'Score', of: new Map() }, rowPresentation: { plotNotes: new Map() } }));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerMove(canvas(), column);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(heading.getAttribute('aria-label')).not.toContain('Old');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('a heading that went away gives its focus to the timeline in the same commit', () => {
+    const { rerender } = shown({ rows: grouped });
+    button('PM').focus();
+    rerender(tree({ rows: plain }));
+    expect(document.activeElement).toBe(region());
+    expect(screen.queryByRole('button', { name: /^PM 그룹/ })).toBeNull();
+  });
+
+  it('a timeline of another view keeps no name of the last one', () => {
+    const { rerender } = shown({ rows: renamed(long), view: new TimelineViewStore() });
+    rerender(tree({ rows: renamed('New'), view: new TimelineViewStore() }));
+    expect(region().textContent).not.toContain(long);
+    flush();
+    expect(names().map(({ name }) => name)).toContain('New');
+  });
 });

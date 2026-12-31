@@ -5588,7 +5588,8 @@ describe('live bar description in the first commit', () => {
       collapsedGroups: new Set(['g']),
       describeBar: () => 'many-bar',
     }));
-    expect(screen.getByRole('tooltip').textContent).toContain('many-bar');
+    // The prepended row, which has no bar, stands under the pointer now.
+    expect(screen.queryByRole('tooltip')).toBeNull();
     // Quadratic scan was > 2,000,000 reads; linear is O(count) (~4x count across layout/fold/index).
     expect(idReads).toBeLessThan(count * 12);
   });
@@ -5626,7 +5627,7 @@ describe('live bar description in the first commit', () => {
     expect(said()).toContain('bar b');
   });
 
-  it('keeps the value of a child row while the frame drawn before its group folded is on screen', () => {
+  it('gives no value of a child row once its group folded', () => {
     const grouped: TimelineRows = {
       rows: [{ id: 'r0', label: 'Row 0', group: 'g1' }],
       groups: [{ id: 'g1', label: 'Group 1' }],
@@ -5638,9 +5639,11 @@ describe('live bar description in the first commit', () => {
     fireEvent.pointerMove(canvas(), point(20, 1));
     expect(screen.getByRole('tooltip').textContent).toContain('child-value');
     rerender(tree({ rows: grouped, rowValues, collapsedGroups: new Set(['g1']) }));
+    expect(screen.queryByRole('tooltip')).toBeNull();
     fireEvent.pointerMove(canvas(), point(21, 1));
-    expect(screen.getByRole('tooltip').textContent).toContain('child-value');
-    expect(screen.getByRole('tooltip').textContent).not.toContain('group-value');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerMove(canvas(), point(21, 0));
+    expect(screen.getByRole('tooltip').textContent).toContain('group-value');
   });
 
   it('C2 (off-screen copies): never announces row 0 in the first commit when focus moves from row 7 to rows 0 and 9', () => {
@@ -6005,7 +6008,7 @@ describe('plot notes', () => {
     const status = screen.getByText('Resting note');
     rerender(tree({ data: emptyData, rows: readyRows, plotNote: refreshed }));
     expect(status).toHaveTextContent('Resting note');
-    expect(refreshed).not.toHaveBeenCalled();
+    expect(refreshed).toHaveBeenCalledOnce();
     flush();
     expect(refreshed).toHaveBeenCalledOnce();
     expect(screen.getByText('Resting note')).toBe(status);

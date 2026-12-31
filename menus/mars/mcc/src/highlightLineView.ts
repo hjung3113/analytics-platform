@@ -1,6 +1,6 @@
 import type { TimelinePlacement } from '@ap/components';
 import {
-  highlightUsesWaferData, waferTargetId,
+  highlightUsesWaferData, visitsOfTarget,
   type HighlightLineSummary, type HighlightMatch, type HighlightMatchedBar, type HighlightTarget,
 } from './barHighlight';
 import type { HighlightLine } from './highlightList';
@@ -110,12 +110,9 @@ export function resolveHighlightTargetName(
     return target.value;
   }
   if (waferDenied || visits === null) return null;
-  if (target.field === 'Lot') {
-    const visit = visits.visits.find(v => v.lotId === target.value);
-    return visit ? visit.lotId : target.name;
-  }
-  const visit = visits.visits.find(v => waferTargetId(v) === target.value);
-  return visit ? visit.waferName : target.name;
+  const visit = visits.visits[visitsOfTarget(visits, target)[0] ?? -1];
+  if (!visit) return target.name;
+  return target.field === 'Lot' ? visit.lotId : visit.waferName;
 }
 
 /**

@@ -8,6 +8,23 @@ export const highlightUsesWaferData = (field: HighlightTarget['field']) => field
 export const waferTargetId = ({ waferName, lotId, visitId }: MccWaferVisitRow) =>
   lotId === null ? visitId : JSON.stringify([waferName, lotId]);
 
+const visitIndexes = new WeakMap<MccWaferVisits, ReadonlyMap<string, readonly number[]>>();
+const NO_VISITS: readonly number[] = [];
+/** Positions in the answer of the visits a wafer or Lot target stands for. Indexed once per answer, which can hold tens of thousands. */
+export function visitsOfTarget(answer: MccWaferVisits, { field, value }: Pick<HighlightTarget, 'field' | 'value'>): readonly number[] {
+  let index = visitIndexes.get(answer);
+  if (!index) {
+    const built = new Map<string, number[]>();
+    const put = (key: string, at: number) => { const found = built.get(key); if (found) found.push(at); else built.set(key, [at]); };
+    answer.visits.forEach((visit, at) => {
+      put(`wafer\0${waferTargetId(visit)}`, at);
+      if (visit.lotId !== null) put(`Lot\0${visit.lotId}`, at);
+    });
+    visitIndexes.set(answer, index = built);
+  }
+  return index.get(`${field}\0${value}`) ?? NO_VISITS;
+}
+
 export function linkedVisits(links: MccWaferLinks, index: number, answer: MccWaferVisits | null) {
   if (!answer || links.state[index] !== MCC_LINK_STATE.wafer) return [];
   return Array.from(links.visitOf.subarray(links.visitOffset[index], links.visitOffset[index + 1]),

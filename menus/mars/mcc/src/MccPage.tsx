@@ -761,7 +761,8 @@ function MccTimeline({
   const showWaferNotice = waferOn || highlightUsesLinks || waferNoticeChunk !== undefined;
   const waferProblem = linkRefused ? m('waferDenied')
     : visits.status === 'visits-failed' ? m('waferVisitsFailed')
-    : linkChanged || wafer.lost.length > 0 ? m('waferLinksFailed') : null;
+    : linkChanged ? m('changedChunk')
+    : wafer.lost.length > 0 ? m('waferLinksFailed') : null;
   const waferNotice = showWaferNotice ? waferProblem : null;
   const recovery = waferRecoveryActions({
     denied: linkRefused,
@@ -775,11 +776,11 @@ function MccTimeline({
     wafer.retry(wafer.retryable);
   };
   const waferActions = [
-    ...(recovery.retryAccess ? [{ label: m('retryWafer'), run: retryWaferAccess, inChart: undefined }] : []),
-    ...(recovery.retryRead ? [{ label: m('retryWafer'), run: retryFailedRead, inChart: highlightUsesLinks ? c('retry') : undefined }] : []),
-    ...(recovery.refreshSummary ? [{ label: m('refreshSummary'), run: refresh, inChart: undefined }] : []),
+    ...(recovery.retryAccess ? [{ label: m('retryWafer'), run: retryWaferAccess }] : []),
+    ...(recovery.retryRead ? [{ label: m('retryWafer'), run: retryFailedRead }] : []),
+    ...(recovery.refreshSummary ? [{ label: m('refreshSummary'), run: refresh }] : []),
   ];
-  const waferRecovery = waferActions.map(({ label, run, inChart }) => <Fragment key={label}>{retryAction(run, inChart ?? label)}</Fragment>);
+  const waferRecovery = waferActions.map(({ label, run }) => <Fragment key={label}>{retryAction(run, label)}</Fragment>);
   const currentLineLabel = currentLineView && m('highlightField', { field: currentLineView.label ?? currentLineView.field });
   const highlightLine = currentLineView && <span className="flex flex-wrap items-center gap-1"
     onFocus={e => { if (e.target instanceof HTMLElement) focusedControl.current = e.target; }}

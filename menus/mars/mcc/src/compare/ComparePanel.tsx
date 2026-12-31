@@ -268,6 +268,8 @@ export default function ComparePanel({
       warning: ms > 0,
     },
   }, mode === 'lot'), [rows, stats, layers.outOfOrder, valueText, seconds, differenceText, m, mode]);
+  const valueName = place ? mode === 'lot' ? `0–${seconds(max)}` : m('timeAndDifference') : m('selectedMotion');
+  const rowValues = useMemo((): TimelineProps['rowValues'] => of.size ? { name: valueName, of } : undefined, [valueName, of]);
   const mark = chosen && 'visitId' in chosen ? compareTimelineId(chosen) : null;
   const [firstCard, secondCard] = cards;
   const a = firstCard && statFor(firstCard.group)?.medianMs, b = secondCard && statFor(secondCard.group)?.medianMs;
@@ -505,7 +507,7 @@ export default function ComparePanel({
     {rows.length > 0 && <div className="flex min-h-0 flex-1 flex-col">
       <Timeline ariaLabel={m('title')} data={data} rows={layers.rows} paint={layers.paint} rowKey={layers.rowKey}
         barLabels={mode === 'wafer' ? layers.barLabels : undefined}
-        rowValues={of.size ? { name: place ? mode === 'lot' ? `0–${seconds(max)}` : m('timeAndDifference') : m('selectedMotion'), of } : undefined}
+        rowValues={rowValues}
         overlays={overlays} rowPresentation={rowPresentation}
         gapName={m('unknown')} view={view} selectedBarId={mark} rowStretches={layers.rowStretches}
         legendNote={ready && <>

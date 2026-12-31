@@ -507,10 +507,19 @@ export function Timeline(props: TimelineProps) {
     },
     onFocus: setFocusTarget, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover, onUnavailable: markUnavailable,
   };
+  const handOver = (): TimelineState => props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+  // One rule for the words the renderer writes or answers with: a commit that changes them draws at once, so the picture never speaks for rows
+  // that are gone. Anything else waits for the next frame. A renderer of another view ends here for the same reason.
+  useLayoutEffect(() => {
+    const at = engine.current; if (!at || unavailable) return;
+    if (at.drawsFor(view)) at.updateNow(handOver());
+    else { at.destroy(); engine.current = null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the words only: the effect below hands over every other change
+  }, [view, layout.rows, nameOf, props.rowValues, props.rowPresentation, props.plotNote]);
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
     if (unavailable) { engine.current?.destroy(); engine.current = null; return; }
-    const current = props.plotNote && publishPlotNote ? { ...state, plotNote: { read: props.plotNote, publish: publishPlotNote } } : state;
+    const current = handOver();
     if (engine.current) { engine.current.update(current); return; }
     if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
     try {
@@ -722,7 +731,6 @@ export function Timeline(props: TimelineProps) {
   // While the renderer has a keyboard place, only that place speaks: silent until it is found again, never another bar's words.
   const spokenText = focusTarget !== null ? describeTarget(focusTarget) : !chosen?.rows.length && chosenText;
   useLayoutEffect(() => { engine.current?.syncTooltip(hoverText ?? ''); }, [hoverText]);
-  useLayoutEffect(() => { engine.current?.retireNames(layout.rows); }, [layout.rows]);
   const { range } = brush;
   const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };

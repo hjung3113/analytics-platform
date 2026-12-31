@@ -1622,10 +1622,10 @@ it.each([...MCC_MODULE_BASES, 'wafer'].flatMap(basis =>
   await act(async () => finish?.());
   if (outcome === 'error') {
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
-    const retry = namedButton('다시 시도');
+    const retry = namedButton('다시 읽기');
     expect(retry?.parentElement?.textContent).toContain(`${field} 강조`);
     recovered = true;
-    pressMcc('다시 시도');
+    pressMcc('다시 읽기');
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(false));
   } else if (outcome === 'changed') {
     await wait(() => expect(Boolean(namedButton('기간 요약 다시 읽기'))).toBe(true));
@@ -1829,7 +1829,8 @@ it.each(['none', 'module', 'wafer'].flatMap(initial =>
     expect(menuItemDisabled('Motion Transfer')?.disabled).toBe(false);
   });
   closeHighlightMenu();
-  await wait(() => expect(host.textContent).toContain(expectedNotice));
+  // The menu item says what is missing. The notice says why, so that reading the summary again makes sense.
+  await wait(() => expect(host.textContent).toContain(outcome === 'forbidden' ? expectedNotice : '일부 시간의 데이터가 바뀌었습니다.'));
   if (initial === 'module') {
     expect(hasHighlight('Module VTM1')).toBe(true);
   }
@@ -2145,8 +2146,8 @@ it('returns focus to the plot when Ctrl+Z removes a focused Retry button so a se
   act(() => menuItem('Lot L01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
   await act(async () => failSecond?.());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
-  const retry = namedButton('다시 시도');
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
+  const retry = namedButton('다시 읽기');
   act(() => retry?.focus());
   expect(document.activeElement === retry).toBe(true);
   ctrlZFromFocus();
@@ -2204,11 +2205,11 @@ it('returns focus to the plot when a focused Retry button disappears after succe
   act(() => menuItem('Lot L01 강조')?.click());
   await wait(() => expect(Boolean(failSecond)).toBe(true));
   await act(async () => failSecond?.());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   recovered = true;
-  const retry = namedButton('다시 시도');
+  const retry = namedButton('다시 읽기');
   act(() => { retry?.focus(); retry?.click(); });
-  await wait(() => expect(namedButton('다시 시도')).toBeUndefined());
+  await wait(() => expect(namedButton('다시 읽기')).toBeUndefined());
   expect(document.activeElement === plot()).toBe(true);
 });
 
@@ -2551,7 +2552,7 @@ it('retries a refused Lot without asking again for the failed windows of an acti
   pressBarHighlightMenu();
   await wait(() => expect(Boolean(menuItem('wafer W01 강조'))).toBe(true));
   act(() => menuItem('wafer W01 강조')?.click());
-  await wait(() => expect(Boolean(namedButton('다시 시도'))).toBe(true));
+  await wait(() => expect(Boolean(namedButton('다시 읽기'))).toBe(true));
   await openComparePanel();
   await wait(() => expect(host.textContent).toContain('비교 데이터를 볼 권한이 없습니다.'));
 
