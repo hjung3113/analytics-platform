@@ -240,8 +240,8 @@ it('paints two targets in two colours and lets the upper line win on a shared ba
   const transfer = entries.find(e => e.label === 'Motion Transfer')!;
   expect(vtm.color).toBe('rgb(0, 180, 255)');
   expect(transfer.color).toBe('rgb(80, 0, 96)');
-  // Upper line (Motion Transfer) appears after lower line (Module VTM1) in the palette.
-  expect(entries.indexOf(transfer)).toBeGreaterThan(entries.indexOf(vtm));
+  // The legend reads like the list: the upper line (Motion Transfer) first.
+  expect(entries.indexOf(transfer)).toBeLessThan(entries.indexOf(vtm));
   // Both colours are painted on the canvas; Motion Transfer (2 bars: shared + transfer-only) has more pixels than Module VTM1 (only vtm-only left uncovered).
   await wait(() => {
     expect(countRgbPixels(HL_RGB[1]!)).toBeGreaterThan(0);
@@ -482,7 +482,7 @@ it('restores a deleted line at its original place and colour on Ctrl+Z', async (
     const transfer = entries.find(e => e.label === 'Motion Transfer');
     expect(vtm?.color).toBe('rgb(0, 180, 255)');
     expect(transfer?.color).toBe('rgb(80, 0, 96)');
-    expect(entries.indexOf(transfer!)).toBeGreaterThan(entries.indexOf(vtm!));
+    expect(entries.indexOf(transfer!)).toBeLessThan(entries.indexOf(vtm!));
   });
   expect(hasHighlight('Motion Transfer')).toBe(true);
 });

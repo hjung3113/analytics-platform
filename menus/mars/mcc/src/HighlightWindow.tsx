@@ -594,7 +594,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 {line.off ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
               </Button>
 
-              <span className={cn('mx-1 flex h-6 items-center', line.off && 'opacity-40')}>
+              <span className={cn('flex h-6 items-center', line.off && 'opacity-40')}>
                 <ColorChoice label={label} color={line.color} usedByOther={usedByOther}
                   onPick={next => { if (next !== line.color) onRecolor(line.id, next); }} />
               </span>
@@ -611,23 +611,27 @@ export function HighlightWindow(props: HighlightWindowProps) {
                     <span className="px-1 text-xs text-text-muted">{m('highlightNoMatch')}</span>
                   ) : (
                     <>
-                      <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                        aria-label={m('highlightStepPrev', { label })} title={m('highlightStepPrevShort')}
-                        disabled={!item.previousBarId}
-                        onClick={() => { if (item.previousBarId) onStep(line.id, item.previousBarId); }}>
-                        <ChevronLeft className="size-3.5" aria-hidden />
-                      </Button>
+                      <span className={cn('flex', item.activeIndex < 0 && quiet)}>
+                        <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+                          aria-label={m('highlightStepPrev', { label })} title={m('highlightStepPrevShort')}
+                          disabled={!item.previousBarId}
+                          onClick={() => { if (item.previousBarId) onStep(line.id, item.previousBarId); }}>
+                          <ChevronLeft className="size-3.5" aria-hidden />
+                        </Button>
+                      </span>
                       <span className="min-w-12 text-right text-xs">
                         {item.activeIndex >= 0
                           ? `${formatNumber(item.activeIndex + 1, lang)}/${formatNumber(item.count, lang)}`
                           : m('highlightCount', { count: formatNumber(item.count, lang) })}
                       </span>
-                      <Button type="button" size="icon-xs" variant="ghost" className="size-6"
-                        aria-label={m('highlightStepNext', { label })} title={m('highlightStepNextShort')}
-                        disabled={!item.nextBarId}
-                        onClick={() => { if (item.nextBarId) onStep(line.id, item.nextBarId); }}>
-                        <ChevronRight className="size-3.5" aria-hidden />
-                      </Button>
+                      <span className={cn('flex', item.activeIndex < 0 && quiet)}>
+                        <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+                          aria-label={m('highlightStepNext', { label })} title={m('highlightStepNextShort')}
+                          disabled={!item.nextBarId}
+                          onClick={() => { if (item.nextBarId) onStep(line.id, item.nextBarId); }}>
+                          <ChevronRight className="size-3.5" aria-hidden />
+                        </Button>
+                      </span>
                     </>
                   )}
                 </span>

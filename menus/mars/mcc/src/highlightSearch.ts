@@ -26,7 +26,8 @@ export function buildHighlightCandidates(
   if (!waferDenied && visits) {
     const seenWafers = new Set<string>();
     const seenLots = new Set<string>();
-    for (const visit of visits.visits) {
+    const byEntry = [...visits.visits].sort((a, b) => a.enteredAt === null ? Number(b.enteredAt !== null) : b.enteredAt === null ? -1 : a.enteredAt - b.enteredAt);
+    for (const visit of byEntry) {
       if (visit.lotId !== null && !seenLots.has(visit.lotId)) {
         seenLots.add(visit.lotId);
         const target: HighlightTarget = { field: 'Lot', value: visit.lotId, name: visit.lotId };
