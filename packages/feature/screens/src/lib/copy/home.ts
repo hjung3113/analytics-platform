@@ -126,6 +126,7 @@ export const HOME_INBOX_COPY = {
   retry: '다시 시도',
   loadMore: '더 불러오기',
   loadingMore: '불러오는 중…',
+  allLoaded: '모두 불러왔습니다',
   markAsRead: '읽음으로 표시',
   markAllRead: '모두 읽음',
   markAllReading: '읽음으로 표시하는 중…',

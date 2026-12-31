@@ -176,6 +176,32 @@ describe('<EditDescriptionModal>', () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
+  // #5131: the stored title is not part of the edit until the reporter changes it.
+  it.each([
+    ['a title of spaces', '   '],
+    ['a padded title', '  실제 제목  '],
+  ])('saves an edit of the description alone without sending %s', async (_kind, title) => {
+    const mutate = vi.fn();
+    vi.mocked(useVocEditDescriptionMutation).mockReturnValue({
+      ...DEFAULT_MUTATION,
+      mutate,
+    } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
+    const user = userEvent.setup();
+    render(<EditDescriptionModal voc={{ ...VOC, title }} open={true} onClose={vi.fn()} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    const titleInput = screen.getByRole('textbox', { name: /제목/ });
+    expect(titleInput).toHaveValue(title);
+    await user.type(screen.getByTestId('rich-editor-voc-description'), ' 덧붙임');
+    await user.click(screen.getByRole('button', { name: '수정 저장' }));
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    const body: unknown = mutate.mock.calls[0]?.[0].body;
+    expect(body).toHaveProperty('description_rich_content');
+    expect(body).not.toHaveProperty('title');
+    expect(titleInput).toHaveAttribute('aria-invalid', 'false');
+  });
+
   // Test 3b: [REV-1 #8] stale_write: invalidates query + shows refresh toast (keeps modal open)
   // On conflict.stale_write the modal must invalidate ['voc', id] so the next render
   // re-opens with fresh data + new If-Match baseline. A specific toast message is shown.

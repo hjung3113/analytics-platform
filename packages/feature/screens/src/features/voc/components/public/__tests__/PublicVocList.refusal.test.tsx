@@ -1332,8 +1332,7 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
       const section = screen.getByRole('region', { name: 'VOC 목록' });
       expect(document.activeElement).toBe(section);
 
-      // A press on an empty place begins with pointerdown, as in the browser; the shared load-more control watches
-      // that press to know focus was moved by the reader and not lost with the control (#5131).
+      // A press on an empty place begins with pointerdown, as in the browser.
       fireEvent.pointerDown(section);
       section.blur();
       expect(document.activeElement).toBe(document.body);
@@ -1348,6 +1347,76 @@ describe('load-more keyboard focus under browser disabled-blur and inward focus 
     } finally {
       cleanup();
     }
+  });
+
+  // #5131: the empty place is the paging footer's own padding, around the busy button. The shared control never moves
+  // focus, so the reader's departure to the body is where it stays when the last page arrives.
+  it('does not take focus back when the reader presses the empty paging footer during load (focus on body)', async () => {
+    const pending = deferred<Response>();
+    listNextPage = () => pending.promise;
+
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    const cleanup = imitateBrowserDisabledBlur(loadMore);
+    try {
+      loadMore.focus();
+      fireEvent.click(loadMore);
+
+      await waitFor(() => expect(loadMore).toHaveAttribute('aria-disabled', 'true'));
+      const section = screen.getByRole('region', { name: 'VOC 목록' });
+      expect(document.activeElement).toBe(section);
+
+      const footer = loadMore.parentElement;
+      if (footer === null) throw new Error('the paging footer is missing');
+      fireEvent.pointerDown(footer);
+      section.blur();
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => {
+        pending.resolve(json({ items: [listItem(ID_3, '세 번째 VOC')], page: { has_more: false } }));
+        await pending.promise;
+      });
+
+      await screen.findByRole('button', { name: /세 번째 VOC/ });
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      cleanup();
+    }
+  });
+
+  // #5131: Public VOC moves focus itself, so its paging button never holds focus: the shared control leaves after the
+  // last page instead of staying to say everything is loaded.
+  it('leaves after the last page in Public VOC, where focus is parked on the section', async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const loadMore = (await screen.findByRole('button', { name: '더 불러오기' })) as HTMLButtonElement;
+    loadMore.focus();
+    fireEvent.click(loadMore);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'VOC 목록' })));
+
+    const firstNewRow = await screen.findByRole('button', { name: /네 번째 VOC/ });
+
+    expect(screen.queryByRole('button', { name: '더 불러오기' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '모두 불러왔습니다' })).toBeNull();
+    expect(document.activeElement).toBe(firstNewRow);
   });
 
   it('uses an inward focus-ring offset on the VOC 목록 section and list rows so containers do not clip it', async () => {

@@ -735,11 +735,22 @@ describe('FindingsScreen under a host seam', () => {
     if (hasMore) {
       expect(screen.getByRole('button', { name: '더 불러오기' }) === more).toBe(true);
       expect(more).toBeEnabled();
+      // `toBeEnabled` ignores `aria-disabled`: read the availability itself.
+      expect(more).not.toHaveAttribute('aria-disabled');
       expect(more).toHaveFocus();
+    } else if (focusMoved) {
+      // Without focus the control leaves with its page.
+      expect(more).not.toBeInTheDocument();
+      expect(search).toHaveFocus();
     } else {
-      expect(screen.queryByRole('button', { name: '더 불러오기' })).not.toBeInTheDocument();
-      if (focusMoved) expect(search).toHaveFocus();
-      else expect(screen.getByText(next.title).closest('[data-list-row]')?.contains(document.activeElement)).toBe(true);
+      // With focus it stays, unavailable and saying everything is loaded, until focus leaves it (#5131).
+      const done = screen.getByRole('button', { name: '모두 불러왔습니다' });
+      expect(done === more).toBe(true);
+      expect(done).toHaveAttribute('aria-disabled', 'true');
+      expect(done).not.toBeDisabled();
+      expect(done).toHaveFocus();
+      act(() => { more.blur(); });
+      expect(more).not.toBeInTheDocument();
     }
   });
 

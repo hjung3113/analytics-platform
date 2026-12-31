@@ -28,8 +28,9 @@ const options = z
   .array(z.object({ key: z.string().min(1), label: z.string().min(1) }).strict())
   .min(2)
   .max(50);
-// #5131: a Survey title follows the VOC write rule on every write: trimmed, then at least one character. Reads keep the stored value.
-const title = z.string().trim().min(1);
+// #5131: a Survey title has at least one non-space character on every write. It is not trimmed here: the parsed value is
+// what was sent, so an exact retry keeps the request identity it had, and a stored title is read as it is.
+const title = z.string().refine((value) => value.trim() !== '', { message: 'required' });
 const create = z
   .object({
     type: surveyTypeSchema,

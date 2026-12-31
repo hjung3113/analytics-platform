@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDto } from '@ap/feature-shared';
 import { TaskBoardColumn } from '../TaskBoardColumn';
@@ -109,5 +109,60 @@ describe('TaskBoardColumn', () => {
     expect(title).toHaveClass('wrap-anywhere');
     expect(title).not.toHaveClass('whitespace-nowrap');
     expect(title).not.toHaveClass('truncate');
+  });
+});
+
+// #5131: a column's cards carry no list-row marker, so after the last page only the paging control itself can hold focus.
+describe('TaskBoardColumn paging control (#5131)', () => {
+  const column = {
+    id: 'backlog',
+    label: 'Backlog',
+    tasks: [{
+      id: '50000000-0000-4000-8000-000000000002',
+      workspace_id: '50000000-0000-4000-8000-0000000000aa',
+      display_id: 'TASK-1001',
+      title: '보드 카드',
+      primary_managed_system_id: '50000000-0000-4000-8000-0000000000bb',
+      status: 'backlog',
+      priority: 'medium',
+      assignee_actor_id: null,
+      assignee_team_id: null,
+      due_date: null,
+      analytics_area_id: null,
+      milestone_id: null,
+      source_task_request_id: null,
+      created_by: '50000000-0000-4000-8000-0000000000cc',
+      created_at: '2026-10-13T00:00:00.000Z',
+      updated_at: '2026-10-13T00:00:00.000Z',
+    }] as unknown as TaskDto[],
+    groupBy: 'status' as const,
+    selectedId: null,
+    selectTask: () => {},
+    names: { systems: new Map(), actors: new Map() },
+    enabled: true,
+  };
+
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('keeps the paging control after the last page only while it has focus (%s focus)', (_label, focused) => {
+    const paging = { hasMore: true, loadingMore: false, failed: false, onLoadMore: () => {} };
+    const { rerender } = render(<TaskBoardColumn {...column} paging={paging} />);
+    const more = screen.getByRole('button', { name: '더 불러오기' });
+    if (focused) more.focus();
+
+    rerender(<TaskBoardColumn {...column} paging={{ ...paging, hasMore: false }} />);
+
+    const done = screen.queryByRole('button', { name: '모두 불러왔습니다' });
+    if (focused) {
+      expect(done === more).toBe(true);
+      expect(done).toHaveAttribute('aria-disabled', 'true');
+      expect(document.activeElement === done).toBe(true);
+      act(() => { more.blur(); });
+      expect(screen.queryByRole('button', { name: '모두 불러왔습니다' }) === null).toBe(true);
+    } else {
+      expect(done === null).toBe(true);
+      expect(screen.queryByRole('button', { name: '더 불러오기' }) === null).toBe(true);
+    }
   });
 });

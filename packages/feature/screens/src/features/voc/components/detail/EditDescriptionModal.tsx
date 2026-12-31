@@ -15,7 +15,7 @@ import { apiHref } from '../../../../lib/api/client';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, type Resolver } from 'react-hook-form';
 import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 
 import {
@@ -86,6 +86,15 @@ type EditFormValues = EditDescriptionRequest & {
   description_rich_content?: TipTapDoc;
 };
 
+// The request rule, for the form only: a title the reporter did not change is neither checked nor sent (#5131). A
+// stored title of spaces or with padding then stays as it is and does not block an edit of the description or the
+// attachments. A title changed to spaces is still refused here and on the server.
+function editFormResolver(storedTitle: string): Resolver<EditFormValues> {
+  const request = zodResolver(editDescriptionRequestSchema);
+  return (values, context, options) =>
+    request(values.title === storedTitle ? { ...values, title: undefined } : values, context, options);
+}
+
 // ── Component ──────────────────────────────────────────────────────────────
 
 // Attachments here go through the dropzone only (`attachment_ids[]`); the inline attach button
@@ -112,7 +121,7 @@ export function EditDescriptionModal({
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
 
   const form = useForm<EditFormValues>({
-    resolver: zodResolver(editDescriptionRequestSchema),
+    resolver: editFormResolver(voc.title),
     defaultValues: {
       title: voc.title,
       description_rich_content: voc.description_rich_content as TipTapDoc,
@@ -230,8 +239,9 @@ export function EditDescriptionModal({
     // PLAN-22 C7b: wire shape carries `attachment_ids: string[]` only;
     // the legacy `attachments: AttachmentRef[]` field was retired.
     void values;
+    // The resolver leaves `title` out unless the reporter changed it.
     const body: EditDescriptionRequest = {
-      title: values.title,
+      ...(values.title === undefined ? {} : { title: values.title }),
       description_rich_content: values.description_rich_content,
       attachment_ids: attachmentIds,
     };
