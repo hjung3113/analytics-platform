@@ -46,6 +46,10 @@ function fixedEquipmentGuidance({ outcome, message }: ApiResponse<unknown>, lang
   return formatText(text, lang, { count, limit });
 }
 
+/** The general sentences that ask for the trace number, so they need a number the place shows. */
+const ASKS_FOR_TRACE = new Set<string>(['stateErrorAction', 'stateErrorReportAction', 'stateErrorFinalAction']);
+
+/** A place that shows no trace number passes an empty `correlationId`: the words then give the cause only. */
 export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }: ReturnType<typeof useI18n>) {
   switch (response.outcome) {
     case 'empty': return { ...emptyOutcomeText(emptyCauses(response), t), label: t('sharedOutcomeEmpty'), Icon: Inbox };
@@ -60,7 +64,7 @@ export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }:
       const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
       return {
         title: t(guide.blocked ? 'stateQueryBlocked' : 'stateError'),
-        body: fixedEquipmentReason ?? `${t(guide.cause)} ${t(guide.action)}`,
+        body: fixedEquipmentReason ?? (!response.correlationId && ASKS_FOR_TRACE.has(guide.action) ? t(guide.cause) : `${t(guide.cause)} ${t(guide.action)}`),
         fixedEquipmentReason,
         label: t(guide.label),
         Icon: guide.blocked ? SlidersHorizontal : ServerCrash,

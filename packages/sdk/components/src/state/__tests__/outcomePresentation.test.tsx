@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ApiResponse } from '@ap/contracts';
 import { I18nProvider } from '@ap/kernel';
 import { OutcomeView } from '../../StateView';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
 
 const FINAL = '서버가 데이터를 보내지 못했습니다. 다시 시도해도 결과가 같습니다. 관리자에게 추적 번호를 전달하세요.';
 const REPORT = '서버가 데이터를 보내지 못했습니다. 관리자에게 추적 번호를 전달하세요.';
@@ -17,6 +18,15 @@ it('does not ask for a retry that is not offered when the reply says retrying wi
   show(reply({ recovery: { retryable: false } }));
   expect(screen.getByText(FINAL)).toBeVisible();
   expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});
+
+it.each([{}, { recovery: { retryable: true } }, { recovery: { retryable: false } }])('gives only the cause where no trace number is shown: %o', patch => {
+  show(reply({ ...patch, correlationId: '' }));
+  expect(screen.getByText('서버가 데이터를 보내지 못했습니다.')).toBeVisible();
+  cleanup();
+  render(<I18nProvider><PanelPreviewContext.Provider value><OutcomeView response={reply(patch)} onRetry={vi.fn()}>{() => null}</OutcomeView></PanelPreviewContext.Provider></I18nProvider>);
+  expect(screen.getByText('서버가 데이터를 보내지 못했습니다.')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it.each([

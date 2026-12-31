@@ -20,7 +20,7 @@ const initialData = (): KnowledgeSearchData => ({
   items: [item], opposite: null, oppositeHasMore: false, hasMore: false, nextCursor: null, capped: false,
   indexLag: { lagSeconds: null, backfill: { state: 'done', percent: 100 } },
 });
-let data = initialData(), fail = false, rejectedCursor: string | null = null, requests: MenuQuery[] = [], hold: Promise<void> | null = null;
+let data = initialData(), fail: boolean | string = false, rejectedCursor: string | null = null, requests: MenuQuery[] = [], hold: Promise<void> | null = null;
 const storedPreferences = new Map<string, string>();
 const ok = (value: unknown): ApiResponse<never> => ({ outcome: 'ok', data: value, assessments: [], trust: null, correlationId: 'search-test' }) as ApiResponse<never>;
 const session = testSession(['platform:view']);
@@ -31,7 +31,7 @@ const adapter = testAdapter({
     if (request.endpoint === 'logKnowledge.searchSuggest') return ok({ version: 'v0', suggestions: [{ kind: 'eventKey', text: 'CHAMBER/START' }] });
     if (request.endpoint !== 'logKnowledge.search') return ok({ rows: [], total: 0 });
     if (hold) await hold;
-    if (fail) return { ...ok(null), outcome: 'error' };
+    if (fail) return { ...ok(null), outcome: 'error', ...(typeof fail === 'string' && { message: fail }) };
     const params = request.params as KnowledgeSearchParams;
     if (params.cursor === rejectedCursor) return { ...ok(null), outcome: 'error' };
     const reply = structuredClone(data);
@@ -304,6 +304,12 @@ describe('confirmed knowledge search', () => {
     fail = false; hold = null;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByText(item.title)).toBeTruthy();
+  });
+  it('offers no Retry for a failure only a page reload clears', async () => {
+    fail = 'declarations_stale: synthetic';
+    mount();
+    expect(await screen.findByText(/새로고침하세요/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
   });
   it('commits text with Enter and offers server suggestions with keyboard access', async () => {
     mount('');
