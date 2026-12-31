@@ -14,7 +14,7 @@ import { MCC_RANGE_KEY, formatMccRange, parseMccRange } from './range';
 import { RangeControl } from './RangeControl';
 import { BarListPanel } from './BarListPanel';
 import { BarScatterPanel } from './BarScatterPanel';
-import { selectRangeBars } from './rangeBars';
+import { resolveExtraSelectedBar, selectRangeBars } from './rangeBars';
 import { mccKindRowId } from './rowBases';
 import type { CompareBarInput } from './compare/rows';
 import { mcc, type MccSummaryRow } from './endpoints';
@@ -297,15 +297,19 @@ function MccTimeline({
     const found = new Map<string, CompareSource>();
     if (!ids.size) return found;
     const [from, to] = view.get().time ?? domain;
+    const hinted: CompareSource['chunk'][] = [];
     const visible: CompareSource['chunk'][] = [];
     const rest: CompareSource['chunk'][] = [];
+    const starts = [selected?.start, anchor?.start].filter((s): s is number => s !== undefined);
     for (const { key } of summary.chunks) {
       const part = parts?.get(key);
       if (part?.status !== 'ready') continue;
       const { chunk } = part.data;
-      (chunk.from < to && chunk.to > from ? visible : rest).push(chunk);
+      if (starts.some(s => chunk.from <= s && s < chunk.to)) hinted.push(chunk);
+      else if (chunk.from < to && chunk.to > from) visible.push(chunk);
+      else rest.push(chunk);
     }
-    for (const chunk of [...visible, ...rest]) {
+    for (const chunk of [...hinted, ...visible, ...rest]) {
       for (let index = 0; index < chunk.start.length; index++) {
         const id = chunk.barId(index);
         if (!ids.has(id)) continue;
@@ -315,7 +319,7 @@ function MccTimeline({
       }
     }
     return found;
-  }, [selected?.id, anchor?.id, summary.chunks, parts, view, domain]);
+  }, [selected?.id, selected?.start, anchor?.id, anchor?.start, summary.chunks, parts, view, domain]);
   const chosen = selected ? byBar.get(selected.id) : undefined;
   const candidate = refused ? undefined : chosen;
   const opening = anchor && !refused ? byBar.get(anchor.id) : undefined;
@@ -333,15 +337,21 @@ function MccTimeline({
     () => (listOpen || scatterOpen
       ? selectRangeBars(summary, parts, settledRange ?? domain, {
         domainEnd: domain[1],
-        selectedBarId: selected?.id ?? null,
-        selectedLocation: chosen ?? null,
         collectList: listOpen,
         collectScatter: scatterOpen,
       })
       : null),
-    [listOpen, scatterOpen, summary, parts, settledRange, domain, selected?.id, chosen],
+    [listOpen, scatterOpen, summary, parts, settledRange, domain],
   );
-  const listChunkKeys = listOpen ? rangeBars?.listChunkKeys : undefined;
+  const extraSelected = useMemo(
+    () => (listOpen && rangeBars ? resolveExtraSelectedBar(rangeBars, parts, chosen) : null),
+    [listOpen, rangeBars, parts, chosen],
+  );
+  const listChunkKeys = useMemo(() => {
+    if (!listOpen || !rangeBars) return undefined;
+    if (!extraSelected || rangeBars.listChunkKeys.includes(extraSelected.chunkKey)) return rangeBars.listChunkKeys;
+    return [...rangeBars.listChunkKeys, extraSelected.chunkKey];
+  }, [listOpen, rangeBars, extraSelected]);
   const visits = useCompareVisits(waferOn || highlightOpen || !!menuRead || !!waferNoticeChunk || highlightUsesLinks ||
     (listOpen && (listChunkKeys?.length ?? 0) > 0) ||
     (!refused && !!(selected || opening || (compareOpen && compare.lots.length))), readKey, waferIdentity);
@@ -605,11 +615,11 @@ function MccTimeline({
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
   const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
   const complete = layers.data.chunks.length === summary.chunks.length;
-  const chooseBar = (id: string | null) => {
+  const chooseBar = useCallback((id: string | null) => {
     if (compareOpen && id !== null) setLotNotice({ kind: 'select', id, revision: summary.revision });
-    else retireLotNotice();
+    else setLotNotice(null);
     setBarChoice({ bar: id === null ? null : { id, revision: summary.revision }, lineStarts: new Map() });
-  };
+  }, [compareOpen, summary.revision, setBarChoice]);
   const stepHighlightLine = (lineId: string, barId: string | undefined) => {
     if (!barId || !view.revealBar(barId)) return;
     setAskedLineId(lineId);
@@ -941,8 +951,14 @@ function MccTimeline({
     if (focusTimeline) timelinePlot()?.focus();
   }, [panels, view, domain, summary.revision, setBarChoice]);
   const selectBarFromPanel = useCallback(
-    (bar: { id: string; start: number; end: number }) => jumpToBar(bar, { focusTimeline: false }),
-    [jumpToBar],
+    (bar: { id: string; start: number; end: number } | null) => {
+      if (bar === null) {
+        chooseBar(null);
+        return;
+      }
+      jumpToBar(bar, { focusTimeline: false });
+    },
+    [chooseBar, jumpToBar],
   );
   const clearPanelRange = useCallback(() => commitRange(null), [commitRange]);
   if (loading && !compareOpen && !listOpen && !scatterOpen) return <>{status}<LoadingBlock /></>;
@@ -1052,6 +1068,7 @@ function MccTimeline({
         title: MCC_MESSAGES.barListTitle, placement: { row: 'range', as: 'tabs', below: 45 },
         render: () => rangeBars && <BarListPanel
           result={rangeBars}
+          extraSelected={extraSelected}
           hasRange={settledRange !== null}
           domain={domain}
           summary={summary}
@@ -1060,6 +1077,7 @@ function MccTimeline({
           waferDenied={denied || refused}
           visits={visits.visits}
           visitsStatus={visits.status}
+          waferNotices={listChunkKeys?.length ? waferNotices : undefined}
           selectedBarId={selected?.id ?? null}
           ownerKey={`${owner}:${readKey}`}
           onSelectBar={selectBarFromPanel}

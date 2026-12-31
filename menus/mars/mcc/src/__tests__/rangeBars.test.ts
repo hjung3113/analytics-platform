@@ -10,7 +10,7 @@ import {
 import { formatDateTime, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import type { MccSummary } from '../summary';
 import type { MccChunkPart } from '../timelineLayers';
-import { BAR_LIST_LIMIT, BAR_SCATTER_LIMIT, selectRangeBars } from '../rangeBars';
+import { BAR_LIST_LIMIT, BAR_SCATTER_LIMIT, resolveExtraSelectedBar, selectRangeBars } from '../rangeBars';
 
 const BASE = Date.UTC(2026, 8, 25, 0, 0, 0);
 const CHUNK_MS = 30 * 60_000;
@@ -168,7 +168,7 @@ describe('selectRangeBars', () => {
     );
   });
 
-  it('caps list at BAR_LIST_LIMIT, appends extraSelected when beyond cap, and clears scatterBars past BAR_SCATTER_LIMIT', () => {
+  it('caps list at BAR_LIST_LIMIT, resolves extraSelected in O(1) when beyond cap, and clears scatterBars past BAR_SCATTER_LIMIT', () => {
     const count = BAR_SCATTER_LIMIT + 50;
     const bars: SynthBar[] = Array.from({ length: count }, (_, i) => ({
       id: `bar-${i}`,
@@ -176,41 +176,60 @@ describe('selectRangeBars', () => {
       end: BASE + i * 100 + 50,
       kind: 0,
     }));
-    const { summary, parts, domain } = makeSummaryAndParts(1, bars);
+    const { summary, parts, chunks, domain } = makeSummaryAndParts(1, bars);
 
-    const beyondId = `bar-${BAR_LIST_LIMIT + 10}`;
+    const beyondIdx = BAR_LIST_LIMIT + 10;
+    const beyondId = `bar-${beyondIdx}`;
     const result = selectRangeBars(summary, parts, domain, {
       domainEnd: domain[1],
-      selectedBarId: beyondId,
     });
+    const extraSelected = resolveExtraSelectedBar(result, parts, { id: beyondId, chunk: chunks[0]!, index: beyondIdx });
+    const insideExtra = resolveExtraSelectedBar(result, parts, { id: 'bar-10', chunk: chunks[0]!, index: 10 });
 
     expect(result.total).toBe(count);
     expect(result.listBars).toHaveLength(BAR_LIST_LIMIT);
     expect(result.listTruncated).toBe(true);
-    expect(result.extraSelected?.id).toBe(beyondId);
+    expect(extraSelected?.id).toBe(beyondId);
+    expect(insideExtra).toBeNull();
     expect(result.scatterTotal).toBe(count);
     expect(result.scatterOverLimit).toBe(true);
     expect(result.scatterBars).toHaveLength(0);
   });
 
-  it('excludes bars started before range and bars cut by domain end from scatter while keeping them in list', () => {
+  it('excludes bars started before range and bars ending past domain end from scatter while keeping bars ending at domain end', () => {
     const domainEnd = BASE + CHUNK_MS;
     const range: [number, number] = [BASE + 5 * 60_000, domainEnd];
     const bars: SynthBar[] = [
       { id: 'before-and-ending-at-from', start: BASE, end: range[0], kind: 0 }, // excluded from both
       { id: 'carried-in', start: BASE + 1_000, end: range[0] + 10_000, kind: 0 }, // list only, carriedIn
       { id: 'normal', start: range[0] + 5_000, end: range[0] + 15_000, kind: 0 }, // both
-      { id: 'cut-at-end', start: domainEnd - 5_000, end: domainEnd, kind: 0 }, // list only, cutAtDomainEnd
+      { id: 'ending-at-end', start: domainEnd - 5_000, end: domainEnd, kind: 0 }, // both (complete at boundary)
+      { id: 'cut-past-end', start: domainEnd - 4_000, end: domainEnd + 1_000, kind: 0 }, // list only, cutAtDomainEnd
     ];
     const { summary, parts } = makeSummaryAndParts(1, bars);
     const result = selectRangeBars(summary, parts, range, { domainEnd });
 
-    expect(result.total).toBe(3);
-    expect(result.listBars.map(b => b.id)).toEqual(['carried-in', 'normal', 'cut-at-end']);
+    expect(result.total).toBe(4);
+    expect(result.listBars.map(b => b.id)).toEqual(['carried-in', 'normal', 'ending-at-end', 'cut-past-end']);
     expect(result.carriedIn).toBe(1);
     expect(result.cutAtDomainEnd).toBe(1);
+    expect(result.scatterTotal).toBe(2);
+    expect(result.scatterBars.map(b => b.id)).toEqual(['normal', 'ending-at-end']);
+  });
+
+  it('applies the same domain-end boundary rule to carried bars whose start chunk is not ready', () => {
+    const domainEnd = BASE + 2 * CHUNK_MS;
+    const bars: SynthBar[] = [
+      { id: 'carried-at-end', start: BASE + CHUNK_MS - 5_000, end: domainEnd, kind: 0 },
+      { id: 'carried-past-end', start: BASE + CHUNK_MS - 4_000, end: domainEnd + 1_000, kind: 0 },
+    ];
+    const { summary, parts } = makeSummaryAndParts(2, bars, ['failed', 'ready']);
+    const result = selectRangeBars(summary, parts, [BASE, domainEnd], { domainEnd });
+
+    expect(result.total).toBe(2);
+    expect(result.cutAtDomainEnd).toBe(1);
     expect(result.scatterTotal).toBe(1);
-    expect(result.scatterBars.map(b => b.id)).toEqual(['normal']);
+    expect(result.scatterBars.map(b => b.id)).toEqual(['carried-at-end']);
   });
 
   it('reports the reading, failed and gap states of the chunks the range touches, and of no other', () => {
@@ -225,5 +244,24 @@ describe('selectRangeBars', () => {
     expect(at(domain)).toEqual({ readyChunks: 1, readingChunks: 1, failedChunks: 1, partial: true, hasGap: true });
     expect(at([BASE, BASE + CHUNK_MS])).toEqual({ readyChunks: 1, readingChunks: 0, failedChunks: 0, partial: false, hasGap: true });
     expect(at([BASE + 2_000, BASE + CHUNK_MS])).toEqual({ readyChunks: 1, readingChunks: 0, failedChunks: 0, partial: false, hasGap: false });
+  });
+
+  it('resolves extraSelected only for an in-range bar past listLimit without rescanning', () => {
+    const bars: SynthBar[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `bar-${i}`,
+      start: BASE + i * 1_000,
+      end: BASE + i * 1_000 + 500,
+      kind: 0,
+    }));
+    const { summary, parts, chunks, domain } = makeSummaryAndParts(1, bars);
+    const range: [number, number] = [BASE, BASE + 10_000];
+    const result = selectRangeBars(summary, parts, range, { domainEnd: domain[1], listLimit: 5 });
+
+    // Inside listLimit -> null
+    expect(resolveExtraSelectedBar(result, parts, { id: 'bar-2', chunk: chunks[0]!, index: 2 })).toBeNull();
+    // Past listLimit and inside range -> single ref
+    expect(resolveExtraSelectedBar(result, parts, { id: 'bar-8', chunk: chunks[0]!, index: 8 })?.id).toBe('bar-8');
+    // Past listLimit and outside range -> null
+    expect(resolveExtraSelectedBar(result, parts, { id: 'bar-11', chunk: chunks[0]!, index: 11 })).toBeNull();
   });
 });

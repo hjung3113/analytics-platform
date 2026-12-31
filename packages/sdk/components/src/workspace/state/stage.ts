@@ -2,7 +2,7 @@ import { itemAt } from '../../itemAt';
 import { activate, flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
 import { sizeOf } from '../../dock/engine/rowLimit';
-import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
@@ -42,6 +42,14 @@ function indexAfter(rows: StackRow[], ids: ReadonlySet<string>, spec: WorkspaceS
   return lastPredecessor < 0 ? rows.length : lastPredecessor + 1;
 }
 
+function appendSharedTabs(layout: Layout, group: FreeGroup, declaration: SharedRow, arrivals: readonly string[]): Layout {
+  const added = declaration.panels.filter(id => arrivals.includes(id) && !group.panels.includes(id));
+  const last = added.at(-1);
+  const anchor = group.panels[0];
+  if (last === undefined || anchor === undefined) return layout;
+  return insert(layout, { type: 'group', panels: added, active: last }, { panelId: anchor, position: 'center' }, half).layout;
+}
+
 function applySharedArrival(
   layout: Layout,
   declaration: SharedRow,
@@ -66,15 +74,7 @@ function applySharedArrival(
     return panels.some(id => protectedIds.has(id)) && panels.some(id => memberIds.includes(id));
   });
   if (declaration.as === 'tabs' && old && old.node.type === 'group') {
-    const existingGroup = old.node;
-    const added = memberIds.filter(id => arrivals.includes(id) && !existingGroup.panels.includes(id));
-    const last = added.at(-1);
-    if (last === undefined) return { layout, reserved };
-    const group: StackRow['node'] = { type: 'group', panels: [...existingGroup.panels, ...added], active: last };
-    const next: Layout = layout.mode === 'stack'
-      ? { mode: 'stack', rows: layout.rows.map((row, at) => at === matching ? { ...row, node: group } : row) }
-      : { mode: 'fit', root: isColumn(layout.root) ? { ...layout.root, children: layout.root.children.map((child, at) => at === matching ? group : child) } : group };
-    return { layout: next, reserved };
+    return { layout: appendSharedTabs(layout, old.node, declaration, arrivals), reserved };
   }
   const node = sharedNode(ids, memory?.widths, declaration.as);
   const without = old ? removePanels(layout, new Set(existing)).layout : layout;
@@ -102,12 +102,7 @@ function joinSharedRow(layout: Layout, declaration: SharedRow, arrivals: readonl
   const old = rows[index]?.node;
   if (!old) return undefined;
   if (declaration.as === 'tabs' && old.type === 'group') {
-    const added = declaration.panels.filter(id => arrivals.includes(id) && !old.panels.includes(id));
-    const last = added.at(-1);
-    if (last === undefined) return layout;
-    const node: StackRow['node'] = { type: 'group', panels: [...old.panels, ...added], active: last };
-    if (layout.mode === 'stack') return { mode: 'stack', rows: layout.rows.map((row, at) => at === index ? { ...row, node } : row) };
-    return { mode: 'fit', root: isColumn(layout.root) ? { ...layout.root, children: layout.root.children.map((child, at) => at === index ? node : child) } : node };
+    return appendSharedTabs(layout, old, declaration, arrivals);
   }
   const tracks = old.type === 'branch' ? old.children.map((node, at) => ({ node, weight: itemAt(old.sizes, at) })) : [{ node: old, weight: FULL }];
   const weight = Math.max(1, Math.round(sumWeights(tracks.map(track => track.weight)) / tracks.length));

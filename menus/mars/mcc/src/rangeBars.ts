@@ -25,19 +25,19 @@ export type RangeBarsResult = {
   readonly carriedIn: number;
   /** First `listLimit` bars by start time. */
   readonly listBars: readonly RangeBarRef[];
+  /** Bar IDs present in `listBars`, for O(1) extra-selected checks. */
+  readonly listBarIds: ReadonlySet<string>;
   /** True when `total > listLimit`. */
   readonly listTruncated: boolean;
-  /** Present when the chosen bar belongs to `[from, to)` but sits past `listLimit`. */
-  readonly extraSelected: RangeBarRef | null;
-  /** Unique chunk keys referenced by `listBars` and `extraSelected`. */
+  /** Unique chunk keys referenced by `listBars`. */
   readonly listChunkKeys: readonly string[];
-  /** Total plottable scatter points (`from <= start < to && end < domainEnd`). */
+  /** Total plottable scatter points (`from <= start < to && end <= domainEnd`). */
   readonly scatterTotal: number;
   /** Scatter points when `scatterTotal <= scatterLimit`; empty when over limit or `collectScatter` is false. */
   readonly scatterBars: readonly RangeBarRef[];
   /** True when `scatterTotal > scatterLimit`. */
   readonly scatterOverLimit: boolean;
-  /** Bars starting in `[from, to)` whose end reaches or passes `domainEnd`. */
+  /** Bars starting in `[from, to)` whose end passes `domainEnd`. */
   readonly cutAtDomainEnd: number;
   /** Summary chunk counts overlapping `[from, to)`. */
   readonly overlappingChunks: number;
@@ -54,8 +54,6 @@ export type SelectRangeBarsOptions = {
   readonly listLimit?: number;
   readonly scatterLimit?: number;
   readonly domainEnd: number;
-  readonly selectedBarId?: string | null;
-  readonly selectedLocation?: { readonly chunk: TimelineChunk; readonly index: number } | null;
   readonly collectList?: boolean;
   readonly collectScatter?: boolean;
 };
@@ -95,8 +93,6 @@ export function selectRangeBars(
   const listLimit = options.listLimit ?? BAR_LIST_LIMIT;
   const scatterLimit = options.scatterLimit ?? BAR_SCATTER_LIMIT;
   const domainEnd = options.domainEnd;
-  const selectedBarId = options.selectedBarId ?? null;
-  const selectedLocation = options.selectedLocation ?? null;
   const collectList = options.collectList ?? true;
   const collectScatter = options.collectScatter ?? true;
 
@@ -135,8 +131,8 @@ export function selectRangeBars(
       started: 0,
       carriedIn: 0,
       listBars: [],
+      listBarIds: new Set(),
       listTruncated: false,
-      extraSelected: null,
       listChunkKeys: [],
       scatterTotal: 0,
       scatterBars: [],
@@ -192,17 +188,18 @@ export function selectRangeBars(
   let cutAtDomainEnd = 0;
   let scatterTotal = 0;
   let scatterOverLimit = false;
-  let selectedInList = false;
-  let extraSelected: RangeBarRef | null = null;
   const listBars: RangeBarRef[] = [];
+  const listBarIds = new Set<string>();
   const scatterBars: RangeBarRef[] = [];
   const listChunkKeySet = new Set<string>();
 
   const recordList = (ref: RangeBarRef) => {
     listBars.push(ref);
+    listBarIds.add(ref.id);
     listChunkKeySet.add(ref.chunkKey);
-    if (selectedBarId !== null && ref.id === selectedBarId) selectedInList = true;
   };
+
+  const isCutAtDomainEnd = (end: number) => end > domainEnd;
 
   const visitRef = (ref: RangeBarRef) => {
     total++;
@@ -211,7 +208,7 @@ export function selectRangeBars(
       carriedIn++;
     } else {
       started++;
-      if (ref.end >= domainEnd) {
+      if (isCutAtDomainEnd(ref.end)) {
         cutAtDomainEnd++;
       } else {
         scatterTotal++;
@@ -225,25 +222,14 @@ export function selectRangeBars(
         }
       }
     }
-    if (collectList) {
-      if (listBars.length < listLimit) {
-        recordList(ref);
-      } else if (selectedBarId !== null && !selectedInList && extraSelected === null && ref.id === selectedBarId) {
-        extraSelected = ref;
-        listChunkKeySet.add(ref.chunkKey);
-      }
+    if (collectList && listBars.length < listLimit) {
+      recordList(ref);
     }
   };
 
   const visitOwn = (chunk: TimelineChunk, columns: TimelineColumns, index: number, s: number, e: number) => {
     total++;
     const needList = collectList && listBars.length < listLimit;
-    let needExtra = false;
-    if (collectList && !needList && selectedBarId !== null && !selectedInList && extraSelected === null) {
-      needExtra = selectedLocation !== null
-        ? selectedLocation.chunk === chunk && selectedLocation.index === index
-        : chunk.barId(index) === selectedBarId;
-    }
 
     let needScatter = false;
     const isCarriedIn = s < from;
@@ -251,7 +237,7 @@ export function selectRangeBars(
       carriedIn++;
     } else {
       started++;
-      if (e >= domainEnd) {
+      if (isCutAtDomainEnd(e)) {
         cutAtDomainEnd++;
       } else {
         scatterTotal++;
@@ -266,7 +252,7 @@ export function selectRangeBars(
       }
     }
 
-    if (!needList && !needExtra && !needScatter) return;
+    if (!needList && !needScatter) return;
 
     const ref: RangeBarRef = {
       chunk,
@@ -278,10 +264,6 @@ export function selectRangeBars(
       kind: columns.kind[index] ?? 0,
     };
     if (needList) recordList(ref);
-    else if (needExtra) {
-      extraSelected = ref;
-      listChunkKeySet.add(ref.chunkKey);
-    }
     if (needScatter) scatterBars.push(ref);
   };
 
@@ -320,8 +302,8 @@ export function selectRangeBars(
     started,
     carriedIn,
     listBars,
+    listBarIds,
     listTruncated: total > listLimit,
-    extraSelected,
     listChunkKeys: [...listChunkKeySet],
     scatterTotal,
     scatterBars,
@@ -334,4 +316,25 @@ export function selectRangeBars(
     partial,
     hasGap,
   };
+}
+
+/**
+ * Resolves the optional extra row for a chosen bar that belongs to `result.range`
+ * but sits past the list cap, in O(1) without rescanning chunks.
+ */
+export function resolveExtraSelectedBar(
+  result: Pick<RangeBarsResult, 'range' | 'listTruncated' | 'listBarIds'>,
+  parts: ReadonlyMap<string, MccChunkPart> | undefined,
+  chosen: { readonly id: string; readonly chunk: TimelineChunk; readonly index: number } | undefined,
+): RangeBarRef | null {
+  if (!result.listTruncated || !chosen || result.listBarIds.has(chosen.id)) return null;
+  const { chunk, index, id } = chosen;
+  const start = chunk.start[index];
+  const end = chunk.end[index] ?? start;
+  if (start === undefined) return null;
+  const [from, to] = result.range;
+  if (!(start < to && (start >= from || end > from))) return null;
+  const part = parts?.get(chunk.key);
+  const kind = part?.status === 'ready' ? (part.data.columns.kind[index] ?? 0) : 0;
+  return { chunk, chunkKey: chunk.key, index, id, start, end, kind };
 }

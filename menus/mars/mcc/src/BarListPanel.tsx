@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { PlatformDataTable, type PlatformColumn } from '@ap/components';
@@ -26,8 +26,15 @@ type BarListRow = {
   readonly ref: RangeBarRef;
 };
 
+export type BarListWaferNotice = {
+  readonly kind: string;
+  readonly text: string;
+  readonly action: { readonly label: string; readonly run: () => void } | null;
+};
+
 export type BarListPanelProps = {
   readonly result: RangeBarsResult;
+  readonly extraSelected: RangeBarRef | null;
   readonly hasRange: boolean;
   readonly domain: readonly [number, number];
   readonly summary: MccSummary;
@@ -36,6 +43,7 @@ export type BarListPanelProps = {
   readonly waferDenied: boolean;
   readonly visits: MccWaferVisits | null;
   readonly visitsStatus: 'denied' | 'loading' | 'ready' | 'visits-failed';
+  readonly waferNotices?: readonly BarListWaferNotice[];
   readonly selectedBarId: string | null;
   readonly ownerKey: string;
   readonly onSelectBar: (bar: RangeBarRef) => void;
@@ -122,6 +130,7 @@ function resolveWaferCells(
 
 export const BarListPanel = memo(function BarListPanel({
   result,
+  extraSelected,
   hasRange,
   domain,
   summary,
@@ -130,6 +139,7 @@ export const BarListPanel = memo(function BarListPanel({
   waferDenied,
   visits,
   visitsStatus,
+  waferNotices,
   selectedBarId,
   ownerKey,
   onSelectBar,
@@ -151,35 +161,38 @@ export const BarListPanel = memo(function BarListPanel({
     { id: 'lot', header: m('barListColLot'), size: 100, cellKind: 'longText', isCellEmpty: row => row.lotEmpty, cell: row => <span className="min-w-0 truncate">{row.lot}</span> },
   ], [m]);
 
-  const rows = useMemo<BarListRow[]>(() => {
-    const listed = result.extraSelected ? [...result.listBars, result.extraSelected] : result.listBars;
+  const toRow = useCallback((ref: RangeBarRef): BarListRow => {
     const modName = (id: string) => modules.get(id)?.name ?? id;
-    return listed.map(ref => {
-      const kind = summary.kinds[ref.kind];
-      const moduleText = kind ? modName(kind.moduleId) : '';
-      const motionText = kind
-        ? kind.route
-          ? `${kind.motion} (${modName(kind.route.fromId)} → ${modName(kind.route.toId)})`
-          : kind.motion
-        : '';
-      const durationMs = Math.max(0, ref.end - ref.start);
-      const linked = resolveWaferCells(ref, waferChunks, waferDenied, visits, visitsStatus, m);
-      return {
-        id: ref.id,
-        startMs: ref.start,
-        startText: rangeBarTime(ref.start, domain, 'milliseconds'),
-        module: moduleText,
-        motion: motionText,
-        durationMs,
-        durationText: formatDuration(durationMs, m, lang),
-        wafer: linked.wafer,
-        waferEmpty: linked.waferEmpty,
-        lot: linked.lot,
-        lotEmpty: linked.lotEmpty,
-        ref,
-      };
-    });
-  }, [result.listBars, result.extraSelected, summary.kinds, modules, waferChunks, waferDenied, visits, visitsStatus, domain, m, lang]);
+    const kind = summary.kinds[ref.kind];
+    const moduleText = kind ? modName(kind.moduleId) : '';
+    const motionText = kind
+      ? kind.route
+        ? `${kind.motion} (${modName(kind.route.fromId)} → ${modName(kind.route.toId)})`
+        : kind.motion
+      : '';
+    const durationMs = Math.max(0, ref.end - ref.start);
+    const linked = resolveWaferCells(ref, waferChunks, waferDenied, visits, visitsStatus, m);
+    return {
+      id: ref.id,
+      startMs: ref.start,
+      startText: rangeBarTime(ref.start, domain, 'milliseconds'),
+      module: moduleText,
+      motion: motionText,
+      durationMs,
+      durationText: formatDuration(durationMs, m, lang),
+      wafer: linked.wafer,
+      waferEmpty: linked.waferEmpty,
+      lot: linked.lot,
+      lotEmpty: linked.lotEmpty,
+      ref,
+    };
+  }, [summary.kinds, modules, waferChunks, waferDenied, visits, visitsStatus, domain, m, lang]);
+
+  const baseRows = useMemo<BarListRow[]>(() => result.listBars.map(toRow), [result.listBars, toRow]);
+  const rows = useMemo<BarListRow[]>(
+    () => (extraSelected ? [...baseRows, toRow(extraSelected)] : baseRows),
+    [baseRows, extraSelected, toRow],
+  );
 
   const countText = useMemo(() => {
     const count = formatNumber(result.total, lang);
@@ -197,7 +210,7 @@ export const BarListPanel = memo(function BarListPanel({
   if (result.hasGap) notes.push(m('barPanelHasGap'));
   if (result.listTruncated) {
     const limit = formatNumber(BAR_LIST_LIMIT, lang);
-    notes.push(m(result.extraSelected ? 'barListLimitWithSelected' : 'barListLimitNote', { limit }));
+    notes.push(m(extraSelected ? 'barListLimitWithSelected' : 'barListLimitNote', { limit }));
   }
 
   const emptyText = result.readingChunks > 0
@@ -219,6 +232,12 @@ export const BarListPanel = memo(function BarListPanel({
         )}
         {notes.length > 0 && <span>· {notes.join(' · ')}</span>}
       </div>
+      {waferNotices?.map(({ kind, text, action }) => (
+        <div key={kind} className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-sunken px-2.5 py-1 text-xs text-text-warning-label">
+          <span role="alert" className="min-w-0 break-words">{text}</span>
+          {action && <Button type="button" variant="outline" size="toolbar" className="shrink-0" onClick={action.run}>{action.label}</Button>}
+        </div>
+      ))}
       <div className="min-h-0 flex-1">
         <PlatformDataTable
           key={ownerKey}

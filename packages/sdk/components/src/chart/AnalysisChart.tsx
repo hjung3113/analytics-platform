@@ -15,7 +15,7 @@ import { brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, wa
 import { absentLabel, absentStates } from './chartApplicability';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional, usePreferenceController, usePreferenceState } from '@ap/kernel';
-import { Button, Checkbox, cn, isFocusUnclaimed } from '@ap/ui';
+import { Button, Checkbox, cn, InfoTip, isFocusUnclaimed } from '@ap/ui';
 import type { Assessment, Reaggregation } from '@ap/contracts';
 import { CHART_MESSAGES } from './messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
@@ -52,7 +52,7 @@ import { HeatmapRampLegend, WhenShown } from './chartLegendText';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendLabel, ChartLegendSample, ChartStatusLegend, ChartStatusSample, type LegendEdgeMark } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
 import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus } from './chartStatus';
-import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLayout } from './analysisChartFrameParts';
+import { AnalysisChartPart, chartDescriptionContent, ChartHeading, ChartTrustFooter, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { createTextWidths, useChartFontGeneration } from './chartTextMeasure';
@@ -362,7 +362,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     }
     warnedOther.current = blockedOther;
   }, [blockedOther]);
-  const brushable = isBrushableKind(spec.kind);
+  const bound = p.markSelection !== undefined;
+  const controlledScatter = spec.kind === 'scatter' && !bound && spec.onSelectedChange !== undefined;
+  const brushable = isBrushableKind(spec.kind) && !controlledScatter;
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, unit), [spec, lang, unit]);
@@ -429,14 +431,13 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const keySet = useMemo(() => new Set(keys), [keys]);
   const contextKey = useChartContextKey({ drill: p.markSelection !== undefined });
   const [previousContext, setPreviousContext] = useState(contextKey);
-  const bound = p.markSelection !== undefined;
   const boundKeys = p.markSelection?.keys;
   const brushAddress = bound ? JSON.stringify([platform?.url, boundKeys]) : undefined;
   const sharesDonutMarks = bound && spec.kind === 'donut';
   const markKeys = useMemo(() => bound && (sharesDonutMarks || spec.kind === 'heatmap')
     ? new Set(rows.filter(row => row.markSelectable !== false && (!sharesDonutMarks || row.value !== 0) && keySet.has(row.key)).map(row => row.key))
     : keySet, [bound, sharesDonutMarks, spec.kind, rows, keySet]);
-  const following = bound ? boundKeys === undefined && followedKey !== undefined : selected === null;
+  const following = bound ? boundKeys === undefined && followedKey !== undefined : controlledScatter ? followedKey !== undefined : selected === null;
   const followingEmptyChart = following && empty;
   // The selection summary unmounts when a followed chart empties; if it held focus, hand it to the table toggle (or the chart).
   const tableToggle = useRef<HTMLButtonElement>(null);
@@ -455,12 +456,17 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     if (boundKeys !== undefined) {
       return !empty && (!singleSelect || boundKeys.length <= 1) && boundKeys.every(key => markKeys.has(key)) ? [...boundKeys] : [];
     }
+    if (controlledScatter) {
+      if (followedKey == null || empty) return [];
+      const drawn = extended ? extended.seriesKeys.some(keys => keys.includes(followedKey)) : keySet.has(followedKey);
+      return drawn ? [followedKey] : [];
+    }
     if (!bound && selected !== null) return selected.filter(key => keySet.has(key));
     if (followedKey == null || empty) return [];
     const drawn = extended ? extended.seriesKeys.some(keys => keys.includes(followedKey)) : keySet.has(followedKey);
     if (bound && spec.kind === 'heatmap' && !markKeys.has(followedKey)) return [];
     return drawn ? [followedKey] : [];
-  }, [previousContext, contextKey, bound, boundKeys, singleSelect, selected, followedKey, keySet, markKeys, extended, empty, spec.kind]);
+  }, [previousContext, contextKey, bound, boundKeys, controlledScatter, singleSelect, selected, followedKey, keySet, markKeys, extended, empty, spec.kind]);
   const activeSet = useMemo(() => new Set(active), [active]);
   const selectedRows = useMemo(() => rows.filter(row => activeSet.has(row.key)), [rows, activeSet]);
   const onlySelected = selectedRows.length === 1 ? selectedRows[0] : undefined;
@@ -513,7 +519,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   };
   const reset = () => {
     invalidateBrush();
-    changeSelection(() => []);
+    if (!controlledScatter) changeSelection(() => []);
     setTablePick(TABLE_PICK_NONE);
     if (brushable) clearBrush(chart.current, { silent: bound });
     if (spec.kind === 'donut' || spec.kind === 'scatter') spec.onSelectedChange?.(null);
@@ -526,10 +532,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       spec.onSelectedChange?.(next.length ? spec.slices.find(slice => JSON.stringify(['slice', slice.id]) === key)?.id ?? null : null);
       return;
     }
-    if (spec.kind === 'scatter' && spec.onSelectedChange) {
+    if (controlledScatter) {
       const pointId = spec.points.find(point => rowKey('scatter', point.id) === key)?.id ?? null;
-      if (spec.selectedId === undefined) changeSelection(() => (pointId === null ? [] : [key]));
-      spec.onSelectedChange(pointId);
+      spec.onSelectedChange?.(source === 'table' && activeSet.has(key) ? null : pointId);
       return;
     }
     changeSelection(previous => {
@@ -863,6 +868,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
   // A scatter alone in its panel gives its tools to the head of the panel, as a Chart Frame does.
   const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: spec.kind === 'scatter' && chrome === 'standard' });
+  const docked = !preview && Boolean(dockHead?.toolbar);
   if (!rendered) return null;
   /** zrender keeps its last hovered cell when the pointer leaves the canvas, so a return to that cell sends `mousemove` and no `mouseover` (#4531). */
   const hoverCell = (params: PlotEvent, instance: ECharts) => {
@@ -913,7 +919,14 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
-      </> : <>{dockHead?.toolbar ? <><h2 id={titleId} className="sr-only">{p.title}</h2>{createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{categoryToolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}</> : categoryToolbar}
+      </> : <>{dockHead?.toolbar ? <>
+        <h2 id={titleId} className="sr-only">{p.title}</h2>
+        {(p.description || extraSummaryHints.some(Boolean)) && dockHead.description && createPortal(
+          <InfoTip label={m('chartDescription')}>{chartDescriptionContent(p.description, extraSummaryHints)}</InfoTip>,
+          dockHead.description,
+        )}
+        {createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{categoryToolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}
+      </> : categoryToolbar}
         {hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </>}
@@ -1041,7 +1054,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         </div></td>}</tr>)}</tbody>
         {spec.kind === 'heatmap' && <HeatmapEmptyNames spec={spec} rows={rows} columnCount={headers.length + Number(selectionEnabled)} />}
       </table></div>}
-      <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
+      <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
     </AnalysisChartPart>
     </ChartCollapseBody>
   </section>;

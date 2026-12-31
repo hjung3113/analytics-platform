@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
+import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 import { itemAt } from '../../itemAt';
@@ -69,6 +70,106 @@ describe('AnalysisChart scatter', () => {
     expect(onSelectedChange).toHaveBeenCalledWith('a');
     fireEvent.click(screen.getByRole('button', { name: '초기화' }));
     expect(onSelectedChange).toHaveBeenCalledWith(null);
+  });
+
+  it('keeps controlled scatter under one selection owner: no Brush, Reset and reselect agree with selectedId', async () => {
+    const onSelectedChange = vi.fn();
+    const renderControlled = (selectedId: string | null) => (
+      <I18nProvider>
+        <AnalysisChart
+          chartId="scatter-controlled"
+          title="Controlled Scatter"
+          unit="s"
+          spec={{
+            kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+            selectedId,
+            onSelectedChange,
+            points: [
+              { id: 'a', x: 1, y: 2, group: 'A', label: 'Point A' },
+              { id: 'b', x: 4, y: 5, group: 'B', label: 'Point B' },
+            ],
+          }}
+        />
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderControlled('a'));
+    await screen.findByRole('img');
+
+    // Offers no Brush when controlled by onSelectedChange.
+    expect(screen.queryByRole('button', { name: '구간 선택' })).toBeNull();
+
+    // Open table to observe checkboxes alongside the plotted mark.
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const boxA = () => screen.getByRole('checkbox', { name: /Point A/ });
+    const boxB = () => screen.getByRole('checkbox', { name: /Point B/ });
+    expect(boxA()).toBeChecked();
+    expect(boxB()).not.toBeChecked();
+
+    // Reset reports null; while owner still holds 'a', scatter keeps drawing 'a' (no local override).
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+    expect(onSelectedChange).toHaveBeenLastCalledWith(null);
+    expect(boxA()).toBeChecked();
+
+    // Owner clears selection -> mark and checkbox clear.
+    rerender(renderControlled(null));
+    expect(boxA()).not.toBeChecked();
+    expect(boxB()).not.toBeChecked();
+
+    // Choosing the same point again after Reset reports 'a' and owner re-marks it.
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenLastCalledWith('a');
+    rerender(renderControlled('a'));
+    expect(boxA()).toBeChecked();
+
+    // External selection switches to 'b'.
+    rerender(renderControlled('b'));
+    expect(boxA()).not.toBeChecked();
+    expect(boxB()).toBeChecked();
+  });
+
+  it('portals description into dockHead.description and keeps metricVersion when solo scatter docks into panel head', async () => {
+    const DockHost = ({ children }: { children: React.ReactNode }) => {
+      const desc = useDockChartSlot('p1', 'description');
+      const toolbar = useDockChartSlot('p1', 'toolbar');
+      return (
+        <div>
+          <div data-testid="dock-head">
+            <div data-testid="dock-desc" ref={desc.ref} />
+            <div data-testid="dock-toolbar" ref={toolbar.ref} />
+          </div>
+          <DockChartPaneId.Provider value="p1">{children}</DockChartPaneId.Provider>
+        </div>
+      );
+    };
+    render(
+      <I18nProvider>
+        <DockChartHeadProvider>
+          <DockHost>
+            <AnalysisChart
+              chartId="docked-scatter"
+              chrome="standard"
+              title="Docked Scatter"
+              description="Runs in selected window"
+              metricVersion="v2"
+              unit="s"
+              size="fill"
+              spec={{
+                kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+                points: [{ id: 'a', x: 1, y: 2, group: 'A' }],
+              }}
+            />
+          </DockHost>
+        </DockChartHeadProvider>
+      </I18nProvider>,
+    );
+    await screen.findByRole('img');
+    const dockDesc = screen.getByTestId('dock-desc');
+    const dockToolbar = screen.getByTestId('dock-toolbar');
+    expect(within(dockToolbar).getByRole('toolbar')).toBeTruthy();
+    expect(within(dockDesc).getByRole('button', { name: '차트 설명' })).toBeTruthy();
+    expect(dockDesc.textContent).toContain('Runs in selected window');
+    expect(screen.getByText(/v2/)).toBeTruthy();
   });
 
   it('keeps explicit group colors past four scatter groups without diagnostic', async () => {

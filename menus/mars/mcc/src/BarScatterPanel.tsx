@@ -16,7 +16,7 @@ export type BarScatterPanelProps = {
   readonly paint: TimelinePaint;
   readonly view: TimelineView;
   readonly selectedBarId: string | null;
-  readonly onSelectBar: (bar: RangeBarRef) => void;
+  readonly onSelectBar: (bar: RangeBarRef | null) => void;
 };
 
 export const BarScatterPanel = memo(function BarScatterPanel({
@@ -58,17 +58,12 @@ export const BarScatterPanel = memo(function BarScatterPanel({
     result.hasGap, result.carriedIn, result.cutAtDomainEnd, hasRange, domain, m, lang,
   ]);
 
-  const barById = useMemo(
-    () => new Map(result.scatterBars.map(ref => [ref.id, ref] as const)),
-    [result.scatterBars],
-  );
-
-  const selectedInScatter = selectedBarId !== null && barById.has(selectedBarId) ? selectedBarId : null;
-
-  const spec = useMemo<TimeScatterSpec>(() => {
+  const { points, groups, barById } = useMemo(() => {
     const used = new Set<number>();
     const modName = (id: string) => modules.get(id)?.name ?? id;
-    const points = result.scatterBars.map(ref => {
+    const byId = new Map<string, RangeBarRef>();
+    const pts = result.scatterBars.map(ref => {
+      byId.set(ref.id, ref);
       const colors = paint.colorOf.get(ref.chunkKey);
       const colorIdx = colors?.[ref.index] ?? 0;
       used.add(colorIdx);
@@ -83,27 +78,34 @@ export const BarScatterPanel = memo(function BarScatterPanel({
         label: kind ? `${mod} · ${motion} · ${rangeBarTime(ref.start, domain, 'milliseconds')}` : ref.id,
       };
     });
-    const groups = paint.palette.flatMap((entry, i) =>
+    const grps = paint.palette.flatMap((entry, i) =>
       used.has(i) ? [{ id: String(i), label: entry.label, color: entry.colorToken, ...(entry.soft && { soft: true }) }] : [],
     );
-    return {
-      kind: 'scatter',
-      xType: 'time',
-      density: 'quiet',
-      timeView: view,
-      xTitle: false,
-      xLabel: m('barListColStart'),
-      yLabel: m('barListColLength'),
-      points,
-      groups,
-      selectedId: selectedInScatter,
-      onSelectedChange: id => {
-        if (id === null) return;
-        const ref = barById.get(id);
-        if (ref) onSelectBar(ref);
-      },
-    };
-  }, [result.scatterBars, paint, summary.kinds, modules, domain, view, m, selectedInScatter, barById, onSelectBar]);
+    return { points: pts, groups: grps, barById: byId };
+  }, [result.scatterBars, paint, summary.kinds, modules, domain]);
+
+  const selectedInScatter = selectedBarId !== null && barById.has(selectedBarId) ? selectedBarId : null;
+
+  const spec = useMemo<TimeScatterSpec>(() => ({
+    kind: 'scatter',
+    xType: 'time',
+    density: 'quiet',
+    timeView: view,
+    xTitle: false,
+    xLabel: m('barListColStart'),
+    yLabel: m('barListColLength'),
+    points,
+    groups,
+    selectedId: selectedInScatter,
+    onSelectedChange: id => {
+      if (id === null) {
+        onSelectBar(null);
+        return;
+      }
+      const ref = barById.get(id);
+      if (ref) onSelectBar(ref);
+    },
+  }), [points, groups, barById, view, m, selectedInScatter, onSelectBar]);
 
   if (result.scatterOverLimit) {
     return (
@@ -120,19 +122,19 @@ export const BarScatterPanel = memo(function BarScatterPanel({
   }
 
   if (result.scatterTotal === 0) {
-    const emptyText = result.readingChunks > 0
-        ? m('barPanelReading')
-        : result.failedChunks > 0
-          ? m('barPanelFailed')
-          : result.total > 0
-            ? caption
-            : result.hasGap
-              ? m('barPanelGapEmpty')
-              : m('barPanelEmpty');
+    const statusText = result.readingChunks > 0
+      ? m('barPanelReading')
+      : result.failedChunks > 0
+        ? m('barPanelFailed')
+        : result.total > 0
+          ? null
+          : result.hasGap
+            ? m('barPanelGapEmpty')
+            : m('barPanelEmpty');
     return (
       <div data-mcc-scatter-panel="" className="flex h-full min-h-0 flex-col items-center justify-center gap-1 p-4 text-center text-xs text-text-secondary">
-        <p role="status">{emptyText}</p>
-        {result.total === 0 && <p className="tabular-nums">{caption}</p>}
+        {statusText !== null && <p role="status">{statusText}</p>}
+        <p role={statusText === null ? 'status' : undefined} className="tabular-nums">{caption}</p>
       </div>
     );
   }

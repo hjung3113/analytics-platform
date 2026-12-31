@@ -707,4 +707,135 @@ describe('MCC range panels — specific contracts', () => {
     const startCell = row.querySelector<HTMLElement>('[data-column="start"]');
     expect(startCell?.className).toContain('whitespace-nowrap');
   });
+
+  it('keeps the partial count and exclusions visible when scatter has zero points while another chunk failed', async () => {
+    // Chunk 0 is ready with b-0-2 (09:03:00..09:03:05) as carry-in; chunk 1 fails (total=1, scatterTotal=0).
+    load(makeFixture({ failedChunk: 1 }), { range: '2026-09-25T09:03:02.000~2026-09-25T09:35:00.000' });
+    await waitPlotReady();
+    await openPanel('산점도');
+    await wait(() => {
+      const text = caption(scatterRegion());
+      expect(text).toContain('이 구간의 일부 시간을 읽지 못했습니다.');
+      expect(text).toContain('1건 (읽은 것만)');
+      expect(text).toContain('구간 전 시작');
+    });
+  });
+
+  it('clears the chosen bar across timeline, list and scatter on scatter Reset and allows re-selecting the same bar', async () => {
+    load(makeFixture(), { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await openPanel('산점도');
+    await wait(() => { expect(scatterRegion()).not.toBeNull(); });
+
+    // Controlled scatter offers no Brush button.
+    expect(scatterRegion()!.querySelector('button[aria-label="구간 선택"]')).toBeNull();
+
+    // Open scatter table and choose b-1-0 from scatter.
+    const tableBtn = scatterRegion()!.querySelector<HTMLButtonElement>('button[aria-label="표로 보기"]')!;
+    act(() => { tableBtn.click(); });
+    const scatterBox0 = () => [...scatterRegion()!.querySelectorAll<HTMLElement>('table [role="checkbox"], table input[type="checkbox"]')][0]!;
+    await wait(() => { expect(scatterBox0()).toBeTruthy(); });
+    act(() => { scatterBox0().click(); });
+    await wait(() => {
+      expect(chosenRows()).toEqual(['b-1-0']);
+      expect(scatterBox0().getAttribute('aria-checked')).toBe('true');
+    });
+
+    // Press scatter Reset -> clears chosen bar across timeline, list and scatter.
+    const resetBtn = scatterRegion()!.querySelector<HTMLButtonElement>('button[aria-label="초기화"]')!;
+    act(() => { resetBtn.click(); });
+    await wait(() => {
+      expect(chosenRows()).toEqual([]);
+      expect(scatterBox0().getAttribute('aria-checked')).toBe('false');
+    });
+
+    // Re-select the same bar from scatter after Reset.
+    act(() => { scatterBox0().click(); });
+    await wait(() => {
+      expect(chosenRows()).toEqual(['b-1-0']);
+      expect(scatterBox0().getAttribute('aria-checked')).toBe('true');
+    });
+
+    // Choose in timeline -> scatter and list stay in sync.
+    act(() => { resetBtn.click(); });
+    await wait(() => { expect(chosenRows()).toEqual([]); });
+    act(() => { plot()!.focus(); });
+    act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true })); });
+    act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })); });
+    await wait(() => {
+      expect(chosenRows()).toEqual(['b-1-0']);
+      expect(scatterBox0().getAttribute('aria-checked')).toBe('true');
+    });
+  });
+
+  it('shows wafer failure recovery inside BarList when only the list asked for wafer reads and recovers on Retry', async () => {
+    let failLinks = true;
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferLinks' && failLinks) return answer('error', null);
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('읽지 못함');
+      const retryBtn = [...region.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'));
+      expect(retryBtn, 'list retry button').toBeTruthy();
+    });
+
+    failLinks = false;
+    const retryBtn = [...listRegion()!.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'))!;
+    act(() => { retryBtn.click(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('W-SYN-01');
+      expect(listRegion()!.textContent).toContain('L-SYN-1');
+    });
+  });
+
+  it('shows wafer refusal recovery inside BarList when only the list asked for wafer reads, hides names while refused, and recovers on Retry', async () => {
+    let refuse = true;
+    const base = makeFixture();
+    const query: PlatformAdapter['menuQuery'] = async req => {
+      if ((req.endpoint === 'mcc.waferLinks' || req.endpoint === 'mcc.waferVisits') && refuse) return answer('forbidden', null);
+      return base(req);
+    };
+    load(query, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.textContent).toContain('권한 없음');
+      expect(region.textContent).not.toContain('W-SYN-01');
+      const retryBtn = [...region.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'));
+      expect(retryBtn, 'list refusal retry button').toBeTruthy();
+    });
+
+    refuse = false;
+    const retryBtn = [...listRegion()!.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'))!;
+    act(() => { retryBtn.click(); });
+    await wait(() => {
+      expect(listRegion()!.textContent).toContain('W-SYN-01');
+      expect(listRegion()!.textContent).toContain('L-SYN-1');
+    });
+  });
+
+  it('omits Retry for too_large wafer reads and offers summary refresh for version change in BarList', async () => {
+    const base = makeFixture();
+    const tooLargeQuery: PlatformAdapter['menuQuery'] = async req => {
+      if (req.endpoint === 'mcc.waferVisits') return answer('too_large', null);
+      return base(req);
+    };
+    load(tooLargeQuery, { range: SETTLED_RANGE });
+    await waitPlotReady();
+    await openPanel('막대 목록');
+    await wait(() => {
+      const region = listRegion()!;
+      expect(region.querySelector('[role="alert"]')).not.toBeNull();
+      const retryBtn = [...region.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('다시 읽기'));
+      expect(retryBtn).toBeUndefined();
+    });
+  });
 });
