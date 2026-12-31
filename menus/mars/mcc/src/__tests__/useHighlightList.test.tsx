@@ -3,9 +3,12 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Timeline, useTimelineView, type TimelineData, type TimelinePaint, type TimelineRows, type TimelineView } from '@ap/components';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows, TimelineView } from '@ap/components';
+import { Timeline, useTimelineView } from '@ap/components';
 import { I18nProvider } from '@ap/kernel';
+import * as barHighlight from '../barHighlight';
 import type { HighlightTarget } from '../barHighlight';
+import type { MccChunkPart } from '../timelineLayers';
 import {
   EMPTY_HIGHLIGHT_LIST,
   addHighlight,
@@ -17,7 +20,7 @@ import {
   type HighlightColor,
   type HighlightList,
 } from '../highlightList';
-import { useHighlightList } from '../useHighlightList';
+import { useHighlightList, useHighlightPaint } from '../useHighlightList';
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 
@@ -317,5 +320,60 @@ describe('useHighlightList', () => {
     undoKey();
     expect(view.get().time).toEqual([0, 1000]);
     expect(api.list.lines).toHaveLength(0);
+  });
+
+  it('computes matches once per line and data, not again for changed order, eye, colour or grey', () => {
+    const matchSpy = vi.spyOn(barHighlight, 'matchHighlightChunks');
+    const { view } = createUndoView();
+    const chunk: TimelineChunk = {
+      key: 'c1', from: 0, to: 100, carried: 0,
+      start: Float64Array.of(10, 20), end: Float64Array.of(15, 25),
+      barId: i => `b${i}`,
+    };
+    const chunks = [chunk];
+    const kinds = [
+      { id: 0, moduleId: 'm1', motion: 'Transfer', fromId: null, toId: null },
+      { id: 1, moduleId: 'm2', motion: 'Put', fromId: null, toId: null },
+    ];
+    const parts = new Map<string, MccChunkPart>([
+      ['c1', { status: 'ready', data: { chunk, columns: { kind: Uint32Array.of(0, 1) } } } as unknown as MccChunkPart],
+    ]);
+    const base: TimelinePaint = {
+      palette: [{ label: 'Base', colorToken: 'chart-series-1', emphasis: false }],
+      colorOf: new Map([['c1', Uint8Array.of(0, 0)]]),
+    };
+    const waferChunks = new Map();
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let api!: HookApi;
+    function Probe({ currentChunks }: { currentChunks: readonly TimelineChunk[] }) {
+      api = useHighlightList(view);
+      useHighlightPaint(api.list, base, currentChunks, parts, kinds, null, waferChunks, false);
+      return null;
+    }
+    act(() => { root.render(createElement(Probe, { currentChunks: chunks })); });
+    mounted.push(() => { act(() => { root.unmount(); }); host.remove(); });
+
+    act(() => { api.add(target('m1')); });
+    expect(matchSpy).toHaveBeenCalledTimes(1);
+    act(() => { api.add(target('m2')); });
+    expect(matchSpy).toHaveBeenCalledTimes(2);
+
+    const [line2, line1] = api.list.lines;
+    matchSpy.mockClear();
+
+    // Changing order, eye, colour and grey must not recompute matches.
+    act(() => { api.move(line1!.id, line2!.id); });
+    act(() => { api.setOff(line2!.id, true); });
+    act(() => { api.recolor(line1!.id, 4); });
+    act(() => { api.setGrey(true); });
+    expect(matchSpy).toHaveBeenCalledTimes(0);
+
+    // New chunk data recomputes matches.
+    const nextChunks = [chunk];
+    act(() => { root.render(createElement(Probe, { currentChunks: nextChunks })); });
+    expect(matchSpy).toHaveBeenCalledTimes(2);
   });
 });

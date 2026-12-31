@@ -47,7 +47,7 @@ export const MCC_MESSAGES = {
   highlightPartial: { ko: '일부를 읽지 못함', en: 'Some data could not be read' },
   highlightPrevious: { ko: '이전 강조 막대', en: 'Previous highlighted bar' },
   highlightNext: { ko: '다음 강조 막대', en: 'Next highlighted bar' },
-  highlightUndo: { ko: '되돌리기', en: 'Undo highlight' },
+  highlightRemove: { ko: '강조 지우기', en: 'Remove highlight' },
   waferLinksFailed: { ko: 'wafer 연결을 읽지 못함', en: 'Could not read wafer links' },
   waferVisitsFailed: { ko: 'wafer 방문 목록을 읽지 못했습니다.', en: 'Could not read the wafer visit list.' },
   retryWafer: { ko: '다시 읽기', en: 'Retry' },
