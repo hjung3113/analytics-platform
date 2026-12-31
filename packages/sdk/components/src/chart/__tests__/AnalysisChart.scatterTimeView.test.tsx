@@ -576,7 +576,8 @@ it.each([
   { label: 'last tick at the right edge', end: T0 + 6 * HOUR, plotWidth: 624, index: -1, key: 'alignMaxLabel', align: 'right' },
   { label: 'last tick near the right edge', end: T0 + (6 + 1 / 60) * HOUR, plotWidth: 624, index: -1, key: 'alignMaxLabel', align: 'right' },
   { label: 'first tick at the left edge', end: T0 + 6 * HOUR, plotWidth: 624, index: 0, key: 'alignMinLabel', align: undefined },
-  { label: 'last tick beside the scrollbar', end: T0 + 6 * HOUR, plotWidth: 608, index: -1, key: 'alignMaxLabel', align: undefined },
+  { label: 'last tick beside too little room', end: T0 + 6 * HOUR, plotWidth: 608, index: -1, key: 'alignMaxLabel', align: 'right' },
+  { label: 'last tick beside enough room', end: T0 + 6 * HOUR, plotWidth: 604, index: -1, key: 'alignMaxLabel', align: undefined },
 ] as const)('places the $label on an aligned plot', async ({ end, plotWidth, index, key, align }) => {
   const view = new TimelineViewStore({ time: [T0, end] });
   render(<I18nProvider><AnalysisChart chartId="tv-edge-labels" title="Runs" unit="ms" spec={makeSpec(view)} /></I18nProvider>);
@@ -604,6 +605,20 @@ it.each([
   act(() => { attachment.reportPlot({ boxLeft: 120, boxWidth: 800, plotLeft: 296, plotWidth }); });
   expect(liveAxisLabel(instance).alignMinLabel).toBeUndefined();
   expect(liveAxisLabel(instance).alignMaxLabel).toBeUndefined();
+});
+
+it('right-aligns a last text that is longer than the room beside the plot', async () => {
+  // A day's end shows its date too: more than the 16 px that a timeline with an overview leaves.
+  const midnight = Date.UTC(2026, 11, 28), view = new TimelineViewStore({ time: [midnight - HOUR / 3, midnight] });
+  render(<I18nProvider><AnalysisChart chartId="tv-date-edge" title="Runs" unit="ms" spec={makeSpec(view)} /></I18nProvider>);
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances.length).toBe(1); });
+  const { dom, instance } = state.instances[0]!;
+  mockBox(dom, { left: 100, width: 800 });
+  act(() => { attachPlotReporter(view).reportPlot({ boxLeft: 100, boxWidth: 800, plotLeft: 276, plotWidth: 608 }); });
+  expect(liveGrid(instance).option.right).toBe(16);
+  expect(liveAxisLabel(instance).customValues?.at(-1)).toBe(midnight);
+  expect(liveAxisLabel(instance).alignMaxLabel).toBe('right');
 });
 
 it('right-aligns a lone tick only while its centred label would be cut (C9)', async () => {
@@ -1033,4 +1048,43 @@ it('retires a retained panel mark hold and projects a boundary mark at its paint
   check(36, 176);
   fireEvent.keyDown(label, { key: 'End', code: 'End' });
   await waitFor(() => check(499, 176));
+});
+
+it('aligns plot to a timeline whose overview adds end inset outside the scroller', async () => {
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(recordingContext([]));
+  vi.stubGlobal('ImageData', class {
+    readonly data: Uint8ClampedArray;
+    constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  });
+  state.width = 800;
+  const view = new TimelineViewStore({ time: [T0, T0 + 6 * HOUR] });
+  const { data, rows, paint } = makeTimelineData();
+  const { container } = render(
+    <I18nProvider>
+      <Timeline ariaLabel="Timeline" overview data={data} rows={rows} paint={paint} view={view} height={180} />
+      <AnalysisChart chartId="tv-overview-align" title="Runs" unit="ms" spec={makeSpec(view)} />
+    </I18nProvider>,
+  );
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances.length).toBe(1); });
+  const { dom, instance } = state.instances[0]!;
+  const scroller = container.querySelector<HTMLDivElement>('div.overflow-y-auto')!;
+  const plotCanvas = container.querySelector<HTMLCanvasElement>('canvas[role="img"]')!;
+  const plotBox = scroller.parentElement!.parentElement!;
+
+  // In a browser, overview applies pe-4 (16 px) inside plotBox, shrinking scroller/canvas to 784 px while plotBox & scatter dom stay 800 px.
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 784 });
+  Object.defineProperty(scroller, 'offsetWidth', { configurable: true, value: 784 });
+  vi.spyOn(plotBox, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 800, 180));
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 784, 180));
+  vi.spyOn(plotCanvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 784, 180));
+  mockBox(dom, { left: 100, width: 800 });
+
+  act(() => { fireEvent(window, new Event('resize')); });
+  await waitFor(() => {
+    const aligned = liveGrid(instance);
+    expect(aligned.option.containLabel).toBe(false);
+    expect(aligned.option.left).toBe(176);
+    expect(aligned.option.right).toBe(16);
+  });
 });

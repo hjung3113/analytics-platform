@@ -17,12 +17,13 @@ type RolePassThrough = Pick<PanelWorkspacePanel, 'declarationId' | 'analysisSele
   | 'collapse' | 'float' | 'preserveStackRowHeight' | 'pin' | 'keep'>;
 
 /**
- * Where a panel joins a layout that does not hold it yet: a new last row (`below: n` gives its starting Fit share), a row shared under one name,
+ * Where a panel joins a layout that does not hold it yet: a new last row (`below: n` gives its starting Fit share), a row shared under one name
+ * (`as: 'tabs'` joins as a tab in that row; `below` sets its starting Fit share),
  * or `share` percent split off to the left of the role `before`. Omit it for a role that shares a tab group with a fixed role in the tree.
  */
 export type WorkspacePlacement =
   | 'below'
-  | { readonly row: string }
+  | { readonly row: string; readonly as?: 'tabs'; readonly below?: number }
   | { readonly below: number }
   | { readonly before: string; readonly share: number };
 

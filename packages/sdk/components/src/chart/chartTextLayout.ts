@@ -247,8 +247,7 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
   const aligned = dom ? alignedGrid(dom, fit.place()) : null;
   if (dom) drawnTimes.set(dom, { time, aligned });
   Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, width: undefined, outerBoundsMode: 'auto' });
-  // A timeline that reaches the right end can leave less than a pixel there, which is no room for a text.
-  const font = aligned && aligned.right < 1 ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
+  const edge = aligned ? { font: fontOf(axisModel.getModel('axisLabel'), ecModel), room: aligned.right } : undefined;
   const tried = new Set<string>();
   let key = '';
   let placed = 0;
@@ -257,7 +256,7 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
     const { min, max } = axisModel.option as { min?: () => number | undefined; max?: () => number | undefined };
     const range = [min?.(), max?.()];
     if (range[0] === undefined || range[1] === undefined) return false;
-    const axis = scatterTimeAxis([], width, [range[0], range[1]], font);
+    const axis = scatterTimeAxis([], width, [range[0], range[1]], edge);
     const count = axis.axisLabel?.customValues?.length ?? 0;
     const next = JSON.stringify(axis);
     if (next === key) return false;

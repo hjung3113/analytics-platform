@@ -11,3 +11,13 @@
 - **산점도 위의 휠.** `timeView`가 있고 범위(`domain`, `leastSpan`)를 아는 시간선이 마운트되어 있으면, 플롯 위에서 [차트 조작 목록](16-16-chart-actions-and-keys.md)과 개인 설정(`chartKeys`, 누른 글자, 핀치 포함)의 `time.zoom`·`both.zoom`(시간만 확대·축소)·`time.pan`이 시간선과 같은 걸음과 한계로 `view.set(next, { by: 'person', run: 'wheel' })`을 부른다. 연속 휠은 산점도 안에서도, 산점도와 시간선을 오갈 때도 한 걸음 되돌리기로 묶인다. 확대해도 제자리에 둘 시각은 포인터 아래의 시각이다. 산점도가 아직 옛 기간을 그리는 동안에는 지금 보기의 기간으로 읽어, 손이 조금 움직이거나 옮긴 뒤 바로 확대해도 보기가 튀지 않는다. `rows.zoom`과 조작이 없는 휠, 플롯 바깥의 휠은 `preventDefault` 없이 페이지 스크롤에 남긴다.
 - **시각 선.** 공유 보기를 따르는 시간선에서 고른 시각은 산점도가 지금 그린 기간에 있을 때 선으로 표시한다. 산점도가 이전 기간을 그리는 동안에는 그 기간의 위치를 쓴다. 따르는 시간선이 마운트되어 있지 않거나 표를 열면 숨긴다. 선만 움직일 때는 산점도를 다시 그리지 않는다. [Chart §16.8](16-08-timeline-view-and-hits.md#시각-선).
 - **나머지.** 그룹, 상태, 선택, 끌어 고르기, 세로축은 수치 산점도와 같다. `timeView`가 없거나 마운트된 시간선이 없으면 산점도 위의 휠 확대·이동은 동작하지 않고 페이지 스크롤에 남긴다.
+- **시간선과 짝일 때의 모양.** `timeView`가 있으면 다섯째 묶음부터도 선언한 `color`를 지키고, 범례 옆 설명(`legendCaption`)이 남은 폭을 다 쓴다. `chrome`이 `standard`이고 패널에 혼자 있으면 도구와 설명·힌트를 패널 머리에, `metricVersion`을 바닥글에 둔다. `timeView`가 없는 산점도에는 적용하지 않는다.
+
+#### 산점도의 선택과 모양
+
+`ScatterSpec`과 `TimeScatterSpec`이 함께 받는 선택 속성이다. 생략하면 지금과 같다.
+
+- `onSelectedChange?: (id: string | null) => void`: 주면(`markSelection`이 없을 때) `selectedId`가 선택의 하나뿐인 주인이다. 점과 표에서 고르면 그 ID를, 초기화하면 `null`을 알리며 Brush는 두지 않는다. 생략하면 클릭·초기화·Brush 뒤의 선택을 차트가 갖는다.
+- `groups[].soft?: boolean`: 묶음의 색을 시간선의 옅은 색과 같게 그린다.
+- `xTitle?: false`: x축 제목만 숨긴다. 툴팁·표·CSV의 이름은 남는다.
+- `AnalysisChart`의 `showSelectionSummary?: boolean`(기본 `true`): `false`면 차트 아래 선택 요약 줄을 숨긴다. 고른 것을 다른 곳에서 보여 줄 때 쓴다.

@@ -1,9 +1,12 @@
 import type { ComponentType } from 'react';
 import { mount } from './test-support';
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ChartSpec } from '../AnalysisChart';
+import { I18nProvider } from '@ap/kernel';
+import { AnalysisChart, type ChartSpec, type TimeScatterSpec } from '../AnalysisChart';
+import { TimelineViewStore } from '../timeline/timelineView';
+import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { readColorToken } from '@ap/ui/theme';
 import type { EChartProps } from '../EChart';
 import { itemAt } from '../../itemAt';
@@ -37,6 +40,155 @@ describe('AnalysisChart scatter', () => {
     expect(screen.getByRole('table')).toHaveTextContent('Time (s)');
     expect(screen.getByRole('table')).toHaveTextContent('미측정');
     expect(screen.queryByRole('button', { name: '상세' })).toBeNull();
+  });
+
+  it('hides the selection summary when showSelectionSummary is false and reports clicked point ids via onSelectedChange', async () => {
+    const onSelectedChange = vi.fn();
+    render(
+      <I18nProvider>
+        <AnalysisChart
+          chartId="scatter-no-summary"
+          title="Scatter"
+          unit="s"
+          showSelectionSummary={false}
+          spec={{
+            kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+            selectedId: 'a',
+            onSelectedChange,
+            points: [
+              { id: 'a', x: 1, y: 2, group: 'A' },
+              { id: 'b', x: 4, y: 5, group: 'B' },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+    await screen.findByRole('img');
+    expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 1, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenCalledWith('b');
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenCalledWith('a');
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+    expect(onSelectedChange).toHaveBeenCalledWith(null);
+  });
+
+  it('keeps controlled scatter under one selection owner: no Brush, Reset and reselect agree with selectedId', async () => {
+    const onSelectedChange = vi.fn();
+    const renderControlled = (selectedId: string | null) => (
+      <I18nProvider>
+        <AnalysisChart
+          chartId="scatter-controlled"
+          title="Controlled Scatter"
+          unit="s"
+          spec={{
+            kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xUnit: 's',
+            selectedId,
+            onSelectedChange,
+            points: [
+              { id: 'a', x: 1, y: 2, group: 'A', label: 'Point A' },
+              { id: 'b', x: 4, y: 5, group: 'B', label: 'Point B' },
+            ],
+          }}
+        />
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderControlled('a'));
+    await screen.findByRole('img');
+
+    // Offers no Brush when controlled by onSelectedChange.
+    expect(screen.queryByRole('button', { name: '구간 선택' })).toBeNull();
+
+    // Open table to observe checkboxes alongside the plotted mark.
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const boxA = () => screen.getByRole('checkbox', { name: /Point A/ });
+    const boxB = () => screen.getByRole('checkbox', { name: /Point B/ });
+    expect(boxA()).toBeChecked();
+    expect(boxB()).not.toBeChecked();
+
+    // Reset reports null; while owner still holds 'a', scatter keeps drawing 'a' (no local override).
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+    expect(onSelectedChange).toHaveBeenLastCalledWith(null);
+    expect(boxA()).toBeChecked();
+
+    // Owner clears selection -> mark and checkbox clear.
+    rerender(renderControlled(null));
+    expect(boxA()).not.toBeChecked();
+    expect(boxB()).not.toBeChecked();
+
+    // Choosing the same point again after Reset reports 'a' and owner re-marks it.
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 0 }, {} as never); });
+    expect(onSelectedChange).toHaveBeenLastCalledWith('a');
+    rerender(renderControlled('a'));
+    expect(boxA()).toBeChecked();
+
+    // External selection switches to 'b'.
+    rerender(renderControlled('b'));
+    expect(boxA()).not.toBeChecked();
+    expect(boxB()).toBeChecked();
+  });
+
+  it.each([true, false])('gives its tools, description and version to the panel head only when it shares a Timeline view (%s)', async paired => {
+    const DockHost = ({ children }: { children: React.ReactNode }) => {
+      const desc = useDockChartSlot('p1', 'description');
+      const toolbar = useDockChartSlot('p1', 'toolbar');
+      return (
+        <div>
+          <div data-testid="dock-head">
+            <div data-testid="dock-desc" ref={desc.ref} />
+            <div data-testid="dock-toolbar" ref={toolbar.ref} />
+          </div>
+          <DockChartPaneId.Provider value="p1">{children}</DockChartPaneId.Provider>
+        </div>
+      );
+    };
+    render(
+      <I18nProvider>
+        <DockChartHeadProvider>
+          <DockHost>
+            <AnalysisChart
+              chartId="docked-scatter"
+              chrome="standard"
+              title="Docked Scatter"
+              description="Runs in selected window"
+              metricVersion="v2"
+              unit="s"
+              size="fill"
+              spec={{
+                kind: 'scatter', xLabel: 'Time', yLabel: 'Length', xType: 'time', ...(paired && { timeView: new TimelineViewStore() }),
+                points: [{ id: 'a', x: 1, y: 2, group: 'A' }],
+              }}
+            />
+          </DockHost>
+        </DockChartHeadProvider>
+      </I18nProvider>,
+    );
+    await screen.findByRole('img');
+    const dockDesc = screen.getByTestId('dock-desc');
+    const dockToolbar = screen.getByTestId('dock-toolbar');
+    expect(screen.getByRole('button', { name: '차트 설명' })).toBeTruthy();
+    expect(screen.getByText(/v2/)).toBeTruthy();
+    expect(within(dockToolbar).queryByRole('toolbar') !== null).toBe(paired);
+    if (!paired) { expect(dockDesc).toBeEmptyDOMElement(); return; }
+    expect(within(dockDesc).getByRole('button', { name: '차트 설명' })).toBeTruthy();
+    expect(dockDesc.textContent).toContain('Runs in selected window');
+    expect(screen.getByText(/v2/)).toBeTruthy();
+  });
+
+  it.each([true, false])('keeps the declared colour of a fifth group only when the scatter shares a Timeline view (%s)', async paired => {
+    const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tokens = ['chart-series-1', 'chart-series-2', 'chart-series-5', 'chart-series-4', 'chart-series-3'] as const;
+    const spec: TimeScatterSpec = {
+      kind: 'scatter', xType: 'time', ...(paired && { timeView: new TimelineViewStore() }), xLabel: 'Time', yLabel: 'Length', density: 'quiet',
+      groups: tokens.map((color, i) => ({ id: String(i), label: `G${i}`, color })),
+      points: tokens.map((_, i) => ({ id: `p${i}`, group: String(i), x: i + 1, y: i + 1 })),
+    };
+    render(<I18nProvider><AnalysisChart chartId="five" title="Five" unit="s" metricVersion="1" spec={spec} /></I18nProvider>);
+    await screen.findByRole('img');
+    const option = plot.option as { series: { data: { itemStyle: { color: string } }[] }[] };
+    expect(option.series[4]?.data[0]?.itemStyle.color).toBe(readColorToken(paired ? 'chart-series-3' : 'chart-remainder'));
+    expect(diagnostic).toHaveBeenCalledTimes(paired ? 0 : 1);
   });
 });
 
@@ -436,4 +588,54 @@ it.each<ChartSpec>([
   expect(selection()).not.toHaveTextContent('선택 없음');
   click(0, 0); expect(checkbox).not.toBeChecked();
   expect(selection()).toHaveTextContent('선택 없음');
+});
+
+it('omits the x-axis title and tightens grid when scatter sets xTitle: false while keeping xLabel in tooltip and table', async () => {
+  const user = userEvent.setup();
+  mount({ ...scatter, xLabel: '시작', xTitle: false });
+  await screen.findByRole('img');
+  const option = plot.option as { xAxis: { name?: string }; grid: { top?: number; bottom?: number }; tooltip?: { formatter?: (p: unknown) => string } };
+  expect(option.xAxis.name).toBe('');
+  expect(option.grid.top).toBe(24);
+  expect(option.grid.bottom).toBe(24);
+  const tip = option.tooltip?.formatter?.({ seriesIndex: 0, dataIndex: 0 });
+  expect(tip).toContain('시작');
+  await user.click(screen.getByRole('button', { name: '표로 보기' }));
+  expect(screen.getByRole('columnheader', { name: /시작/ })).toBeInTheDocument();
+});
+
+it.each([true, false])('lets the legend caption use the free width only when the scatter shares a Timeline view (%s)', async paired => {
+  const full = '23:45:17–23:51:15의 1,516건 · 구간 전 시작 12건 제외';
+  render(<I18nProvider><AnalysisChart chartId="cap" title="Scatter" unit="s" chrome="standard" legendCaption={full}
+    spec={{ kind: 'scatter', xType: 'time', xLabel: 'Start', yLabel: 'Length', ...(paired && { timeView: new TimelineViewStore() }), points: [{ id: 'a', x: 1, y: 2 }] }} /></I18nProvider>);
+  await screen.findByRole('img');
+  const captionEl = screen.getByText(full);
+  expect(captionEl.className.includes('max-w-56')).toBe(!paired);
+  expect(captionEl.className).toContain('truncate');
+  expect(captionEl).toHaveAttribute('title', full);
+});
+
+it('paints soft scatter groups with the timeline soft shade in both legend and canvas', async () => {
+  mount({
+    kind: 'scatter', xUnit: 's', xLabel: '시작', yLabel: '길이',
+    groups: [
+      { id: 'pump', label: 'Pumping', color: 'chart-series-3' },
+      { id: 'vent', label: 'Vent', color: 'chart-series-3', soft: true },
+    ],
+    points: [
+      { id: 'p1', x: 1, y: 10, group: 'pump' },
+      { id: 'p2', x: 2, y: 20, group: 'vent' },
+    ],
+  });
+  await screen.findByRole('img');
+  const option = plot.option as { series: { data: { itemStyle: { color: string } }[] }[] };
+  const pumpColor = option.series[0]?.data[0]?.itemStyle.color;
+  const ventColor = option.series[1]?.data[0]?.itemStyle.color;
+  expect(pumpColor).toBeTruthy();
+  expect(ventColor).toBeTruthy();
+  expect(ventColor).not.toBe(pumpColor);
+  const legend = screen.getByRole('list', { name: '범례' });
+  const pumpSwatch = within(legend).getByText('Pumping').querySelector('circle');
+  const ventSwatch = within(legend).getByText('Vent').querySelector('circle');
+  expect(ventSwatch?.getAttribute('fill')).not.toBe(pumpSwatch?.getAttribute('fill'));
 });

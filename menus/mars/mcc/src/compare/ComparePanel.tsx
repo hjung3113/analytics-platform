@@ -11,6 +11,7 @@ import {
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from '../messages';
 import type { MccWaferVisitRow } from '../endpoints';
 import type { MccSummary } from '../summary';
+import { barSeconds } from '../barLength';
 import { motionPalette } from '../timelineLayers';
 import { buildCompareLayers, compareOverlays, compareTimelineId, compareTimelineRowId, compareValueColumn, readCompareTimelineId, withRouteGroups,
   type CompareBarRef, type CompareLayerRow } from './layers';
@@ -223,9 +224,7 @@ export default function ComparePanel({
       ? { ...ref, lotSeed: lot.seed, place: bar.place ?? undefined } : null }));
     if (ref && reveal) view.revealBar(compareTimelineId(ref));
   };
-  const seconds = useCallback((ms: number, maximumFractionDigits = Math.abs(ms) < 1_000 ? 3 : 1) => m('seconds', {
-    seconds: formatNumber(ms / 1_000, lang, { maximumFractionDigits }),
-  }), [m, lang]);
+  const seconds = useCallback((ms: number, digits?: number) => m('seconds', { seconds: barSeconds(ms, lang, digits) }), [m, lang]);
   const rowPresentation = useMemo((): TimelineProps['rowPresentation'] => {
     // eslint-disable-next-line shadcn/no-raw-colors -- Timeline resolves the scoped neutral on its canvas.
     const base = { tickLines: true, thinSegments: true, selectedOutline: 'text-primary' } as const;

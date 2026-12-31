@@ -190,10 +190,10 @@ it.each([1, 1.1, 1.25, 1.5, 1.6, 2].flatMap(dpr =>
     expect(labels).toEqual(ticks.map(tick => tick.text));
     const svg = chart.renderToSVGString();
     const x = timelineX(frame), last = ticks.at(-1);
-    // Without a scrollbar the plot reaches the right end: a text there must end at its tick, or the engine cuts it off.
+    // Beside a scrollbar too, half of this text is longer than the room right of the plot: it must end at its tick, or the engine cuts it off.
     const atEnd = last !== undefined && last.time === time[1];
-    expect(xAxis[0]?.axisLabel.alignMaxLabel).toBe(atEnd && !scrollbar ? 'right' : undefined);
-    if (atEnd) expect(svg).toMatch(new RegExp(`<text[^>]*text-anchor="${scrollbar ? 'middle' : 'end'}"[^>]*>${last.text}</text>`));
+    expect(xAxis[0]?.axisLabel.alignMaxLabel).toBe(atEnd ? 'right' : undefined);
+    if (atEnd) expect(svg).toMatch(new RegExp(`<text[^>]*text-anchor="end"[^>]*>${last.text}</text>`));
     for (const tick of ticks) {
       expect(svg).toContain(`>${tick.text}</text>`);
       const pageX = boxLeft + chart.convertToPixel({ xAxisIndex: 0 }, tick.time);

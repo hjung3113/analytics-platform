@@ -1927,7 +1927,11 @@ it('says once that the data changed when both bar and link windows changed versi
   await wait(() => expect(host.textContent).toContain('일부 시간의 데이터가 바뀌었습니다.'));
   await act(async () => { vi.advanceTimersToNextFrame(); });
   await wait(() => expect([...host.querySelectorAll('button')].filter(node => node.textContent === '기간 요약 다시 읽기')).toHaveLength(1));
-  expect(host.textContent?.split('일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(2);
+  // Once to see and once to hear.
+  const times = (node: Element | null) => (node?.textContent?.split('일부 시간의 데이터가 바뀌었습니다.').length ?? 1) - 1;
+  const spoken = times(host.querySelector('.sr-only[role="status"][aria-atomic="false"]'));
+  expect(spoken).toBe(1);
+  expect(times(host) - spoken).toBe(1);
 });
 
 it.each([
@@ -2109,7 +2113,7 @@ it('keeps Module underneath when wafer is refused and undoes both before zoom', 
   await wait(() => expect(Boolean(denySecond)).toBe(true));
   await act(async () => denySecond?.());
   await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
-  expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
+  expect(contains('span', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
   expect(timeReadout()).toBe(t1);
   // Ctrl+Z undoes wafer W01 (revealing Module VTM1), then Module VTM1, then zoom back to t0.
   act(() => plot()?.focus());
@@ -2308,7 +2312,7 @@ it.each(['forbidden', 'changed'] as const)('keeps focus on Remove when %s keeps 
   await act(async () => failSecond?.());
   if (outcome === 'forbidden') {
     await wait(() => expect(hasHighlight('wafer W01')).toBe(false));
-    expect(contains('[role="status"]', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
+    expect(contains('span', 'wafer 강조 · wafer를 볼 권한 없음')).toBe(true);
   } else {
     await wait(() => expect(contains('[role="status"]', '일부를 읽지 못함')).toBe(true));
     expect(hasHighlight('wafer W01')).toBe(true);

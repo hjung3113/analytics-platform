@@ -559,7 +559,7 @@ export function Timeline(props: TimelineProps) {
     try {
       if (typeof ResizeObserver === 'undefined') throw new Error('ResizeObserver is missing');
       for (const target of [axis.current, canvas.current, overlay.current]) if (!target.getContext('2d', { alpha: target !== canvas.current })) throw new Error('Canvas 2d context is missing');
-      engine.current = createTimelineRenderer({ root: root.current, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, current, view);
+      engine.current = createTimelineRenderer({ root: root.current, plotBox: plotBox.current ?? undefined, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, current, view);
       engine.current.syncTooltip(hoverText ?? '');
     } catch (cause) {
       reportChartUnavailable(cause);

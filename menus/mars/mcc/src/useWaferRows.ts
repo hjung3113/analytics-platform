@@ -11,7 +11,51 @@ import type { useCompareVisits } from './compare/useCompareReads';
 type LinkPart = ProtectedChunkPart<ColumnarRows, ColumnarRows>;
 const emptyColumns: ColumnarRows = { count: 0, columns: {} };
 const emptyRows: TimelineRows['rows'] = [];
+const emptyPlacements: TimelineRows['placements'] = new Map();
+const emptyFailed: NonNullable<TimelineRows['failed']> = [];
+const emptyChunks: ReadonlyMap<string, WaferLinkState> = new Map();
 const noKeys: readonly string[] = [];
+
+const STATE_BY_STATUS: Record<Exclude<WaferLinkState['status'], 'ready'>, WaferLinkState> = {
+  loading: { status: 'loading' },
+  'visits-failed': { status: 'visits-failed' },
+  'links-failed': { status: 'links-failed' },
+  'missing-visit': { status: 'missing-visit' },
+  denied: { status: 'denied' },
+};
+
+export type WaferSurfaceRead = {
+  readonly chunks: ReadonlyMap<string, WaferLinkState>;
+  readonly lost: readonly string[];
+  readonly retryable: readonly string[];
+  readonly tooLarge: readonly string[];
+  readonly changed: boolean;
+};
+
+export const EMPTY_WAFER_SURFACE_READ: WaferSurfaceRead = {
+  chunks: emptyChunks,
+  lost: noKeys,
+  retryable: noKeys,
+  tooLarge: noKeys,
+  changed: false,
+};
+
+function sameChunkMap(a: ReadonlyMap<string, WaferLinkState>, b: ReadonlyMap<string, WaferLinkState>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+/** Keeps the previous chunk map identity while every key maps to the exact same state object. */
+export function useStableWaferChunks(next: ReadonlyMap<string, WaferLinkState>): ReadonlyMap<string, WaferLinkState> {
+  const [held, setHeld] = useState(next);
+  if (sameChunkMap(held, next)) return held;
+  setHeld(next);
+  return next;
+}
 
 const waferEndpoints = [mcc.waferVisits.id, mcc.waferLinks.id, mcc.summary.id];
 
@@ -35,13 +79,15 @@ export function useWaferRows(
   anchor?: string,
   menu?: string,
   linkedHighlight = false,
+  extraChunks?: readonly string[],
 ) {
   const [attempts, setAttempts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [completed, setCompleted] = useState<{ identity: string; keys: readonly string[] }>();
   const keep = completed?.identity === identity ? completed.keys : noKeys;
   const visitDenial = visits.read.status === 'denied' ? visits.read.response : undefined;
+  const extraSet = useMemo(() => new Set(extraChunks), [extraChunks]);
   const wantedId = summary.chunks
-    .filter(({ key }) => enabled || linkedHighlight || key === choice || key === anchor || key === menu)
+    .filter(({ key }) => enabled || linkedHighlight || key === choice || key === anchor || key === menu || extraSet.has(key))
     .map(({ key }) => key)
     .join('\0');
   const wanted = useMemo(() => new Set(wantedId ? wantedId.split('\0') : []), [wantedId]);
@@ -81,8 +127,8 @@ export function useWaferRows(
   const join = useMemo(() => {
     const cache = new WeakMap<MccChunkPart, { part: LinkPart; result: WaferChunk | WaferLinkState }>();
     return (bar: Extract<MccChunkPart, { status: 'ready' }>, part: LinkPart | undefined, changed: boolean): WaferChunk | WaferLinkState => {
-      if (changed) return { status: 'links-failed' };
-      if (!answer || !part || part.status === 'reading' || part.status === 'waiting') return { status: unavailable };
+      if (changed) return STATE_BY_STATUS['links-failed'];
+      if (!answer || !part || part.status === 'reading' || part.status === 'waiting') return STATE_BY_STATUS[unavailable];
       const entry = cache.get(bar);
       if (entry?.part === part) return entry.result;
       const result = model ? readWaferChunk(bar.data, model, part) : readWaferLinks(bar.data.chunk, answer, part);
@@ -93,40 +139,65 @@ export function useWaferRows(
   const picture = useMemo(() => {
     const chunks = new Map<string, WaferLinkState>();
     const placements = new Map<string, TimelinePlacement>();
-    const failures = denied ? [{ from: domain[0], to: domain[1] }] : [];
-    const lost: string[] = [];
-    let needsSummary = false;
+    const failures: { from: number; to: number }[] = enabled && denied ? [{ from: domain[0], to: domain[1] }] : [];
     for (const { key } of descriptors) {
-      const demanded = wanted.has(key);
-      const link = linkParts.get(key);
-      const changed = versionChanged.has(key);
-      if (demanded) {
-        if (changed) needsSummary = true;
-        else if (link?.status === 'failed') lost.push(key);
-      }
       const bar = bars?.get(key);
       if (bar?.status !== 'ready') continue;
-      const result = join(bar, link, changed);
+      const result = join(bar, linkParts.get(key), versionChanged.has(key));
       chunks.set(key, result);
-      if (!demanded) continue;
+      if (!enabled || !wanted.has(key)) continue;
       if ('placement' in result) placements.set(key, result.placement);
       if (result.status === 'visits-failed' || result.status === 'links-failed' || result.status === 'missing-visit') {
         const { from, to } = bar.data.chunk;
         failures.push({ from, to });
+      }
+    }
+    return {
+      rows: { rows: model?.rows ?? emptyRows, placements: enabled ? placements : emptyPlacements, failed: enabled ? failures : emptyFailed },
+      chunks,
+    };
+  }, [enabled, bars, join, linkParts, descriptors, model, denied, domain, wanted, versionChanged]);
+
+  const readOf = useCallback((keys: readonly string[]): WaferSurfaceRead => {
+    if (keys.length === 0) return EMPTY_WAFER_SURFACE_READ;
+    const chunks = new Map<string, WaferLinkState>();
+    const lost: string[] = [];
+    const retryable: string[] = [];
+    const tooLarge: string[] = [];
+    let changed = false;
+    const seen = new Set<string>();
+    for (const key of keys) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const link = linkParts.get(key);
+      const changedKey = versionChanged.has(key);
+      let isLost = false;
+      if (changedKey) {
+        changed = true;
+      } else if (link?.status === 'failed') {
+        isLost = true;
+      }
+      const bar = bars?.get(key);
+      if (bar?.status === 'ready') {
+        const result = join(bar, link, changedKey);
+        chunks.set(key, result);
         if (result.status === 'missing-visit') {
-          needsSummary = true;
-        } else if (result.status === 'links-failed' && !changed && link?.status !== 'failed') {
-          lost.push(key);
+          changed = true;
+        } else if (result.status === 'links-failed' && !changedKey) {
+          isLost = true;
+        }
+      }
+      if (isLost) {
+        lost.push(key);
+        if (link?.status === 'failed' && link.response.outcome === 'too_large') {
+          tooLarge.push(key);
+        } else {
+          retryable.push(key);
         }
       }
     }
-    /** The lost windows that may answer differently: one over the size limit stays lost but is not asked again. */
-    const retryable = lost.filter(key => {
-      const link = linkParts.get(key);
-      return !(link?.status === 'failed' && link.response.outcome === 'too_large');
-    });
-    return { rows: { rows: model?.rows ?? emptyRows, placements, failed: failures }, chunks, needsSummary, lost, retryable };
-  }, [bars, join, linkParts, descriptors, model, denied, domain, wanted, versionChanged]);
+    return { chunks, lost, retryable, tooLarge, changed };
+  }, [bars, join, linkParts, versionChanged]);
 
   const retry = (keys: readonly string[]) => {
     // A bad join can come from an HTTP success. Rebind just those descriptors to request them again too.
@@ -159,7 +230,7 @@ export function useWaferRows(
     linkRead.retry();
     visits.read.retry();
   };
-  return { ...picture, model, denied, linkParts, versionChanged, retry, retryWindow, retryAccess };
+  return { ...picture, model, denied, linkParts, versionChanged, readOf, retry, retryWindow, retryAccess };
 }
 
 export function useWaferStart(

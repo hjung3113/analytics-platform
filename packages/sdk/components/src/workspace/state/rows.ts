@@ -57,9 +57,19 @@ export function rowMemberIds(node: FreeNode, arrivingTabs?: ReadonlySet<string>)
   return groups.every(ids => ids.length === 1) ? groups.flat() : [];
 }
 
+function sharedRowMembers(node: FreeNode, declaration: SharedRow, arrivingTabs?: ReadonlySet<string>): string[] {
+  if (declaration.as === 'tabs') {
+    if (node.type !== 'group') return [];
+    return arrivingTabs?.size ? node.panels.filter(id => !arrivingTabs.has(id)) : node.panels;
+  }
+  return rowMemberIds(node, arrivingTabs);
+}
+
 export function sharedDeclaration(node: FreeNode, declarations: readonly SharedRow[] = []): SharedRow | undefined {
-  const ids = rowMemberIds(node);
-  return ids.length ? declarations.find(({ panels }) => ids.every((id) => panels.includes(id))) : undefined;
+  return declarations.find(declaration => {
+    const members = sharedRowMembers(node, declaration);
+    return members.length > 0 && members.every(id => declaration.panels.includes(id));
+  });
 }
 
 /** One member per track holding a declared panel or a panel split from it. */
@@ -190,12 +200,14 @@ export function automaticRows(state: WorkspaceState, spec: WorkspaceSpec): boole
   if (!first || rest.length || first.px !== undefined || rowPreferred(first.node, spec) !== undefined) return false;
   if (!companion) return true;
   if (companion.px !== undefined) return false;
-  const members = rowMemberIds(companion.node);
-  const shared = spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every((id) => {
-    if (panels.includes(id)) return true;
-    const split = spec.panelSplits?.[id];
-    return split && 'before' in split && panels.includes(split.before);
-  }));
+  const shared = spec.sharedRows?.find(declaration => {
+    const members = sharedRowMembers(companion.node, declaration);
+    return members.length > 0 && members.every((id) => {
+      if (declaration.panels.includes(id)) return true;
+      const split = spec.panelSplits?.[id];
+      return split && 'before' in split && declaration.panels.includes(split.before);
+    });
+  });
   if (shared) return state.sharedRows?.[shared.id]?.height === undefined;
   const [id, ...others] = rowMemberIds(companion.node);
   return id !== undefined && others.length === 0 && (spec.below?.includes(id) ?? false);
@@ -354,8 +366,10 @@ export function allocateStackRows(
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
     // Initial sizing uses the shared declaration's layout, allowing the tabs
     // appended during this stage. Standing tracks are compared separately.
-    const remembering = rowMemberIds(row.node, arrivingTabs).length
-      ? spec.sharedRows?.find(declaration => sharedTracks(row.node, declaration, spec).complete)?.id : undefined;
+    const remembering = spec.sharedRows?.find(declaration =>
+      sharedRowMembers(row.node, declaration, arrivingTabs).length > 0
+      && sharedTracks(row.node, declaration, spec).complete
+    )?.id;
     const sharedHeight = restoring?.get(row) ?? (remembering === undefined ? undefined : state.sharedRows?.[remembering]?.height);
     const asked = rowPreferred(row.node, spec);
     let height = row.px;

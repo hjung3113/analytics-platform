@@ -17,6 +17,7 @@ import { referenceBandData, referenceLineOption, referenceValues, scatterReferen
 import { centredAxisName, centredUnitAxis, columnHeader, labelledAxisName, LEAST_LABEL, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 import { exactTime } from './timeline/timelineTicks';
+import { timelinePaletteRgb } from './timeline/timelinePalette';
 import { storeOf } from './timeline/timelineView';
 
 const GRID_LEFT = 48;
@@ -38,8 +39,8 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
   const defaultLabel = formatText(CHART_MESSAGES.chartDefaultGroup, lang);
   // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
   const groupKey = (id?: string) => JSON.stringify(id === undefined ? ['default'] : ['group', id]);
-  const groupByKey = new Map<string, { label: string; color?: ThemeColorToken; plotted: ScatterSpec['points'] }>(
-    unique(spec.groups ?? []).map(g => [groupKey(g.id), { label: g.label, color: g.color, plotted: [] }]),
+  const groupByKey = new Map<string, { label: string; color?: ThemeColorToken; soft?: boolean; plotted: ScatterSpec['points'] }>(
+    unique(spec.groups ?? []).map(g => [groupKey(g.id), { label: g.label, color: g.color, soft: g.soft, plotted: [] }]),
   );
   const points = unique(spec.points).filter(p => {
     const valid = (p.x === null || (timed ? isDate(p.x) : Number.isFinite(p.x))) && (p.y === null || Number.isFinite(p.y));
@@ -57,8 +58,11 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     return { point, group };
   });
   const groups = [...groupByKey.values()];
-  if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
-  const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
+  const timeView = isTimeScatter(spec) ? spec.timeView : undefined;
+  // A scatter under a Timeline keeps every colour the Timeline draws. Any other scatter tells at most four groups apart.
+  const declared = (g: { color?: ThemeColorToken }, i: number) => i > 3 && !timeView ? undefined : g.color;
+  if (groups.some((g, i) => i > 3 && !declared(g, i))) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
+  const legend = groups.map((g, i) => ({ label: g.label, color: declared(g, i) ?? (i > 3 ? 'chart-remainder' as const : itemAt(fills, i)), ...(g.soft && { soft: true }), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const xNumber = timed ? exactTime : valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
   const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
   const xText = (v: number | null) => v === null ? unknown : valueWithUnit(xNumber(v), spec.xUnit);
@@ -97,7 +101,6 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     return min <= max ? bounds('y', { min, max }) : undefined;
   });
   const plottedCount = plotted.reduce((sum, group) => sum + group.length, 0);
-  const timeView = isTimeScatter(spec) ? spec.timeView : undefined;
   return {
     rows, total: 0, empty: !plotted.some(g => g.length),
     summary: formatText(CHART_MESSAGES.chartScatterSummary, lang, {
@@ -112,7 +115,9 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     get tableValues() { return tableValues(); },
     seriesKeys,
     timeScatter: timed ? { times: drawnTimes, count: plottedCount } : undefined,
-    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
+    unitAxes: () => spec.xTitle === false
+      ? [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }]
+      : [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
     option: (active, _split, [yName = spec.yLabel, xName] = [], plotWidth = undefined) => {
       const theme = chartTheme(), store = timeView && storeOf(timeView), time = timed && !store ? scatterTimeAxis(drawnTimes(), plotWidth) : undefined;
       const range = () => scatterTimeRange(drawnTimes(), store?.settledTime);
@@ -125,16 +130,23 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
           const point = plotted[p.seriesIndex]?.[p.dataIndex];
           return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
-        grid: { ...SCATTER_DEFAULT_GRID },
-        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false, ...time?.axisLabel, ...(fitTime && { fitTime, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined }) }, splitLine: theme.splitLine, ...(store && { min: () => range()?.[0], max: () => range()?.[1] }), ...(time && { min: time.min, max: time.max, axisTick: time.axisTick }) },
+        grid: { ...SCATTER_DEFAULT_GRID, ...(spec.xTitle === false && { top: 24, bottom: 24 }) },
+        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, spec.xTitle === false ? '' : xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false, ...time?.axisLabel, ...(fitTime && { fitTime, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined }) }, splitLine: theme.splitLine, ...(store && { min: () => range()?.[0], max: () => range()?.[1] }), ...(time && { min: time.min, max: time.max, axisTick: time.axisTick }) },
         yAxis: { type: 'value', ...yRange, ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
-        series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
-          ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),
-          markLine: i === 0 ? referenceLineOption(theme, marks, { scatterX: true }) : undefined,
-          ...(i === 0 && bands.length ? { markArea: { silent: true, data: bands } } : {}),
-          data: group.map((p, j) => ({ value: [p.x, p.y], itemStyle: { ...(spec.density === 'quiet' ? { opacity: QUIET_SCATTER.normalOpacity } : {}), color: legendColor(itemAt(legend, i).color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(itemAt(itemAt(seriesKeys, i), j))) } })),
-        })),
+        series: plotted.map((group, i) => {
+          const entry = itemAt(legend, i);
+          const color = entry.soft && typeof entry.color === 'string'
+            ? timelinePaletteRgb({ colorToken: entry.color, soft: true }, token)
+            : legendColor(entry.color);
+          return {
+            type: 'scatter', symbol: entry.symbol, emphasis: { focus: 'none' },
+            ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),
+            markLine: i === 0 ? referenceLineOption(theme, marks, { scatterX: true }) : undefined,
+            ...(i === 0 && bands.length ? { markArea: { silent: true, data: bands } } : {}),
+            data: group.map((p, j) => ({ value: [p.x, p.y], itemStyle: { ...(spec.density === 'quiet' ? { opacity: QUIET_SCATTER.normalOpacity } : {}), color, borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(itemAt(itemAt(seriesKeys, i), j))) } })),
+          };
+        }),
       };
     },
   };

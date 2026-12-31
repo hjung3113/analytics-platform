@@ -52,7 +52,8 @@ export function scatterTimeAxis(
   times: readonly number[],
   width = FIRST_WIDTH,
   range?: readonly [number, number] | null,
-  rightEdgeFont?: ChartTextFont,
+  /** Beside a plot that keeps its place: the font, and the px right of the plot that a text may take. */
+  edge?: { font: ChartTextFont; room: number },
 ) {
   const bounds = scatterTimeRange(times, range);
   if (!bounds) return {};
@@ -62,8 +63,8 @@ export function scatterTimeAxis(
   for (let mult = 2; ticks.length < 2 && mult <= 4; mult++) ticks = timelineTicks([min, max], width * mult, undefined);
   const last = ticks.at(-1);
   // ECharts treats a lone tick as the first label, even at the right edge.
-  const alignLast = rightEdgeFont && last
-    && measureChartText(last.text, rightEdgeFont) / 2 > width * ((max - last.time) / (max - min));
+  const alignLast = edge && last
+    && measureChartText(last.text, edge.font) / 2 > edge.room + width * ((max - last.time) / (max - min));
   const customValues = ticks.map(({ time }) => time), tickTexts = ticks.map(({ text }) => text);
   const indexByTime = new Map(customValues.map((time, index) => [time, index]));
   // `tickTexts` is not read by ECharts; `sameDrawing` compares it so text-only width changes replace the held option.

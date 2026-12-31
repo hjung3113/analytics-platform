@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import type { AnalysisChartFrameProps } from '@ap/components';
+import { PanelWorkspace, preloadWorkspaceEngines, tabs, workspace, type AnalysisChartFrameProps } from '@ap/components';
 import type { HtmJudgement, HwTimeRuns } from '../../endpoints';
 import { RunPanel } from './RunPanel';
 
@@ -67,4 +67,35 @@ it('recounts the same daily domain after the panel equipment filter', async () =
   fireEvent.click(within(dialog).getByRole('button', { name: '적용' }));
   expect(bars().series[0]!.points).toEqual([['09-19', 1], ['09-20', 0]]);
   expect(bars().series[1]!.points).toEqual([['09-19', 0], ['09-20', 1]]);
+});
+
+it('keeps the tools and the description of the Run scatter in its own body', async () => {
+  await preloadWorkspaceEngines();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const runs: HwTimeRuns = {
+    points: [row('PHOTO0103', '2026-09-19T00:00:00', 'over'), row('PHOTO0105', '2026-09-20T00:00:00', 'normal')],
+    daily: data.daily,
+    bounds: [],
+    shown: 2,
+    total: 2,
+  };
+  const spec = workspace({
+    key: 'hw-run-scatter-head',
+    label: { ko: '실행', en: 'Runs' },
+    primary: 'runs',
+    mode: 'fit',
+    roles: {
+      runs: {
+        title: { ko: '실행 산점도', en: 'Run scatter' },
+        render: () => <RunPanel kind="scatter" data={runs} moduleId="LK1" motionId="Pump" motions={['Pump']} />,
+      },
+    },
+    layout: tabs('runs'),
+  });
+  const { container } = render(<I18nProvider><PanelWorkspace {...spec} /></I18nProvider>);
+  await screen.findByRole('tab', { name: '실행 산점도' });
+  const head = container.querySelector<HTMLElement>('.dv-tabs-and-actions-container')!;
+  expect(await screen.findByRole('button', { name: '차트 설명' })).toBeTruthy();
+  expect(head.querySelector('[role="toolbar"]')).toBeNull();
+  expect(within(head).queryByRole('button', { name: '차트 설명' })).toBeNull();
 });

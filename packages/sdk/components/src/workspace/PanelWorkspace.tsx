@@ -170,7 +170,7 @@ export type PanelWorkspacePanel = {
    * order. The workspace keeps its height and split as members leave or return. `'preset'` opens it as a tab beside the first panel in its group
    * of the current preset that the layout holds (the rule of `다시 보기`), else in the primary panel's group.
    */
-  placement?: 'below' | 'preset' | { row: string };
+  placement?: 'below' | 'preset' | { row: string; as?: 'tabs' };
   /**
    * Opt-in (#2398): a pin button in the panel header. The menu owns what pinning means (with `usePinnedPanels`, the panel stays in `panels` at
    * the next drill step); the SDK only draws the state and calls `onToggle`.
@@ -434,15 +434,19 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const preserveStackRowHeight = new Set(panels.filter(panel => panel.preserveStackRowHeight).map(panel => panel.id));
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const presetIds = panels.filter(panel => panel.placement === 'preset').map(panel => panel.id);
-  const declaredRows = new Map<string, string[]>();
+  const declaredRows = new Map<string, { panels: string[]; as?: 'tabs' }>();
   for (const panel of panels) {
     if (typeof panel.placement !== 'object') continue;
-    const { row } = panel.placement;
-    const members = declaredRows.get(row);
-    if (members) members.push(panel.id);
-    else declaredRows.set(row, [panel.id]);
+    const { row, as } = panel.placement;
+    const entry = declaredRows.get(row);
+    if (entry) {
+      entry.panels.push(panel.id);
+      if (as === 'tabs') entry.as = 'tabs';
+    } else {
+      declaredRows.set(row, { panels: [panel.id], ...(as === 'tabs' && { as: 'tabs' }) });
+    }
   }
-  const sharedRows = Array.from(declaredRows, ([id, members]) => ({ id, panels: members }));
+  const sharedRows = Array.from(declaredRows, ([id, entry]) => ({ id, ...entry }));
   const splitUnits = panelSplits && Object.fromEntries(Object.entries(panelSplits).flatMap(([id, split]) => {
     const units = readDockShare('before' in split ? split.share : split.below);
     if (units === undefined) return [];

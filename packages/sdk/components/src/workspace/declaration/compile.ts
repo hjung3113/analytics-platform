@@ -212,7 +212,11 @@ export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRole
   // A disabled role keeps its split, so its width returns to the role it was split from.
   const panelSplits: Record<string, WorkspacePanelSplit> = {};
   for (const [id, { placement }] of [...roleEntries, ...added.map(role => [role.id, role] as const)]) {
-    if (typeof placement !== 'object' || 'row' in placement) continue;
+    if (typeof placement !== 'object') continue;
+    if ('row' in placement) {
+      if (placement.below !== undefined) panelSplits[id] = { below: placement.below };
+      continue;
+    }
     if ('before' in placement && !Object.hasOwn(value.roles, placement.before)) {
       throw new Error(`[workspace] role "${id}" is placed before unknown role "${placement.before}"`);
     }
@@ -220,7 +224,8 @@ export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRole
   }
   const placementOf = ({ placement }: WorkspaceRole, inPreset: boolean): PanelWorkspacePanel['placement'] => {
     if (placement === undefined) return inPreset ? 'preset' : undefined;
-    if (placement === 'below' || 'row' in placement) return placement;
+    if (placement === 'below') return placement;
+    if ('row' in placement) return placement.as === 'tabs' ? { row: placement.row, as: 'tabs' } : { row: placement.row };
     return 'below' in placement ? 'below' : undefined;
   };
   const panelOf = (id: string, role: WorkspaceRole, inPreset: boolean, primary = false): PanelWorkspacePanel => ({

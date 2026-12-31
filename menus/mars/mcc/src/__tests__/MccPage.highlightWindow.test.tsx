@@ -1315,11 +1315,15 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(floatingWindow()?.textContent).not.toContain('찾음:');
   });
 
-  it.each(['error', 'too_large', 'forbidden'] as const)('O1: does not call a name missing when the visit list came back %s', async outcome => {
+  it.each([
+    ['error', 'wafer 방문 목록을 읽지 못했습니다.'],
+    ['too_large', 'wafer 방문이 너무 많습니다. 조회 기간을 줄이세요.'],
+    ['forbidden', 'wafer를 볼 권한 없음'],
+  ] as const)('O1: does not call a name missing when the visit list came back %s', async (outcome, text) => {
     await openStandard(req => req.endpoint === 'mcc.waferVisits' ? answer(outcome) : undefined);
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
-    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"]')).toBeTruthy());
+    await wait(() => expect(floatingWindow()?.textContent).toContain(text));
     typeAndEnter('W01');
     expect(floatingWindow()?.textContent).toContain('확인하지 못함: W01');
     expect(floatingWindow()?.textContent).not.toContain('찾을 수 없음');

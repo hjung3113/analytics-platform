@@ -1,7 +1,7 @@
 // #4493 A1: a role the menu turns on while the workspace is mounted opens where the declared tree names it. Every step goes
 // through the menu's own button and the workspace's real radios, menus and buttons.
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -168,4 +168,39 @@ it('opens a declared last row at its share on every return', async () => {
     await toggle('trend', false);
     expect(groupsOnScreen()).toEqual([['tree'], ['previous'], ['current']]);
   }
+});
+
+it('opens two panels sharing a tab row below in the same tab group while keeping the primary share', async () => {
+  const shared = (bars: boolean, scatter: boolean) => workspace({
+    key: 'shared-tab-row', label: text('Shared tab row'), primary: 'timeline', mode: 'fit',
+    roles: {
+      timeline: role('timeline'),
+      bars: conditional(role('bars', { placement: { row: 'range', as: 'tabs', below: 45 } }), bars),
+      scatter: conditional(role('scatter', { placement: { row: 'range', as: 'tabs', below: 45 } }), scatter),
+    },
+    layout: tabs('timeline'),
+  });
+  let setOpen: ((next: readonly [boolean, boolean]) => void) | undefined;
+  const Harness = () => {
+    const [open, set] = useState<readonly [boolean, boolean]>([false, false]);
+    setOpen = set;
+    return <I18nProvider><PanelWorkspace {...shared(open[0], open[1])} /></I18nProvider>;
+  };
+  render(<Harness />);
+  await screen.findByRole('tab', { name: 'timeline' });
+  expect(groupsOnScreen()).toEqual([['timeline']]);
+
+  act(() => { setOpen?.([true, false]); });
+  await screen.findByRole('tab', { name: 'bars' });
+  expect(groupsOnScreen()).toEqual([['timeline'], ['bars']]);
+  const oneRow = screen.getAllByRole('separator').filter(item => item.getAttribute('aria-label')?.endsWith('사이 높이'));
+  expect(oneRow).toHaveLength(1);
+  expect(oneRow[0]).toHaveAttribute('aria-valuenow', '55');
+
+  act(() => { setOpen?.([true, true]); });
+  await screen.findByRole('tab', { name: 'scatter' });
+  expect(groupsOnScreen()).toEqual([['timeline'], ['bars', 'scatter']]);
+  const sameRow = screen.getAllByRole('separator').filter(item => item.getAttribute('aria-label')?.endsWith('사이 높이'));
+  expect(sameRow).toHaveLength(1);
+  expect(sameRow[0]).toHaveAttribute('aria-valuenow', '55');
 });
