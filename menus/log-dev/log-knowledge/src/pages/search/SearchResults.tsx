@@ -32,9 +32,10 @@ export function SearchOutcome({ response, onRetry, emptyText, restartFromFirstPa
   response: ApiResponse<KnowledgeSearchData>; onRetry: () => void; emptyText: string; restartFromFirstPage?: boolean; children: (data: KnowledgeSearchData) => ReactNode;
 }) {
   const { t, tx } = useI18n();
-  const guide = errorGuidance(response.message, response.recovery);
   // The search service can reject a continuation cursor. Keep the established search recovery
   // for legacy errors without recovery metadata, including restarting without that cursor.
+  // This card always offers another try, so its words ask for one.
+  const guide = errorGuidance(response.message, { retryable: true });
   if (response.outcome === 'error' && response.recovery === undefined && !guide.blocked) {
     return <StateMessage compact tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
       body={restartFromFirstPage ? tx(s.restartNote) : `${t(guide.cause)} ${t(guide.action)}`}

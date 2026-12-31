@@ -299,6 +299,8 @@ describe('confirmed knowledge search', () => {
     expect(await screen.findByText('검색 중…')).toBeTruthy();
     await act(async () => release());
     expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
+    // The card offers another try, so its words ask for one.
+    expect(screen.getByText(/다시 시도하세요\./)).toBeTruthy();
     fail = false; hold = null;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByText(item.title)).toBeTruthy();

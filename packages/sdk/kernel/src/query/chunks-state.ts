@@ -34,7 +34,7 @@ export type ChunkPart<D, T> =
  * - 429 with no episode: chunk waits, `{ resumeAt: now + delay, refused: 1, probe: null, response }`.
  * - 429 of a non-probe read: chunk waits, `resumeAt` = later one, nothing else changes.
  * - 429 of the probe: `refused + 1`, `probe = null`, `resumeAt` = later one; at `RATE_LIMIT_MAX_REFUSALS`
- *   this chunk and every waiting chunk fail with this response, `refused` resets to 0, and `resumeAt` stays.
+ *   this chunk fails with this response and every waiting chunk with a copy without its trace number, `refused` resets to 0, and `resumeAt` stays.
  * - Any other answer or rejection of the probe ends the episode; of another read, no effect.
  */
 export type RateLimitEpisode<T> = {

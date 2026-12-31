@@ -25,8 +25,8 @@ describe('contract error copy (#304)', () => {
   ])('maps unknown code %s without retryable ground to the non-retry general error', message => {
     expect(errorGuidance(message)).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorReportAction', label: 'sharedOutcomeError', blocked: false });
     const action = userFacingEntries().find(entry => entry.key === 'stateErrorReportAction');
-    expect(action?.ko).toBe('관리자에게 아래 추적 번호를 전달하세요.');
-    expect(action?.en).toBe('Share the Trace ID below with your system administrator.');
+    expect(action?.ko).toBe('관리자에게 추적 번호를 전달하세요.');
+    expect(action?.en).toBe('Share the Trace ID with your system administrator.');
   });
 
   it.each([undefined, 'Upstream mart query failed'])('asks to retry a general error only when recovery confirms retryable: true (%s)', message => {
@@ -38,8 +38,8 @@ describe('contract error copy (#304)', () => {
   it.each([undefined, 'Upstream mart query failed'])('does not ask to retry a general error whose recovery says retrying will not help (%s, #4702)', message => {
     expect(errorGuidance(message, { retryable: false })).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorFinalAction', label: 'sharedOutcomeError', blocked: false });
     const action = userFacingEntries().find(entry => entry.key === 'stateErrorFinalAction');
-    expect(action?.ko).toBe('다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.');
-    expect(action?.en).toBe('Retrying will not help. Share the Trace ID below with your system administrator.');
+    expect(action?.ko).toBe('다시 시도해도 결과가 같습니다. 관리자에게 추적 번호를 전달하세요.');
+    expect(action?.en).toBe('Retrying will not help. Share the Trace ID with your system administrator.');
   });
 
   it.each([
