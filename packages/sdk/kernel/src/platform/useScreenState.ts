@@ -429,9 +429,10 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);
     const changed = keys.filter(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
     const analysisSelection = mode === 'main' && changed.length > 0 && keys.every(isSelection);
+    const stepChanged = drillLevelChanged(route?.menu, page, requested);
     const preserveSelectionUndo = options?.preserveSelectionUndo && keys.every(key => !isSelection(key))
-      && !drillLevelChanged(route?.menu, page, requested);
-    const keepsScroll = changed.length > 0 && changed.every(key => drill?.viewKeys?.includes(key));
+      && !stepChanged;
+    const keepsScroll = !stepChanged && options?.focus !== 'page';
     write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, keepsScroll, onWritten: leaving(options, options?.onWritten) });
   });
   const setPage = derive<ScreenState['setPage']>('setPage', [writePage], () => (input, options) => { writePage(input, options); });

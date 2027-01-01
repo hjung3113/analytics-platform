@@ -104,8 +104,8 @@ export default function MyVoc() {
   return <PlatformPage layout="fill" bodyInset="none">
     <div ref={viewRef} tabIndex={-1} className="h-full outline-hidden">
       <FeatureBridge>
-        {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list scrolls inside it
-            and a `focus` push (which resets #platform-main) never moves the selected row. */}
+        {/* The absolute layer keeps the list's height out of the fill box's intrinsic size, so the list and reading pane
+            scroll independently inside the fill box instead of expanding #platform-main. */}
         <div className="@container/voc relative h-full">
           {/* At 48rem the list's 320px minimum still leaves a usable reading pane. Below it, the URL selection chooses the pane. */}
           <div className="absolute inset-0 grid grid-cols-1 @3xl/voc:grid-cols-[minmax(320px,2fr)_3fr]">

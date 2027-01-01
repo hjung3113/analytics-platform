@@ -433,4 +433,37 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
     }).toBe(true);
     await evidence(page, testInfo, 'narrow-row-keyboard-last');
   });
+
+  test('keeps #platform-main scroll when dragging a range mark in full-screen HW Time and Back undoes the mark (#4523)', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table`);
+
+    const main = page.locator('#platform-main');
+    const trendPanel = main.locator('[data-dock-panel="default-trend"]');
+    const rail = trendPanel.locator('[data-chart-direct-range]');
+    const label = trendPanel.locator('[data-motion-range]');
+    await expect(rail).toBeVisible();
+    await expect(label).toHaveText('전체 기간');
+    await expect(trendPanel.getByText(/12-03 ·/)).toBeVisible();
+
+    // Scroll #platform-main down (the Module step's stacked rows already overflow #platform-main at 1440×900).
+    await main.evaluate(el => { el.scrollTop = 160; });
+    const beforeScroll = await main.evaluate(el => el.scrollTop);
+    expect(beforeScroll).toBeGreaterThanOrEqual(120);
+
+    const box = (await rail.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.3, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.65, y, { steps: 12 });
+    await page.mouse.up();
+
+    await expect.poll(() => new URL(page.url()).searchParams.get('trendRange')).toBeTruthy();
+    expect(await main.evaluate(el => el.scrollTop)).toBe(beforeScroll);
+    await evidence(page, testInfo, 'hw-time-mark-keeps-scroll');
+
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).searchParams.get('trendRange')).toBeNull();
+  });
 });
