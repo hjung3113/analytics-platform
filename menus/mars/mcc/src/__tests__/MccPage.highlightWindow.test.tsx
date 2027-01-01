@@ -601,26 +601,30 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(floatingWindow()).toBeTruthy();
 
-    // Open «⋯» menu again and click 지우기
+    // Open «⋯» menu again: keeps only «맨 위로» and «맨 아래로» (지우기 moved to row X button)
     act(() => {
       more0?.focus();
       more0?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
-    const removeItem0 = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('지우기'));
-    expect(removeItem0).toBeTruthy();
-    act(() => removeItem0?.click());
+    const menuTexts = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(i => i.textContent?.trim() ?? '');
+    expect(menuTexts.some(text => text.includes('맨 위로'))).toBe(true);
+    expect(menuTexts.some(text => text.includes('맨 아래로'))).toBe(true);
+    expect(menuTexts.some(text => text.includes('지우기'))).toBe(false);
+    act(() => {
+      document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+
+    // Delete first row via the row end X button -> focus moves to next row (Transfer)
+    const removeBtn0 = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]');
+    expect(removeBtn0).toBeTruthy();
+    act(() => removeBtn0?.click());
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(document.activeElement).toBe(ruleRows()[0]);
 
-    // Delete last row via «⋯» menu -> focus moves to search field
-    const moreLast = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
-    act(() => {
-      moreLast?.focus();
-      moreLast?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
-    const removeItemLast = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent?.includes('지우기'));
-    expect(removeItemLast).toBeTruthy();
-    act(() => removeItemLast?.click());
+    // Delete last row via the row end X button -> focus moves to search field
+    const removeBtnLast = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]');
+    expect(removeBtnLast).toBeTruthy();
+    act(() => removeBtnLast?.click());
     await wait(() => expect(ruleRows()).toHaveLength(0));
     expect(document.activeElement).toBe(searchInput());
   });
@@ -1276,17 +1280,58 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     setInputValue(searchInput()!, 'VTM1, Transfer');
     act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await wait(() => expect(ruleRows()).toHaveLength(2));
-    const more = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="더 보기"]');
+    const removeBtn = ruleRows()[0]?.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]');
+    expect(removeBtn).toBeTruthy();
     act(() => {
-      more?.focus();
-      more?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      removeBtn?.focus();
+      removeBtn?.click();
     });
-    act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('지우기'))?.click());
     expect(ruleRows()).toHaveLength(1);
     const elsewhere = highlightTrigger()!;
     act(() => elsewhere.focus());
     act(() => { vi.advanceTimersByTime(100); });
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('C25: dragging a highlight row lifts it, slides siblings aside without redrawing the chart until drop', async () => {
+    await openStandard();
+    act(() => highlightTrigger()?.click());
+    await wait(() => expect(searchInput()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1, Transfer, PM1');
+    act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await wait(() => expect(ruleRows()).toHaveLength(3));
+
+    const list = ruleRows()[0]!.parentElement!;
+    for (const row of ruleRows()) {
+      row.getBoundingClientRect = () => {
+        const idx = [...list.children].indexOf(row);
+        const top = idx * 32;
+        return { top, bottom: top + 32, left: 0, right: 320, width: 320, height: 32, x: 0, y: top, toJSON: () => ({}) };
+      };
+    }
+
+    const row0 = ruleRows()[0]!;
+    const row1 = ruleRows()[1]!;
+    const grip0 = row0.querySelector<HTMLElement>('[data-grip]')!;
+    const orderBefore = ruleRows().map(r => r.dataset.rule);
+
+    act(() => {
+      grip0.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, clientX: 10, clientY: 16, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointermove', { button: 0, buttons: 1, clientX: 10, clientY: 56, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
+    });
+
+    // Row 0 is lifted & translated; row 1 slides aside; list order has NOT committed yet
+    expect(row0.className).toContain('bg-surface-card-elevated');
+    expect(row0.style.transform).toBe('translate3d(0px, 40px, 0px)');
+    expect(row1.style.transform).toBe('translate3d(0px, -32px, 0px)');
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual(orderBefore);
+
+    // Drop commits the new order once and clears inline transforms
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { button: 0, buttons: 0, clientX: 10, clientY: 56, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
+    });
+    expect(ruleRows().map(r => r.dataset.rule)).toEqual([orderBefore[1], orderBefore[0], orderBefore[2]]);
+    for (const row of ruleRows()) expect(row.style.transform).toBe('');
   });
 
   const typeAndEnter = (name: string) => {

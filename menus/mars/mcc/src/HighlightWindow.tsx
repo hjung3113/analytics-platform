@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowDownToLine, ArrowUpToLine, Check, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, Check, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, GripVertical, X } from 'lucide-react';
 import {
   FloatingWindow, fitsArea, useListReorder,
   type FloatingArea, type FloatingGeometry, type FloatingWindowLabels,
@@ -7,7 +7,7 @@ import {
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
-  Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  Button, Checkbox, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchInput, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useImeEnterGuard,
 } from '@ap/ui';
 import { type HighlightTarget } from './barHighlight';
@@ -465,7 +465,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     setMovedNotice({ id, position: toIndex + 1, orderKey: nextIds.join('\0') });
   }, [ids, onMove]);
 
-  const reorder = useListReorder({ ids, onMove: moveByIndex });
+  const reorder = useListReorder({ ids, onMove: moveByIndex, animate: true });
 
   const focusRow = useCallback((id: string) => {
     const node = [...(listRef.current?.querySelectorAll<HTMLElement>('li[data-rule-id]') ?? [])]
@@ -656,7 +656,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
             return <li key={item.id} data-rule={displayLabel} data-rule-id={item.id} tabIndex={0}
               aria-label={`${displayLabel}${line.off ? ` · ${m('highlightOff')}` : ''}`}
-              ref={row.rowProps.ref}
+              {...row.rowProps}
               onKeyDown={event => {
                 row.rowProps.onKeyDown(event);
                 if (event.defaultPrevented) return;
@@ -667,13 +667,14 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 }
               }}
               className={cn(
-                'group/line relative flex min-h-8 flex-wrap items-start gap-x-1 py-1 pl-5 pr-1 text-xs hover:bg-surface-row-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
-                row.dragging && '[&>*]:opacity-50',
-                row.insertion === 'before' && 'border-t-2 border-border-selected', row.insertion === 'after' && 'border-b-2 border-border-selected',
+                'group/line relative flex min-h-8 flex-wrap items-start gap-x-0.5 py-1 pl-4 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+                row.dragging
+                  ? 'z-10 rounded-md bg-surface-card-elevated shadow-md ring-1 ring-border-strong'
+                  : 'bg-surface-card hover:bg-surface-row-hover',
               )}>
               <span aria-hidden data-grip title={m('highlightReorder')}
                 ref={row.handleProps.ref} onPointerDown={row.handleProps.onPointerDown}
-                className={cn('absolute left-0.5 top-1 flex h-6 w-4 cursor-grab touch-none items-center justify-center text-text-muted', quiet)}>
+                className={cn('absolute left-0.5 top-1 flex h-6 w-3.5 cursor-grab touch-none items-center justify-center text-text-muted', quiet, row.dragging && 'cursor-grabbing opacity-100')}>
                 <GripVertical className="size-3.5" />
               </span>
 
@@ -706,20 +707,20 @@ export function HighlightWindow(props: HighlightWindowProps) {
                   ) : (
                     <>
                       <span className={cn('flex', item.position === null && quiet)}>
-                        <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+                        <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                           aria-label={m('highlightStepPrev', { label: displayLabel })} title={m('highlightStepPrevShort')}
                           disabled={!item.previousBarId}
                           onClick={() => { if (item.previousBarId) onStep(item.id, item.previousBarId); }}>
                           <ChevronLeft className="size-3.5" aria-hidden />
                         </Button>
                       </span>
-                      <span className="min-w-12 text-right text-xs">
+                      <span className="min-w-10 text-right text-xs">
                         {item.position !== null
                           ? `${formatNumber(item.position, lang)}/${formatNumber(item.count, lang)}`
                           : m('highlightCount', { count: formatNumber(item.count, lang) })}
                       </span>
                       <span className={cn('flex', item.position === null && quiet)}>
-                        <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+                        <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                           aria-label={m('highlightStepNext', { label: displayLabel })} title={m('highlightStepNextShort')}
                           disabled={!item.nextBarId}
                           onClick={() => { if (item.nextBarId) onStep(item.id, item.nextBarId); }}>
@@ -734,7 +735,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               <span className={cn('flex', quiet)}>
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
-                    <Button type="button" size="icon-xs" variant="ghost" className="size-6"
+                    <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                       aria-label={m('highlightMoreLine', { label: displayLabel })} title={m('highlightMore')}>
                       <Ellipsis className="size-3.5" aria-hidden />
                     </Button>
@@ -751,20 +752,24 @@ export function HighlightWindow(props: HighlightWindowProps) {
                     <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => moveByIndex(item.id, lines.length - 1)}>
                       <ArrowDownToLine className="size-3.5" aria-hidden />{m('highlightMoveBottom')}
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => {
-                      const next = lines[i + 1] ?? lines[i - 1];
-                      pendingFocusAfterDelete.current = next ? { kind: 'line', id: next.id } : { kind: 'search' };
-                      onRemove(item.id);
-                    }}>
-                      <Trash2 className="size-3.5" aria-hidden />{m('highlightDelete')}
-                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </span>
 
+              <span className={cn('flex', quiet)}>
+                <Button type="button" size="icon-xs" variant="ghost" className="size-5"
+                  aria-label={m('highlightDeleteLine', { label: displayLabel })} title={m('highlightDelete')}
+                  onClick={() => {
+                    const next = lines[i + 1] ?? lines[i - 1];
+                    pendingFocusAfterDelete.current = next ? { kind: 'line', id: next.id } : { kind: 'search' };
+                    onRemove(item.id);
+                  }}>
+                  <X className="size-3.5" aria-hidden />
+                </Button>
+              </span>
+
               {(isRefused || subDetail || covered || ((item.status === 'reading' || isFailedOrPartial) && item.count > 0)) && (
-                <span className="basis-full pb-0.5 pl-14 pr-2 leading-4">
+                <span className="basis-full pb-0.5 pl-13 pr-2 leading-4">
                   {isRefused && <span className="block text-text-warning-label">{m('highlightNoPermission')}</span>}
                   {item.status === 'reading' && item.count > 0 && <span className="block text-text-muted">{m('highlightLoading')}</span>}
                   {isFailedOrPartial && item.count > 0 && <span className="block text-text-warning-label">{m('highlightPartial')}</span>}
