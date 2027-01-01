@@ -604,7 +604,7 @@ describe.each(both)('a location that cannot read entry state, %s', (_, host) => 
 });
 
 describe.each([['long addresses', {}], ['short addresses', short]] as const)('screens that are no open menu, with %s', (_, host) => {
-  it.each([['/board?sheet=s1', 'board'], ['/mars/refused', null], ['/mars/nowhere', null]] as const)('opens over %s and keeps what it shows', async (url, platformScreen) => {
+  it.each([['/mars/refused', null], ['/mars/nowhere', null]] as const)('opens over %s and keeps what it shows', async (url, platformScreen) => {
     start(url, host);
     const screen = () => [left().url, left().platformScreen, mounts.left], before = [url, platformScreen, 1];
     expect(screen()).toEqual(before);

@@ -396,9 +396,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     else focusPageFallback(root.current);
   });
   const { menu, params } = requirePageRoute(route);
-  // `분석 보드에 열기…` (docs/16 §6): the app's slot item, only on the main screen of a menu that declares board support and the user can open.
-  const boardEntry = isMain && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
-  // Items the app adds to every analysis screen's `⋯` (#1424): the same main-screen gate as the board entry; the page keys are the ones this menu declares.
+  // Items the app adds to every analysis screen's `⋯` (#1424): only on the main screen; the page keys are the ones this menu declares.
   const analysisSlot = slots.analysisActions;
   const AnalysisActions = isMain && (analysisSlot?.pageTypes ?? ['analysis']).includes(menu.pageType) && (analysisSlot?.appliesTo?.(menu.id) ?? true) ? analysisSlot?.Actions : undefined;
   const analysisPage = useHostPlatformSelector(({ pageParams }) => Object.fromEntries(
@@ -571,10 +569,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
   const primaryFolded = headInLine || tight;
   const primaryInMenu = primaryFolded ? primaryAction : null;
-  const hasPageActions = Boolean(primaryInMenu || headerActions || boardEntry || analysisActions || objectGroups.length > 0);
+  const hasPageActions = Boolean(primaryInMenu || headerActions || analysisActions || objectGroups.length > 0);
   const headActions = (tools?: ReactNode, menuButton: RefObject<HTMLButtonElement | null> = headerMenu) => <>
     {!gate && !headInLine && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
-    {!gate && (hasPageActions || hostMenu || tools) && <HeaderOverflow tools={tools} menu={menuButton} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
+    {!gate && (hasPageActions || hostMenu || tools) && <HeaderOverflow tools={tools} menu={menuButton} actions={hasPageActions && <>{primaryInMenu}{headerActions}{analysisActions}{objectGroups}</>} />}
     {!gate && !primaryFolded && primaryAction}
   </>;
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.

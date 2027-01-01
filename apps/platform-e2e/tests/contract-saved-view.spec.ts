@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, startWithQueryBarOpen } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit } from './saved-sheet-helpers';
 import { expectAppliedChip, queryEditor, shareQueryConditions, pickTargetRoom, contextBar, evidence, expandQueryBar, mainHeading, pageConditions, query, queryBar, showSlowExecutions, signInAs } from './support';
 
 /**
@@ -676,13 +677,12 @@ test.describe('06 §21 저장된 뷰', () => {
 
   test('승인 검토나 알림을 닫으면 배치가 정해진 뒤 앞에 있는 화면이 포커스를 받는다 (#4523)', async ({ page }) => {
     const name = 'E2E 포커스';
-    const screenOf = (menuId: string) => ({ menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` });
-    const panes = ['cycle-time', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: screenOf(menuId) }));
-    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
-      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '한 칸', panes, selectedPaneId: 'p0', tree: { type: 'group', panes: ['p1', 'p0'], active: 'p1' } }] }));
+    const screenOf = (menuId: string) => sheetScreen(menuId, `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+    await seedSavedSheets(page, [savedSheet('s1', '한 칸', [screenOf('cycle-time'), screenOf('productivity-overview')], {
+      tree: sheetGroup('p1', 'p0'),
+    })]);
     const first = page.locator('#platform-main'), second = page.locator('#platform-side-p1');
     const focused = () => page.evaluate(() => document.activeElement?.closest('[id^="platform-side-"], #platform-main')?.id ?? document.activeElement?.tagName);
-    await signInAs(page, 'engineer');
     await openCycle(page);
     await saveShared(page, name, { official: true });
     await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
@@ -719,15 +719,14 @@ test.describe('06 §21 저장된 뷰', () => {
 
   test('두 화면에서 승인 검토를 여닫으며 폭을 바꿔도 너비 손잡이가 화면보다 먼저 나오지 않는다 (#4978)', async ({ page }) => {
     const name = 'E2E 두 화면 폭';
-    const group = (id: string) => ({ type: 'group', panes: [id], active: id });
-    const panes = ['cycle-time', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } }));
-    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
-      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '두 칸', panes, selectedPaneId: 'p0', tree: { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), group('p1')] } }] }));
+    await seedSavedSheets(page, [savedSheet('s1', '두 칸', [
+      sheetScreen('cycle-time', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+      sheetScreen('productivity-overview', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+    ])]);
     const first = page.locator('#platform-main');
     const side = page.locator('[data-side-screen]');
     const handle = page.getByRole('separator', { name: '두 화면 너비 조절', exact: true });
     const review = page.getByRole('region', { name: '승인 검토' });
-    await signInAs(page, 'engineer');
     await openCycle(page);
     await saveShared(page, name, { official: true });
     await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
@@ -787,13 +786,14 @@ test.describe('06 §21 저장된 뷰', () => {
   });
   test('최대화한 채 연 승인 검토를 좁은 창에서 닫아도 다른 화면이 잠깐 나오지 않는다 (#4978)', async ({ page }) => {
     const name = 'E2E 폭';
-    const group = (id: string) => ({ type: 'group', panes: [id], active: id });
-    const panes = ['cycle-time', 'productivity-overview', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } }));
-    const tree = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), { type: 'branch', dir: 'column', sizes: [50, 50], children: [group('p1'), group('p2')] }] };
-    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
-      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '세 칸', panes, selectedPaneId: 'p0', tree }] }));
+    await seedSavedSheets(page, [savedSheet('s1', '세 칸', [
+      sheetScreen('cycle-time', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+      sheetScreen('productivity-overview', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+      sheetScreen('productivity-overview', `v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`),
+    ], {
+      tree: sheetSplit('row', [sheetGroup('p0'), sheetSplit('column', [sheetGroup('p1'), sheetGroup('p2')])]),
+    })]);
     const first = page.locator('#platform-main');
-    await signInAs(page, 'engineer');
     await openCycle(page);
     await saveShared(page, name, { official: true });
     await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();

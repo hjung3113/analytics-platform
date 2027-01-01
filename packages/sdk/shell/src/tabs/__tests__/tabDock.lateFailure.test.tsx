@@ -28,14 +28,14 @@ beforeEach(() => {
   localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [sheetOf('s1', '셋', ['a', 'b', 'c'], [30, 30, 40]), sheetOf('s2', '둘', ['a', 'b'], [50, 50])] } satisfies Board));
 });
 
-it('puts a download that fails while the board is shown on record at the tab that needs the dock', async () => {
+it('puts a download that fails while a route without a menu is shown on record at the tab that needs the dock', async () => {
   await start('/mars/b?v=1');
   await openLayout('s1');
   await go(() => { window.history.back(); });
   const retries = () => screen.queryAllByRole('button', { name: '다시 시도' }).length;
-  await act(async () => { host.navigate('/board'); });
+  await act(async () => { host.navigate('/nowhere'); });
   await settle();
-  expect(window.location.pathname).toBe('/board');
+  expect(window.location.pathname).toBe('/nowhere');
   await act(async () => { download.fail(); });
   await settle();
   expect([retries(), reported.mock.calls.length]).toEqual([0, 0]);

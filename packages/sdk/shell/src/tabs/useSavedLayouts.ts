@@ -4,10 +4,11 @@ import { useHostPlatformSelector } from '@ap/kernel/host';
 import { boardWithSuccessors, hasAddress } from '../board/boardMenus';
 import { MAX_SHEETS, type Board } from '../board/boardModel';
 import { reloadBoardSession, useBoardSession } from '../board/boardSession';
+import type { StorageNotice } from '../board/boardStore';
 import { boardText } from '../board/text';
 import { useForPerson } from './forPerson';
-import type { LiveTabs, ShownTab } from './liveTabs';
-import { changeLayouts, layoutList, layoutOfTab, readSavedBoard, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
+import { projectionOf, type LiveTabs, type ShownTab } from './liveTabs';
+import { changeLayouts, layoutList, layoutOfTab, readSavedBoard, readSavedBoardOutcome, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
 
@@ -48,18 +49,18 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), words);
     // Once more with the layout's own name, for the number of two that share the name, the screens and the period.
     const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.placed ?? ''}` })), copies, words);
-    return layoutList(board, tabs, screen => hasAddress(registry, screen)).map((item): LayoutRow => {
+    return layoutList(board, tabs, screen => hasAddress(registry, screen), screen => hasAddress(registry, screen) && canOpen(screen.menuId)).map((item): LayoutRow => {
       const name = names.get(item.id);
       return { ...item, about: [[name?.placed, name?.when].filter(Boolean).join(' · '), whole.get(item.id)?.twin].filter(Boolean).join(' ') };
     });
-  }, [registry, board, tabs, copies, words]);
+  }, [registry, board, tabs, copies, words, canOpen]);
 
   const reload = () => { reloadBoardSession(userId, prefix); };
   const messageOf = (answer: LayoutRefusal['answer'], of: keyof typeof text.failed): string => {
     switch (answer) {
       case 'failed': return text.failed[of];
       case 'newer': return boardWords.storageNewer;
-      case 'full': return text.full(MAX_SHEETS, rows.length < board.sheets.length);
+      case 'full': return text.full(MAX_SHEETS);
       case 'needs-name': return text.needsName;
       case 'removed': return text.removedScreen;
       case 'blank': case 'duplicate': case 'conflict': case 'gone': case 'changed': case 'nothing': return text[answer];
@@ -87,10 +88,13 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     toast(message, { durationMs: UNDO_WINDOW_MS, ...(step && { action: { label: undoLabel, onAction: undoLater(step) } }) });
   };
 
+  const storageNoticeText = (isUnreadable: boolean, noticeKind: StorageNotice | null, hasRows: boolean) =>
+    (isUnreadable ? text.unreadable : noticeKind === 'newer' ? boardWords.storageNewer : noticeKind === 'corrupt' && !hasRows ? boardWords.storageCorrupt : null);
+
   return {
     rows, marks,
     /** Said in place of an empty list, which would be untrue. */
-    notice: unreadable ? text.unreadable : storageNotice === 'newer' ? boardWords.storageNewer : storageNotice === 'corrupt' && rows.length === 0 ? boardWords.storageCorrupt : null,
+    notice: storageNoticeText(unreadable, storageNotice, rows.length > 0),
     /** The name a new layout of the shown tab starts from. The list shows it later, so it names no screen that the list would not. */
     suggested: () => {
       const sheet = held.board.sheets.find(({ id }) => id === shown.tab);
@@ -109,6 +113,13 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
       const { refusal, undo: step, done } = change({ do: 'delete', id });
       if (done) say(text.removed(step?.of === 'delete' ? step.removed.sheet.name : name), step);
       return refusal;
+    },
+    /** The Board as it is stored now with its storage notice, with retired menu ids resolved to successors. */
+    readBoard: (): { board: Board; notice: string | null } => {
+      reload();
+      const read = readSavedBoardOutcome(userId, prefix, registry);
+      const hasRows = read.board.sheets.some(sheet => projectionOf(sheet).screens.length > 0);
+      return { board: read.board, notice: storageNoticeText(read.unreadable, read.storageNotice, hasRows) };
     },
     /** The Board as it is stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
     boardWith: (id: string): Board | null => {

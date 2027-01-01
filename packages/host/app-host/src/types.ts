@@ -47,7 +47,7 @@ export type StartAppHostOptions<A extends HostAssembly = HostAssembly> = {
   /** Keeps live tabs on the main screen (`PlatformProvider` `mainTabs`); absent → no tabs. Read once, at the start. */
   mainTabs?: boolean;
   queryHistory: QueryHistoryStore;
-  /** App slots; the Host puts `contextBar`, `boardEntry` and `topBarTools` UNDER these, so an injected value wins. Called in the root's render on every render: it may use React hooks (keep the hook order fixed), so an assembler whose slots depend on a store subscribes there and returns the current slots. */
+  /** App slots; the Host puts `contextBar` and `topBarTools` UNDER these, so an injected value wins. Called in the root's render on every render: it may use React hooks (keep the hook order fixed), so an assembler whose slots depend on a store subscribes there and returns the current slots. */
   slots?: (assembly: A) => PlatformSlots;
   /** Shown in the root when `createAssembly` has not settled 1 s after start, until its outcome or the failure screen replaces it; absent → the root stays empty while it waits (#3559). No Kernel or i18n exists yet: `@ap/ui` parts and fixed copy only, e.g. `StartupPending`. */
   pendingScreen?: ReactNode;

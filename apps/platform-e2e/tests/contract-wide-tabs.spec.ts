@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { loaded, PRODUCTIVITY } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, type SheetNode } from './saved-sheet-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading } from './support';
 
@@ -8,13 +9,12 @@ const classicScrollbars = test.extend({
 });
 
 // A tab of three screens and more (#4523, 07 «옆 화면이 있을 때»): the browser owns what jsdom cannot see here — real places, scroll, the Tab key and dragging.
-type Node = { type: 'group'; panes: string[]; active: string } | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: Node[] };
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 const MENUS = ['productivity-overview', 'cycle-time'];
-const group = (...panes: string[]): Node => ({ type: 'group', panes, active: panes[0]! });
-const split = (dir: 'row' | 'column', ...children: Node[]): Node => ({ type: 'branch', dir, sizes: children.map(() => 100 / children.length), children });
+const group = sheetGroup;
+const split = (dir: 'row' | 'column', ...children: SheetNode[]): SheetNode => sheetSplit(dir, children);
 /** The screens that show: the front one of each group. */
-const front = (node: Node): string[] => (node.type === 'group' ? [node.active] : node.children.flatMap(front));
+const front = (node: SheetNode): string[] => (node.type === 'group' ? [node.active] : node.children.flatMap(front));
 const THREE = split('row', group('p0'), split('column', group('p1'), group('p2')));
 
 /** The first screen of a layout is `''`; each other one keeps the id it was saved with. */
@@ -25,13 +25,12 @@ const box = async (area: Locator) => (await area.boundingBox())!;
 const heading = (page: Page, id: string) => card(page, id).getByRole('heading', { level: 2 }).first();
 
 /** Stores a layout of `count` screens and opens it from «탭 배치», as a second tab. */
-async function open(page: Page, count: number, tree: Node, menus = MENUS, queries: Record<number, string> = {}) {
-  const panes = Array.from({ length: count }, (_, i) => ({
-    id: `p${i}`, previous: null,
-    screen: { menuId: menus[i % menus.length], params: {}, query: queries[i] ?? `?v=1&scopeId=MEM&roomNames=${i % 4 < 2 ? 'PHOTO' : 'ETCH'}&${PERIOD}` },
-  }));
-  await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
-    JSON.stringify({ v: count > 4 ? 3 : 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '점검 배치', panes, selectedPaneId: 'p0', tree }] }));
+async function open(page: Page, count: number, tree: SheetNode, menus = MENUS, queries: Record<number, string> = {}) {
+  const screens = Array.from({ length: count }, (_, i) => sheetScreen(
+    menus[i % menus.length]!,
+    queries[i] ?? `?v=1&scopeId=MEM&roomNames=${i % 4 < 2 ? 'PHOTO' : 'ETCH'}&${PERIOD}`,
+  ));
+  await seedSavedSheets(page, [savedSheet('s1', '점검 배치', screens, { tree })], { signIn: false });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(PRODUCTIVITY);
   await expect(mainHeading(page)).toHaveText('생산성 개요');

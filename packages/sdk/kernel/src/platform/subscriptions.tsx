@@ -20,6 +20,7 @@ type MainMetadata = {
   picked: boolean;
   leave: LeaveReleaseSnapshot;
   isCurrentArrival: () => boolean;
+  isAcceptedArrival: () => boolean;
   shareArrival: ShareArrivalSource | null;
   savedViewEntry: ScreenSavedViewEntry;
   myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
@@ -479,6 +480,15 @@ export function useScreenMetadata<T>(selector: (screen: ScreenState | null) => T
 
 export function useMainMetadata<T>(selector: (main: MainMetadata | null) => T): T | null {
   return useSelected(snapshot => selector(snapshot.main), Object.is, true)?.value ?? null;
+}
+
+/**
+ * Host-only: returns a synchronous check for whether the main screen's current arrival
+ * is still the entry the Kernel has accepted in this session generation.
+ * Identity changes on every new accepted entry or session generation; returns null outside a main screen.
+ */
+export function useMainArrival(): (() => boolean) | null {
+  return useMainMetadata(main => main?.isAcceptedArrival ?? null);
 }
 
 export function useMainScreenMetadata<T>(selector: (main: MainMetadata | null) => T): T | null {

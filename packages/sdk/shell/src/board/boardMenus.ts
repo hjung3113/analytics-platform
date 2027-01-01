@@ -2,7 +2,7 @@ import type { Registry } from '@ap/kernel';
 import { successorScreen, type PaneScreen } from '@ap/kernel/host';
 import type { Board } from './boardTypes';
 
-export { admitPaneScreen, canMountPaneScreen, hasPaneAddress as hasAddress } from '@ap/kernel/host';
+export { admitPaneScreen, hasPaneAddress as hasAddress } from '@ap/kernel/host';
 
 /** The board with every pane screen (and the screen `뒤로` returns to) of a retired id moved to its successor; the same board when none is. */
 export function boardWithSuccessors(registry: Registry, board: Board): Board {

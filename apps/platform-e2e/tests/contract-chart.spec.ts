@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, periodPreset } from './contract-helpers';
+import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit } from './saved-sheet-helpers';
 import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope, expectSelectionFooterClear, holdRangeDrag, scrollOffsets } from './support';
 
 const cycleTrend = (page: Page) => page.getByRole('region', { name: '사이클타임 추세', exact: true });
@@ -898,16 +899,19 @@ test.describe('휠 스크롤 (#700, 06 §16·§15, 16 §4.1)', () => {
     await expect.poll(() => ancestorScroll(area)).toBeGreaterThan(before);
   });
 
-  test('분석 보드 dock의 비넘침 탭 줄 위 휠도 바깥으로 넘어간다', async ({ page }) => {
-    await signInAs(page, 'engineer');
-    await page.addInitScript(({ value }) => {
-      localStorage.setItem('platform:board-layout-engine', 'dock');
-      localStorage.setItem('platform:board:engineer', JSON.stringify(value));
-    }, { value: { v: 1, activeSheetId: 'w', sheets: [{ id: 'w', name: '도킹', layout: '1x2', selected: 0, panes: [0, 1].map(i => ({ menuId: 'productivity-overview', params: {}, query: `?v=1&scopeId=MEM&${PERIOD}&roomNames=${['PHOTO', 'ETCH'][i]}` })) }] } });
-    await page.goto('/board?sheet=dock');
-    const strip = page.locator('[data-dock-layout] .dv-tabs-container').first();
+  test('탭 dock의 비넘침 탭 줄 위 휠도 바깥으로 넘어간다', async ({ page }) => {
+    await seedSavedSheets(page, [savedSheet('w', '도킹', [
+      sheetScreen('productivity-overview', `v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`),
+      sheetScreen('cycle-time', `v=1&scopeId=MEM&${PERIOD}&roomNames=ETCH`),
+      sheetScreen('equipment-master', `v=1&scopeId=MEM&${PERIOD}`),
+    ], {
+      tree: sheetSplit('row', [sheetGroup('p0', 'p1'), sheetGroup('p2')]),
+    })]);
+    await page.goto('/board?sheet=w');
+    const strip = page.locator('[data-pane-dock] .dv-tabs-container').first();
     await expect(strip).toBeVisible();
-    const scroller = main(page);
+    const scroller = page.locator('[data-board-window-area]');
+    await scroller.evaluate(element => { element.style.overflowY = 'auto'; });
     await giveRoom(page, scroller);
     const at = await centerOf(strip);
     await page.mouse.move(at.x, at.y);

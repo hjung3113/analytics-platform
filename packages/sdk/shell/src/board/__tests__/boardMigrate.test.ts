@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, gridOf, layoutShape, paneCount, parseBoardV2, screens, selectedIndex, type Arrangement, type BoardLayout } from '../boardModel';
+import { MAX_SHEETS, parseBoard, type Arrangement, type BoardLayout } from '../boardModel';
+import { gridOf } from '../boardGrid';
+import { layoutShape, paneCount } from '../boardTypes';
 import { migrateV1, parseBoardV1 } from '../boardMigrate';
 import { legacyBoard, legacySheet, toLegacy } from '../__fixtures__/legacyBoard';
 
@@ -82,14 +84,14 @@ describe('migrateV1', () => {
       const v1 = parseBoardV1(board)!;
       const migrated = migrateV1(board)!;
       // A valid V2 board that survives storage.
-      expect(parseBoardV2(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
+      expect(parseBoard(JSON.parse(JSON.stringify(migrated)))).toEqual(migrated);
       expect(migrated.v).toBe(2);
       expect(migrated.activeSheetId).toBe(`s${sheets - 1}`);
       const first = migrated.sheets[0];
       // Pane order, screens, previous, selection, layout, ratios and collapsed panes are what V1 held.
-      expect(screens(first)).toEqual(panes);
+      expect(first.panes.map(p => p.screen)).toEqual(panes);
       expect(first.panes.map(p => p.previous)).toEqual(withPrevious ? panes.map((_, i) => (i % 2 === 0 ? shot(`old${i}`) : null)) : panes.map(() => null));
-      expect(selectedIndex(first)).toBe(count - 1);
+      expect(Math.max(0, first.panes.findIndex(p => p.id === first.selectedPaneId))).toBe(count - 1);
       expect(new Set(first.panes.map(p => p.id)).size).toBe(count);
       const grid = gridOf(first);
       expect(grid.layout).toBe(layout);

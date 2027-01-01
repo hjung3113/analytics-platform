@@ -23,19 +23,19 @@ const reloadWith = async (ids: readonly string[]) => {
 };
 const close = (id: string) => click(card(id).parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
 
-it('ends the records of a tab that left both lists while its board is shown', async () => {
+it('ends the records of a tab that left both lists while a menu-less address is shown', async () => {
   await start('/mars/a');
   const home = main.tab;
   await open('b');
   const gone = main.tab, key = `platform:saved-view:main-selected:v2:${JSON.stringify([session.user.id, 'b', gone])}`;
   sessionStorage.setItem(key, 'view');
-  await run(() => { host.navigate('/board'); });
+  await run(() => { host.navigate('/nowhere'); });
   const others = Array.from({ length: MAX_CLOSED }, (_, i) => `other-${i}`);
   await reloadWith([...others, 'stays']);
   await click(card(home));
   await close(gone);
   await go(() => { window.history.back(); });
-  expect([main.tab, host.platformScreen]).toEqual([gone, 'board']);
+  expect([main.tab, host.route]).toEqual([gone, null]);
   await close(others[0]!);
   expect(sessionStorage.getItem(key)).toBe('view');
   for (const id of others.slice(1)) await close(id);

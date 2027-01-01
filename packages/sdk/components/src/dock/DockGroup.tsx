@@ -123,7 +123,6 @@ function useTabOverflow(list: React.RefObject<HTMLDivElement | null>, active: st
     const element = list.current;
     if (!element || count < 2) return;
     const root = element.closest('[data-dock-layout]');
-    const board = root?.parentElement?.hasAttribute('data-board-dock');
     const wheel = (event: WheelEvent) => {
       const delta = event.deltaX || event.deltaY;
       const max = element.scrollWidth - element.clientWidth;
@@ -145,7 +144,7 @@ function useTabOverflow(list: React.RefObject<HTMLDivElement | null>, active: st
     const measure = () => {
       if (root?.hasAttribute('data-dock-resizing')) return;
       const last = element.lastElementChild;
-      if (!board && last instanceof HTMLElement) setOverflow(last.offsetLeft + last.offsetWidth > element.clientWidth + 1);
+      if (last instanceof HTMLElement) setOverflow(last.offsetLeft + last.offsetWidth > element.clientWidth + 1);
       reveal();
     };
     const observer = new ResizeObserver(measure);

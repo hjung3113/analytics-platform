@@ -9,7 +9,7 @@ import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
-import type { CopySources } from '../board/boardCopySource';
+import type { CopySources } from './copySource';
 import { setKeyOf, usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
 import { RAIL_BUTTON } from './railButton';
 import { readStoredPairArrangement } from './storedArrangement';
@@ -31,7 +31,7 @@ const forOwner = (owner: string) => ({
   /** The menu screens shown last. */
   last: { current: null as ShownTab | null },
   /** What waits for the code of the list. */
-  waiting: { current: {} as { pick?: () => void; layouts?: () => void } },
+  waiting: { current: {} as { pick?: () => void; layouts?: () => void; board?: () => void } },
   nextInNewTab: { current: false },
 });
 
@@ -89,10 +89,11 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
   }, [enabled, downloadAhead]);
 
   const runWaiting = useCallback(() => {
-    const { pick, layouts } = waiting.current;
+    const { pick, layouts, board } = waiting.current;
     waiting.current = {};
     pick?.();
     layouts?.();
+    board?.();
   }, [waiting]);
   const attach = useCallback((next: LiveTabsHandle | null) => {
     handle.current = next;
@@ -115,6 +116,16 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
+    openBoard: request => {
+      const run = () => {
+        if (!request.isCurrent()) return;
+        if (handle.current) handle.current.openBoard(request);
+        else request.goHome();
+      };
+      if (handle.current || liveTabsModule.status().status === 'failed') { run(); return; }
+      waiting.current.board = forPerson(run);
+      setAsked(true);
+    },
     applyConditions,
     conditionsOff,
     conditionSources: copySources,

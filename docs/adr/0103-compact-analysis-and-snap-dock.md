@@ -1,6 +1,7 @@
 # Compact analysis and native snap Dock previews
 
 상태: **Decided (2026-10-30)**
+상태 보충: 부분 대체 — 분석 보드 화면 부분은 [ADR-0190](0190-tabs-reuse-board-model-with-two-lifetimes.md)(2026-12-27)으로 제거됐다. 페이지 밀도, 내장 크롬(`EmbeddedPane`, 옆 화면·작업 영역 패널), 차트 강조, 메뉴 작업 영역 Dock 규칙은 유지한다.
 - Decision maker: owner, approved actual-app variant B (#1141)
 
 ## Decision
@@ -17,7 +18,7 @@ Independent public density/chrome props on every component would allow inconsist
 
 - [Layout §12](../contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes): density and embedded chrome.
 - [Chart §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract): transient emphasis versus selection.
-- [Analysis board](../design/analysis-board.md): native Dock previews.
+- [Analysis board (history)](../design/history/analysis-board.md): native Dock previews.
 - [DESIGN.md](../../packages/sdk/components/src/archetypes/DESIGN.md#compact-analysis--decided-1141): visual composition.
 
 The operational capture scope is owned by [root AGENTS.md](../../AGENTS.md#verification).
