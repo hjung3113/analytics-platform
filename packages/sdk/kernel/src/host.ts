@@ -20,6 +20,7 @@ export { useMainTab, useMainTabOptional, useFirstScreenKey, useTabKey, useTabNot
 export { useTabDisplay, type TabDisplay } from './platform/useTabDisplay';
 export type { TabNote } from './platform/tab-memory';
 export { cellOf, drawnPane, readFirst, readPaneScreen, recordPlace, sideIdsOver, sidePlace, type Place } from './platform/tab-stamp';
+export { successorScreen } from './platform/retiredMenus';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';

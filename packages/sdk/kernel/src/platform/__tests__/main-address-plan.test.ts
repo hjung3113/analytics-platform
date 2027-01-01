@@ -280,7 +280,7 @@ function mountAddress() {
   };
   const addressPolicy = { userId: 'user', canStore: () => true, samePath: (a: string, b: string) => a === b, isCurrent: () => true };
   const { result } = renderHook(() => useMainAddress({
-    location, initialUrl: start, addressState: undefined, addressPolicy, arrive: raw => ({ url: raw, hidden: [], rewrite: false }),
+    location, initialUrl: start, registry: env.registry, addressState: undefined, addressPolicy, arrive: raw => ({ url: raw, hidden: [], rewrite: false }),
   }));
   const [store] = result.current;
   const binding: Parameters<typeof store.bind>[0] = {

@@ -52,7 +52,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const resolved = pendingAddressFor(href) === null ? from : undefined;
     return { departureMenuId: resolved?.route.menu.id ?? null, departureScopeId: resolved?.scopeId ?? null, owner: traversalOwner };
   }, [pendingAddressFor, traversalOwner]);
-  const [mainAddress, addressInput] = useMainAddress({ location, initialUrl, addressState, addressPolicy, arrive });
+  const [mainAddress, addressInput] = useMainAddress({ location, initialUrl, registry, addressState, addressPolicy, arrive });
   const readAddress = useCallback(
     () => addressState && !addressState.isCurrent(addressPolicy) ? null : mainAddress.get().arrival,
     [addressState, addressPolicy, mainAddress],

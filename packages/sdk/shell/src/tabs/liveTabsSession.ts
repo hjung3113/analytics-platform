@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { isRecord } from '@ap/contracts';
 import type { Registry } from '@ap/kernel';
-import { cellOf, readFirst, readPaneScreen } from '@ap/kernel/host';
+import { cellOf, readFirst, readPaneScreen, successorScreen } from '@ap/kernel/host';
 import { groupsOf } from '../board/boardDockTree';
-import { boardWithSuccessors, successorScreen } from '../board/boardMenus';
+import { boardWithSuccessors } from '../board/boardMenus';
 import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type Board, type LayoutNode, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
@@ -180,14 +180,8 @@ function liveTabsWithSuccessors(registry: Registry, tabs: LiveTabs | null): Live
   }
   let linksChanged = false;
   const links = tabs.links?.map(link => {
-    let seenChanged = false;
-    const screens = link.seen.screens.map(screen => {
-      const moved = successorScreen(registry, screen);
-      if (!moved) return screen;
-      seenChanged = true;
-      return moved;
-    });
-    if (!seenChanged) return link;
+    const screens = link.seen.screens.map(screen => successorScreen(registry, screen));
+    if (screens.every((screen, i) => screen === link.seen.screens[i])) return link;
     linksChanged = true;
     return { ...link, seen: { ...link.seen, screens } };
   });
@@ -196,12 +190,12 @@ function liveTabsWithSuccessors(registry: Registry, tabs: LiveTabs | null): Live
 }
 
 /** The live tabs of `owner` in this window; null until they first have a second one, set the width of two screens, or save a layout. */
-export function useLiveTabs(owner: string, registry?: Registry): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
+export function useLiveTabs(owner: string, registry: Registry): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
   const { board, update: write } = sessions.useSession(owner, '');
-  const tabs = useMemo(() => (registry ? liveTabsWithSuccessors(registry, board) : board), [registry, board]);
+  const tabs = useMemo(() => liveTabsWithSuccessors(registry, board), [registry, board]);
   const update = useCallback<DocumentUpdate<LiveTabs | null>>((change, options) => {
     write(held => {
-      const current = registry ? liveTabsWithSuccessors(registry, held) : held;
+      const current = liveTabsWithSuccessors(registry, held);
       const next = change(current);
       return next === current ? held : next;
     }, options);

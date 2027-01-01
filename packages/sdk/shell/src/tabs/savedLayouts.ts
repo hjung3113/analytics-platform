@@ -146,7 +146,7 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
 }
 
 /** `prefix` names an empty sheet. */
-type Place = { prefix: string; hasMenu: HasMenu; registry?: Registry };
+type Place = { prefix: string; hasMenu: HasMenu; registry: Registry };
 
 /** Reads the saved Board for tabs with retired menu ids moved to their successors. */
 export const readSavedBoard = (userId: string, prefix: string, registry: Registry): Board =>
@@ -178,7 +178,7 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
 export function changeLayouts({ userId, registry, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
   const made: { plan: Change | Refusal } = { plan: 'unchanged' };
   const outcome = commitBoardSession(userId, place.prefix, board => {
-    made.plan = planLayout(registry ? boardWithSuccessors(registry, board) : board, state, action, place);
+    made.plan = planLayout(boardWithSuccessors(registry, board), state, action, { ...place, registry });
     return typeof made.plan === 'string' ? board : made.plan.board;
   });
   const { plan } = made;

@@ -8,9 +8,10 @@ import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf,
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer } from '../savedLayouts';
 import { landMove, planMove, type MenuFacts, type TabAction, type TabsState } from '../tabMoves';
+import { registry } from './test-support';
 import { OPENING, RENAMING, SAVING, UNDOING, type Given } from './layoutTable';
 
-const PERSON = { userId: 'u1', prefix: 'Sheet' };
+const PERSON = { userId: 'u1', prefix: 'Sheet', registry };
 const KEY = 'platform:board:v2:u1';
 const hasMenu = ({ menuId }: PaneScreen) => menuId !== 'lost';
 const facts: MenuFacts = { startMenuId: 'start', rowOf: () => undefined, addressOf: screen => (hasMenu(screen) ? `/${screen.menuId}${screen.query}` : null), canMount: hasMenu };
@@ -382,7 +383,7 @@ describe('links in the storage of the window', () => {
   const board = boardFrom('x Daily a | y Trend c');
   const { tabs } = stateOf({ saved: 'x Daily a | y Trend c', tabs: '*a.1=x|c=y|d' });
   const list = closeTab(tabs!, 't2')!.tabs;
-  const read = () => { resetLiveTabsForTests(); return renderHook(() => useLiveTabs(OWNER)).result.current; };
+  const read = () => { resetLiveTabsForTests(); return renderHook(() => useLiveTabs(OWNER, registry)).result.current; };
   const write = (change: (held: LiveTabs | null) => LiveTabs | null) => { const { update } = read(); act(() => { update(change); }); };
 
   it('come back after a reload, for open and closed tabs, and each window has its own', () => {

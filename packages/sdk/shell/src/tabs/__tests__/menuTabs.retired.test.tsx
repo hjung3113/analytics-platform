@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
 import { resetBoardSessionsForTests } from '../../board/boardSession';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
-import { card, cards, click, eachTabsApp, host, main, mount, names, open, session, settle, start, title } from './test-support';
+import { beside, card, cards, click, eachTabsApp, go, host, main, mount, names, open, reported, session, settle, start, title } from './test-support';
 
 /** Saved layouts and restored live tabs follow a retired menu to its successor (#4523, #2330). */
 eachTabsApp();
@@ -215,5 +215,114 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     expect(toasts()).toContain('이 배치의 화면이 모두 없어져 열 수 없습니다.');
     expect(title()).toBe('메뉴 b');
     expect(localStorage.getItem(BOARD_KEY)).toBe(raw);
+  });
+
+  it('deletes a sheet whose stored screens are still retired and undoes to its successor', async () => {
+    writeBoard(sheet('s1', '옛 배치', at('old-b')));
+    await start('/mars/a?v=1');
+    await openPanel();
+    expect(rows()).toEqual([expect.stringMatching(/^옛 배치, 메뉴 b/)]);
+    await rowMenu('옛 배치', '삭제');
+    expect(toasts()).toContain('«옛 배치» 배치를 삭제했습니다');
+    await undo();
+    expect(readBoard().sheets[0]!.name).toBe('옛 배치');
+    expect(readBoard().sheets[0]!.panes[0]!.screen!.menuId).toBe('b');
+    expect(reported).not.toHaveBeenCalled();
+  });
+
+  it('restores the active tab when its retired side screen is in both history.state and the stored list without looping', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await beside('c');
+    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+
+    const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
+    window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
+    sessionStorage.setItem(TABS_KEY, sessionStorage.getItem(TABS_KEY)!.replaceAll('"menuId":"c"', '"menuId":"old-c"'));
+
+    const writes = vi.spyOn(sessionStorage, 'setItem');
+    mount();
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+
+    expect(reported).not.toHaveBeenCalled();
+    expect(title()).toBe('메뉴 b');
+    expect(main.sides.map(({ screen: s }) => [s.menuId, new URLSearchParams(s.query).get('part')])).toEqual([['c', 'preset']]);
+    expect(names()).toEqual(['메뉴 a', '*메뉴 b메뉴 cpreset']);
+    expect(screen.getByRole('textbox', { name: 'c note' })).toBeTruthy();
+    const listWrites = writes.mock.calls.filter(([key]) => key === TABS_KEY).length;
+    expect(listWrites).toBeLessThanOrEqual(1);
+    writes.mockRestore();
+  });
+
+  it('restores a retired side screen present only in history.state with no stored list, without rewriting history on read', async () => {
+    await start('/mars/a?v=1');
+    await beside('c');
+    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+
+    const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
+    window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
+    sessionStorage.clear();
+
+    mount();
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+
+    expect(reported).not.toHaveBeenCalled();
+    expect(title()).toBe('메뉴 a');
+    expect(main.sides.map(({ screen: s }) => [s.menuId, new URLSearchParams(s.query).get('part')])).toEqual([['c', 'preset']]);
+    expect(screen.getByRole('textbox', { name: 'c note' })).toBeTruthy();
+    expect(JSON.stringify(window.history.state)).toContain('"menuId":"old-c"');
+  });
+
+  it('resolves a retired side screen on Back and Forward history traversal', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await beside('c');
+    const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
+    window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
+    await click(card('메뉴 a'));
+    await waitFor(() => { expect(title()).toBe('메뉴 a'); });
+
+    // Back to the entry whose history.state holds old-c.
+    await go(() => { window.history.back(); });
+    await waitFor(() => { expect(title()).toBe('메뉴 b'); });
+    expect(reported).not.toHaveBeenCalled();
+    expect(main.sides.map(({ screen: s }) => [s.menuId, new URLSearchParams(s.query).get('part')])).toEqual([['c', 'preset']]);
+    expect(screen.getByRole('textbox', { name: 'c note' })).toBeTruthy();
+
+    // Go back to b (without side screen), then Forward back to the entry with old-c.
+    await go(() => { window.history.back(); });
+    await waitFor(() => { expect(main.sides).toEqual([]); });
+    await go(() => { window.history.forward(); });
+    await waitFor(() => { expect(main.sides.map(({ screen: s }) => [s.menuId, new URLSearchParams(s.query).get('part')])).toEqual([['c', 'preset']]); });
+    expect(reported).not.toHaveBeenCalled();
+    expect(title()).toBe('메뉴 b');
+    expect(screen.getByRole('textbox', { name: 'c note' })).toBeTruthy();
+  });
+
+  it('opens and closes the settings window over an entry with a retired side screen without looping or losing the side', async () => {
+    await start('/mars/a?v=1');
+    await open('b');
+    await beside('c');
+    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+
+    const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
+    window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
+    sessionStorage.setItem(TABS_KEY, sessionStorage.getItem(TABS_KEY)!.replaceAll('"menuId":"c"', '"menuId":"old-c"'));
+
+    mount();
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+
+    await act(async () => { host.setSettingsOpen(true); });
+    await settle();
+    expect(host.settingsOpen).toBe(true);
+    await go(() => { host.setSettingsOpen(false); });
+    expect(host.settingsOpen).toBe(false);
+    expect(reported).not.toHaveBeenCalled();
+    expect(title()).toBe('메뉴 b');
+    expect(main.sides.map(({ screen: s }) => [s.menuId, new URLSearchParams(s.query).get('part')])).toEqual([['c', 'preset']]);
+    expect(screen.getByRole('textbox', { name: 'c note' })).toBeTruthy();
   });
 });
