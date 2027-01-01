@@ -55,15 +55,15 @@ export function visibleAreaHeight(element: HTMLElement): number {
 }
 
 /** `visibleAreaHeight` of the element in `ref` while `active`, kept current through the scroll container, the sticky chrome and the window; null before the first measure. */
-export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active: boolean): number | null {
+export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active: boolean, canMeasure?: () => boolean): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!active || !element) return;
+    if (!active || !element || (canMeasure && !canMeasure())) return;
     const update = () => { const next = visibleAreaHeight(element); setHeight(previous => (previous === next || next <= 0 ? previous : next)); };
     update();
     return watchVisibleArea(element, update);
-  }, [ref, active]);
+  }, [ref, active, canMeasure]);
   return height;
 }
 

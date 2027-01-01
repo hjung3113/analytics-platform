@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
@@ -9,6 +9,7 @@ import { House } from 'lucide-react';
 import { PlatformPage } from '../../archetypes/PlatformPage';
 import { PlatformPageOneLineHead } from '../../archetypes/pageHost';
 import { WorkspaceQueryBarContext, WorkspaceQueryBarRow } from '../../archetypes/WorkspaceQueryBar';
+import { WorkspaceCommandsHost } from '../../dock/WorkspaceCommandsHost';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { group } from '../state/__tests__/rowHeightSession';
 import { PanelWorkspace, type PanelWorkspaceLayout } from '../PanelWorkspace';
@@ -208,5 +209,141 @@ describe('PanelWorkspace first-row height limit (#4523)', () => {
     mainHeight = 440;
     await act(async () => { observer.resize(680, 440); });
     expect((await screen.findAllByRole('separator')).map(s => Number(s.getAttribute('aria-valuenow')))).toEqual([396, 396]);
+  });
+
+  it('holds measurement while a press is down as the Scope gate opens, then measures once after release', async () => {
+    let openScope!: () => void;
+    function ScopedPage() {
+      const { setGlobal } = usePlatform();
+      openScope = () => setGlobal({ scopeId: 'MEM' });
+      return (
+        <PlatformPageOneLineHead.Provider value={true}>
+          <main style={{ overflowY: 'auto' }}>
+            <PlatformPage layout="fill" title="Pressed gate">
+              <PanelWorkspace label={text('W')} persistKey="first-rows-pressed-gate" initialPreset="column" initialMode="stack" compactBelow={0} presets={PRESETS} panels={PANELS} />
+            </PlatformPage>
+          </main>
+        </PlatformPageOneLineHead.Provider>
+      );
+    }
+    const { container } = render(
+      <I18nProvider>
+        <PlatformProvider registry={SCOPED_REGISTRY} adapter={testAdapter()} slots={{ contextBar: <MockContextBar /> }}>
+          <ScopedPage />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+
+    const Pointer = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    await act(async () => {
+      document.dispatchEvent(new Pointer('pointerdown', { button: 0, buttons: 1, bubbles: true }));
+    });
+    await act(async () => { openScope(); });
+    // Flush passive effects while the press is still held: the legacy head is deliberately kept, so no 312px limit may be fixed.
+    await act(async () => {});
+    expect(container.querySelector('[data-page-sticky-header]')?.classList.contains('hidden')).toBe(false);
+    const heldSeparators = await screen.findAllByRole('separator');
+    expect(heldSeparators.map(s => Number(s.getAttribute('aria-valuemax')))).toEqual([900, 900]);
+    expect(heldSeparators.map(s => Number(s.getAttribute('aria-valuenow')))).not.toEqual([312, 312]);
+
+    await act(async () => {
+      document.dispatchEvent(new Pointer('pointerup', { button: 0, buttons: 0, bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(container.querySelector('[data-page-sticky-header]')?.classList.contains('hidden')).toBe(true);
+    const settled = await screen.findAllByRole('separator');
+    expect(settled.map(s => Number(s.getAttribute('aria-valuemax')))).toEqual([396, 396]);
+    expect(settled.map(s => Number(s.getAttribute('aria-valuenow')))).toEqual([396, 396]);
+  });
+
+  it('still settles when a workspace inside PlatformPage never registers a toolbar (hosted)', async () => {
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={REGISTRY} adapter={testAdapter()} slots={{ contextBar: <MockContextBar /> }}>
+          <PlatformPageOneLineHead.Provider value={true}>
+            <main style={{ overflowY: 'auto' }}>
+              <PlatformPage layout="fill" title="Hosted workspace">
+                <WorkspaceCommandsHost>
+                  <PanelWorkspace label={text('W')} persistKey="first-rows-hosted" initialPreset="column" initialMode="stack" compactBelow={0} presets={PRESETS} panels={PANELS} />
+                </WorkspaceCommandsHost>
+              </PlatformPage>
+            </main>
+          </PlatformPageOneLineHead.Provider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    const separators = await screen.findAllByRole('separator');
+    expect(separators.map(s => Number(s.getAttribute('aria-valuemax')))).toEqual([312, 312]);
+    expect(separators.map(s => Number(s.getAttribute('aria-valuenow')))).toEqual([312, 312]);
+  });
+
+  it('waits for the enclosing PlatformPage head in a nested PanelWorkspace', async () => {
+    const nestedPanels = [
+      { id: 'inner-a', title: text('안쪽 A'), primary: true, preferredHeight: 480, render: () => <div>inner-a</div> },
+      { id: 'inner-b', title: text('안쪽 B'), preferredHeight: 460, render: () => <div>inner-b</div> },
+    ];
+    const nestedPresets = [{ id: 'column', label: text('세로'), layout: rowsOf(group('inner-a'), group('inner-b')) }];
+    const outerPanels = [
+      {
+        id: 'outer',
+        title: text('바깥'),
+        primary: true,
+        preferredHeight: 480,
+        render: () => (
+          <div data-nested-ws="">
+            <PanelWorkspace label={text('Inner')} persistKey="first-rows-nested-inner" initialPreset="column" initialMode="stack" compactBelow={0} presets={nestedPresets} panels={nestedPanels} />
+          </div>
+        ),
+      },
+    ];
+    const outerPresets = [{ id: 'single', label: text('단일'), layout: group('outer') }];
+
+    const { container } = render(
+      <I18nProvider>
+        <PlatformProvider registry={REGISTRY} adapter={testAdapter()} slots={{ contextBar: <MockContextBar /> }}>
+          <PlatformPageOneLineHead.Provider value={true}>
+            <main style={{ overflowY: 'auto' }}>
+              <PlatformPage layout="fill" title="Nested workspace">
+                <PanelWorkspace label={text('Outer')} persistKey="first-rows-nested-outer" initialPreset="single" initialMode="stack" compactBelow={0} presets={outerPresets} panels={outerPanels} />
+              </PlatformPage>
+            </main>
+          </PlatformPageOneLineHead.Provider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+
+    await screen.findByText('inner-a');
+    const nestedSeparators = Array.from(container.querySelectorAll('[data-nested-ws] [role="separator"]'));
+    expect(nestedSeparators.map(s => Number(s.getAttribute('aria-valuemax')))).toEqual([396, 396]);
+    expect(nestedSeparators.map(s => Number(s.getAttribute('aria-valuenow')))).toEqual([396, 396]);
+  });
+
+  it('waits for head settlement when PanelWorkspace mounts after the initial PlatformPage commit', async () => {
+    let show!: () => void;
+    function DelayedWorkspace() {
+      const [ready, setReady] = useState(false);
+      show = () => setReady(true);
+      return ready
+        ? <PanelWorkspace label={text('W')} persistKey="first-rows-delayed" initialPreset="column" initialMode="stack" compactBelow={0} presets={PRESETS} panels={PANELS} />
+        : <div>loading</div>;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={REGISTRY} adapter={testAdapter()} slots={{ contextBar: <MockContextBar /> }}>
+          <PlatformPageOneLineHead.Provider value={true}>
+            <main style={{ overflowY: 'auto' }}>
+              <PlatformPage layout="fill" title="Delayed workspace">
+                <DelayedWorkspace />
+              </PlatformPage>
+            </main>
+          </PlatformPageOneLineHead.Provider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => {});
+    await act(async () => { show(); });
+    const separators = await screen.findAllByRole('separator');
+    expect(separators.map(s => Number(s.getAttribute('aria-valuemax')))).toEqual([396, 396]);
+    expect(separators.map(s => Number(s.getAttribute('aria-valuenow')))).toEqual([396, 396]);
   });
 });

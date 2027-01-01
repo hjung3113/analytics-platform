@@ -432,7 +432,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const stepChanged = drillLevelChanged(route?.menu, page, requested);
     const preserveSelectionUndo = options?.preserveSelectionUndo && keys.every(key => !isSelection(key))
       && !stepChanged;
-    const keepsScroll = !stepChanged;
+    const keepsScroll = !stepChanged && options?.focus !== 'page';
     write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, keepsScroll, onWritten: leaving(options, options?.onWritten) });
   });
   const setPage = derive<ScreenState['setPage']>('setPage', [writePage], () => (input, options) => { writePage(input, options); });

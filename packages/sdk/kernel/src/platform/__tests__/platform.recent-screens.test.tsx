@@ -240,10 +240,12 @@ describe('the scroll place of the main screen', () => {
     const scrollTo = scrolled();
     act(() => { main().platform.setPage({ row: 's' }); });
     expect(scrollTo).not.toHaveBeenCalled();
-    act(() => { main().platform.setPage({ basis: 'shift' }); });
+    act(() => { main().platform.setPage({ row: 't' }, { focus: 'page' }); });
     expect(scrollTo).toHaveBeenCalledTimes(1);
-    act(() => { main().platform.setPage({ module: '2' }); });
+    act(() => { main().platform.setPage({ basis: 'shift' }); });
     expect(scrollTo).toHaveBeenCalledTimes(2);
+    act(() => { main().platform.setPage({ module: '2' }); });
+    expect(scrollTo).toHaveBeenCalledTimes(3);
   });
 });
 
