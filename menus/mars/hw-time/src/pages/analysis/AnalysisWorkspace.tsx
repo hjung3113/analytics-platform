@@ -942,7 +942,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const distributionInputs = distributionLinked ? undefined : NO_INPUTS;
   const selectedParams = { ...motionParams, ...(equipment && { [MOTION_EQUIPMENT_KEY]: equipment }) };
   const motionQuery = useMenuQuery(hwTimeOverview.motionDays, selectedParams, { enabled: hasTarget });
-  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: hasTarget && !distributionLinked && !!equipment });
+  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked && !distributionLinked && !!equipment });
   const onDrill = (id: string) => {
     const [type, motion, module] = id.split('/');
     if (type === undefined) return;

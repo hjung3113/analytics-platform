@@ -282,7 +282,8 @@ it('a day without runs of the picked equipment is told of when the range settles
 
 // The preview reaches only the panels that are linked to the trend's range (#4764).
 it('a detached distribution keeps its own chart whatever the trend selects', async () => {
-  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&pins=trend&pins=distribution&distributionLink=detached', request => request.endpoint === 'hwTime.distribution'
+  const reads: Parameters<typeof answer>[0][] = [];
+  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&pins=trend&pins=distribution&distributionLink=detached', request => (reads.push(request), request.endpoint) === 'hwTime.distribution'
     ? { ...answer(request), data: { bins: [{ start: 40, end: 50, count: 82 }], total: 82, equipment: 2, bounds: { lower: null, upper: 40 } } } : respond(request), { ...trendChart, children: <Controls /> });
   const chart = () => screen.getByTestId('hw-overview-distribution');
   const own = () => [screen.queryAllByTestId('hw-overview-distribution').length, screen.queryAllByTestId('hw-motion-distribution').length];
@@ -304,8 +305,11 @@ it('a detached distribution keeps its own chart whatever the trend selects', asy
   expect(chart()).toBe(first);
   const distribution = within(screen.getByRole('region', { name: 'panel distribution' }));
   expect(distribution.getByText(/^선택 미적용/)).toBeTruthy();
+  reads.length = 0;
   fireEvent.click(screen.getByRole('button', { name: 'Choose second equipment' }));
   await settle();
+  // The summary's own read only: the detached panel asks for nothing of its own here.
+  expect(reads.filter(read => read.endpoint === 'hwTime.motionDays')).toHaveLength(1);
   expect(chart()).toBe(first);
   fireEvent.click(screen.getByRole('button', { name: '구간 분포 연결 해제됨' }));
   await waitFor(() => expect(own()).toEqual([0, 1]));
