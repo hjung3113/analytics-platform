@@ -18,9 +18,9 @@
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
-//   packages/sdk/components/src/dock/ and packages/sdk/shell/src/{board,tabs}/ source → also contract-live-tabs, contract-side-pane-surfaces and contract-board-redirect (#4523)
+//   packages/sdk/components/src/dock/, packages/sdk/shell/src/{board,tabs}/ and the frame files that draw screens side by side → also every spec that opens several screens in a tab (#4523)
 //   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range, hw-time-scroll-line and 4493-baseline-hwtime-geometry (#4493, #4753)
-//   packages/sdk/components/src/{workspace,dock}/ source → also contract-workspace; workspace also 4493-baseline-hosts (#3660)
+//   packages/sdk/components/src/workspace/ source → also contract-workspace and 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
@@ -71,16 +71,18 @@ const sdkSource = (folders) => source(`packages/sdk/(?:${folders})`);
 // Unit-test support at a source root and the standalone fixture pages: no cold open downloads them (#4443).
 const COLD_OPEN_TEST_ONLY = /\/src\/(?:test-(?:setup|support)\.[cm]?[jt]sx?$|dev\/fixtures\/)/;
 const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
+// #4523: the specs that open several screens in one tab: layouts, apply to all, nested docking, narrow panes and the old `/board` addresses.
+const SEVERAL_SCREENS = ['contract-board-redirect.spec.ts', 'contract-live-tabs.spec.ts', 'contract-side-pane-surfaces.spec.ts', 'contract-wide-tabs.spec.ts', 'contract-workspace.spec.ts'];
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
   // #4523: screens side by side in a tab, drawn by the dock from saved layouts, and the old `/board` addresses that open them.
-  { path: sdkSource('components/src/dock|shell/src/(?:board|tabs)'), specs: ['contract-live-tabs.spec.ts', 'contract-side-pane-surfaces.spec.ts', 'contract-board-redirect.spec.ts'] },
-  { path: sdkSource('components/src/(?:workspace|dock)'), specs: ['contract-workspace.spec.ts'] },
+  { path: sdkSource('components/src/dock|shell/src/(?:board|tabs)'), specs: SEVERAL_SCREENS },
+  { path: /^packages\/sdk\/shell\/src\/(?:frame\/(?:TabDock|SideScreen[A-Za-z]*)|routing\/BoardRedirect)\.tsx?$/, specs: SEVERAL_SCREENS },
   { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
   // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   // #3660: a workspace PR that ran only those left four tests failing on main, here and in contract-workspace. They check saved layouts and row heights on other menus.
-  { path: sdkSource('components/src/workspace'), specs: ['4493-baseline-hosts.spec.ts'] },
+  { path: sdkSource('components/src/workspace'), specs: ['contract-workspace.spec.ts', '4493-baseline-hosts.spec.ts'] },
   // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
@@ -295,8 +297,8 @@ function selfTest() {
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
   // SDK chart, dock, drawer and board code (#4044): the specs that broke main after such merges also run on the PR.
   const BASE_SPECS = 'contract-chart.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
-  const TAB_SPECS = 'contract-board-redirect.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts';
-  const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board-redirect.spec.ts contract-chart.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
+  const TAB_SPECS = 'contract-board-redirect.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-wide-tabs.spec.ts contract-workspace.spec.ts';
+  const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board-redirect.spec.ts contract-chart.spec.ts contract-live-tabs.spec.ts contract-side-pane-surfaces.spec.ts contract-wide-tabs.spec.ts contract-workspace.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
   const C = 'packages/sdk/components/src/';
   const B = 'packages/sdk/shell/src/board/';
   const all = { exists: () => true };
@@ -357,7 +359,7 @@ function selfTest() {
     [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
     [true, sub(`${TAB_SPECS} screen-focus.spec.ts`, 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}boardModel.ts`, 'packages/sdk/shell/src/tabs/savedLayouts.ts']) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
+  for (const f of [`${B}boardDockTree.ts`, ...['tabs/savedLayouts.ts', 'tabs/tabConditions.ts', 'tabs/WindowTabs.tsx', 'frame/TabDock.tsx', 'frame/SideScreenCard.tsx', 'routing/BoardRedirect.tsx'].map(f => `packages/sdk/shell/src/${f}`)]) check(`watch: PR ${f} → tab specs and base-path`, pr([f], all), sub(TAB_SPECS, 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
     `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/boardModel.test.ts`, `${B}__fixtures__/a.ts`,
     `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
