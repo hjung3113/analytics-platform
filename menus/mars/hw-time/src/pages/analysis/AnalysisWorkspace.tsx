@@ -63,9 +63,8 @@ const TREND_ROW: WorkspacePlacement = { below: 40 };
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
 
-function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, fallback }: {
+function SelectionDistribution({ link, query, equipment, color, onOpen, fallback }: {
   link?: MotionRangeLink;
-  inputs?: readonly PanelInstanceInput[];
   query: MotionDaysQuery;
   equipment: boolean;
   color: Parameters<typeof MotionAnswer>[0]['color'];
@@ -73,13 +72,11 @@ function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, 
   fallback: ReactNode;
 }) {
   const { range } = useMotionRangeSelection(link);
-  // A preview reaches a linked panel only; a detached one keeps its own chart (#4764).
-  const previewed = link?.distributionLinked && range;
-  if (!link || (!equipment && !previewed && !link.brush)) return fallback;
-  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>
-    <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
-      query={query} color={color} focus={null} onOpen={onOpen} />
-  </NoticedBody>;
+  if (!link) return fallback;
+  // Detached, the panel keeps its own chart whatever the trend selects, and only says so (#4764).
+  if (!link.distributionLinked) return <NoticedBody notice={<SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>{fallback}</NoticedBody>;
+  if (!equipment && !range && !link.brush) return fallback;
+  return <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} query={query} color={color} focus={null} onOpen={onOpen} />;
 }
 
 export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
@@ -1147,8 +1144,8 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     switch (panel) {
       case 'distribution': {
         const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
-        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined} inputs={distributionInputs}
-          equipment={!!equipment} color={color} query={answerQuery(distributionInputs)}
+        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
+          equipment={!!equipment} color={color} query={motionQuery}
           onOpen={openEquipment} fallback={<NoticedBody notice={(!motionLink || distributionTarget !== target) && selectionNote('conditions')}>
             <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
           </NoticedBody>} />;
