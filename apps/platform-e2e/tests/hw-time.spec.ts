@@ -640,30 +640,69 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
 
   // Point drill, point menu and added panel are separate tests, each from its own URL: as one sequence they used most of the
   // 30 s CI budget and a slower runner timed out on the last step.
-  test('나누기 keeps the offscreen equipment in both charts and on Back', async ({ page }, testInfo) => {
+  test('나누기 keeps the offscreen equipment visible in both charts, on drill path return and on Back', async ({ page }, testInfo) => {
     const equipment = 'CVD0169';
     await page.goto(`${TARGETED_SCREEN}&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00`);
     const tools = await selectPoint(page, equipment);
     await tools.getByRole('button', { name: '이 지점만 선택', exact: true }).click();
     await closeTools(page, tools);
     const current = panel(page, 'current');
-    const previous = panel(page, 'previous');
-    const expectEquipment = async (slot: Locator) => {
-      await expect(slot.getByText(new RegExp(`^활성 행: (?:설비: )?${equipment}`))).toBeAttached();
-      await expect.poll(() => slot.locator('[data-chart-plot]').evaluate(plot => plot.scrollTop)).toBeGreaterThan(0);
+    const expectEquipmentVisible = async (panelId: 'current' | 'previous') => {
+      const slot = panel(page, panelId);
+      const active = slot.getByText(new RegExp(`^활성 행: (?:설비: )?${equipment}`));
+      await expect(active).toBeAttached();
+      const activeRow = (await active.textContent())!.replace(/^활성 행: (?:설비: )?/, '').trim();
+      await chartMore(page, panelId).click();
+      const menu = page.getByRole('dialog', { name: / 더보기 메뉴$/ });
+      const categories = await menu.getByRole('combobox', { name: '차트 지점 선택' }).locator('option').evaluateAll(options => {
+        const seen: string[] = [];
+        for (const option of options) {
+          const value = option.getAttribute('value');
+          if (!value) continue;
+          const [, category] = JSON.parse(value) as [string, string];
+          if (!seen.includes(category)) seen.push(category);
+        }
+        return seen;
+      });
+      await closeTools(page, menu, panelId);
+      const index = categories.indexOf(activeRow);
+      expect(index).toBeGreaterThanOrEqual(0);
+      await expect.poll(() => slot.locator('[data-chart-plot]').evaluate((plot, { rowIndex, count }) => {
+        const canvas = plot.querySelector('canvas');
+        if (!canvas || count <= 0) return null;
+        const plotRect = plot.getBoundingClientRect();
+        const canvasRect = canvas.getBoundingClientRect();
+        const gridTop = 16;
+        const gridBottom = 44;
+        const pitch = (canvasRect.height - gridTop - gridBottom) / count;
+        const rowTop = canvasRect.top + gridTop + rowIndex * pitch;
+        const rowBottom = rowTop + pitch;
+        return {
+          visible: rowTop >= plotRect.top - 1 && rowBottom <= plotRect.top + plot.clientHeight + 1,
+          scrolled: plot.scrollTop > 0,
+        };
+      }, { rowIndex: index, count: categories.length })).toEqual({ visible: true, scrolled: true });
     };
 
     await current.getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: '나누기', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Module 타입 · PM', exact: true }).click();
     await expect.poll(() => query(page).get('moduleType')).toBe('PM');
-    await expectEquipment(previous);
-    await expectEquipment(current);
+    await expectEquipmentVisible('previous');
+    await expectEquipmentVisible('current');
     expect(query(page).getAll('motionEquipment')).toEqual([]);
     await evidence(page, testInfo, 'hw-time-drill-equipment-in-both-charts');
 
+    await page.getByRole('navigation', { name: '드릴 경로', exact: true }).getByRole('button', { name: '전체', exact: true }).click();
+    await expect.poll(() => query(page).get('moduleType')).toBeNull();
+    await expectEquipmentVisible('current');
+
+    await page.goBack();
+    await expect.poll(() => query(page).get('moduleType')).toBe('PM');
+    await expectEquipmentVisible('current');
+
     await page.goBack();
     await expect.poll(() => query(page).get('moduleType')).toBeNull();
-    await expectEquipment(current);
+    await expectEquipmentVisible('current');
   });
 
   test('point activation drills through steps 1–3', async ({ page }) => {

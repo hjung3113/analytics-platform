@@ -1424,3 +1424,44 @@ it.each(['tab close', 'applied query', 'cleared target', 'summary refusal', 'rel
     expect(namedButton('보기 되돌리기')?.getAttribute('aria-disabled')).toBe('true');
   },
 );
+
+it('keeps the later selected highlight line when undoing an earlier list edit, and falls back when undo removes it', async () => {
+  window.history.replaceState(null, '', tabUrl);
+  const tabs = mountTabFixture();
+  await wait(() => expect(drawn()).toBe(true));
+  const original = tabs().tab;
+  selectTabBar();
+  chooseHighlight('Module VTM1 강조');
+  chooseHighlight('Motion Transfer 강조');
+  await wait(() => expect(hasHighlight('Motion Transfer')).toBe(true));
+
+  // Recolor Module VTM1 while Motion Transfer is the selected line.
+  openTabHighlights();
+  await wait(() => expect(Boolean(namedButton('Module VTM1 색 바꾸기'))).toBe(true));
+  pressMcc('Module VTM1 색 바꾸기');
+  const color = document.querySelector<HTMLButtonElement>('button[aria-label="색 4"]');
+  expect(Boolean(color)).toBe(true);
+  act(() => { color?.click(); });
+  await wait(() => expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(160, 0, 16)'));
+
+  // Independently reselect Module VTM1, switch tabs away and back, then undo the recolor.
+  chooseHighlight('Module VTM1 강조');
+  await wait(() => expect(hasHighlight('Module VTM1')).toBe(true));
+  await act(async () => { tabs().activate('other-mcc', tabUrl, []); });
+  await wait(() => expect(drawn()).toBe(true));
+  await act(async () => { tabs().activate(original, tabUrl, []); });
+  await wait(() => expect(drawn()).toBe(true));
+
+  act(() => plot()?.focus());
+  ctrlZFromFocus();
+  await wait(() => expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(0, 180, 255)'));
+  expect(hasHighlight('Module VTM1')).toBe(true);
+
+  // Undoing the addition of the currently selected line falls back to the remaining visible line.
+  chooseHighlight('Motion Transfer 강조');
+  await wait(() => expect(hasHighlight('Motion Transfer')).toBe(true));
+  act(() => plot()?.focus());
+  ctrlZFromFocus();
+  await wait(() => expect(legendEntries().some(entry => entry.label === 'Motion Transfer')).toBe(false));
+  expect(hasHighlight('Module VTM1')).toBe(true);
+});

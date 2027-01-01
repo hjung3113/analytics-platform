@@ -487,6 +487,17 @@ function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0])
   return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
 }
 
+/** Keep the active row when moving up to an ancestor; at a step with no Module (root), keep only its equipment part. */
+function ancestorDrillRow(current: MotionDrillPath, next: MotionDrillPath, row: string | null): string | undefined {
+  if (!row) return undefined;
+  const isAncestor = stepOf(next.type, next.motion, next.module) < stepOf(current.type, current.motion, current.module)
+    && (next.type === null || next.type === current.type)
+    && (next.motion === null || next.motion === current.motion)
+    && (next.module === null || next.module === current.module);
+  if (!isAncestor) return undefined;
+  return next.type ? row : row.split(' · ')[0];
+}
+
 export function AnalysisWorkspace() {
   const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
@@ -593,10 +604,12 @@ export function AnalysisWorkspace() {
     const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
     if (mounted.current?.owner === workspaceOwner) return mounted.current.options(next);
     // Without a mounted workspace, only the address can supply a range.
+    const current = { type: typeId, motion: motionId, module: moduleId };
     const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
-    const { page } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
-      target, brush: trendBrush ? pageParam(TREND_RANGE_OUTPUT.key) : null });
-    return { page };
+    const { page: patch } = motionRangeDrillPatch(filter.types, next, { ...current, target,
+      brush: trendBrush ? pageParam(TREND_RANGE_OUTPUT.key) : null });
+    const carriedRow = ancestorDrillRow(current, next, pageParam('row'));
+    return { page: patch && carriedRow ? { ...patch, row: carriedRow } : patch };
   };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
@@ -825,13 +838,19 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
   const equipment = selectedEquipment.length ? [...new Set(selectedEquipment)].sort() : undefined;
   const brushValue = brushRange ? pageParam(TREND_RANGE_OUTPUT.key) : null;
+  const currentRow = pageParam('row');
   const rangeOptions = useCallback((next: MotionDrillPath): DrillNavigationOptions => {
-    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
-      target, brush: brushValue });
+    const current = { type: typeId, motion: motionId, module: moduleId };
+    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { ...current, target, brush: brushValue });
+    const carriedRow = ancestorDrillRow(current, next, currentRow);
     // The runs belong to one Module and Motion: they follow a move to another Module and end with a step up.
-    const page = patch && runsInAddress && next.module ? { ...patch, [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : patch;
+    const page = patch ? {
+      ...patch,
+      ...(runsInAddress && next.module ? { [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : {}),
+      ...(carriedRow ? { row: carriedRow } : {}),
+    } : undefined;
     return { page, onWritten: dropped ? reportRangeDrop : undefined };
-  }, [filter.types, typeId, motionId, moduleId, target, brushValue, runsInAddress, reportRangeDrop]);
+  }, [filter.types, typeId, motionId, moduleId, target, brushValue, currentRow, runsInAddress, reportRangeDrop]);
   /** The table goes back to its own rows without a history step: the panel that showed the runs was deleted. */
   const endRuns = () => {
     setOwnRowsOpen(false);

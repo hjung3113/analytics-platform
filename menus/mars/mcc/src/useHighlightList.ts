@@ -32,11 +32,16 @@ export function createHighlightState(view: TimelineView) {
     for (const listener of listeners) listener();
   };
   const commit = (list: HighlightList) => {
-    const before = state;
+    const before = state.list;
     const { signal } = controller;
-    if (signal.aborted || list === before.list) return before.list;
-    publish({ ...before, list });
-    view.recordUndo?.(() => { if (!signal.aborted) publish(before); }, signal);
+    if (signal.aborted || list === before) return before;
+    publish({ ...state, list });
+    view.recordUndo?.(() => {
+      if (signal.aborted) return;
+      const askedLineId = state.askedLineId && before.lines.some(line => line.id === state.askedLineId)
+        ? state.askedLineId : undefined;
+      publish({ list: before, askedLineId });
+    }, signal);
     return list;
   };
   return {

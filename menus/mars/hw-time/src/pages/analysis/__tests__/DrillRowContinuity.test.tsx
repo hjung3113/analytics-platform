@@ -66,3 +66,49 @@ it.each([
   expect(summary?.textContent).toMatch(wording);
   expect(new URLSearchParams(location.search).has('motionEquipment')).toBe(false);
 });
+
+it('keeps the source row when moving up through the drill path and strips the Module at root', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Chuck');
+  const source = `${equipment} · PM2`;
+  fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${source}` }));
+  await settle();
+  expect(row('hw-current')).toBe(equipment);
+
+  const nav = within(screen.getByRole('navigation', { name: '드릴 경로' }));
+  fireEvent.click(nav.getByRole('button', { name: /Chuck/ }));
+  await settle();
+  expect(new URLSearchParams(location.search).get('drillModule')).toBeNull();
+  expect(row('hw-current')).toBe(source);
+  expect(row('hw-previous')).toBe(source);
+
+  fireEvent.click(nav.getByRole('button', { name: '전체' }));
+  await settle();
+  expect(new URLSearchParams(location.search).get('moduleType')).toBeNull();
+  expect(new URLSearchParams(location.search).get('row')).toBe(equipment);
+  expect(row('hw-current')).toBe(equipment);
+});
+
+it('keeps the source row when moving up through the hierarchy and clears it on an unrelated jump', async () => {
+  await renderOverview('&moduleType=PM&drillMotion=Chuck');
+  const source = `${equipment} · PM2`;
+  fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${source}` }));
+  await settle();
+
+  const tree = within(screen.getByRole('region', { name: 'panel tree' }));
+  fireEvent.click(tree.getByText('Chuck'));
+  await settle();
+  expect(new URLSearchParams(location.search).get('drillModule')).toBeNull();
+  expect(row('hw-current')).toBe(source);
+
+  fireEvent.click(tree.getByText('PM'));
+  await settle();
+  expect(new URLSearchParams(location.search).get('drillMotion')).toBeNull();
+  expect(row('hw-current')).toBe(source);
+
+  // Unrelated jump to a sibling type clears the carried row.
+  fireEvent.click(tree.getByText('TR'));
+  await settle();
+  expect(new URLSearchParams(location.search).get('moduleType')).toBe('TR');
+  expect(new URLSearchParams(location.search).get('row')).toBeNull();
+  expect(row('hw-current')).toBeNull();
+});
