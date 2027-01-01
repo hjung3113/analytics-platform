@@ -256,16 +256,22 @@ it('a day without runs of the picked equipment is told of when the range settles
     const reply = respond(request);
     if (request.endpoint !== 'hwTime.motionDays' || reply.outcome !== 'ok') return reply;
     const data = reply.data as HwTimeMotionDays;
-    return { ...reply, data: { ...data, days: data.days.map(day => ({ ...day, equipment: day.equipment.filter(item => day.date === start || item.equipmentId !== first) })) } };
+    const days = data.days.filter(day => day.date === start);
+    return { ...reply, data: { ...data, days, bins: data.bins.map(bin => ({ ...bin, count: days[0]!.binCounts[0]! })) } };
   };
   await renderOverview(`${step}&motionEquipment=${first}`, firstDayOnly, trendChart);
-  const told = () => screen.queryAllByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.').length > 0;
+  const text = '선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.';
+  const range = () => new URLSearchParams(location.search).get('trendRange');
+  const seen = () => line().queryAllByText(text).length;
+  const announced = () => screen.getAllByRole('status').filter(node => node.textContent === text).length;
   await waitFor(() => expect(line().getByText(/설비 1대/)).toBeTruthy());
   await holdStart('ArrowRight');
   await waitFor(() => expect(line().getByText(/설비 0대/)).toBeTruthy());
-  expect(told()).toBe(false);
+  await settle();
+  expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: null, seen: 0, announced: 0 });
   release();
-  await waitFor(() => expect(told()).toBe(true));
+  await settle();
+  await waitFor(() => expect({ range: range(), seen: seen(), announced: announced() }).toEqual({ range: '09-20/09-20', seen: 1, announced: 1 }));
 });
 
 const motionStep = '&moduleType=PM&drillMotion=Chuck';
