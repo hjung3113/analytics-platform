@@ -441,11 +441,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const { url, window } = readEntry(location);
         const raw = url ?? '';
         const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
-        const stamp = seenTab(readStamp(state));
+        const said = readStamp(state);
+        const stamp = seenTab(said);
         const from = seen();
         const reached = { idx, seg: idx === null ? null : readHistorySeg(state), stamp, window, over: readOver(state) };
         if (isWindowMove(from, reached)) {
-          const call = planWindowMove(from, reached, arrived, state);
+          const call = planWindowMove(from, reached, arrived, state, said);
           if (call) correct(location, call, 'SettingsWindowHistoryError'); else holdStamp(state, window, true);
           countMove('another');
           accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp', by: 'history' } }, env);

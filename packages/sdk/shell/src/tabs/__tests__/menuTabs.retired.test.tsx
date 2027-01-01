@@ -318,7 +318,11 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     await act(async () => { host.setSettingsOpen(true); });
     await settle();
     expect(host.settingsOpen).toBe(true);
+    const replaced = vi.spyOn(window.history, 'replaceState');
     await go(() => { host.setSettingsOpen(false); });
+    // The entry behind already says what is shown, under the old id: closing only looks at it.
+    expect(replaced).not.toHaveBeenCalled();
+    replaced.mockRestore();
     expect(host.settingsOpen).toBe(false);
     expect(reported).not.toHaveBeenCalled();
     expect(title()).toBe('메뉴 b');
