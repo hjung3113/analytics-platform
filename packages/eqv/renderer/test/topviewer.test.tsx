@@ -111,6 +111,18 @@ function componentEl(svg: SVGSVGElement, id: string): Element {
   return node;
 }
 
+it('exposes a parent and its child as separate keyboard controls', () => {
+  const onSelectedChange = vi.fn();
+  const { svg } = mount({ layout, onSelectedChange });
+  const parent = componentEl(svg, 'frame');
+  const child = componentEl(svg, 'mod');
+  expect(parent.getAttribute('tabindex')).toBe('0');
+  expect(child.getAttribute('tabindex')).toBe('0');
+  expect(child.closest('[role="button"] [role="button"]') === null).toBe(true);
+  fireEvent.keyDown(child, { key: 'Enter' });
+  expect(onSelectedChange).toHaveBeenCalledExactlyOnceWith('mod');
+});
+
 function pointer(target: Element, type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', x: number, y: number) {
   const init: PointerEventInit = {
     bubbles: true,

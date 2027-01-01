@@ -17,6 +17,17 @@ const frame = <AnalysisChartFrame chartId="panel" title="Chart" description="Cha
 const mount = (element = frame, mode: boolean | 'pane' = true) => render(<I18nProvider><InWorkspacePanelProvider value={mode}>{element}</InWorkspacePanelProvider></I18nProvider>);
 
 describe('Panel chart chrome', () => {
+  it('keeps the More target from shrinking', () => {
+    mount();
+    expect(screen.getByRole('button', { name: 'Chart 더보기' })).toHaveClass('shrink-0');
+  });
+  it('extends side legend targets past their painted checkbox', () => {
+    mount(<AnalysisChartFrame chartId="panel" title="Chart" unit="s" xType="category" series={series} size="fill" legendPlacement="side" />);
+    const legend = screen.getByTestId('chart-side-legend');
+    const checkbox = within(legend).getByRole('checkbox', { name: 'Series' });
+    expect(checkbox).toHaveClass('absolute', 'size-6', 'group-even/legend-key:start-6');
+    expect(legend.querySelector('input[inert].size-3\\.5') != null).toBe(true);
+  });
   it('describes the ⓘ button with the chart description and gestures, without opening the tooltip (#2364)', () => {
     mount();
     expect(screen.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription(

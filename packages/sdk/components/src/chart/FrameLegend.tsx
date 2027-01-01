@@ -66,13 +66,31 @@ export function FrameLegend({
     const standard = chrome === 'standard';
     // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for token(), not a class
     const stroke = token(kind === 'bar' && s.color === 'chart-remainder' ? 'border-control' : strokeToken(s.color));
-    const Item = preview ? 'span' : 'label';
-    return <Item key={s.id} className={cn(standard && 'min-w-0 max-w-full shrink-0', CHART_LEGEND_ITEM, 'text-xs text-text-secondary', !preview && 'cursor-pointer')}>
-      {!preview && <input type="checkbox" className={cn('size-3.5 accent-accent-primary', standard && 'shrink-0')} checked={visibleIds ? visibleIds.has(s.id) : !hidden.has(s.id)} onChange={() => toggleSeries(s)} />}
+    const paintedCheckbox = cn('size-3.5 accent-accent-primary', standard && 'shrink-0');
+    const checked = visibleIds ? visibleIds.has(s.id) : !hidden.has(s.id);
+    const face = <>
       {kind === 'bar'
         ? <ChartLegendSample kind="rect" fill={token(s.color)} stroke={stroke} strokeWidth={2} rx={CHART_MARKS.legendSwatchRadius} fixed={standard} />
         : <ChartLegendSample kind="line" stroke={stroke} strokeWidth={2} dash={svgDasharray(linePattern(s, previous))} fixed={standard} />}
       {standard ? <ChartLegendLabel name={legendText} /> : legendText}
+    </>;
+    const itemClass = cn(standard && 'min-w-0 max-w-full shrink-0', CHART_LEGEND_ITEM, 'text-xs text-text-secondary', !preview && 'cursor-pointer');
+    // Side rows have less than 24px of vertical pitch. Stagger the square input targets so they
+    // can reach into the gap without overlapping. The label still toggles from anywhere on the row.
+    if (side && !preview) return <span key={s.id} className={cn(itemClass, 'group/legend-key relative')}>
+      <input type="checkbox" inert aria-hidden checked={checked} readOnly
+        className={cn(paintedCheckbox, 'pointer-events-none absolute start-0 top-1/2 -translate-y-1/2')} />
+      <label className="contents">
+        <input type="checkbox" checked={checked} onChange={() => toggleSeries(s)} title={legendText}
+          className="absolute start-0 top-1/2 size-6 -translate-y-1/2 cursor-pointer appearance-none group-even/legend-key:start-6" />
+        <span aria-hidden className="size-3.5 shrink-0" />
+        {face}
+      </label>
+    </span>;
+    const Item = preview ? 'span' : 'label';
+    return <Item key={s.id} className={itemClass}>
+      {!preview && <input type="checkbox" className={paintedCheckbox} checked={checked} onChange={() => toggleSeries(s)} />}
+      {face}
     </Item>;
   }
 

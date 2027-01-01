@@ -10,6 +10,14 @@ const WHITE_ACTIVE = /^data-\[state=active\]:bg-surface-(card|card-elevated|deta
 const markClasses = (element: Element) => Array.from(element.classList).filter((name) => name.startsWith('after:') || name.includes(':after:'));
 
 describe('ListTabs selected mark (#3154)', () => {
+  it('only links tabs to panels supplied by the caller', () => {
+    render(<>
+      <ListTabs tabs={[{ value: 'a', label: '가' }, { value: 'b', label: '나', controlsId: 'details' }]} activeTab="a" />
+      <div id="details" role="tabpanel" />
+    </>);
+    expect(screen.getByRole('tab', { name: '가' }).hasAttribute('aria-controls')).toBe(false);
+    expect(screen.getByRole('tab', { name: '나' })).toHaveAttribute('aria-controls', 'details');
+  });
   it('marks the active tab with the shared tab bar, never a white background', () => {
     render(<ListTabs tabs={[{ value: 'a', label: '가' }, { value: 'b', label: '나' }]} activeTab="a" />);
     const active = screen.getByRole('tab', { name: '가' });

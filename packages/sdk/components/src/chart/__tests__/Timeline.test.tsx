@@ -2434,6 +2434,20 @@ it.each([
   }
 });
 
+it('lets the keyboard enter and leave the timeline help scroll area', async () => {
+  shown();
+  const trigger = zoomTool('조작 방법');
+  act(() => trigger.focus());
+  const help = await screen.findByRole('region', { name: '조작 방법' });
+  expect(help).toHaveAttribute('tabindex', '0');
+  Object.defineProperty(help, 'scrollHeight', { value: 400 });
+  fireEvent.keyDown(trigger, { key: 'Tab' });
+  expect(help).toHaveFocus();
+  fireEvent.keyDown(help, { key: 'Escape' });
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole('region', { name: '조작 방법' })).toBeNull();
+});
+
 it.each(['plot', 'axis', 'names'])('makes one view step when releasing a drag on %s', part => {
   const view = new TimelineViewStore({ time: [20 * S, 300 * S] }); shown({ view });
   const before = view.get();
