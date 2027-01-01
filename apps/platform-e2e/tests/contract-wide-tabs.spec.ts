@@ -1019,7 +1019,7 @@ test('옆 화면과 함께 연 사이클타임 상세의 첫 줄 높이가 보�
   await evidence(page, testInfo, 'cycle-time-tab-first-rows');
 });
 
-test('세 화면 탭의 첫 화면을 아래로 스크롤한 뒤 다른 탭을 다녀오면 스크롤 자리가 남고, 다른 탭에서 새로고침 뒤 돌아와도 첫 줄 높이와 스크롤 복원이 동작한다 (#4523)', async ({ page }) => {
+test('세 화면 탭의 첫 화면을 아래로 스크롤한 뒤 같은 문서에서 다른 탭을 다녀오면 스크롤 자리가 남고, 다른 탭에서 새로고침 뒤 돌아오면 맨 위에서 시작하며 첫 줄 높이가 맞는다 (#4523)', async ({ page }) => {
   await open(page, 3, split('column', group('p0'), split('row', group('p1'), group('p2'))), ['cycle-time', 'productivity-overview', 'productivity-overview']);
   const first = card(page, '');
   const scrollFirstTo = async (target: number) => {
@@ -1051,6 +1051,7 @@ test('세 화면 탭의 첫 화면을 아래로 스크롤한 뒤 다른 탭을 �
 
   await tabStrip.nth(1).click();
   await loaded(first, 15_000);
+  await expect.poll(() => first.evaluate(el => el.scrollTop)).toBe(0);
   await expect(first.locator('[data-panel-workspace] [role="separator"][aria-orientation="horizontal"]')).toHaveCount(3);
   const cold = await first.evaluate(main => {
     const header = main.querySelector<HTMLElement>('[data-page-sticky-header]');

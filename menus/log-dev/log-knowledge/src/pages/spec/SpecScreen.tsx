@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
 import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useQueryContext, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { ActorName, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
@@ -72,14 +72,16 @@ function SpecPage({ params }: PageProps) {
   // Dirty editing is guarded twice, once each: the kernel guard (#1388, `leaves: 'address'`) asks for Back/Forward, shell menu moves and deep links, which
   // also change only the drawer/tab keys of this address; the in-menu dialog below asks for the screen's own drawer-replacing moves (fix C5). An in-menu
   // move is written only after the editor is clean (queued patch + effect), so the kernel never asks a second time for a move already confirmed here.
-  const [dirty, setDirty] = useState(false), [leavePatch, setLeavePatch] = useState<{ patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] } | null>(null), [queued, setQueued] = useState<{ patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] } | null>(null);
+  type QueuedPageWrite = { patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] | (() => Parameters<typeof setPage>[1]) };
+  const [dirty, setDirty] = useState(false), [leavePatch, setLeavePatch] = useState<{ patch: Record<string, string | string[] | null>; options?: Parameters<typeof setPage>[1] } | null>(null), [queued, setQueued] = useState<QueuedPageWrite | null>(null);
+  const draftOwnsFocus = useRef<() => boolean>(() => false);
   // A confirmed discard remounts the drawers (their keys carry this) so a retained editor shows the saved state, not the discarded input, and reports clean.
   const [discardEpoch, setDiscardEpoch] = useState(0);
   const discard = () => { setDirty(false); setDiscardEpoch(n => n + 1); };
   const onDirtyChange = useCallback((value: boolean) => setDirty(value), []);
   useUnsavedGuard(dirty, { leaves: 'address', message: tx(specMessages.yourSpecificationEditsAreNotSaved), onDiscard: discard });
-  useEffect(() => { if (queued && !dirty) { setQueued(null); setPage(queued.patch, queued.options); } }, [queued, dirty, setPage]);
-  const writePage = (patch: Record<string, string | string[] | null>, options?: Parameters<typeof setPage>[1]) => { setDirty(false); setQueued({ patch, options }); };
+  useEffect(() => { if (queued && !dirty) { setQueued(null); setPage(queued.patch, typeof queued.options === 'function' ? queued.options() : queued.options); } }, [queued, dirty, setPage]);
+  const writePage = (patch: Record<string, string | string[] | null>, options?: QueuedPageWrite['options']) => { setDirty(false); setQueued({ patch, options }); };
   // A move that rewrites the address to what it already is (re-selecting the open draft) leaves nothing, so it neither asks nor discards.
   const navigate = (patch: Record<string, string | string[] | null>, options?: Parameters<typeof setPage>[1]) => {
     if (Object.entries(patch).every(([key, value]) => (typeof value === 'string' ? pageParam(key) === value : value === null && pageParam(key) == null))) return;
@@ -157,14 +159,14 @@ function SpecPage({ params }: PageProps) {
   const addOpen = enabled && addAsked && addOpenFor === addKey;
   const [drawerFailure, setDrawerFailure] = useState<ApiResponse<unknown> | null>(null);
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null }, { focus: 'page' });
-  const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }, editingDraft ? { focus: 'page' } : undefined); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
+  const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }, editingDraft ? () => (draftOwnsFocus.current() ? { focus: 'page' } : undefined) : undefined); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
   // Retry leaves with the failure it was pressed for; the heading stays. A control that stays off hands focus to one beside it.
   const keepFocus = useFocusKeeper(spec.status !== 'done', (area, control) => (control.isConnected ? nearbyControl(area, control) : null) ?? (spec.response && !isAnswered(spec.response.outcome) && spec.response !== drawerFailure ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
   let content;
   if (!enabled) content = <StateMessage icon={<AlertTriangle aria-hidden />} title={tx(specMessages.checkTheModelUrl)} />;
   else if (editingDraft) content = <Tabs value="spec" onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
-    {tabsList}<TabsContent value="spec"><DraftEditor key={`draft:${discardEpoch}`} modelLabel={modelLabel} modelId={modelId} revisionId={revision} onClose={close} onDirtyChange={onDirtyChange} /></TabsContent>
+    {tabsList}<TabsContent value="spec"><DraftEditor key={`draft:${discardEpoch}`} modelLabel={modelLabel} modelId={modelId} revisionId={revision} onClose={close} onDirtyChange={onDirtyChange} ownsFocusRef={draftOwnsFocus} /></TabsContent>
   </Tabs>;
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
   else if (!isAnswered(spec.response.outcome)) {

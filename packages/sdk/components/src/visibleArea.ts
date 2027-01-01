@@ -54,16 +54,17 @@ export function visibleAreaHeight(element: HTMLElement): number {
   return Math.max(0, Math.floor(height - stickyChromeHeight(element.closest('[data-platform-page]'))));
 }
 
-/** `visibleAreaHeight` of the element in `ref` while `active`, kept current through the scroll container, the sticky chrome and the window; null before the first measure. */
-export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active: boolean, canMeasure?: () => boolean): number | null {
+/** `visibleAreaHeight` of the element in `ref` while `active` (a boolean or a layout-time predicate whose identity changes with the committed decision), kept current through the scroll container, the sticky chrome and the window; null before the first measure. */
+export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active: boolean | (() => boolean)): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!active || !element || (canMeasure && !canMeasure())) return;
+    const ready = typeof active === 'function' ? active() : active;
+    if (!ready || !element) return;
     const update = () => { const next = visibleAreaHeight(element); setHeight(previous => (previous === next || next <= 0 ? previous : next)); };
     update();
     return watchVisibleArea(element, update);
-  }, [ref, active, canMeasure]);
+  }, [ref, active]);
   return height;
 }
 

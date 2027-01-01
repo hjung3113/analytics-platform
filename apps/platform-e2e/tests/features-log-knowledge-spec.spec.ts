@@ -181,20 +181,38 @@ test.describe('모델 명세 편집 이동 가드 (#1410, 06 §6.4)', () => {
     await expect(dialog(page)).toHaveCount(0);
   });
 
-  test('긴 이력에서 아래로 스크롤한 뒤 초안 편집을 열고 취소할 때마다 본문 맨 위가 보인다 (#4523)', async ({ page }) => {
+  test('긴 이력에서 아래로 스크롤한 뒤 이력 초안 행의 초안 편집을 열고 취소할 때마다 본문 맨 위와 제목 포커스가 돌아온다 (#4523)', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.goto(SPEC);
     await page.getByRole('tab', { name: 'Revision 이력', exact: true }).click();
-    await expect(page.getByRole('tabpanel')).toBeVisible();
-    // Make both the history view and the inline draft editor taller than the viewport so the browser does not clamp scrollTop on swap.
-    await page.addStyleTag({ content: '[data-platform-page-content] { min-height: 2400px; }' });
+    const historyPanel = page.getByRole('tabpanel', { name: 'Revision 이력', exact: true });
+    await expect(historyPanel.getByRole('listitem').first()).toBeVisible();
+    const draftRow = historyPanel.getByRole('listitem').filter({ has: page.getByRole('button', { name: '초안 편집', exact: true }) });
+    if (await draftRow.count() === 0) {
+      await page.getByRole('button', { name: '초안 편집', exact: true }).click();
+      await expect(draftEditor(page)).toBeVisible();
+      await draftEditor(page).getByLabel('원본 문서').fill('E2E history draft');
+      await draftEditor(page).getByLabel('문서 버전').fill('3');
+      await draftEditor(page).getByRole('button', { name: '초안 작성', exact: true }).click();
+      await expect(draftEditor(page).getByLabel('명세 TSV')).toBeVisible();
+      await draftEditor(page).getByRole('button', { name: '취소', exact: true }).click();
+      await expect(draftEditor(page)).toHaveCount(0);
+      await page.getByRole('tab', { name: 'Revision 이력', exact: true }).click();
+      await expect(historyPanel.getByRole('listitem').first()).toBeVisible();
+    }
+    const rowEditButton = draftRow.getByRole('button', { name: '초안 편집', exact: true });
+    await expect(rowEditButton).toBeVisible();
+    // Make both the history list and the inline draft editor taller than the viewport so the draft row sits below a nonzero scroll offset and neither swap clamps scrollTop.
+    await page.addStyleTag({ content: '[data-platform-page-content] { min-height: 2400px; } [role="tabpanel"] ul { padding-top: 700px; }' });
     const main = page.locator('#platform-main');
-    await main.evaluate(el => { el.scrollTop = 800; });
-    await expect.poll(() => main.evaluate(el => el.scrollTop)).toBeGreaterThanOrEqual(600);
+    await main.evaluate(el => { el.scrollTop = 600; });
+    await expect.poll(() => main.evaluate(el => el.scrollTop)).toBeGreaterThanOrEqual(500);
+    await expect(rowEditButton).toBeInViewport();
 
-    await page.getByRole('button', { name: '초안 편집', exact: true }).first().click();
+    await rowEditButton.click();
     await expect(draftEditor(page)).toBeVisible();
     await expect.poll(() => main.evaluate(el => el.scrollTop)).toBe(0);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
     await expect(draftEditor(page).getByRole('heading', { name: '발행 전 변경 요약', exact: true })).toBeInViewport();
 
     await main.evaluate(el => { el.scrollTop = 800; });
@@ -202,6 +220,7 @@ test.describe('모델 명세 편집 이동 가드 (#1410, 06 §6.4)', () => {
     await draftEditor(page).getByRole('button', { name: '취소', exact: true }).click();
     await expect(draftEditor(page)).toHaveCount(0);
     await expect.poll(() => main.evaluate(el => el.scrollTop)).toBe(0);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
     await expect(page.getByRole('tablist', { name: '모델 명세 탭', exact: true })).toBeInViewport();
   });
 });

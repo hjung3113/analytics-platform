@@ -463,10 +463,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
   const badgeOf = (id: string) => { const badge = panels.find(candidate => candidate.id === id)?.badge; return badge ? { count: badge.count, tone: badge.tone ?? 'neutral', description: tx(badge.description) } : undefined; };
 
-  const pageHead = useContext(PlatformPageHeadReady);
+  const canMeasureHead = useContext(PlatformPageHeadReady);
 
   const root = useRef<HTMLDivElement>(null);
-  const visible = useVisibleAreaHeight(root, pageHead.ready, pageHead.isReady);
+  const visible = useVisibleAreaHeight(root, canMeasureHead);
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [bottomRoom, setBottomRoom] = useState(0);
   // The most a resize or a maximized panel gets: what the bottom chips leave. A row with its own height is drawn and stored as without them.

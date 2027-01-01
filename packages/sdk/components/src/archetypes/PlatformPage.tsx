@@ -1,5 +1,5 @@
 import { PageHeldStatusContext } from './pageHeldStatus';
-import { PlatformPageHeadReady, type PageHeadReadiness } from './pageHeadReady';
+import { PlatformPageHeadReady, type CanMeasurePageHead } from './pageHeadReady';
 import { NextAnalysisBridge } from '../chart/NextAnalysisBridge';
 import { DeclaredPageConditions, PageConditionTriggerSlot, type PageConditionLayerOptions } from '../filters/DeclaredPageConditions';
 import { PageDensityProvider, pageInsetX, useCompactPageDensity } from '../pageDensity';
@@ -484,16 +484,13 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     if (waitingForRegistration && workspaceCountRef.current === 0) setRegistrationChecked(true);
     if (waitingForToolbarTarget && toolbarTargetRef.current === null) setAbsentBar(slots.contextBar);
   }, [waitingForRegistration, waitingForToolbarTarget, slots.contextBar]);
-  const headReadiness = useMemo<PageHeadReadiness>(() => ({
-    ready: headReady,
-    isReady: () => {
-      if (!headReady) return false;
-      const registeredNow = workspaceCandidate && workspaceCountRef.current > 0 && !draftOnlySummary;
-      if (registeredNow !== workspaceActive) return false;
-      if ((workspaceActive || liveCandidate) && toolbarTargetRef.current === null && !toolbarHostAbsent) return false;
-      return true;
-    },
-  }), [headReady, workspaceCandidate, draftOnlySummary, workspaceActive, liveCandidate, toolbarHostAbsent]);
+  const canMeasureHead = useCallback<CanMeasurePageHead>(() => {
+    if (!headReady) return false;
+    const registeredNow = workspaceCandidate && workspaceCountRef.current > 0 && !draftOnlySummary;
+    if (registeredNow !== workspaceActive) return false;
+    if ((workspaceActive || liveCandidate) && toolbarTargetRef.current === null && !toolbarHostAbsent) return false;
+    return true;
+  }, [headReady, workspaceCandidate, draftOnlySummary, workspaceActive, liveCandidate, toolbarHostAbsent]);
   const contextLineReady = (workspaceActive || livePageEditor) && toolbarTarget !== null;
   let extensionSurface: PageExtensionSurface = 'none';
   if (headVisible) {
@@ -590,7 +587,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     hosted: cornered && hostCorner !== null,
   };
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
-  return <PlatformPageHeadReady.Provider value={headReadiness}><PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
+  return <PlatformPageHeadReady.Provider value={canMeasureHead}><PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
     {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className={cn('sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band', headInLine && !shareArrival && menu.query?.mode === 'apply' && 'hidden')}>
       {!headInLine && withCorner(<header ref={pageHeader} onFocus={event => {
         const header = event.currentTarget;
