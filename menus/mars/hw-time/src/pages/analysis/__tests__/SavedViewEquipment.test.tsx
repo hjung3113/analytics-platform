@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { usePlatform } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, testSavedView, testSession, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { usePlatform, useUnsavedGuard } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testSavedView, testSession, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ApiResponse, MenuQuery } from '@ap/contracts';
 import { MOTION_EQUIPMENT_KEY } from '../../../endpoints';
 import { answer, renderOverview, settle } from '../test-support';
 
@@ -128,7 +129,7 @@ it('old view with nothing picked before says nothing', async () => {
   expect(summary().textContent).not.toContain(CLEARED_NOTICE);
 });
 
-it('reload on an old view says nothing', async () => {
+it('reload on an old view with a pick in the address keeps the pick and says nothing', async () => {
   const store = createFakeSavedViewStore([makeView('old')]);
   const storage = memoryStorage();
   vi.stubGlobal('sessionStorage', storage);
@@ -136,8 +137,18 @@ it('reload on an old view says nothing', async () => {
   await waitReady();
   await openView('old');
   expect(summary().textContent).toContain(CLEARED_NOTICE);
+  const keptSelected = storage.getItem('platform:saved-view:main-selected:v2:["u1","hw-time"]');
+  expect(keptSelected).toBe('old');
   cleanup();
-  // Remount at the same URL with the same sessionStorage (simulating reload).
+  // Remount at an address carrying a pick while sessionStorage still holds the old view ID.
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <Controls /> });
+  await waitReady();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(summary().textContent).toContain('PHOTO0105');
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+  cleanup();
+  // Also remount at the cleared address with the old view selected: stays silent.
+  storage.setItem('platform:saved-view:main-selected:v2:["u1","hw-time"]', 'old');
   await renderOverview(step, answer, { savedViews: store, children: <Controls /> });
   await waitReady();
   expect(views.selected?.view.id).toBe('old');
@@ -221,4 +232,151 @@ it('Rule 4b: view saved in another Scope drops Site-bound equipment, reports sco
   expect(pickedEquipment()).toEqual([]);
   expect(views.state.modified).toBe(false);
   expect(views.scopeExcluded?.keys).toContain(MOTION_EQUIPMENT_KEY);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+it('C2: old view with a retired panel pin keeps the clear notice across automatic pin cleanup and delayed hierarchy', async () => {
+  const retiredView = makeView('old-retired-pin', {
+    context: { roomNames: ['PHOTO'], from: '2026-09-20T09:00:00', to: '2026-09-26T09:00:00' },
+    page: [...basePage, ['pins', 'retired']],
+    panels: { version: 1, instances: [{ id: 'retired', source: { kind: 'declared', panel: 'retired' }, inputs: [], outputs: [] }] },
+  });
+  const store = createFakeSavedViewStore([retiredView]);
+  let holdNextHierarchy = false;
+  const heldHierarchy = deferred<ApiResponse<unknown>>();
+  const respond = (request: MenuQuery): ApiResponse<unknown> | Promise<ApiResponse<unknown>> => {
+    if (request.endpoint === 'hwTime.hierarchy' && holdNextHierarchy) {
+      holdNextHierarchy = false;
+      return heldHierarchy.promise;
+    }
+    return answer(request);
+  };
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, respond, { savedViews: store, children: <Controls /> });
+  await waitReady();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+
+  holdNextHierarchy = true;
+  await act(() => views.select('old-retired-pin'));
+  // Wait for the retired pin normalizer to strip `pins=retired` while hierarchy is still pending.
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('pins')).toEqual([]));
+  expect(pickedEquipment()).toEqual([]);
+
+  // Now release the delayed hierarchy reply and wait for the workspace summary to mount.
+  await act(async () => { heldHierarchy.resolve(answer({ endpoint: 'hwTime.hierarchy', params: {} } as MenuQuery)); });
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+});
+
+it.each(['first-answers-first', 'second-answers-first'] as const)('C2/C6: two openings in a row (%s) let the latest opening decide the notice', async order => {
+  const oldA = makeView('oldA');
+  const withEq = makeView('withEq', { page: [...basePage, [MOTION_EQUIPMENT_KEY, 'PHOTO0103']] });
+  const store = createFakeSavedViewStore([oldA, withEq]);
+  const realGet = store.get.bind(store);
+  const firstGate = deferred<Awaited<ReturnType<typeof realGet>>>();
+  const secondGate = deferred<Awaited<ReturnType<typeof realGet>>>();
+  vi.spyOn(store, 'get').mockImplementation(id => {
+    if (id === 'oldA') return firstGate.promise;
+    if (id === 'withEq') return secondGate.promise;
+    return realGet(id);
+  });
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <Controls /> });
+  await waitReady();
+
+  const p1 = views.select('oldA');
+  const p2 = views.select('withEq');
+  const [r1, r2] = await Promise.all([realGet('oldA'), realGet('withEq')]);
+  if (order === 'first-answers-first') {
+    await act(async () => { firstGate.resolve(r1); await p1; });
+    await act(async () => { secondGate.resolve(r2); await p2; });
+  } else {
+    await act(async () => { secondGate.resolve(r2); await p2; });
+    await act(async () => { firstGate.resolve(r1); await p1; });
+  }
+  await waitFor(() => expect(pickedEquipment()).toEqual(['PHOTO0103']));
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+});
+
+it('C2/C6: equal-address open keeps a pick silent and retires a prior clear notice', async () => {
+  const withEq = makeView('withEq', { page: [...basePage, [MOTION_EQUIPMENT_KEY, 'PHOTO0105']] });
+  const oldA = makeView('oldA');
+  const store = createFakeSavedViewStore([withEq, oldA]);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <Controls /> });
+  await waitReady();
+  await openView('withEq');
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+
+  await openView('oldA');
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+  await openView('oldA');
+  await waitFor(() => expect(summary().textContent).not.toContain(CLEARED_NOTICE));
+});
+
+it('C2/C6: cancelled opening via leave guard keeps the pick and says nothing', async () => {
+  const oldA = makeView('oldA');
+  const store = createFakeSavedViewStore([oldA]);
+  function GuardHost() {
+    useUnsavedGuard(true, { leaves: 'address' });
+    const pending = useLeaveRequest();
+    return <>
+      <Controls />
+      {pending && <button onClick={() => pending.cancel()}>Cancel leave</button>}
+    </>;
+  }
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <GuardHost /> });
+  await waitReady();
+  const outcome = await act(() => views.select('oldA'));
+  expect(outcome).toEqual({ ok: false, reason: 'held' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel leave' }));
+  await settle();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(summary().textContent).not.toContain(CLEARED_NOTICE);
+});
+
+it('C3: confirmed empty hierarchy shows missing-equipment reason and clear notice', async () => {
+  const withEq = makeView('withEq', { page: [...basePage, [MOTION_EQUIPMENT_KEY, 'PHOTO0105']] });
+  const oldA = makeView('oldA');
+  const store = createFakeSavedViewStore([withEq, oldA]);
+  const clearAssessments = [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }] as const;
+  const emptyHierarchy = (request: MenuQuery): ApiResponse<unknown> => request.endpoint === 'hwTime.hierarchy'
+    ? { outcome: 'empty', data: null, assessments: [...clearAssessments], trust: null, correlationId: 'empty-h' }
+    : answer(request);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, emptyHierarchy, { savedViews: store, waitForData: false, children: <Controls /> });
+  await waitReady();
+  await waitFor(() => expect(summary().textContent).toContain('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.'));
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+
+  await openView('oldA');
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+  expect(summary().textContent).not.toContain('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.');
+});
+
+it.each(['forbidden', 'error'] as const)('C3: %s hierarchy never reports equipment as non-matching, while still showing clear notice', async outcome => {
+  const oldA = makeView('oldA');
+  const store = createFakeSavedViewStore([oldA]);
+  const respond = (request: MenuQuery): ApiResponse<unknown> => request.endpoint === 'hwTime.hierarchy'
+    ? { outcome, data: null, assessments: [], trust: null, correlationId: `${outcome}-h`, message: outcome }
+    : answer(request);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, respond, { savedViews: store, waitForData: false, children: <Controls /> });
+  await waitReady();
+  expect(pickedEquipment()).toEqual(['PHOTO0105']);
+  expect(screen.queryByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeNull();
+
+  await openView('oldA');
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
+  expect(screen.queryByText('선택한 설비 중 현재 조건에 해당하지 않는 설비가 있습니다.')).toBeNull();
+});
+
+it('C3: invalid drill still shows the equipment clear notice', async () => {
+  const invalidDrillView = makeView('old-invalid-drill', { page: [['moduleType', 'PM'], ['drillModule', 'PM1']] });
+  const store = createFakeSavedViewStore([invalidDrillView]);
+  await renderOverview(`${step}&${MOTION_EQUIPMENT_KEY}=PHOTO0105`, answer, { savedViews: store, children: <Controls /> });
+  await waitReady();
+  await openView('old-invalid-drill');
+  await waitFor(() => expect(pickedEquipment()).toEqual([]));
+  await waitFor(() => expect(summary().textContent).toContain(CLEARED_NOTICE));
 });

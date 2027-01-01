@@ -1,4 +1,4 @@
-import type { AnalysisSelection } from '@ap/contracts';
+import type { AnalysisSelection, GlobalContext, Pair } from '@ap/contracts';
 import { sameItems } from '../stable';
 import type { analysisSelectionDependencies } from '../registry/analysis-selections';
 
@@ -113,9 +113,16 @@ export function createAnalysisSelectionAvailability() {
   };
 }
 
+/** The accepted before/after state of a user-initiated saved view opening (#4764). */
+export type SavedViewOpenDetail = {
+  readonly before: { readonly global: GlobalContext; readonly page: readonly Pair[] };
+  readonly after: { readonly global: GlobalContext; readonly page: readonly Pair[] };
+};
+
 /** The user opened a saved view on this screen. A pane's Context bar and body share the screen's store, so a pick in one reaches the other. */
 function createViewOpened() {
   const listeners = new Set<() => void>();
+  const acceptedListeners = new Set<(detail: SavedViewOpenDetail) => void>();
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -123,6 +130,13 @@ function createViewOpened() {
     },
     // A listener that an earlier one adds or removes during the delivery is not called.
     publish() { for (const listener of [...listeners]) if (listeners.has(listener)) listener(); },
+    subscribeAccepted(listener: (detail: SavedViewOpenDetail) => void) {
+      acceptedListeners.add(listener);
+      return () => { acceptedListeners.delete(listener); };
+    },
+    publishAccepted(detail: SavedViewOpenDetail) {
+      for (const listener of [...acceptedListeners]) if (acceptedListeners.has(listener)) listener(detail);
+    },
   };
 }
 

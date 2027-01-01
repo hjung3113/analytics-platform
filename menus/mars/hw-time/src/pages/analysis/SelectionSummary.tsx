@@ -42,17 +42,17 @@ export function NoticedBody({ notice, children }: { notice: ReactNode; children:
   return <div className="flex h-full min-h-0 flex-col">{notice}<div className="min-h-0 flex-1">{children}</div></div>;
 }
 
-export function SelectionSummary({ equipment, link, query, date, changedTarget, missingEquipment, clearedEquipment = false, requestedRange, targetExcluded, onOpen }: {
+export function SelectionSummary({ equipment, link, query, date, changedTarget = false, missingEquipment, clearedEquipment = false, requestedRange = false, targetExcluded = false, onOpen }: {
   equipment: readonly string[];
   link?: MotionRangeLink;
-  query: MotionDaysQuery;
+  query?: MotionDaysQuery;
   date?: string;
-  changedTarget: boolean;
+  changedTarget?: boolean;
   missingEquipment: boolean;
   clearedEquipment?: boolean;
-  requestedRange: boolean;
-  targetExcluded: boolean;
-  onOpen: () => void;
+  requestedRange?: boolean;
+  targetExcluded?: boolean;
+  onOpen?: () => void;
 }) {
   const m = useMessages(R);
   const { lang, t } = useI18n();
@@ -72,13 +72,14 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget, 
   const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
   const showMissing = useSettledLine(missing, dragging);
   const showClearedEquipment = useSettledLine(clearedEquipment && equipment.length === 0, dragging);
+  if (!query && !showMissing && !showClearedEquipment) return null;
   return <section aria-label={m('selection')} className="shrink-0 px-2">
-    <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
+    {query && <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
       <span aria-live="polite" className="min-w-0 truncate" title={summary}>{summary}</span>
       <Button variant="secondary" size="toolbar" disabled={!link} aria-describedby={link ? undefined : reasonId} onClick={onOpen}>{m('open')}</Button>
       {failure && link && <Button variant="secondary" size="toolbar" onClick={event => link.clearBrush(event.currentTarget)}>{rangeMessages('rangeClear')}</Button>}
       {!link && <span id={reasonId}>{m(targetExcluded ? 'targetExcluded' : 'needTarget')}</span>}
-    </div>
+    </div>}
     {showChangedTarget && <p role="status" className="t-caption text-text-secondary">{m('changedTarget')}</p>}
     {showDroppedRange && <p role="status" className="t-caption text-text-secondary">{m('droppedRange')}</p>}
     {showMissing && <p role="status" className="t-caption text-text-secondary">{m('droppedEquipment')}</p>}

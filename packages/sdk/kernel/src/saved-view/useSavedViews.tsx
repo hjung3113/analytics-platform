@@ -12,7 +12,8 @@ import { useMainTabIdentity } from '../platform/useMainTab';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
 import { captureApplied, pagePairs, viewState, type ViewState } from './capture';
-import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, siteBoundDropped, siteBoundPageKeysDropped, unsupportedOf, type MenuPanels, type RestoreFailure, type Unsupported } from './restore';
+import { comparableApplied, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, scopeLossOf, unsupportedOf, type MenuPanels, type RestoreFailure, type ScopeLoss, type Unsupported } from './restore';
+import type { SavedViewOpenDetail } from '../context/analysisSelectionAvailability';
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type UnsavedPanels } from './useSavedViewPanels';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
@@ -117,17 +118,19 @@ export type SavedViews = {
   /** Context the last restore left out (06 §6.4); cleared with the selection. */
   unsupported: readonly Unsupported[];
   /**
-   * What the selected view does not apply because it was saved in another Scope (#2175), and that Scope's id. `keys`: the Context keys (as the user reads them) and the input
-   * keys of held panel sets (#2862), each once; `panelKeys`: which of them are panel input keys, so the shell names them as declared. Derived from the selected view and the
-   * CURRENT Scope, so a Scope switch, a reload and a fresh pick agree. Separate from `unsupported` (what this menu cannot restore): two reasons, two lists.
+   * What the selected view does not apply because it was saved in another Scope (#2175), and that Scope's id. `keys`: the Context keys (as the user reads them),
+   * Site-bound analysis selection page keys (#4764) and the input keys of held panel sets (#2862), each once; `contextKeys`, `pageKeys` and `panelKeys` keep the
+   * three kinds apart until rendering so notices and confirmations can name each accurately. Derived from the selected view and the CURRENT Scope, so a Scope switch,
+   * a reload and a fresh pick agree. Separate from `unsupported` (what this menu cannot restore): two reasons, two lists.
    */
-  scopeExcluded: { savedScopeId: string; keys: readonly string[]; panelKeys?: readonly string[] } | null;
+  scopeExcluded: { savedScopeId: string; keys: readonly string[]; contextKeys?: readonly string[]; pageKeys?: readonly string[]; panelKeys?: readonly string[] } | null;
   /**
-   * Set when `saveToSelected` would replace Site-bound values or held panel sets saved in another Scope (#2175, #2862): the shell asks before saving. `keys` are the stored
-   * Context keys and panel input keys that would be removed, each once; `panelKeys` the panel ones (saved as the screen's panel inputs now are). Null for a same-Scope save,
-   * an old view (no recorded Scope) and a view with nothing Scope-bound.
+   * Set when `saveToSelected` would replace Site-bound Context values, Site-bound analysis selection page keys (#4764) or held panel sets saved in another Scope
+   * (#2175, #2862): the shell asks before saving. `keys` are all stored keys that would be affected, each once; `contextKeys`, `pageKeys` and `panelKeys` keep the
+   * three kinds apart so the confirmation names replaced screen values (Context and page) separately from panel inputs saved as currently configured. Null for a
+   * same-Scope save, an old view (no recorded Scope) and a view with nothing Scope-bound.
    */
-  crossScopeSave: { savedScopeId: string; keys: readonly string[]; panelKeys?: readonly string[] } | null;
+  crossScopeSave: { savedScopeId: string; keys: readonly string[]; contextKeys?: readonly string[]; pageKeys?: readonly string[]; panelKeys?: readonly string[] } | null;
   /**
    * Whether `saveToSelected` would now replace stored panels this build cannot read with the changed panels on screen (#4493): the shell asks before saving.
    * Read at call time from the selected view and the registered panels. While the panels are unchanged it is false and the save leaves the stored ones alone.
@@ -269,11 +272,19 @@ function readSelected(
   }
   try { return { id: window.sessionStorage.getItem(key) }; } catch { return { id: memory.get(key) ?? null }; }
 }
-function crossScopeOf(view: RestorableEntry['view'] | undefined, scopeId: string | null, menu?: MenuPanels | null): SavedViews['crossScopeSave'] {
+function formatScopeLoss(savedScopeId: string, { contextKeys, pageKeys, panelKeys }: ScopeLoss): NonNullable<SavedViews['crossScopeSave']> | null {
+  const keys = [...new Set([...contextKeys, ...pageKeys, ...panelKeys])];
+  return keys.length === 0 ? null : {
+    savedScopeId,
+    keys,
+    ...(contextKeys.length ? { contextKeys } : {}),
+    ...(pageKeys.length ? { pageKeys } : {}),
+    ...(panelKeys.length ? { panelKeys } : {}),
+  };
+}
+function crossScopeOf(view: RestorableEntry['view'] | undefined, scopeId: string | null, menu: MenuPanels | null): SavedViews['crossScopeSave'] {
   if (view?.savedScopeId === undefined || !savedInOtherScope(view, scopeId)) return null;
-  const panelKeys = heldSetsDropped(view, scopeId);
-  const keys = [...new Set([...contextKeysOf(siteBoundDropped(view, scopeId)), ...siteBoundPageKeysDropped(view, scopeId, menu), ...panelKeys])];
-  return keys.length === 0 ? null : { savedScopeId: view.savedScopeId, keys, ...(panelKeys.length ? { panelKeys } : {}) };
+  return formatScopeLoss(view.savedScopeId, scopeLossOf(view, scopeId, menu));
 }
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
 
@@ -540,7 +551,7 @@ function useSavedViewController(
       if (records.at(place) !== target || !support || !now || now.global.scopeId !== scopeId || view.version <= target.version) return;
       // Where kept panels come back, the record moves only if the newer copy's panels equal those of the copy the kept panels started from.
       if (how === 'kept' && !samePanels(target, view)) return;
-      if (sameTables(target, view) && !differs(view, now, support, anchor, scopeId, live.current.host.route?.menu)) {
+      if (sameTables(target, view) && !differs(view, now, support, anchor, scopeId, live.current.host.route?.menu ?? null)) {
         records.move(target, view);
         if (paneId === null && view.kind === 'menu-view') {
           const current = records.openings.forScreen(place, { scopeId, revision: sessionGen, viewId: view.id });
@@ -769,9 +780,7 @@ function useSavedViewController(
   const unsupported = useMemo(() => selected && support ? unsupportedOf(selected.view, support, anchor) : NO_UNSUPPORTED, [selected, support, anchor]);
   const scopeExcluded = useMemo(() => {
     if (!selected || !support || selected.view.savedScopeId === undefined) return null;
-    const keys = excludedByScope(selected.view, support, currentScope, menu);
-    const panelKeys = heldSetsDropped(selected.view, currentScope, support);
-    return keys.length === 0 ? null : { savedScopeId: selected.view.savedScopeId, keys, ...(panelKeys.length ? { panelKeys } : {}) };
+    return formatScopeLoss(selected.view.savedScopeId, scopeLossOf(selected.view, currentScope, menu, support));
   }, [selected, support, currentScope, menu]);
   const crossScopeSave = useMemo(() => crossScopeOf(selected?.view, currentScope, menu), [selected, currentScope, menu]);
 
@@ -1049,7 +1058,7 @@ function useSavedViewController(
     // A relative period needs the server anchor; without one it is not restorable (absolute views still are).
     if (view.context.relativePeriod && anchor === null) return fail('unavailable');
     const current = live.current.host;
-    const result = restoreSavedView({ view: found.view, support, current, extras: current.extras, pathname: current.pathname, anchor, source, explicitEntry: live.current.explicitEntry, menu: current.route?.menu });
+    const result = restoreSavedView({ view: found.view, support, current, extras: current.extras, pathname: current.pathname, anchor, source, explicitEntry: live.current.explicitEntry, menu: current.route?.menu ?? null });
     if (!result.ok) return fail(result.reason);
     // A list started after this by-ID read that has since ended with the view no longer given wins: hand nothing out (#4745).
     const sync = listSync.current;
@@ -1063,6 +1072,9 @@ function useSavedViewController(
     // The address omits hidden page keys (ADR-0105), so "already here" also compares the full applied state.
     // With no hidden pair the address is the whole state; with some, only the full rebuilt query can equal the target.
     const sameAddress = (current.appliedUrl === current.url && result.href === current.url) || result.href === current.pathname + buildQuery(current.global, current.page, current.extras);
+    const openedDetail: SavedViewOpenDetail | null = source === 'selected'
+      ? { before: { global: current.global, page: current.page }, after: { global: result.next.global, page: result.next.page } }
+      : null;
     const applySlots = () => deliverSelection({ kind: 'apply', view, source, scopeId: current.global.scopeId });
     const confirmSelection = () => {
       if (paneId === null) {
@@ -1075,6 +1087,7 @@ function useSavedViewController(
       recordFresh(at, found, askedAt);
       deliverSelection({ kind: 'select', id });
       fromSidebar?.accept?.();
+      if (openedDetail) viewOpened?.publishAccepted(openedDetail);
     };
     if (sameAddress) applySlots();
     if (!sameAddress && ownsDecision && source === 'default') {
@@ -1101,7 +1114,7 @@ function useSavedViewController(
     confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelsNow, watchPanels, isNewest, recordFresh, paneId, records, place, tab.recordId, tabWork]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelsNow, watchPanels, isNewest, recordFresh, paneId, records, place, tab.recordId, tabWork, viewOpened]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -1289,7 +1302,7 @@ function useSavedViewController(
     const notReopened = awaitsReopening();
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
     const buildOverwrite = (view: RestorableEntry['view']): { patch: ReturnType<typeof overwritePatch>; outgoing: OutgoingPanels } => {
-      const patch = overwritePatch(view, captured, support, anchor, scopeId, tables, live.current.host.route?.menu);
+      const patch = overwritePatch({ view, applied: captured, support, anchor, scopeId, menu: live.current.host.route?.menu ?? null, tables });
       if (view.kind !== 'menu-view') return { patch, outgoing: { source: 'none' } };
       if (panels !== undefined && panelCapture) {
         // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
@@ -1360,7 +1373,7 @@ function useSavedViewController(
       const { patch, outgoing } = buildOverwrite(held.view);
       const asks = isNewer || (outgoing.source === 'screen' && (readDuring.pending || currentHandover()?.pending === true));
       const consent = Object.freeze({ viewId: held.view.id, version: held.version, handover: handover.current?.token ?? null });
-      const crossScope = crossScopeOf(held.view, scopeId, live.current.host.route?.menu);
+      const crossScope = crossScopeOf(held.view, scopeId, live.current.host.route?.menu ?? null);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
       const newerCopy = asks ? diffAgainst(held.view, patch, outgoing, isNewer) : null;
       const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;

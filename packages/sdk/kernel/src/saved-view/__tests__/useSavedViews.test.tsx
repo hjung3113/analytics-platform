@@ -2185,7 +2185,7 @@ it('a view saved in another Scope opens without its Line, says why, and is not ì
   expect(host.global.lineNames).toBeNull();
   expect(host.global.scopeId).toBe('FDRY');
   expect(window.location.search).not.toContain('lineNames');
-  expect(views.scopeExcluded).toEqual({ savedScopeId: 'MEM', keys: ['line'] });
+  expect(views.scopeExcluded).toEqual({ savedScopeId: 'MEM', keys: ['line'], contextKeys: ['line'] });
   expect(views.unsupported).toEqual([]);
   expect(views.state.modified).toBe(false);
   act(() => host.setGlobal({ lineNames: ['L7'] }));
@@ -2214,7 +2214,7 @@ it('switching Scope while a view is selected gives the same answer as opening it
   await act(async () => { await views.select('m1'); });
   expect(views.scopeExcluded).toBeNull();
   act(() => host.setGlobal({ scopeId: 'FDRY' }));
-  await waitFor(() => expect(views.scopeExcluded).toEqual({ savedScopeId: 'MEM', keys: ['line'] }));
+  await waitFor(() => expect(views.scopeExcluded).toEqual({ savedScopeId: 'MEM', keys: ['line'], contextKeys: ['line'] }));
   expect(views.state.modified).toBe(false);
 });
 
@@ -2231,7 +2231,7 @@ it('both save paths record the current Scope, and an overwrite across Scopes ask
   await waitFor(() => expect(host.global.scopeId).toBe('FDRY'));
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { await views.select('m1'); });
-  expect(views.crossScopeSave).toEqual({ savedScopeId: 'MEM', keys: ['line'] });
+  expect(views.crossScopeSave).toEqual({ savedScopeId: 'MEM', keys: ['line'], contextKeys: ['line'] });
   act(() => host.setGlobal({ lineNames: ['L7'] }));
   await waitFor(() => expect(host.global.lineNames).toEqual(['L7']));
   await act(async () => { await views.saveToSelected(); });

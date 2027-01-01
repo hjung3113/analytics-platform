@@ -25,7 +25,7 @@ export type SelectionArrival = {
   picked?: boolean;
   drillPath: ReadonlySet<string>;
   anchor: string | null;
-  menu?: MenuPanels | null;
+  menu: MenuPanels | null;
 };
 type Selected = { id: string | null; view: SavedView | null; binding: object };
 type SelectionJudgement =
@@ -40,7 +40,7 @@ export function selectedViewGone(list: SelectionArrival['list'], selected: Pick<
 }
 
 /** Whether the applied conditions are other ones than the view holds. */
-export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null, menu?: MenuPanels | null): boolean {
+export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null, menu: MenuPanels | null): boolean {
   return viewState({
     applied: comparableApplied(view, captureApplied(applied, support)),
     saved: savedStateOf(view, support, anchor, scope, menu),

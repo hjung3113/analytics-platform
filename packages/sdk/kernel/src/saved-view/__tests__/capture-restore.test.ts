@@ -10,7 +10,7 @@ const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 2, contex
 const anchor = '2026-09-02T00:00:00';
 const bare = { global: emptyGlobal, page: [] };
 const applied = { global: { ...emptyGlobal, from: '2026-09-01T00:00:00', to: anchor, lineNames: ['L1'], selection: ['E1'] }, page: [['filter', 'a'], ['hover', 'x'], ['returnTo', '/x'], ['other', 'y']] as [string, string][] };
-const run = (over: Partial<Parameters<typeof restoreSavedView>[0]>) => restoreSavedView({ view: viewOf({ id: 'v' }), support, current: bare, extras: [], pathname: '/home', anchor, source: 'selected', ...over });
+const run = (over: Partial<Parameters<typeof restoreSavedView>[0]>) => restoreSavedView({ view: viewOf({ id: 'v' }), support, current: bare, extras: [], pathname: '/home', anchor, source: 'selected', menu: null, ...over });
 
 describe('hidden and repeated page pairs (ADR-0105)', () => {
   const hiddenSupport = { ...support, pageKeys: ['filter', 'sort'] };
@@ -117,7 +117,7 @@ describe('restoreSavedView', () => {
   it('without a server anchor a relative period is left out, never dated from anywhere else', () => {
     const view = viewOf({ id: 'r', context: { relativePeriod: { hours: 24 }, lineNames: ['L1'] } });
     expect(resolveContext(view.context, null)).toEqual({ lineNames: ['L1'] });
-    expect(savedStateOf(view, support, null, null).context).toEqual({ lineNames: ['L1'] });
+    expect(savedStateOf(view, support, null, null, null).context).toEqual({ lineNames: ['L1'] });
     expect(unsupportedOf(view, support, null)).toEqual([]);
     const result = run({ view, anchor: null });
     if (!result.ok || !result.applied) throw new Error('unreachable');
@@ -222,7 +222,7 @@ describe('saved Scope rule (#2175)', () => {
   const menuView = (over: Record<string, unknown> = {}) => viewOf({ id: 'v', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 2, context, page: [['filter', 'saved']], savedScopeId: 'MEM', ...over } as never);
   const at = (scopeId: string | null) => ({ global: { ...emptyGlobal, scopeId }, page: [] as [string, string][] });
   const restore = (view: ReturnType<typeof menuView>, scopeId: string | null) => {
-    const result = restoreSavedView({ view, support: siteSupport, current: at(scopeId), extras: [], pathname: '/home', anchor, source: 'selected' });
+    const result = restoreSavedView({ view, support: siteSupport, current: at(scopeId), extras: [], pathname: '/home', anchor, source: 'selected', menu: null });
     if (!result.ok || !result.applied) throw new Error('unreachable');
     return result;
   };
@@ -250,7 +250,7 @@ describe('saved Scope rule (#2175)', () => {
 
   it('the dropped set is the Kernel Site-bound list: a field a menu does not support is listed as unsupported, not as excluded', () => {
     const narrow: SavedViewSupport = { ...siteSupport, contextKeys: ['time', 'line'] };
-    const result = restoreSavedView({ view: menuView(), support: narrow, current: at('FDRY'), extras: [], pathname: '/home', anchor, source: 'selected' });
+    const result = restoreSavedView({ view: menuView(), support: narrow, current: at('FDRY'), extras: [], pathname: '/home', anchor, source: 'selected', menu: null });
     if (!result.ok || !result.applied) throw new Error('unreachable');
     expect(result.excludedByScope).toEqual(['line']);
     expect(result.unsupported.map(u => u.key).sort()).toEqual(['condition', 'prcGroup', 'roomNames', 'selection']);
@@ -259,31 +259,31 @@ describe('saved Scope rule (#2175)', () => {
   it('수정됨 is clear after the drop, and set after the user sets a Site-bound value in the new Scope', () => {
     const view = menuView();
     const restored = restore(view, 'FDRY');
-    const saved = savedStateOf(view, siteSupport, anchor, 'FDRY');
+    const saved = savedStateOf(view, siteSupport, anchor, 'FDRY', null);
     expect(saved.context.lineNames).toBeUndefined();
     expect(viewState({ applied: captureApplied(restored.next, siteSupport), saved, draftDirty: [] }).modified).toBe(false);
     const edited = { global: { ...restored.next.global, lineNames: ['L7'] }, page: restored.next.page };
     expect(viewState({ applied: captureApplied(edited, siteSupport), saved, draftDirty: [] }).modified).toBe(true);
     // Switching the Scope back while the view is selected compares against the full copy again (the same function of the current Scope).
-    expect(savedStateOf(view, siteSupport, anchor, 'MEM').context.lineNames).toEqual(['L1']);
+    expect(savedStateOf(view, siteSupport, anchor, 'MEM', null).context.lineNames).toEqual(['L1']);
   });
 
   describe('현재 뷰에 저장 across Scopes', () => {
     const narrow: SavedViewSupport = { ...siteSupport, contextKeys: ['time', 'line'] };
     const appliedIn = (scopeId: string) => captureApplied({ global: { ...emptyGlobal, scopeId, from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00', lineNames: ['L7'] }, page: [] }, narrow);
     it('does not keep the stored Site-bound fields of the other Scope, supported or not, and records the current Scope', () => {
-      const patch = overwritePatch(menuView(), appliedIn('FDRY'), narrow, anchor, 'FDRY');
+      const patch = overwritePatch({ view: menuView(), applied: appliedIn('FDRY'), support: narrow, anchor, scopeId: 'FDRY', menu: null });
       expect(patch.context).toEqual({ from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00', lineNames: ['L7'] });
       expect(patch.savedScopeId).toBe('FDRY');
     });
     it('a same-Scope save still keeps what the menu does not support (06 §21.1) and keeps the Scope', () => {
-      const patch = overwritePatch(menuView(), appliedIn('MEM'), narrow, anchor, 'MEM');
+      const patch = overwritePatch({ view: menuView(), applied: appliedIn('MEM'), support: narrow, anchor, scopeId: 'MEM', menu: null });
       expect(patch.context).toMatchObject({ roomNames: ['PHOTO'], prcGroups: ['G1'], selection: ['E1'], lineNames: ['L7'] });
       expect(patch.savedScopeId).toBe('MEM');
     });
     it('an old view records the current Scope on its first save, and no current Scope clears it', () => {
-      expect(overwritePatch(menuView({ savedScopeId: undefined }), appliedIn('FDRY'), narrow, anchor, 'FDRY').savedScopeId).toBe('FDRY');
-      expect(overwritePatch(menuView(), captureApplied({ global: emptyGlobal, page: [] }, narrow), narrow, anchor, null).savedScopeId).toBeNull();
+      expect(overwritePatch({ view: menuView({ savedScopeId: undefined }), applied: appliedIn('FDRY'), support: narrow, anchor, scopeId: 'FDRY', menu: null }).savedScopeId).toBe('FDRY');
+      expect(overwritePatch({ view: menuView(), applied: captureApplied({ global: emptyGlobal, page: [] }, narrow), support: narrow, anchor, scopeId: null, menu: null }).savedScopeId).toBeNull();
     });
   });
 
@@ -325,7 +325,7 @@ describe('saved Scope rule (#2175)', () => {
     it('does not keep unsupported Site-bound page keys when overwriting from another Scope', () => {
       const withoutEq: SavedViewSupport = { ...siteSupport, pageKeys: ['filter'] };
       const applied = captureApplied({ global: { ...emptyGlobal, scopeId: 'FDRY', from: context.from, to: context.to }, page: [['filter', 'saved']] }, withoutEq);
-      const patch = overwritePatch(eqView, applied, withoutEq, anchor, 'FDRY', undefined, menu);
+      const patch = overwritePatch({ view: eqView, applied, support: withoutEq, anchor, scopeId: 'FDRY', menu });
       expect(patch.page).toEqual([['filter', 'saved'], ['trendRange', '08-01/08-02']]);
     });
   });

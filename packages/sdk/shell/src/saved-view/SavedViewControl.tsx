@@ -607,12 +607,18 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     ? view.panels?.instances?.length ?? 0 : 0;
   const panels = selected ? panelCount(selected.view) : 0;
   const scoped = views.scopeExcluded;
+  const contextLabel = (key: string) => Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : panelText(key);
+  const scopeExcludedKeys = !scoped ? '' : [...new Set(
+    scoped.contextKeys || scoped.pageKeys || scoped.panelKeys
+      ? [...(scoped.contextKeys ?? []).map(contextLabel), ...(scoped.pageKeys ?? []).map(panelText), ...(scoped.panelKeys ?? []).map(panelText)]
+      : scoped.keys.map(key => (scoped.panelKeys ?? []).includes(key) ? panelText(key) : contextLabel(key)),
+  )].join(', ');
   // The unsupported list and the other-Scope list stay apart: one is the menu's limit, the other a rule of the Scope (#2175).
-  const scopeNote = scoped ? m('savedViewScopeExcluded', { keys: keyText(scoped.keys, scoped.panelKeys) }) : '';
+  const scopeNote = scoped ? m('savedViewScopeExcluded', { keys: scopeExcludedKeys }) : '';
   // The saved Scope is named only when the viewer's own Scope list has it; a shared viewer gets no raw id of a Scope they hold no grant for (#2175).
   const scopeName = (id: string) => host.session.scopes.find(option => option.id === id)?.label ?? null;
   const savedIn = scoped ? scopeName(scoped.savedScopeId) : null;
-  const scopeFull = scoped ? (savedIn === null ? m('savedViewScopeExcludedOther', { keys: keyText(scoped.keys, scoped.panelKeys) }) : m('savedViewScopeExcludedFull', { scope: savedIn, keys: keyText(scoped.keys, scoped.panelKeys) })) : '';
+  const scopeFull = scoped ? (savedIn === null ? m('savedViewScopeExcludedOther', { keys: scopeExcludedKeys }) : m('savedViewScopeExcludedFull', { scope: savedIn, keys: scopeExcludedKeys })) : '';
   const note = (excluded.length > 0 || panels > 0 || scoped)
     ? [panels > 0 ? m('savedViewPanelCount', { count: panels }) : '', excluded.length > 0 ? m('savedViewExcludedKeys', { keys: excluded.join(', ') }) : '', scopeNote].filter(Boolean).join(' · ')
     : '';
@@ -690,15 +696,18 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   })();
   const cross = overwriteAsk?.loss.crossScope ?? null;
   const unreadableLoss = overwriteAsk?.loss.unreadablePanels === true;
-  // Context keys take this Scope's values; held panel sets do not, they are saved as the panels' inputs now are (#2862 R2862C-2 C5).
+  // Context and screen page keys take this Scope's values; held panel sets do not, they are saved as the panels' inputs now are (#2862 R2862C-2 C5, #4764).
   const crossPanels = cross?.panelKeys ?? [];
-  const crossContext = cross ? cross.keys.filter(key => !crossPanels.includes(key)) : [];
+  const crossContext = cross ? (cross.contextKeys ?? (cross.pageKeys ? [] : cross.keys.filter(key => !crossPanels.includes(key)))) : [];
+  const crossPage = cross?.pageKeys ?? [];
+  const crossScreenLabels = [...new Set([...crossContext.map(contextLabel), ...crossPage.map(panelText)])];
+  const crossPanelLabels = [...new Set(crossPanels.map(panelText))];
   const crossScope = cross ? scopeName(cross.savedScopeId) : null;
-  const crossScopeMessage = !cross ? '' : crossContext.length === 0
-    ? (crossScope === null ? m('savedViewCrossScopePanelsOnlyOther', { keys: crossPanels.map(panelText).join(', ') }) : m('savedViewCrossScopePanelsOnly', { scope: crossScope, keys: crossPanels.map(panelText).join(', ') }))
+  const crossScopeMessage = !cross ? '' : crossScreenLabels.length === 0
+    ? (crossScope === null ? m('savedViewCrossScopePanelsOnlyOther', { keys: crossPanelLabels.join(', ') }) : m('savedViewCrossScopePanelsOnly', { scope: crossScope, keys: crossPanelLabels.join(', ') }))
     : [
-      crossScope === null ? m('savedViewCrossScopeMessageOther', { keys: keyText(crossContext) }) : m('savedViewCrossScopeMessage', { scope: crossScope, keys: keyText(crossContext) }),
-      crossPanels.length ? m('savedViewCrossScopePanels', { keys: crossPanels.map(panelText).join(', ') }) : '',
+      crossScope === null ? m('savedViewCrossScopeMessageOther', { keys: crossScreenLabels.join(', ') }) : m('savedViewCrossScopeMessage', { scope: crossScope, keys: crossScreenLabels.join(', ') }),
+      crossPanelLabels.length ? m('savedViewCrossScopePanels', { keys: crossPanelLabels.join(', ') }) : '',
     ].filter(Boolean).join(' ');
   const overwriteMessage = [
     newerCopyMessage,

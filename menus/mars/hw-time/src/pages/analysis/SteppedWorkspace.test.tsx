@@ -292,7 +292,7 @@ describe('HW Time saved view panels', () => {
 
   // What views C and D save (#3080 C6); the first half checks it and the second half starts from it.
   const c6Search = '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105';
-  const c6Page: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM']];
+  const c6Page: [string, string][] = [['drillModule', 'PM1'], ['drillMotion', 'Pump'], ['moduleType', 'PM'], ['motionEquipment', 'PHOTO0105']];
   const c6Publisher: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [], outputs: [heldOutput] };
   const c6HeldSource: PanelInstance = { ...c6Publisher, id: HELD_SOURCE_ID };
   const c6HeldTable: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
@@ -652,7 +652,7 @@ describe('HW Time saved view panels', () => {
   it('reads each restored raw table on its own: one follows the URL, one keeps its equipment (#2862 R C4)', async () => {
     const following: PanelInstance = { ...makeInstance('table'), inputs: [{ key: 'motionEquipment', from: 'held-source.motionEquipment', mode: 'follow' }] };
     const instances = [following, heldTable('kept'), equipmentSource()];
-    const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']];
+    const page: [string, string][] = [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1'], ['motionEquipment', 'PHOTO0103']];
     await mount(createFakeSavedViewStore([saved({ page, panels: { version: 1, instances } })]), '&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0103');
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-kept'])));

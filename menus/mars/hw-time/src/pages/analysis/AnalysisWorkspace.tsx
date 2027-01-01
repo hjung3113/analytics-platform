@@ -507,7 +507,7 @@ export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
-  const page = usePlatformSelector(platform => platform.page);
+  const global = usePlatformSelector(platform => platform.global);
   const pageParam = usePlatformSelector(platform => platform.pageParam);
   const pageParams = usePlatformSelector(platform => platform.pageParams);
   const setPage = usePlatformSelector(platform => platform.setPage);
@@ -522,21 +522,22 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
-  // Notice when a user-initiated saved view open clears a previously picked equipment selection (#4764).
-  // `useSavedViewOpened` fires before the address updates, so the notice lives on the exact arrival `(workspaceOwner, page)` and ends on any next change.
-  const screenAddress = JSON.stringify([workspaceOwner, page]);
-  const hasPickedEquipment = pageParams(MOTION_EQUIPMENT_KEY).length > 0;
-  const [equipmentClear, setEquipmentClear] = useState<{ departure: string; arrival?: string } | null>(null);
-  useSavedViewOpened(() => setEquipmentClear(hasPickedEquipment ? { departure: screenAddress } : null));
-  if (equipmentClear && screenAddress !== equipmentClear.departure && !equipmentClear.arrival) {
-    setEquipmentClear(hasPickedEquipment ? null : { ...equipmentClear, arrival: screenAddress });
-  } else if (equipmentClear?.arrival && (screenAddress !== equipmentClear.arrival || hasPickedEquipment)) {
-    setEquipmentClear(null);
-  }
+  // One rule (#4764): the last accepted opening by the person on this screen took a nonempty equipment pick away,
+  // and the owner, conditions, drill and empty equipment it produced are still the current ones.
+  const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
+  const equipmentNoticeSubject = JSON.stringify([session.user.id, revision, global, typeId, motionId, moduleId, selectedEquipment]);
+  const [clearedAt, setClearedAt] = useState<string | null>(null);
+  useSavedViewOpened(({ before, after }) => {
+    const hadEquipment = before.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
+    const hasEquipment = after.page.some(([key]) => key === MOTION_EQUIPMENT_KEY);
+    if (!hadEquipment || hasEquipment) { setClearedAt(null); return; }
+    const paramOf = (name: string) => after.page.find(([key]) => key === name)?.[1] ?? null;
+    setClearedAt(JSON.stringify([session.user.id, revision, after.global, paramOf('moduleType'), paramOf('drillMotion'), paramOf('drillModule'), []]));
+  }, { when: 'accepted' });
   useEffect(() => {
-    if (equipmentClear && !equipmentClear.arrival && screenAddress === equipmentClear.departure) setEquipmentClear(null);
-  }, [equipmentClear, screenAddress]);
-  const equipmentCleared = !!equipmentClear && screenAddress !== equipmentClear.departure && !hasPickedEquipment && (!equipmentClear.arrival || screenAddress === equipmentClear.arrival);
+    if (clearedAt !== null && clearedAt !== equipmentNoticeSubject) setClearedAt(null);
+  }, [clearedAt, equipmentNoticeSubject]);
+  const equipmentCleared = clearedAt !== null && clearedAt === equipmentNoticeSubject;
   const mounted = useRef<Mounted | null>(null);
   const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
     const registration = { owner: workspaceOwner, options, closed };
@@ -593,11 +594,21 @@ export function AnalysisWorkspace() {
       return data.find(type => type.id === typeId)?.modules.includes(module ?? '') === true;
     } },
   ] : []);
-  if (syntaxFilter.invalid) return <PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} />;
+  // Only a confirmed empty hierarchy may explain equipment non-match; pending, refused and failed reads keep their own status (COM-05, #4764).
+  const hierarchyEmpty = !hierarchy.showingPrevious && hierarchy.status !== 'loading' && hierarchy.status !== 'refreshing'
+    && (empty || (reply?.outcome === 'ok' && data !== undefined && data.length === 0));
+  const fallbackSummary = (
+    <SelectionSummary
+      equipment={selectedEquipment}
+      missingEquipment={hierarchyEmpty && selectedEquipment.length > 0}
+      clearedEquipment={equipmentCleared}
+    />
+  );
+  if (syntaxFilter.invalid) return <>{fallbackSummary}<PageKeyWarning sentences={syntaxFilter.invalid} onRecover={syntaxFilter.recover} /></>;
   if (keys.invalid) {
     const sentences = keys.sentences.map((sentence, index) => selectionRejected && keys.badKeys[index] === MOTION_EQUIPMENT_KEY
       ? m('selectionInvalid', { limit: ANALYSIS_SELECTION_MAX_VALUES }) : sentence);
-    return <PageKeyWarning sentences={sentences} onRecover={keys.recover} />;
+    return <>{fallbackSummary}<PageKeyWarning sentences={sentences} onRecover={keys.recover} /></>;
   }
   const markNotice = overLimit && <StateMessage compact tone="warning"
     icon={<TriangleAlert className="size-4" aria-hidden />} title={formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES })} />;
@@ -608,12 +619,12 @@ export function AnalysisWorkspace() {
     const guidance = t('stateIdleSeeQueryBar');
     const missingDetail = types && focus !== null && <TableRowDetailDrawer key={JSON.stringify([workspaceOwner, focus])}
       focus={focus} level={0} detail={{ kind: 'missing' }} onClose={closeFocus} />;
-    if (reply?.outcome === 'ok' && types) return <>{markNotice}{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
+    if (reply?.outcome === 'ok' && types) return <>{markNotice}{warning}{fallbackSummary}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
     const query = reply?.outcome === 'ok' ? { ...hierarchy, response: { ...reply, outcome: 'error' as const, data: null,
       message: 'contract_violation: invalid HW Time hierarchy' } } : hierarchy;
-    return <>{markNotice}{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
+    return <>{markNotice}{warning}{fallbackSummary}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
   }
-  if (warning) return <>{markNotice}{warning}</>;
+  if (warning) return <>{markNotice}{warning}{fallbackSummary}</>;
   const typeIds = types.map(type => type.id);
   const firstType = typeIds[0];
   const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
@@ -633,6 +644,7 @@ export function AnalysisWorkspace() {
   };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
+    {(invalidDrill || firstType === undefined) && fallbackSummary}
     <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
       {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
         <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, equipmentCleared, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>

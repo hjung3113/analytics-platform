@@ -4,8 +4,8 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { followHeldSets, groupId, spaceId, type MenuView, type MenuViewPanels, type Result, type SavedViewEntry, type SavedViewSupport } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useSavedViewOpened, useSavedViewPanels, useSavedViewSupport, type UnsavedPanels } from '../../index';
-import { PaneScreenProvider, useHostPlatform, useSavedViewTableState, useSavedViews, type SavedViews } from '../../host';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewOpened, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type SavedViewOpenDetail, type UnsavedPanels } from '../../index';
+import { PaneScreenProvider, useHostPlatform, useLeaveRequest, useSavedViewTableState, useSavedViews, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
 import { AppContext, LentPanelPlatformContext } from '../../platform/contexts';
 
@@ -578,6 +578,69 @@ it('a selection restored on re-entry is not an Open (#4493)', async () => {
   await mount({ store, children: <Watcher /> });
   await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
   expect(heard).not.toHaveBeenCalled();
+});
+
+it('useSavedViewOpened({ when: "accepted" }) delivers accepted before/after pages, skips cancellation, and fires on guard confirm (#4764)', async () => {
+  const accepted: SavedViewOpenDetail[] = [];
+  let leave: ReturnType<typeof useLeaveRequest> = null;
+  let guardOn = false;
+  let setGuard!: (next: boolean) => void;
+  function Watcher() {
+    const [dirty, setDirty] = useState(false);
+    setGuard = setDirty;
+    guardOn = dirty;
+    useUnsavedGuard(dirty, { leaves: 'address' });
+    leave = useLeaveRequest();
+    useSavedViewOpened(detail => accepted.push(detail), { when: 'accepted' });
+    return null;
+  }
+  const pagedSupport: SavedViewSupport = { ...support, pageKeys: ['filter'] };
+  const pagedMenus = createRegistry({
+    spaces: [testSpace()],
+    groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
+    menus: [{
+      id: 'home', group: groupId('g'), primary: true, path: '/', icon: House,
+      label: { ko: 'H', en: 'H' }, description: { ko: '', en: '' }, permission: 'platform:view',
+      requiresScope: false, context: { ...noContext, time: 'apply' }, savedViews: 'screen',
+      query: { mode: 'apply' }, pageType: 'analysis', pageKeys: ['filter'],
+      features: { export: false, savedView: true, annotate: false, compare: false, board: false },
+    }],
+  });
+  const viewA = row({ id: 'a', page: [['filter', 'alpha']] });
+  const viewEmpty = row({ id: 'empty', page: [] });
+  window.history.replaceState(null, '', '/?v=1&filter=init');
+  await mount({
+    store: createFakeSavedViewStore([viewA, viewEmpty]),
+    menus: pagedMenus,
+    declared: pagedSupport,
+    children: <Watcher />,
+  });
+
+  // Accepted open delivers exact before and after page pairs.
+  await act(async () => { expect(await views.select('empty')).toMatchObject({ ok: true }); });
+  expect(accepted).toHaveLength(1);
+  expect(accepted[0]!.before.page).toEqual([['filter', 'init']]);
+  expect(accepted[0]!.after.page).toEqual([]);
+
+  // Equal-address open also delivers accepted detail with equal before/after.
+  await act(async () => { expect(await views.select('empty')).toMatchObject({ ok: true }); });
+  expect(accepted).toHaveLength(2);
+  expect(accepted[1]!.before.page).toEqual([]);
+  expect(accepted[1]!.after.page).toEqual([]);
+
+  // Cancelled leave guard never delivers accepted; confirmed leave delivers once on arrival.
+  act(() => setGuard(true));
+  await waitFor(() => expect(guardOn).toBe(true));
+  await act(async () => { expect(await views.select('a')).toEqual({ ok: false, reason: 'held' }); });
+  expect(accepted).toHaveLength(2);
+  act(() => leave?.cancel());
+  expect(accepted).toHaveLength(2);
+
+  await act(async () => { expect(await views.select('a')).toEqual({ ok: false, reason: 'held' }); });
+  act(() => leave?.confirm());
+  await waitFor(() => expect(accepted).toHaveLength(3));
+  expect(accepted[2]!.before.page).toEqual([]);
+  expect(accepted[2]!.after.page).toEqual([['filter', 'alpha']]);
 });
 
 // #4592: a save stores what was on screen when the user started it. A question, a dialog or the write itself can take any time after that.

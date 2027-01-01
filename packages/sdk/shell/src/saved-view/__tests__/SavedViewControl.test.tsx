@@ -1943,6 +1943,56 @@ describe('a view saved in another Scope (#2175)', () => {
     expect(dialog).not.toContain('motionEquipment');
   });
 
+  it('distinguishes screen equipment replacement from held panel input when both share motionEquipment (#4764 C4)', async () => {
+    const user = userEvent.setup();
+    const panel = { title: { ko: '패널', en: 'Panel' }, displayInputs: {}, grain: 'daily', endpoints: [] };
+    const panels = [
+      { ...panel, id: 'src', queryInputs: {}, outputs: [
+        { key: 'motionEquipment', action: 'select', selection: { dimension: 'equipmentId', shape: 'set' as const, label: { ko: '설비', en: 'Equipment' } } },
+      ] },
+      { ...panel, id: 'table', outputs: [], queryInputs: { page: [{ key: 'motionEquipment', selection: 'filter' as const }] } },
+    ];
+    const eqSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames'], pageKeys: ['motionEquipment'] };
+    const labelled = createRegistry({ spaces: registry.spaces, groups: registry.groups,
+      menus: [menu('home', '/', { panels, savedViews: undefined, savedViewSupport: eqSupport, pageKeys: ['motionEquipment'], repeatedPageKeys: ['motionEquipment'], contextResetKeys: ['motionEquipment'] })] });
+    const heldPanels = {
+      version: 1 as const,
+      instances: [
+        { id: 'src', source: { kind: 'declared' as const, panel: 'src' }, inputs: [], outputs: [{ key: 'motionEquipment', dimension: 'equipmentId', shape: 'set' as const }] },
+        { id: 'table', source: { kind: 'declared' as const, panel: 'table' }, inputs: [{ key: 'motionEquipment', from: 'src.motionEquipment', mode: 'hold' as const, value: { shape: 'set' as const, values: ['PHOTO0105'] } }], outputs: [] },
+      ],
+    };
+    const view = viewOf({
+      id: 'eq-both', name: '화면과 패널 설비 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM',
+      context: { from: '2026-08-01T00:00:00', to: '2026-08-02T00:00:00' },
+      page: [['motionEquipment', 'PHOTO0105']], chartOptions: {}, layout: null, panels: heldPanels,
+    } as never);
+    const store = createFakeViewStore([view]);
+    function EqProbe() { useSavedViewSupport(eqSupport); platform = useHostPlatform(); return null; }
+    window.history.replaceState(null, '', `/?scopeId=FDRY&${period}`);
+    render(<I18nProvider><PlatformProvider registry={labelled} adapter={testAdapter({ session: () => session })} savedViews={store}><EqProbe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await pick(user, '화면과 패널 설비 뷰');
+    const note = (await screen.findByText(/다른 Scope라 제외:/)).textContent ?? '';
+    expect(note).toContain('다른 Scope라 제외: 설비');
+    expect(note).not.toContain('설비, 설비');
+    expect(note).not.toContain('motionEquipment');
+    // Pick different equipment in FDRY before overwriting (without changing roomNames, which resets motionEquipment).
+    await act(async () => { platform.setPage({ motionEquipment: ['FDRY0101'] }); });
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    const dialog = (await screen.findByRole('alertdialog')).textContent ?? '';
+    expect(dialog).toMatch(/저장해 둔 설비 값이 지워지고, 이 뷰는 현재 Scope의 값으로 바뀝니다/);
+    expect(dialog).toMatch(/유지하던 패널 값\(설비\)은 지워지고, 지금 패널의 입력 방식이 저장됩니다/);
+    expect(dialog).not.toContain('motionEquipment');
+    await user.click(screen.getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
+    await waitFor(() => expect(store.rows.get('eq-both')?.savedScopeId).toBe('FDRY'));
+    const updated = store.rows.get('eq-both');
+    if (updated?.kind !== 'menu-view') throw new Error('expected menu-view');
+    expect(updated.page).toEqual([['motionEquipment', 'FDRY0101']]);
+    expect(updated.panels?.instances[1]?.inputs[0]).toEqual({ key: 'motionEquipment', from: 'src.motionEquipment', mode: 'follow' });
+  });
+
   it('lists a panel key that shares a Context key name once (#2862 R2862C-2 C4)', async () => {
     const user = userEvent.setup();
     mount(createFakeViewStore([heldView(['roomNames'], { roomNames: ['PHOTO'] })]), `/?scopeId=FDRY&${period}`);
