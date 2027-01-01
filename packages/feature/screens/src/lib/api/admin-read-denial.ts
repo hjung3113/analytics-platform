@@ -75,6 +75,9 @@ export async function readAdminList<T>(
   if (query && !session.lists.has(query)) {
     session.lists.set(query, session.lastDecision === 'denied' ? 'refused' : 'idle');
   }
+  // The first read after a refusal and a fresh approval is that refusal's one retry, whoever starts it:
+  // `retryAdminLists`, or an observer that is enabled again.
+  if (query && session.lists.get(query) === 'refused' && canReadAdminLists(client)) session.lists.set(query, 'retrying');
 
   let result: T;
   try {

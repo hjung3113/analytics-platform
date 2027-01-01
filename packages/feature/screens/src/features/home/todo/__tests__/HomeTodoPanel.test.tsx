@@ -1070,6 +1070,26 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('a list that stays refused is read once more after the check approves, not twice (#4694 C15)', async () => {
+    const { response, client, reviewKey } = await openReview();
+    response.permissionCheck = 'fail';
+    response.reviewRequests = 'forbidden';
+    await act(() => client.refetchQueries({ queryKey: reviewKey }));
+    await settleQueries(client);
+    const lists = calls(LIST);
+
+    const check = held();
+    response.permissionCheck = check.promise;
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '다시 시도' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(calls(LIST)).toBe(lists);
+    response.permissionCheck = { state: 'approved', decision: { allow: true } };
+    check.resolve({ state: 'approved', decision: { allow: true } });
+    await settleQueries(client);
+    await settleQueries(client);
+    expect(calls(LIST)).toBe(lists + 1);
+  });
+
   it('the notification link does not hide loading beside a failure (#4694 C13)', async () => {
     const requests = held();
     answers = {
