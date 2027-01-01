@@ -1,10 +1,10 @@
 import { emptyGlobal, formatMetricVersion, formatWallClock, withoutReturnTo, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair } from '@ap/contracts';
 import { CONTEXT_LABELS, labelledCondition, RETURN_CONTEXT_LABELS, type Lang, type VocComposeContext, type VocComposeContextItem } from '@ap/kernel';
-import type { HostPlatform } from '@ap/kernel/host';
+import type { VocComposeScreen } from '@ap/components';
 import { buildShareLink } from '../context/shareLink';
 
 /** What the freeze reads from the host: the main screen's route, Context and page pairs at the moment the drawer opens; `axes` and `asOf` (the localized membership-as-of text) read the Condition like the board header. */
-export type VocFreezeInput = Pick<HostPlatform, 'route' | 'platformScreen' | 'global' | 'page' | 'absoluteUrl' | 'registry'> & { lang: Lang; axes: readonly EquipmentAxisDescriptor[]; asOf: string;
+export type VocFreezeInput = VocComposeScreen & { lang: Lang; axes: readonly EquipmentAxisDescriptor[]; asOf: string;
   /** Set when the drawer opens from a screen's error view (#606): the client error id and the failed menu (`menuId` null when no menu matched). */
   error?: { traceId: string; menuId: string | null; menuLabel: string | null };
 };

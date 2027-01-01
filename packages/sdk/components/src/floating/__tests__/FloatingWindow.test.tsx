@@ -298,6 +298,20 @@ describe('FloatingWindow gesture lifecycle', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it.each(['move', 'resize'])('consumes Escape during a %s and restores the controlled geometry', kind => {
+    const onChange = vi.fn();
+    const outerKey = vi.fn();
+    render(<div onKeyDown={outerKey}>{view('window', start, area, onChange)}</div>);
+    const handle = kind === 'move' ? bar() : win().querySelector('[data-resize="se"]')!;
+    fireEvent.pointerDown(handle, { button: 0, clientX: 300, clientY: 300, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientX: 340, clientY: 340, pointerId: 1 });
+    fireEvent.keyDown(bar(), { key: 'Escape' });
+    expect(outerKey).not.toHaveBeenCalled();
+    expect(win()).toHaveStyle({ '--fw-left': '110px', '--fw-top': '100px', '--fw-height': `${start.height}px` });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('clamps the committed resize to the area at pointer-up when the area shrank mid-gesture', () => {
     const onChange = vi.fn();
     const small: FloatingArea = { left: 0, top: 0, width: 500, height: 300 };

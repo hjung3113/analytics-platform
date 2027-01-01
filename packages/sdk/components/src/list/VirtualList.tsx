@@ -1,4 +1,4 @@
-import { useCallback, useImperativeHandle, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@ap/ui';
 
@@ -26,6 +26,8 @@ export type VirtualListProps = {
   pinnedIndex?: number;
   overscan?: number;
   handle?: Ref<VirtualListHandle>;
+  /** Use a scrolling ancestor as the viewport and leave the list at its full virtual height. */
+  scrollParentRef?: RefObject<HTMLElement | null>;
   className?: string;
   style?: CSSProperties;
   empty?: ReactNode;
@@ -46,12 +48,35 @@ export function VirtualList({
   pinnedIndex = -1,
   overscan = 8,
   handle,
+  scrollParentRef,
   className,
   style,
   empty,
   renderItem,
 }: VirtualListProps) {
   const scrollElRef = useRef<HTMLDivElement>(null);
+  const [parentViewport, setParentViewport] = useState<{ node: HTMLElement; offset: number } | null>(null);
+
+  const measureParent = useCallback(() => {
+    const parent = scrollParentRef?.current;
+    const list = scrollElRef.current;
+    if (!parent || !list) return;
+    const offset = list.getBoundingClientRect().top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop;
+    setParentViewport(prev => prev?.node === parent && prev.offset === offset ? prev : { node: parent, offset });
+  }, [scrollParentRef]);
+  // Content before the list can move it without resizing the list or the scrolling ancestor.
+  useEffect(measureParent);
+  useEffect(() => {
+    const parent = scrollParentRef?.current;
+    const list = scrollElRef.current;
+    if (!parent || !list || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureParent);
+    observer.observe(parent);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measureParent, scrollParentRef]);
+
+  const scrollMargin = scrollParentRef ? parentViewport?.offset ?? 0 : 0;
 
   const rangeExtractor = useCallback(
     (range: Parameters<typeof defaultRangeExtractor>[0]) => {
@@ -66,7 +91,8 @@ export function VirtualList({
 
   const virtualizer = useVirtualizer({
     count,
-    getScrollElement: () => scrollElRef.current,
+    getScrollElement: () => scrollParentRef ? parentViewport?.node ?? null : scrollElRef.current,
+    scrollMargin,
     estimateSize: () => rowHeight,
     getItemKey: getKey,
     rangeExtractor,
@@ -96,16 +122,19 @@ export function VirtualList({
       }
     },
     scrollToTop: () => {
-      if (scrollElRef.current) scrollElRef.current.scrollTop = 0;
+      if (scrollParentRef && parentViewport) parentViewport.node.scrollTop = scrollMargin;
+      else if (scrollElRef.current) scrollElRef.current.scrollTop = 0;
     },
-  }), [count, virtualizer]);
+  }), [count, parentViewport, scrollMargin, scrollParentRef, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
   // eslint-disable-next-line shadcn/no-inline-styles -- horizontal inset matching virtualizer paddingStart/paddingEnd
   const scrollStyle = padding > 0 ? { ...style, paddingLeft: padding, paddingRight: padding } : style;
 
   return (
-    <div ref={scrollElRef} style={scrollStyle} className={cn('scrollbar-panel min-h-0 flex-1 overflow-y-auto', className)}>
+    <div ref={scrollElRef} style={scrollStyle} className={cn(
+      scrollParentRef ? 'shrink-0' : 'scrollbar-panel min-h-0 flex-1 overflow-y-auto', className,
+    )}>
       {count === 0 ? empty : (
         <div
           className="relative w-full"
@@ -115,7 +144,7 @@ export function VirtualList({
           {items.map(vRow => renderItem({
             index: vRow.index,
             key: String(vRow.key),
-            start: vRow.start,
+            start: vRow.start - scrollMargin,
             size: vRow.size,
           }))}
         </div>

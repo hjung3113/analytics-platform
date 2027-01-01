@@ -15,7 +15,7 @@ import {
 } from './highlightSearch';
 import { MCC_MESSAGES } from './messages';
 import {
-  chosenBlockHeight, chosenBlockWantedHeight, PICKER_RESULTS_MAX_HEIGHT, PICKER_RESULTS_MIN_HEIGHT, PICKER_ROW_HEIGHT,
+  chosenBlockHeight, chosenBlockWantedHeight, PICKER_CHOSEN_PADDING, PICKER_RESULTS_MAX_HEIGHT, PICKER_RESULTS_MIN_HEIGHT, PICKER_ROW_HEIGHT,
 } from './pickerLayout';
 
 const SPLIT = /[,，\r\n]+/;
@@ -105,11 +105,10 @@ function OptionRow({
 }
 
 export function useCandidateBrowser({
-  text, pickerOpen, room, candidates, lines, waferDenied, waferVisitsStatus, chosenBar,
+  text, room, candidates, lines, waferDenied, waferVisitsStatus, chosenBar,
   onAddMany, onAddChosenBarTarget, onRemove, onRemoveMany,
 }: {
   text: string;
-  pickerOpen: boolean;
   room: number;
   candidates: readonly HighlightCandidate[];
   lines: readonly HighlightLineView[];
@@ -131,15 +130,13 @@ export function useCandidateBrowser({
   const chosenBarLinksLoading = chosenBar?.linksLoading ?? false;
   const chosenBarTargets = useMemo(() => chosenBar?.targets ?? [], [chosenBar]);
 
-  // Compute chosen-bar block height once per opening and chosen bar, without regard to messages (C7 / C16).
+  // The mounted window and chosen bar own the block height, independently of notices (C7 / C16).
   const initialChosenHeight = chosenBlockHeight(room, chosenBlockWantedHeight(chosenBarTargets.length, chosenBarLinksLoading));
-  const [latchedChosen, setLatchedChosen] = useState<{ open: boolean; barId: string | null; height: number }>(() => ({
-    open: pickerOpen, barId: chosenBarId, height: initialChosenHeight,
+  const [latchedChosen, setLatchedChosen] = useState(() => ({
+    barId: chosenBarId, height: initialChosenHeight,
   }));
-  if (pickerOpen && (!latchedChosen.open || latchedChosen.barId !== chosenBarId)) {
-    setLatchedChosen({ open: true, barId: chosenBarId, height: initialChosenHeight });
-  } else if (!pickerOpen && latchedChosen.open) {
-    setLatchedChosen(prev => ({ ...prev, open: false }));
+  if (latchedChosen.barId !== chosenBarId) {
+    setLatchedChosen({ barId: chosenBarId, height: initialChosenHeight });
   }
 
   const availableKinds = waferDenied ? BAR_ONLY_KINDS : HIGHLIGHT_KINDS;
@@ -300,23 +297,22 @@ export function useCandidateBrowser({
     describeRow('candidate', navIndex - candOffset)?.onToggle();
   }, [chosenCount, describeRow, showSelectAll, toggleSelectAll, candOffset]);
 
-  const handleListKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>, { isOpen, openList }: { isOpen: boolean; openList: () => void }) => {
+  const handleListKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (!isOpen) { openList(); return; }
       if (totalNavRows === 0) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
       const next = clampedActive < 0 ? (step > 0 ? 0 : totalNavRows - 1) : (clampedActive + step + totalNavRows) % totalNavRows;
       setActiveIndex(next);
       return;
     }
-    if (event.key === ' ' && isOpen && clampedActive >= 0) {
+    if (event.key === ' ' && clampedActive >= 0) {
       event.preventDefault();
       activateNavIndex(clampedActive);
       return;
     }
-    if (event.key === 'Enter' && isOpen) {
+    if (event.key === 'Enter') {
       event.preventDefault();
       if (activeKey !== null) {
         if (clampedActive >= 0) activateNavIndex(clampedActive);
@@ -356,10 +352,11 @@ function revealInContainer(container: HTMLElement | null, target: HTMLElement) {
 }
 
 export function HighlightCandidateBrowser({
-  model, surfaceRef, className, footer,
+  model, surfaceRef, sharedScroll, className, footer,
 }: {
   model: CandidateBrowserModel;
-  surfaceRef?: RefObject<HTMLDivElement | null>;
+  surfaceRef: RefObject<HTMLElement | null>;
+  sharedScroll: boolean;
   className?: string;
   footer?: ReactNode;
 }) {
@@ -377,20 +374,20 @@ export function HighlightCandidateBrowser({
 
   // C13: one picker-owned scroll controller for both active-row reveal and query/kind reset (never scrolls ancestors outside the picker).
   const movePickerScroll = useCallback((action: { kind: 'top' } | { kind: 'reveal'; id: string; candidateIndex: number }) => {
-    const surface = surfaceRef?.current ?? null;
+    const surface = surfaceRef.current;
     if (action.kind === 'top') {
       if (surface) surface.scrollTop = 0;
-      virtualListRef.current?.scrollToTop();
+      if (!sharedScroll) virtualListRef.current?.scrollToTop();
       return;
     }
-    if (action.candidateIndex >= 0) {
+    if (!sharedScroll && action.candidateIndex >= 0) {
       virtualListRef.current?.scrollToIndex(action.candidateIndex, { align: 'auto' });
     }
     const row = document.getElementById(action.id);
     if (!row) return;
-    if (chosenListRef.current?.contains(row)) revealInContainer(chosenListRef.current, row);
+    if (!sharedScroll && chosenListRef.current?.contains(row)) revealInContainer(chosenListRef.current, row);
     revealInContainer(surface, row);
-  }, [surfaceRef]);
+  }, [sharedScroll, surfaceRef]);
 
   useLayoutEffect(() => {
     if (!model.activeDescendantId) return;
@@ -410,7 +407,7 @@ export function HighlightCandidateBrowser({
   const emptyListText = model.emptyReason === 'missing'
     ? m('highlightNoCandidates')
     : model.emptyReason === 'loading'
-      ? m('highlightVisitsLoading')
+      ? null
       : notCheckedNames
         ? m('highlightNotChecked', { names: notCheckedNames })
         : m('waferVisitsFailed');
@@ -430,11 +427,14 @@ export function HighlightCandidateBrowser({
     </span>;
   };
 
+  const chosenHeight = sharedScroll
+    ? Math.max(model.chosenHeight, chosenCount * PICKER_ROW_HEIGHT + PICKER_CHOSEN_PADDING + 1)
+    : model.chosenHeight;
   return <div className={cn('relative flex flex-1 flex-col', className)}>
     {!model.isMultiPaste && (
       <div
         // eslint-disable-next-line shadcn/no-inline-styles -- aligned directly below the chosen-bar block
-        style={model.showChosenBarBlock ? { top: model.chosenHeight } : undefined}
+        style={model.showChosenBarBlock ? { top: chosenHeight } : undefined}
         className={cn('@container/kinds flex h-10 shrink-0 items-center border-b border-border-subtle bg-surface-card px-1', model.showChosenBarBlock && 'absolute inset-x-0 z-10')}
       >
         <ToggleGroup
@@ -468,8 +468,8 @@ export function HighlightCandidateBrowser({
             ref={chosenListRef}
             role="group" aria-label={m('highlightChosenBarNames')} data-chosen-bar-targets=""
             // eslint-disable-next-line shadcn/no-inline-styles -- latched chosen-bar block height (C7 / C16)
-            style={{ height: model.chosenHeight }}
-            className="scrollbar-panel shrink-0 overflow-y-auto border-b border-border-subtle p-1"
+            style={{ height: chosenHeight }}
+            className={cn('shrink-0 border-b border-border-subtle p-1', !sharedScroll && 'scrollbar-panel overflow-y-auto')}
           >
             {model.chosenBarTargets.map((_, i) => {
               const row = model.describeRow('chosen', i);
@@ -503,9 +503,11 @@ export function HighlightCandidateBrowser({
       <VirtualList
         count={model.displayed.length} getKey={getKey} rowHeight={PICKER_ROW_HEIGHT} padding={4}
         pinnedIndex={model.activeCandidateIndex} overscan={8} handle={virtualListRef}
-        // eslint-disable-next-line shadcn/no-inline-styles -- results keep at least 1.5 rows and cap at 288px
-        style={{ minHeight: PICKER_RESULTS_MIN_HEIGHT, maxHeight: PICKER_RESULTS_MAX_HEIGHT }}
-        empty={<p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
+        scrollParentRef={sharedScroll ? surfaceRef : undefined}
+        style={sharedScroll || (model.displayed.length === 0 && emptyListText === null) ? undefined
+          // eslint-disable-next-line shadcn/no-inline-styles -- results keep at least 1.5 rows and cap at 288px
+          : { minHeight: PICKER_RESULTS_MIN_HEIGHT, maxHeight: PICKER_RESULTS_MAX_HEIGHT }}
+        empty={emptyListText && <p className="px-2 py-3 text-xs text-text-muted">{emptyListText}</p>}
         renderItem={vRow => {
           const row = model.describeRow('candidate', vRow.index);
           if (!row) return null;

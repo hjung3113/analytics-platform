@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CircleGauge } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { preloadWorkspaceEngines } from '@ap/components';
+import { preloadWorkspaceEngines, useTimelineView } from '@ap/components';
 import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -15,6 +15,8 @@ import { MCC_PERMISSION } from '../permission';
 import { manifests } from '../index';
 import * as summaryModule from '../summary';
 import MccPage from '../MccPage';
+import { EMPTY_HIGHLIGHT_DRAFT, HighlightWindow } from '../HighlightWindow';
+import { PICKER_ROW_HEIGHT } from '../pickerLayout';
 
 const FROM = '2026-09-25T09:00:00';
 const SHORT_TO = '2026-09-25T09:10:00';
@@ -236,7 +238,7 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows().map(row => row.dataset.rule)).toEqual(['Module PM1']);
   });
 
-  it('1: opens under search field without empty guide, Escape closes list then window, and reopens with lines closed', async () => {
+  it('1: opens under search without an empty guide, closes on empty Escape and reopens with candidates', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
 
@@ -253,24 +255,87 @@ describe('MCC name picker (#4922)', () => {
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(listbox()).toBeTruthy();
 
-    // First Escape closes the listbox, window stays open, focus stays on search field.
     key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
-    expect(floatingWindow()).toBeTruthy();
-    expect(document.activeElement).toBe(searchInput());
+    expect(Boolean(floatingWindow())).toBe(false);
+    expect(document.activeElement === highlightTrigger()).toBe(true);
 
-    // Second Escape closes the window.
-    key(searchInput()!, 'Escape');
-    await wait(() => expect(floatingWindow()).toBeNull());
-
-    // Reopen with lines already present (and no chosen bar) -> picker stays closed until opened.
     act(() => { highlightTrigger()?.click(); });
-    await wait(() => expect(floatingWindow()).toBeTruthy());
-    expect(listbox()).toBeNull();
-
-    // ArrowDown opens it.
-    key(searchInput()!, 'ArrowDown');
     await wait(() => expect(listbox()).toBeTruthy());
+    expect(ruleRows()).toHaveLength(1);
+    expect(document.activeElement === searchInput()).toBe(true);
+    key(searchInput()!, 'ArrowDown');
+    expect(searchInput()?.getAttribute('aria-activedescendant')).toBeTruthy();
+  });
+
+  it('keeps candidates and line positions through nested row controls and keyboard exit via the title', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+    setInputValue(searchInput()!, 'VTM1');
+    act(() => { options().find(option => option.textContent?.includes('VTM1') && option.hasAttribute('data-candidate-value'))?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    const picker = listbox();
+    const row = ruleRows()[0]!;
+    const color = row.querySelector<HTMLButtonElement>('button[aria-label$="색 바꾸기"]')!;
+    act(() => { color.click(); });
+    await wait(() => expect(document.querySelector('[role="dialog"][aria-label*="Module VTM1"]')).toBeTruthy());
+    expect(listbox() === picker).toBe(true);
+    expect(ruleRows()[0] === row).toBe(true);
+    key(document.activeElement!, 'Escape');
+    expect(searchInput()?.value).toBe('VTM1');
+    expect(color.getAttribute('aria-expanded')).toBe('false');
+    act(() => { color.click(); });
+    await wait(() => expect(color.getAttribute('aria-expanded')).toBe('true'));
+    const swatch = document.querySelector<HTMLButtonElement>('[role="dialog"] button[role="radio"][aria-checked="false"]')!;
+    act(() => { swatch.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })); swatch.click(); });
+    expect(color.getAttribute('aria-expanded')).toBe('false');
+    expect(listbox() === picker).toBe(true);
+    expect(ruleRows()[0] === row).toBe(true);
+
+    const more = row.querySelector<HTMLButtonElement>('button[aria-label$="더 보기"]')!;
+    key(more, 'ArrowDown');
+    await wait(() => expect(document.querySelector('[role="menuitem"]')).toBeTruthy());
+    expect(listbox() === picker).toBe(true);
+    key(document.activeElement!, 'Escape');
+    expect(searchInput()?.value).toBe('VTM1');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(ruleRows()[0] === row).toBe(true);
+
+    act(() => { searchInput()?.focus(); });
+    for (let i = 0; i < 12 && floatingWindow()?.contains(document.activeElement); i++) pressTab(true);
+    expect(floatingWindow()?.contains(document.activeElement)).toBe(false);
+    expect(listbox() === picker).toBe(true);
+    act(() => { highlightTrigger()?.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    expect(listbox() === picker).toBe(true);
+  });
+
+  it('uses the window view for both button and keyboard undo', async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const owner = new AbortController();
+    function WindowWithSteps() {
+      const view = useTimelineView();
+      return <HighlightWindow area={{ left: 0, top: 0, width: 800, height: 480 }}
+        geometry={{ x: 0, y: 0, width: 320, height: 360 }} onGeometryChange={vi.fn()} onClose={vi.fn()}
+        view={view} draft={EMPTY_HIGHLIGHT_DRAFT} onDraftChange={vi.fn()} lines={[]} grey={false}
+        candidates={[]} namesKnown waferDenied={false} waferVisitsStatus="ready" chosenBar={null} notices={[]}
+        onAddMany={vi.fn()} onAddChosenBarTarget={vi.fn()} onMove={vi.fn()} onRecolor={vi.fn()} onSetOff={vi.fn()}
+        onRemove={vi.fn()} onRemoveMany={vi.fn()} onSetGrey={vi.fn()} onStep={vi.fn()}
+        onFocusedSearch={() => {
+          view.recordUndo?.(first, owner.signal);
+          view.recordUndo?.(second, owner.signal);
+        }} />;
+    }
+    act(() => root.render(<I18nProvider><WindowWithSteps /></I18nProvider>));
+    const undo = floatingWindow()!.querySelector<HTMLButtonElement>('button[aria-label="보기 되돌리기"]')!;
+    expect(undo.getAttribute('aria-disabled')).toBe('false');
+    act(() => { undo.click(); });
+    expect(second).toHaveBeenCalledOnce();
+    key(searchInput()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    expect(first).toHaveBeenCalledOnce();
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+    owner.abort();
   });
 
   it('2: shows reading state (never 0) for Lot/wafer while visits load, and hides Lot/wafer kinds when wafer access is denied', async () => {
@@ -292,6 +357,9 @@ describe('MCC name picker (#4922)', () => {
     expect(waferRadio.textContent).not.toMatch(/wafer\s*0$/);
     expect(lotRadio.textContent).toContain('읽는 중');
     expect(waferRadio.textContent).toContain('읽는 중');
+
+    setInputValue(searchInput()!, 'NO_SUCH_NAME');
+    expect(listbox()?.closest('[data-picker-dropdown]')?.textContent?.match(/wafer 방문 목록 읽는 중/g)).toHaveLength(1);
 
     // Deny wafer access -> Lot and wafer kinds disappear completely.
     act(() => { resolveVisits?.(answer('forbidden')); });
@@ -363,9 +431,8 @@ describe('MCC name picker (#4922)', () => {
     await wait(() => expect(ruleRows()).toHaveLength(0));
 
     // One Ctrl+Z (after clearing text so window undo triggers) restores all 3 lines at once!
-    setInputValue(searchInput()!, '');
     key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
+    expect(searchInput()?.value).toBe('');
     key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
     await wait(() => expect(ruleRows()).toHaveLength(3));
 
@@ -374,8 +441,6 @@ describe('MCC name picker (#4922)', () => {
     await wait(() => expect(ruleRows()).toHaveLength(0));
 
     // Keyboard: ArrowDown activates first option, Space toggles it; without active option, Space is not prevented.
-    key(searchInput()!, 'ArrowDown');
-    await wait(() => expect(listbox()).toBeTruthy());
     const spaceFree = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
     act(() => { searchInput()!.dispatchEvent(spaceFree); });
     expect(spaceFree.defaultPrevented).toBe(false);
@@ -454,12 +519,13 @@ describe('MCC name picker (#4922)', () => {
     const firstActiveEl = document.getElementById(firstActiveId!);
     expect(firstActiveEl?.closest('[data-chosen-bar-targets]')).toBeTruthy();
 
-    // C1: Tab from field -> kind radio group (keeping list open), then Tab out closes list.
+    // Tab reaches the kind group and can leave without moving the list.
     pressTab();
     expect(kindRadios().includes(document.activeElement as HTMLElement)).toBe(true);
     expect(listbox()).toBeTruthy();
     pressTab();
-    await wait(() => expect(listbox()).toBeNull());
+    expect(kindRadios().includes(document.activeElement as HTMLElement)).toBe(false);
+    expect(listbox()).toBeTruthy();
   });
 
   it('C2 & C12: checked = painted (off line turns on in place, sets nav start for offscreen chosen bar, bulk select handles mixed/off in one undo)', async () => {
@@ -487,15 +553,11 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows()[0]?.textContent).toMatch(/1\/\d+/);
 
     // Turn the line off in the highlight window.
-    key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
     const eyeBtn = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')!;
     act(() => { eyeBtn.click(); });
     await wait(() => expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐'));
 
-    // Reopen picker: off line must appear UNCHECKED (aria-selected="false") in chosen-bar block!
-    act(() => { searchInput()!.click(); });
-    await wait(() => expect(listbox()).toBeTruthy());
+    // The off line appears unchecked in the chosen-bar block.
     expect(chosenOpts()[0]?.getAttribute('aria-selected')).toBe('false');
 
     // Activating the off line via keyboard (ArrowDown + Enter) turns it ON in place (still 1 line, not removed, keeps nav start).
@@ -519,9 +581,8 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows().every(r => !r.getAttribute('aria-label')?.includes('꺼짐'))).toBe(true);
 
     // One undo reverts both turning VTM1 on and adding PM1.
-    setInputValue(searchInput()!, '');
     key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
+    expect(searchInput()?.value).toBe('');
     key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
     await wait(() => expect(ruleRows()).toHaveLength(1));
     expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐');
@@ -542,7 +603,7 @@ describe('MCC name picker (#4922)', () => {
     expect(surface?.contains(alertEl)).toBe(true);
   });
 
-  it('C4: Escape during IME composition keeps picker/text open; then two Escapes close list then window even with text', async () => {
+  it('C4: IME gets Escape first, then Escape clears search and closes the window', async () => {
     load(defaultQuery());
     await wait(() => expect(drawn()).toBe(true));
     act(() => { highlightTrigger()?.click(); });
@@ -560,14 +621,15 @@ describe('MCC name picker (#4922)', () => {
     expect(listbox()).toBeTruthy();
     expect(searchInput()?.value).toBe('VTM');
 
-    // First ordinary Escape closes list, keeps text and focus.
+    const picker = listbox();
+    // Ordinary Escape clears the text and keeps the list and focus.
     key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
+    expect(listbox() === picker).toBe(true);
     expect(floatingWindow()).toBeTruthy();
-    expect(searchInput()?.value).toBe('VTM');
+    expect(searchInput()?.value).toBe('');
     expect(document.activeElement).toBe(searchInput());
 
-    // Second ordinary Escape closes window even with text in field.
+    // Escape on empty search closes the window.
     key(searchInput()!, 'Escape');
     await wait(() => expect(floatingWindow()).toBeNull());
   });
@@ -723,7 +785,7 @@ describe('MCC name picker (#4922)', () => {
     expect(ruleRows()[0]?.textContent).toContain('웨이퍼_201');
   });
 
-  it('C2: offscreen chosen bar with failed links shows reason and 다시 in picker messages, retries on click and reopen, and records nav start', async () => {
+  it('C2: offscreen chosen bar with failed links shows reason and 다시 in picker messages, retries on click and window reopen, and records nav start', async () => {
     let linkAttempts = 0;
     let failLinks = true;
     // Give the timeline plot and overview real dimensions so Ctrl+Wheel zoom and Shift+Wheel pan actually move the visible time window.
@@ -811,7 +873,7 @@ describe('MCC name picker (#4922)', () => {
     // No dummy disabled wafer/Lot rows inside chosen-bar block.
     expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]')).toHaveLength(2);
 
-    // Clicking «다시» retries the failed link read; while still failing, closing and reopening picker asks again.
+    // Clicking «다시» retries the read. Reopening the window asks again after a failure.
     const attemptsBeforeClick = linkAttempts;
     act(() => { retryBtn!.click(); });
     await wait(() => expect(linkAttempts).toBeGreaterThan(attemptsBeforeClick));
@@ -820,8 +882,8 @@ describe('MCC name picker (#4922)', () => {
     const attemptsBeforeReopen = linkAttempts;
     failLinks = false;
     key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
-    act(() => { searchInput()!.click(); });
+    await wait(() => expect(floatingWindow()).toBeNull());
+    act(() => { highlightTrigger()?.click(); });
     await wait(() => expect(linkAttempts).toBeGreaterThan(attemptsBeforeReopen));
     await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length).toBeGreaterThanOrEqual(4));
 
@@ -836,8 +898,6 @@ describe('MCC name picker (#4922)', () => {
     // uncheck Module VTM1, clear selection with Escape on timeline, focus vtm-only without selecting, and trigger highlight via Shift+F10.
     act(() => { chosenVtm.click(); });
     await wait(() => expect(ruleRows()).toHaveLength(0));
-    key(searchInput()!, 'Escape');
-    await wait(() => expect(listbox()).toBeNull());
 
     act(() => { timeline.focus(); });
     key(timeline, 'Escape'); // deselect bar
@@ -886,13 +946,60 @@ describe('MCC name picker (#4922)', () => {
     act(() => { titleBar.focus(); });
     for (let i = 0; i < 6; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
     for (let i = 0; i < 8; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
-    act(() => { searchInput()!.click(); });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
     const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
     const maxH = Number.parseFloat(dropdown.style.maxHeight);
     expect(maxH).toBeLessThan(140);
     expect(dropdown.className).toContain('overflow-y-auto');
+  });
+
+  it('keeps a candidate and link recovery reachable in the shared 160 px dock body', async () => {
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { observers.set(target, this.callback); }
+      unobserve() {}
+      disconnect() {}
+    });
+    load(async req => {
+      if (req.endpoint === 'mcc.waferLinks') return answer('error');
+      if (req.endpoint === 'mcc.waferVisits') return new Promise(() => {});
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeTruthy());
+
+    const chart = floatingWindow()!.parentElement!.parentElement!;
+    const resize = observers.get(chart)!;
+    expect(resize).toBeTypeOf('function');
+    act(() => {
+      resize([{
+        target: chart, contentRect: new DOMRect(0, 0, 260, 160),
+        borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+      }], {} as ResizeObserver);
+    });
+    expect(floatingWindow()?.getAttribute('data-floating-mode')).toBe('fill');
+    const picker = floatingWindow()!.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const body = picker.closest('section[aria-label]')!;
+    const candidate = options().find(option => option.textContent?.includes('Module VTM1'))!;
+    expect(Boolean(candidate)).toBe(true);
+    expect(picker.style.maxHeight ? Number.parseFloat(picker.style.maxHeight) : 160 - 40).toBeGreaterThanOrEqual(PICKER_ROW_HEIGHT);
+    expect(candidate.closest('.overflow-y-auto') === body).toBe(true);
+    const retry = picker.querySelector<HTMLButtonElement>('[data-picker-messages] button')!;
+    expect(retry.textContent).toContain('다시 읽기');
+    expect(retry.closest('.overflow-y-auto') === body).toBe(true);
+    act(() => { candidate.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.closest('.overflow-y-auto') === body).toBe(true);
+    setInputValue(searchInput()!, 'NO_SUCH_NAME');
+    expect(retry.isConnected).toBe(true);
+    expect(picker.textContent?.match(/wafer 방문 목록 읽는 중/g)).toHaveLength(1);
   });
 
   it('C14 & C15: real deferred denial clears active chosen wafer row, moves focus from disappeared kind radio to search input, and never steals moved focus', async () => {
@@ -1058,7 +1165,7 @@ describe('MCC name picker (#4922)', () => {
     expect(document.activeElement).toBe(closeBtn);
 
     act(() => { resolveSecondLinks?.(answer('forbidden')); });
-    await wait(() => expect(kindRadios()).toHaveLength(0)); // picker closed when focus moved to close button
+    await wait(() => expect(kindRadios()).toHaveLength(2));
     expect(document.activeElement).toBe(closeBtn);
   });
 
@@ -1129,7 +1236,7 @@ describe('MCC name picker (#4922)', () => {
     key(timeline, 'Enter');
     await wait(() => expect(Boolean(failLinks)).toBe(true));
 
-    // Open picker, size window to ~296px and move to lower edge so room is ~184px (chosen=92 before msg, shrinks to 52 after msg).
+    // Resize and move the window before the pending link read fails.
     act(() => { highlightTrigger()?.click(); });
     await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
     const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
@@ -1137,7 +1244,6 @@ describe('MCC name picker (#4922)', () => {
     for (let i = 0; i < 4; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
     for (let i = 0; i < 2; i++) key(titleBar, 'ArrowDown', { altKey: true, shiftKey: true });
     for (let i = 0; i < 12; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
-    act(() => { searchInput()!.click(); });
     await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
 
     const chosenEl = document.querySelector<HTMLElement>('[data-chosen-bar-targets]')!;
@@ -1303,7 +1409,6 @@ describe('MCC name picker (#4922)', () => {
     for (let i = 0; i < 8; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
     for (let i = 0; i < 8; i++) key(titleBar, 'ArrowLeft', { altKey: true, shiftKey: true });
     for (let i = 0; i < 12; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
-    act(() => { searchInput()!.click(); });
     await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
 
     const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;

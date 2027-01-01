@@ -141,7 +141,12 @@ it('keeps the VOC list address and filter when the page opens the shell composer
   </PlatformProvider></I18nProvider>);
   const opener = await screen.findByRole('button', { name: 'VOC 남기기' });
   fireEvent.click(opener);
-  expect(openFrom).toHaveBeenCalledWith(opener, expect.any(Function));
+  expect(openFrom.mock.calls[0]?.[0] === opener).toBe(true);
+  const screenInput = openFrom.mock.calls[0]?.[1];
+  expect(screenInput?.page).toContainEqual(['q', 'chart']);
+  expect(Object.keys(screenInput).sort()).toEqual(['absoluteUrl', 'global', 'page', 'platformScreen', 'registry', 'route']);
+  fireEvent.click(opener);
+  expect(openFrom.mock.calls[1]?.[1] === screenInput).toBe(false);
   expect(window.location.pathname).toBe('/voc');
   expect(search().get('q')).toBe('chart');
 });

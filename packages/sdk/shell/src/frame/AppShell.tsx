@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { recordPlace, sidePlace, registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform, type Place } from '@ap/kernel/host';
-import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, VocComposeActionContext, useCollapsePreference } from '@ap/components';
+import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, VocComposeActionContext, useCollapsePreference, type VocComposeScreen } from '@ap/components';
 import { cn, useFocusHome, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -169,8 +169,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const setCollapsed = useCallback((next: boolean) => { if (beside) setSplitSidebar(!next); else storeCollapsed(next); }, [beside, storeCollapsed]);
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
-  const freezeVoc = useCallback((readScreen: () => HostPlatform = readPlatform) => {
-    const { route, platformScreen, global, page, absoluteUrl, registry } = readScreen();
+  const freezeVoc = useCallback((screen: VocComposeScreen = readPlatform()) => {
+    const { route, platformScreen, global, page, absoluteUrl, registry } = screen;
     return { route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') };
   }, [readPlatform, lang, axes, t]);
   const voc = useVocDrawer(slots.vocCompose, freezeVoc, detail.activation, session, canOpen);
@@ -186,7 +186,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     ? {
       panelId: vocPanelId,
       visible: vocVisible,
-      openFrom: (source: HTMLButtonElement, readScreen: () => HostPlatform) => openVocFrom(source, () => freezeVoc(readScreen)),
+      openFrom: (source: HTMLButtonElement, screen: VocComposeScreen) => openVocFrom(source, () => freezeVoc(screen)),
     }
     : null, [review, vocPanelId, openVocFrom, vocVisible, freezeVoc]);
   useLayoutEffect(() => { setSurfaceVisible(vocVisible); }, [setSurfaceVisible, vocVisible]);

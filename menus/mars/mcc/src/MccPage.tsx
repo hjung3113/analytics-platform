@@ -888,11 +888,9 @@ function MccTimeline({
     }
     if (!highlightPlaced) setHighlightGeometry(computeInitialHighlightGeometry());
     visits.retry?.();
+    if (chosen && !barsChanged && !isWaferDenied) wafer.retryWindow(chosen.chunk.key);
     setFocusHighlightSearch(true);
     setHighlightOpen(true);
-  };
-  const undoFromHighlightWindow = () => {
-    view.undo?.();
   };
   const highlightTrigger = <Button ref={highlightTriggerRef} type="button" size="toolbar" variant="toggle"
     data-highlight-trigger=""
@@ -1075,7 +1073,6 @@ function MccTimeline({
       geometry={highlightGeometry}
       onGeometryChange={next => { setHighlightGeometry(next); setHighlightPlaced(true); }}
       onClose={closeHighlightWindow}
-      onUndo={undoFromHighlightWindow}
       view={view}
       focusSearchOnOpen={focusHighlightSearch}
       onFocusedSearch={() => setFocusHighlightSearch(false)}
@@ -1088,9 +1085,9 @@ function MccTimeline({
       waferDenied={isWaferDenied}
       waferVisitsStatus={visits.status}
       chosenBar={chosenBar}
-      notices={highlightNotices.length > 0 ? highlightNotices
-        : visits.status === 'loading' ? [{ kind: 'reading', text: m('highlightVisitsLoading'), action: null }] : []}
-      onPickerOpen={() => { if (chosen && !barsChanged && !isWaferDenied) wafer.retryWindow(chosen.chunk.key); }}
+      notices={visits.status === 'loading'
+        ? [...highlightNotices, { kind: 'reading', text: m('highlightVisitsLoading'), action: null }]
+        : highlightNotices}
       onAddMany={targets => {
         const result = highlights.addMany(targets);
         if (result.lines[0]) setAskedLineId(result.lines[0].id);

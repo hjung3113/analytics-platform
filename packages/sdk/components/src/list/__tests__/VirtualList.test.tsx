@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { VirtualList } from '../VirtualList';
 
@@ -78,5 +79,33 @@ describe('VirtualList', () => {
     const inner = scroller.firstElementChild as HTMLElement;
     expect(inner.style.height).toBe(`${20 * 28 + 8}px`);
     vi.unstubAllGlobals();
+  });
+
+  it('virtualizes in the ancestor after preceding content and keeps row positions local to the list', () => {
+    const parent = createRef<HTMLDivElement>();
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === parent.current) return new DOMRect(0, 0, 260, 120);
+      return new DOMRect(0, 160 - (parent.current?.scrollTop ?? 0), 260, 2808);
+    });
+    try {
+      const { container } = render(<div ref={parent} className="overflow-y-auto">
+        <div>Header</div>
+        <VirtualList count={100} getKey={index => String(index)} rowHeight={28} padding={4}
+          pinnedIndex={0} overscan={2} scrollParentRef={parent}
+          renderItem={row => <div key={row.key} data-index={row.index} data-start={row.start} />} />
+        <button>Retry</button>
+      </div>);
+      expect(container.querySelector('[data-index="0"]')?.getAttribute('data-start')).toBe('4');
+      expect(container.querySelectorAll('.overflow-y-auto')).toHaveLength(1);
+      act(() => {
+        parent.current!.scrollTop = 160 + 28 * 60;
+        parent.current!.dispatchEvent(new Event('scroll'));
+      });
+      expect(container.querySelector('[data-index="60"]')?.getAttribute('data-start')).toBe(String(4 + 60 * 28));
+      expect(Boolean(container.querySelector('[data-index="0"]'))).toBe(true);
+      expect(container.querySelectorAll('[data-index]').length).toBeLessThan(15);
+    } finally {
+      rect.mockRestore();
+    }
   });
 });

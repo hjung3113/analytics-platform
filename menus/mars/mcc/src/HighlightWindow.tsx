@@ -14,7 +14,7 @@ import { type HighlightTarget } from './barHighlight';
 import { HIGHLIGHT_COLORS, MAX_HIGHLIGHT_LINES, type AddHighlightsResult, type HighlightColor } from './highlightList';
 import { type HighlightLineView, type WaferProblem } from './highlightLineView';
 import { HIGHLIGHT_WINDOW_MIN, type HighlightCandidate } from './highlightSearch';
-import { PICKER_RESERVED_HEIGHT } from './pickerLayout';
+import { PICKER_BORDER_PX, PICKER_RESERVED_HEIGHT, PICKER_ROW_HEIGHT } from './pickerLayout';
 import {
   HighlightCandidateBrowser, piecesOf, useCandidateBrowser,
   type ChosenBarHighlightInfo, type WaferVisitsReadStatus,
@@ -57,7 +57,6 @@ export type HighlightWindowProps = {
   geometry: FloatingGeometry;
   onGeometryChange: (next: FloatingGeometry) => void;
   onClose: () => void;
-  onUndo: () => void;
   view: TimelineView;
   focusSearchOnOpen?: boolean;
   onFocusedSearch?: () => void;
@@ -72,7 +71,6 @@ export type HighlightWindowProps = {
   waferVisitsStatus: WaferVisitsReadStatus;
   chosenBar: ChosenBarHighlightInfo | null;
   notices: readonly HighlightNotice[];
-  onPickerOpen?: () => void;
   onAddMany: (targets: readonly HighlightTarget[]) => AddHighlightsResult;
   onAddChosenBarTarget: (target: HighlightTarget) => AddHighlightsResult;
   onMove: (id: string, beforeId: string | null) => void;
@@ -128,17 +126,16 @@ function ColorChoice({
 
 export function HighlightWindow(props: HighlightWindowProps) {
   const {
-    area, geometry, onGeometryChange, onClose, onUndo, view, focusSearchOnOpen = true, onFocusedSearch,
+    area, geometry, onGeometryChange, onClose, view, focusSearchOnOpen = true, onFocusedSearch,
     draft, onDraftChange, lines, grey, candidates, namesKnown, waferDenied, waferVisitsStatus,
-    chosenBar, notices, onPickerOpen,
+    chosenBar, notices,
     onAddMany, onAddChosenBarTarget, onMove, onRecolor, onSetOff, onRemove, onRemoveMany, onSetGrey, onStep,
   } = props;
   const m = useMessages(MCC_MESSAGES);
   const { lang, t } = useI18n();
   const canUndo = useTimelineCanUndo(view);
   const titleId = useId();
-  const windowBoxRef = useRef<HTMLDivElement>(null);
-  const undoRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLElement>(null);
   const pickerFocusHome = useFocusHome<HTMLDivElement>();
   const pickerSurfaceRef = pickerFocusHome.ref;
   const pickerDropdownRef = useRef<HTMLDivElement>(null);
@@ -147,19 +144,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
   const ime = useImeEnterGuard();
   const composingRef = useRef(false);
   const ignoreComposingEscapeClear = useRef(false);
-  const [pickerOpen, setPickerOpen] = useState(() => lines.length === 0 || (chosenBar?.targets.length ?? 0) > 0);
   const [movedNotice, setMovedNotice] = useState<{ readonly id: string; readonly position: number; readonly orderKey: string } | null>(null);
   const recoverFocusAfterUndo = useRef(false);
   const focusedRow = useRef<{ readonly id: string; readonly element: HTMLElement } | null>(null);
   const removal = useRowRemoval(searchInputRef);
-  const wasPickerOpen = useRef(false);
-
-  // C2: opening the picker asks again for the chosen bar's window, just like opening the bar menu.
-  useEffect(() => {
-    const justOpened = pickerOpen && !wasPickerOpen.current;
-    wasPickerOpen.current = pickerOpen;
-    if (justOpened) onPickerOpen?.();
-  }, [pickerOpen, onPickerOpen]);
 
   const mode = area.width > 0 && area.height > 0 && !fitsArea(area, HIGHLIGHT_WINDOW_MIN) ? 'fill' : 'window';
   const windowHeight = mode === 'fill' ? area.height : area.height > 0
@@ -171,7 +159,6 @@ export function HighlightWindow(props: HighlightWindowProps) {
 
   const browser = useCandidateBrowser({
     text: draft.text,
-    pickerOpen,
     room: chosenRoom,
     candidates,
     lines,
@@ -183,28 +170,21 @@ export function HighlightWindow(props: HighlightWindowProps) {
     onRemove,
     onRemoveMany,
   });
-  const pickerHeight = Math.max(0, Math.min(
+  // A shorter body can't afford two scroll areas. Use the whole body as the viewport.
+  const pickerHeight = Math.min(
     windowHeight - NON_PICKER_HEIGHT_PX,
     Math.max(PICKER_MAX_HEIGHT_PX, browser.chosenHeight + PICKER_RESERVED_HEIGHT),
-  ));
-
-  const closePicker = useCallback(() => {
-    setPickerOpen(false);
+  );
+  const scrollBody = pickerHeight < PICKER_ROW_HEIGHT + PICKER_BORDER_PX;
+  const focusSearch = useCallback(() => {
+    searchInputRef.current?.focus({ preventScroll: true });
+    if (scrollBody && bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [scrollBody]);
+  const changeSearch = (text: string) => {
+    onDraftChange({ text });
     browser.setActiveIndex(-1);
-  }, [browser]);
-
-  const keepsPickerOpen = useCallback((target: EventTarget | null) =>
-    target instanceof Node && (pickerSurfaceRef.current?.contains(target) || listRef.current?.contains(target) || undoRef.current?.contains(target)), [pickerSurfaceRef]);
-
-  // Candidate and selected rows share the window body. A press on a selected row must not move it.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!keepsPickerOpen(event.target)) closePicker();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [pickerOpen, closePicker, keepsPickerOpen]);
+    browser.clearLimitAlert();
+  };
 
   useEffect(() => {
     if (!focusSearchOnOpen) return;
@@ -252,7 +232,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
       if (isFocusUnclaimed(document)) {
         const first = lines[0];
         if (first) focusRow(first.id);
-        else searchInputRef.current?.focus({ preventScroll: true });
+        else focusSearch();
       }
     }
     const tracked = focusedRow.current;
@@ -267,7 +247,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
       focusedRow.current = null;
       if (lines.some(entry => entry.id === id)) focusRow(id);
     }
-  }, [lines, focusRow]);
+  }, [lines, focusRow, focusSearch]);
 
   const labels = useMemo<FloatingWindowLabels>(() => ({
     titleBar: m('highlightWindowMove'),
@@ -319,6 +299,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
   };
 
   function handleEscape(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented) return;
     if (composingRef.current || event.nativeEvent.isComposing) {
       // Let the IME cancel its composition; prevent SearchInput's built-in Escape clear and window close.
       ignoreComposingEscapeClear.current = true;
@@ -328,9 +309,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
     }
     event.preventDefault();
     event.stopPropagation();
-    if (pickerOpen) {
-      closePicker();
-      searchInputRef.current?.focus({ preventScroll: true });
+    if (draft.text) {
+      changeSearch('');
+      focusSearch();
     } else {
       onClose();
     }
@@ -352,13 +333,11 @@ export function HighlightWindow(props: HighlightWindowProps) {
       event.preventDefault();
       event.stopPropagation();
       recoverFocusAfterUndo.current = true;
-      onUndo();
+      view.undo?.();
       return;
     }
 
-    // Ignore Escape from portaled popovers/menus (e.g. ColorChoice, row DropdownMenu) outside the window DOM.
-    if (event.target instanceof Node && windowBoxRef.current && !windowBoxRef.current.contains(event.target)) return;
-
+    // An open Radix popup or a native drag can consume Escape before it reaches here.
     if (event.key === 'Escape') {
       handleEscape(event);
     }
@@ -394,7 +373,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
     </div>
   ) : null;
 
-  return <div ref={windowBoxRef} onKeyDown={handleWindowKeyDown}>
+  return <div onKeyDown={handleWindowKeyDown}>
     <FloatingWindow
       area={area}
       geometry={geometry}
@@ -405,9 +384,9 @@ export function HighlightWindow(props: HighlightWindowProps) {
       titleId={titleId}
       labels={labels}
       actions={<>
-        <Button ref={undoRef} type="button" size="icon-xs" variant="ghost"
+        <Button type="button" size="icon-xs" variant="ghost"
           aria-label={m('highlightUndoView')} title={m('highlightUndoView')} aria-disabled={!canUndo}
-          onClick={() => { if (canUndo) onUndo(); }}>
+          onClick={() => { if (canUndo) view.undo?.(); }}>
           <Undo2 className="size-3.5" aria-hidden />
         </Button>
         <Button type="button" size="icon-xs" variant="ghost" aria-label={t('close')} title={t('close')} onClick={onClose}>
@@ -415,12 +394,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
         </Button>
       </>}
     >
-      <section aria-label={m('highlightPanelLabel')} className="flex h-full min-h-0 flex-col"
-        onBlur={event => {
-          if (!pickerOpen || keepsPickerOpen(event.relatedTarget)) return;
-          if (!event.relatedTarget && (!event.target.isConnected || isFocusUnclaimed(event.currentTarget.ownerDocument))) return;
-          closePicker();
-        }}>
+      <section ref={bodyRef} aria-label={m('highlightPanelLabel')}
+        className={cn('flex h-full min-h-0 flex-col', scrollBody && 'scrollbar-panel overflow-y-auto')}>
         {/* Rule 1 / C18: one persistent picker surface and focus home in the window DOM. */}
         <div
           ref={pickerSurfaceRef}
@@ -430,13 +405,10 @@ export function HighlightWindow(props: HighlightWindowProps) {
           onFocus={event => {
             pickerFocusHome.onFocus(event);
             if (event.target === event.currentTarget && isFocusUnclaimed(event.currentTarget.ownerDocument)) {
-              searchInputRef.current?.focus({ preventScroll: true });
+              focusSearch();
             }
           }}
           onBlur={pickerFocusHome.onBlur}
-          onKeyDown={event => {
-            if (event.key === 'Escape') handleEscape(event);
-          }}
           onCompositionStart={() => {
             composingRef.current = true;
             ime.onCompositionStart();
@@ -453,70 +425,49 @@ export function HighlightWindow(props: HighlightWindowProps) {
             const el = searchInputRef.current;
             const start = el?.selectionStart ?? draft.text.length;
             const end = el?.selectionEnd ?? draft.text.length;
-            const next = `${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`;
-            onDraftChange({ text: next });
-            setPickerOpen(true);
-            browser.setActiveIndex(-1);
-            browser.clearLimitAlert();
+            changeSearch(`${draft.text.slice(0, start)}${joined}${draft.text.slice(end)}`);
           }}
         >
-          <div onPointerDown={() => { setPickerOpen(true); }} onClick={() => { setPickerOpen(true); }}>
-            <SearchInput
-              size="toolbar"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={pickerOpen}
-              aria-controls={pickerOpen ? browser.listId : undefined}
-              aria-activedescendant={pickerOpen ? browser.activeDescendantId : undefined}
-              className="w-full"
-              aria-label={m('highlightSearchLabel')}
-              placeholder={m('highlightSearchLabel')}
-              clearLabel={m('highlightClear')}
-              value={draft.text}
-              inputRef={searchInputRef}
-              onKeyDown={event => {
-                if (event.key === 'Escape') {
-                  handleEscape(event);
-                  return;
-                }
-                if (ime.isComposingEnter(event)) return;
-                browser.handleListKeyDown(event, {
-                  isOpen: pickerOpen,
-                  openList: () => setPickerOpen(true),
-                });
-              }}
-              onValueChange={next => {
-                if (ignoreComposingEscapeClear.current) return;
-                onDraftChange({ text: next });
-                if (next.length > 0) setPickerOpen(true);
-                browser.setActiveIndex(-1);
-                browser.clearLimitAlert();
-              }}
-            />
-          </div>
+          <SearchInput
+            size="toolbar"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded
+            aria-controls={browser.listId}
+            aria-activedescendant={browser.activeDescendantId}
+            className="w-full"
+            aria-label={m('highlightSearchLabel')}
+            placeholder={m('highlightSearchLabel')}
+            clearLabel={m('highlightClear')}
+            value={draft.text}
+            inputRef={searchInputRef}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                handleEscape(event);
+                return;
+              }
+              if (ime.isComposingEnter(event)) return;
+              browser.handleListKeyDown(event);
+            }}
+            onValueChange={next => {
+              if (ignoreComposingEscapeClear.current) return;
+              changeSearch(next);
+            }}
+          />
 
-          {pickerOpen && (
-            <div
-              ref={pickerDropdownRef}
-              data-picker-dropdown=""
-              // eslint-disable-next-line shadcn/no-inline-styles -- space left in the resized window for scrolling candidates
-              style={{ maxHeight: pickerHeight }}
-              className="scrollbar-panel mt-1 flex flex-col overflow-y-auto rounded-md border border-border-subtle bg-surface-card"
-            >
-              <HighlightCandidateBrowser model={browser} surfaceRef={pickerDropdownRef} footer={pickerFooter} />
-            </div>
-          )}
+          <div
+            ref={pickerDropdownRef}
+            data-picker-dropdown=""
+            // eslint-disable-next-line shadcn/no-inline-styles -- space left in the resized window for scrolling candidates
+            style={scrollBody ? undefined : { maxHeight: pickerHeight }}
+            className={cn('mt-1 flex flex-col rounded-md border border-border-subtle bg-surface-card', !scrollBody && 'scrollbar-panel overflow-y-auto')}
+          >
+            <HighlightCandidateBrowser model={browser} surfaceRef={scrollBody ? bodyRef : pickerDropdownRef}
+              sharedScroll={scrollBody} footer={pickerFooter} />
+          </div>
         </div>
 
-        <div className="scrollbar-panel flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {!pickerOpen && notices.map(({ kind, text, action }) => (
-            <div key={kind}
-              className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface-sunken px-3 py-1.5 text-xs text-text-secondary">
-              <span role={kind === 'reading' ? 'status' : undefined} className="min-w-0 break-words">{text}</span>
-              {action && <Button type="button" size="toolbar" variant="outline" className="shrink-0" onClick={action.run}>{action.label}</Button>}
-            </div>
-          ))}
-
+        <div className={cn('flex flex-col', scrollBody ? 'shrink-0' : 'scrollbar-panel min-h-0 flex-1 overflow-y-auto')}>
         <ul ref={listRef} aria-label={m('highlightListLabel')} className="relative isolate flex-1 border-t border-border-subtle"
             onFocus={event => {
               if (!(event.target instanceof HTMLElement)) return;

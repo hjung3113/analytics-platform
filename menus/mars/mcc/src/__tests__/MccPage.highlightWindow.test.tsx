@@ -233,13 +233,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(floatingWindow()?.textContent).toContain('강조');
     expect(document.activeElement).toBe(searchInput());
 
-    // First Escape closes the open picker list; second Escape closes the window and returns focus to trigger
-    act(() => {
-      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    });
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
-    expect(floatingWindow()).toBeTruthy();
-    expect(document.activeElement).toBe(searchInput());
+    // Escape on empty search closes the window and returns focus to the trigger.
     act(() => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
@@ -572,12 +566,13 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     });
     expect(ruleRows()).toHaveLength(2);
 
-    // Escape with candidates open closes ONLY candidates, window stays open
+    // Escape clears the query and keeps the window and candidates.
     expect(document.querySelector('[role="listbox"]')).toBeTruthy();
     act(() => {
       searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(searchInput()?.value).toBe('');
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy();
     expect(floatingWindow()).toBeTruthy();
 
     // Summary refresh keeps window open
@@ -956,7 +951,6 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     const reloadBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Refresh fixture summary');
     act(() => reloadBtn?.click());
     await wait(() => expect(v2VisitsServed && drawn() && Boolean(searchInput())).toBe(true));
-    act(() => { searchInput()?.click(); });
     await wait(() => expect([...document.querySelectorAll('[role="option"]')].some(o => o.textContent?.includes('L400'))).toBe(true));
 
     const waferOptsAfter = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter(o => o.textContent?.includes('W03'));
@@ -1575,7 +1569,7 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     expect(outside.filter(node => node.textContent === '일부 시간의 데이터가 바뀌었습니다.')).toHaveLength(1);
   });
 
-  it('P3: first Escape closes the list keeping text and focus, and the second closes the window even with text', async () => {
+  it('P3: Escape clears search without moving focus, then closes the window', async () => {
     await openStandard();
     act(() => highlightTrigger()?.click());
     await wait(() => expect(searchInput()).toBeTruthy());
@@ -1583,8 +1577,8 @@ describe('MCC highlight window (W-4922-LIST3)', () => {
     await wait(() => expect(document.querySelector('[role="option"]')).toBeTruthy());
     const escape = () => act(() => { searchInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     escape();
-    expect(document.querySelector('[role="option"]')).toBeNull();
-    expect(searchInput()?.value).toBe('W0');
+    expect(document.querySelector('[role="option"]')).toBeTruthy();
+    expect(searchInput()?.value).toBe('');
     expect(document.activeElement).toBe(searchInput());
     escape();
     expect(floatingWindow()).toBeFalsy();
