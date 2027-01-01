@@ -355,7 +355,7 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
       # #519 (ADR-0056): the nine release tarballs, then a clean outside consumer installs them (install, tsc, vite build, CSS classes, vitest).
       # #2658: also on a PR that changes SDK code (classify-changes `sdk`), so a broken kit fails the PR instead of main.
-      # On a push to main the same host-only step runs in Static report, which no other job waits for.
+      # On a push to main the same host-only step runs in Static report, which only the failure summary waits for.
       - &sdk-release-checks
         name: SDK release tarballs and outside consumer
         if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && env.SDK_RELEASE_CHECKS == 'true' && steps.install.outcome == 'success' && (github.event_name == 'push' || success()) }}
@@ -934,7 +934,7 @@ jobs:
     timeout-minutes: 30
     env:
       DOCS_ONLY: ${{ (needs.changes.result == 'success' && needs.changes.outputs.code || '') == 'false' }}
-      # A push to main runs the SDK tarball check here: it needs Docker on x64, and no other job waits for this one (#5083).
+      # A push to main runs the SDK tarball check here: it needs Docker on x64, and only the failure summary waits for this job (#5083).
       SDK_RELEASE_CHECKS: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@v7

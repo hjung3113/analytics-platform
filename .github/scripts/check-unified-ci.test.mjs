@@ -165,12 +165,24 @@ function checkBalancedSdkChecks(yaml) {
     'the push SDK check holds no other job up; its failure fails the main run and its summary');
   const summary = jobs['main-failure-summary'];
   assert.equal(summary.if, "${{ failure() && github.event_name == 'push' }}", 'the summary runs on a failed push');
-  assert.match(summary.steps.find(step => step.env?.FAILED_GATES).env.FAILED_GATES, /static-report=\$\{\{ needs\.static-report\.result \}\}/,
+  const writer = summary.steps.find(step => step.run === 'node .github/scripts/ci-failure-summary.mjs "$RUNNER_TEMP/main-failures"');
+  // The failed job is a dependency: inside the summary job no step has failed.
+  assert.ok(writer && evalStepIf(writer.if, makeStepCtx(summary, { eventName: 'push' })), 'the summary is written on a failed push');
+  assert.match(writer.env.FAILED_GATES, /static-report=\$\{\{ needs\.static-report\.result \}\}/,
     'the summary names the real report result');
   for (const { id, step } of instances(sdkReleaseStep)) {
     const install = jobs[id].steps.findIndex(({ id: stepId }) => stepId === 'install');
     assert.match(jobs[id].steps[install]?.run ?? '', /^pnpm install --frozen-lockfile/, `${id}: the SDK check reads a real install step`);
     assert.ok(install < jobs[id].steps.indexOf(step), `${id}: install precedes the SDK check`);
+    const eventName = id === 'static-report' ? 'push' : 'workflow_dispatch';
+    assert.ok(evalStepIf(jobs[id].steps[install].if, makeStepCtx(jobs[id], { eventName })), `${id}: install runs where the SDK check needs it`);
+    const runs = (options) => {
+      const ctx = makeStepCtx(jobs[id], { eventName, ...options });
+      ctx.env.SDK_RELEASE_CHECKS = 'true';
+      return Boolean(evalStepIf(step.if, ctx));
+    };
+    assert.equal(runs({ installOutcome: 'success', failure: true }), eventName === 'push', `${id}: after another step failed`);
+    for (const installOutcome of ['skipped', 'failure']) assert.equal(runs({ installOutcome, failure: installOutcome === 'failure' }), false, `${id}: install ${installOutcome}`);
   }
   assert.ok(jobs['platform-workspace'].needs.includes('platform-static'), 'required workspace consumes the PR/dispatch SDK result');
   assert.ok(jobs['platform-contracts-e2e'].needs.includes('sdk-upgrade-gate'), 'required E2E consumes the browser and upgrade result');
