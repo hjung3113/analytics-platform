@@ -287,10 +287,16 @@ it('a detached distribution keeps its own chart whatever the trend selects', asy
   const chart = () => screen.getByTestId('hw-overview-distribution');
   const own = () => [screen.queryAllByTestId('hw-overview-distribution').length, screen.queryAllByTestId('hw-motion-distribution').length];
   await waitFor(() => expect(own()).toEqual([1, 0]));
+  const first = chart();
+  // With nothing selected a link change leaves the chart, and the table a person opened in it, where it is.
+  for (const now of ['구간 분포 연결 해제됨', '구간 분포 연결됨']) {
+    fireEvent.click(screen.getByRole('button', { name: now }));
+    await settle();
+    expect(chart()).toBe(first);
+  }
   await holdStart('ArrowRight');
   await waitFor(() => expect(line().getByText(/61회차/)).toBeTruthy());
   expect(own()).toEqual([1, 0]);
-  const first = chart();
   release();
   await settle();
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-20');
