@@ -266,8 +266,8 @@ export const ADMIN_MESSAGES = {
   usageOverviewMenuUsageList: { ko: '메뉴 활용률 목록', en: 'Menu usage list' },
   usageOverviewAllTime: { ko: '전체 기간', en: 'All time' },
   usageOverviewDistinctUsersAreCountedPerSessionUser: {
-    ko: '방문 사용자는 세션 사용자 기준입니다. 비율의 «—»는 기록이 없거나 사용자가 3명 미만인 경우입니다.',
-    en: 'Distinct users are counted per session user. "—" in a rate means no entries or fewer than 3 users.',
+    ko: '방문 사용자는 세션 사용자 기준입니다. 비율의 «—»는 기록이 없거나, 적은 사용자의 이동이 드러날 수 있어 가린 값입니다.',
+    en: 'Distinct users are counted per session user. "—" in a rate means no entries, or hidden because it could reveal the moves of a few users.',
   },
   usageOverviewView: { ko: '{id} 보기', en: 'View {id}' },
   usageOverviewView2: { ko: '보기', en: 'View' },

@@ -255,8 +255,8 @@ describe('UsageOverview next screens (#605)', () => {
   });
 
   it.each([
-    ['ko', '전체 기간', '설명', /«—»는 기록이 없거나 사용자가 3명 미만/],
-    ['en', 'All time', 'Description', /"—" in a rate means no entries or fewer than 3 users/],
+    ['ko', '전체 기간', '설명', /비율의 «—»는 기록이 없거나, 적은 사용자의 이동이 드러날 수 있어 가린 값입니다\./],
+    ['en', 'All time', 'Description', /"—" in a rate means no entries, or hidden because it could reveal the moves of a few users\./],
   ] as const)('states the all-time period and explains what the dash means in %s, keeping 0.0%% distinct from — (#4694 C9)', async (lang, period, descButton, dashRe) => {
     const storage = memoryStorage();
     if (lang === 'en') storage.setItem('platform:lang', 'en');

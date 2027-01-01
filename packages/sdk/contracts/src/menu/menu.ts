@@ -111,12 +111,6 @@ export type ConditionPreset = { id: string; label: Text; axes: readonly string[]
 /** One sidebar sub-item of a menu (`MenuMeta.navViews`). */
 export type NavView = { id: string; label: Text; page: Readonly<Record<string, string>> };
 
-/** Display names for a declared page key and its known wire values (e.g. attached screen info in VOC, #4694). */
-export type PageKeyLabel = {
-  label: Text;
-  values?: Readonly<Record<string, Text>>;
-};
-
 export type MenuMeta = {
   /** Additional search terms for the command palette, including acronyms and alternate spellings. */
   searchAliases?: readonly string[];
@@ -182,8 +176,6 @@ export type MenuMeta = {
   features: { export: boolean; /** Defaults on for Apply analysis menus. */ savedView?: boolean; annotate: boolean; compare: boolean; /** The menu can be shown in an analysis-board pane (ADR-0049). Absent = false. */ board?: boolean };
   /** Registered page-owned URL keys (§6.1). Only these survive on this route besides globals/extras. */
   pageKeys: readonly string[];
-  /** Optional display labels for declared `pageKeys` and their known wire values (e.g. attached screen info in VOC, #4694). Each key must be a declared `pageKeys` entry. */
-  pageKeyLabels?: Readonly<Record<string, PageKeyLabel>>;
   /**
    * Subset of `pageKeys` that a deliberate global-Context change clears (e.g. the result-set page index).
    * The kernel drops them from the page pairs in the SAME navigation as `setGlobal`/`resetContext`.

@@ -167,7 +167,7 @@ describe('chips and the frozen Context (S2, S4)', () => {
     expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
     expect(within(drawer()).queryByText('private')).toBeNull();
     expect(last().context.href).toBeNull();
-    expect(last().context.items).not.toContainEqual(expect.objectContaining({ id: 'page:q' }));
+    expect(last().context.items).not.toContainEqual(expect.objectContaining({ id: 'page-conditions' }));
     mounted.rerender(tree(registry));
     expect(within(drawer()).queryAllByRole('button', { name: /^화면: / })).toHaveLength(0);
     expect(last().context.href).toBeNull();
@@ -185,19 +185,18 @@ describe('chips and the frozen Context (S2, S4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '상세 열기' }));
     expect(urlKeys().get('focus')).toBe('E-9');
     openDrawer();
-    expect(last().context.items.map(item => item.id)).toEqual(expect.arrayContaining(['menu', 'page:focus', 'page:q', 'global:selection']));
+    expect(last().context.items.map(item => item.id)).toEqual(expect.arrayContaining(['menu', 'page-conditions', 'global:selection']));
     // The live URL moves on after the freeze; the address must still come from the frozen Context.
-    fireEvent.click(within(drawer()).getByRole('button', { name: 'q: x 제거' }));
+    fireEvent.click(within(drawer()).getByRole('button', { name: '화면 조건: 3개 · 주소에 포함 제거' }));
     fireEvent.click(screen.getByRole('button', { name: '다른 화면으로' }));
-    fireEvent.click(within(drawer()).getByRole('button', { name: '상세: E-9 제거' }));
     fireEvent.click(within(drawer()).getByRole('button', { name: '설비 선택: e1, e2 제거' }));
     const { items, href } = last().context;
-    const removedIds = new Set(['page:focus', 'page:q', 'global:selection']);
+    const removedIds = new Set(['page-conditions', 'global:selection']);
     expect(items.some(item => removedIds.has(item.id))).toBe(false);
     const params = new URL(href!).searchParams;
-    expect([params.has('focus'), params.has('q'), params.has('selectedEquipmentIds')]).toEqual([false, false, false]);
+    expect([params.has('granularity'), params.has('focus'), params.has('q'), params.has('selectedEquipmentIds')]).toEqual([false, false, false, false]);
     expect(new URL(href!).pathname).toBe('/mars/home');
-    expect([params.get('granularity'), params.get('scopeId')]).toEqual(['day', 'MEM']);
+    expect(params.get('scopeId')).toBe('MEM');
   });
 
   it.each([['a middle chip', 'middle'], ['the last chip', 'last'], ['the only chip', 'only']] as const)('removing %s keeps focus in the drawer: the next chip, else the previous one, else the heading', (_name, which) => {
@@ -423,7 +422,7 @@ describe('session and slot lifecycle (C1, C3)', () => {
     const { switchTo } = mountSwitchable();
     openDrawer();
     await makeDirty();
-    expect(last().context.items.map(item => item.id)).toContain('page:q');
+    expect(last().context.items.map(item => item.id)).toContain('page-conditions');
     if (hide) fireEvent.click(screen.getByRole('button', { name: '상세 열기' }));
     switchTo(next);
     expect(drawer().hidden).toBe(true);

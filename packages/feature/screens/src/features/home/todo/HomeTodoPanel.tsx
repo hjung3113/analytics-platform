@@ -27,8 +27,9 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, SkeletonRows } from '@ap/ui';
+import { Button } from '@ap/ui';
 import * as React from 'react';
+import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
 
 const MAX_ROWS = 5;
 const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -48,32 +49,58 @@ const PERMISSION_REVIEW_QUEUE_TO = '/admin/permissions/requests';
 
 type Row = { key: string; to: string; title: string; meta: React.ReactNode };
 type QueueCount = { id: string; label: string; to: string; count: number };
+type SourceState = 'pending' | 'failed' | 'rate_limited' | 'off' | 'empty' | 'has_items';
 type Group = {
   id: string;
   title: string;
-  state: 'pending' | 'error' | 'ready';
+  state: SourceState;
   error: unknown;
   retry: () => void;
   rows: Row[];
   moreTo: string | null;
 };
 
+function classifyHomeSource(input: {
+  enabled: boolean;
+  denied?: boolean;
+  pending: boolean;
+  isError: boolean;
+  error: unknown;
+  hasItems: boolean;
+}): SourceState {
+  if (!input.enabled || input.denied) return 'off';
+  if (input.pending) return 'pending';
+  if (input.isError) return isRateLimited(input.error) ? 'rate_limited' : 'failed';
+  return input.hasItems ? 'has_items' : 'empty';
+}
+
+function isErrorState(state: SourceState): boolean {
+  return state === 'failed' || state === 'rate_limited';
+}
+
 function useSurveyGroup(): Group {
   const query = useAnswerableSurveysFirstPage();
   const page = query.data;
   const items = page?.items ?? [];
+  const rows = items.slice(0, MAX_ROWS).map((survey) => ({
+    key: survey.survey_id,
+    to: `/surveys/${encodeURIComponent(survey.survey_id)}/respond`,
+    title: survey.title,
+    meta: survey.display_id,
+  }));
   return {
     id: 'surveys',
     title: COPY.surveys,
     error: query.error,
     retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: items.slice(0, MAX_ROWS).map((survey) => ({
-      key: survey.survey_id,
-      to: `/surveys/${encodeURIComponent(survey.survey_id)}/respond`,
-      title: survey.title,
-      meta: survey.display_id,
-    })),
+    state: classifyHomeSource({
+      enabled: true,
+      pending: query.isPending,
+      isError: query.isError,
+      error: query.error,
+      hasItems: rows.length > 0,
+    }),
+    rows,
     moreTo:
       query.isError || items.length > MAX_ROWS || page?.page.has_more === true ? SURVEYS_ALL : null,
   };
@@ -108,14 +135,22 @@ function useVocGroup(): Group {
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
     retry: false,
   });
+  const rows = query.data ? vocRows(query.data.items) : [];
+  const moreTo = query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null;
   return {
     id: 'vocs',
     title: COPY.vocs,
     error: query.error,
     retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: query.data ? vocRows(query.data.items) : [],
-    moreTo: query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null,
+    state: classifyHomeSource({
+      enabled: true,
+      pending: query.isPending,
+      isError: query.isError,
+      error: query.error,
+      hasItems: rows.length > 0 || moreTo === NOTIFICATIONS_ALL,
+    }),
+    rows,
+    moreTo,
   };
 }
 
@@ -148,13 +183,20 @@ function usePermissionGroup(): Group {
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
   });
+  const rows = query.data ? permissionRows(query.data.requests, Date.now()) : [];
   return {
     id: 'permission-requests',
     title: COPY.permissionRequests,
     error: query.error,
     retry: () => void query.refetch(),
-    state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
-    rows: query.data ? permissionRows(query.data.requests, Date.now()) : [],
+    state: classifyHomeSource({
+      enabled: true,
+      pending: query.isPending,
+      isError: query.isError,
+      error: query.error,
+      hasItems: rows.length > 0,
+    }),
+    rows,
     moreTo: PERMISSION_REQUESTS_ALL,
   };
 }
@@ -163,7 +205,7 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
   return (
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
-      {group.state === 'error' && (
+      {isErrorState(group.state) && (
         <div role="alert" className="flex items-center gap-2">
           <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
           <Button type="button" size="sm" variant="secondary" onClick={group.retry}>다시 시도</Button>
@@ -226,23 +268,38 @@ export function HomeTodoPanel({
     enabled: canLinkPermissionReview && admin.listEnabled,
     retry: false,
   });
-  const queueCounts: QueueCount[] = [];
-  if (permissionReviewApproved && reviewRequestsQuery.data) {
-    const pendingCount = new Set(
-      reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id),
-    ).size;
-    if (pendingCount > 0) {
-      queueCounts.push({
-        id: 'permission-requests',
-        label: COPY.reviewPermissionRequests,
-        to: PERMISSION_REVIEW_QUEUE_TO,
-        count: pendingCount,
-      });
-    }
-  }
-  const triageRateLimited = canLinkTriage && isRateLimited(navCountsQuery.error);
+  const pendingReviewCount =
+    permissionReviewApproved && reviewRequestsQuery.data
+      ? new Set(reviewRequestsQuery.data.requests.map((request) => request.batch_id ?? request.id))
+          .size
+      : 0;
+  const permissionReviewState = classifyHomeSource({
+    enabled: canLinkPermissionReview,
+    denied: !admin.pending && !admin.failed && !admin.allowed,
+    pending: admin.pending || (admin.listEnabled && reviewRequestsQuery.isPending),
+    isError: admin.failed || (permissionReviewApproved && reviewRequestsQuery.isError),
+    error: admin.failed ? admin.error : reviewRequestsQuery.error,
+    hasItems: pendingReviewCount > 0,
+  });
   const triageCount = navCountsQuery.data?.counts['voc.tab.unassigned'];
-  if (canLinkTriage && isVisibleCount(triageCount) && triageCount > 0) {
+  const triageState = classifyHomeSource({
+    enabled: canLinkTriage,
+    pending: navCountsQuery.isPending,
+    isError: navCountsQuery.isError,
+    error: navCountsQuery.error,
+    hasItems: isVisibleCount(triageCount) && triageCount > 0,
+  });
+
+  const queueCounts: QueueCount[] = [];
+  if (permissionReviewState === 'has_items') {
+    queueCounts.push({
+      id: 'permission-requests',
+      label: COPY.reviewPermissionRequests,
+      to: PERMISSION_REVIEW_QUEUE_TO,
+      count: pendingReviewCount,
+    });
+  }
+  if (triageState === 'has_items' && isVisibleCount(triageCount)) {
     queueCounts.push({
       id: 'vocs',
       label: COPY.triageVocs,
@@ -250,31 +307,28 @@ export function HomeTodoPanel({
       count: triageCount,
     });
   }
-  const permissionReviewReadFailed = permissionReviewApproved && reviewRequestsQuery.isError;
+
+  const queueErrors: string[] = [];
+  if (permissionReviewApproved && isErrorState(permissionReviewState)) {
+    queueErrors.push(readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError));
+  }
+  const unconfirmedError =
+    canLinkPermissionReview && admin.failed
+      ? readErrorMessage(admin.error, COPY.loadError)
+      : triageState === 'failed'
+        ? readErrorMessage(navCountsQuery.error, COPY.loadError)
+        : null;
+  if (unconfirmedError !== null && !queueErrors.includes(unconfirmedError)) {
+    queueErrors.push(unconfirmedError);
+  }
+
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const anyPending =
-    groups.some((group) => group.state === 'pending') ||
-    (canLinkTriage && navCountsQuery.isPending) ||
-    (canLinkPermissionReview && (admin.pending || (admin.listEnabled && reviewRequestsQuery.isPending)));
-  const shown = groups.filter((group) => group.rows.length > 0 || group.state === 'error' || (group.state === 'ready' && group.moreTo === NOTIFICATIONS_ALL));
-  const hasContent = shown.length > 0 || queueCounts.length > 0 || permissionReviewReadFailed || triageRateLimited;
-  if (!hasContent) {
-    if (!anyPending) return null;
-    return (
-      <section
-        aria-label={COPY.loading}
-        aria-busy="true"
-        className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4"
-        data-testid="home-todo"
-      >
-        <h2 className="mb-3 text-base font-semibold text-text-primary">
-          {COPY.title}
-        </h2>
-        <div className="space-y-2" data-testid="home-todo-loading">
-          <SkeletonRows count={2} size="compact" />
-        </div>
-      </section>
-    );
+  const sourceStates: SourceState[] = [triageState, permissionReviewState, ...groups.map((group) => group.state)];
+  const anyPending = sourceStates.includes('pending');
+  const anyVisible = sourceStates.some((state) => state === 'has_items' || isErrorState(state));
+  const shown = groups.filter((group) => group.state === 'has_items' || isErrorState(group.state));
+  if (!anyVisible) {
+    return anyPending ? <HomeTodoLoadingCard /> : null;
   }
   return (
     <section
@@ -307,16 +361,20 @@ export function HomeTodoPanel({
           ))}
         </p>
       )}
-      {triageRateLimited && (
+      {triageState === 'rate_limited' && (
         <p className="mb-3 text-sm text-text-muted">
           {COPY.triageVocs} · {readErrorMessage(navCountsQuery.error, '')}
         </p>
       )}
-      {permissionReviewReadFailed && (
-        <p className="mb-3 text-sm text-text-muted" data-testid="home-todo-queue-counts-error">
-          {readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError)}
+      {queueErrors.map((message, index) => (
+        <p
+          key={message}
+          className="mb-3 text-sm text-text-muted"
+          data-testid={index === 0 ? 'home-todo-queue-counts-error' : undefined}
+        >
+          {message}
         </p>
-      )}
+      ))}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
         {shown.map((group) => (
           <TodoGroup key={group.id} group={group} />

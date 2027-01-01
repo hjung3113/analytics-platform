@@ -52,10 +52,6 @@ export const manifests: MenuEntry[] = [
     description: { ko: '플랫폼 토큰 조회·폐기와 system Actor 토큰 발급', en: 'Review workspace tokens and issue system Actor tokens' },
     path: '/operations/service-tokens', icon: KeySquare, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['noExpiry', 'kind'],
-    pageKeyLabels: {
-      noExpiry: { label: { ko: '만료', en: 'Expiration' }, values: { true: { ko: '무기한 토큰', en: 'No expiration' } } },
-      kind: { label: { ko: '종류', en: 'Kind' }, values: { service: { ko: '서비스 토큰', en: 'Service tokens' }, all: { ko: '개인 토큰 포함', en: 'Include personal tokens' } } },
-    },
     component: screenModule(() => import('./pages/ServiceTokens')),
   },
 ];

@@ -5,6 +5,7 @@ import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { configureApiClient } from '../../../../lib/api/client';
 import { registerNotificationAdminRecheck } from '../../../../lib/api/notifications';
+import { notificationsQueryKey } from '../../../../lib/api/notifications';
 import { permissionRequestsMineAllKey } from '../../../../lib/api/permission-requests';
 import { useUnreadNotificationCount } from '../../../../lib/cross-system/useUnreadNotificationCount';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
@@ -271,8 +272,12 @@ describe('HomeTodoPanel', () => {
     const { client, view } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
 
     // The three personal groups resolve empty immediately, while navCounts is still in flight.
-    await waitFor(() => expect(urls.some((entry) => entry.url.includes('/me/answerable-surveys'))).toBe(true));
-    await waitFor(() => expect(urls.some((entry) => entry.url.includes('/nav/counts'))).toBe(true));
+    await waitFor(() => {
+      expect(client.getQueryState(permissionRequestsMineAllKey)?.status).toBe('success');
+      expect(client.getQueryState([...notificationsQueryKey, 'home-todo'])?.status).toBe('success');
+      expect(urls.some((entry) => entry.url.includes('/me/answerable-surveys'))).toBe(true);
+      expect(urls.some((entry) => entry.url.includes('/nav/counts'))).toBe(true);
+    });
     const region = screen.getByRole('region', { name: '내 할 일 불러오는 중' });
     expect(region).toHaveAttribute('aria-busy', 'true');
     expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
@@ -571,15 +576,32 @@ describe('HomeTodoPanel', () => {
     expect(view.container.innerHTML).toBe('');
   });
 
-  it('T2 hides a failed VOC count read without exposing the queue', async () => {
+  it('T2 keeps the card with a neutral failure line when the VOC count read fails (500) without exposing the queue (#4694 C1)', async () => {
     installQueueFetch({ navCounts: 'fail' });
-    const { client, view } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: false });
 
     await waitFor(() => expect(client.getQueryState([...NAV_COUNTS_QUERY_KEY, undefined])?.status).toBe('error'));
     await settleQueries(client);
-    expect(screen.queryByTestId('home-todo-queue-counts')).toBeNull();
-    expect(screen.queryByTestId('home-todo-queue-counts-error')).toBeNull();
-    expect(view.container.innerHTML).toBe('');
+    const region = screen.getByRole('region', { name: '내 할 일' });
+    expect(within(region).getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+    expect(within(region).queryByText(/분류할 VOC/)).toBeNull();
+    expect(within(region).queryByTestId('home-todo-queue-counts')).toBeNull();
+  });
+
+  it('T2 keeps the card with a neutral failure line when the workspace-admin check fails without naming permission review (#4694 C1)', async () => {
+    installQueueFetch({ permissionCheck: 'fail' });
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+
+    await waitFor(() =>
+      expect(
+        client.getQueryState(permissionCheckQueryKey({ capability: 'workspace.admin' }))?.status,
+      ).toBe('error'),
+    );
+    await settleQueries(client);
+    const region = screen.getByRole('region', { name: '내 할 일' });
+    expect(within(region).getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+    expect(within(region).queryByText(/검토할 권한 요청/)).toBeNull();
+    expect(within(region).queryByTestId('home-todo-queue-counts')).toBeNull();
   });
 
   it('T2 names the permission-review queue when its approved read fails', async () => {

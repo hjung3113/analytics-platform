@@ -11,6 +11,7 @@ export type { HostSearch } from '../lib/host/search';
 export { VOC_CREATE_TARGETS_QUERY_KEY, VOC_CREATE_TARGETS_STALE_MS } from '../lib/api/voc-create-targets';
 export { createFeatureQueryClient } from '../lib/query/query-client';
 export { FeatureScreenRoot } from './FeatureScreenRoot';
+export { HomeTodoLoadingCard } from '../features/home/todo/HomeTodoLoadingCard';
 export { scopeSwitchClears } from '../lib/host/scope-switch';
 export type { ScopeSwitchInput } from '../lib/host/scope-switch';
 // The blocked-place request slot's pending read (ADR-0154 decision 6): the caller's open requests under the shared mine key.

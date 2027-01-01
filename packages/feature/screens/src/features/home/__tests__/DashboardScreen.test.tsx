@@ -192,6 +192,81 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     expect(within(panel).getAllByRole('link')[0]?.textContent).toContain('TR-1');
     expect(within(panel).getByRole('link', { name: /T-1/ })).toBeTruthy();
   });
+
+  it('shows failure instead of empty when an assigned-work read fails (500) (#4694 C7)', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/tasks') return new Response('boom', { status: 500 });
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/task-requests': { items: [], page: { has_more: false } },
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+    mount();
+    const panel = await screen.findByTestId('home-my-work');
+    expect(await within(panel).findByRole('alert')).toBeTruthy();
+    expect(within(panel).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeTruthy();
+  });
+
+  it('keeps arrived rows alongside a rate-limit failure on the sibling read (#4694 C7)', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/tasks') {
+        return json({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 9 } }, 429);
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/task-requests': {
+          items: [{
+            id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000020',
+            display_id: 'TR-1',
+            requested_outcome: 'Review synthetic request',
+            status: 'pending_review',
+          }],
+          page: { has_more: false },
+        },
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+    mount();
+    expect(await screen.findByRole('link', { name: /TR-1/ })).toBeTruthy();
+    const panel = screen.getByTestId('home-my-work');
+    expect(await within(panel).findByText('요청이 너무 많습니다. 9초 후 다시 시도해 주세요.')).toBeTruthy();
+    expect(within(panel).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+  });
+
+  it('keeps the panel place while assigned work or open requests are pending and shows open-request failure (#4694 C7)', async () => {
+    let resolveTasks!: (value: Response) => void;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/tasks') return new Promise<Response>((resolve) => { resolveTasks = resolve; });
+      if (path === '/api/features/permission-requests/mine') return new Response('boom', { status: 500 });
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/task-requests': { items: [], page: { has_more: false } },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+    mount();
+    const myWork = await screen.findByTestId('home-my-work');
+    expect(myWork.getAttribute('aria-busy')).toBe('true');
+    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    expect(await screen.findByText(HOME_COPY.openRequestsLoadError)).toBeTruthy();
+    expect(screen.queryByText(HOME_COPY.noOpenRequests)).toBeNull();
+
+    resolveTasks(json({ items: [], page: { has_more: false } }));
+    expect(await within(myWork).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
+  });
 });
 
 describe('DashboardScreen scope status', () => {

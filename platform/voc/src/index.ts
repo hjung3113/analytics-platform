@@ -19,30 +19,6 @@ export const manifests: MenuEntry[] = [
     path: '/flow/inbox', icon: Inbox, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'q', 'tab', 'sort', 'severity', 'reporterStatus', 'owner', 'area', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    pageKeyLabels: {
-      tab: {
-        label: { ko: '탭', en: 'Tab' },
-        values: {
-          all: { ko: '전체', en: 'All' },
-          mine: { ko: '내 담당', en: 'Assigned to me' },
-          untriaged: { ko: '미분류', en: 'Untriaged' },
-          high: { ko: '높음', en: 'High' },
-          unassigned: { ko: '미배정', en: 'Unassigned' },
-          'no-link': { ko: '연결 없음', en: 'No link' },
-          'high-no-link': { ko: '높음 · 연결 없음', en: 'High · No link' },
-        },
-      },
-      q: { label: { ko: '검색', en: 'Search' } },
-      severity: {
-        label: { ko: '심각도', en: 'Severity' },
-        values: {
-          critical: { ko: '긴급', en: 'Critical' },
-          high: { ko: '높음', en: 'High' },
-          medium: { ko: '보통', en: 'Medium' },
-          low: { ko: '낮음', en: 'Low' },
-        },
-      },
-    },
     navViews: [{ id: 'no-link', label: { ko: '연결 없음', en: 'No link' }, page: { tab: 'no-link' } }],
     component: screenModule(() => import('./pages/FeatureInbox')),
   },
@@ -52,18 +28,6 @@ export const manifests: MenuEntry[] = [
     path: '/flow/triage', icon: ListChecks, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'tab', 'managedSystem', 'area', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    pageKeyLabels: {
-      tab: {
-        label: { ko: '탭', en: 'Tab' },
-        values: {
-          untriaged: { ko: '미분류', en: 'Untriaged' },
-          high: { ko: '높음', en: 'High' },
-          unassigned: { ko: '미배정', en: 'Unassigned' },
-          'no-link': { ko: '연결 없음', en: 'No link' },
-          'high-no-link': { ko: '높음 · 연결 없음', en: 'High · No link' },
-        },
-      },
-    },
     navViews: [
       { id: 'high', label: { ko: '높음', en: 'High' }, page: { tab: 'high' } },
       { id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned' } },

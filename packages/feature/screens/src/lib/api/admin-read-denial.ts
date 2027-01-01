@@ -17,6 +17,7 @@ export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}
     listEnabled: allowed || (check.isPending && getAdminSession(client)?.lastDecision === 'approved'),
     pending: check.isPending,
     failed: check.isError,
+    error: check.error,
     refetch: check.refetch,
   };
 }

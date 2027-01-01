@@ -27,7 +27,7 @@
 
 메뉴와 그룹이 선언하고 Shell이 소비한다. 필드명·TypeScript 타입·등록 방식은 구현 설계에서 구체화한다(그룹 표시 행의 필드명 `hideLabelWhenSingle`은 Candidate). 조회 엔드포인트 선언의 구현 형식(Candidate)은 `packages/sdk/contracts/src/menu/menu-query.ts`의 `EndpointSpec`이고, 결정과 이유는 [ADR-0019](../../adr/0019-menu-query-endpoint-declaration.md)다.
 
-페이지 키(`pageKeys`·`contextResetKeys`), 상세 경로(`parent`·`navHidden`), Scope 필요 여부(`requiresScope`), 지표 초기화(`initializesMetric`), 그룹 대표(`primary`, 그룹당 정확히 하나)도 메뉴가 선언한다. `createRegistry`가 시작 시 중복·충돌·공간 규칙을 검증한다([패키지 경계](../../integration/platform-packages.md) §5). 선택 필드 `pageKeyLabels`는 페이지 키와 그 값의 화면 이름이며, VOC에 붙는 화면 정보가 이 이름을 쓴다. 주소에는 원래 키와 값이 남는다. 필드명은 Candidate다.
+페이지 키(`pageKeys`·`contextResetKeys`), 상세 경로(`parent`·`navHidden`), Scope 필요 여부(`requiresScope`), 지표 초기화(`initializesMetric`), 그룹 대표(`primary`, 그룹당 정확히 하나)도 메뉴가 선언한다. `createRegistry`가 시작 시 중복·충돌·공간 규칙을 검증한다([패키지 경계](../../integration/platform-packages.md) §5). 필드명은 Candidate다.
 
 드릴 단계의 대안 나누기 기준은 `DrillLevel.bases`에 `{ id, label }` 목록으로 선언한다([ADR-0178](../../adr/0178-drill-alternative-basis.md)). `label`은 문자열 또는 언어를 받아 문자열을 돌려주는 함수다. Registry는 목록이 비어 있지 않으면 `basisKey`를 요구하며, 단계 안에서 비어 있거나 중복된 id를 거부한다. 마지막 대안을 제거한 뒤에도 기준 키를 등록해 두면 옛 링크와 저장된 뷰에서 한 단계 위로 복구할 수 있다. 기준 키는 보이는 단일 `pageKeys` 및 `contextResetKeys` 항목이며 단계 값 키도 보여야 한다. 기준 키는 단계 값 키·다른 기준 키·`returnTo`·반복 키·분석 선택 키·페이지 조건 키·Condition 프리셋 키·`drill.resetKeys`와 겹칠 수 없다.
 

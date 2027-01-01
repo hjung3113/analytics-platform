@@ -4,7 +4,7 @@ import {
   type TaskDto,
   type TaskRequestDto,
 } from '@ap/feature-shared';
-import { Button, ProgressMeter } from '@ap/ui';
+import { Button, ProgressMeter, SkeletonRows } from '@ap/ui';
 import { type QueryClient, useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
@@ -29,6 +29,7 @@ import {
 } from '../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../lib/copy/glossary';
 import { HOME_COPY, HOME_KPI_COPY, HOME_QUEUE_COPY, homeSeverityLabel } from '../../lib/copy/home';
+import { readErrorMessage } from '../../lib/copy/rate-limit';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { AnswerableSurveysSection } from './AnswerableSurveysSection';
@@ -128,6 +129,9 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
   if (permissionRequests.length > 0 && !sawPermissionRequests) setSawPermissionRequests(true);
   return {
     summary,
+    myTasks,
+    pendingRequests,
+    openPermissionRequests,
     assignedTasks: myTasks.data?.items ?? [],
     assignedRequests: pendingRequests.data?.items ?? [],
     permissionRequests,
@@ -153,12 +157,29 @@ export function DashboardBody({
 }): React.ReactElement {
   const {
     summary,
+    myTasks,
+    pendingRequests,
+    openPermissionRequests,
     assignedTasks,
     assignedRequests,
     permissionRequests,
     personalWorkDenied,
     sawPermissionRequests,
   } = data;
+  const myWorkPending = myTasks.isPending || pendingRequests.isPending;
+  const myWorkError = myTasks.isError
+    ? myTasks.error
+    : pendingRequests.isError
+      ? pendingRequests.error
+      : null;
+  const retryMyWork = () => {
+    if (myTasks.isError) void myTasks.refetch();
+    if (pendingRequests.isError) void pendingRequests.refetch();
+  };
+  const openRequestsError = openPermissionRequests.isError ? openPermissionRequests.error : null;
+  const retryOpenRequests = () => {
+    void openPermissionRequests.refetch();
+  };
   const hasPersonalAssignments = assignedTasks.length > 0 || assignedRequests.length > 0;
   const hasSummaryActivity =
     summary.data !== undefined &&
@@ -177,8 +198,13 @@ export function DashboardBody({
         <div className="space-y-7" data-testid="home-reporter-layout">
           <AnswerableSurveysSection />
           <MyVocsHostLink />
-          {(permissionRequests.length > 0 || sawPermissionRequests) && (
-            <OpenRequestsPanel requests={permissionRequests} />
+          {(permissionRequests.length > 0 || sawPermissionRequests || openPermissionRequests.isError) && (
+            <OpenRequestsPanel
+              requests={permissionRequests}
+              pending={openPermissionRequests.isPending}
+              error={openRequestsError}
+              onRetry={retryOpenRequests}
+            />
           )}
           {summary.isError && (
             <div role="alert" className="flex items-center gap-2">
@@ -204,7 +230,13 @@ export function DashboardBody({
         <>
           {hasPersonalAssignments && (
             <div className="mb-9">
-              <MyWorkPanel tasks={assignedTasks} requests={assignedRequests} />
+              <MyWorkPanel
+                tasks={assignedTasks}
+                requests={assignedRequests}
+                pending={myWorkPending}
+                error={myWorkError}
+                onRetry={retryMyWork}
+              />
             </div>
           )}
           {summary.isError && (
@@ -228,7 +260,13 @@ export function DashboardBody({
               }`}
             >
               {!hasPersonalAssignments && (
-                <MyWorkPanel tasks={assignedTasks} requests={assignedRequests} />
+                <MyWorkPanel
+                  tasks={assignedTasks}
+                  requests={assignedRequests}
+                  pending={myWorkPending}
+                  error={myWorkError}
+                  onRetry={retryMyWork}
+                />
               )}
               {summary.data !== undefined && summary.data.coverage.length > 0 && (
                 <CoveragePanel
@@ -239,7 +277,12 @@ export function DashboardBody({
             </div>
           )}
           <div className="mt-9">
-            <OpenRequestsPanel requests={permissionRequests} />
+            <OpenRequestsPanel
+              requests={permissionRequests}
+              pending={openPermissionRequests.isPending}
+              error={openRequestsError}
+              onRetry={retryOpenRequests}
+            />
           </div>
           {recoveryQueue}
           <div className="mt-9">
@@ -267,7 +310,15 @@ function MyVocsHostLink(): React.ReactElement | null {
 
 function OpenRequestsPanel({
   requests,
-}: { requests: MinePermissionRequestRow[] }): React.ReactElement {
+  pending,
+  error,
+  onRetry,
+}: {
+  requests: MinePermissionRequestRow[];
+  pending: boolean;
+  error: unknown;
+  onRetry: () => void;
+}): React.ReactElement {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const rowRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const headingRef = React.useRef<HTMLHeadingElement>(null);
@@ -329,11 +380,7 @@ function OpenRequestsPanel({
           {HOME_COPY.openRequests}
         </h2>
       </div>
-      {requests.length === 0 ? (
-        <div className="rounded-md border border-border-subtle bg-surface-card">
-          <p className="px-4 py-5 text-sm text-text-muted">{HOME_COPY.noOpenRequests}</p>
-        </div>
-      ) : (
+      {requests.length > 0 && (
         <ul
           className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"
           data-testid="home-open-requests-list"
@@ -377,6 +424,30 @@ function OpenRequestsPanel({
           ))}
         </ul>
       )}
+      {error !== null ? (
+        <div
+          role="alert"
+          className={`${requests.length > 0 ? 'mt-2 ' : ''}flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface-card px-4 py-3`}
+        >
+          <p className="text-sm text-text-muted">
+            {readErrorMessage(error, HOME_COPY.openRequestsLoadError)}
+          </p>
+          <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+            다시 시도
+          </Button>
+        </div>
+      ) : requests.length === 0 && pending ? (
+        <div
+          aria-busy="true"
+          className="space-y-2 rounded-md border border-border-subtle bg-surface-card p-4"
+        >
+          <SkeletonRows count={2} size="compact" />
+        </div>
+      ) : requests.length === 0 ? (
+        <div className="rounded-md border border-border-subtle bg-surface-card">
+          <p className="px-4 py-5 text-sm text-text-muted">{HOME_COPY.noOpenRequests}</p>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -548,7 +619,16 @@ function ActionQueueRow({
 function MyWorkPanel({
   tasks,
   requests,
-}: { tasks: TaskDto[]; requests: TaskRequestDto[] }): React.ReactElement {
+  pending,
+  error,
+  onRetry,
+}: {
+  tasks: TaskDto[];
+  requests: TaskRequestDto[];
+  pending: boolean;
+  error: unknown;
+  onRetry: () => void;
+}): React.ReactElement {
   // Pending reviews lead this bounded preview so assigned Tasks cannot hide them.
   const rows = [
     ...requests.map((request) => ({
@@ -569,6 +649,7 @@ function MyWorkPanel({
     <section>
       <PanelHeading title={HOME_COPY.assignedToYou} />
       <div
+        aria-busy={pending || undefined}
         className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"
         data-testid="home-my-work"
       >
@@ -590,9 +671,25 @@ function MyWorkPanel({
             {canLink(row.href) && <ChevronRight className="h-4 w-4 text-text-muted" />}
           </HostLink>
         ))}
-        {rows.length === 0 && (
+        {error !== null ? (
+          <div
+            role="alert"
+            className={`${rows.length > 0 ? 'border-t border-border-subtle ' : ''}flex items-center justify-between gap-2 px-4 py-3`}
+          >
+            <p className="text-sm text-text-muted">
+              {readErrorMessage(error, HOME_COPY.assignedWorkLoadError)}
+            </p>
+            <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+              다시 시도
+            </Button>
+          </div>
+        ) : rows.length === 0 && pending ? (
+          <div className="space-y-2 p-4">
+            <SkeletonRows count={2} size="compact" />
+          </div>
+        ) : rows.length === 0 ? (
           <p className="px-4 py-5 text-sm text-text-muted">현재 내게 배정된 작업이 없습니다.</p>
-        )}
+        ) : null}
       </div>
     </section>
   );

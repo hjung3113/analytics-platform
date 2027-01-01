@@ -1462,28 +1462,3 @@ describe('platform presentation keys (#4648)', () => {
     expect(() => createRegistry({ spaces, groups, menus: [menu('catalog', '/metrics', { primary: true, ...declared })], carrySets })).toThrow(/personal-settings.*reserved/);
   });
 });
-
-describe('menu pageKeyLabels (#4694 C10)', () => {
-  it('accepts declared pageKeys with nonempty ko and en labels and values', () => {
-    expect(() => createRegistry({
-      spaces, groups,
-      menus: [menu('catalog', '/metrics', {
-        primary: true,
-        pageKeys: ['mine'],
-        pageKeyLabels: { mine: { label: { ko: '범위', en: 'Scope' }, values: { true: { ko: '내가 등록한', en: 'Submitted by me' } } } },
-      })],
-    })).not.toThrow();
-  });
-
-  it.each([
-    ['an undeclared key', { other: { label: { ko: '범위', en: 'Scope' } } }, /pageKeyLabels key "other" is not a declared pageKeys entry/],
-    ['a blank ko label', { mine: { label: { ko: ' ', en: 'Scope' } } }, /pageKeyLabels key "mine" needs nonempty ko and en labels/],
-    ['a blank en label', { mine: { label: { ko: '범위', en: '' } } }, /pageKeyLabels key "mine" needs nonempty ko and en labels/],
-    ['a blank value label', { mine: { label: { ko: '범위', en: 'Scope' }, values: { true: { ko: '내가 등록한', en: ' ' } } } }, /pageKeyLabels key "mine" value "true" needs nonempty ko and en labels/],
-  ])('rejects %s', (_reason, pageKeyLabels, pattern) => {
-    expect(() => createRegistry({
-      spaces, groups,
-      menus: [menu('catalog', '/metrics', { primary: true, pageKeys: ['mine'], pageKeyLabels })],
-    })).toThrow(pattern);
-  });
-});
