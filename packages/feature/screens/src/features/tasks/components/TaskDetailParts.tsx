@@ -57,6 +57,7 @@ import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
 import { ResponsibilityEditor } from './ResponsibilityEditor';
 import { TaskMilestoneEditor } from './TaskMilestoneEditor';
 import { TaskOutcomeSurveysSection } from './TaskOutcomeSurveysSection';
+import { projectTaskDetail, useTaskStatusIntents } from '../hooks/projectTaskBoard';
 import { TASK_BOARD_STATUS_COLUMNS } from '../hooks/useTaskBoardData';
 import { useTaskStatusTransition } from '../hooks/useTaskStatusTransition';
 
@@ -235,6 +236,7 @@ export function useTaskDetailParts({
     { mode: 'detail', detailKey: ['task', taskId] },
     `task-detail:${taskId}`,
   );
+  const statusIntents = useTaskStatusIntents([{ queryKey: ['task', taskId], data: taskQuery.shown }]);
 
   const base = { requestClose: onClose };
 
@@ -303,7 +305,7 @@ export function useTaskDetailParts({
     };
   }
 
-  const task: TaskDetailDto = taskQuery.shown;
+  const task: TaskDetailDto = projectTaskDetail(taskQuery.shown, statusIntents);
   const source = task.source;
   const sourceFinding = source?.finding;
   const sourceVoc = source?.voc;

@@ -826,6 +826,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       }) as never,
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    retireRefusedAnswers(client);
     render(
       <QueryClientProvider client={client}>
         <TaskBoardRoute />
@@ -928,11 +929,6 @@ describe('TaskBoardRoute keyboard dragging', () => {
     'waits for the optimistic destination render and respects focus on %s',
     async (focusLocation) => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      let releaseCancellation!: () => void;
-      const cancellation = new Promise<void>((resolve) => {
-        releaseCancellation = resolve;
-      });
-      vi.spyOn(client, 'cancelQueries').mockReturnValue(cancellation);
       render(
         <QueryClientProvider client={client}>
           <button type="button">Outside board</button>
@@ -953,21 +949,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       const outside = screen.getByRole('button', { name: 'Outside board' });
       if (focusLocation === 'outside') outside.focus();
       fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-      await act(async () => {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      });
-      expect(
-        within(screen.getByLabelText('대기 열')).getByRole('button', {
-          name: 'TASK-1000: Keyboard draggable Task',
-        }),
-      ).toBe(card);
-      expect(screen.getByLabelText('진행 중 열')).not.toHaveTextContent(task.display_id);
-      expect(updateTaskStatus).not.toHaveBeenCalled();
-      if (focusLocation === 'outside') expect(outside).toHaveFocus();
       if (focusLocation === 'body') card.blur();
-      await act(async () => {
-        releaseCancellation();
-      });
       const destination = await within(screen.getByLabelText('진행 중 열')).findByRole('button', {
         name: 'TASK-1000: Keyboard draggable Task',
       });
@@ -1230,6 +1212,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       }),
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    retireRefusedAnswers(client);
     client.setQueryData(ME_QUERY_KEY, { actor: { role_level: 'admin' } });
     render(
       <QueryClientProvider client={client}>
@@ -1262,9 +1245,9 @@ describe('TaskBoardRoute keyboard dragging', () => {
     await waitFor(() => expect(client.isMutating()).toBe(1));
     expect(other).toHaveFocus();
     await act(async () => {
-      setBoardData(client, [task, otherTask]);
+      await client.refetchQueries({ queryKey: ['tasks'] });
     });
-    await within(screen.getByLabelText('대기 열')).findByRole('button', { name: /TASK-1000:/ });
+    await within(screen.getByLabelText('검토 열')).findByRole('button', { name: /TASK-1000:/ });
     expect(other).toHaveFocus();
   });
 
@@ -1340,12 +1323,6 @@ describe('TaskBoardRoute keyboard dragging', () => {
 
   it('abandons destination focus after rejection before the destination commits', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let releaseCancellation!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockReturnValue(
-      new Promise<void>((resolve) => {
-        releaseCancellation = resolve;
-      }),
-    );
     vi.mocked(updateTaskStatus).mockRejectedValueOnce(new Error('Move rejected'));
     render(
       <QueryClientProvider client={client}>
@@ -1364,18 +1341,13 @@ describe('TaskBoardRoute keyboard dragging', () => {
       fireEvent.keyDown(document, { key: 'ArrowRight', code: 'ArrowRight' });
     }
     fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-    expect(screen.getByLabelText('진행 중 열')).not.toHaveTextContent(task.display_id);
-    expect(updateTaskStatus).not.toHaveBeenCalled();
-    await act(async () => {
-      releaseCancellation();
-    });
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalled());
     await waitFor(() => expect(client.isMutating()).toBe(0));
-    expect(
-      within(screen.getByLabelText('대기 열')).getByRole('button', {
-        name: 'TASK-1000: Keyboard draggable Task',
-      }),
-    ).toBe(card);
-    card.blur();
+    await waitFor(() => expect(client.isFetching({ queryKey: ['tasks'] })).toBe(0));
+    const returned = await within(screen.getByLabelText('대기 열')).findByRole('button', {
+      name: 'TASK-1000: Keyboard draggable Task',
+    });
+    returned.blur();
     expect(document.body).toHaveFocus();
 
     vi.mocked(listTasks).mockImplementation(boardList([{ ...task, status: 'doing' }]));
@@ -1391,54 +1363,52 @@ describe('TaskBoardRoute keyboard dragging', () => {
 
   it('preserves a newer keyboard destination request when an older move fails', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let releaseOlder!: () => void;
-    let releaseNewer!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockImplementation(async (filters) => {
-      const column = filters?.queryKey?.[2] as { status?: TaskStatus } | undefined;
-      if (column?.status === 'doing') await new Promise<void>((resolve) => { releaseOlder = resolve; });
-      if (column?.status === 'todo') await new Promise<void>((resolve) => { releaseNewer = resolve; });
-    });
-    vi.mocked(updateTaskStatus).mockRejectedValueOnce(new Error('Older move rejected'));
+    let rejectOlder!: (error: Error) => void;
+    vi.mocked(updateTaskStatus).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectOlder = reject;
+        }),
+    );
     render(
       <QueryClientProvider client={client}>
         <TaskBoardRoute />
       </QueryClientProvider>,
     );
-    const card = await screen.findByRole('button', {
+    let card = await screen.findByRole('button', {
       name: 'TASK-1000: Keyboard draggable Task',
     });
-    for (let move = 0; move < 2; move += 1) {
-      card.focus();
-      fireEvent.keyDown(card, { key: ' ', code: 'Space' });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      for (let step = 0; step < (move === 0 ? 2 : 1); step += 1) {
-        const direction = 'ArrowRight';
-        fireEvent.keyDown(document, { key: direction, code: direction });
-      }
-      await waitFor(() =>
-        expect(screen.getByRole('status').textContent).toBe(
-          move === 0
-            ? 'TASK-1000 Task가 진행 중 열 위에 있습니다.'
-            : 'TASK-1000 Task가 할 일 열 위에 있습니다.',
-        ),
-      );
-      fireEvent.keyDown(document, { key: ' ', code: 'Space' });
-      await act(async () => {
-        await Promise.resolve();
-      });
-    }
-    expect(screen.getByLabelText('진행 중 열')).not.toHaveTextContent(task.display_id);
-    expect(updateTaskStatus).not.toHaveBeenCalled();
+    card.focus();
+    fireEvent.keyDown(card, { key: ' ', code: 'Space' });
     await act(async () => {
-      releaseOlder();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => expect(client.isMutating()).toBe(1));
-    expect(screen.getByLabelText('할 일 열')).not.toHaveTextContent(task.display_id);
-    expect(document.body).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'ArrowRight', code: 'ArrowRight' });
+    fireEvent.keyDown(document, { key: 'ArrowRight', code: 'ArrowRight' });
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'TASK-1000 Task가 진행 중 열 위에 있습니다.',
+      ),
+    );
+    fireEvent.keyDown(document, { key: ' ', code: 'Space' });
+    card = await within(screen.getByLabelText('진행 중 열')).findByRole('button', {
+      name: 'TASK-1000: Keyboard draggable Task',
+    });
+    card.focus();
+    fireEvent.keyDown(card, { key: ' ', code: 'Space' });
     await act(async () => {
-      releaseNewer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.keyDown(document, { key: 'ArrowLeft', code: 'ArrowLeft' });
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'TASK-1000 Task가 할 일 열 위에 있습니다.',
+      ),
+    );
+    fireEvent.keyDown(document, { key: ' ', code: 'Space' });
+    await waitFor(() => expect(updateTaskStatus).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      rejectOlder(new Error('Older move rejected'));
     });
     const destination = await within(screen.getByLabelText('할 일 열')).findByRole('button', {
       name: 'TASK-1000: Keyboard draggable Task',

@@ -56,7 +56,7 @@ async function setupBoard({ holdReview = false } = {}) {
     };
   });
   const hook = renderHook(() => {
-    const board = useTaskBoardData({ scope: boardScope, filters, statusGrouping: true });
+    const board = useTaskBoardData({ scope: boardScope, filters, statusGrouping: true, intentScopeKey: '' });
     useTaskBoardSummary(boardScope);
     useQuery({ queryKey: detailKey, queryFn: detailRead, staleTime: 30_000 });
     const caches = {
@@ -155,6 +155,41 @@ describe('useTaskStatusTransition board reconciliation', () => {
     await act(async () => { finishSecond(other); await second; });
     expect(reads).toHaveLength(7);
     expect(reads).toEqual(expect.arrayContaining([...moveReads, [50, 'doing', undefined, undefined]]));
+  });
+
+  it.each(['saved', 'rejected'] as const)('keeps the server count when the source column was re-read without the moved card: %s', async (end) => {
+    const { result } = await setupBoard();
+    const stays = { ...backlogTask, id: 'stays' } as const;
+    let finish!: (error?: unknown) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve({ ...backlogTask, status: 'todo' }));
+    }));
+    let move!: Promise<unknown>;
+    act(() => { move = result.current.mutation.mutateAsync({ task: backlogTask, status: 'todo' }).catch(() => undefined); });
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+
+    // The server has moved the card, but its answer to the write is still on the way.
+    listTasksMock.mockImplementation(async ({ status } = {}) => ({
+      items: status === 'backlog' ? [stays] : [], page: { total: status === 'backlog' ? 1 : 0, has_more: false },
+    }));
+    await act(async () => { await result.current.board.columns[0].query.refetch(); });
+    await waitFor(() => expect(result.current.board.columns[0].items).toEqual([stays]));
+    expect(result.current.board.columns[0].total).toBe(1);
+
+    // No read answers any more, so what is seen next is what the end of the write left.
+    listTasksMock.mockImplementation(() => new Promise(() => {}));
+    await act(async () => { finish(end === 'rejected' ? writeError : undefined); await move; });
+    expect(result.current.board.columns[0].items).toEqual([stays]);
+    expect(result.current.board.columns[0].total).toBe(1);
+  });
+
+  it('keeps the same cards array over a render that changed nothing', async () => {
+    const { result, rerender } = await setupBoard();
+    await waitFor(() => expect(result.current.board.columns[0].query.data?.pages).toHaveLength(2));
+    const { columns, loaded } = result.current.board;
+    rerender();
+    expect(result.current.board.loaded).toBe(loaded);
+    expect(result.current.board.columns[0].items).toBe(columns[0].items);
   });
 
   it('allows an unrelated first page to finish during a move', async () => {

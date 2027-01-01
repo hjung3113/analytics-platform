@@ -2,9 +2,11 @@ import { listAllTasks } from '../../../lib/api/list-all';
 import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
+import { useReadStarts } from '../../../lib/query/use-read';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
 import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import * as React from 'react';
+import { projectOpenItems, projectStatusColumns, useTaskStatusIntents } from './projectTaskBoard';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
 export const TASK_BOARD_STATUS_COLUMNS: readonly TaskStatus[] = [
@@ -136,12 +138,7 @@ function useBoardColumn(
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(options.queryKey, previousData, previousQuery),
   });
-  const items = React.useMemo(
-    () => query.data?.pages.flatMap((page) => page.items) ?? NO_TASKS,
-    [query.data],
-  );
-  const total = query.data?.pages[0]?.page?.total;
-  return { status, query, items, total };
+  return { status, queryKey: options.queryKey, query };
 }
 
 /**
@@ -152,10 +149,13 @@ export function useTaskBoardData({
   scope,
   filters,
   statusGrouping,
+  intentScopeKey,
 }: {
   scope: TaskBoardScope;
   filters: TaskBoardServerFilters;
   statusGrouping: boolean;
+  /** The `scopeKey` given to `useTaskStatusTransition`: only its moves are drawn. */
+  intentScopeKey: string;
 }) {
   const backlog = useBoardColumn('backlog', scope, filters, statusGrouping);
   const todo = useBoardColumn('todo', scope, filters, statusGrouping);
@@ -164,7 +164,7 @@ export function useTaskBoardData({
   const done = useBoardColumn('done', scope, filters, statusGrouping);
   const released = useBoardColumn('released', scope, filters, statusGrouping);
   const reopened = useBoardColumn('reopened', scope, filters, statusGrouping);
-  const columns = [backlog, todo, doing, review, done, released, reopened] as const;
+  const rawColumns = [backlog, todo, doing, review, done, released, reopened] as const;
   const openKey = taskBoardColumnKey(scope, filters, 'open');
   const openSet = useQuery<ListTasksResponse>({
     queryKey: openKey,
@@ -175,32 +175,57 @@ export function useTaskBoardData({
       listAllTasks({ signal, status_group: 'open', ...scopeParams(scope), ...filters }),
     staleTime: 30_000,
   });
-  const openItems = openSet.data?.items ?? NO_TASKS;
+  const readStarted = useReadStarts(true);
+  const statusReads = rawColumns.map((column) => ({ queryKey: column.queryKey, data: column.query.data }));
+  const openRead = { queryKey: openKey, data: openSet.data };
+  const intents = useTaskStatusIntents(statusGrouping ? statusReads : [openRead], intentScopeKey);
+
+  // When each read began only matters to a move: with none, a read that changed nothing redraws nothing.
+  const starts = intents.length === 0 ? '' : statusReads.map(readStarted).join();
+  const projectedColumns = React.useMemo(
+    () =>
+      projectStatusColumns(
+        rawColumns.map(({ status, query }, index) => ({
+          status,
+          data: query.data,
+          readStartedAt: Number(starts.split(',')[index] ?? 0),
+          hasMore: query.hasNextPage,
+        })),
+        intents,
+        { scope, filters },
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rawColumns is a new array each render: its seven reads are listed instead
+    [starts, intents, scope, filters, ...rawColumns.flatMap(({ query }) => [query.data, query.hasNextPage])],
+  );
+
+  const withProjection = (column: typeof backlog, index: number) => ({
+    status: column.status,
+    query: column.query,
+    items: projectedColumns[index]?.items ?? NO_TASKS,
+    total: projectedColumns[index]?.total,
+  });
+  const columns = [
+    withProjection(backlog, 0),
+    withProjection(todo, 1),
+    withProjection(doing, 2),
+    withProjection(review, 3),
+    withProjection(done, 4),
+    withProjection(released, 5),
+    withProjection(reopened, 6),
+  ] as const;
+
+  const rawOpenItems = openSet.data?.items ?? NO_TASKS;
+  const openItems = React.useMemo(
+    () => projectOpenItems(rawOpenItems, intents),
+    [rawOpenItems, intents],
+  );
   // Every Task the board has loaded, whichever grouping shows it.
   const loaded = React.useMemo(
     () =>
       statusGrouping
-        ? [
-            ...backlog.items,
-            ...todo.items,
-            ...doing.items,
-            ...review.items,
-            ...done.items,
-            ...released.items,
-            ...reopened.items,
-          ]
+        ? projectedColumns.flatMap((column) => column.items)
         : openItems,
-    [
-      statusGrouping,
-      backlog.items,
-      todo.items,
-      doing.items,
-      review.items,
-      done.items,
-      released.items,
-      reopened.items,
-      openItems,
-    ],
+    [statusGrouping, projectedColumns, openItems],
   );
   return { columns, openSet, openItems, openKey, loaded };
 }

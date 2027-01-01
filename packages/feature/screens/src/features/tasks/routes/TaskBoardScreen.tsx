@@ -263,7 +263,13 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     () => ({ managedSystem, q, publicUpdate }),
     [managedSystem, q, publicUpdate],
   );
-  const data = useTaskBoardData({ scope, filters: serverFilters, statusGrouping });
+  const transitionScopeKey = JSON.stringify({ groupBy, ...scope, filters: serverFilters });
+  const data = useTaskBoardData({
+    scope,
+    filters: serverFilters,
+    statusGrouping,
+    intentScopeKey: transitionScopeKey,
+  });
   const summary = useTaskBoardSummary(scope);
   const caches = React.useMemo(
     () =>
@@ -282,10 +288,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
         : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
     [statusGrouping, scope, serverFilters, queryClient, data.openKey],
   );
-  const mutation = useTaskStatusTransition(
-    caches,
-    JSON.stringify({ groupBy, ...scope, filters: serverFilters }),
-  );
+  const mutation = useTaskStatusTransition(caches, transitionScopeKey);
   const { actors, error: actorsError, isPending: actorsPending } = useWorkspaceActors();
   const unknownActorLabel = readErrorMessage(actorsError, personFallbackLabel({ pending: actorsPending }));
   const systemNames = useTaskManagedSystemNames();

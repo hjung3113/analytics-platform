@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { projectTaskDetail, useTaskStatusIntents } from '../projectTaskBoard';
 import { useTaskStatusTransition } from '../useTaskStatusTransition';
 
 const { updateTaskStatusMock, notifyErrorMock, sessionState, captureApiSessionMock, invalidateRecoveryMock } = vi.hoisted(() => {
@@ -65,23 +66,27 @@ function setupDetail() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(detailKey, task);
   const hook = renderHook(
-    () => useTaskStatusTransition({ mode: 'detail', detailKey }),
+    () => {
+      const transition = useTaskStatusTransition({ mode: 'detail', detailKey });
+      const intents = useTaskStatusIntents([{ queryKey: detailKey, data: task }]);
+      return { ...transition, projected: projectTaskDetail(task, intents) };
+    },
     { wrapper: withClient(client) },
   );
   return { ...hook, client };
 }
 
 describe('useTaskStatusTransition session lifecycle', () => {
-  it('stops awaited detail preparation when its captured feature session ends', async () => {
+  it('never writes detail cache or starts completion effects when its captured feature session ends', async () => {
     const { result, client } = setupDetail();
     const currentSessionTask = { ...task, status: 'released', updated_at: '2026-12-01T00:00:00.000Z' } as TaskDto;
-    let finishCancellation!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockImplementation(
-      () => new Promise((resolve) => { finishCancellation = resolve; }),
+    let finishWrite!: (value: TaskDto) => void;
+    updateTaskStatusMock.mockImplementationOnce(
+      () => new Promise((resolve) => { finishWrite = resolve; }),
     );
     let pending!: Promise<unknown>;
     act(() => { pending = result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
+    await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
 
     sessionState.current = false;
     client.clear();
@@ -89,11 +94,10 @@ describe('useTaskStatusTransition session lifecycle', () => {
     const setQueryData = vi.spyOn(client, 'setQueryData');
 
     await act(async () => {
-      finishCancellation();
+      finishWrite({ ...task, status: 'doing' });
       await pending;
     });
 
-    expect(updateTaskStatusMock).not.toHaveBeenCalled();
     expect(setQueryData).not.toHaveBeenCalled();
     expect(client.getQueryData(detailKey)).toEqual(currentSessionTask);
     expect(invalidateRecoveryMock).not.toHaveBeenCalled();
@@ -137,7 +141,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     expect(client.getQueryData(columnKey('doing'))).toEqual(currentTarget);
   });
 
-  it('stops awaited open-list cancellation when its captured feature session ends', async () => {
+  it('never writes open-list cache when its captured feature session ends', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const openKey = ['tasks', 'open-fixture'] as const;
     client.setQueryData<ListTasksResponse>(openKey, {
@@ -148,13 +152,13 @@ describe('useTaskStatusTransition session lifecycle', () => {
       () => useTaskStatusTransition({ mode: 'open', openKey }),
       { wrapper: withClient(client) },
     );
-    let finishCancellation!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockImplementation(
-      () => new Promise((resolve) => { finishCancellation = resolve; }),
+    let finishWrite!: (value: TaskDto) => void;
+    updateTaskStatusMock.mockImplementationOnce(
+      () => new Promise((resolve) => { finishWrite = resolve; }),
     );
     let pending!: Promise<unknown>;
     act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
+    await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
 
     sessionState.current = false;
     client.clear();
@@ -164,11 +168,10 @@ describe('useTaskStatusTransition session lifecycle', () => {
     const setQueryData = vi.spyOn(client, 'setQueryData');
 
     await act(async () => {
-      finishCancellation();
+      finishWrite({ ...task, status: 'doing' });
       await pending;
     });
 
-    expect(updateTaskStatusMock).not.toHaveBeenCalled();
     expect(setQueryData).not.toHaveBeenCalled();
     expect(client.getQueryData(openKey)).toEqual(currentOpen);
   });
@@ -227,6 +230,11 @@ describe('useTaskStatusTransition session lifecycle', () => {
 
     expect(client.getQueryData(detailKey)).toEqual(returned);
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
+    const reopened = renderHook(
+      () => projectTaskDetail(task, useTaskStatusIntents([{ queryKey: detailKey, data: task }])),
+      { wrapper: withClient(client) },
+    );
+    expect(reopened.result.current?.status).toBe('doing');
   });
 
   it('drops a scheduled reconciliation after the feature session ends', async () => {
@@ -281,6 +289,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
     });
 
     expect(client.getQueryData(detailKey)).toEqual(returned);
+    expect(result.current.projected?.status).toBe('doing');
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
   });
 });
