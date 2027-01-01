@@ -27,7 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@ap/ui';
+import { Button, SkeletonRows } from '@ap/ui';
 import * as React from 'react';
 import { HomeTodoLoadingCard } from './HomeTodoLoadingCard';
 import {
@@ -197,12 +197,6 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
   return (
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
-      {source.outcome === 'failed' && (
-        <div role="alert" className="flex items-center gap-2">
-          <p className="text-sm text-text-muted">{source.message}</p>
-          <Button type="button" size="sm" variant="secondary" onClick={source.retry}>다시 시도</Button>
-        </div>
-      )}
       {source.rows.length > 0 && (
         <ul className="divide-y divide-border-subtle">
           {source.rows.map((row) => (
@@ -270,6 +264,7 @@ export function HomeTodoPanel({
     : 0;
   const reviewRefused = isPermissionDenied(reviewRequestsQuery.error);
   const adminPrereq: WorkPrerequisiteInput = {
+    id: 'workspace-admin',
     pending: admin.pending,
     failed: admin.failed,
     refused: !admin.pending && !admin.failed && !admin.allowed,
@@ -320,7 +315,7 @@ export function HomeTodoPanel({
     ...(canLinkPermissionReview ? [permissionReviewSource] : []),
     ...(canLinkTriage ? [triageSource] : []),
   ];
-  const queue = joinWorkSources(queueSources);
+  const queueRows = queueSources.flatMap((source) => source.rows);
 
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
   const panelSources: WorkSource<unknown>[] = [
@@ -333,7 +328,10 @@ export function HomeTodoPanel({
   ];
   const panel = joinWorkSources(panelSources);
   const shown = groups.filter(
-    (group) => group.source.rows.length > 0 || group.hasOverflow === true || group.source.outcome === 'failed',
+    (group) =>
+      group.source.rows.length > 0 ||
+      group.hasOverflow === true ||
+      (group.source.outcome === 'failed' && group.moreTo !== null),
   );
   if (panel.rows.length === 0 && panel.failure === null) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
@@ -347,16 +345,16 @@ export function HomeTodoPanel({
     >
       <h2
         id={headingId}
-        className={`${queue.rows.length > 0 ? 'mb-2' : 'mb-3'} text-base font-semibold text-text-primary`}
+        className={`${queueRows.length > 0 ? 'mb-2' : 'mb-3'} text-base font-semibold text-text-primary`}
       >
         {COPY.title}
       </h2>
-      {queue.rows.length > 0 && (
+      {queueRows.length > 0 && (
         <p
           className="mb-3 flex flex-wrap items-center gap-x-2 text-sm text-text-secondary"
           data-testid="home-todo-queue-counts"
         >
-          {queue.rows.map((item, index) => (
+          {queueRows.map((item, index) => (
             <React.Fragment key={item.id}>
               {index > 0 && <span aria-hidden="true"> · </span>}
               <HostLink
@@ -369,29 +367,32 @@ export function HomeTodoPanel({
           ))}
         </p>
       )}
-      {queue.failure !== null && (
+      {panel.failure !== null && (
         <div role="alert" className="mb-3 flex flex-wrap items-center gap-2">
           <div className="space-y-1">
-            {queue.failure.messages.map((message, index) => (
-              <p
-                key={message}
-                className="text-sm text-text-muted"
-                data-testid={index === 0 ? 'home-todo-queue-counts-error' : undefined}
-              >
+            {panel.failure.messages.map((message) => (
+              <p key={message} className="text-sm text-text-muted">
                 {message}
               </p>
             ))}
           </div>
-          <Button type="button" size="sm" variant="secondary" onClick={queue.failure.retry}>
+          <Button type="button" size="sm" variant="secondary" onClick={panel.failure.retry}>
             다시 시도
           </Button>
         </div>
       )}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
-        {shown.map((group) => (
-          <TodoGroup key={group.id} group={group} />
-        ))}
-      </div>
+      {panel.loading && (
+        <div className="mb-3 space-y-2" data-testid="home-todo-loading">
+          <SkeletonRows count={2} size="compact" />
+        </div>
+      )}
+      {shown.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
+          {shown.map((group) => (
+            <TodoGroup key={group.id} group={group} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

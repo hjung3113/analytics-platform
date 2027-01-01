@@ -163,6 +163,7 @@ describe('workSources — prerequisites and property checks', () => {
       refused: false,
       retry: retryList,
       prerequisite: {
+        id: 'workspace-admin',
         pending: false,
         failed: true,
         refused: false,
@@ -174,8 +175,9 @@ describe('workSources — prerequisites and property checks', () => {
     expect(transient.rows).toEqual(['review-1']);
     expect(transient.outcome).toBe('failed');
     if (transient.outcome === 'failed') {
-      expect(transient.message).toBe('불러오지 못했습니다');
-      transient.retry();
+      expect(transient.messages).toEqual(['불러오지 못했습니다']);
+      expect(transient.failedReads.map((read) => read.id)).toEqual(['workspace-admin']);
+      transient.failedReads[0]?.retry();
       expect(retryCheck).toHaveBeenCalledTimes(1);
       expect(retryList).not.toHaveBeenCalled();
     }
@@ -189,6 +191,7 @@ describe('workSources — prerequisites and property checks', () => {
       refused: false,
       retry: retryList,
       prerequisite: {
+        id: 'workspace-admin',
         pending: false,
         failed: true,
         refused: false,
@@ -209,6 +212,7 @@ describe('workSources — prerequisites and property checks', () => {
       refused: false,
       retry: retryList,
       prerequisite: {
+        id: 'workspace-admin',
         pending: true,
         failed: false,
         refused: false,
@@ -228,6 +232,7 @@ describe('workSources — prerequisites and property checks', () => {
       refused: false,
       retry: retryList,
       prerequisite: {
+        id: 'workspace-admin',
         pending: false,
         failed: false,
         refused: true,
@@ -242,6 +247,7 @@ describe('workSources — prerequisites and property checks', () => {
   it('deduplicates a shared prerequisite retry (e.g. /me) across sources', () => {
     const retryMe = vi.fn();
     const mePrereq = {
+      id: 'me',
       pending: false,
       failed: true,
       refused: false,
@@ -272,6 +278,88 @@ describe('workSources — prerequisites and property checks', () => {
     expect(joined.failure?.messages).toEqual(['me failed']);
     joined.failure?.retry();
     expect(retryMe).toHaveBeenCalledTimes(1);
+  });
+
+  it('failed reads by id, closed gate: deduplicates shared prerequisite by id alongside child failure and never calls a read behind a closed gate (#4694 C9, C10)', () => {
+    // Open gate: shared failed /me (passed via distinct wrappers) + failed child + answered sibling.
+    const retryMeCalls = vi.fn();
+    const retryRequests = vi.fn();
+    const retryTasks = vi.fn();
+    const requests = describeWorkSource({
+      id: 'task-requests',
+      rows: ['tr-1'],
+      pending: false,
+      failed: true,
+      refused: false,
+      errorMessage: '요청이 너무 많습니다. 8초 후 다시 시도해 주세요.',
+      retry: retryRequests,
+      prerequisite: {
+        id: 'me',
+        pending: false,
+        failed: true,
+        refused: false,
+        approved: true,
+        errorMessage: '불러오지 못했습니다',
+        retry: () => retryMeCalls(),
+      },
+    });
+    const tasks = describeWorkSource({
+      id: 'tasks',
+      rows: ['t-1'],
+      pending: false,
+      failed: false,
+      refused: false,
+      retry: retryTasks,
+      prerequisite: {
+        id: 'me',
+        pending: false,
+        failed: true,
+        refused: false,
+        approved: true,
+        errorMessage: '불러오지 못했습니다',
+        retry: () => retryMeCalls(),
+      },
+    });
+    const openJoined = joinWorkSources([requests, tasks]);
+    expect(openJoined.rows).toEqual(['tr-1', 't-1']);
+    expect(openJoined.failure?.failedIds).toEqual(['me', 'task-requests']);
+    expect(openJoined.failure?.messages).toEqual([
+      '불러오지 못했습니다',
+      '요청이 너무 많습니다. 8초 후 다시 시도해 주세요.',
+    ]);
+    openJoined.failure?.retry();
+    expect(retryMeCalls).toHaveBeenCalledTimes(1);
+    expect(retryRequests).toHaveBeenCalledTimes(1);
+    expect(retryTasks).not.toHaveBeenCalled();
+
+    // Closed gate: reset prerequisite failed (approved: false) while child still holds a stale 500.
+    const retryAdmin = vi.fn();
+    const retryList = vi.fn();
+    const closed = describeWorkSource({
+      id: 'permission-review',
+      rows: ['stale-count'],
+      pending: false,
+      failed: true,
+      refused: false,
+      errorMessage: '검토할 권한 요청을 불러오지 못했습니다.',
+      retry: retryList,
+      prerequisite: {
+        id: 'workspace-admin',
+        pending: false,
+        failed: true,
+        refused: false,
+        approved: false,
+        errorMessage: '불러오지 못했습니다',
+        retry: retryAdmin,
+      },
+    });
+    const closedJoined = joinWorkSources([closed]);
+    expect(closedJoined.rows).toEqual([]);
+    expect(closedJoined.failure?.failedIds).toEqual(['workspace-admin']);
+    expect(closedJoined.failure?.messages).toEqual(['불러오지 못했습니다']);
+    closedJoined.failure?.retry();
+    expect(retryAdmin).toHaveBeenCalledTimes(1);
+    expect(retryList).not.toHaveBeenCalled();
   });
 
   it('preserves the five invariants for arbitrary source lists (fast-check)', () => {

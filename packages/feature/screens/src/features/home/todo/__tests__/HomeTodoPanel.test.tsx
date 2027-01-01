@@ -14,7 +14,7 @@ import { permissionRequestsReviewKey } from '../../../admin/permissions/useDecid
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeTodoPanel } from '../HomeTodoPanel';
 
@@ -583,7 +583,7 @@ describe('HomeTodoPanel', () => {
     await waitFor(() => expect(client.getQueryState([...NAV_COUNTS_QUERY_KEY, undefined])?.status).toBe('error'));
     await settleQueries(client);
     const region = screen.getByRole('region', { name: '내 할 일' });
-    expect(within(region).getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+    expect(within(region).getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
     expect(within(region).queryByText(/분류할 VOC/)).toBeNull();
     expect(within(region).queryByTestId('home-todo-queue-counts')).toBeNull();
   });
@@ -599,7 +599,7 @@ describe('HomeTodoPanel', () => {
     );
     await settleQueries(client);
     const region = screen.getByRole('region', { name: '내 할 일' });
-    expect(within(region).getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+    expect(within(region).getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
     expect(within(region).queryByText(/검토할 권한 요청/)).toBeNull();
     expect(within(region).queryByTestId('home-todo-queue-counts')).toBeNull();
   });
@@ -612,7 +612,7 @@ describe('HomeTodoPanel', () => {
       expect(client.getQueryState([...permissionRequestsReviewKey, 'pending'])?.status).toBe('error'),
     );
     await settleQueries(client);
-    expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent(
+    expect(screen.getByRole('alert')).toHaveTextContent(
       '검토할 권한 요청을 불러오지 못했습니다.',
     );
     expect(screen.queryByTestId('home-todo-queue-counts')).toBeNull();
@@ -638,7 +638,7 @@ describe('HomeTodoPanel', () => {
     await settleQueries(client);
     expect(screen.getByRole('link', { name: '검토할 권한 요청 1' })).toBe(reviewLink);
     expect(document.activeElement).toBe(reviewLink);
-    expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent(
+    expect(screen.getByRole('alert')).toHaveTextContent(
       '검토할 권한 요청을 불러오지 못했습니다.',
     );
 
@@ -674,7 +674,7 @@ describe('HomeTodoPanel', () => {
     await settleQueries(client);
     expect(screen.getByRole('link', { name: '검토할 권한 요청 1' })).toBe(reviewLink);
     expect(document.activeElement).toBe(reviewLink);
-    expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+    expect(screen.getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
 
     // Confirmed denial withdraws the link.
     response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
@@ -697,14 +697,17 @@ describe('HomeTodoPanel', () => {
       };
       answers[key] = 'fail';
       mount();
-      expect(await screen.findByText('불러오지 못했습니다')).toBeTruthy();
-      expect(group(failed).getByText('불러오지 못했습니다')).toBeTruthy();
-      if (moreHref === null) expect(group(failed).queryByRole('link')).toBeNull();
-      else
+      const region = await screen.findByRole('region', { name: '내 할 일' });
+      const alert = await within(region).findByRole('alert');
+      expect(alert).toHaveTextContent('불러오지 못했습니다');
+      expect(within(region).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
+      if (moreHref === null) {
+        expect(screen.queryByRole('heading', { level: 3, name: failed })).toBeNull();
+      } else {
         expect(group(failed).getByRole('link', { name: '모두 보기' }).getAttribute('href')).toBe(
           moreHref,
         );
-      expect(group(other).queryByText('불러오지 못했습니다')).toBeNull();
+      }
       expect(group(other).getAllByRole('link').length).toBeGreaterThan(0);
     },
   );
@@ -861,10 +864,119 @@ it('shows the rate-limit wait on Home when a to-do group read returns 429', asyn
   globalThis.fetch = fetch;
   try {
     mount();
-    const group = await screen.findByTestId('home-todo-vocs');
-    expect(within(group).getByText('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.')).toBeInTheDocument();
+    const region = await screen.findByRole('region', { name: '내 할 일' });
+    expect(await within(region).findByRole('alert')).toHaveTextContent(
+      '요청이 너무 많습니다. 7초 후 다시 시도해 주세요.',
+    );
+    expect(within(region).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
   } finally {
     globalThis.fetch = original;
     configureApiClient({ basePath: '' });
   }
+});
+
+describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)', () => {
+  it('shows the loading surface beside a failure when another read is held with no rows (#4694 C8)', async () => {
+    let resolveRequests!: (value: unknown) => void;
+    answers = {
+      surveys: 'fail',
+      notifications: empty().notifications,
+      requests: new Promise((resolve) => { resolveRequests = resolve; }),
+    };
+    const { client } = mount();
+
+    await screen.findByRole('alert');
+    const region = screen.getByRole('region', { name: '내 할 일' });
+    expect(region).toHaveAttribute('aria-busy', 'true');
+    expect(within(region).getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
+    expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
+
+    resolveRequests(empty().requests);
+    await settleQueries(client);
+    expect(within(region).queryByTestId('home-todo-loading')).toBeNull();
+    expect(within(region).getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
+  });
+
+  it('draws one panel failure and one retry for two failed reads beside an answered group, retrying only the two failures (#4694 C8)', async () => {
+    answers = {
+      surveys: 'fail',
+      notifications: 'fail',
+      requests: { requests: [request(1, 'pending', ago(DAY))] },
+    };
+    const { client } = mount();
+    await settleQueries(client);
+
+    const region = screen.getByRole('region', { name: '내 할 일' });
+    expect(within(region).getByTestId('home-todo-permission-requests')).toBeInTheDocument();
+    expect(within(region).getAllByRole('alert')).toHaveLength(1);
+    const retryButtons = within(region).getAllByRole('button', { name: '다시 시도' });
+    expect(retryButtons).toHaveLength(1);
+
+    const countPath = (path: string) =>
+      urls.filter((entry) => new URL(entry.url, 'http://x').pathname === path).length;
+    const surveysBefore = countPath('/api/features/me/answerable-surveys');
+    const notificationsBefore = countPath('/api/features/notifications');
+    const requestsBefore = countPath('/api/features/permission-requests/mine');
+
+    answers.surveys = surveysOf(1);
+    answers.notifications = { items: [notification(1)], page: { has_more: false }, unread_count: 1 };
+    fireEvent.click(within(region).getByRole('button', { name: '다시 시도' }));
+    await settleQueries(client);
+
+    expect(countPath('/api/features/me/answerable-surveys')).toBe(surveysBefore + 1);
+    expect(countPath('/api/features/notifications')).toBe(notificationsBefore + 1);
+    expect(countPath('/api/features/permission-requests/mine')).toBe(requestsBefore);
+    expect(within(region).queryByRole('alert')).toBeNull();
+    expect(within(region).getByTestId('home-todo-surveys')).toBeInTheDocument();
+    expect(within(region).getByTestId('home-todo-vocs')).toBeInTheDocument();
+  });
+
+  it('retries only the workspace-admin check and calls no review list when a reset approval check fails (#4694 C10)', async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true });
+    expect(await screen.findByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+
+    // Prior review list refresh fails with 500.
+    response.reviewRequests = 'fail';
+    await act(() => client.refetchQueries({ queryKey: [...permissionRequestsReviewKey, 'pending'] }));
+    await settleQueries(client);
+
+    // Revocation notification resets the approval check, and the fresh check returns 500.
+    response.permissionCheck = 'fail';
+    response.notifications = {
+      items: [notification(1, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+      page: { has_more: false },
+      unread_count: 1,
+    };
+    await act(() => client.refetchQueries({ queryKey: ['notifications'] }));
+    await settleQueries(client);
+
+    expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).toBeNull();
+    const region = screen.getByRole('region', { name: '내 할 일' });
+    const alert = within(region).getByRole('alert');
+    expect(alert).toHaveTextContent('불러오지 못했습니다');
+    expect(alert).not.toHaveTextContent('검토할 권한 요청');
+
+    const countPath = (path: string) =>
+      urls.filter((entry) => new URL(entry.url, 'http://x').pathname === path).length;
+    const checksBefore = countPath('/api/features/me/permissions/check');
+    const listBefore = countPath('/api/features/permissions/requests');
+
+    // Hold the retried check, click retry: check is called once, list is NOT called.
+    let resolveCheck!: (value: unknown) => void;
+    response.permissionCheck = new Promise((resolve) => { resolveCheck = resolve; });
+    fireEvent.click(within(region).getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => expect(countPath('/api/features/me/permissions/check')).toBe(checksBefore + 1));
+    expect(countPath('/api/features/permissions/requests')).toBe(listBefore);
+
+    // Deny the held check: list is still never called.
+    resolveCheck({ state: 'blocked_non_requestable', decision: { allow: false } });
+    await settleQueries(client);
+    expect(countPath('/api/features/permissions/requests')).toBe(listBefore);
+  });
 });

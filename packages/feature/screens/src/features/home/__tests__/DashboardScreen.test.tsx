@@ -526,6 +526,122 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
       expect(screen.queryByTestId('home-reporter-layout')).toBeNull();
     });
   });
+
+  it('retries /me once without aborting when both /me and a child read failed (#4694 C9)', async () => {
+    let failMe = false;
+    let failRequests = false;
+    let meCalls = 0;
+    let requestCalls = 0;
+    let taskCalls = 0;
+    const meSignals: Array<AbortSignal | null | undefined> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/me') {
+        meCalls += 1;
+        meSignals.push(init?.signal);
+        return failMe ? new Response('boom', { status: 500 }) : json(me);
+      }
+      if (path === '/api/features/tasks') {
+        taskCalls += 1;
+        return json({
+          items: [{ id: 't1', display_id: 'T-1', title: '담당 작업', status: 'in_progress' }],
+          page: { has_more: false },
+        });
+      }
+      if (path === '/api/features/task-requests') {
+        requestCalls += 1;
+        return failRequests
+          ? new Response('boom', { status: 500 })
+          : json({
+              items: [{
+                id: 'tr1',
+                display_id: 'TR-1',
+                requested_outcome: '검토 요청',
+                status: 'pending_review',
+              }],
+              page: { has_more: false },
+            });
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/dashboard/summary': summary,
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children, className }: HostLinkProps) => <a href={to} className={className}>{children}</a>,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <DashboardScreen />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('link', { name: /T-1/ })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: /TR-1/ })).toBeTruthy();
+
+    failMe = true;
+    failRequests = true;
+    await Promise.all([
+      client.refetchQueries({ queryKey: ME_QUERY_KEY }),
+      client.refetchQueries({ queryKey: ['home-pending-task-requests'] }),
+    ]);
+
+    const myWork = screen.getByTestId('home-my-work');
+    expect(await within(myWork).findByRole('alert')).toBeTruthy();
+
+    const meBefore = meCalls;
+    const reqBefore = requestCalls;
+    const taskBefore = taskCalls;
+    const signalsBefore = meSignals.length;
+
+    failMe = false;
+    failRequests = false;
+    fireEvent.click(within(myWork).getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => {
+      expect(within(myWork).queryByRole('alert')).toBeNull();
+    });
+    expect(meCalls).toBe(meBefore + 1);
+    expect(requestCalls).toBe(reqBefore + 1);
+    expect(taskCalls).toBe(taskBefore);
+    expect(meSignals.slice(signalsBefore).some((signal) => signal?.aborted === true)).toBe(false);
+  });
+
+  it('shows both distinct messages in one alert when a 500 and a 429 fail together (#4694 C12)', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/task-requests') {
+        return new Response('boom', { status: 500 });
+      }
+      if (path === '/api/features/tasks') {
+        return json({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 8 } }, 429);
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    mount();
+    const myWork = await screen.findByTestId('home-my-work');
+    const alert = await within(myWork).findByRole('alert');
+    expect(alert).toHaveTextContent(HOME_COPY.assignedWorkLoadError);
+    expect(alert).toHaveTextContent('요청이 너무 많습니다. 8초 후 다시 시도해 주세요.');
+    expect(within(myWork).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
+  });
 });
 
 describe('DashboardScreen scope status', () => {

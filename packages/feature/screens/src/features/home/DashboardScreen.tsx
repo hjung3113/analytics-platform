@@ -153,6 +153,7 @@ export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
   };
   const meRefused = isPermissionDenied(me.error);
   const mePrereq: WorkPrerequisiteInput = {
+    id: 'me',
     pending: me.isPending,
     failed: me.isError && !meRefused,
     refused: meRefused,
@@ -747,7 +748,13 @@ function MyWorkPanel({
                 role="alert"
                 className={`${rows.length > 0 ? 'border-t border-border-subtle ' : ''}flex items-center justify-between gap-2 px-4 py-3`}
               >
-                <p className="text-sm text-text-muted">{myWork.failure.message}</p>
+                <div className="space-y-1">
+                  {myWork.failure.messages.map((message) => (
+                    <p key={message} className="text-sm text-text-muted">
+                      {message}
+                    </p>
+                  ))}
+                </div>
                 <Button type="button" size="sm" variant="secondary" onClick={myWork.failure.retry}>
                   다시 시도
                 </Button>

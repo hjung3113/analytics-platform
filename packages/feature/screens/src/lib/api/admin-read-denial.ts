@@ -12,9 +12,13 @@ export function useWorkspaceAdmin({ enabled = true }: { enabled?: boolean } = {}
   const allowed = isAdminApproved(check);
   return {
     allowed,
-    // Keep existing observers enabled during a signal recheck. Re-enabling
-    // on every approval would let a persistently forbidden count retry forever.
-    listEnabled: allowed || (check.isPending && getAdminSession(client)?.lastDecision === 'approved'),
+    // Keep existing observers enabled during a signal recheck (not a retry after a failed check).
+    // Re-enabling on every approval would let a persistently forbidden count retry forever.
+    listEnabled:
+      allowed ||
+      (check.isPending &&
+        check.errorUpdateCount === 0 &&
+        getAdminSession(client)?.lastDecision === 'approved'),
     pending: check.isPending,
     failed: check.isError,
     error: check.error,
