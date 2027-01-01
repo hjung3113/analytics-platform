@@ -231,6 +231,7 @@ describe('HomeTodoPanel', () => {
     };
     const { client } = mount();
     const region = await screen.findByRole('region', { name: '내 할 일' });
+    await settleQueries(client);
     expect(within(region).getByRole('heading', { level: 2, name: '내 할 일' })).toBeTruthy();
     expect(
       within(region)
@@ -251,9 +252,9 @@ describe('HomeTodoPanel', () => {
   });
 
   it('T2 all groups empty renders nothing', async () => {
-    const { view } = mount();
+    const { client, view } = mount();
     await waitFor(() => expect(urls).toHaveLength(3));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await settleQueries(client);
     expect(view.container.innerHTML).toBe('');
   });
 
@@ -440,7 +441,8 @@ describe('HomeTodoPanel', () => {
         )).rejects.toBeInstanceOf(ApiError);
       }
     });
-    await waitFor(() => expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument());
+    await settleQueries(client);
+    expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).not.toBeInTheDocument();
     expect(client.getQueryData(permissionCheckQueryKey({ capability: 'workspace.admin' }))).toEqual(response.permissionCheck);
   });
 
@@ -698,8 +700,9 @@ describe('HomeTodoPanel', () => {
         requests: { requests: [request(1, 'pending', ago(DAY))] },
       };
       answers[key] = 'fail';
-      mount();
+      const { client } = mount();
       const region = await screen.findByRole('region', { name: '내 할 일' });
+      await settleQueries(client);
       const alert = await within(region).findByRole('alert');
       expect(alert).toHaveTextContent('불러오지 못했습니다');
       expect(within(region).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
@@ -716,8 +719,9 @@ describe('HomeTodoPanel', () => {
 
   it('T2 hides an empty group while another has items', async () => {
     answers.surveys = surveysOf(1);
-    mount();
+    const { client } = mount();
     await screen.findByRole('region', { name: '내 할 일' });
+    await settleQueries(client);
     expect(screen.queryByRole('heading', { level: 3, name: '내 VOC' })).toBeNull();
     expect(screen.queryByRole('heading', { level: 3, name: '권한 요청' })).toBeNull();
   });

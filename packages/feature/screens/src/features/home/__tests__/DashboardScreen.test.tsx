@@ -8,7 +8,7 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { dashboardSummarySchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DashboardScreen, HOME_COVERAGE_HREF, refreshDashboard } from '../DashboardScreen';
 
@@ -78,15 +78,23 @@ function mount(canLink: HostSeam['canLink'] = () => true, managedSystemId?: stri
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
   } satisfies HostSeam;
-  return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
       <HostSeamProvider value={seam}>
         <DashboardScreen {...(managedSystemId !== undefined ? { managedSystemId } : {})} />
       </HostSeamProvider>
     </QueryClientProvider>,
   );
+  return { ...view, client };
+}
+
+/** Every read has answered, in whatever order the answers came; one answer can start the next read. */
+async function settle(client: QueryClient) {
+  for (let round = 0; round < 3; round += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
 }
 
 const originalFetch = globalThis.fetch;
@@ -185,10 +193,11 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
         page: { has_more: false },
       },
     });
-    mount();
+    const { client } = mount();
     await waitFor(() => {
       expect(within(screen.getByTestId('home-my-work')).getByRole('link', { name: /TR-1/ })).toBeTruthy();
     }, { timeout: 5000 });
+    await settle(client);
     const panel = screen.getByTestId('home-my-work');
     expect(within(panel).getAllByRole('link')).toHaveLength(4);
     expect(within(panel).getAllByRole('link')[0]?.textContent).toContain('TR-1');
@@ -246,7 +255,7 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
   });
 
   it('keeps the panel place while assigned work or open requests are pending and shows open-request failure (#4694 C7)', async () => {
-    let resolveTasks!: (value: Response) => void;
+    let resolveTasks: ((value: Response) => void) | undefined;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://x').pathname;
       if (path === '/api/features/tasks') return new Promise<Response>((resolve) => { resolveTasks = resolve; });
@@ -260,13 +269,15 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
       return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
     }) as typeof fetch;
     mount();
-    const myWork = await screen.findByTestId('home-my-work');
+    expect(await screen.findByText(HOME_COPY.openRequestsLoadError)).toBeTruthy();
+    await screen.findByTestId('home-action-queues');
+    await waitFor(() => expect(resolveTasks).toBeDefined());
+    const myWork = screen.getByTestId('home-my-work');
     expect(myWork.getAttribute('aria-busy')).toBe('true');
     expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
-    expect(await screen.findByText(HOME_COPY.openRequestsLoadError)).toBeTruthy();
     expect(screen.queryByText(HOME_COPY.noOpenRequests)).toBeNull();
 
-    resolveTasks(json({ items: [], page: { has_more: false } }));
+    resolveTasks?.(json({ items: [], page: { has_more: false } }));
     expect(await within(myWork).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
 
@@ -302,7 +313,7 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
   });
 
   it('does not show empty on a scoped dashboard until finding.manage is allowed, and shows the Task list denial card when blocked (#4694 C7)', async () => {
-    let resolveCheck!: (value: Response) => void;
+    let resolveCheck: ((value: Response) => void) | undefined;
     let checkMode: 'pending' | 'denied' | 'error' | 'allowed' = 'pending';
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://x').pathname;
@@ -324,37 +335,34 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     }) as typeof fetch;
 
     const first = mount(() => true, MS_UUID);
-    const myWork = await screen.findByTestId('home-my-work');
-    await waitFor(() => {
-      expect(
-        vi.mocked(globalThis.fetch).mock.calls.some(([input]) =>
-          new URL(String(input), 'http://x').pathname === '/api/features/me/permissions/check',
-        ),
-      ).toBe(true);
-    });
+    await screen.findByTestId('home-action-queues');
+    await waitFor(() => expect(resolveCheck).toBeDefined());
+    const myWork = screen.getByTestId('home-my-work');
     expect(myWork.getAttribute('aria-busy')).toBe('true');
     expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
 
-    resolveCheck(json({ state: 'request_access', decision: { allow: false } }));
+    resolveCheck?.(json({ state: 'request_access', decision: { allow: false } }));
     expect(await within(myWork).findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeTruthy();
     expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
     first.unmount();
 
     checkMode = 'error';
     const second = mount(() => true, MS_UUID);
-    const myWorkErr = await screen.findByTestId('home-my-work');
+    await settle(second.client);
+    const myWorkErr = screen.getByTestId('home-my-work');
     expect(await within(myWorkErr).findByRole('alert')).toBeTruthy();
     expect(within(myWorkErr).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
     second.unmount();
 
     checkMode = 'allowed';
-    mount(() => true, MS_UUID);
-    const myWorkAllowed = await screen.findByTestId('home-my-work');
+    const third = mount(() => true, MS_UUID);
+    await settle(third.client);
+    const myWorkAllowed = screen.getByTestId('home-my-work');
     expect(await within(myWorkAllowed).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
 
   it('waits for the second refusal before switching to reporter layout when one own-work source returns 403 first (#4694 C7)', async () => {
-    let resolveRequests!: (value: Response) => void;
+    let resolveRequests: ((value: Response) => void) | undefined;
     const roleDenied = () =>
       json({ code: 'permission.denied', message: 'role required', detail: { reason: 'role_required' } }, 403);
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -386,21 +394,18 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
         </HostSeamProvider>
       </QueryClientProvider>,
     );
-    const myWork = await screen.findByTestId('home-my-work');
+    await screen.findByTestId('home-action-queues');
     await waitFor(() => {
       expect(client.getQueryState(['home-my-tasks', me.actor.id, undefined])?.status).toBe('error');
-      expect(
-        vi.mocked(globalThis.fetch).mock.calls.some(([input]) =>
-          new URL(String(input), 'http://x').pathname === '/api/features/task-requests',
-        ),
-      ).toBe(true);
+      expect(resolveRequests).toBeDefined();
     });
+    const myWork = screen.getByTestId('home-my-work');
     expect(myWork.getAttribute('aria-busy')).toBe('true');
     expect(within(myWork).queryByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeNull();
     expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
     expect(screen.queryByTestId('home-reporter-layout')).toBeNull();
 
-    resolveRequests(roleDenied());
+    resolveRequests?.(roleDenied());
     expect(await screen.findByTestId('home-reporter-layout')).toBeTruthy();
     expect(screen.queryByTestId('home-my-work')).toBeNull();
   });
@@ -446,8 +451,9 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
         return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
       }) as typeof fetch;
 
-      mount();
-      const myWork = await screen.findByTestId('home-my-work');
+      const { client } = mount();
+      await settle(client);
+      const myWork = screen.getByTestId('home-my-work');
       expect(await within(myWork).findByRole('alert')).toHaveTextContent(expectedMessage);
       expect(within(myWork).queryByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeNull();
       expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
@@ -635,8 +641,9 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
       return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
     }) as typeof fetch;
 
-    mount();
-    const myWork = await screen.findByTestId('home-my-work');
+    const { client } = mount();
+    await settle(client);
+    const myWork = screen.getByTestId('home-my-work');
     const alert = await within(myWork).findByRole('alert');
     expect(alert).toHaveTextContent(HOME_COPY.assignedWorkLoadError);
     expect(alert).toHaveTextContent('요청이 너무 많습니다. 8초 후 다시 시도해 주세요.');
