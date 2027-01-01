@@ -32,7 +32,7 @@ export type TabConditionsPlan =
       from: ConditionsSource;
       to: readonly Place[];
       global: Partial<GlobalContext>;
-      admit: () => boolean;
+      admit: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
       sourceName: string;
       targetNames: readonly string[];
       skippedNames: readonly string[];
@@ -72,7 +72,7 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
     before,
   };
 
-  let admitSource: (() => boolean) | null = null;
+  let admitSource: ((policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean) | null = null;
   const readSource: ReadPaneCopySource = (_sheet, slot) => {
     if (!slot.screen) return { ok: false, why: 'empty' };
     const mountable = slot.id === MAIN_PANE
@@ -82,9 +82,11 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
     const global = paneGlobal(registry, slot.screen);
     if (global === null) return { ok: false, why: 'unreadable' };
     const url = slot.id === MAIN_PANE ? mainUrl : paneHref(registry, slot.screen);
-    const liveCheck = () => liveScopeAllowsCopy(getCopySource(slot.id), { url, isCurrentGeneration, canOpen, scopeId: global.scopeId });
+    const source = getCopySource(slot.id);
+    const liveCheck = (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) =>
+      liveScopeAllowsCopy(source, { url, isCurrentGeneration, canOpen: policy.canOpen, scopeId: global.scopeId });
     admitSource = liveCheck;
-    const verified = options?.live ? liveCheck() : matchesCopySource(getCopySource(slot.id), { url, isCurrentGeneration });
+    const verified = options?.live ? liveCheck({ registry, canOpen }) : matchesCopySource(source, { url, isCurrentGeneration });
     if (!verified) return { ok: false, why: 'unverified' };
     return { ok: true, global };
   };
@@ -106,7 +108,10 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
   if (outcome.kind === 'nothing') {
     const skippedNames = outcome.skipped.map(i => labelOf(shown.screens[i]));
     if (outcome.membershipConflicts?.length && outcome.skipped.length >= shown.screens.length - 1) {
-      return { kind: 'off', reason: text.conditions.clash(skippedNames.join(', ')) };
+      const conflicts = new Set(outcome.membershipConflicts);
+      const clashNames = outcome.membershipConflicts.map(i => labelOf(shown.screens[i]));
+      const otherSkippedNames = outcome.skipped.filter(i => !conflicts.has(i)).map(i => labelOf(shown.screens[i]));
+      return { kind: 'off', reason: joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherSkippedNames, text) };
     }
     return { kind: 'same', skippedNames };
   }

@@ -123,7 +123,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (mainTabs) tabMemory.arrive(entryOf(arrival.url, stamp, arrival.hidden), handover);
   }, [mainTabs, tabMemory, entryOf]);
   useInsertionEffect(() => {
-    mainAddress.bind({ tabOwner: mainTabs ? tabOwner : undefined, location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
+    mainAddress.bind({ tabOwner: mainTabs ? tabOwner : undefined, location, registry, canOpen, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick, losesWork, keepsTabWork, giveUpWork, arriveWork });
   });
 
@@ -147,7 +147,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const sideChartKeys = useRef(new Map<string, ChartKeysReader>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
-    const port: MainTabPort = { registry, canOpen, isCurrentGeneration, mainAddress, screenKey, commit, mainState, sideChartKeys };
+    const port: MainTabPort = { isCurrentGeneration, mainAddress, screenKey, commit, mainState, sideChartKeys };
     const firstHref = (id: string) => {
       if (!location.readState || !menuFor(mainAddress.get().arrival.url)) return null;
       const target = mainAddress.sides(tabOwner).find(item => item.id === id)?.screen;

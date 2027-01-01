@@ -120,7 +120,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     expect(row).toHaveAttribute('aria-disabled', 'true');
     expect(applyFrom(MAIN_PANE)).toBe(false);
     expect(main.sides[0].screen).toEqual(before);
-    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('메뉴 b에는 적용하지 못했습니다');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('소속 기준이 달라 적용할 수 없습니다: 메뉴 b');
   });
 
   it('keeps the row enabled when one compatible receiver already matches and another clashes on membership', async () => {
@@ -137,6 +137,50 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
     expect(applyFrom(MAIN_PANE)).toBe(false);
     expect(document.querySelector('[data-toast-item]')).toHaveTextContent('다른 칸에 바꿀 조건이 없습니다. 메뉴 c에는 적용하지 못했습니다');
+  });
+
+  it('names only membership clashes in clash and lists other skipped receivers after it, keeping denied menus anonymous (R1)', async () => {
+    const condition = encodeURIComponent(JSON.stringify({ customGroup: ['G'] }));
+    const mixedRegistry = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'condition' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry('condition', { primary: true, context: contextCapabilities({ time: 'apply', condition: 'apply' }) }),
+        entry('b'),
+        entry('plain', { features: { export: false, savedView: false, annotate: false, compare: false, board: false } }),
+        entry('secret', { permission: 'console:access' as const }),
+      ],
+    });
+    window.history.replaceState(null, '', `/mars/condition?v=1&${T1}&equipmentGroup=${condition}`);
+    render(
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider adapter={testAdapter({ session: () => session, validateScope: id => validateScopeImpl(id) })} registry={mixedRegistry} mainTabs>
+            <Probe />
+            <AppShell>
+              <HandleProbe />
+              <RouteOutlet />
+            </AppShell>
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>,
+    );
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    await act(async () => {
+      main.activate('t-clash-and-other', `/mars/condition?v=1&${T1}&equipmentGroup=${condition}`, [
+        { id: 's1', screen: { menuId: 'b', params: {}, query: `?v=1&${T2}&prcGroups=P&membershipBasis=asOf` } },
+        { id: 's2', screen: { menuId: 'plain', params: {}, query: `?v=1&${T2}` } },
+        { id: 's3', screen: { menuId: 'secret', params: {}, query: `?v=1&${T2}` } },
+      ]);
+    });
+    await settle();
+    await settle();
+    const expected = '소속 기준이 달라 적용할 수 없습니다: 메뉴 b. 메뉴 plain, 권한이 없는 화면에는 적용하지 못했습니다';
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBe(expected); });
+    expect(applyFrom(MAIN_PANE)).toBe(false);
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent(expected);
+    expect(document.querySelector('[data-toast-item]')!.textContent).not.toContain('secret');
   });
 
   it('applies from the first screen (including one without board support), clears contextResetKeys, keeps other pageKeys, and supports Undo', async () => {
@@ -417,6 +461,170 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     expect(document.querySelector('[data-toast-item]')).toHaveTextContent('조건을 적용하지 못했습니다.');
     expect(document.body.textContent).not.toContain('적용했습니다');
     resolveRetry({ status: 'valid', grantedRooms: [] });
+  });
+
+  it('skips a receiver whose Registry permission was revoked during a held confirmation under the same adapter and session (C2)', async () => {
+    const DirtyC = () => {
+      useUnsavedGuard(true, { leaves: 'address' });
+      return <PlatformPage><p>dirty-c</p></PlatformPage>;
+    };
+    const makeRegistry = (bPermission: 'platform:view' | 'console:access') => createRegistry({
+      spaces: [testSpace({ homeMenuId: 'a' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry('a', { primary: true }),
+        entry('b', { permission: bPermission }),
+        entry('c', { component: DirtyC as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>> }),
+      ],
+    });
+    const sameAdapter = testAdapter({ session: () => session, validateScope: id => validateScopeImpl(id) });
+    const renderWith = (reg: ReturnType<typeof makeRegistry>) => (
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider adapter={sameAdapter} registry={reg} mainTabs>
+            <Probe />
+            <AppShell>
+              <HandleProbe />
+              <RouteOutlet />
+            </AppShell>
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>
+    );
+    window.history.replaceState(null, '', `/mars/a?v=1&${T1}`);
+    const view = render(renderWith(makeRegistry('platform:view')));
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    await act(async () => {
+      main.activate('t-reg-perm', `/mars/a?v=1&${T1}`, [
+        { id: 's1', screen: { menuId: 'b', params: {}, query: `?v=1&${T2}` } },
+        { id: 's2', screen: { menuId: 'c', params: {}, query: `?v=1&${T2}` } },
+      ]);
+    });
+    await settle();
+    await settle();
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    const bBefore = main.sides[0]!.screen;
+    expect(applyFrom(MAIN_PANE)).toBe(false);
+    const leaveBtn = await screen.findByRole('button', { name: '변경 버리고 이동' });
+
+    view.rerender(renderWith(makeRegistry('console:access')));
+    await settle();
+    fireEvent.click(leaveBtn);
+    await settle();
+
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore + 1);
+    expect(main.sides[0]!.screen).toEqual(bBefore);
+    expect(parseQuery(main.sides[1]!.screen.query, []).global.from).toBe('2026-09-01T00:00:00');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('메뉴 a 조건(기간)을 메뉴 c에 적용했습니다');
+  });
+
+  it('refuses a held Apply when the source pane is unmounted and remounted at the same id and address during the question (C2)', async () => {
+    const DirtyMain = () => {
+      useUnsavedGuard(true, { leaves: 'address' });
+      return <PlatformPage><p>dirty-main</p></PlatformPage>;
+    };
+    const makeRegistry = (bBoard: boolean) => createRegistry({
+      spaces: [testSpace({ homeMenuId: 'a' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry('a', { primary: true, component: DirtyMain as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>> }),
+        entry('b', { features: { export: false, savedView: false, annotate: false, compare: false, board: bBoard } }),
+      ],
+    });
+    const sameAdapter = testAdapter({ session: () => session, validateScope: id => validateScopeImpl(id) });
+    const renderWith = (reg: ReturnType<typeof makeRegistry>) => (
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider adapter={sameAdapter} registry={reg} mainTabs>
+            <Probe />
+            <AppShell>
+              <HandleProbe />
+              <RouteOutlet />
+            </AppShell>
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>
+    );
+    window.history.replaceState(null, '', `/mars/a?v=1&${T2}`);
+    const view = render(renderWith(makeRegistry(true)));
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    await openSide('b', `?v=1&${T1}`);
+    const sideId = main.sides[0]!.id;
+    await waitFor(() => { expect(offOf(sideId)).toBeNull(); });
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    const mainUrlBefore = host.appliedUrl;
+    expect(applyFrom(sideId)).toBe(false);
+    const leaveBtn = await screen.findByRole('button', { name: '변경 버리고 이동' });
+
+    view.rerender(renderWith(makeRegistry(false)));
+    await settle();
+    view.rerender(renderWith(makeRegistry(true)));
+    await settle();
+    await settle();
+    expect(main.sides[0]!.id).toBe(sideId);
+
+    fireEvent.click(leaveBtn);
+    await settle();
+
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore);
+    expect(host.appliedUrl).toBe(mainUrlBefore);
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('조건을 적용하지 못했습니다.');
+    expect(document.body.textContent).not.toContain('적용했습니다');
+  });
+
+  it('completes a legal held Apply when the source Scope is rechecked and valid again (C2)', async () => {
+    const DirtySide = () => {
+      useUnsavedGuard(true, { leaves: 'address' });
+      return <PlatformPage><p>dirty-side</p></PlatformPage>;
+    };
+    const dirtyRegistry = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'scoped' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry('scoped', { primary: true, requiresScope: true }),
+        entry('b', { component: DirtySide as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>> }),
+      ],
+    });
+    window.history.replaceState(null, '', `/mars/scoped?v=1&scopeId=MEM&${T1}`);
+    render(
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider adapter={testAdapter({ session: () => session, validateScope: id => validateScopeImpl(id) })} registry={dirtyRegistry} mainTabs>
+            <Probe />
+            <AppShell>
+              <HandleProbe />
+              <RouteOutlet />
+            </AppShell>
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>,
+    );
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    await openSide('b', `?v=1&scopeId=MEM&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    expect(applyFrom(MAIN_PANE)).toBe(false);
+    const leaveBtn = await screen.findByRole('button', { name: '변경 버리고 이동' });
+
+    let resolveRetry!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
+    validateScopeImpl = () => new Promise(resolve => { resolveRetry = resolve; });
+    act(() => { host.retryScope(); });
+    await act(async () => { resolveRetry({ status: 'valid', grantedRooms: [] }); });
+    await settle();
+
+    fireEvent.click(leaveBtn);
+    await settle();
+
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore + 1);
+    expect(parseQuery(main.sides[0]!.screen.query, []).global.from).toBe('2026-09-01T00:00:00');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('메뉴 scoped 조건(기간)을 메뉴 b에 적용했습니다');
   });
 
   it('applies from a side screen after closing the first screen, and Back undoes it in one step (#5120)', async () => {

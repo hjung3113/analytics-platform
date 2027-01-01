@@ -16,6 +16,10 @@ import { canHoldWindow, readOver, saysBack, splitWindow, windowHref, withOver, t
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
+export type ResolvePolicy = {
+  readonly registry: Registry;
+  readonly canOpen: (menuId: string) => boolean;
+};
 export type ResolvedWrite = {
   next: string;
   options?: Partial<Pick<MainCommitOptions, 'kind' | 'sideEdits' | 'sideOnly' | 'restoreHidden' | 'onWritten'>>;
@@ -45,8 +49,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   settings?: boolean;
   /** Undo written as a new step: the selection that is shown again, if there was one. */
   undo?: { earlier?: SelectionStep };
-  /** Computes the write from the live entry at each admission (including after a leave question). Null refuses the write. */
-  resolve?: (entry: MainAddressEntry) => ResolvedWrite | null;
+  /** Computes the write from the live entry and committed policy at each admission (including after a leave question). Null refuses the write. */
+  resolve?: (entry: MainAddressEntry, policy: ResolvePolicy) => ResolvedWrite | null;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
   /** Settles a refused action or a held action retired before it could write. */

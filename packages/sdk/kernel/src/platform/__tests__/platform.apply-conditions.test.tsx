@@ -755,6 +755,42 @@ describe('applyConditions and restoreConditions (#4523)', () => {
     expect(tabs.sides[0]?.screen).toEqual(plainSide);
   });
 
+  it('refuses a held write when a Registry-only permission change denies the receiver under the same adapter and session (C2)', () => {
+    const sameAdapter = testAdapter({ session: () => session });
+    const makeRegistry = (m1Permission: 'platform:view' | 'console:access') => createRegistry({
+      spaces: [testSpace({ homeMenuId: 'm0' })],
+      groups: [{ id: groupId('g'), label: label('G'), icon: House, space: spaceId('mars') }],
+      menus: [menuDef('m0', { primary: true }), menuDef('m1', { permission: m1Permission })],
+    });
+    const renderWith = (reg: ReturnType<typeof makeRegistry>, guards?: Parameters<typeof Harness>[0]['guards']) => (
+      <I18nProvider>
+        <PlatformProvider adapter={sameAdapter} registry={reg} mainTabs>
+          <Harness guards={guards} />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const view = render(renderWith(makeRegistry('platform:view')));
+    const s1 = screen('m1', `?v=1&from=${encodeURIComponent(FROM_1)}&to=${encodeURIComponent(TO_1)}&scopeId=S1`);
+    act(() => { tabs.open(nextTabId(), startUrl, { side: [{ id: 's1', screen: s1 }] }); });
+    const dirtyGuards: Parameters<typeof Harness>[0]['guards'] = { 'side:s1': { dirty: true, leaves: 'address' } };
+    view.rerender(renderWith(makeRegistry('platform:view'), dirtyGuards));
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    const onWritten = vi.fn();
+    const onRefused = vi.fn();
+    act(() => {
+      expect(tabs.act(applyConditions({ to: ['side:s1'], global: NEXT_GLOBAL }, { onWritten, onRefused }))).toBe(false);
+    });
+    expect(leave).not.toBeNull();
+
+    view.rerender(renderWith(makeRegistry('console:access'), dirtyGuards));
+    act(() => { leave!.confirm(); });
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore);
+    expect(tabs.sides[0]?.screen).toEqual(s1);
+  });
+
   it('applies, undoes, and traverses Back in a tab assembled by putBeside (#5133)', async () => {
     mount();
     const tabA = nextTabId();

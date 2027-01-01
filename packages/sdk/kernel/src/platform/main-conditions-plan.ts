@@ -23,8 +23,8 @@ export type ConditionsSource = { place: 'main'; url: string; first: string | und
 export type ApplyConditionsInput = { from?: ConditionsSource; to: readonly Place[]; global: Partial<GlobalContext> };
 export type MembershipConflict = { place: Place; menuId: string };
 export type ApplyConditionsOptions = {
-  /** Event-time admission check run on every attempt, including after leave confirmation and discard. Returning false refuses the write. */
-  admit?: () => boolean;
+  /** Event-time admission check run on every attempt with the committed policy, including after leave confirmation and discard. Returning false refuses the write. */
+  admit?: (policy: { readonly registry: Registry; readonly canOpen: (menuId: string) => boolean }) => boolean;
   onWritten?: (written: readonly WrittenCondition[]) => void;
   onRefused?: () => void;
   /** Membership conflicts from the final plan, delivered with the write or its refusal. */

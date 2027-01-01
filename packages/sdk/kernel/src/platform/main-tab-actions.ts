@@ -20,13 +20,13 @@ export function applyConditions({ from, to, global }: ApplyConditionsInput, opti
       onRefused: () => { if (noChanges) reportConflicts(); options?.onRefused?.(); },
       amends: true, keepsScroll: true, via: null, sideOnly: !places.includes('main'),
       authority: () => port.isCurrentGeneration() && port.screenKey() === key,
-      resolve: live => {
+      resolve: (live, policy) => {
         conflicts.length = 0;
         noChanges = false;
         if (from && !isLiveSource(live, from)) return null;
-        if (options?.admit && !options.admit()) return null;
+        if (options?.admit && !options.admit(policy)) return null;
         const plan = planApplyConditions(
-          live, places, global, port.registry, port.canOpen,
+          live, places, global, policy.registry, policy.canOpen,
           place => (place === 'main'
             ? () => {
                 const screen = port.mainState.current?.().screen;
@@ -53,8 +53,8 @@ export function restoreConditions(written: readonly WrittenCondition[], options?
       amends: true, keepsScroll: true, via: null, sideOnly: !written.some(item => item.place === 'main'),
       authority: () => port.isCurrentGeneration() && port.screenKey() === key,
       onRefused: () => { options?.onRefused?.(stale ? 'stale' : 'write'); },
-      resolve: live => {
-        const plan = planRestoreConditions(live, written, port.registry, options?.onWritten);
+      resolve: (live, policy) => {
+        const plan = planRestoreConditions(live, written, policy.registry, options?.onWritten);
         stale = plan === null;
         return plan;
       },

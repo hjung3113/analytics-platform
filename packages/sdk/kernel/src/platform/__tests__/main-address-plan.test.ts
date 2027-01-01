@@ -284,7 +284,7 @@ function mountAddress() {
   }));
   const [store] = result.current;
   const binding: Parameters<typeof store.bind>[0] = {
-    ...env, location, addressPolicy, addressState: undefined, addressStateMode: false,
+    ...env, canOpen: () => true, location, addressPolicy, addressState: undefined, addressStateMode: false,
     hiddenKeysFor: () => [], menuFor: () => undefined, guard: createNavigationGuard(), pageNavigation: createPageNavigation(start),
     usageNav: { current: { user: 'user', via: null, seen: false, prev: null } },
     admitsPick: () => true, settlePick: () => {}, dropPick: () => {},

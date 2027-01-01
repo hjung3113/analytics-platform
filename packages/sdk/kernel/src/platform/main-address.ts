@@ -66,6 +66,7 @@ type AddressEnvironment = WriteEnvironment & {
   tabOwner?: TabOwner;
   location: PlatformLocation;
   registry: AppValue['pub']['registry'];
+  canOpen: AppValue['pub']['canOpen'];
   addressState: AppValue['internal']['addressState'];
   addressPolicy: AppValue['internal']['addressPolicy'];
   pageNavigation: AppValue['internal']['mainNavigation'];
@@ -319,7 +320,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const from = seen();
     let request = askedRequest;
     if (askedRequest.options.resolve) {
-      const resolved = askedRequest.options.resolve(from);
+      const resolved = askedRequest.options.resolve(from, { registry: env.registry, canOpen: env.canOpen });
       if (!resolved) return refused();
       request = {
         ...askedRequest,
