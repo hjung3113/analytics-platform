@@ -352,6 +352,180 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     const myWorkAllowed = await screen.findByTestId('home-my-work');
     expect(await within(myWorkAllowed).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
+
+  it('waits for the second refusal before switching to reporter layout when one own-work source returns 403 first (#4694 C7)', async () => {
+    let resolveRequests!: (value: Response) => void;
+    const roleDenied = () =>
+      json({ code: 'permission.denied', message: 'role required', detail: { reason: 'role_required' } }, 403);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/tasks') return roleDenied();
+      if (path === '/api/features/task-requests') {
+        return new Promise<Response>((resolve) => { resolveRequests = resolve; });
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/me': { ...me, actor: { ...me.actor, role_level: 'user' } },
+        '/api/features/dashboard/summary': summary,
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children, className }: HostLinkProps) => <a href={to} className={className}>{children}</a>,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <DashboardScreen />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    const myWork = await screen.findByTestId('home-my-work');
+    await waitFor(() => {
+      expect(client.getQueryState(['home-my-tasks', me.actor.id, undefined])?.status).toBe('error');
+      expect(
+        vi.mocked(globalThis.fetch).mock.calls.some(([input]) =>
+          new URL(String(input), 'http://x').pathname === '/api/features/task-requests',
+        ),
+      ).toBe(true);
+    });
+    expect(myWork.getAttribute('aria-busy')).toBe('true');
+    expect(within(myWork).queryByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeNull();
+    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    expect(screen.queryByTestId('home-reporter-layout')).toBeNull();
+
+    resolveRequests(roleDenied());
+    expect(await screen.findByTestId('home-reporter-layout')).toBeTruthy();
+    expect(screen.queryByTestId('home-my-work')).toBeNull();
+  });
+
+  it.each([
+    [500, HOME_COPY.assignedWorkLoadError],
+    [429, '요청이 너무 많습니다. 6초 후 다시 시도해 주세요.'],
+  ] as const)(
+    'keeps a working retry beside a single source 403 when the sibling returns %s (#4694 C7)',
+    async (status, expectedMessage) => {
+      let requestsFail = true;
+      let taskCalls = 0;
+      let requestCalls = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), 'http://x').pathname;
+        if (path === '/api/features/tasks') {
+          taskCalls += 1;
+          return json({ code: 'permission.denied', message: 'role required', detail: { reason: 'role_required' } }, 403);
+        }
+        if (path === '/api/features/task-requests') {
+          requestCalls += 1;
+          if (requestsFail) {
+            return status === 429
+              ? json({ code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 6 } }, 429)
+              : new Response('boom', { status: 500 });
+          }
+          return json({
+            items: [{
+              id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000020',
+              display_id: 'TR-1',
+              requested_outcome: 'Recovered request',
+              status: 'pending_review',
+            }],
+            page: { has_more: false },
+          });
+        }
+        const body: Record<string, unknown> = {
+          '/api/features/me': me,
+          '/api/features/dashboard/summary': summary,
+          '/api/features/permission-requests/mine': { requests: [] },
+          '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+        };
+        return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+      }) as typeof fetch;
+
+      mount();
+      const myWork = await screen.findByTestId('home-my-work');
+      expect(await within(myWork).findByRole('alert')).toHaveTextContent(expectedMessage);
+      expect(within(myWork).queryByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeNull();
+      expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+      expect(screen.queryByTestId('home-reporter-layout')).toBeNull();
+
+      const tasksBeforeRetry = taskCalls;
+      const requestsBeforeRetry = requestCalls;
+      requestsFail = false;
+      fireEvent.click(within(myWork).getByRole('button', { name: '다시 시도' }));
+      expect(await screen.findByRole('link', { name: /TR-1/ })).toBeTruthy();
+      expect(requestCalls).toBe(requestsBeforeRetry + 1);
+      expect(taskCalls).toBe(tasksBeforeRetry);
+    },
+  );
+
+  it('keeps answered rows from one source when the sibling source is refused before session confirmation (#4694 C7)', async () => {
+    let refuseRequests = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/tasks') {
+        return json({
+          items: [{ id: 't1', display_id: 'T-1', title: '담당 작업', status: 'in_progress' }],
+          page: { has_more: false },
+        });
+      }
+      if (path === '/api/features/task-requests') {
+        if (refuseRequests) {
+          return json({ code: 'permission.denied', message: 'role required', detail: { reason: 'role_required' } }, 403);
+        }
+        return json({
+          items: [{
+            id: 'tr1',
+            display_id: 'TR-1',
+            requested_outcome: '검토 요청',
+            status: 'pending_review',
+          }],
+          page: { has_more: false },
+        });
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children, className }: HostLinkProps) => <a href={to} className={className}>{children}</a>,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <DashboardScreen />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('link', { name: /T-1/ })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: /TR-1/ })).toBeTruthy();
+
+    refuseRequests = true;
+    await client.refetchQueries({ queryKey: ['home-pending-task-requests'] });
+
+    await waitFor(() => {
+      const myWork = screen.getByTestId('home-my-work');
+      expect(within(myWork).getByRole('link', { name: /T-1/ })).toBeTruthy();
+      expect(within(myWork).queryByRole('link', { name: /TR-1/ })).toBeNull();
+      expect(within(myWork).queryByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeNull();
+      expect(within(myWork).queryByRole('alert')).toBeNull();
+      expect(screen.queryByTestId('home-reporter-layout')).toBeNull();
+    });
+  });
 });
 
 describe('DashboardScreen scope status', () => {

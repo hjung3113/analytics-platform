@@ -656,6 +656,33 @@ describe('HomeTodoPanel', () => {
     expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).toBeNull();
   });
 
+  it('T2 keeps the review link and focus when a routine workspace-admin check fails with 500, and withdraws it on confirmed denial (#4694 C1)', async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true });
+
+    const reviewLink = await screen.findByRole('link', { name: '검토할 권한 요청 1' });
+    reviewLink.focus();
+    expect(document.activeElement).toBe(reviewLink);
+
+    // Routine workspace-admin check refresh fails with 500: keep the same link + focus and show failure line.
+    response.permissionCheck = 'fail';
+    await act(() => client.refetchQueries({ queryKey: permissionCheckQueryKey({ capability: 'workspace.admin' }) }));
+    await settleQueries(client);
+    expect(screen.getByRole('link', { name: '검토할 권한 요청 1' })).toBe(reviewLink);
+    expect(document.activeElement).toBe(reviewLink);
+    expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent('불러오지 못했습니다');
+
+    // Confirmed denial withdraws the link.
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    await act(() => client.refetchQueries({ queryKey: permissionCheckQueryKey({ capability: 'workspace.admin' }) }));
+    await settleQueries(client);
+    expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).toBeNull();
+  });
+
   it.each([
     ['surveys', '응답할 설문', '내 VOC', '/surveys/participate'],
     ['notifications', '내 VOC', '응답할 설문', null],
