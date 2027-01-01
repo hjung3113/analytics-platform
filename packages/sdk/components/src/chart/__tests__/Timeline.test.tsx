@@ -2434,18 +2434,35 @@ it.each([
   }
 });
 
-it('lets the keyboard enter and leave the timeline help scroll area', async () => {
+it('lets the keyboard enter and leave the timeline help scroll area only when it overflows', async () => {
   shown();
   const trigger = zoomTool('조작 방법');
   act(() => trigger.focus());
-  const help = await screen.findByRole('region', { name: '조작 방법' });
-  expect(help).toHaveAttribute('tabindex', '0');
-  Object.defineProperty(help, 'scrollHeight', { value: 400 });
-  fireEvent.keyDown(trigger, { key: 'Tab' });
-  expect(help).toHaveFocus();
-  fireEvent.keyDown(help, { key: 'Escape' });
-  expect(trigger).toHaveFocus();
+  const shortHelp = await screen.findByRole('region', { name: '조작 방법' });
+  expect(shortHelp).not.toHaveAttribute('tabindex');
+  fireEvent.keyDown(trigger, { key: 'Escape' });
   expect(screen.queryByRole('region', { name: '조작 방법' })).toBeNull();
+
+  const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.getAttribute('role') === 'region' ? 400 : 20;
+  });
+  const clientSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.getAttribute('role') === 'region' ? 120 : 20;
+  });
+  try {
+    act(() => trigger.blur());
+    act(() => trigger.focus());
+    const help = await screen.findByRole('region', { name: '조작 방법' });
+    expect(help).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(trigger, { key: 'Tab' });
+    expect(help).toHaveFocus();
+    fireEvent.keyDown(help, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole('region', { name: '조작 방법' })).toBeNull();
+  } finally {
+    scrollSpy.mockRestore();
+    clientSpy.mockRestore();
+  }
 });
 
 it.each(['plot', 'axis', 'names'])('makes one view step when releasing a drag on %s', part => {

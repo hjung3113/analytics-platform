@@ -24,6 +24,17 @@ export function InfoTip({ label, children, descriptionId, className, scrollable 
   const [open, setOpen] = React.useState(false);
   const trigger = React.useRef<HTMLButtonElement>(null);
   const readingArea = React.useRef<HTMLDivElement>(null);
+  // Only an area that scrolls is a Tab stop: the portal stands at the end of the page, where a short tip would add a stray one.
+  const [overflows, setOverflows] = React.useState(false);
+  const attachReadingArea = React.useCallback((area: HTMLDivElement | null) => {
+    readingArea.current = area;
+    if (!area) return;
+    const measure = () => setOverflows(area.scrollHeight > area.clientHeight);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(area);
+    return () => { observer?.disconnect(); readingArea.current = null; };
+  }, []);
   const returning = React.useRef(false);
   const returnToTrigger = () => {
     // Keep the programmatic return from opening the surface again.
@@ -31,14 +42,14 @@ export function InfoTip({ label, children, descriptionId, className, scrollable 
     trigger.current?.focus({ preventScroll: true });
     returning.current = false;
   };
+  const isReading = () => readingArea.current !== null && readingArea.current.ownerDocument.activeElement === readingArea.current;
   // Radix closes a tooltip on a press of its trigger, but a tap has no hover and a click must not take away what hover has just opened (#4560).
   const pressed = React.useRef(false);
   return <>
     <TooltipProvider delayDuration={200}>
       <Tooltip open={open} onOpenChange={next => {
-        if (!next && pressed.current) return;
-        const area = readingArea.current;
-        if (!next && area && area.ownerDocument.activeElement === area) returnToTrigger();
+        // A pointer that leaves must not close what the keyboard is reading. Esc and a press outside give focus back first, so they still close.
+        if (!next && (pressed.current || isReading())) return;
         setOpen(next);
       }}>
         <TooltipTrigger asChild
@@ -63,19 +74,20 @@ export function InfoTip({ label, children, descriptionId, className, scrollable 
         </TooltipTrigger>
         <TooltipContent portal size="sm" data-fill-tip={id} className="max-w-72 wrap-anywhere"
           aria-label={scrollable ? label : undefined}
-          onEscapeKeyDown={() => {
-            if (readingArea.current && document.activeElement === readingArea.current) returnToTrigger();
-          }}
-          onPointerDownOutside={event => { if (trigger.current?.contains(event.target as Node)) event.preventDefault(); }}>
-          {scrollable ? <div ref={readingArea} role="region" aria-label={label} tabIndex={0}
+          onEscapeKeyDown={() => { if (isReading()) returnToTrigger(); }}
+          onPointerDownOutside={event => {
+            if (trigger.current?.contains(event.target as Node)) event.preventDefault();
+            else if (isReading()) returnToTrigger();
+          }}>
+          {scrollable ? <div ref={attachReadingArea} role="region" aria-label={label} tabIndex={overflows ? 0 : undefined}
             className="max-h-[calc(var(--radix-tooltip-content-available-height,100dvh)-1rem)] overflow-auto focus-visible:-outline-offset-2"
             onBlur={event => { if (event.relatedTarget !== trigger.current) setOpen(false); }}
             onKeyDown={event => {
               if (event.key !== 'Tab') return;
               // The portal is at the end of the document. Continue from the trigger in DOM order.
-              if (event.shiftKey) event.preventDefault();
               returnToTrigger();
-              setOpen(false);
+              if (event.shiftKey) event.preventDefault();
+              else setOpen(false);
             }}>{children}</div> : children}
         </TooltipContent>
       </Tooltip>

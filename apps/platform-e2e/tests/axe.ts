@@ -14,12 +14,13 @@ export async function expectNoAxeViolations(page: Page, rule: string) {
   const violations = await page.evaluate(async ruleId => {
     const { axe } = window as unknown as {
       axe: {
-        run(context: { exclude: string[][] }, options: { runOnly: string[] }): Promise<{
+        run(context: Document | { exclude: string[][] }, options: { runOnly: string[] }): Promise<{
           violations: Array<{ id: string; nodes: Array<{ target: unknown; failureSummary?: string }> }>;
         }>;
       };
     };
-    const result = await axe.run({ exclude: [['[data-timeline-rows]']] }, { runOnly: [ruleId] });
+    const context = ruleId === 'scrollable-region-focusable' ? { exclude: [['[data-timeline-rows]']] } : document;
+    const result = await axe.run(context, { runOnly: [ruleId] });
     return result.violations.flatMap(({ id, nodes }) => nodes.map(({ target, failureSummary }) => ({ id, target, failureSummary })));
   }, rule);
   expect(violations, `axe ${rule} on ${page.url()}`).toEqual([]);

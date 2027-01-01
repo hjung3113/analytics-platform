@@ -437,15 +437,20 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
     expect(row).toHaveTextContent('미측정');
     expect(row.parentElement!.children).toHaveLength(1);
   });
-  it.each([2, 5])('two periods of %d series keep the same spacing', async count => {
+  it.each([
+    ['full', 2],
+    ['full', 5],
+    ['minimal', 5],
+  ] as const)('two periods (%s) of %d series keep the same spacing', async (chrome, count) => {
     const many = Array.from({ length: count }, (_, i) => over(TIMES, [1, 2, 3, 4], { id: `s${i}`, name: `S${i}` }));
     // The comparison needs a host, so the legend is mounted with what the Frame gives it.
-    const Periods = () => <FrameLegend legend chrome="full" side={false} compact={false} horizontal={false} unitParts={[]} unitReserved={false} ownUnitOf={() => ''}
+    const Periods = () => <FrameLegend legend chrome={chrome} side={false} compact={false} horizontal={false} unitParts={[]} unitReserved={false} ownUnitOf={() => ''}
       visibleIds={null} hidden={new Set()} toggleSeries={() => {}} allSeries={many} series={many} compareSeries={many.map(s => ({ ...s, id: `p${s.id}` }))} showPeriodGroups
       currentPeriodId="now" previousPeriodId="before" bounds={undefined} absent={[]} statusLegend={[]} plotCategoryValueMarks={undefined} showMinMax={false}
       t={useI18n().t} m={useMessages(CHART_MESSAGES)} />;
     await mount(<Periods />, SIZE);
     expect(legend()!.querySelectorAll('[role="group"]')).toHaveLength(2);
+    expect(legend()!).toHaveClass('gap-y-2');
     for (const grid of legend()!.querySelectorAll('[data-period-legend-grid]')) expect(gapsOf(grid)).toEqual({ across: 12, down: 8 });
     expectOneSpacing();
   });
