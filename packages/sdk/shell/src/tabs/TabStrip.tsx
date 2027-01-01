@@ -56,15 +56,16 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
   }, [list, width, names]);
   useLayoutEffect(() => { tabOf(entryId)?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the shown tab, or of the row it sits in, brings it into view
   }, [entryId, sheets.length, width]);
+  const openMenu = (at: MenuAt) => { picked.clear(); setMenuAt(at); };
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const active = document.activeElement;
     const id = active instanceof HTMLElement ? active.dataset.sheetId : undefined;
     if (event.key === 'Delete' && id !== undefined) { event.preventDefault(); onClose(id); return; }
+    // Not every browser sends `contextmenu` for these keys.
     if (active && id !== undefined && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       event.preventDefault();
-      const box = active.getBoundingClientRect();
-      picked.clear();
-      setMenuAt({ id, x: box.left, y: box.bottom });
+      const box = (active.parentElement ?? active).getBoundingClientRect();
+      openMenu({ id, x: box.left, y: box.bottom });
       return;
     }
     onKeyDown(event);
@@ -86,7 +87,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
         const label = markedName(text, name, mark);
         const shown = onScreen && id === entryId;
         return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
-          onContextMenu={event => { event.preventDefault(); picked.clear(); setMenuAt({ id, x: event.clientX, y: event.clientY }); }}
+          onContextMenu={event => { event.preventDefault(); if (menuAt?.id !== id) openMenu({ id, x: event.clientX, y: event.clientY }); }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeFrom(id); } }}
           // A short name gives up the width it does not need before the row scrolls: 10rem wide, down to its content. Only the name of a menu is cut:
           // its place and its period tell it from another tab.
@@ -119,6 +120,8 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
     <DropdownMenu modal={false} open={menuSheet !== null} onOpenChange={open => { if (!open) setMenuAt(null); }}>
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
+        // The key that opened the menu can send its `contextmenu` here, where focus is by then.
+        onContextMenu={event => { event.preventDefault(); }}
         onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); if (isFocusUnclaimed()) tab?.focus(); picked.run(event, tab); }}>
         <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
         {/* Put belongs to the receiving entry at selection. Menu cleanup only handles focus. */}

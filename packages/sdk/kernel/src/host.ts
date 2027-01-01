@@ -18,6 +18,8 @@ export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useMainTab, useMainTabOptional, useFirstScreenKey, useTabKey, useTabNote } from './platform/useMainTab';
 export { useTabDisplay, type TabDisplay } from './platform/useTabDisplay';
+export { applyConditions, restoreConditions } from './platform/main-tab-actions';
+export type { ApplyConditionsInput, ApplyConditionsOptions, ConditionsSource, MainConditionState, MainTabAction, RestoreConditionsOptions, WrittenCondition } from './platform/main-tab-actions';
 export type { TabNote } from './platform/tab-memory';
 export { cellOf, drawnPane, readFirst, readPaneScreen, recordPlace, sideIdsOver, sidePlace, type Place } from './platform/tab-stamp';
 export { successorScreen } from './platform/retiredMenus';
@@ -30,7 +32,7 @@ export { drillHistorySummary, drillPlace, drillStepText } from './context/drillV
 export { useHasRecentScreens, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';
-export { admitPaneScreen, canMountPaneScreen, hasPaneAddress, paneHref, withPaneContext } from './context/paneContext';
+export { admitPaneScreen, applyConditionsPatch, applyGlobalPatch, canMountPaneScreen, conditionsPatch, contextKeyValue, hasPaneAddress, paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';
 export { captureApplied } from './saved-view/capture';
 export { createFirstSave, type FirstSave, type FirstSaveResult } from './saved-view/first-save';

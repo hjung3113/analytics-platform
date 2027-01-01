@@ -28,3 +28,9 @@ export const PlatformPageOneLineHead = createContext(false);
 export const PlatformPageHeadCorner = createContext<ReactNode>(null);
 /** Whether the page did so. The shell's query bar then sticks to the top of the screen, not under a title row. */
 export const PlatformPageHeadInLine = createContext(false);
+/**
+ * Items of the host in a page's `⋯`, drawn as a group of their own under `title`, also on a page that has nothing else there. They are mounted anew each time
+ * the menu opens. `pick` closes the menu, runs the action and gives focus back to `⋯` unless the action moved it, all at once: only the layer takes its
+ * time to go. A question that the action asks returns focus to `⋯`. An action that takes `⋯` itself away moves focus. One pick for each opening.
+ */
+export const PlatformPageMenuGroup = createContext<{ title: ReactNode; items: (pick: (action: () => void) => void) => ReactNode } | null>(null);

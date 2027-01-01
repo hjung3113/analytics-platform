@@ -42,6 +42,18 @@ const copyTo = (from: Sheet, to: Sheet) => ({ kind: 'copy' as const, sheetId: fr
 const condition = (axis: string) => `?equipmentGroup=${encodeURIComponent(JSON.stringify({ axis, id: 'X' }))}`;
 const differing = (panes: (PaneScreen | null)[]) => paneSignals(registry, canOpen, panes, '없음').map(signal => signal?.differing.map(row => row.key) ?? null);
 
+it.each(['apply', 'copy'] as const)('names the incompatible recipient when %s would change its retained membership', kind => {
+  const source = pane(`?equipmentGroup=${encodeURIComponent(JSON.stringify({ customGroup: ['G'] }))}&lotIds=NEW`);
+  const recipient = pane('?prcGroups=P&membershipBasis=asOf&lotIds=OLD&tab=kept');
+  const from = sheet([source, kind === 'apply' ? recipient : null]);
+  const target = v2Sheet('target', { layout: '1x2', panes: [recipient, null] });
+  const action = kind === 'apply' ? { ...slotAt(from, 0), kind } : copyTo(from, target);
+  const outcome = planPaneAction(boardOf(from, target), action, { registry, canOpen }, readSource);
+  const index = kind === 'apply' ? 1 : 0;
+  expect(outcome).toMatchObject({ kind: 'nothing', skipped: [index], membershipConflicts: [index] });
+  expect(outcomeNotice(action, outcome, boardText('ko'))).toContain(`칸 ${index + 1}에는 조건을 적용하지 못했습니다`);
+});
+
 describe('paneSignals compares the Context itself, not its displayed text', () => {
   it('a Condition on another axis with the same id differs', () => {
     expect(differing([pane(condition('stgroup')), pane(condition('team'))])).toEqual([['condition'], ['condition']]);
@@ -158,7 +170,7 @@ it('rejects a different or retired generation at the same pane address', () => {
 });
 
 describe('Condition basis and global Line/PRC copy (#552)', () => {
-  it('copies the complete map, basis and site-bound sets without changing Selection', () => {
+  it('copies the complete supported map and basis and keeps unsupported sets', () => {
     const source = pane(`?equipmentGroup=${encodeURIComponent(JSON.stringify({ alpha: ['A', 'B'], beta: ['C'] }))}&membershipBasis=asOf&lineNames=L&prcGroups=P&selectedEquipmentIds=E`);
     const s = sheet([source, pane('?selectedEquipmentIds=OTHER')]);
     const plan = planPaneAction(boardOf(s), { ...slotAt(s, 0), kind: 'apply' }, { registry, canOpen }, readSource);
@@ -167,7 +179,7 @@ describe('Condition basis and global Line/PRC copy (#552)', () => {
     const { edits } = plan;
     expect(edits).toHaveLength(1);
     const copied = parseQuery(edits[0].after!.query).global;
-    expect(copied).toMatchObject({ condition: { alpha: ['A', 'B'], beta: ['C'] }, membershipBasis: 'asOf', lineNames: ['L'], prcGroups: ['P'], selection: ['E'] });
+    expect(copied).toMatchObject({ condition: { alpha: ['A', 'B'], beta: ['C'] }, membershipBasis: 'asOf', lineNames: null, prcGroups: null, selection: ['OTHER'] });
   });
 });
 
@@ -285,5 +297,48 @@ describe('pane action plans', () => {
     expect(outcomeNotice(action, { kind: 'needsDefault' }, text)).toBeNull();
     expect(outcomeNotice(actionFor('copy'), { kind: 'nothing', why: 'noPair', skipped: [0], unavailableSources: [0] }, text))
       .toBe(`${text.copyNoEdits('B')}. ${text.copyUnavailable('1')}`);
+  });
+
+  it('lets access.canReceive admit a first screen without board support while keeping the board default', () => {
+    const homePeer = pane('?from=2026-08-01T00:00:00&to=2026-08-02T00:00:00', 'home');
+    const board = fixture([homePeer, source]);
+    const action: PaneAction = { ...slotAt(board.sheets[0], 1), kind: 'apply', before: source };
+    const defaultResult = planPaneAction(board, action, { registry, canOpen }, () => states.verified);
+    expect(defaultResult).toEqual({ kind: 'nothing', why: 'noPair', skipped: [0] });
+
+    const withFirstRule = planPaneAction(
+      board,
+      action,
+      { registry, canOpen, canReceive: (screen, index) => (index === 0 ? canOpen(screen.menuId) : canMountPaneScreen(registry, canOpen, screen)) },
+      () => states.verified,
+    );
+    expect(withFirstRule.kind).toBe('done');
+    if (withFirstRule.kind === 'done') expect(withFirstRule.edits.map(e => e.index)).toEqual([0]);
+  });
+});
+
+describe('applying only what a source gives', () => {
+  it.each(['apply', 'copy'] as const)('%s keeps a timed recipient and clears its Lot', kind => {
+    const source = pane('?v=1');
+    const target = pane('?from=2026-09-01T00:00:00&to=2026-09-02T00:00:00&lotIds=old');
+    const from = sheet([source, kind === 'apply' ? target : null]);
+    const to = { ...sheet([target, null]), id: 'to', name: 'Target' };
+    const action = kind === 'apply' ? { ...slotAt(from, 0), kind } : copyTo(from, to);
+    const outcome = planPaneAction(boardOf(from, to), action, { registry, canOpen }, readSource);
+    expect(outcome.kind).toBe('done');
+    if (outcome.kind !== 'done') throw new Error('Expected a write');
+    expect(parseQuery(outcome.edits[0]!.after!.query).global).toMatchObject({
+      from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', lotIds: null,
+    });
+    expect(outcomeNotice(action, outcome, boardText('ko'))).toContain('조건(Lot 비움)');
+    expect(outcomeNotice(action, outcome, boardText('en'))).toContain('conditions (Lot cleared)');
+
+    const timed = outcome.edits[0]!.after!;
+    const sameSource = sheet([source, kind === 'apply' ? timed : null]);
+    const sameTarget = { ...to, panes: [{ ...to.panes[0]!, screen: timed }, to.panes[1]!] };
+    const sameAction = kind === 'apply' ? { ...slotAt(sameSource, 0), kind } : copyTo(sameSource, sameTarget);
+    const same = planPaneAction(boardOf(sameSource, sameTarget), sameAction, { registry, canOpen }, readSource);
+    expect(same).toEqual({ kind: 'nothing', why: 'same', skipped: [] });
+    expect(outcomeNotice(sameAction, same, boardText('ko'))).toBe(kind === 'apply' ? '다른 칸에 바꿀 조건이 없습니다' : "'Target'에 복사할 조건이 없습니다");
   });
 });

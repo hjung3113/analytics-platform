@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
-import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
@@ -28,14 +28,14 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../state/StateMessage';
 import { ObjectLinkItems } from './ObjectLinkItems';
-import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
+import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
 
-function HeaderOverflowGroup({ title, children }: { title: ReactNode; children: ReactNode }) {
+function HeaderOverflowGroup({ title, alone = false, children }: { title: ReactNode; alone?: boolean; children: ReactNode }) {
   const headingId = useId();
   return <>
-    <div role="separator" className="-mx-1 h-px bg-border-subtle" />
+    {!alone && <div role="separator" className="-mx-1 h-px bg-border-subtle" />}
     <div role="group" aria-labelledby={headingId} className="grid gap-2">
-      <div id={headingId} className="break-keep px-2 py-1.5 text-sm font-semibold text-text-primary">{title}</div>
+      <div id={headingId} className="break-keep px-3 py-1.5 text-sm font-semibold text-text-primary">{title}</div>
       {children}
     </div>
   </>;
@@ -46,6 +46,8 @@ const inOpenedLayer = (target: EventTarget | null) => target instanceof Element 
 
 /** `tools`: controls that open layers of their own (the workspace's), so using them leaves this menu open. */
 function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode; tools?: ReactNode; menu: RefObject<HTMLButtonElement | null> }) {
+  const hostGroup = useContext(PlatformPageMenuGroup);
+  const [openings, setOpenings] = useState(0);
   const m = useMessages(COMPONENTS_MESSAGES);
   const label = m('chartMore');
   const group = m('pageOtherActions');
@@ -72,9 +74,24 @@ function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode;
     hostedDialogOpening.current = true;
     setOpen(false);
   }, []);
+  const pick = (action: () => void) => {
+    // The layer still takes a second click while it goes.
+    if (hostedDialogOpening.current) return;
+    leave();
+    const picked = document.activeElement;
+    // Before focus moves: what listens to it can bring another person, tab or address, and the action is for the one that was picked in.
+    action();
+    // An action that draws at once can take the item away, and focus with it.
+    if (document.activeElement === picked || isFocusUnclaimed()) trigger.current?.focus({ preventScroll: true });
+  };
   return <HeaderOverflowDialogContext.Provider value={show}>
     <Popover open={open} onOpenChange={next => {
-      if (next) openingPath.current = location.read()?.split('?')[0] ?? null;
+      if (next) {
+        openingPath.current = location.read()?.split('?')[0] ?? null;
+        // A layer that was opened again, or taken away, before it was gone never came to its close.
+        hostedDialogOpening.current = false;
+        setOpenings(count => count + 1);
+      }
       setOpen(next);
     }}>
       <PopoverTrigger asChild>
@@ -97,7 +114,10 @@ function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode;
           if ((location.read()?.split('?')[0] ?? null) !== openingPath.current) event.preventDefault();
         }}>
         {tools && <LeavePageMenuContext.Provider value={leave}><div className="flex flex-col items-start gap-2 p-1">{tools}</div></LeavePageMenuContext.Provider>}
-        {actions && <div className="grid gap-2 p-1" onClick={() => setOpen(false)}>{actions}</div>}
+        {(actions || hostGroup) && <div className="grid gap-2 p-1" onClick={() => setOpen(false)}>
+          {actions}
+          {hostGroup && <HeaderOverflowGroup key={openings} title={hostGroup.title} alone={!actions && !tools}>{hostGroup.items(pick)}</HeaderOverflowGroup>}
+        </div>}
       </PopoverContent>
     </Popover>
     {dialog?.(control)}
@@ -229,6 +249,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const yieldFocus = useRef<HTMLElement | null>(null);
   const beside = useContext(PlatformPageOneLineHead);
   const hostCorner = useContext(PlatformPageHeadCorner);
+  const hostMenu = useContext(PlatformPageMenuGroup) !== null;
   const titleLeadElement = useRef<HTMLDivElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
@@ -520,16 +541,17 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const hasPageActions = Boolean(primaryInMenu || headerActions || boardEntry || analysisActions || objectGroups.length > 0);
   const headActions = (tools?: ReactNode, menuButton: RefObject<HTMLButtonElement | null> = headerMenu) => <>
     {!gate && !headInLine && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
-    {!gate && (hasPageActions || tools) && <HeaderOverflow tools={tools} menu={menuButton} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
+    {!gate && (hasPageActions || hostMenu || tools) && <HeaderOverflow tools={tools} menu={menuButton} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
     {!gate && !primaryFolded && primaryAction}
   </>;
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
   const corner = (className: string) => cornered && <span ref={headerCorner} aria-hidden={hostCorner === null ? true : undefined} data-page-head-corner className={cn('flex shrink-0 items-center border-b', place === 'side' ? hostCorner === null ? 'w-9' : 'pr-10' : 'pr-2', className)}>{hostCorner}</span>;
   const lineHead = !oneLine ? null : {
-    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
+    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead={squeeze ? 'short' : ''} className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
     tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
     corner: corner('border-border-chrome'),
+    hosted: cornered && hostCorner !== null,
   };
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
   return <PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>

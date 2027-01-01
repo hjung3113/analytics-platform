@@ -95,7 +95,7 @@ export function useCarriedPeriod(): { source: MenuEntry | undefined; clear: () =
     tabs?.subscribe ?? noSubscribe,
     () => (sideId !== null && tabs ? tabs.sides().find(item => item.id === sideId)?.screen.carried ?? null : null),
   );
-  const { registry, setGlobal } = useHostPlatformOptional() ?? {};
-  return useMemo(() => (sideId !== null && carried && registry && setGlobal
-    ? { source: registry.has(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [sideId, carried, registry, setGlobal]);
+  const { registry, canOpen, setGlobal } = useHostPlatformOptional() ?? {};
+  return useMemo(() => (sideId !== null && carried && registry && canOpen && setGlobal
+    ? { source: registry.has(carried.menuId) && canOpen(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [sideId, carried, registry, canOpen, setGlobal]);
 }

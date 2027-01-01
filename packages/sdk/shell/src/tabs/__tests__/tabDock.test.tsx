@@ -423,6 +423,18 @@ describe('the keyboard', () => {
 
 describe('maximize', () => {
   const button = (id: string) => pane(id).querySelector<HTMLElement>('[data-pane-maximize]')!;
+  it('a pressed notice gives the focus to the pane that fills the area, not to the hidden first screen (#4523)', async () => {
+    await openLayout(THREE);
+    await click(button('p1'));
+    expect(isOff('')).toEqual([true, true]);
+    await act(async () => { host.toast('적용했습니다', { action: { label: '실행 취소', onAction: () => {} } }); });
+    const undo = screen.getByRole('button', { name: '실행 취소' });
+    act(() => { undo.focus(); });
+    await userEvent.keyboard('{Enter}');
+    await settle();
+    expect([undo.isConnected, document.activeElement]).toEqual([false, pane('p1')]);
+  });
+
   it('fills the area with one pane, and Escape gives the focus back to its button', async () => {
     await openLayout(THREE);
     expect(button('p1').getAttribute('aria-label')).toBe('최대화');

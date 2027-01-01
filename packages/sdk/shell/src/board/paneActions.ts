@@ -1,6 +1,6 @@
-import { buildQuery, type EquipmentAxisDescriptor, ContractError, emptyGlobal, formatMetricVersion, formatExactPeriod, parseQuery, sameGlobal, serializeGlobal, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
+import { buildQuery, type EquipmentAxisDescriptor, ContractError, emptyGlobal, formatMetricVersion, formatExactPeriod, parseQuery, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
 import { labelledCondition, type MenuEntry, type Registry, type ReturnContextKey } from '@ap/kernel';
-import { hasDotSegment, withPaneContext, type PaneScreen } from '@ap/kernel/host';
+import { applyConditionsPatch, conditionsPatch, contextKeyValue, hasDotSegment, withPaneContext, type PaneScreen } from '@ap/kernel/host';
 import { scopeAllowsCopy } from './boardCopySource';
 import { admitPaneScreen, canMountPaneScreen } from './boardMenus';
 import { indexOfPane, samePane, type Board, type PaneEdit, type Sheet } from './boardModel';
@@ -20,10 +20,16 @@ export type PaneAction =
   | (SlotAction & { kind: 'replace'; menu: MenuEntry; before: PaneScreen })
   | (SlotAction & { kind: 'insert'; menu: MenuEntry; source: 'default' | 'current'; remembered: readonly string[] });
 type ActionOf<K extends PaneAction['kind']> = Extract<PaneAction, { kind: K }>;
-type Access = { registry: Registry; canOpen: CanOpen };
+type Access = {
+  registry: Registry;
+  canOpen: CanOpen;
+  /** Optional recipient check per pane index; defaults to `canMountPaneScreen`. */
+  canReceive?: (pane: PaneScreen, index: number) => boolean;
+};
 type Refusal = 'changed' | SourceFailure | 'full' | 'denied';
-type Omissions = { skipped: number[]; unavailableSources?: number[]; unreadableSources?: number[]; skippedRecipients?: number[] };
-type Applied = { kind: 'done'; edits: PaneEdit[]; grown?: true; carried: boolean } & Omissions;
+type Omissions = { skipped: number[]; unavailableSources?: number[]; unreadableSources?: number[]; skippedRecipients?: number[]; membershipConflicts?: number[] };
+type ContextChange = { before: GlobalContext; after: GlobalContext };
+type Applied = { contexts?: ContextChange[]; patch?: Partial<GlobalContext>; kind: 'done'; edits: PaneEdit[]; grown?: true; carried: boolean } & Omissions;
 type Unchanged = { kind: 'nothing'; why: 'same' | 'noPair' } & Omissions;
 export type PaneActionOutcome =
   | Applied
@@ -45,16 +51,13 @@ const KEY_ORDER: readonly ReturnContextKey[] = ['scope', 'time', 'roomNames', 'l
 export type ContextEntry = { key: ReturnContextKey; value: string | null; raw: string | null };
 export type ContextRow = ContextEntry & { differs: boolean };
 
-const KEY_FIELDS: Record<ReturnContextKey, readonly (keyof GlobalContext)[]> = {
-  scope: ['scopeId'], time: ['from', 'to'], roomNames: ['roomNames'], line: ['lineNames'], prcGroup: ['prcGroups', 'membershipBasis'], condition: ['condition', 'membershipBasis'], selection: ['selection'], lot: ['lotIds'],
-  ppid: ['ppid'], recipe: ['recipeIds'], metric: ['metricId', 'metricVersion'],
-};
-
-/** The key's value in the address contract's own serialization (06 §6); null when the Context does not set it. */
-function rawValue(global: GlobalContext, key: ReturnContextKey): string | null {
-  const part = Object.fromEntries(KEY_FIELDS[key].map(field => [field, global[field]])) as Partial<GlobalContext>;
-  const pairs = serializeGlobal({ ...emptyGlobal, ...part });
-  return pairs.length === 0 ? null : JSON.stringify(pairs);
+/** Describe the actual changes across all recipients in display order. */
+export function changedConditionNames(changes: readonly ContextChange[], text: BoardText): string {
+  return KEY_ORDER.flatMap(key => {
+    const values = changes.map(({ before, after }) => [contextKeyValue(before, key), contextKeyValue(after, key)] as const)
+      .filter(([before, after]) => before !== after);
+    return values.length ? [text.conditionName(key, values.some(([, after]) => after === null))] : [];
+  }).join(', ');
 }
 
 /** The keys a Context sets: the value the header shows (whole days as everywhere; any other period with its hours but without its length, which the condition line above has room for) and the canonical one two panes are compared by. `none` names an explicitly empty set in the display. */
@@ -73,7 +76,7 @@ export function contextValues(global: GlobalContext, none: string, axes: readonl
     recipe: set(global.recipeIds),
     metric: global.metricId === null ? null : global.metricVersion === null ? global.metricId : `${global.metricId} ${formatMetricVersion(global.metricVersion)}`,
   };
-  return KEY_ORDER.map(key => ({ key, value: values[key], raw: rawValue(global, key) }));
+  return KEY_ORDER.map(key => ({ key, value: values[key], raw: contextKeyValue(global, key) }));
 }
 
 const menuOf = (registry: Registry, screen: PaneScreen): MenuEntry | null => registry.menus.find(m => m.id === screen.menuId) ?? null;
@@ -166,23 +169,35 @@ function withContext(menu: MenuEntry, query: string, global: GlobalContext): str
 }
 
 /** A recipient must be mountable and have an address the Kernel can update. */
-function recipient({ registry, canOpen }: Access, pane: PaneScreen) {
-  if (!canMountPaneScreen(registry, canOpen, pane)) return null;
-  const menu = menuOf(registry, pane);
-  const global = paneGlobal(registry, pane);
-  return menu && global ? { menu, global } : null;
+function recipient(access: Access, pane: PaneScreen, index: number) {
+  const allowed = access.canReceive ? access.canReceive(pane, index) : canMountPaneScreen(access.registry, access.canOpen, pane);
+  if (!allowed) return null;
+  const menu = menuOf(access.registry, pane);
+  if (!menu) return null;
+  try {
+    return { menu, parsed: parseQuery(pane.query, menu.pageKeys, { repeated: menu.repeatedPageKeys }) };
+  } catch (error) {
+    if (error instanceof ContractError) return null;
+    throw error;
+  }
 }
 
-function contextEdits(pairs: { index: number; paneId: string; pane: PaneScreen; to: NonNullable<ReturnType<typeof recipient>>; global: GlobalContext }[], skipped: number[]): Applied | Unchanged {
+function contextEdits(pairs: { index: number; paneId: string; pane: PaneScreen; to: NonNullable<ReturnType<typeof recipient>>; patch: Partial<GlobalContext> }[], skipped: number[]): Applied | Unchanged {
   const edits: PaneEdit[] = [];
-  for (const { index, paneId, pane, to, global } of pairs) {
-    if (sameGlobal(to.global, global)) continue;
-    const query = withContext(to.menu, pane.query, global);
-    if (query === null) skipped.push(index);
-    else edits.push({ index, paneId, before: pane, after: { ...pane, query } });
+  const contexts: ContextChange[] = [];
+  const membershipConflicts: number[] = [];
+  for (const { index, paneId, pane, to, patch } of pairs) {
+    const applied = applyConditionsPatch(to.parsed, patch, to.menu.contextResetKeys);
+    if (!applied) { membershipConflicts.push(index); continue; }
+    if (!applied.changed) continue;
+    edits.push({ index, paneId, before: pane, after: { ...pane, query: applied.query } });
+    contexts.push({ before: to.parsed.global, after: applied.global });
   }
-  if (edits.length) return done(edits, true, skipped);
-  return { kind: 'nothing', why: pairs.length ? 'same' : 'noPair', skipped };
+  const omissions = membershipConflicts.length
+    ? { skipped: [...skipped, ...membershipConflicts].sort((a, b) => a - b), membershipConflicts }
+    : { skipped };
+  if (edits.length) return { ...done(edits, true, omissions.skipped), ...omissions, contexts };
+  return { kind: 'nothing', why: pairs.length ? 'same' : 'noPair', ...omissions };
 }
 
 function planApply(sheet: Sheet, action: ActionOf<'apply'>, access: Access, readSource: ReadPaneCopySource): PaneActionOutcome {
@@ -191,14 +206,19 @@ function planApply(sheet: Sheet, action: ActionOf<'apply'>, access: Access, read
   const source = readSource(sheet, slot);
   if (!source.ok) return sourceRefusal(source.why);
 
+  const menu = menuOf(access.registry, slot.screen);
+  if (!menu) return refused('unavailable');
+  const patch = conditionsPatch(menu, source.global);
+
   const skipped: number[] = [];
   const pairs = sheet.panes.flatMap(({ id, screen }, index) => {
     if (id === slot.id || screen === null) return [];
-    const to = recipient(access, screen);
+    const to = recipient(access, screen, index);
     if (!to) { skipped.push(index); return []; }
-    return [{ index, paneId: id, pane: screen, to, global: source.global }];
+    return [{ index, paneId: id, pane: screen, to, patch }];
   });
-  return contextEdits(pairs, skipped);
+  const outcome = contextEdits(pairs, skipped);
+  return outcome.kind === 'done' ? { ...outcome, patch } : outcome;
 }
 
 function planCopy(board: Board, from: Sheet, action: ActionOf<'copy'>, access: Access, readSource: ReadPaneCopySource): PaneActionOutcome {
@@ -212,7 +232,7 @@ function planCopy(board: Board, from: Sheet, action: ActionOf<'copy'>, access: A
   const pairs = target.panes.flatMap(({ id, screen }, index) => {
     const slot = from.panes[index];
     if (!slot?.screen || screen === null) return [];
-    const to = recipient(access, screen);
+    const to = recipient(access, screen, index);
     if (!to) {
       skipped.push(index);
       skippedRecipients.push(index);
@@ -225,7 +245,13 @@ function planCopy(board: Board, from: Sheet, action: ActionOf<'copy'>, access: A
       if (source.why === 'unreadable') unreadableSources.push(index);
       return [];
     }
-    return [{ index, paneId: id, pane: screen, to, global: source.global }];
+    const menu = menuOf(access.registry, slot.screen);
+    if (!menu) {
+      skipped.push(index);
+      unavailableSources.push(index);
+      return [];
+    }
+    return [{ index, paneId: id, pane: screen, to, patch: conditionsPatch(menu, source.global) }];
   });
   const outcome = contextEdits(pairs, skipped);
   return {
@@ -328,11 +354,12 @@ function copyNotice(action: ActionOf<'copy'>, outcome: Applied | Unchanged, text
   const unavailable = outcome.unavailableSources ?? [];
   const unreadable = outcome.unreadableSources ?? [];
   const recipients = outcome.skippedRecipients ?? [];
-  const otherSkips = new Set([...unavailable, ...unreadable, ...recipients]);
+  const conflicts = outcome.membershipConflicts ?? [];
+  const otherSkips = new Set([...unavailable, ...unreadable, ...recipients, ...conflicts]);
   const unverified = outcome.skipped.filter(index => !otherSkips.has(index));
   const messages: string[] = [];
   if (outcome.kind === 'done') {
-    messages.push(text.copied(paneNumbers(outcome.edits.map(edit => edit.index)), action.targetName));
+    messages.push(text.copied(paneNumbers(outcome.edits.map(edit => edit.index)), action.targetName, changedConditionNames(outcome.contexts ?? [], text)));
     if (unverified.length) messages.push(text.copySkipped(paneNumbers(unverified)));
   } else if (unverified.length) {
     messages.push(text.copiedNone(action.targetName, paneNumbers(unverified)));
@@ -344,6 +371,7 @@ function copyNotice(action: ActionOf<'copy'>, outcome: Applied | Unchanged, text
   if (unavailable.length) messages.push(text.copyUnavailable(paneNumbers(unavailable)));
   if (unreadable.length) messages.push(text.copyUnreadable(paneNumbers(unreadable)));
   if (recipients.length) messages.push(text.copyRecipientsSkipped(paneNumbers(recipients)));
+  if (conflicts.length) messages.push(text.applySkipped(paneNumbers(conflicts)));
   return messages.join('. ');
 }
 
@@ -355,6 +383,7 @@ function nothingNotice(action: PaneAction, outcome: Unchanged, text: BoardText):
   if (action.kind === 'copy') {
     return copyNotice(action, outcome, text);
   }
+  if (outcome.membershipConflicts?.length) return text.applySkipped(paneNumbers(outcome.skipped));
   const why = outcome.why;
   switch (why) {
     case 'same': return applyNotice(text.appliedNothing, outcome.skipped, text);
@@ -366,7 +395,7 @@ function nothingNotice(action: PaneAction, outcome: Unchanged, text: BoardText):
 function doneNotice(action: PaneAction, outcome: Applied, text: BoardText): string | null {
   switch (action.kind) {
     case 'apply': {
-      const applied = text.applied(action.number, paneNumbers(outcome.edits.map(edit => edit.index)));
+      const applied = text.applied(action.number, paneNumbers(outcome.edits.map(edit => edit.index)), changedConditionNames(outcome.contexts ?? [], text));
       return applyNotice(applied, outcome.skipped, text);
     }
     case 'copy': return copyNotice(action, outcome, text);

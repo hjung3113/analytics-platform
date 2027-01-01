@@ -56,6 +56,8 @@ export const PageLineHeadContext = createContext<{
   lead: (tight: boolean, squeeze?: boolean) => ReactNode;
   tail: (menu: RefObject<HTMLButtonElement | null>, tools: ReactNode) => ReactNode;
   corner: ReactNode;
+  /** The corner holds buttons of the host, which follow the line's own ones at their distance. */
+  hosted: boolean;
 } | null>(null);
 /** Closes the page's `⋯` without pulling focus back to it, for a row there that opens a layer outside the menu. */
 export const LeavePageMenuContext = createContext<() => void>(() => {});
@@ -222,6 +224,9 @@ export function WorkspaceQueryBarRow({ render, line }: {
   return <ContextLine {...(line ?? EMPTY_LINE)} page={workspace.line} status={workspace.status}
     setParameterTarget={workspace.setParameterTarget} setToolbarTarget={workspace.setToolbarTarget} focus={workspace.focus} chips={workspace.chips} />;
 }
+
+/** The last stage: the icon buttons and the Scope chip give way before the page name. The buttons give their padding, and the chip keeps the first letters of the Scope. */
+const SQUEEZED_LINE = 'gap-1 [&>button]:min-w-6 [&>button]:shrink-[99] [&>button]:px-0 [&>[data-title-lead]]:min-w-14.5 [&>[data-title-lead]]:shrink-[99] [&>[data-title-lead]:has([data-scope-mark])]:min-w-20';
 
 function ContextLine(props: LineProps & {
   page: ContextLinePage;
@@ -480,7 +485,7 @@ function ContextLine(props: LineProps & {
   const conditions = <div ref={adoptConditions} className="shrink-0 has-[>:empty]:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />;
   const selected = <div ref={adoptSelection} className="contents" />;
   const pageText = <>{pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}</>;
-  const line = <div ref={setRow} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1')}>
+  const line = <div ref={setRow} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1', head?.hosted && 'pr-1', folded.has('lead') && SQUEEZED_LINE)}>
       {head?.lead(folded.has('title'), folded.has('lead'))}
       {liveEditor ? <LineEditor editor={live} label={liveEditor.label} handle={live.shown ? liveEditor.handle.collapse : liveEditor.handle.expand}
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>

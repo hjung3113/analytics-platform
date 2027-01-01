@@ -73,7 +73,8 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
-        if (confirmed.current) return;
+        // A confirmed move lands where it arrives, however late its page loads. One that only changed the shown conditions arrives nowhere.
+        if (confirmed.current && (!request.amends || !isFocusUnclaimed())) return;
         // A starter that is gone, hidden or disabled cannot take focus back; the shell gives it to a screen then (`usePanes`).
         opener.current?.focus({ preventScroll: true });
       }}>

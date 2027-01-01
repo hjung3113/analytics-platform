@@ -72,7 +72,7 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? scopeId ?? t('scopeNone')}`}
       aria-describedby={descriptionId}
       onFocusCapture={capture} onPointerDownCapture={capture}
-      className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
+      className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5 in-data-[title-lead=short]:px-1.5')}>
       {marked && <span data-scope-mark className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary-label')}>
         {scopeStatus === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
           : scopeStatus === 'none' ? <MapPin className="size-3" aria-hidden />
@@ -82,7 +82,8 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
         <span className="block truncate font-medium">{name}</span>
         <span id={descriptionId} className="sr-only">{/* The chip sits in every main title row: a polite live span without role="status", so main gains no extra status landmark (#2727). */}<span data-scope-status role={bar ? 'status' : undefined} aria-live="polite">{status}</span>{current && ` · ${t('roomNames')} ${current.grantedRooms}/${current.totalRooms}`}</span>
       </span>
-      <ChevronDown className="size-3 shrink-0 text-text-muted" aria-hidden />
+      {/* The narrowest page head gives its room to the first letters of the name. */}
+      <ChevronDown className="size-3 shrink-0 text-text-muted in-data-[title-lead=short]:hidden" aria-hidden />
     </button>
   </DropdownMenuTrigger>;
   return <div className={bar ? 'shrink-0' : 'flex min-w-0'}>

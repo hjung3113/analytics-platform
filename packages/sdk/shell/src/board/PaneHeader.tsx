@@ -8,6 +8,7 @@ import {
   isFocusUnclaimed, Popover, PopoverAnchor, PopoverContent,
 } from '@ap/ui';
 import { PANE_CHIP } from '../context/contextChip';
+import { ItemReason } from './ItemReason';
 import { PaneBadge } from './PaneBadge';
 import type { PaneSignal } from './paneActions';
 import { boardText } from './text';
@@ -328,12 +329,12 @@ export function PaneHeader(props: PaneHeaderProps) {
         {!active && props.onClosePane && <DockMenuItem onSelect={() => { afterMenuClose.current = () => {}; props.onClosePane?.(); }}>{text.closePane(number)}</DockMenuItem>}
         {active && <>
         <DockMenuItem disabled={applyAllOff !== null} aria-describedby={applyAllOff !== null ? `${id}-apply-off` : undefined} onSelect={() => props.onApplyAll()}>
-          <span className="grid">{text.applyToAll}{applyAllOff !== null && <span id={`${id}-apply-off`} className="text-tiny text-text-muted">{applyAllOff}</span>}</span>
+          <ItemReason label={text.applyToAll} reason={applyAllOff} id={`${id}-apply-off`} />
         </DockMenuItem>
         <DockMenuItem onSelect={() => props.onOpenFull()}>{text.openFull}</DockMenuItem>
         <DockMenuItem onSelect={() => { afterMenuClose.current = () => {}; props.onReplace(); }}>{text.replacePane}</DockMenuItem>
         <DockMenuItem disabled={duplicateOff !== null} aria-describedby={duplicateOff !== null ? `${id}-dup-off` : undefined} onSelect={() => props.onDuplicate()}>
-          <span className="grid">{text.duplicatePane}{duplicateOff !== null && <span id={`${id}-dup-off`} className="text-tiny text-text-muted">{duplicateOff}</span>}</span>
+          <ItemReason label={text.duplicatePane} reason={duplicateOff} id={`${id}-dup-off`} />
         </DockMenuItem>
         <DockMenuSeparator />
         <DockMenuItem onSelect={() => props.onClear()}>{text.clear}</DockMenuItem>

@@ -9,12 +9,12 @@ import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
 import { DETAIL_EXPAND_KEY, PRESENTATION_KEYS, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
-import { dropResetKeys } from '../context/paneContext';
+import { applyGlobalPatch, dropResetKeys } from '../context/paneContext';
 import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
 import { offeredScreens, recentScreenOf, recentScreenPatch, type RecentOwner, type ScreenRecent } from '../context/recentScreens';
 import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, useScreenDraftEffects } from '../query/draft-state';
-import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
+import { SITE_BOUND_FIELDS } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
@@ -390,19 +390,15 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const setGlobal = derive('setGlobal', [readWriteBase, pathname, write, toast, t, routeMenu, chartKeys], () => (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => {
     const current = readWriteBase();
     if (!current) return;
-    const { global, page, extras } = current;
-    let next: GlobalContext = { ...global, ...patch };
+    const { query, scopeChanged } = applyGlobalPatch(current, patch, (chartKeys ?? routeMenu)?.contextResetKeys);
     let onWritten: (() => void) | undefined;
-    if ('scopeId' in patch && patch.scopeId !== global.scopeId) {
-      // Site is a Scope grant boundary (ADR-0153): the carried site-bound sets are cleared explicitly, never re-mapped. Values the same patch passes stay: the caller meant them for the new Scope (as in `resolveLink`).
-      const had = hasSiteBound(global);
-      next = { ...withoutSiteBound(global), ...patch };
+    if (scopeChanged && hasSiteBound(current.global) && !options?.silent) {
       // Say so when the same change supplied some of those values: they stay (the toast would otherwise contradict the filter the user just set).
       const kept = SITE_BOUND_FIELDS.some(f => f in patch && patch[f] != null);
-      if (had && !options?.silent) onWritten = () => { toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' }); };
+      onWritten = () => { toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' }); };
     }
     // A Scope change is never held by the unsaved-edit guard, even for a guard that leaves on address change (ADR-0115 decision 4).
-    write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, kind: 'scope-change', onWritten } : options);
+    write(pathname + query, scopeChanged ? { ...options, kind: 'scope-change', onWritten } : options);
   });
 
   const selectionChannels = derive('selectionChannels', [route?.menu], () => menuAnalysisSelections(route?.menu ?? noSelectionChannels));

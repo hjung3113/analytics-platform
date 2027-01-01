@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { recordPlace, sidePlace, registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform, type Place } from '@ap/kernel/host';
-import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, useFocusHome, DetailPanelFullscreenContext, DetailPanelSlotProvider, isFocusUnclaimed, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -12,6 +12,7 @@ import { ScreenLoading } from './ScreenLoading';
 import { PaneCloseButton, SideScreenCard } from './SideScreenCard';
 import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
 import { usePanes } from './usePanes';
+import { CopySourceReporter, createCopySources } from '../board/boardCopySource';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { AppRail } from './AppRail';
@@ -146,7 +147,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const mainTab = useMainTabOptional();
   const sides = mainTab?.sides ?? NO_SIDES;
   const beside = sides.length > 0;
-  const menuTabs = useMenuTabs({ hidden: review !== null });
+  const [copySources] = useState(createCopySources);
+  const menuTabs = useMenuTabs({ hidden: review !== null, copySources });
   const [splitSidebar, setSplitSidebar] = useState(false);
   if (!beside && splitSidebar) setSplitSidebar(false);
   const first = recordPlace(mainTab?.first);
@@ -219,6 +221,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const dockPicture = panes.picture?.kind === 'dock' ? panes.picture : null;
   const cornerOf = (pane: string) => dock?.corner?.(pane) ?? null;
   const several = pair !== null || dock !== null;
+  const itemsOf = (pane: string) => (several ? menuTabs.paneItems?.(pane) ?? null : null);
   const firstClose = drawn && beside && !review && several ? {
     label: m('firstScreenClose'),
     reason: firstCloseReason,
@@ -266,6 +269,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
+      {sides.length > 0 && <CopySourceReporter paneId={MAIN_PANE} register={copySources.register} />}
       {menuTabs.strip(pair?.stacked ?? false, inFront)}
       {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
@@ -287,7 +291,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
           {firstClose && <div data-first-close-home className="pointer-events-none sticky top-0 z-30 h-0 [&>button]:pointer-events-auto">
             <PaneCloseButton key={mainTab?.first} {...firstClose} />
           </div>}
-          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={firstClose ? <>{cornerOf(MAIN_PANE)}<span aria-hidden className="w-8" /></> : cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={firstClose ? <>{cornerOf(MAIN_PANE)}<span aria-hidden className="w-8" /></> : cornerOf(MAIN_PANE)}><PlatformPageMenuGroup.Provider value={itemsOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}>{body}</OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy
@@ -296,11 +300,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
                 </SavedViewPreview>
                 : <p role="status" className="p-4 text-sm text-text-muted">{copy.reason}</p>}
             </section>}
-          </Suspense></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
+          </Suspense></PlatformPageMenuGroup.Provider></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>, !!copy)}
         {pair?.splitter && menuTabs.Splitter && <menuTabs.Splitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...pair.splitter} />}
         {mainTab && sides.map(({ id, screen }) => <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab}
-          hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? panes.workingPane === id : undefined} corner={cornerOf(id)}
+          hidden={!shown?.places[id]?.visible} box={dock?.cardBox[id]} working={several ? panes.workingPane === id : undefined} corner={cornerOf(id)} items={itemsOf(id)} registerCopySource={copySources.register}
           className={dock ? dock.cardOf(id) : pair ? (pair.stacked ? STACKED_CARD : 'min-h-0 flex-1') : undefined}
           onWork={pane => setWorking(sidePlace(pane))} onFocused={panes.onFocus} onClose={closePane} />)}
         {/* Above the sticky page header (z-20) of the screen built below it. */}

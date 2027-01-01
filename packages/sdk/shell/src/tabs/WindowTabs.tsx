@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { canMountPaneScreen, paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
+import type { CopySources } from '../board/boardCopySource';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { MAIN_PANE } from '../frame/sideSplit';
@@ -11,7 +12,7 @@ import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showT
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
 import { PaneSplitter } from '../board/PaneSplitter';
-import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuPick';
+import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PaneAsked, type PickOutcome, type TabConditionsCode } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -20,6 +21,9 @@ import { TabStrip } from './TabStrip';
 import { useShownTab } from './useShownTab';
 import { useSavedLayouts } from './useSavedLayouts';
 import { useTabScroll } from './useTabScroll';
+
+// In the menu of each screen of a tab with several, which has this code by then.
+export { ApplyConditionsItem, PaneGroupTitle } from './ApplyConditionsItem';
 
 /** How long the tab a menu click led to stays marked. */
 const FLASH_MS = 1200;
@@ -36,14 +40,15 @@ type Props = {
   /** The panes a person sees: `MAIN_PANE`, and the ids of side screens. The others stand behind them or are not placed yet. */
   inFront: readonly string[];
   railHost: HTMLElement | null;
+  copySources: CopySources;
   onArranged: (arranged: Arranged) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, copySources, onArranged }: Props) {
   const main = useMainTab();
   const leave = useLeaveRequest();
-  const { registry, canOpen, toast, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation }) => ({ registry, canOpen, toast, pageNavigation }), 'shallow');
+  const { registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl }) => ({ registry, canOpen, toast, pageNavigation, isCurrentGeneration, appliedUrl }), 'shallow');
   const { tabs, update } = useLiveTabs(owner, registry);
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
@@ -198,8 +203,18 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [layoutsAt, setLayoutsAt] = useState<string | null>(null);
   if (layoutsAt !== null && layoutsAt !== place) setLayoutsAt(null);
   const openLayouts = () => { setLayoutsAt(place); };
-  const actions = useRef({ pick, act, openLayouts });
-  useLayoutEffect(() => { actions.current = { pick, act, openLayouts }; });
+  const conditionsEnv = () => ({ registry, canOpen, isCurrentGeneration, mainUrl: appliedUrl, getCopySource: copySources.get, lang, tx });
+  const isShown = (asked: PaneAsked) => asked.owner === owner && asked.tab === shown.tab;
+  const runConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
+    isShown(asked) && mod.runTabConditions(shown, asked.pane, { ...conditionsEnv(), act: main.act, toast, forPerson });
+  const conditionsOff = (mod: TabConditionsCode, asked: PaneAsked) => {
+    if (!isShown(asked)) return undefined;
+    const plan = mod.planTabConditions(shown, asked.pane, conditionsEnv());
+    return plan.kind === 'off' ? plan.reason : null;
+  };
+
+  const actions = useRef({ pick, act, openLayouts, runConditions, conditionsOff });
+  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, runConditions, conditionsOff }; });
   const shownForReports = useRef(shown);
   useLayoutEffect(() => { shownForReports.current = shown; }, [shown]);
   const show = (id: string) => { act({ do: 'show', id }); };
@@ -238,6 +253,8 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
           return withTree(current, tab, tree, true);
         });
       },
+      applyConditions: (asked, code) => actions.current.runConditions(code, asked),
+      conditionsOff: (asked, code) => actions.current.conditionsOff(code, asked),
     });
     return () => { attach(null); };
   }, [attach, update, starting, owner]);

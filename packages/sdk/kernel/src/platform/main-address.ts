@@ -7,7 +7,7 @@ import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
-  isCurrentRewrite, isSameWrite, isWindowMove, namesShownTab, planPop, planPopArrival, planRewrite, planWindowMove, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
+  isCurrentRewrite, isSameWrite, isSideOnly, isWindowMove, namesShownTab, planPop, planPopArrival, planRewrite, planWindowMove, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type BrowserEntry, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
@@ -66,6 +66,7 @@ type AddressEnvironment = WriteEnvironment & {
   tabOwner?: TabOwner;
   location: PlatformLocation;
   registry: AppValue['pub']['registry'];
+  canOpen: AppValue['pub']['canOpen'];
   addressState: AppValue['internal']['addressState'];
   addressPolicy: AppValue['internal']['addressPolicy'];
   pageNavigation: AppValue['internal']['mainNavigation'];
@@ -306,23 +307,38 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
+  function admitWrite(askedRequest: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
-    const { options } = request;
-    const sideOnly = options.sideEdit !== undefined || options.settings !== undefined;
     const readUrl = () => readEntry(location).url ?? '';
+    /** The writer's screen is still shown. */
+    const mayWrite = () => !askedRequest.options.authority || askedRequest.options.authority();
+    let sideOnly = isSideOnly(askedRequest.options);
     /** A pending focus request is the first screen's, so a write beside or over it never takes it away. */
     const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite', onSame?: () => void): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report, onSame });
-    /** The writer's screen is still shown. */
-    const mayWrite = () => !options.authority || options.authority();
+    if (namesShownTab(seen(), askedRequest, env)) return refused();
+    if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
+    const from = seen();
+    let request = askedRequest;
+    if (askedRequest.options.resolve) {
+      const resolved = askedRequest.options.resolve(from, { registry: env.registry, canOpen: env.canOpen });
+      if (!resolved) return refused();
+      request = {
+        ...askedRequest,
+        next: resolved.next,
+        options: {
+          ...askedRequest.options,
+          ...resolved.options,
+          kind: askedRequest.options.kind === 'confirmed-leave' ? 'confirmed-leave' : (resolved.options?.kind ?? askedRequest.options.kind),
+        },
+      };
+      sideOnly = isSideOnly(request.options);
+    }
+    const { options } = request;
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? readUrl() : '');
     const raw = asks();
-    if (namesShownTab(seen(), request, env)) return refused();
-    if (!mayWrite() || (addressState && !addressState.isCurrent(addressPolicy))) return refused();
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return refused(options.kind !== 'materialize', 'NavTargetRefused');
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
-    const from = seen();
     const asked = prepareWrite(from, request, raw, env);
     if (!asked) return refused();
     const { url, tabChanged, guarded } = asked;
@@ -334,7 +350,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const shownUrl = readEntry(location).url;
     const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }), ...(moved && { firstMove: moved }) };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize', undefined, options.onSame);
-    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
+    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden, sideOnly };
 
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
     // asked for no longer holds, so the write is refused and named rather than fitted to the new entry.
@@ -363,6 +379,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const left = stepOf({ seg: hereSeg, idx: here, stamp: seenTab(entry.stamp), over: entry.over });
     return {
       kind: 'admitted', target, browser: { url: departure, state, window: entry.window }, here, hereSeg, stamping, newSegment,
+      ...(request !== askedRequest && { request }),
       selection: here === null || left === undefined ? undefined : memos.selection(left),
     };
   }
@@ -394,12 +411,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
-          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
-            if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
+          const question = guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via,
+            amends: request.options.amends === true && !request.options.focus, isCurrent: env.originProofs.isCurrentGeneration,
+            onDropped: request.options.onRefused, proceed: () => {
+            if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); request.options.onRefused?.(); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
-        }
-        if (plan.request.options.sideEdit === undefined) pageNavigation.cancel();
+          if (!question) request.options.onRefused?.();
+        } else plan.request.options.onRefused?.();
+        if (!plan.sideOnly) pageNavigation.cancel();
         return false;
       case 'ready': {
         const call = plan.calls.at(-1);
@@ -590,7 +610,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const { originProofs } = environment;
     const plan = decide(operation, environment);
     // Deciding a write runs the host's code, which can commit: the plan is made for the environment after it.
-    return perform(plan, environment, originProofs);
+    const landed = perform(plan, environment, originProofs);
+    if (!landed && plan.kind !== 'held' && operation.kind === 'write') operation.request.options.onRefused?.();
+    return landed;
   }
 
   return {
