@@ -6,6 +6,7 @@ import { freshBoard } from '../../board/boardModel';
 import { resetBoardSessionsForTests, updateBoardSession } from '../../board/boardSession';
 import { closeTab, MAX_CLOSED, showTab, startTabs } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
+import { registry } from './test-support';
 
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '?v=1' });
 const side: PaneScreen = { ...screen('trend'), carried: { menuId: 'htm', before: { from: 'x', to: null } } };
@@ -213,4 +214,33 @@ it('reads a tab list from a development build without restoring its record point
   expect(restored).toMatchObject({ screen: side, previous: side });
   expect(restored?.screen).not.toHaveProperty('home');
   expect(restored?.previous).not.toHaveProperty('home');
+});
+
+it('moves retired screens in open tabs, closed tabs, and links on read with stable identity and without writing on read or no-op update', () => {
+  const retiredSide: PaneScreen = { menuId: 'old-c', params: {}, query: '?v=1' };
+  const retiredClosed: PaneScreen = { menuId: 'old-b', params: {}, query: '?v=1' };
+  const retiredPrev: PaneScreen = { menuId: 'old-item', params: { legacyId: 'EQ-9' }, query: '?v=1' };
+  const open = showTab(startTabs(null, { tab: 't1', screens: [screen('a'), retiredSide] }), { tab: 't2', screens: [retiredClosed] });
+  const closed = closeTab(open, 't2')!.tabs;
+  const withPrev = {
+    ...closed,
+    board: { ...closed.board, sheets: closed.board.sheets.map(s => ({ ...s, panes: s.panes.map((p, i) => (i === 1 ? { ...p, previous: retiredPrev } : p)) })) },
+    links: [{ tab: 't1', sheet: 's1', seen: { screens: [screen('a'), retiredSide], share: 50 } }],
+  };
+  const raw = JSON.stringify({ v: 1, ...withPrev });
+  sessionStorage.setItem(liveTabsKey(OWNER), raw);
+
+  const { result, rerender } = renderHook(() => useLiveTabs(OWNER, registry));
+  const first = result.current.tabs!;
+  expect(first.board.sheets[0]!.panes[1]!.screen).toEqual({ menuId: 'c', params: {}, query: '?v=1&part=preset' });
+  expect(first.board.sheets[0]!.panes[1]!.previous).toEqual({ menuId: 'item', params: { itemId: 'EQ-9' }, query: '?v=1&part=preset' });
+  expect(first.closed[0]!.sheet.panes[0]!.screen).toEqual({ menuId: 'b', params: {}, query: '?v=1' });
+  expect(first.links![0]!.seen.screens[1]).toEqual({ menuId: 'c', params: {}, query: '?v=1&part=preset' });
+  expect(sessionStorage.getItem(liveTabsKey(OWNER))).toBe(raw);
+
+  rerender();
+  expect(result.current.tabs).toBe(first);
+
+  act(() => { result.current.update(held => held); });
+  expect(sessionStorage.getItem(liveTabsKey(OWNER))).toBe(raw);
 });

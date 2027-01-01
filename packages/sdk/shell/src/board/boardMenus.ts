@@ -10,7 +10,12 @@ export { admitPaneScreen, canMountPaneScreen, hasPaneAddress as hasAddress } fro
  */
 export function successorScreen(registry: Registry, screen: PaneScreen): PaneScreen | null {
   const successor = registry.successorOf(screen.menuId);
-  return successor === null ? null : { menuId: successor.menu.id, params: successorParams(registry, successor, screen.params), query: withPagePreset(screen.query, successor.page) };
+  return successor === null ? null : {
+    menuId: successor.menu.id,
+    params: successorParams(registry, successor, screen.params),
+    query: withPagePreset(screen.query, successor.page),
+    ...(screen.carried && { carried: screen.carried }),
+  };
 }
 
 /**

@@ -1,7 +1,9 @@
+import type { Registry } from '@ap/kernel';
 import type { PaneScreen } from '@ap/kernel/host';
 import { groupsOf, reconcileSelection } from '../board/boardDockTree';
+import { boardWithSuccessors } from '../board/boardMenus';
 import { boardVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
-import { commitBoardSession } from '../board/boardSession';
+import { commitBoardSession, readBoardSession } from '../board/boardSession';
 import { dockSheetOf, linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsState } from './tabMoves';
 
@@ -144,7 +146,11 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
 }
 
 /** `prefix` names an empty sheet. */
-type Place = { prefix: string; hasMenu: HasMenu };
+type Place = { prefix: string; hasMenu: HasMenu; registry?: Registry };
+
+/** Reads the saved Board for tabs with retired menu ids moved to their successors. */
+export const readSavedBoard = (userId: string, prefix: string, registry: Registry): Board =>
+  boardWithSuccessors(registry, readBoardSession(userId, prefix).board);
 
 /** What `action` makes of the Board as it is stored now, or why it makes nothing. */
 function planLayout(board: Board, state: TabsState, action: LayoutAction, { prefix, hasMenu }: Place): Change | Refusal {
@@ -169,10 +175,10 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
 }
 
 /** Carries `action` out on the person's saved Board: written, or nothing is changed and the answer says why. */
-export function changeLayouts({ userId, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
+export function changeLayouts({ userId, registry, ...place }: Place & { userId: string }, state: TabsState, action: LayoutAction): LayoutAnswer {
   const made: { plan: Change | Refusal } = { plan: 'unchanged' };
   const outcome = commitBoardSession(userId, place.prefix, board => {
-    made.plan = planLayout(board, state, action, place);
+    made.plan = planLayout(registry ? boardWithSuccessors(registry, board) : board, state, action, place);
     return typeof made.plan === 'string' ? board : made.plan.board;
   });
   const { plan } = made;

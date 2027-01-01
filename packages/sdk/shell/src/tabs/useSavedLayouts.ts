@@ -1,13 +1,13 @@
 import { useMemo, useRef, useLayoutEffect, useState, type RefObject } from 'react';
 import { UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
-import { hasAddress } from '../board/boardMenus';
+import { boardWithSuccessors, hasAddress } from '../board/boardMenus';
 import { MAX_SHEETS, type Board } from '../board/boardModel';
-import { readBoardSession, reloadBoardSession, useBoardSession } from '../board/boardSession';
+import { reloadBoardSession, useBoardSession } from '../board/boardSession';
 import { boardText } from '../board/text';
 import { useForPerson } from './forPerson';
 import type { LiveTabs, ShownTab } from './liveTabs';
-import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
+import { changeLayouts, layoutList, layoutOfTab, readSavedBoard, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
 import { tabNames } from './tabNames';
 import { tabsText } from './text';
 
@@ -34,7 +34,8 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
   const { layouts: text, undo: undoLabel, unknown, denied } = tabsText(lang);
   const boardWords = boardText(lang);
   const prefix = boardWords.sheetPrefix;
-  const { board, storageNotice, unreadable } = useBoardSession(userId, prefix);
+  const { board: stored, storageNotice, unreadable } = useBoardSession(userId, prefix);
+  const board = useMemo(() => boardWithSuccessors(registry, stored), [registry, stored]);
   const forPerson = useForPerson();
 
   const [copies] = useState(() => new Map<string, number>());
@@ -66,7 +67,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
   };
   /** Null once it is stored, or when there is nothing to store. */
   const change = (action: LayoutAction): { refusal: LayoutRefusal | null; undo: LayoutUndo | null; done: boolean } => {
-    const { answer, list, undo } = changeLayouts({ userId, prefix, hasMenu: screen => hasAddress(registry, screen) }, { tabs, shown, last: last.current }, action);
+    const { answer, list, undo } = changeLayouts({ userId, prefix, registry, hasMenu: screen => hasAddress(registry, screen) }, { tabs, shown, last: last.current }, action);
     if (answer === 'saved') { onList(list); return { refusal: null, undo, done: true }; }
     // The refusal is about what is stored now, so that is what the list shows from here on.
     if (answer !== 'newer' && answer !== 'failed') reload();
@@ -112,7 +113,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     /** The Board as it is stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
     boardWith: (id: string): Board | null => {
       reload();
-      const now = readBoardSession(userId, prefix).board;
+      const now = readSavedBoard(userId, prefix, registry);
       if (now.sheets.some(sheet => sheet.id === id)) return now;
       toast(text.gone, { tone: 'warning' });
       return null;
