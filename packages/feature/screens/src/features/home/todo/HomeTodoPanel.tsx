@@ -8,7 +8,7 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
-import { isRateLimited } from '../../../lib/api/types';
+import { isPermissionDenied, isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
@@ -291,7 +291,7 @@ export function HomeTodoPanel({
   });
 
   const queueCounts: QueueCount[] = [];
-  if (permissionReviewState === 'has_items') {
+  if (permissionReviewApproved && pendingReviewCount > 0) {
     queueCounts.push({
       id: 'permission-requests',
       label: COPY.reviewPermissionRequests,
@@ -299,7 +299,12 @@ export function HomeTodoPanel({
       count: pendingReviewCount,
     });
   }
-  if (triageState === 'has_items' && isVisibleCount(triageCount)) {
+  if (
+    canLinkTriage &&
+    isVisibleCount(triageCount) &&
+    triageCount > 0 &&
+    !isPermissionDenied(navCountsQuery.error)
+  ) {
     queueCounts.push({
       id: 'vocs',
       label: COPY.triageVocs,
@@ -309,17 +314,16 @@ export function HomeTodoPanel({
   }
 
   const queueErrors: string[] = [];
-  if (permissionReviewApproved && isErrorState(permissionReviewState)) {
+  if (permissionReviewApproved && reviewRequestsQuery.isError) {
     queueErrors.push(readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError));
   }
-  const unconfirmedError =
-    canLinkPermissionReview && admin.failed
-      ? readErrorMessage(admin.error, COPY.loadError)
-      : triageState === 'failed'
-        ? readErrorMessage(navCountsQuery.error, COPY.loadError)
-        : null;
-  if (unconfirmedError !== null && !queueErrors.includes(unconfirmedError)) {
-    queueErrors.push(unconfirmedError);
+  if (canLinkPermissionReview && admin.failed) {
+    const message = readErrorMessage(admin.error, COPY.loadError);
+    if (!queueErrors.includes(message)) queueErrors.push(message);
+  }
+  if (triageState === 'failed') {
+    const message = readErrorMessage(navCountsQuery.error, COPY.loadError);
+    if (!queueErrors.includes(message)) queueErrors.push(message);
   }
 
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];

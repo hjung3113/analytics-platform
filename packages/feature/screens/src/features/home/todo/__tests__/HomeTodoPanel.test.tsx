@@ -618,6 +618,44 @@ describe('HomeTodoPanel', () => {
     expect(screen.queryByTestId('home-todo-queue-counts')).toBeNull();
   });
 
+  it('T2 keeps the authorized count link and focus on a failed refresh, adds the error line, and withdraws it only on denial (#4694 C1)', async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      navCounts: { counts: { 'voc.tab.unassigned': 3 } },
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: true, canReviewPermissionRequests: true });
+
+    const reviewLink = await screen.findByRole('link', { name: '검토할 권한 요청 1' });
+    expect(screen.getByRole('link', { name: '분류할 VOC 3' })).toBeInTheDocument();
+    reviewLink.focus();
+    expect(document.activeElement).toBe(reviewLink);
+
+    // Transient 500 on review requests refresh keeps the link + focus and adds the failure line.
+    response.reviewRequests = 'fail';
+    await act(() => client.refetchQueries({ queryKey: [...permissionRequestsReviewKey, 'pending'] }));
+    await settleQueries(client);
+    expect(screen.getByRole('link', { name: '검토할 권한 요청 1' })).toBe(reviewLink);
+    expect(document.activeElement).toBe(reviewLink);
+    expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent(
+      '검토할 권한 요청을 불러오지 못했습니다.',
+    );
+
+    // Transient 500 on VOC nav counts keeps the VOC link too and adds its neutral failure line.
+    response.navCounts = 'fail';
+    await act(() => client.refetchQueries({ queryKey: [...NAV_COUNTS_QUERY_KEY, undefined] }));
+    await settleQueries(client);
+    expect(screen.getByRole('link', { name: '분류할 VOC 3' })).toBeInTheDocument();
+    expect(screen.getByText('불러오지 못했습니다')).toBeInTheDocument();
+
+    // Confirmed denial withdraws the review link.
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    await act(() => client.refetchQueries({ queryKey: permissionCheckQueryKey({ capability: 'workspace.admin' }) }));
+    await settleQueries(client);
+    expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).toBeNull();
+  });
+
   it.each([
     ['surveys', '응답할 설문', '내 VOC', '/surveys/participate'],
     ['notifications', '내 VOC', '응답할 설문', null],

@@ -1,6 +1,6 @@
-import { emptyGlobal, formatMetricVersion, formatWallClock, withoutReturnTo, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type MenuMeta, type NavView, type Pair } from '@ap/contracts';
-import { CONTEXT_LABELS, labelledCondition, RETURN_CONTEXT_LABELS, summarizePageConditions, type Lang, type VocComposeContext, type VocComposeContextItem } from '@ap/kernel';
-import { drillHistorySummary, type HostPlatform } from '@ap/kernel/host';
+import { emptyGlobal, formatMetricVersion, formatWallClock, withoutReturnTo, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair } from '@ap/contracts';
+import { CONTEXT_LABELS, labelledCondition, RETURN_CONTEXT_LABELS, type Lang, type VocComposeContext, type VocComposeContextItem } from '@ap/kernel';
+import type { HostPlatform } from '@ap/kernel/host';
 import { buildShareLink } from '../context/shareLink';
 
 /** What the freeze reads from the host: the main screen's route, Context and page pairs at the moment the drawer opens; `axes` and `asOf` (the localized membership-as-of text) read the Condition like the board header. */
@@ -10,8 +10,8 @@ export type VocFreezeInput = Pick<HostPlatform, 'route' | 'platformScreen' | 'gl
 };
 
 const TEXT = {
-  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', board: '분석 보드', view: '보기', screenConditions: '화면 조건', screenConditionsValue: (n: number) => `${n}개 · 주소에 포함`, none: '없음', more: (n: number) => `외 ${n}개` },
-  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', board: 'Analysis board', view: 'View', screenConditions: 'Screen conditions', screenConditionsValue: (n: number) => `${n} · in the address`, none: 'None', more: (n: number) => `+${n} more` },
+  ko: { trace: '추적 번호', errorMenu: '메뉴', screen: '화면', board: '분석 보드', screenConditions: '화면 조건', screenConditionsValue: (n: number) => `${n}개 · 주소에 포함`, none: '없음', more: (n: number) => `외 ${n}개` },
+  en: { trace: 'Trace ID', errorMenu: 'Menu', screen: 'Screen', board: 'Analysis board', screenConditions: 'Screen conditions', screenConditionsValue: (n: number) => `${n} · in the address`, none: 'None', more: (n: number) => `+${n} more` },
 } as const;
 const MAX_VALUES = 5;
 
@@ -22,61 +22,6 @@ function values(ids: readonly string[], text: (typeof TEXT)[Lang]): string {
 }
 /** Naive wall-clock text with minutes, from the stored `YYYY-MM-DDTHH:mm:ss`. */
 const clock = (value: string) => formatWallClock(value, 'minute');
-
-function matchNavView(
-  views: readonly NavView[] | undefined,
-  page: readonly Pair[],
-): NavView | null {
-  if (!views?.length) return null;
-  let best: NavView | null = null;
-  for (const view of views) {
-    const entries = Object.entries(view.page);
-    if (entries.length === 0) continue;
-    const matches = entries.every(([k, v]) => {
-      const pairs = page.filter(([pk]) => pk === k);
-      return pairs.length === 1 && pairs[0]?.[1] === v;
-    });
-    if (!matches) continue;
-    if (best === null || entries.length > Object.keys(best.page).length) best = view;
-  }
-  return best;
-}
-
-function formatNamedPageKey(
-  menu: Pick<MenuMeta, 'pageConditions' | 'drill' | 'conditionPreset' | 'conditionPresets'>,
-  key: string,
-  pairs: readonly Pair[],
-  lang: Lang,
-): { label: string; value: string } | null {
-  if (menu.pageConditions) {
-    const item = summarizePageConditions({ menu, lang }, pairs).summary.find(entry => entry.key === key);
-    if (item) return { label: item.label, value: item.value };
-  }
-  if (menu.drill) {
-    const step = drillHistorySummary(menu.drill, pairs, lang).find(entry => entry.key === key);
-    if (step) return { label: step.label, value: step.value };
-    const basisOwner = menu.drill.levels.find(level => level.basisKey === key);
-    if (basisOwner) {
-      const labels: string[] = [];
-      for (const [, raw] of pairs) {
-        const basisLabel = basisOwner.bases?.find(basis => basis.id === raw)?.label;
-        if (basisLabel === undefined) return null;
-        try { labels.push(typeof basisLabel === 'function' ? basisLabel(lang) : basisLabel); } catch { return null; }
-      }
-      return { label: basisOwner.label[lang], value: labels.join(', ') };
-    }
-  }
-  if (menu.conditionPreset?.key === key && menu.conditionPresets) {
-    const labels: string[] = [];
-    for (const [, raw] of pairs) {
-      const preset = menu.conditionPresets.find(entry => entry.id === raw);
-      if (!preset) return null;
-      labels.push(preset.label[lang]);
-    }
-    return { label: CONTEXT_LABELS.condition[lang], value: labels.join(', ') };
-  }
-  return null;
-}
 
 type SetField = 'roomNames' | 'lineNames' | 'prcGroups' | 'selection' | 'lotIds' | 'recipeIds';
 
@@ -111,40 +56,10 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
   const menuLabel = route.menu.label[input.lang];
   const items: VocComposeContextItem[] = removed.has('menu') ? [] : [{ id: 'menu', label: text.screen, value: space === null ? menuLabel : `${space.label[input.lang]} · ${menuLabel}` }];
 
-  const keptPage: Pair[] = [];
-  const matchedView = matchNavView(route.menu.navViews, page);
-  const viewKeys = new Set(matchedView ? Object.keys(matchedView.page) : []);
-  let viewEmitted = false;
-  const otherKeys: string[] = [];
-  const otherPairs: Pair[] = [];
-  const pageKeys = [...new Set(page.map(([key]) => key))];
-  for (const key of pageKeys) {
-    const pairs = page.filter(([pairKey]) => pairKey === key);
-    if (matchedView && viewKeys.has(key)) {
-      if (!removed.has('nav-view')) {
-        keptPage.push(...pairs);
-        if (!viewEmitted) {
-          viewEmitted = true;
-          items.push({ id: 'nav-view', label: text.view, value: matchedView.label[input.lang] });
-        }
-      }
-      continue;
-    }
-    const named = formatNamedPageKey(route.menu, key, pairs, input.lang);
-    if (named !== null) {
-      const id = `page:${key}`;
-      if (!removed.has(id)) {
-        keptPage.push(...pairs);
-        items.push({ id, ...named });
-      }
-      continue;
-    }
-    otherKeys.push(key);
-    otherPairs.push(...pairs);
-  }
-  if (otherKeys.length > 0 && !removed.has('page-conditions')) {
-    keptPage.push(...otherPairs);
-    items.push({ id: 'page-conditions', label: text.screenConditions, value: text.screenConditionsValue(otherKeys.length) });
+  const pageKeyCount = new Set(page.map(([key]) => key)).size;
+  const keptPage: Pair[] = pageKeyCount > 0 && !removed.has('page-conditions') ? [...page] : [];
+  if (keptPage.length > 0) {
+    items.push({ id: 'page-conditions', label: text.screenConditions, value: text.screenConditionsValue(pageKeyCount) });
   }
 
   const kept: GlobalContext = { ...emptyGlobal };

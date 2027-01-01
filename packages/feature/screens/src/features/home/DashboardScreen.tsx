@@ -10,8 +10,9 @@ import { ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import { RecoveryFreshness } from '../integration/recovery/RecoveryFreshness';
+import { ScopedListDenialCard } from '../../components/ScopedListDenialCard';
 import { fetchDashboardSummary } from '../../lib/api/dashboard';
-import { useMeBridge } from '../../lib/api/me';
+import { ME_QUERY_KEY, useMeBridge } from '../../lib/api/me';
 import {
   type MinePermissionRequestRow,
   fetchPermissionRequestsMine,
@@ -29,7 +30,9 @@ import {
 } from '../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../lib/copy/glossary';
 import { HOME_COPY, HOME_KPI_COPY, HOME_QUEUE_COPY, homeSeverityLabel } from '../../lib/copy/home';
+import { PERMISSION_BLOCKED_REASONS } from '../../lib/copy/permission-reasons';
 import { readErrorMessage } from '../../lib/copy/rate-limit';
+import { useListDenial, useScopedEmptyListPermission } from '../../lib/cross-system/useListDenial';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { AnswerableSurveysSection } from './AnswerableSurveysSection';
@@ -38,9 +41,12 @@ import { hrefWithManagedSystem } from './href';
 
 export const HOME_COVERAGE_HREF = '/integration/coverage';
 
-/** Refreshes the dashboard summary; the platform's 새로고침 action and the standalone head button share it. */
+/** Refreshes the dashboard summary (and retries a failed `/me` read); the platform's 새로고침 action and the standalone head button share it. */
 export function refreshDashboard(client: QueryClient, managedSystemId?: string): void {
   void client.invalidateQueries({ queryKey: ['dashboard-summary', managedSystemId] });
+  if (client.getQueryState(ME_QUERY_KEY)?.status === 'error') {
+    void client.invalidateQueries({ queryKey: ME_QUERY_KEY });
+  }
 }
 
 /**
@@ -53,7 +59,7 @@ export function DashboardScreen({
   managedSystemId,
 }: { managedSystemId?: string }): React.ReactElement {
   const me = useMeBridge();
-  const data = useDashboardData(me.data?.actor.id, managedSystemId);
+  const data = useDashboardData(me, managedSystemId);
   const queues = data.summary.data?.action_queues;
   const coverage = data.summary.data?.coverage;
   // The standalone head carries this sentence as its subtitle; the platform head has no subtitle, so the body says it.
@@ -72,12 +78,40 @@ export function DashboardScreen({
 
 /** The "assigned to you" panel shows this many rows; the lists fetch one page of that size (first page, newest first). */
 const MY_WORK_LIMIT = 4;
+const TASK_LIST_CAPABILITY = 'finding.manage';
+
+type MyWorkState = 'pending' | 'failed' | 'denied' | 'empty' | 'items';
+type MeQueryState = {
+  data?: { actor: { id: string } } | undefined;
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  refetch: () => Promise<unknown>;
+};
+
+function classifyMyWorkState(input: {
+  hasItems: boolean;
+  mePending: boolean;
+  meFailed: boolean;
+  readsPending: boolean;
+  readsFailed: boolean;
+  scopeDenied: boolean;
+  scopeChecking: boolean;
+  scopeFailed: boolean;
+}): MyWorkState {
+  if (input.scopeDenied) return 'denied';
+  if (input.hasItems) return 'items';
+  if (input.meFailed || input.readsFailed || input.scopeFailed) return 'failed';
+  if (input.mePending || input.readsPending || input.scopeChecking) return 'pending';
+  return 'empty';
+}
 
 /**
  * The dashboard's reads and the reporter-layout decision. The standalone `HomeScreen` calls it above its tabs so the
  * observers outlive a tab round trip; `DashboardScreen` calls it itself on the platform.
  */
-export function useDashboardData(actorId: string | undefined, managedSystemId?: string) {
+export function useDashboardData(me: MeQueryState, managedSystemId?: string) {
+  const actorId = me.data?.actor.id;
   const summary = useQuery({
     queryKey: ['dashboard-summary', managedSystemId] as const,
     queryFn: ({ signal }) =>
@@ -119,11 +153,57 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
     retry: false,
   });
   const permissionRequests = openPermissionRequests.data?.requests ?? [];
+  const assignedTasks = myTasks.data?.items ?? [];
+  const assignedRequests = pendingRequests.data?.items ?? [];
+  const hasPersonalAssignments = assignedTasks.length > 0 || assignedRequests.length > 0;
   // A User actor gets 403 from both personal-work queries: that actor holds no Tasks, so Home leads
   // with Survey and 내 VOC. Loading and other errors keep the operator layout.
-  const personalWorkDenied = [myTasks, pendingRequests].every((query) =>
-    isPermissionDenied(query.error),
-  );
+  const personalWorkDenied =
+    actorId !== undefined &&
+    [myTasks, pendingRequests].every((query) => isPermissionDenied(query.error));
+  const emptyForScopeCheck =
+    !personalWorkDenied &&
+    actorId !== undefined &&
+    myTasks.isSuccess &&
+    pendingRequests.isSuccess &&
+    !hasPersonalAssignments;
+  const scopedPermission = useScopedEmptyListPermission({
+    capability: TASK_LIST_CAPABILITY,
+    managedSystemId,
+    empty: emptyForScopeCheck,
+  });
+  const myWorkError = me.isError
+    ? me.error
+    : myTasks.isError
+      ? myTasks.error
+      : pendingRequests.isError
+        ? pendingRequests.error
+        : null;
+  const myWorkDenial = useListDenial({
+    error: !personalWorkDenied ? myWorkError : null,
+    forbidden: 'permission',
+    scopedPermission,
+    managedSystemId,
+    identity: JSON.stringify(['home-my-work', actorId, managedSystemId]),
+  });
+  const readsPending = actorId !== undefined && (myTasks.isPending || pendingRequests.isPending);
+  const readsFailed = actorId !== undefined && (myTasks.isError || pendingRequests.isError);
+  const myWorkState = classifyMyWorkState({
+    hasItems: hasPersonalAssignments,
+    mePending: me.isPending,
+    meFailed: me.isError,
+    readsPending,
+    readsFailed,
+    scopeDenied: myWorkDenial.denied,
+    scopeChecking: scopedPermission.state === 'checking',
+    scopeFailed: scopedPermission.state === 'error',
+  });
+  const retryMyWork = () => {
+    if (me.isError) void me.refetch();
+    if (myTasks.isError) void myTasks.refetch();
+    if (pendingRequests.isError) void pendingRequests.refetch();
+    if (scopedPermission.state === 'error') scopedPermission.retry();
+  };
   // Once a Permission Request has shown, its panel stays mounted so the withdraw focus fallback survives.
   const [sawPermissionRequests, setSawPermissionRequests] = React.useState(false);
   if (permissionRequests.length > 0 && !sawPermissionRequests) setSawPermissionRequests(true);
@@ -132,8 +212,13 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
     myTasks,
     pendingRequests,
     openPermissionRequests,
-    assignedTasks: myTasks.data?.items ?? [],
-    assignedRequests: pendingRequests.data?.items ?? [],
+    assignedTasks,
+    assignedRequests,
+    myWorkState,
+    myWorkPending: me.isPending || readsPending || scopedPermission.state === 'checking',
+    myWorkError,
+    myWorkDenialCardProps: myWorkDenial.cardProps,
+    retryMyWork,
     permissionRequests,
     personalWorkDenied,
     sawPermissionRequests,
@@ -157,25 +242,18 @@ export function DashboardBody({
 }): React.ReactElement {
   const {
     summary,
-    myTasks,
-    pendingRequests,
     openPermissionRequests,
     assignedTasks,
     assignedRequests,
+    myWorkState,
+    myWorkPending,
+    myWorkError,
+    myWorkDenialCardProps,
+    retryMyWork,
     permissionRequests,
     personalWorkDenied,
     sawPermissionRequests,
   } = data;
-  const myWorkPending = myTasks.isPending || pendingRequests.isPending;
-  const myWorkError = myTasks.isError
-    ? myTasks.error
-    : pendingRequests.isError
-      ? pendingRequests.error
-      : null;
-  const retryMyWork = () => {
-    if (myTasks.isError) void myTasks.refetch();
-    if (pendingRequests.isError) void pendingRequests.refetch();
-  };
   const openRequestsError = openPermissionRequests.isError ? openPermissionRequests.error : null;
   const retryOpenRequests = () => {
     void openPermissionRequests.refetch();
@@ -233,8 +311,10 @@ export function DashboardBody({
               <MyWorkPanel
                 tasks={assignedTasks}
                 requests={assignedRequests}
+                state={myWorkState}
                 pending={myWorkPending}
                 error={myWorkError}
+                denialCardProps={myWorkDenialCardProps}
                 onRetry={retryMyWork}
               />
             </div>
@@ -263,8 +343,10 @@ export function DashboardBody({
                 <MyWorkPanel
                   tasks={assignedTasks}
                   requests={assignedRequests}
+                  state={myWorkState}
                   pending={myWorkPending}
                   error={myWorkError}
+                  denialCardProps={myWorkDenialCardProps}
                   onRetry={retryMyWork}
                 />
               )}
@@ -619,14 +701,18 @@ function ActionQueueRow({
 function MyWorkPanel({
   tasks,
   requests,
+  state,
   pending,
   error,
+  denialCardProps,
   onRetry,
 }: {
   tasks: TaskDto[];
   requests: TaskRequestDto[];
+  state: MyWorkState;
   pending: boolean;
   error: unknown;
+  denialCardProps: DashboardData['myWorkDenialCardProps'];
   onRetry: () => void;
 }): React.ReactElement {
   // Pending reviews lead this bounded preview so assigned Tasks cannot hide them.
@@ -649,47 +735,62 @@ function MyWorkPanel({
     <section>
       <PanelHeading title={HOME_COPY.assignedToYou} />
       <div
-        aria-busy={pending || undefined}
+        aria-busy={state === 'pending' || (state === 'items' && pending) ? true : undefined}
         className="overflow-hidden rounded-md border border-border-subtle bg-surface-card"
         data-testid="home-my-work"
       >
-        {rows.map((row) => (
-          <HostLink
-            key={row.id}
-            to={row.href}
-            className={`flex min-h-row-default items-center gap-3 border-b border-border-subtle px-4 last:border-b-0 ${
-              canLink(row.href) ? 'hover:bg-surface-row-hover' : ''
-            }`}
-          >
-            <span className="h-4 w-row-accent rounded-pill bg-accent-warn" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-text-primary">
-                {row.label}
-              </span>
-              <span className="block truncate text-xs text-text-muted">{row.meta}</span>
-            </span>
-            {canLink(row.href) && <ChevronRight className="h-4 w-4 text-text-muted" />}
-          </HostLink>
-        ))}
-        {error !== null ? (
-          <div
-            role="alert"
-            className={`${rows.length > 0 ? 'border-t border-border-subtle ' : ''}flex items-center justify-between gap-2 px-4 py-3`}
-          >
-            <p className="text-sm text-text-muted">
-              {readErrorMessage(error, HOME_COPY.assignedWorkLoadError)}
-            </p>
-            <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
-              다시 시도
-            </Button>
+        {state === 'denied' ? (
+          <div className="p-4">
+            <ScopedListDenialCard
+              {...denialCardProps}
+              category="Task 목록"
+              reason={PERMISSION_BLOCKED_REASONS.taskList}
+              returnRouteIntent="/tasks?view=my"
+              capability={TASK_LIST_CAPABILITY}
+              recoverToMyVocs
+            />
           </div>
-        ) : rows.length === 0 && pending ? (
-          <div className="space-y-2 p-4">
-            <SkeletonRows count={2} size="compact" />
-          </div>
-        ) : rows.length === 0 ? (
-          <p className="px-4 py-5 text-sm text-text-muted">현재 내게 배정된 작업이 없습니다.</p>
-        ) : null}
+        ) : (
+          <>
+            {rows.map((row) => (
+              <HostLink
+                key={row.id}
+                to={row.href}
+                className={`flex min-h-row-default items-center gap-3 border-b border-border-subtle px-4 last:border-b-0 ${
+                  canLink(row.href) ? 'hover:bg-surface-row-hover' : ''
+                }`}
+              >
+                <span className="h-4 w-row-accent rounded-pill bg-accent-warn" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-text-primary">
+                    {row.label}
+                  </span>
+                  <span className="block truncate text-xs text-text-muted">{row.meta}</span>
+                </span>
+                {canLink(row.href) && <ChevronRight className="h-4 w-4 text-text-muted" />}
+              </HostLink>
+            ))}
+            {state === 'failed' || error !== null ? (
+              <div
+                role="alert"
+                className={`${rows.length > 0 ? 'border-t border-border-subtle ' : ''}flex items-center justify-between gap-2 px-4 py-3`}
+              >
+                <p className="text-sm text-text-muted">
+                  {readErrorMessage(error, HOME_COPY.assignedWorkLoadError)}
+                </p>
+                <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+                  다시 시도
+                </Button>
+              </div>
+            ) : state === 'pending' ? (
+              <div className="space-y-2 p-4">
+                <SkeletonRows count={2} size="compact" />
+              </div>
+            ) : state === 'empty' ? (
+              <p className="px-4 py-5 text-sm text-text-muted">현재 내게 배정된 작업이 없습니다.</p>
+            ) : null}
+          </>
+        )}
       </div>
     </section>
   );

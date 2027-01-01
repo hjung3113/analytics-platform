@@ -172,20 +172,25 @@ describe('freezeVocContext from an error view (#606)', () => {
   });
 });
 
-describe('freezeVocContext page key naming rule (#4694 C2, C3)', () => {
+describe('freezeVocContext page key rule (#4694 C2, C3)', () => {
   it.each([
-    ['ko', '보기', '화면 조건', '2개 · 주소에 포함'],
-    ['en', 'View', 'Screen conditions', '2 · in the address'],
-  ] as const)('names only platform-applied keys and groups other keys into one neutral chip in %s', (lang, viewLabel, otherLabel, otherValue) => {
+    ['ko', '화면 조건', '8개 · 주소에 포함'],
+    ['en', 'Screen conditions', '8 · in the address'],
+  ] as const)('puts every page key into one screen-conditions chip without reading drill, basis, preset, pageConditions or navViews in %s', (lang, chipLabel, chipValue) => {
     const richRegistry = createRegistry({
       spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
       groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
       menus: [{
         ...menu('home', '분석', '/a'),
         context: { ...noContext, condition: 'apply' },
-        pageKeys: ['step', 'preset', 'tab', 'sub', 'severity', 'mine', 'q'],
-        contextResetKeys: ['step'],
-        drill: { levels: [{ key: 'step', label: { ko: '단계', en: 'Step' }, valueLabel: (v, l) => l === 'ko' ? `모듈 ${v}` : `Module ${v}` }] },
+        pageKeys: ['step', 'stepBasis', 'subStep', 'preset', 'tab', 'sub', 'severity', 'tag'],
+        contextResetKeys: ['step', 'stepBasis', 'subStep'],
+        drill: {
+          levels: [
+            { key: 'step', label: { ko: '단계', en: 'Step' }, valueLabel: (v, l) => l === 'ko' ? `모듈 ${v}` : `Module ${v}`, basisKey: 'stepBasis', bases: [{ id: 'lot', label: l => l === 'ko' ? 'Lot 기준' : 'By lot' }] },
+            { key: 'subStep', label: { ko: '설비', en: 'Equipment' } },
+          ],
+        },
         conditionPresets: [{ id: 'eq', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By org' }, axes: ['team'] }],
         conditionPreset: { key: 'preset', default: 'eq' },
         navViews: [{ id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned', sub: 'open' } }],
@@ -193,55 +198,37 @@ describe('freezeVocContext page key naming rule (#4694 C2, C3)', () => {
       }],
     });
     const route = { menu: richRegistry.menus[0]!, params: {}, viaAlias: false };
-    const page: [string, string][] = [['step', 'PM1'], ['preset', 'org'], ['tab', 'unassigned'], ['sub', 'open'], ['severity', 'high'], ['mine', 'true'], ['q', 'error']];
+    // 9 pairs across 8 distinct keys (`tag` repeats twice): counted as 8 conditions.
+    const page: [string, string][] = [
+      ['step', 'PM1'], ['stepBasis', 'lot'], ['subStep', 'EQ-RAW-99'],
+      ['preset', 'org'], ['tab', 'unassigned'], ['sub', 'open'],
+      ['severity', 'high'], ['tag', 'alpha'], ['tag', 'beta'],
+    ];
     const context = freezeVocContext(input({ registry: richRegistry, route, page, lang }));
     const byId = Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]));
-    expect(byId['page:step']).toEqual([lang === 'ko' ? '단계' : 'Step', lang === 'ko' ? '모듈 PM1' : 'Module PM1']);
-    expect(byId['page:preset']).toEqual([lang === 'ko' ? '설비 그룹 조건' : 'Group condition', lang === 'ko' ? '조직 기준' : 'By org']);
-    expect(byId['nav-view']).toEqual([viewLabel, lang === 'ko' ? '미배정' : 'Unassigned']);
-    expect(byId['page:severity']).toEqual([lang === 'ko' ? '심각도' : 'Severity', lang === 'ko' ? '높음' : 'High']);
-    expect(byId['page-conditions']).toEqual([otherLabel, otherValue]);
-    // No wire key or wire value leaks into any chip.
+    const ids = context.items.map(item => item.id);
+    expect(ids.filter(id => id.startsWith('page:'))).toEqual([]);
+    expect(ids).not.toContain('nav-view');
+    expect(byId['page-conditions']).toEqual([chipLabel, chipValue]);
+
+    // No raw wire key or wire value leaks into any chip.
     const serializedChips = context.items.map(item => `${item.label}:${item.value}`).join(' ');
-    for (const raw of ['mine', 'true', 'error', 'tab', 'sub', 'unassigned']) expect(serializedChips).not.toContain(raw);
-    // Handler still receives every raw wire key and value in href.
+    for (const raw of ['PM1', 'EQ-RAW-99', 'lot', 'org', 'unassigned', 'open', 'high', 'alpha', 'beta', 'step', 'subStep', 'preset', 'tab', 'severity', 'tag']) {
+      expect(serializedChips).not.toContain(raw);
+    }
+
+    // Handler still receives every raw wire key and repeated value in href.
     const params = new URL(context.href!).searchParams;
-    expect([params.get('step'), params.get('preset'), params.get('tab'), params.get('sub'), params.get('severity'), params.get('mine'), params.get('q')])
-      .toEqual(['PM1', 'org', 'unassigned', 'open', 'high', 'true', 'error']);
+    expect([params.get('step'), params.get('stepBasis'), params.get('subStep'), params.get('preset'), params.get('tab'), params.get('sub'), params.get('severity')])
+      .toEqual(['PM1', 'lot', 'EQ-RAW-99', 'org', 'unassigned', 'open', 'high']);
+    expect(params.getAll('tag')).toEqual(['alpha', 'beta']);
 
-    // Removing the neutral chip drops all unnamed keys while keeping named chips and href working.
-    const withoutOther = freezeVocContext(input({ registry: richRegistry, route, page, lang }), new Set(['page-conditions']));
-    const withoutOtherParams = new URL(withoutOther.href!).searchParams;
-    expect([withoutOtherParams.has('mine'), withoutOtherParams.has('q')]).toEqual([false, false]);
-    expect([withoutOtherParams.get('tab'), withoutOtherParams.get('sub'), withoutOtherParams.get('step')]).toEqual(['unassigned', 'open', 'PM1']);
-
-    // Removing the sidebar view chip drops all keys of that navView.
-    const withoutView = freezeVocContext(input({ registry: richRegistry, route, page, lang }), new Set(['nav-view']));
-    const withoutViewParams = new URL(withoutView.href!).searchParams;
-    expect([withoutViewParams.has('tab'), withoutViewParams.has('sub')]).toEqual([false, false]);
-    expect([withoutViewParams.get('mine'), withoutViewParams.get('q')]).toEqual(['true', 'error']);
-  });
-
-  it('does not show a sidebar view chip when only part of its page matches, and never shows unknown preset or wire values', () => {
-    const partialRegistry = createRegistry({
-      spaces: [testSpace({ id: spaceId('mars'), label: { ko: '분석', en: 'Analytics' }, homeMenuId: 'home' })],
-      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
-      menus: [{
-        ...menu('home', '분석', '/a'),
-        context: { ...noContext, condition: 'apply' },
-        pageKeys: ['preset', 'tab', 'sub'],
-        conditionPresets: [{ id: 'eq', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker'] }, { id: 'org', label: { ko: '조직 기준', en: 'By org' }, axes: ['team'] }],
-        conditionPreset: { key: 'preset', default: 'eq' },
-        navViews: [{ id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned', sub: 'open' } }],
-      }],
-    });
-    const route = { menu: partialRegistry.menus[0]!, params: {}, viaAlias: false };
-    const context = freezeVocContext(input({ registry: partialRegistry, route, page: [['preset', 'unknown'], ['tab', 'unassigned']], lang: 'ko' }));
-    const byId = Object.fromEntries(context.items.map(item => [item.id, [item.label, item.value]]));
-    expect(byId['nav-view']).toBeUndefined();
-    expect(byId['page:preset']).toBeUndefined();
-    expect(byId['page-conditions']).toEqual(['화면 조건', '2개 · 주소에 포함']);
-    const params = new URL(context.href!).searchParams;
-    expect([params.get('preset'), params.get('tab')]).toEqual(['unknown', 'unassigned']);
+    // Removing the one chip removes all page keys together, so no half-drill or orphaned basis can remain.
+    const withoutPage = freezeVocContext(input({ registry: richRegistry, route, page, lang }), new Set(['page-conditions']));
+    expect(withoutPage.items.map(item => item.id)).not.toContain('page-conditions');
+    const withoutPageParams = new URL(withoutPage.href!).searchParams;
+    for (const key of ['step', 'stepBasis', 'subStep', 'preset', 'tab', 'sub', 'severity', 'tag']) {
+      expect(withoutPageParams.has(key)).toBe(false);
+    }
   });
 });

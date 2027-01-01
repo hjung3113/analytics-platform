@@ -1,12 +1,14 @@
 // D1–D3 — the bridge-safe dashboard body and its refresh. fetch is mocked directly (house style) with the bridge's `/api/features` base path.
 
 import { configureApiClient } from '../../../lib/api/client';
+import { ME_QUERY_KEY } from '../../../lib/api/me';
 import { COVERAGE_METRIC_IDS } from '../../../lib/copy/coverage';
 import { HOME_COPY, HOME_QUEUE_COPY } from '../../../lib/copy/home';
+import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { dashboardSummarySchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DashboardScreen, HOME_COVERAGE_HREF, refreshDashboard } from '../DashboardScreen';
 
@@ -267,6 +269,89 @@ describe('DashboardScreen assigned work (#2052 FEA-25)', () => {
     resolveTasks(json({ items: [], page: { has_more: false } }));
     expect(await within(myWork).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
   });
+
+  it('shows failure with retry instead of spinning forever when /me fails, and retry loads assigned work (#4694 C7)', async () => {
+    let meShouldFail = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/me') {
+        return meShouldFail ? new Response('boom', { status: 500 }) : json(me);
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/dashboard/summary': summary,
+        '/api/features/tasks': {
+          items: [{ id: 't1', display_id: 'T-1', title: '복구 작업', status: 'in_progress' }],
+          page: { has_more: false },
+        },
+        '/api/features/task-requests': { items: [], page: { has_more: false } },
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    mount();
+    const myWork = await screen.findByTestId('home-my-work');
+    expect(await within(myWork).findByRole('alert')).toBeTruthy();
+    expect(myWork.getAttribute('aria-busy')).toBeNull();
+    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+
+    meShouldFail = false;
+    fireEvent.click(within(myWork).getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByRole('link', { name: /T-1/ })).toBeTruthy();
+  });
+
+  it('does not show empty on a scoped dashboard until finding.manage is allowed, and shows the Task list denial card when blocked (#4694 C7)', async () => {
+    let resolveCheck!: (value: Response) => void;
+    let checkMode: 'pending' | 'denied' | 'error' | 'allowed' = 'pending';
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://x').pathname;
+      if (path === '/api/features/me/permissions/check') {
+        if (checkMode === 'pending') return new Promise<Response>((resolve) => { resolveCheck = resolve; });
+        if (checkMode === 'denied') return json({ state: 'request_access', decision: { allow: false } });
+        if (checkMode === 'error') return new Response('boom', { status: 500 });
+        return json({ state: 'approved', decision: { allow: true } });
+      }
+      const body: Record<string, unknown> = {
+        '/api/features/me': me,
+        '/api/features/dashboard/summary': summary,
+        '/api/features/tasks': { items: [], page: { has_more: false } },
+        '/api/features/task-requests': { items: [], page: { has_more: false } },
+        '/api/features/permission-requests/mine': { requests: [] },
+        '/api/features/me/answerable-surveys': { items: [], page: { has_more: false } },
+      };
+      return path in body ? json(body[path]) : new Response('not mocked', { status: 500 });
+    }) as typeof fetch;
+
+    const first = mount(() => true, MS_UUID);
+    const myWork = await screen.findByTestId('home-my-work');
+    await waitFor(() => {
+      expect(
+        vi.mocked(globalThis.fetch).mock.calls.some(([input]) =>
+          new URL(String(input), 'http://x').pathname === '/api/features/me/permissions/check',
+        ),
+      ).toBe(true);
+    });
+    expect(myWork.getAttribute('aria-busy')).toBe('true');
+    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+
+    resolveCheck(json({ state: 'request_access', decision: { allow: false } }));
+    expect(await within(myWork).findByText(PERMISSION_BLOCKED_REASONS.taskList)).toBeTruthy();
+    expect(within(myWork).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    first.unmount();
+
+    checkMode = 'error';
+    const second = mount(() => true, MS_UUID);
+    const myWorkErr = await screen.findByTestId('home-my-work');
+    expect(await within(myWorkErr).findByRole('alert')).toBeTruthy();
+    expect(within(myWorkErr).queryByText('현재 내게 배정된 작업이 없습니다.')).toBeNull();
+    second.unmount();
+
+    checkMode = 'allowed';
+    mount(() => true, MS_UUID);
+    const myWorkAllowed = await screen.findByTestId('home-my-work');
+    expect(await within(myWorkAllowed).findByText('현재 내게 배정된 작업이 없습니다.')).toBeTruthy();
+  });
 });
 
 describe('DashboardScreen scope status', () => {
@@ -327,4 +412,16 @@ describe('refreshDashboard', () => {
       expect(spy).toHaveBeenCalledWith({ queryKey: ['dashboard-summary', id] });
     },
   );
+
+  it('also invalidates /me when /me is in error (#4694 C7)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await client.fetchQuery({
+      queryKey: ME_QUERY_KEY,
+      queryFn: () => Promise.reject(new Error('me failed')),
+    }).catch(() => undefined);
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    refreshDashboard(client, 'ms-1');
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['dashboard-summary', 'ms-1'] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ME_QUERY_KEY });
+  });
 });
