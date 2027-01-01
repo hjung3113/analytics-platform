@@ -97,6 +97,28 @@ async function mount(spec: HeatmapSpec) {
   };
 }
 
+it('reveals a named heatmap row at its drawn position without moving focus or selecting cells', async () => {
+  const spec = heatmap(4);
+  const revealRow = 'Row 4';
+  const view = await mount({ ...spec, revealRow });
+  const axis = await waitFor(() => {
+    const element = view.axis();
+    expect(Boolean(element?.parentElement)).toBe(true);
+    return element!;
+  });
+  const viewport = axis.parentElement!;
+  const center = Number(view.main.convertToPixel('yAxis', revealRow));
+  expect(viewport.scrollTop).toBeGreaterThan(0);
+  expect(center).toBeGreaterThan(viewport.scrollTop);
+  expect(center).toBeLessThan(viewport.scrollTop + viewport.clientHeight - axis.offsetHeight);
+  expect(document.activeElement === viewport).toBe(false);
+  expect(view.onChange).not.toHaveBeenCalled();
+
+  viewport.scrollTop = 0;
+  view.update({ ...spec, revealRow });
+  expect(viewport.scrollTop).toBe(0);
+});
+
 type DisplayText = { style: { text: string; font: string; fill: string }; transform?: number[] };
 /** The column names drawn, by the two letters every short form of them keeps. */
 function labels(chart: ECharts, prefix: string) {

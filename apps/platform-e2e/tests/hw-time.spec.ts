@@ -640,6 +640,32 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
 
   // Point drill, point menu and added panel are separate tests, each from its own URL: as one sequence they used most of the
   // 30 s CI budget and a slower runner timed out on the last step.
+  test('나누기 keeps the offscreen equipment in both charts and on Back', async ({ page }, testInfo) => {
+    const equipment = 'CVD0169';
+    await page.goto(`${TARGETED_SCREEN}&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00`);
+    const tools = await selectPoint(page, equipment);
+    await tools.getByRole('button', { name: '이 지점만 선택', exact: true }).click();
+    await closeTools(page, tools);
+    const current = panel(page, 'current');
+    const previous = panel(page, 'previous');
+    const expectEquipment = async (slot: Locator) => {
+      await expect(slot.getByText(new RegExp(`^활성 행: (?:설비: )?${equipment}`))).toBeAttached();
+      await expect.poll(() => slot.locator('[data-chart-plot]').evaluate(plot => plot.scrollTop)).toBeGreaterThan(0);
+    };
+
+    await current.getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: '나누기', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Module 타입 · PM', exact: true }).click();
+    await expect.poll(() => query(page).get('moduleType')).toBe('PM');
+    await expectEquipment(previous);
+    await expectEquipment(current);
+    expect(query(page).getAll('motionEquipment')).toEqual([]);
+    await evidence(page, testInfo, 'hw-time-drill-equipment-in-both-charts');
+
+    await page.goBack();
+    await expect.poll(() => query(page).get('moduleType')).toBeNull();
+    await expectEquipment(current);
+  });
+
   test('point activation drills through steps 1–3', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     const firstTools = await selectPoint(page, 'PHOTO0103');

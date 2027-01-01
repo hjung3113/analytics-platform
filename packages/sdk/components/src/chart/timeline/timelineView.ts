@@ -700,24 +700,40 @@ const sameReport = (a: ViewReport | null, b: ViewReport) => a !== null &&
   sameRange(a.range, b.range) && sameRange(a.state.time, b.state.time) &&
   a.state.topRowId === b.state.topRowId && a.state.rowHeight === b.state.rowHeight;
 
-type TimelineViewOptions = { tabKey?: string } & (
+type TimelineViewOptions = { tabKey?: string; tabRevision?: string | null } & (
   | { initial?: Partial<TimelineViewState>; timeOf?: undefined }
   | { initial?: Partial<ViewRows> & { time?: never }; timeOf: TimelineView }
 );
 
 /** A view that lives with its caller or main tab, with optional shared time and local rows. */
-export function useTimelineView({ initial, tabKey, timeOf }: TimelineViewOptions = {}): TimelineView {
-  const display = useTabDisplay<{ timeOf: TimelineView | undefined; view: TimelineView }>(`timeline-view:${tabKey ?? ''}`);
+export function useTimelineView(options: TimelineViewOptions = {}): TimelineView {
+  return useKeptTimelineView(options, () => undefined).view;
+}
+
+/** Keeps consumer display state together with the view and its undo history. Null revision clears the live tab slot. */
+export function useTimelineViewWithState<T>(options: TimelineViewOptions, createState: (view: TimelineView) => T): {
+  view: TimelineView; state: T;
+} {
+  return useKeptTimelineView(options, createState);
+}
+
+function useKeptTimelineView<T>({ initial, tabKey, tabRevision, timeOf }: TimelineViewOptions, createState: (view: TimelineView) => T) {
+  type Value = { timeOf: TimelineView | undefined; tabRevision: string | null | undefined; view: TimelineView; state: T };
+  const display = useTabDisplay<Value>(`timeline-view:${tabKey ?? ''}`);
   const owner = tabKey === undefined ? undefined : display?.keep;
   const create = (restoreTab: boolean) => {
     const left = restoreTab && owner ? display?.left : undefined;
-    const value = left && left.timeOf === timeOf ? left : { timeOf, view: timeOf ? storeOf(timeOf).share(initial) : new TimelineViewStore(initial) };
+    if (tabRevision !== null && left && left.timeOf === timeOf && left.tabRevision === tabRevision) return { owner, value: left };
+    const view = timeOf ? storeOf(timeOf).share(initial) : new TimelineViewStore(initial);
+    const value = { timeOf, tabRevision, view, state: createState(view) };
     return { owner, value };
   };
   const [kept, setKept] = useState(() => create(true));
-  if (kept.owner !== owner || kept.value.timeOf !== timeOf) setKept(create(kept.owner !== owner));
-  useLayoutEffect(() => { owner?.(kept.value); }, [owner, kept.value]);
-  return kept.value.view;
+  if (kept.owner !== owner || kept.value.timeOf !== timeOf || kept.value.tabRevision !== tabRevision) {
+    setKept(create(kept.owner !== owner));
+  }
+  useLayoutEffect(() => { owner?.(tabRevision === null ? undefined : kept.value); }, [owner, tabRevision, kept.value]);
+  return kept.value;
 }
 export function storeOf(view: TimelineView): TimelineViewStore {
   if (view instanceof TimelineViewStore) return view;

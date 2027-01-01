@@ -119,7 +119,7 @@ describe('HW Time saved view panels', () => {
 
     act(() => window.history.back());
     await drawn(() => expect(page().get('drillMotion')).toBeNull());
-    expect(page().get('row')).toBe(firstRow);
+    expect(page().get('row')).toBe(secondRow);
     expect.soft(views.selected?.view.id).toBe('A');
     expect.soft(hierarchyEdge()).toBeTruthy();
 

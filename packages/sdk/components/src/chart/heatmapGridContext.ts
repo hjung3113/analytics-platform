@@ -40,6 +40,23 @@ export function visibleHeatmapRows(instance: ECharts | null) {
   return { top, bottom: viewportBottom - (axis.hidden ? 0 : axis.offsetHeight), viewportBottom };
 }
 
+/** Scrolls only the plot, using the grid already drawn for this row. */
+export function revealHeatmapRow(instance: ECharts, label: string, rowCount: number): boolean {
+  const axis = heatmapColumnAxisHostByDom.get(instance.getDom());
+  const viewport = axis?.parentElement;
+  const grid = chartGridRect(instance);
+  if (!axis || !viewport?.clientHeight || !grid?.height) return false;
+  const center = Number(instance.convertToPixel('yAxis', label));
+  if (!Number.isFinite(center)) return false;
+  const room = viewport.clientHeight - (axis.hidden ? 0 : axis.offsetHeight);
+  const half = grid.height / rowCount / 2;
+  const rowTop = center - half;
+  const rowBottom = center + half;
+  if (rowTop < viewport.scrollTop || half * 2 > room) viewport.scrollTop = rowTop;
+  else if (rowBottom > viewport.scrollTop + room) viewport.scrollTop = rowBottom - room;
+  return true;
+}
+
 const TOOLTIP_POINTER_GAP = 20; // ECharts' default distance from the pointer.
 
 export function heatmapTooltipPosition(

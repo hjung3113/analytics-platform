@@ -62,8 +62,9 @@ export function ParetoPanel({ matrices, filter, markSelection }: {
   </div>;
 }
 /** `title` names the drilled Module type and Motion when this heatmap is the current slot of a «일별» drill (#3046); an added panel keeps the generic title. */
-export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, markSelection }: {
+export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, markSelection, revealRow }: {
   input: HwTimePanelParams; verdict: HtmStatus | null; date: string | null; title?: Text; exclusions?: readonly FilterExclusion[]; markSelection?: AnalysisChartProps['markSelection'];
+  revealRow?: string;
 }) {
   const m = useMessages(N);
   const { lang } = useI18n();
@@ -74,7 +75,7 @@ export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, ma
     {date && <div className="shrink-0 px-2 py-1"><ClearChip label={m('date')} value={date.slice(5)} onClear={() => setDate(null)} /></div>}
     {exclusions ? <FilteredPanelNotice exclusions={exclusions} /> :
       <QueryView fill query={query}>{data => <AnalysisChart chartId="hw-equipment-days" emptyContent={<EmptyPanelNotice />} title={title ? title[lang] : m('equipmentDays')} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={markSelection}
-        spec={{ kind: 'heatmap', minRowHeight: 24, statusDisplay: 'border', categories: VERDICT_CATEGORIES, xLabels: [...new Set(data.rows.map(row => row.date))].sort(), yLabels: [...new Set(data.rows.map(row => row.equipmentId))],
+        spec={{ kind: 'heatmap', minRowHeight: 24, revealRow, statusDisplay: 'border', categories: VERDICT_CATEGORIES, xLabels: [...new Set(data.rows.map(row => row.date))].sort(), yLabels: [...new Set(data.rows.map(row => row.equipmentId))],
           cells: data.rows.map(row => ({ x: row.date, y: row.equipmentId, value: row.judgement.value, ...heatmapVerdict(row.judgement, verdict, lang) })),
           valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setDate(next === date ? null : next) } }} />}</QueryView>}
   </div>;

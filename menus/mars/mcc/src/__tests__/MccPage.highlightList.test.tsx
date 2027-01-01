@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { preloadWorkspaceEngines } from '@ap/components';
 import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { testAdapter, testSession, useTestMainTab } from '@ap/kernel/testing';
 import {
   MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
   mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow,
@@ -1311,3 +1311,116 @@ it('C21: shows «wafer 이름 모름» in row, legend and chart summary when a p
   expect(row?.textContent).toContain('wafer 이름 모름');
   expect(contains('[role="status"]', 'wafer 이름 모름 강조 · 2건')).toBe(true);
 });
+
+const tabUrl = `/mars/mcc?v=1&scopeId=${SCOPE_A}&from=${FROM}&to=${SHORT_TO}&selectedEquipmentIds=${EQ}`;
+const tabAnswer: PlatformAdapter['menuQuery'] = async req => req.endpoint === 'mcc.summary' || req.endpoint === 'mcc.bars'
+  ? twoBarFixture(req) : answer('empty');
+
+function mountTabFixture(menuQuery = tabAnswer, adapterSession = session) {
+  let tabs!: NonNullable<ReturnType<typeof useTestMainTab>>;
+  function Outlet() {
+    tabs = useTestMainTab()!;
+    return <><Controls /><SummaryReload /><MccPage key={tabs.tab} /></>;
+  }
+  const adapter = testAdapter({ session: () => adapterSession, menuQuery });
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs>
+    <Outlet />
+  </PlatformProvider></I18nProvider>));
+  return () => tabs;
+}
+
+function selectTabBar() {
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('Enter');
+}
+
+function openTabHighlights() {
+  act(() => { host.querySelector<HTMLButtonElement>('button[data-highlight-trigger]')?.click(); });
+}
+
+it('returns to each of two live MCC tabs with its own list, selected line and undo', async () => {
+  window.history.replaceState(null, '', tabUrl);
+  const tabs = mountTabFixture();
+  await wait(() => expect(drawn()).toBe(true));
+  const original = tabs().tab;
+  selectTabBar();
+  chooseHighlight('Module VTM1 강조');
+  chooseHighlight('Motion Transfer 강조');
+  chooseHighlight('Module VTM1 강조');
+  await wait(() => expect(hasHighlight('Module VTM1')).toBe(true));
+  openTabHighlights();
+  await wait(() => expect(Boolean(namedButton('Module VTM1 색 바꾸기'))).toBe(true));
+  pressMcc('Module VTM1 색 바꾸기');
+  const color = document.querySelector<HTMLButtonElement>('button[aria-label="색 4"]');
+  expect(Boolean(color)).toBe(true);
+  act(() => { color?.click(); });
+  pressMcc('Motion Transfer 끄기');
+
+  await act(async () => { tabs().activate('other-mcc', tabUrl, []); });
+  await wait(() => expect(drawn()).toBe(true));
+  expect(hasHighlight('Module VTM1')).toBe(false);
+  selectTabBar();
+  chooseHighlight('Motion Transfer 강조');
+
+  await act(async () => { tabs().activate(original, tabUrl, []); });
+  await wait(() => expect(drawn()).toBe(true));
+  expect(legendEntries().find(entry => entry.label === 'Module VTM1')?.color).toBe('rgb(160, 0, 16)');
+  expect(legendEntries().some(entry => entry.label === 'Motion Transfer')).toBe(false);
+  expect(hasHighlight('Module VTM1')).toBe(true);
+  openTabHighlights();
+  await wait(() => expect(Boolean(namedButton('Motion Transfer 켜기'))).toBe(true));
+  expect([...host.querySelectorAll('li[data-rule]')].map(line => line.getAttribute('data-rule')))
+    .toEqual(['Motion Transfer', 'Module VTM1']);
+  act(() => plot()?.focus());
+  ctrlZFromFocus();
+  await wait(() => expect(legendEntries().some(entry => entry.label === 'Motion Transfer')).toBe(true));
+
+  await act(async () => { tabs().activate('other-mcc', tabUrl, []); });
+  await wait(() => expect(hasHighlight('Motion Transfer')).toBe(true));
+  expect(legendEntries().some(entry => entry.label === 'Module VTM1')).toBe(false);
+});
+
+it.each(['tab close', 'applied query', 'cleared target', 'summary refusal', 'reload', 'different person'] as const)(
+  'starts with an empty list and undo after %s and returning to the original query',
+  async event => {
+    window.history.replaceState(null, '', tabUrl);
+    let refused = false;
+    const tabs = mountTabFixture(async (req, signal) => refused && req.endpoint === 'mcc.summary'
+      ? answer('forbidden') : tabAnswer(req, signal));
+    await wait(() => expect(drawn()).toBe(true));
+    selectTabBar();
+    chooseHighlight('Module VTM1 강조');
+    expect(hasHighlight('Module VTM1')).toBe(true);
+    const original = tabs().tab;
+
+    if (event === 'tab close') {
+      const other = 'mcc-open-while-original-closes';
+      await act(async () => { tabs().activate(other, tabUrl, []); });
+      expect(tabs().tab).toBe(other);
+      await wait(() => expect(hasHighlight('Module VTM1')).toBe(false));
+      act(() => { tabs().forget(original); });
+      await act(async () => { tabs().activate(original, tabUrl, []); });
+    } else if (event === 'applied query' || event === 'cleared target') {
+      await act(async () => update({ selection: event === 'applied query' ? [NEXT_EQ] : [] }));
+      await wait(() => expect(hasHighlight('Module VTM1')).toBe(false));
+      await act(async () => update({ selection: [EQ] }));
+    } else if (event === 'summary refusal') {
+      refused = true;
+      pressMcc('Refresh fixture summary');
+      await wait(() => expect(host.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+      refused = false;
+      pressMcc('Refresh fixture summary');
+    } else if (event === 'reload') {
+      act(() => root.unmount());
+      root = createRoot(host);
+      mountTabFixture();
+    } else {
+      mountTabFixture(tabAnswer, { ...session, user: { ...session.user, id: 'different-person' } });
+    }
+    await wait(() => expect(drawn()).toBe(true));
+    expect(hasHighlight('Module VTM1')).toBe(false);
+    expect(legendEntries().some(entry => entry.label === 'Module VTM1')).toBe(false);
+    expect(namedButton('보기 되돌리기')?.getAttribute('aria-disabled')).toBe('true');
+  },
+);

@@ -171,6 +171,18 @@ describe('rowPitch viewport (#690b)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'bar-R2' }));
     expect(plot.scrollTop).toBe(0);
   });
+
+  it('reveals the same row again for a new drill step on the same plot', async () => {
+    const view = mount({ horizontal: { rowPitch: 30, revealActive: true, activeCategory: 'R3', revealActiveRevision: 2 } });
+    const plot = (await screen.findByRole('img')).parentElement!;
+    Object.defineProperty(plot, 'clientHeight', { configurable: true, value: 40 });
+    plot.scrollTop = 0;
+    view.update({ horizontal: { revealActiveRevision: 2 } });
+    expect(plot.scrollTop).toBe(0);
+    view.update({ horizontal: { revealActiveRevision: 3 } });
+    expect((screen.getByRole('img')).parentElement === plot).toBe(true);
+    expect(plot.scrollTop).toBe(GRID_TOP + 2 * 30);
+  });
 });
 
 describe('reveal after an ignored pointer request (#690b FIX1)', () => {
