@@ -150,7 +150,7 @@ function receiptScreen(item: WrittenCondition, when: 'before' | 'after'): PaneSc
 }
 
 function copySource(view: Mounted, place: Place): ConditionsSource {
-  if (place === 'main') return { place, url: view.hosts.get('main')!.appliedUrl };
+  if (place === 'main') return { place, url: view.hosts.get('main')!.appliedUrl, first: view.tabs().first };
   return { place, screen: view.tabs().sides.find(side => `side:${side.id}` === place)!.screen };
 }
 

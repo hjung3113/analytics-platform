@@ -9,7 +9,8 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSpace } from '@ap/kernel/testing';
 import { TransientOverlayScope } from '@ap/ui';
 import { HeaderOverflowItem } from '../HeaderOverflowItem';
-import { PlatformPage, PlatformPageMenuGroup } from '../PlatformPage';
+import { PlatformPage } from '../PlatformPage';
+import { PlatformPageMenuGroup } from '../pageHost';
 
 // Items of the host in the page's `⋯` (#4523).
 const menu = (id: string, path: string, requiresScope = false) => ({

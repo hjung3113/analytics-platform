@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
-import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
@@ -28,7 +28,7 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../state/StateMessage';
 import { ObjectLinkItems } from './ObjectLinkItems';
-import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
+import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
 
 function HeaderOverflowGroup({ title, alone = false, children }: { title: ReactNode; alone?: boolean; children: ReactNode }) {
   const headingId = useId();
@@ -43,13 +43,6 @@ function HeaderOverflowGroup({ title, alone = false, children }: { title: ReactN
 
 /** A press or focus move into a layer that a control of this menu opened. */
 const inOpenedLayer = (target: EventTarget | null) => target instanceof Element && target.closest('[data-radix-popper-content-wrapper], [role="dialog"]') !== null;
-
-/**
- * Items of the host in a page's `⋯`, drawn as a group of their own under `title`, also on a page that has nothing else there. They are mounted anew each time
- * the menu opens. `pick` closes the menu, runs the action and gives focus back to `⋯` unless the action moved it, all at once: only the layer takes its
- * time to go. A question that the action asks returns focus to `⋯`. An action that takes `⋯` itself away moves focus. One pick for each opening.
- */
-export const PlatformPageMenuGroup = createContext<{ title: ReactNode; items: (pick: (action: () => void) => void) => ReactNode } | null>(null);
 
 /** `tools`: controls that open layers of their own (the workspace's), so using them leaves this menu open. */
 function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode; tools?: ReactNode; menu: RefObject<HTMLButtonElement | null> }) {

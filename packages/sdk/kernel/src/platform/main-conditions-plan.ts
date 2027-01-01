@@ -1,5 +1,5 @@
 import { ContractError, parseQuery, sameGlobal, type GlobalContext, type Pair } from '@ap/contracts';
-import { applyScreenConditions } from '../context/paneContext';
+import { applyScreenConditions, canMountPaneScreen } from '../context/paneContext';
 import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
 import type { MenuEntry, Registry } from '../registry/registry';
 import type { ChartKeysReader } from './contexts';
@@ -15,7 +15,7 @@ export type WrittenCondition =
   | { place: 'main'; before: MainConditionState; after: MainConditionState }
   | { place: `side:${string}`; before: PaneScreen; after: PaneScreen };
 /** The place that conditions were read from, as it was then: `url` is the first screen's `appliedUrl`. */
-export type ConditionsSource = { place: 'main'; url: string; first?: string } | { place: `side:${string}`; screen: PaneScreen };
+export type ConditionsSource = { place: 'main'; url: string; first: string | undefined } | { place: `side:${string}`; screen: PaneScreen };
 /**
  * With `from`, nothing is written once that place shows another address, also one that is accepted and not drawn yet. It tells no tab or person apart: `act`
  * does, for the tab it was drawn with. So a host that writes later than it read keeps that `act`. Conditions a host made itself have no `from`.
@@ -23,6 +23,8 @@ export type ConditionsSource = { place: 'main'; url: string; first?: string } | 
 export type ApplyConditionsInput = { from?: ConditionsSource; to: readonly Place[]; global: Partial<GlobalContext> };
 export type MembershipConflict = { place: Place; menuId: string };
 export type ApplyConditionsOptions = {
+  /** Event-time admission check run on every attempt, including after leave confirmation and discard. Returning false refuses the write. */
+  admit?: () => boolean;
   onWritten?: (written: readonly WrittenCondition[]) => void;
   onRefused?: () => void;
   /** Membership conflicts from the final plan, delivered with the write or its refusal. */
@@ -108,7 +110,7 @@ function tryApply(
 /** Whether `from` still shows the address that its conditions were read from. */
 export function isLiveSource(live: MainAddressEntry, from: ConditionsSource): boolean {
   if (from.place === 'main') {
-    if ('first' in from && from.first !== live.stamp?.first) return false;
+    if (from.first !== live.stamp?.first) return false;
     const { pathname, query, hidden } = readMainCondition(live);
     return pathname + joinHidden(query, hidden) === from.url;
   }
@@ -123,6 +125,7 @@ export function planApplyConditions(
   places: readonly Place[],
   global: Partial<GlobalContext>,
   registry: Registry,
+  canOpen: (menuId: string) => boolean,
   chartKeysOf: (place: Place) => ChartKeysReader | undefined,
   onWritten: ((written: readonly WrittenCondition[]) => void) | undefined,
   readAfter: () => MainAddressEntry,
@@ -139,7 +142,7 @@ export function planApplyConditions(
     if (place === 'main') {
       const before = readMainCondition(live);
       const route = registry.matchRoute(before.pathname);
-      if (!route) continue;
+      if (!route || !canOpen(route.menu.id)) continue;
       const applied = tryApply(route.menu, joinHidden(before.query, before.hidden), global, chartKeysOf('main'));
       if (applied === null) conflicts.push({ place, menuId: route.menu.id });
       if (!applied?.changed) continue;
@@ -150,7 +153,7 @@ export function planApplyConditions(
     } else {
       const id = place.slice(5);
       const item = live.stamp?.side.find(s => s.id === id);
-      if (!item || !registry.has(item.screen.menuId)) continue;
+      if (!item || !canMountPaneScreen(registry, canOpen, item.screen)) continue;
       const applied = tryApply(registry.menuById(item.screen.menuId), item.screen.query, global, chartKeysOf(place));
       if (applied === null) conflicts.push({ place, menuId: item.screen.menuId });
       if (!applied?.changed) continue;

@@ -81,7 +81,7 @@ export { downloadBlob } from './table/download';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';
 export { HeaderOverflowItem } from './archetypes/HeaderOverflowItem';
-export { PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, useHeaderOverflowDialog, type HeaderOverflowDialogControl } from './archetypes/pageHost';
+export { PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageMenuGroup, PlatformPageOneLineHead, PlatformPageTitleLead, useHeaderOverflowDialog, type HeaderOverflowDialogControl } from './archetypes/pageHost';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { DeferredStatusChangeControl, StatusChangeControl, type DeferredStatusChangeControlProps, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';

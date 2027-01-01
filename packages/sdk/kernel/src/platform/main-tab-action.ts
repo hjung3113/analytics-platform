@@ -11,6 +11,7 @@ export type MainTabAction = { readonly [tabActionBrand]: true };
 /** Internal runtime port passed to tab actions by `MainScreenProvider`. Never exported from `@ap/kernel/host`. It holds single values and not `AppValue`, whose identity changes with every app state: `MainTabs` would change with it. */
 export type MainTabPort = {
   readonly registry: AppValue['pub']['registry'];
+  readonly canOpen: AppValue['pub']['canOpen'];
   readonly isCurrentGeneration: AppValue['pub']['isCurrentGeneration'];
   readonly mainAddress: ReturnType<typeof useMainAddress>[0];
   readonly screenKey: () => string;

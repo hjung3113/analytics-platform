@@ -8,7 +8,7 @@ import { AnalysisSelectionInstances } from '../../context/analysisSelection';
 import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '../../index';
 import {
   SideScreenProvider, applyConditions, conditionsPatch, restoreConditions, useHostPlatform, useLeaveRequest, useMainTab,
-  type HostPlatform, type LeaveRequest, type PaneScreen, type Place, type WrittenCondition,
+  type ConditionsSource, type HostPlatform, type LeaveRequest, type PaneScreen, type Place, type WrittenCondition,
 } from '../../host';
 import { MainTabContext, type MainTabs } from '../contexts';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
@@ -29,7 +29,7 @@ const menuDef = (id: string, extra: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'm0' })],
   groups: [{ id: groupId('g'), label: label('G'), icon: House, space: spaceId('mars') }],
-  menus: [menuDef('m0', { primary: true }), menuDef('m1'), menuDef('m2')],
+  menus: [menuDef('m0', { primary: true }), menuDef('m1'), menuDef('m2'), menuDef('plain', { features: { ...features, board: false } })],
 });
 const applyRegistry = createRegistry({
   spaces: registry.spaces,
@@ -322,7 +322,7 @@ describe('applyConditions and restoreConditions (#4523)', () => {
   });
 
   it.each([
-    ['the first screen', () => ({ place: 'main', url: mainHost.appliedUrl } as const), () => { mainHost.navigate('/mars/m0?v=1&scopeId=S1'); }, ['side:s1']],
+    ['the first screen', () => ({ place: 'main', url: mainHost.appliedUrl, first: tabs.first } as const), () => { mainHost.navigate('/mars/m0?v=1&scopeId=S1'); }, ['side:s1']],
     ['a side screen', () => ({ place: 'side:s1', screen: tabs.sides[0]!.screen } as const), () => { sideHosts.get('s1')!.setPage({ q: 'changed' }); }, ['main']],
   ] as const)('applies conditions read from %s, but not once that place has another address, also before it is drawn', (_name, read, change, to) => {
     window.history.replaceState(null, '', `${startUrl}&extra=1`);
@@ -704,6 +704,19 @@ describe('applyConditions and restoreConditions (#4523)', () => {
     });
     expect(onApplyRefused).toHaveBeenCalledTimes(1);
 
+    // Even if a caller omits `first` at runtime, isLiveSource refuses a replaced first screen (Q1).
+    // @ts-expect-error first is required on main ConditionsSource
+    const omittedFirst: ConditionsSource = { place: 'main', url: urlBeforeClose };
+    const onOmittedRefused = vi.fn();
+    act(() => {
+      expect(tabs.act(applyConditions(
+        { from: omittedFirst, to: ['main'], global: BASE_GLOBAL },
+        { onRefused: onOmittedRefused },
+      ))).toBe(false);
+    });
+    expect(onOmittedRefused).toHaveBeenCalledTimes(1);
+    expect(mainHost.global.from).toBe(FROM_2);
+
     // Undo of the closed first screen must be refused as stale, leaving promoted s1 untouched.
     const onRestoreRefused = vi.fn();
     act(() => {
@@ -711,6 +724,35 @@ describe('applyConditions and restoreConditions (#4523)', () => {
     });
     expect(onRestoreRefused).toHaveBeenCalledWith('stale');
     expect(mainHost.global.from).toBe(FROM_2);
+  });
+
+  it('refuses a held write when a receiver is no longer allowed at replay (C2)', () => {
+    const view = mount();
+    const s1 = screen('m1', `?v=1&from=${encodeURIComponent(FROM_1)}&to=${encodeURIComponent(TO_1)}&scopeId=S1`);
+    act(() => { tabs.open(nextTabId(), startUrl, { side: [{ id: 's1', screen: s1 }] }); });
+    const plainSide = screen('plain', `?v=1&from=${encodeURIComponent(FROM_1)}&to=${encodeURIComponent(TO_1)}&scopeId=S1`);
+    view.rerender(tree({ guards: {
+      'side:s1': {
+        dirty: true,
+        leaves: 'address',
+        onDiscard: () => {
+          mainTabsApi.writeSide(tabs.screenKey, { do: 'edit', id: 's1', screen: plainSide }, { kind: 'materialize', replace: true });
+        },
+      },
+    } }));
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    const onWritten = vi.fn();
+    const onRefused = vi.fn();
+    act(() => {
+      expect(tabs.act(applyConditions({ to: ['side:s1'], global: NEXT_GLOBAL }, { onWritten, onRefused }))).toBe(false);
+    });
+    expect(leave).not.toBeNull();
+    act(() => { leave!.confirm(); });
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore);
+    expect(tabs.sides[0]?.screen).toEqual(plainSide);
   });
 
   it('applies, undoes, and traverses Back in a tab assembled by putBeside (#5133)', async () => {

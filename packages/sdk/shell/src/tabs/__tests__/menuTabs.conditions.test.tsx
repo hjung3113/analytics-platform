@@ -4,7 +4,7 @@ import { StrictMode, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, parseQuery, spaceId } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '@ap/kernel';
 import { useHostPlatform, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
@@ -108,15 +108,35 @@ afterEach(() => {
 });
 
 describe('apply conditions across tab panes with real PlatformProvider (#4523)', () => {
-  it('names a membership conflict when every recipient is skipped', async () => {
+  it('disables the row and names the conflicting menus when every recipient clashes on membership', async () => {
     const condition = encodeURIComponent(JSON.stringify({ customGroup: ['G'] }));
     await startAt(`/mars/condition?v=1&${T1}&equipmentGroup=${condition}`);
     await openSide('b', `?v=1&${T2}&prcGroups=P&membershipBasis=asOf&part=keep`);
     const before = main.sides[0].screen;
-    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBe('소속 기준이 달라 적용할 수 없습니다: 메뉴 b'); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).toHaveAccessibleDescription('소속 기준이 달라 적용할 수 없습니다: 메뉴 b'); });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
     expect(applyFrom(MAIN_PANE)).toBe(false);
     expect(main.sides[0].screen).toEqual(before);
-    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('조건을 적용하지 못했습니다. 메뉴 b에는 적용하지 못했습니다');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('메뉴 b에는 적용하지 못했습니다');
+  });
+
+  it('keeps the row enabled when one compatible receiver already matches and another clashes on membership', async () => {
+    const condition = encodeURIComponent(JSON.stringify({ customGroup: ['G'] }));
+    await startAt(`/mars/condition?v=1&${T1}&equipmentGroup=${condition}`);
+    await act(async () => {
+      main.activate('t-same-and-conflict', `/mars/condition?v=1&${T1}&equipmentGroup=${condition}`, [
+        { id: 's1', screen: { menuId: 'b', params: {}, query: `?v=1&${T1}&equipmentGroup=${condition}` } },
+        { id: 's2', screen: { menuId: 'c', params: {}, query: `?v=1&${T2}&prcGroups=P&membershipBasis=asOf` } },
+      ]);
+    });
+    await settle();
+    await settle();
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    expect(applyFrom(MAIN_PANE)).toBe(false);
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('다른 칸에 바꿀 조건이 없습니다. 메뉴 c에는 적용하지 못했습니다');
   });
 
   it('applies from the first screen (including one without board support), clears contextResetKeys, keeps other pageKeys, and supports Undo', async () => {
@@ -327,6 +347,76 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     view.rerender(app());
     await settle();
     expect(parseQuery(main.sides[0].screen.query, []).global.from).toBe('2026-09-01T00:00:00');
+  });
+
+  it('refuses a same-turn retryScope on the source with unchanged address before React commits (C2)', async () => {
+    await startAt(`/mars/scoped?v=1&scopeId=MEM&${T1}`);
+    await openSide('b', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+
+    let resolveRetry!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
+    validateScopeImpl = () => new Promise(resolve => { resolveRetry = resolve; });
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    let written = true;
+    act(() => {
+      host.retryScope();
+      written = pickHandle.applyConditions!({ owner, tab: main.tab, pane: MAIN_PANE }, code);
+    });
+    expect(written).toBe(false);
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore);
+    expect(parseQuery(main.sides[0].screen.query, []).global.from).toBe('2026-08-01T00:00:00');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('이 칸의 조건이 확인되지 않았습니다');
+    expect(document.body.textContent).not.toContain('적용했습니다');
+    resolveRetry({ status: 'valid', grantedRooms: [] });
+  });
+
+  it('refuses a held confirmation when source Scope becomes invalid before or during discard (C2)', async () => {
+    const DirtySide = () => {
+      useUnsavedGuard(true, { leaves: 'address' });
+      return <PlatformPage><p>dirty-side</p></PlatformPage>;
+    };
+    const dirtyRegistry = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'scoped' })],
+      groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [
+        entry('scoped', { primary: true, requiresScope: true }),
+        entry('b', { component: DirtySide as unknown as React.LazyExoticComponent<ComponentType<{ params: Record<string, string> }>> }),
+      ],
+    });
+    window.history.replaceState(null, '', `/mars/scoped?v=1&scopeId=MEM&${T1}`);
+    render(
+      <StrictMode>
+        <I18nProvider>
+          <PlatformProvider adapter={testAdapter({ session: () => session, validateScope: id => validateScopeImpl(id) })} registry={dirtyRegistry} mainTabs>
+            <Probe />
+            <AppShell>
+              <HandleProbe />
+              <RouteOutlet />
+            </AppShell>
+          </PlatformProvider>
+        </I18nProvider>
+      </StrictMode>,
+    );
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    await openSide('b', `?v=1&scopeId=MEM&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+
+    const idxBefore = (window.history.state as { apIdx: number }).apIdx;
+    expect(applyFrom(MAIN_PANE)).toBe(false);
+    const leaveBtn = await screen.findByRole('button', { name: '변경 버리고 이동' });
+
+    let resolveRetry!: (verdict: { status: 'valid'; grantedRooms: string[] }) => void;
+    validateScopeImpl = () => new Promise(resolve => { resolveRetry = resolve; });
+    act(() => { host.retryScope(); });
+    fireEvent.click(leaveBtn);
+    await settle();
+
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(idxBefore);
+    expect(parseQuery(main.sides[0].screen.query, []).global.from).toBe('2026-08-01T00:00:00');
+    expect(document.querySelector('[data-toast-item]')).toHaveTextContent('조건을 적용하지 못했습니다.');
+    expect(document.body.textContent).not.toContain('적용했습니다');
+    resolveRetry({ status: 'valid', grantedRooms: [] });
   });
 
   it('applies from a side screen after closing the first screen, and Back undoes it in one step (#5120)', async () => {

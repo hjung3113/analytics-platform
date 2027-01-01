@@ -1,8 +1,9 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { type ScopeState } from '@ap/kernel';
-import { useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
+import { useHostPlatformSelector, useReadLiveScreenScope, type HostPlatform } from '@ap/kernel/host';
 
-export type CopySource = { url: string; isCurrentGeneration: HostPlatform['isCurrentGeneration'] };
+export type LiveScopeReader = () => Pick<HostPlatform, 'route' | 'scope'>;
+export type CopySource = { url: string; isCurrentGeneration: HostPlatform['isCurrentGeneration']; readLiveScope?: LiveScopeReader };
 export type RegisterCopySource = (paneId: string, source: CopySource) => () => void;
 export type CopySources = {
   register: RegisterCopySource;
@@ -25,6 +26,21 @@ export function screenCopySource({ route, url, appliedUrl, screenMode, scope, sc
 /** A mounted screen's decision can only authorize the same address in the same session generation. */
 export function matchesCopySource(decision: CopySource | null | undefined, expected: CopySource): boolean {
   return decision?.isCurrentGeneration === expected.isCurrentGeneration && decision.url === expected.url && expected.isCurrentGeneration();
+}
+
+/** Event-time source admission: verifies the cached identity and reads the source screen's live Scope ahead of React commit. */
+export function liveScopeAllowsCopy(
+  decision: CopySource | null | undefined,
+  expected: CopySource & { canOpen: (menuId: string) => boolean; scopeId: string | null },
+): boolean {
+  if (!matchesCopySource(decision, expected) || !decision?.readLiveScope) return false;
+  try {
+    const { route, scope } = decision.readLiveScope();
+    if (!route || !expected.canOpen(route.menu.id) || scope.scopeId !== expected.scopeId) return false;
+    return scopeAllowsCopy(route.menu.requiresScope, scope.status);
+  } catch {
+    return false;
+  }
 }
 
 const sameDecision = (a: CopySource | null, b: CopySource | null) =>
@@ -69,10 +85,11 @@ export function useCopySources(): CopySources {
 /** Reports the mounted screen's copy-source decision to its host (`register`), even while its menu body is suspended. */
 export function CopySourceReporter({ paneId, register }: { paneId: string; register: RegisterCopySource }) {
   const decision = useHostPlatformSelector(screenCopySource, sameDecision);
+  const readLiveScope = useReadLiveScreenScope();
   const url = decision?.url;
   const isCurrentGeneration = decision?.isCurrentGeneration;
   useLayoutEffect(() => {
-    if (url !== undefined && isCurrentGeneration !== undefined) return register(paneId, { url, isCurrentGeneration });
-  }, [paneId, register, url, isCurrentGeneration]);
+    if (url !== undefined && isCurrentGeneration !== undefined) return register(paneId, { url, isCurrentGeneration, readLiveScope });
+  }, [paneId, register, url, isCurrentGeneration, readLiveScope]);
   return null;
 }

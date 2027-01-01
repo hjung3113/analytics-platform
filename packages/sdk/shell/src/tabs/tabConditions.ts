@@ -4,7 +4,7 @@ import {
   applyConditions, paneHref, restoreConditions,
   type ConditionsSource, type HostPlatform, type MainTabAction, type PaneScreen, type Place, type WrittenCondition,
 } from '@ap/kernel/host';
-import { matchesCopySource, type CopySource } from '../board/boardCopySource';
+import { liveScopeAllowsCopy, matchesCopySource, type CopySource } from '../board/boardCopySource';
 import { canMountPaneScreen, hasAddress } from '../board/boardMenus';
 import { boardVersionFor, type Board, type Sheet } from '../board/boardModel';
 import { changedConditionNames, paneActionOff, paneGlobal, planPaneAction, type PaneAction, type ReadPaneCopySource } from '../board/paneActions';
@@ -26,12 +26,13 @@ export type TabConditionsEnv = {
 
 export type TabConditionsPlan =
   | { kind: 'off'; reason: string }
-  | { kind: 'same' | 'conflict'; skippedNames: readonly string[] }
+  | { kind: 'same'; skippedNames: readonly string[] }
   | {
       kind: 'apply';
       from: ConditionsSource;
       to: readonly Place[];
       global: Partial<GlobalContext>;
+      admit: () => boolean;
       sourceName: string;
       targetNames: readonly string[];
       skippedNames: readonly string[];
@@ -48,7 +49,7 @@ function menuLabel(registry: Registry, canOpen: (menuId: string) => boolean, tx:
  * Builds the sheet (only panes with a screen, `panes[0]` first) and `before` from one `shown` value and delegates to
  * `planPaneAction({ kind: 'apply' })` and `paneActionOff`. The first screen participates with `hasAddress` + `canOpen`.
  */
-export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv): TabConditionsPlan {
+export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv, options?: { live?: boolean }): TabConditionsPlan {
   const { registry, canOpen, isCurrentGeneration, mainUrl, getCopySource, lang, tx } = env;
   const text = tabsText(lang);
   const paneIds = shown.screens.map((_, i) => (i === 0 ? MAIN_PANE : shown.sideIds?.[i - 1] ?? `side-${i}`));
@@ -71,6 +72,7 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
     before,
   };
 
+  let admitSource: (() => boolean) | null = null;
   const readSource: ReadPaneCopySource = (_sheet, slot) => {
     if (!slot.screen) return { ok: false, why: 'empty' };
     const mountable = slot.id === MAIN_PANE
@@ -79,8 +81,11 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
     if (!mountable) return { ok: false, why: 'unavailable' };
     const global = paneGlobal(registry, slot.screen);
     if (global === null) return { ok: false, why: 'unreadable' };
-    const decision = getCopySource(slot.id);
-    if (!matchesCopySource(decision, { url: slot.id === MAIN_PANE ? mainUrl : paneHref(registry, slot.screen), isCurrentGeneration })) return { ok: false, why: 'unverified' };
+    const url = slot.id === MAIN_PANE ? mainUrl : paneHref(registry, slot.screen);
+    const liveCheck = () => liveScopeAllowsCopy(getCopySource(slot.id), { url, isCurrentGeneration, canOpen, scopeId: global.scopeId });
+    admitSource = liveCheck;
+    const verified = options?.live ? liveCheck() : matchesCopySource(getCopySource(slot.id), { url, isCurrentGeneration });
+    if (!verified) return { ok: false, why: 'unverified' };
     return { ok: true, global };
   };
 
@@ -99,9 +104,13 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
 
   const labelOf = (screen: PaneScreen) => menuLabel(registry, canOpen, tx, text, screen.menuId);
   if (outcome.kind === 'nothing') {
-    return { kind: outcome.membershipConflicts?.length ? 'conflict' : 'same', skippedNames: outcome.skipped.map(i => labelOf(shown.screens[i])) };
+    const skippedNames = outcome.skipped.map(i => labelOf(shown.screens[i]));
+    if (outcome.membershipConflicts?.length && outcome.skipped.length >= shown.screens.length - 1) {
+      return { kind: 'off', reason: text.conditions.clash(skippedNames.join(', ')) };
+    }
+    return { kind: 'same', skippedNames };
   }
-  if (outcome.kind !== 'done' || !outcome.patch) {
+  if (outcome.kind !== 'done' || !outcome.patch || !admitSource) {
     return { kind: 'off', reason: boardText(lang).boardChanged };
   }
   return {
@@ -109,6 +118,7 @@ export function planTabConditions(shown: ShownTab, fromPaneId: string, env: TabC
     from: fromIndex === 0 ? { place: 'main', url: mainUrl, first: shown.first } : { place: `side:${fromPaneId}`, screen: shown.screens[fromIndex] },
     to: outcome.edits.flatMap<Place>(edit => (edit.index === 0 ? ['main'] : edit.paneId ? [`side:${edit.paneId}`] : [])),
     global: outcome.patch,
+    admit: admitSource,
     sourceName: labelOf(shown.screens[fromIndex]),
     targetNames: outcome.edits.map(edit => labelOf(shown.screens[edit.index])),
     skippedNames: outcome.skipped.map(i => labelOf(shown.screens[i])),
@@ -129,14 +139,14 @@ export function runTabConditions(
     forPerson: <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => void;
   },
 ): boolean {
-  const plan = planTabConditions(shown, fromPaneId, env);
+  const plan = planTabConditions(shown, fromPaneId, env, { live: true });
   const text = tabsText(env.lang);
   if (plan.kind === 'off') {
     env.toast(plan.reason, { tone: 'warning' });
     return false;
   }
   if (plan.kind !== 'apply') {
-    env.toast(joinWithSkipped(plan.kind === 'same' ? text.conditions.same : text.conditions.refused, plan.skippedNames, text));
+    env.toast(joinWithSkipped(text.conditions.same, plan.skippedNames, text));
     return false;
   }
   const undo = env.forPerson((written: readonly WrittenCondition[]) => {
@@ -146,6 +156,7 @@ export function runTabConditions(
   });
   let liveSkipped: string[] = [];
   return env.act(applyConditions({ from: plan.from, to: plan.to, global: plan.global }, {
+    admit: plan.admit,
     onMembershipConflicts: conflicts => {
       liveSkipped = conflicts.map(({ menuId }) => menuLabel(env.registry, env.canOpen, env.tx, text, menuId));
     },

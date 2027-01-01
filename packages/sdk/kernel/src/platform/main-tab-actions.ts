@@ -22,9 +22,11 @@ export function applyConditions({ from, to, global }: ApplyConditionsInput, opti
       authority: () => port.isCurrentGeneration() && port.screenKey() === key,
       resolve: live => {
         conflicts.length = 0;
+        noChanges = false;
         if (from && !isLiveSource(live, from)) return null;
+        if (options?.admit && !options.admit()) return null;
         const plan = planApplyConditions(
-          live, places, global, port.registry,
+          live, places, global, port.registry, port.canOpen,
           place => (place === 'main'
             ? () => {
                 const screen = port.mainState.current?.().screen;
