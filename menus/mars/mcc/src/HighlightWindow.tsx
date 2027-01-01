@@ -473,14 +473,12 @@ export function HighlightWindow(props: HighlightWindowProps) {
     node?.focus({ preventScroll: true });
   }, []);
 
-  /** Focus after a delete. The closing menu can drop it again, so a later turn repeats it unless the person has gone elsewhere since. */
-  const applyPendingDeleteFocus = useCallback((later = true) => {
+  /** Focus after a row delete: next row, previous row, or search input when empty (only if focus was not moved elsewhere). */
+  const applyPendingDeleteFocus = useCallback(() => {
     const plan = pendingFocusAfterDelete.current;
     if (!plan) return;
-    if (later) {
-      pendingFocusAfterDelete.current = null;
-      if (!isFocusUnclaimed(document) && !document.activeElement?.closest('[role="menu"][data-state="closed"]')) return;
-    }
+    pendingFocusAfterDelete.current = null;
+    if (!isFocusUnclaimed(document)) return;
     if (plan.kind === 'line') focusRow(plan.id);
     else searchInputRef.current?.focus({ preventScroll: true });
   }, [focusRow]);
@@ -495,9 +493,8 @@ export function HighlightWindow(props: HighlightWindowProps) {
       }
     }
     if (pendingFocusAfterDelete.current) {
-      applyPendingDeleteFocus(false);
-      const frame = requestAnimationFrame(() => { applyPendingDeleteFocus(true); });
-      return () => cancelAnimationFrame(frame);
+      applyPendingDeleteFocus();
+      return;
     }
     const tracked = focusedRow.current;
     if (!tracked) return;
@@ -669,7 +666,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               className={cn(
                 'group/line relative flex min-h-8 flex-wrap items-start gap-x-0.5 py-1 pl-4 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
                 row.dragging
-                  ? 'z-10 rounded-md bg-surface-card-elevated shadow-md ring-1 ring-border-strong'
+                  ? 'z-10 rounded-md bg-surface-card-elevated shadow-md ring-1 ring-border-strong forced-active-outline'
                   : 'bg-surface-card hover:bg-surface-row-hover',
               )}>
               <span aria-hidden data-grip title={m('highlightReorder')}
@@ -695,7 +692,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
               </span>
 
               {!isRefused && (
-                <span className="inline-flex shrink-0 items-center tabular-nums text-text-secondary">
+                <span className="inline-flex h-6 shrink-0 items-center tabular-nums text-text-secondary">
                   {item.count === 0 ? (
                     item.status === 'reading' ? (
                       <span className="px-1 text-xs text-text-muted">{m('highlightLoading')}</span>
@@ -706,7 +703,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                     )
                   ) : (
                     <>
-                      <span className={cn('flex', item.position === null && quiet)}>
+                      <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
                         <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                           aria-label={m('highlightStepPrev', { label: displayLabel })} title={m('highlightStepPrevShort')}
                           disabled={!item.previousBarId}
@@ -719,7 +716,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                           ? `${formatNumber(item.position, lang)}/${formatNumber(item.count, lang)}`
                           : m('highlightCount', { count: formatNumber(item.count, lang) })}
                       </span>
-                      <span className={cn('flex', item.position === null && quiet)}>
+                      <span className={cn('flex h-6 items-center', item.position === null && quiet)}>
                         <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                           aria-label={m('highlightStepNext', { label: displayLabel })} title={m('highlightStepNextShort')}
                           disabled={!item.nextBarId}
@@ -732,7 +729,7 @@ export function HighlightWindow(props: HighlightWindowProps) {
                 </span>
               )}
 
-              <span className={cn('flex', quiet)}>
+              <span className={cn('flex h-6 items-center', quiet)}>
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" size="icon-xs" variant="ghost" className="size-5"
@@ -740,23 +737,18 @@ export function HighlightWindow(props: HighlightWindowProps) {
                       <Ellipsis className="size-3.5" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" onCloseAutoFocus={event => {
-                    if (pendingFocusAfterDelete.current) {
-                      event.preventDefault();
-                      applyPendingDeleteFocus();
-                    }
-                  }}>
-                    <DropdownMenuItem disabled={i === 0} onSelect={() => moveByIndex(item.id, 0)}>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem disabled={i === 0} onSelect={() => reorder.move(item.id, 0)}>
                       <ArrowUpToLine className="size-3.5" aria-hidden />{m('highlightMoveTop')}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => moveByIndex(item.id, lines.length - 1)}>
+                    <DropdownMenuItem disabled={i === lines.length - 1} onSelect={() => reorder.move(item.id, lines.length - 1)}>
                       <ArrowDownToLine className="size-3.5" aria-hidden />{m('highlightMoveBottom')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </span>
 
-              <span className={cn('flex', quiet)}>
+              <span className={cn('flex h-6 items-center', quiet)}>
                 <Button type="button" size="icon-xs" variant="ghost" className="size-5"
                   aria-label={m('highlightDeleteLine', { label: displayLabel })} title={m('highlightDelete')}
                   onClick={() => {
