@@ -1,7 +1,7 @@
 // T1–T5 — the platform home `내 할 일` panel. fetch is mocked directly (house style), with the bridge's `/api/features` base path.
 
 import { surveyKeys } from '../../../surveys/hooks/useSurveys';
-import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { adminSessionQuery, readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { configureApiClient } from '../../../../lib/api/client';
 import { registerNotificationAdminRecheck } from '../../../../lib/api/notifications';
@@ -101,7 +101,8 @@ function installFetch() {
             ? answers.requests
             : undefined;
     if (body === undefined) return new Response('not mocked', { status: 500 });
-    return body === 'fail' ? json({ error: 'x' }, 500) : json(await body);
+    const answer = await body;
+    return answer === 'fail' ? json({ error: 'x' }, 500) : json(answer);
   }) as typeof fetch;
 }
 
@@ -167,7 +168,8 @@ function installQueueFetch(data: {
                     }
                   : undefined;
     if (body === undefined) return new Response('not mocked', { status: 500 });
-    return body === 'fail' ? json({ error: 'x' }, 500) : json(await body);
+    const answer = await body;
+    return answer === 'fail' ? json({ error: 'x' }, 500) : json(answer);
   }) as typeof fetch;
 }
 
@@ -978,5 +980,109 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     resolveCheck({ state: 'blocked_non_requestable', decision: { allow: false } });
     await settleQueries(client);
     expect(countPath('/api/features/permissions/requests')).toBe(listBefore);
+  });
+
+  const LIST = '/api/features/permissions/requests';
+  const CHECK = '/api/features/me/permissions/check';
+  const calls = (path: string) => urls.filter((entry) => new URL(entry.url, 'http://x').pathname === path).length;
+  const revoked = (n: number) => ({
+    items: [notification(n, { event_type: 'permission_grant.revoked', subject_type: 'permission_grant', subject_ref: undefined })],
+    page: { has_more: false },
+    unread_count: 1,
+  });
+  const openReview = async () => {
+    const response: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [reviewRequest(1, 'pending')], count: 1 },
+    };
+    installQueueFetch(response);
+    const { client } = mountQueuePanel({ canAccessFeatures: false, canReviewPermissionRequests: true });
+    await screen.findByRole('link', { name: '검토할 권한 요청 1' });
+    const reread = async (key: readonly unknown[]) => {
+      await act(() => client.refetchQueries({ queryKey: key }));
+      await settleQueries(client);
+    };
+    return { response, client, reread, reviewKey: [...permissionRequestsReviewKey, 'pending'] };
+  };
+  const held = () => {
+    let resolve!: (value: unknown) => void;
+    return { promise: new Promise((done) => { resolve = done; }), resolve: (value: unknown) => resolve(value) };
+  };
+
+  it('a second permission signal after a failed check reads no list until the check approves (#4694 C10)', async () => {
+    const { response, client, reread } = await openReview();
+    response.permissionCheck = 'fail';
+    response.notifications = revoked(1);
+    await reread(['notifications']);
+    const lists = calls(LIST);
+    const checks = calls(CHECK);
+
+    const check = held();
+    response.permissionCheck = check.promise;
+    response.notifications = revoked(2);
+    await act(() => client.refetchQueries({ queryKey: ['notifications'] }));
+    await waitFor(() => expect(calls(CHECK)).toBe(checks + 1));
+    await act(async () => { await Promise.resolve(); });
+    expect(calls(LIST)).toBe(lists);
+
+    check.resolve({ state: 'approved', decision: { allow: true } });
+    await settleQueries(client);
+    expect(calls(LIST)).toBe(lists + 1);
+    expect(screen.getByRole('link', { name: '검토할 권한 요청 1' })).toBeInTheDocument();
+  });
+
+  it('retry after a routine check and the list both failed asks the check first (#4694 C10)', async () => {
+    const { response, client, reread, reviewKey } = await openReview();
+    response.reviewRequests = 'fail';
+    await reread(reviewKey);
+    response.permissionCheck = 'fail';
+    await reread(adminSessionQuery(client)?.queryKey ?? []);
+    const lists = calls(LIST);
+    const checks = calls(CHECK);
+
+    const check = held();
+    response.permissionCheck = check.promise;
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(calls(CHECK)).toBe(checks + 1));
+    expect(calls(LIST)).toBe(lists);
+    check.resolve({ state: 'blocked_non_requestable', decision: { allow: false } });
+    await settleQueries(client);
+  });
+
+  it('a list refusal shows the check it started: loading, then its failure with retry (#4694 C14)', async () => {
+    const { response, client, reviewKey } = await openReview();
+    const check = held();
+    response.permissionCheck = check.promise;
+    response.reviewRequests = 'forbidden';
+    await act(() => client.refetchQueries({ queryKey: reviewKey }));
+    expect(await screen.findByTestId('home-todo-loading')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '검토할 권한 요청 1' })).toBeNull();
+
+    check.resolve('fail');
+    await settleQueries(client);
+    const lists = calls(LIST);
+    const checks = calls(CHECK);
+    response.permissionCheck = { state: 'blocked_non_requestable', decision: { allow: false } };
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(calls(CHECK)).toBe(checks + 1));
+    await settleQueries(client);
+    expect(calls(LIST)).toBe(lists);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('the notification link does not hide loading beside a failure (#4694 C13)', async () => {
+    const requests = held();
+    answers = {
+      surveys: 'fail',
+      notifications: { items: [notification(1, { event_type: 'voc.assigned_to_me' })], page: { has_more: true, cursor: 'next' }, unread_count: 101 },
+      requests: requests.promise,
+    };
+    const { client } = mount();
+    const region = await screen.findByRole('region', { name: '내 할 일' });
+    await within(region).findByRole('alert');
+    expect(within(await within(region).findByTestId('home-todo-vocs')).getByRole('link', { name: '모두 보기' })).toBeInTheDocument();
+    expect(within(region).getByTestId('home-todo-loading')).toBeInTheDocument();
+    requests.resolve(empty().requests);
+    await settleQueries(client);
   });
 });

@@ -57,10 +57,13 @@ export function ensureAdminSession(client: QueryClient): AdminSession {
       if (event.query === marker) stop();
       return;
     }
-    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    if (event.type !== 'updated' || (event.action.type !== 'success' && event.action.type !== 'error')) return;
     if (event.query.queryKey[0] !== adminKey[0] || event.query !== adminSessionQuery(client)) return;
 
-    if (canReadAdminLists(client)) {
+    if (event.action.type === 'error') {
+      // A failed check decides nothing: no list read starts again until a check approves.
+      if (event.query.state.status === 'error' && session.lastDecision === 'approved') session.lastDecision = 'unchecked';
+    } else if (canReadAdminLists(client)) {
       session.lastDecision = 'approved';
       retryAdminLists(client, session);
     } else if (session.lastDecision !== 'denied') {

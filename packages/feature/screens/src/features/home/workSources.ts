@@ -75,7 +75,11 @@ export type JoinedWorkPanel<TRow> = {
 export function describeWorkSource<TRow>(input: WorkSourceInput<TRow>): WorkSource<TRow> {
   const { id, prerequisite } = input;
 
-  if (prerequisite?.refused || input.refused) {
+  // An open question comes first: while the prerequisite is being asked again or failed, an older refusal
+  // of the read says nothing about its answer.
+  const asksAgain = prerequisite !== undefined && !prerequisite.refused && !prerequisite.approved
+    && (prerequisite.pending || prerequisite.failed);
+  if (prerequisite?.refused || (input.refused && !asksAgain)) {
     return { id, rows: [], outcome: 'refused' };
   }
 

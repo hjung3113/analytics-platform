@@ -283,7 +283,8 @@ export function HomeTodoPanel({
         }]
       : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
-    failed: reviewRequestsQuery.isError && !reviewRefused,
+    // While the check does not let the list be read, only the check is asked again.
+    failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
     refused: reviewRefused,
     errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError),
     retry: () => void reviewRequestsQuery.refetch(),
@@ -318,22 +319,14 @@ export function HomeTodoPanel({
   const queueRows = queueSources.flatMap((source) => source.rows);
 
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const panelSources: WorkSource<unknown>[] = [
-    ...queueSources,
-    ...groups.map((group) =>
-      group.hasOverflow && group.source.rows.length === 0
-        ? { ...group.source, rows: [group.moreTo] }
-        : group.source,
-    ),
-  ];
-  const panel = joinWorkSources(panelSources);
+  const panel = joinWorkSources<unknown>([...queueSources, ...groups.map((group) => group.source)]);
   const shown = groups.filter(
     (group) =>
       group.source.rows.length > 0 ||
       group.hasOverflow === true ||
       (group.source.outcome === 'failed' && group.moreTo !== null),
   );
-  if (panel.rows.length === 0 && panel.failure === null) {
+  if (panel.rows.length === 0 && panel.failure === null && shown.length === 0) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
   return (
