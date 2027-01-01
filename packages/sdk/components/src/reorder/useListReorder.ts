@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isFocusUnclaimed, readMotionTiming, subscribeMotion } from '@ap/ui';
-import { computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
+import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from './reorderLayout';
 import { useHandleDrag } from './useHandleDrag';
 
 const DRAG_THRESHOLD_PX = 4;
@@ -212,7 +212,9 @@ export function useListReorder({ ids, onMove, animate = false }: ListReorderOpti
     if (gesture) {
       const heldRow = rows.find(r => r.id === gesture.id);
       if (heldRow) {
-        targets = computeReorderOffsets(rows, gesture.id, gesture.slot, (gesture.poseY - originY - gesture.grabOffset) - heldRow.top);
+        // Until the lift the row stays exactly where the press found it; the list bounds hold only a lifted row.
+        const offset = (gesture.poseY - originY - gesture.grabOffset) - heldRow.top;
+        targets = computeReorderOffsets(rows, gesture.id, gesture.slot, gesture.started ? clampReorderOffset(rows, gesture.id, offset) : offset);
       }
     }
 

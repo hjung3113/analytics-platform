@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from '../reorderLayout';
+import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from '../reorderLayout';
 
 const rowsArb = fc
   .tuple(
@@ -55,7 +55,7 @@ describe('pickReorderSlot & computeReorderOffsets', () => {
       fc.property(scenarioArb, ({ rows, draggedIndex, pointerOffset }) => {
         const dragged = rows[draggedIndex]!;
         const targetIndex = pickReorderSlot(rows, dragged.id, pointerOffset);
-        const offsets = computeReorderOffsets(rows, dragged.id, targetIndex, pointerOffset);
+        const offsets = computeReorderOffsets(rows, dragged.id, targetIndex, clampReorderOffset(rows, dragged.id, pointerOffset));
 
         expect(targetIndex).toBeGreaterThanOrEqual(0);
         expect(targetIndex).toBeLessThan(rows.length);
@@ -120,7 +120,7 @@ describe('pickReorderSlot & computeReorderOffsets', () => {
     expect(offsets.get('tall')).toBe(11);
     // Clamped to bottom of list (120 - 100 = 20)
     const clampedSlot = pickReorderSlot(rows, 'tall', 500);
-    const clampedOffsets = computeReorderOffsets(rows, 'tall', clampedSlot, 500);
+    const clampedOffsets = computeReorderOffsets(rows, 'tall', clampedSlot, clampReorderOffset(rows, 'tall', 500));
     expect(clampedSlot).toBe(1);
     expect(clampedOffsets.get('tall')).toBe(20);
   });

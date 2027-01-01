@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyMotionPreference } from '@ap/ui';
-import { computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from '../reorderLayout';
+import { clampReorderOffset, computeReorderOffsets, pickReorderSlot, type ReorderRowGeometry } from '../reorderLayout';
 import { useListReorder } from '../useListReorder';
 
 type TransitionState = {
@@ -921,6 +921,30 @@ describe('useListReorder (animate: true) — single place() rule', () => {
     }
   });
 
+  it('C2: a row held before the threshold stays under the pointer while the rows above it shrink, with and without a frame', () => {
+    fake.heights = new Map([['a', 32], ['b', 50], ['c', 32]]);
+    const apiRef = { current: null as HarnessApi | null };
+    const onMove = vi.fn();
+    render(<MotionHarness fake={fake} initial={['a', 'b', 'c']} onMoveSpy={onMove} apiRef={apiRef} />);
+    const held = screen.getByTestId('row-c');
+    expect(fake.seenLocalTop(held)).toBe(82);
+
+    fireEvent.pointerDown(screen.getByTestId('handle-c'), pointer(92));
+    fake.heights.set('b', 32);
+    act(() => apiRef.current!.forceRender());
+    expect(fake.seenLocalTop(held)).toBe(82);
+    flushFrame();
+    fake.heights.set('a', 20);
+    act(() => apiRef.current!.forceRender());
+    flushFrame();
+    expect(fake.seenLocalTop(held)).toBe(82);
+
+    fireEvent.pointerUp(window, pointer(92));
+    fake.advance(1);
+    expect(onMove).not.toHaveBeenCalled();
+    expect(fake.seenLocalTop(held)).toBe(52);
+  });
+
   it('C9: same-id commit with changed height after last frame keeps the shown non-original slot for drop', () => {
     fake.heights = new Map([['a', 32], ['b', 32], ['c', 32], ['d', 32]]);
     const apiRef = { current: null as HarnessApi | null };
@@ -1170,7 +1194,9 @@ describe('useListReorder (animate: true) — single place() rule', () => {
             expect(draggedRow).toBeDefined();
             const originY = fake.ownerTop - fake.scrollTop;
             const pointerOffset = (drag.poseY - originY - drag.grabOffset) - draggedRow!.top;
-            const expectedOffsets = computeReorderOffsets(liveRows, drag.id, drag.slot, pointerOffset);
+            // Before the lift the row stays exactly where the press found it; the list bounds hold only a lifted row.
+            const heldOffset = drag.started ? clampReorderOffset(liveRows, drag.id, pointerOffset) : pointerOffset;
+            const expectedOffsets = computeReorderOffsets(liveRows, drag.id, drag.slot, heldOffset);
             for (const r of liveRows) {
               const node = screen.getByTestId(`row-${r.id}`);
               expect(fake.targetOffset(node)).toBeCloseTo(expectedOffsets.get(r.id) ?? 0, 1);

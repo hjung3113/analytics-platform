@@ -4,12 +4,16 @@ export type ReorderRowGeometry = {
   readonly height: number;
 };
 
-function clampPointerOffset(
-  first: ReorderRowGeometry,
-  last: ReorderRowGeometry,
-  dragged: ReorderRowGeometry,
+/** Keeps a lifted row's offset within the list. */
+export function clampReorderOffset(
+  rows: readonly ReorderRowGeometry[],
+  draggedId: string,
   pointerOffset: number,
 ): number {
+  const dragged = rows.find(row => row.id === draggedId);
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  if (!dragged || !first || !last) return 0;
   const minOffset = first.top - dragged.top;
   const maxOffset = Math.max(minOffset, last.top + last.height - dragged.height - dragged.top);
   const safePointer = Number.isFinite(pointerOffset) ? pointerOffset : 0;
@@ -39,10 +43,9 @@ export function pickReorderSlot(
   const startIndex = rows.findIndex(row => row.id === draggedId);
   const dragged = startIndex >= 0 ? rows[startIndex] : undefined;
   const first = rows[0];
-  const last = rows[rows.length - 1];
-  if (!dragged || !first || !last) return -1;
+  if (!dragged || !first) return -1;
 
-  const draggedTop = dragged.top + clampPointerOffset(first, last, dragged, pointerOffset);
+  const draggedTop = dragged.top + clampReorderOffset(rows, draggedId, pointerOffset);
   const gaps = rowGaps(rows);
   const others = rows.filter((_, i) => i !== startIndex);
 
@@ -62,14 +65,14 @@ export function pickReorderSlot(
 }
 
 /**
- * Pure vertical offset layout for a given slot: clamps the dragged row within list bounds
- * and shifts all other rows to open a landing gap at `slot` preserving inter-slot gaps.
+ * Pure vertical offset layout for a given slot: the held row takes `heldOffset` as it is,
+ * and all other rows shift to open a landing gap at `slot` preserving inter-slot gaps.
  */
 export function computeReorderOffsets(
   rows: readonly ReorderRowGeometry[],
   draggedId: string,
   slot: number,
-  pointerOffset: number,
+  heldOffset: number,
 ): ReadonlyMap<string, number> {
   const offsets = new Map<string, number>();
   for (const row of rows) offsets.set(row.id, 0);
@@ -77,10 +80,8 @@ export function computeReorderOffsets(
   const startIndex = rows.findIndex(row => row.id === draggedId);
   const dragged = startIndex >= 0 ? rows[startIndex] : undefined;
   const first = rows[0];
-  const last = rows[rows.length - 1];
-  if (!dragged || !first || !last) return offsets;
+  if (!dragged || !first) return offsets;
 
-  const draggedOffset = clampPointerOffset(first, last, dragged, pointerOffset);
   const targetIndex = Math.max(0, Math.min(rows.length - 1, slot));
   const gaps = rowGaps(rows);
   const committed = rows.filter((_, i) => i !== startIndex);
@@ -90,7 +91,7 @@ export function computeReorderOffsets(
   for (let k = 0; k < committed.length; k++) {
     const item = committed[k];
     if (!item) continue;
-    offsets.set(item.id, item.id === draggedId ? draggedOffset : cursor - item.top);
+    offsets.set(item.id, item.id === draggedId ? heldOffset : cursor - item.top);
     cursor += item.height + (gaps[k] ?? 0);
   }
   return offsets;
