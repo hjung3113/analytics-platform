@@ -112,3 +112,116 @@ it('keeps the source row when moving up through the hierarchy and clears it on a
   expect(new URLSearchParams(location.search).get('row')).toBeNull();
   expect(row('hw-current')).toBeNull();
 });
+
+type WayDown = {
+  name: string;
+  start: string;
+  source: string;
+  other: string;
+  realChart?: string;
+  enter: (source: string) => Promise<void>;
+};
+
+const WAYS_DOWN: readonly WayDown[] = [
+  {
+    name: 'double-click (type → motion)',
+    start: '&moduleType=PM',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async (source: string) => {
+      fireEvent.doubleClick(screen.getByRole('button', { name: `activate hw-current ${source}` }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 내려가기 (type → motion)',
+    start: '&moduleType=PM',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current drill' }));
+      await settle();
+    },
+  },
+  {
+    name: '나누기 (type → motion)',
+    start: '&moduleType=PM',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    realChart: 'hw-current' as const,
+    enter: async (source: string) => {
+      const chart = within(screen.getByRole('region', { name: 'hw-current' }));
+      fireEvent.change(chart.getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['Chuck', source]) } });
+      fireEvent.click(chart.getByRole('button', { name: '이 지점만 선택' }));
+      fireEvent.keyDown(chart.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Motion' }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 모듈 상세 (type → module)',
+    start: '&moduleType=PM',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current module' }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 모듈 상세 (motion → module)',
+    start: '&moduleType=PM&drillMotion=Chuck',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current module' }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 회차 원본 (type → runs)',
+    start: '&moduleType=PM',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current runs' }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 회차 원본 (motion → runs)',
+    start: '&moduleType=PM&drillMotion=Chuck',
+    source: 'PHOTO0103 · PM1',
+    other: 'PHOTO0105 · PM2',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current runs' }));
+      await settle();
+    },
+  },
+  {
+    name: 'point menu 회차 원본 (module → runs)',
+    start: '&moduleType=PM&drillMotion=Chuck&drillModule=PM1',
+    source: 'PHOTO0103',
+    other: 'PHOTO0105',
+    enter: async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'point action hw-current runs' }));
+      await settle();
+    },
+  },
+];
+
+it.each(WAYS_DOWN.flatMap(way => [
+  { ...way, initial: 'no active row', initialRow: null as string | null },
+  { ...way, initial: 'another equipment active', initialRow: way.other },
+]))('records the source row before navigating via $name ($initial) and restores it on Back', async ({ start, source, initialRow, realChart, enter }) => {
+  const search = initialRow ? `${start}&row=${encodeURIComponent(initialRow)}` : start;
+  await renderOverview(search, answer, realChart ? { realChart } : undefined);
+  expect(row('hw-current')).toBe(initialRow);
+
+  await enter(source);
+  expect(new URLSearchParams(location.search).get('row')).toBe(source);
+
+  await act(async () => { history.back(); await new Promise(resolve => setTimeout(resolve, 60)); });
+  expect(new URLSearchParams(location.search).get('row')).toBe(source);
+  expect(row('hw-current')).toBe(source);
+});

@@ -173,7 +173,7 @@ type BarsProps = {
   onOpenTrend: (target: string, row: string) => void;
   drillOptions: (id: string, row?: string) => DrillNavigationOptions;
   onCompareEquipment?: (mark: EquipmentComparisonTarget) => void;
-  onOpenPoint: (mark: EquipmentComparisonTarget, view: PointView) => void;
+  onOpenPoint: (mark: EquipmentComparisonTarget, view: PointView, sourceRow: string) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   preservePublishedSelection?: boolean;
@@ -270,15 +270,15 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1] : point.seriesId;
   const drillId = (value: string) => [...([typeId, motionId].slice(0, depth - 1)), value].join('/');
   const pointDrillOptions = (value: string, point: ChartPoint) => drillOptions(drillId(value), point.x);
-  // Keep the origin in the entry Back will restore, including when the point was reached through a menu.
-  const enterFromPoint = (point: ChartPoint, enter: () => void) => {
-    if (row === point.x) enter();
-    else setPage({ row: point.x }, { replace: true, preserveSelectionUndo: true, onWritten: enter });
+  // One entry path for every point-driven move to a deeper step or screen, so Back restores the point's row.
+  const enterFromPoint = (point: ChartPoint, enter: (sourceRow: string) => void) => {
+    if (row === point.x) enter(point.x);
+    else setPage({ row: point.x }, { replace: true, preserveSelectionUndo: true, onWritten: () => enter(point.x) });
   };
   const drill = (point: ChartPoint) => {
     const value = drillValue(point);
     if (!drillLevel || value === undefined) return;
-    enterFromPoint(point, () => enterDrill(drillLevel, value, { ...pointDrillOptions(value, point), basis: undefined }));
+    enterFromPoint(point, sourceRow => enterDrill(drillLevel, value, { ...drillOptions(drillId(value), sourceRow), basis: undefined }));
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
@@ -333,8 +333,10 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     const source = pointMark(point);
     if (source) {
       const { moduleType, drillMotion, drillModule } = source.params;
-      if (moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId) actions.push({ id: 'module', label: m('openModule'), onSelect: () => onOpenPoint(source, 'module') });
-      actions.push({ id: 'runs', label: runSource('source'), onSelect: () => onOpenPoint(source, 'runs'), keepsFocus: true });
+      if (moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId) {
+        actions.push({ id: 'module', label: m('openModule'), onSelect: target => enterFromPoint(target, sourceRow => onOpenPoint(source, 'module', sourceRow)) });
+      }
+      actions.push({ id: 'runs', label: runSource('source'), onSelect: target => enterFromPoint(target, sourceRow => onOpenPoint(source, 'runs', sourceRow)), keepsFocus: true });
     }
     // At the Module choice «모듈 상세» is the step down.
     if (drillLevel && value !== undefined && !(source && depth === 3)) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
@@ -1050,13 +1052,14 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     setOwnRowsOpen(tables.length === 0);
     panels.show(primaryTable ?? firstTable?.slot ?? runTableSlot, { focus: true, restoreHidden: true, exitMaximize: true });
   } });
-  const openPoint: BarsProps['onOpenPoint'] = ({ equipmentId, params }, view) => {
+  const openPoint: BarsProps['onOpenPoint'] = ({ equipmentId, params }, view, sourceRow) => {
     const { moduleType, drillMotion, drillModule } = params;
+    const drillChanged = moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId;
     const sameTarget = resolved?.type.id === moduleType && resolved.motionId === drillMotion && resolved.moduleId === drillModule;
     const dropsRange = !!brushValue && !sameTarget;
     const basis = moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null;
     goTo({ ...params, [MOTION_BASIS_KEY]: basis,
-      row: equipmentId, focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
+      ...(drillChanged ? { row: sourceRow } : {}), focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
       [MOTION_EQUIPMENT_KEY]: [equipmentId], [TABLE_VIEW_KEY]: view === 'runs' ? TABLE_VIEW_RUNS : null,
     }, () => {
       if (dropsRange) reportRangeDrop();
