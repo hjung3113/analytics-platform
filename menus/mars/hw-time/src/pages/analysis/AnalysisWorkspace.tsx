@@ -63,20 +63,22 @@ const TREND_ROW: WorkspacePlacement = { below: 40 };
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
 
-function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, fallback }: {
+/** One notice place and one body place: the catalog's own chart stays mounted until a linked selection asks for the answer (#4764). */
+function SelectionDistribution({ link, query, equipment, color, onOpen, otherConditions, catalog }: {
   link?: MotionRangeLink;
-  inputs?: readonly PanelInstanceInput[];
   query: MotionDaysQuery;
   equipment: boolean;
   color: Parameters<typeof MotionAnswer>[0]['color'];
   onOpen: (id: string) => void;
-  fallback: ReactNode;
+  otherConditions: ReactNode;
+  catalog: ReactNode;
 }) {
   const { range } = useMotionRangeSelection(link);
-  if (!link || (!equipment && !range && !link.brush)) return fallback;
-  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />}>
-    <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
-      query={query} color={color} focus={null} onOpen={onOpen} />
+  const answers = link?.distributionLinked && (equipment || !!range || !!link.brush);
+  const notice = !link ? otherConditions
+    : !link.distributionLinked && <SelectionNotice reason="detached" equipment={equipment} requestedRange={!!link.brush} />;
+  return <NoticedBody notice={notice}>
+    {answers ? <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} query={query} color={color} focus={null} onOpen={onOpen} /> : catalog}
   </NoticedBody>;
 }
 
@@ -940,7 +942,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const distributionInputs = distributionLinked ? undefined : NO_INPUTS;
   const selectedParams = { ...motionParams, ...(equipment && { [MOTION_EQUIPMENT_KEY]: equipment }) };
   const motionQuery = useMenuQuery(hwTimeOverview.motionDays, selectedParams, { enabled: hasTarget });
-  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: hasTarget && !distributionLinked && !!equipment });
+  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked && !distributionLinked && !!equipment });
   const onDrill = (id: string) => {
     const [type, motion, module] = id.split('/');
     if (type === undefined) return;
@@ -1145,11 +1147,10 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     switch (panel) {
       case 'distribution': {
         const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
-        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined} inputs={distributionInputs}
-          equipment={!!equipment} color={color} query={answerQuery(distributionInputs)}
-          onOpen={openEquipment} fallback={<NoticedBody notice={(!motionLink || distributionTarget !== target) && selectionNote('conditions')}>
-            <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
-          </NoticedBody>} />;
+        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
+          equipment={!!equipment} color={color} query={motionQuery}
+          onOpen={openEquipment} otherConditions={selectionNote('conditions')}
+          catalog={<DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />} />;
       }
       case 'heatmap': {
         const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
