@@ -2532,7 +2532,7 @@ it.each([
   ['mcc.lotVisits', true, '데이터를 읽지 못했습니다.'],
   ['mcc.visitMotions', false, '데이터를 읽지 못했습니다.'],
   ['mcc.visitMotions', true, '데이터를 읽지 못했습니다.'],
-] as const)('omits Retry for %s when retryable is false (button: %s)', async (endpoint, retryable, sentence) => {
+] as const)('shows Retry for %s only when the failure is retryable (expected button: %s)', async (endpoint, retryable, sentence) => {
   load(async req => {
     if (req.endpoint !== endpoint) return reply(req);
     return retryable

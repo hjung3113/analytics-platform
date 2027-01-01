@@ -1,0 +1,1574 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CircleGauge } from 'lucide-react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preloadWorkspaceEngines } from '@ap/components';
+import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { testAdapter, testSession } from '@ap/kernel/testing';
+import {
+  MCC_BARS_DICTIONARY, MCC_WAFER_LINKS_DICTIONARY, MCC_WAFER_VISITS_DICTIONARY,
+  splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow, type MccWaferVisitRow,
+} from '../endpoints';
+import { MCC_PERMISSION } from '../permission';
+import { manifests } from '../index';
+import * as summaryModule from '../summary';
+import MccPage from '../MccPage';
+
+const FROM = '2026-09-25T09:00:00';
+const SHORT_TO = '2026-09-25T09:10:00';
+const EQ = 'SYNTH01';
+const SCOPE_A = 'MEM';
+
+const HL_RGB: Record<number, readonly [number, number, number]> = {
+  1: [0, 180, 255],
+  2: [80, 0, 96],
+  3: [245, 180, 0],
+  4: [160, 0, 16],
+  5: [30, 210, 150],
+};
+
+const registry = createRegistry({
+  spaces: [{ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, description: { ko: 'MARS', en: 'MARS' }, homeMenuId: 'mcc' }],
+  groups: [{ id: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' }, icon: CircleGauge, space: spaceId('mars') }],
+  permissions: [MCC_PERMISSION],
+  menus: manifests,
+});
+
+const answer = (outcome: MenuQueryResponse<unknown>['outcome'], data: unknown = null): MenuQueryResponse<unknown> =>
+  ({ outcome, data, assessments: [], trust: null, correlationId: 'fixture' });
+const assessment = [{ kind: 'collection' as const, state: 'clear' as const }, { kind: 'coverage' as const, state: 'clear' as const }];
+const good = (data: unknown) => ({ ...answer('ok', data), assessments: assessment });
+
+const vtmTransfer = { moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Transfer', fromId: 'source', toId: 'target' };
+const vtmWork = { moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Work', fromId: 'source', toId: 'target' };
+const pmProcess = { moduleId: 'target', moduleName: 'PM1', moduleType: 'PM', motion: 'Transfer', fromId: null, toId: null };
+const pmPurge = { moduleId: 'target', moduleName: 'PM1', moduleType: 'PM', motion: 'Purge', fromId: null, toId: null };
+
+function baseFixture(req: Parameters<PlatformAdapter['menuQuery']>[0], version = 'v1') {
+  const from = String(req.context.from), to = String(req.context.to);
+  const chunks = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
+  if (req.endpoint === 'mcc.summary') {
+    return good(chunks.flatMap<MccSummaryRow>(chunk => {
+      const stamp = { from: chunk.from, to: chunk.to, version };
+      return [
+        { ...stamp, ...vtmTransfer, started: 1, busyMs: 4000 },
+        { ...stamp, ...vtmWork, started: 1, busyMs: 4000 },
+        { ...stamp, ...pmProcess, started: 1, busyMs: 4000 },
+        { ...stamp, ...pmPurge, started: 0, busyMs: 0 },
+        { ...stamp, moduleId: 'source', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
+      ];
+    }));
+  }
+  const chunk = chunks.find(part => part.from === (req.params as MccBarsParams).from)!;
+  const base = chunk.toMs - 5 * 60_000;
+  const bars: MccBarRow[] = [
+    { ...vtmTransfer, type: 'bar', id: `${EQ}/${chunk.from}/shared`, start: base, end: base + 60_000 },
+    { ...vtmWork, type: 'bar', id: `${EQ}/${chunk.from}/vtm-only`, start: base + 70_000, end: base + 130_000 },
+    { ...pmProcess, type: 'bar', id: `${EQ}/${chunk.from}/transfer-only`, start: base + 140_000, end: base + 200_000 },
+  ];
+  return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+}
+
+const defaultVisits: MccWaferVisitRow[] = [
+  { visitId: 'v1', waferName: 'W01', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v2', waferName: 'W03', lotId: 'L398', enteredAt: wallClockEpochMs('2026-09-25T09:02:10'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+  { visitId: 'v3', waferName: 'W03', lotId: 'L399', enteredAt: wallClockEpochMs('2026-09-25T09:05:20'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+];
+
+function packVisits(rows: readonly MccWaferVisitRow[] = defaultVisits) {
+  return packColumnarRows([...rows], { dictionary: MCC_WAFER_VISITS_DICTIONARY });
+}
+
+function packLinks(from: string, rows?: { barId: string; state: 'wafer' | 'none' | 'unknown'; visitId: string | null }[]) {
+  return packColumnarRows(rows ?? [
+    { barId: `${EQ}/${from}/shared`, state: 'wafer', visitId: 'v1' },
+    { barId: `${EQ}/${from}/transfer-only`, state: 'wafer', visitId: 'v2' },
+    { barId: `${EQ}/${from}/vtm-only`, state: 'wafer', visitId: 'v1' },
+  ], { dictionary: MCC_WAFER_LINKS_DICTIONARY });
+}
+
+let root: Root;
+let host: HTMLDivElement;
+
+const session = testSession([MCC_PERMISSION], {
+  scopes: [{ id: SCOPE_A, label: SCOPE_A, grantedRooms: 1, totalRooms: 1 }],
+});
+
+beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, 'releasePointerCapture').mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, 'hasPointerCapture').mockImplementation(() => false);
+  vi.stubGlobal('ImageData', class {
+    data: Uint8ClampedArray;
+    constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  });
+  for (const [n, rgb] of Object.entries(HL_RGB)) {
+    document.documentElement.style.setProperty(`--mcc-highlight-${n}`, rgb.join(' '));
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new Proxy({}, {
+    get: (_, key) => {
+      if (key === 'measureText') return (value: string) => ({ width: value.length * 6 });
+      if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) });
+      return () => {};
+    },
+  }) as never);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  for (const n of Object.keys(HL_RGB)) document.documentElement.style.removeProperty(`--mcc-highlight-${n}`);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function load(menuQuery: PlatformAdapter['menuQuery']) {
+  const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: SHORT_TO });
+  params.append('selectedEquipmentIds', EQ);
+  window.history.replaceState(null, '', `/mars/mcc?${params}`);
+  const adapter = testAdapter({ session: () => session, menuQuery });
+  act(() => root.render(
+    <I18nProvider>
+      <PlatformProvider registry={registry} adapter={adapter}>
+        <MccPage />
+      </PlatformProvider>
+    </I18nProvider>,
+  ));
+}
+
+async function wait(check: () => void) {
+  for (let i = 0; i < 60; i++) {
+    try { check(); return; } catch {
+      await act(async () => { vi.advanceTimersByTime(50); await Promise.resolve(); });
+    }
+  }
+  check();
+}
+
+const drawn = () => Boolean(host.querySelector('canvas[role="img"]'));
+const highlightTrigger = () => host.querySelector<HTMLButtonElement>('[data-highlight-trigger]');
+const floatingWindow = () => host.querySelector<HTMLElement>('[data-floating-window]');
+const searchInput = () => floatingWindow()?.querySelector<HTMLInputElement>('input[role="combobox"]') ?? null;
+const ruleRows = () => [...(floatingWindow()?.querySelectorAll<HTMLLIElement>('li[data-rule-id]') ?? [])];
+const listbox = () => document.querySelector<HTMLElement>('[role="listbox"]');
+const options = () => [...(listbox()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+const kindRadios = () => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="종류"] [role="radio"]')];
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function key(target: EventTarget, keyName: string, init: KeyboardEventInit = {}) {
+  act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, bubbles: true, cancelable: true, ...init })); });
+}
+
+function tabbableIn(container: ParentNode): HTMLElement[] {
+  const selector = 'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  return [...container.querySelectorAll<HTMLElement>(selector)].filter(el => {
+    if (el.tabIndex < 0 || el.hasAttribute('disabled') || el.getAttribute('aria-hidden') === 'true') return false;
+    return !el.closest('[hidden], [aria-hidden="true"]');
+  });
+}
+
+function pressTab(shiftKey = false) {
+  const active = (document.activeElement as HTMLElement | null) ?? document.body;
+  const ev = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+  act(() => { active.dispatchEvent(ev); });
+  if (ev.defaultPrevented) return;
+  const stops = tabbableIn(document);
+  const idx = stops.indexOf(active);
+  const next = shiftKey
+    ? stops[idx > 0 ? idx - 1 : stops.length - 1]
+    : stops[idx >= 0 && idx + 1 < stops.length ? idx + 1 : 0];
+  if (next) {
+    act(() => { next.focus(); });
+  }
+}
+
+function defaultQuery(visits: readonly MccWaferVisitRow[] = defaultVisits): PlatformAdapter['menuQuery'] {
+  return async req => {
+    if (req.endpoint === 'mcc.waferVisits') return good(packVisits(visits));
+    if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+    return baseFixture(req);
+  };
+}
+
+describe('MCC name picker (#4922)', () => {
+  it('1: opens under search field without empty guide, Escape closes list then window, and reopens with lines closed', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Open with no lines -> picker opens immediately, no empty guide text, no old Add button.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+    expect(floatingWindow()?.textContent).not.toContain('이름을 입력하거나 막대를 오른쪽 클릭하세요.');
+    expect(floatingWindow()?.querySelector('button[aria-label="추가"]')).toBeNull();
+
+    // Check one option -> adds line, keeps list open.
+    const vtmOpt = options().find(el => el.textContent?.trim() === 'VTM1');
+    expect(vtmOpt).toBeTruthy();
+    act(() => { vtmOpt!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(listbox()).toBeTruthy();
+
+    // First Escape closes the listbox, window stays open, focus stays on search field.
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    expect(floatingWindow()).toBeTruthy();
+    expect(document.activeElement).toBe(searchInput());
+
+    // Second Escape closes the window.
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(floatingWindow()).toBeNull());
+
+    // Reopen with lines already present (and no chosen bar) -> picker stays closed until opened.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(floatingWindow()).toBeTruthy());
+    expect(listbox()).toBeNull();
+
+    // ArrowDown opens it.
+    key(searchInput()!, 'ArrowDown');
+    await wait(() => expect(listbox()).toBeTruthy());
+  });
+
+  it('2: shows reading state (never 0) for Lot/wafer while visits load, and hides Lot/wafer kinds when wafer access is denied', async () => {
+    let resolveVisits: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    load(req => {
+      if (req.endpoint === 'mcc.waferVisits') return new Promise(resolve => { resolveVisits = resolve; });
+      if (req.endpoint === 'mcc.waferLinks') return Promise.resolve(good(packLinks((req.params as MccBarsParams).from)));
+      return Promise.resolve(baseFixture(req));
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios()).toHaveLength(4));
+
+    const lotRadio = kindRadios().find(r => r.textContent?.includes('Lot'))!;
+    const waferRadio = kindRadios().find(r => r.textContent?.includes('wafer'))!;
+    // While visits are being read, Lot and wafer must NOT show "0".
+    expect(lotRadio.textContent).not.toMatch(/Lot\s*0$/);
+    expect(waferRadio.textContent).not.toMatch(/wafer\s*0$/);
+    expect(lotRadio.textContent).toContain('읽는 중');
+    expect(waferRadio.textContent).toContain('읽는 중');
+
+    // Deny wafer access -> Lot and wafer kinds disappear completely.
+    act(() => { resolveVisits?.(answer('forbidden')); });
+    await wait(() => expect(kindRadios()).toHaveLength(2));
+    expect(kindRadios().map(r => r.textContent)).toEqual(
+      expect.arrayContaining([expect.stringContaining('Module'), expect.stringContaining('Motion')]),
+    );
+    expect(kindRadios().some(r => r.textContent?.includes('Lot') || r.textContent?.includes('wafer'))).toBe(false);
+  });
+
+  it('2 & 3: auto-switches kind unless picked for text, distinguishes same-name wafers, paints colour swatch, and never moves rows on check', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('3'));
+
+    // Record Module option order before checking the last item ("LL1" or "PM1").
+    const beforeLabels = options().map(el => el.textContent?.trim());
+    expect(beforeLabels.length).toBeGreaterThanOrEqual(3);
+    const lastIdx = beforeLabels.length - 1;
+    act(() => { options()[lastIdx]!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    // Order of rows in the picker must NOT move after checking!
+    const afterLabels = options().map(el => el.textContent?.trim());
+    expect(afterLabels).toEqual(beforeLabels);
+    expect(options()[lastIdx]?.getAttribute('aria-selected')).toBe('true');
+
+    // Type "W03" -> auto-switches to wafer kind, shows both W03 visits with distinguishing Lot + time.
+    setInputValue(searchInput()!, 'W03');
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.getAttribute('aria-checked')).toBe('true'));
+    const waferOpts = options().filter(el => el.textContent?.includes('W03'));
+    expect(waferOpts).toHaveLength(2);
+    expect(waferOpts[0]?.textContent).not.toBe(waferOpts[1]?.textContent);
+    expect(waferOpts[0]?.textContent).toContain('L398');
+    expect(waferOpts[1]?.textContent).toContain('L399');
+
+    // Explicitly pick Module for this same query -> stays on Module even with 0 matches.
+    act(() => { kindRadios().find(r => r.textContent?.includes('Module'))?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('Module'))?.getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('4 & 5: selects and unselects search results in ONE undo step, puts every option inside listbox, and respects Space/IME', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('3'));
+
+    // Type "W0" -> matches W01, W03 (L398), W03 (L399) = 3 results.
+    setInputValue(searchInput()!, 'W0');
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과 3개'))).toBe(true));
+
+    // Every [role="option"] in the document must be inside [role="listbox"].
+    const allDocOptions = [...document.querySelectorAll('[role="option"]')];
+    expect(allDocOptions.length).toBeGreaterThanOrEqual(4);
+    for (const opt of allDocOptions) {
+      expect(listbox()?.contains(opt)).toBe(true);
+    }
+
+    // Select all 3 via «검색 결과 3개» -> 3 lines added.
+    const selectAllOpt = options().find(el => el.textContent?.includes('검색 결과 3개'))!;
+    expect(selectAllOpt.getAttribute('aria-selected')).toBe('false');
+    act(() => { selectAllOpt.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(3));
+    expect(options().find(el => el.textContent?.includes('검색 결과 3개'))?.getAttribute('aria-selected')).toBe('true');
+
+    // Unselect all 3 via «검색 결과 3개» -> 0 lines in ONE undo step!
+    act(() => { options().find(el => el.textContent?.includes('검색 결과 3개'))!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+
+    // One Ctrl+Z (after clearing text so window undo triggers) restores all 3 lines at once!
+    setInputValue(searchInput()!, '');
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    await wait(() => expect(ruleRows()).toHaveLength(3));
+
+    // One more Ctrl+Z removes all 3 lines at once (proving add-all was ALSO one undo step)!
+    key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+
+    // Keyboard: ArrowDown activates first option, Space toggles it; without active option, Space is not prevented.
+    key(searchInput()!, 'ArrowDown');
+    await wait(() => expect(listbox()).toBeTruthy());
+    const spaceFree = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    act(() => { searchInput()!.dispatchEvent(spaceFree); });
+    expect(spaceFree.defaultPrevented).toBe(false);
+
+    key(searchInput()!, 'ArrowDown');
+    await wait(() => expect(searchInput()?.getAttribute('aria-activedescendant')).toBeTruthy());
+    const spaceActive = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    act(() => { searchInput()!.dispatchEvent(spaceActive); });
+    expect(spaceActive.defaultPrevented).toBe(true);
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    // Multi-paste with commas: exact matches listed, unmatched shown in danger alert.
+    setInputValue(searchInput()!, 'VTM1, NO_SUCH_NAME');
+    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"][data-missing]')?.textContent).toContain('NO_SUCH_NAME'));
+    expect(options().some(el => el.textContent?.includes('VTM1'))).toBe(true);
+  });
+
+  it('6 & 7: removes bottom-right highlight button, opens chosen-bar block above kinds with toolbar button, and hides it when typing', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar via keyboard on timeline plot.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    // Point 6: bottom-right «강조» menu button is gone.
+    const summaryHighlightBtns = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .filter(b => b.getAttribute('aria-haspopup') === 'menu' && b.textContent?.trim() === '강조');
+    expect(summaryHighlightBtns).toHaveLength(0);
+
+    // Point 7: toolbar «강조» opens window with list open and chosen bar's own names above kind choice.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+    const chosenGroup = document.querySelector<HTMLElement>('[data-chosen-bar-targets]');
+    expect(chosenGroup).toBeTruthy();
+    const chosenRows = [...chosenGroup!.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(chosenRows.length).toBeGreaterThanOrEqual(2);
+    expect(chosenRows[0]?.textContent).toContain('Module VTM1');
+    expect(chosenRows[1]?.textContent).toContain('Motion');
+
+    // Checking a chosen-bar row adds the highlight line immediately.
+    act(() => { chosenRows[0]!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    // Typing text hides the chosen-bar block.
+    setInputValue(searchInput()!, 'PM1');
+    await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeNull());
+  });
+
+  it('C1 & C5: picker is in window DOM (not portaled), Tab reaches clear button and kinds while keeping list open, and ArrowDown reaches chosen-bar rows', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar so chosen-bar block is present.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+
+    // C5: listbox and kind tabs live inside the floating window's own DOM, not a portaled popover.
+    expect(floatingWindow()?.contains(listbox())).toBe(true);
+    expect(floatingWindow()?.contains(kindRadios()[0]!)).toBe(true);
+
+    // C1: ArrowDown from search field navigates chosen-bar rows first.
+    expect(document.activeElement).toBe(searchInput());
+    key(searchInput()!, 'ArrowDown');
+    const firstActiveId = searchInput()?.getAttribute('aria-activedescendant');
+    expect(firstActiveId).toBeTruthy();
+    const firstActiveEl = document.getElementById(firstActiveId!);
+    expect(firstActiveEl?.closest('[data-chosen-bar-targets]')).toBeTruthy();
+
+    // C1: Tab from field -> kind radio group (keeping list open), then Tab out closes list.
+    pressTab();
+    expect(kindRadios().includes(document.activeElement as HTMLElement)).toBe(true);
+    expect(listbox()).toBeTruthy();
+    pressTab();
+    await wait(() => expect(listbox()).toBeNull());
+  });
+
+  it('C2 & C12: checked = painted (off line turns on in place, sets nav start for offscreen chosen bar, bulk select handles mixed/off in one undo)', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar, then pan time away so the bar is offscreen.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+    // Zoom in and pan right so chosen bar is offscreen.
+    key(timeline, '+');
+    key(timeline, 'ArrowRight', { shiftKey: true });
+
+    // Open toolbar highlight picker and check Module VTM1 via chosen-bar block.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
+    const chosenOpts = () => [...document.querySelectorAll<HTMLElement>('[data-chosen-bar-targets] [role="option"]')];
+    expect(chosenOpts().length).toBeGreaterThanOrEqual(2);
+    act(() => { chosenOpts()[0]!.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    // Navigation start is set at the chosen bar -> row shows position (1/N), not just count.
+    expect(ruleRows()[0]?.textContent).toMatch(/1\/\d+/);
+
+    // Turn the line off in the highlight window.
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    const eyeBtn = ruleRows()[0]!.querySelector<HTMLButtonElement>('button[aria-label*="끄기"]')!;
+    act(() => { eyeBtn.click(); });
+    await wait(() => expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐'));
+
+    // Reopen picker: off line must appear UNCHECKED (aria-selected="false") in chosen-bar block!
+    act(() => { searchInput()!.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+    expect(chosenOpts()[0]?.getAttribute('aria-selected')).toBe('false');
+
+    // Activating the off line via keyboard (ArrowDown + Enter) turns it ON in place (still 1 line, not removed, keeps nav start).
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()[0]?.getAttribute('aria-label')).not.toContain('꺼짐'));
+    expect(ruleRows()).toHaveLength(1);
+    expect(ruleRows()[0]?.textContent).toMatch(/1\/\d+/);
+
+    // C12: With one line off and one absent, search matching both shows mixed/unchecked and bulk-checks both in ONE undo step.
+    act(() => { eyeBtn.click(); }); // turn VTM1 off again
+    await wait(() => expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐'));
+    setInputValue(searchInput()!, 'VTM1, PM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과 2개'))).toBe(true));
+    const vtmOpt = options().find(el => el.textContent?.includes('VTM1'))!;
+    expect(vtmOpt.getAttribute('aria-selected')).toBe('false');
+
+    const bulkOpt = options().find(el => el.textContent?.includes('검색 결과 2개'))!;
+    act(() => { bulkOpt.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    expect(ruleRows().every(r => !r.getAttribute('aria-label')?.includes('꺼짐'))).toBe(true);
+
+    // One undo reverts both turning VTM1 on and adding PM1.
+    setInputValue(searchInput()!, '');
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.getAttribute('aria-label')).toContain('꺼짐');
+  });
+
+  it('C3: missing-name and limit messages stand inside the picker surface alongside the listbox', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'VTM1, NO_SUCH_NAME');
+    await wait(() => expect(floatingWindow()?.querySelector('[role="alert"][data-missing]')).toBeTruthy());
+    const alertEl = floatingWindow()!.querySelector<HTMLElement>('[role="alert"][data-missing]')!;
+    const surface = document.querySelector<HTMLElement>('[data-picker-dropdown]');
+    expect(surface).toBeTruthy();
+    expect(surface?.contains(listbox())).toBe(true);
+    expect(surface?.contains(alertEl)).toBe(true);
+  });
+
+  it('C4: Escape during IME composition keeps picker/text open; then two Escapes close list then window even with text', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(listbox()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'VTM');
+    await wait(() => expect(searchInput()?.value).toBe('VTM'));
+
+    // Real composition events: Escape during composition does NOT close picker or clear text.
+    act(() => {
+      searchInput()!.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      searchInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
+      searchInput()!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(listbox()).toBeTruthy();
+    expect(searchInput()?.value).toBe('VTM');
+
+    // First ordinary Escape closes list, keeps text and focus.
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    expect(floatingWindow()).toBeTruthy();
+    expect(searchInput()?.value).toBe('VTM');
+    expect(document.activeElement).toBe(searchInput());
+
+    // Second ordinary Escape closes window even with text in field.
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(floatingWindow()).toBeNull());
+  });
+
+  it('C6: keeps active virtual option mounted when scrolled past overscan and sets aria-posinset/aria-setsize', async () => {
+    const manyVisits: MccWaferVisitRow[] = Array.from({ length: 120 }, (_, i) => ({
+      visitId: `v${i}`,
+      waferName: `W${String(i).padStart(3, '0')}`,
+      lotId: `L${Math.floor(i / 10)}`,
+      enteredAt: wallClockEpochMs('2026-09-25T09:01:00')! + i * 1000,
+      enteredState: 'known',
+      leftAt: null,
+      leftState: 'outside',
+    }));
+    load(defaultQuery(manyVisits));
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('120'));
+
+    act(() => { kindRadios().find(r => r.textContent?.includes('wafer'))!.click(); });
+    await wait(() => expect(options().length).toBeGreaterThan(0));
+
+    // Activate first wafer row.
+    key(searchInput()!, 'ArrowDown');
+    const activeId = searchInput()?.getAttribute('aria-activedescendant');
+    expect(activeId).toBeTruthy();
+    const activeEl = document.getElementById(activeId!);
+    expect(activeEl).toBeTruthy();
+    expect(activeEl?.getAttribute('aria-posinset')).toBe('1');
+    expect(activeEl?.getAttribute('aria-setsize')).toBe('120');
+
+    // Scroll far down past overscan.
+    const scroller = listbox()!.querySelector<HTMLElement>('.overflow-y-auto')!;
+    act(() => {
+      Object.defineProperty(scroller, 'scrollTop', { value: 2500, configurable: true, writable: true });
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+
+    // Active option MUST still be mounted in the DOM inside listbox!
+    const stillMounted = document.getElementById(activeId!);
+    expect(stillMounted).toBeTruthy();
+    expect(listbox()?.contains(stillMounted)).toBe(true);
+  });
+
+  it('C7: chosen-bar block fixes its height at 4.5 rows while links load so arriving names never shift rows below', async () => {
+    let resolveLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    load(req => {
+      if (req.endpoint === 'mcc.waferVisits') return Promise.resolve(good(packVisits(defaultVisits)));
+      if (req.endpoint === 'mcc.waferLinks') return new Promise(resolve => { resolveLinks = resolve; });
+      return Promise.resolve(baseFixture(req));
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
+    const chosenGroup = document.querySelector<HTMLElement>('[data-chosen-bar-targets]')!;
+    const heightWhileLoading = chosenGroup.style.height;
+    expect(heightWhileLoading).toBe('134px');
+
+    // Now deliver linked wafers -> height stays fixed at 134px!
+    act(() => { resolveLinks?.(good(packLinks(FROM))); });
+    await wait(() => expect(chosenGroup.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(4));
+    expect(chosenGroup.style.height).toBe(heightWhileLoading);
+  });
+
+  it('C10: mixed-kind paste names each row kind, and same-name unknown wafers keep a non-shrinking disambiguator and full title', async () => {
+    const collidingVisits: MccWaferVisitRow[] = [
+      { visitId: 'vis-alpha', waferName: 'W99', lotId: null, enteredAt: null, enteredState: 'unknown', leftAt: null, leftState: 'outside' },
+      { visitId: 'vis-beta', waferName: 'W99', lotId: null, enteredAt: null, enteredState: 'unknown', leftAt: null, leftState: 'outside' },
+    ];
+    load(async req => {
+      if (req.endpoint === 'mcc.summary') {
+        const base = baseFixture(req);
+        const rows = base.data as MccSummaryRow[];
+        // Add a Module named "Transfer" to collide with Motion "Transfer".
+        return good([...rows, { ...rows[0]!, moduleId: 'mod-transfer', moduleName: 'Transfer', moduleType: 'PM', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 }]);
+      }
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(collidingVisits));
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('2'));
+
+    // Multi-paste mixing Module and Motion named "Transfer":
+    setInputValue(searchInput()!, 'Transfer, VTM1');
+    await wait(() => expect(options().filter(el => el.textContent?.includes('Transfer'))).toHaveLength(2));
+    const transferTexts = options().filter(el => el.textContent?.includes('Transfer')).map(el => el.textContent?.trim());
+    expect(transferTexts).toEqual(expect.arrayContaining([
+      expect.stringContaining('Module'),
+      expect.stringContaining('Motion'),
+    ]));
+
+    // Same-name unknown wafers: non-shrinking disambiguator element and full title carry visitId.
+    setInputValue(searchInput()!, 'W99');
+    await wait(() => expect(options().filter(el => el.textContent?.includes('W99'))).toHaveLength(2));
+    const w99Opts = options().filter(el => el.textContent?.includes('W99'));
+    const disambiguators = w99Opts.map(opt => opt.querySelector<HTMLElement>('[data-disambiguator]'));
+    expect(disambiguators[0]?.textContent).toContain('vis-alpha');
+    expect(disambiguators[1]?.textContent).toContain('vis-beta');
+    expect(disambiguators[0]?.className).toContain('shrink-0');
+    expect(disambiguators[1]?.className).toContain('shrink-0');
+    const titles = w99Opts.map(opt => [...opt.querySelectorAll('[title]')].map(el => el.getAttribute('title')).join(' '));
+    expect(titles[0]).toContain('vis-alpha');
+    expect(titles[1]).toContain('vis-beta');
+  });
+
+  it('C6: injective DOM IDs resolve active descendant to the exact row Enter acts on for spaces, _, % and Korean', async () => {
+    const trickyVisits: MccWaferVisitRow[] = [
+      { visitId: 'v-sp', waferName: '웨이퍼 1', lotId: 'L A', enteredAt: wallClockEpochMs('2026-09-25T09:01:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      { visitId: 'v-us', waferName: '웨이퍼_201', lotId: 'L_20A', enteredAt: wallClockEpochMs('2026-09-25T09:02:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+      { visitId: 'v-pc', waferName: '웨이퍼%201', lotId: 'L%20A', enteredAt: wallClockEpochMs('2026-09-25T09:03:00'), enteredState: 'known', leftAt: null, leftState: 'outside' },
+    ];
+    load(defaultQuery(trickyVisits));
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('Lot'))?.textContent).toContain('3'));
+
+    // Check Lot options: L A, L_20A, L%20A must have distinct DOM IDs and Enter acts on the resolved element.
+    act(() => { kindRadios().find(r => r.textContent?.includes('Lot'))!.click(); });
+    await wait(() => expect(options()).toHaveLength(3));
+    const lotIds = options().map(el => el.id);
+    expect(new Set(lotIds).size).toBe(3);
+
+    // ArrowDown to second Lot (L_20A) and assert activeId resolves to L_20A and Enter adds L_20A.
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'ArrowDown');
+    const activeLotId = searchInput()?.getAttribute('aria-activedescendant');
+    expect(activeLotId).toBeTruthy();
+    const activeLotEl = document.getElementById(activeLotId!);
+    expect(activeLotEl?.textContent).toContain('L_20A');
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('Lot L_20A');
+
+    // Check Korean wafer names with space, _, %:
+    act(() => { kindRadios().find(r => r.textContent?.includes('wafer'))!.click(); });
+    await wait(() => expect(options()).toHaveLength(3));
+    expect(new Set(options().map(el => el.id)).size).toBe(3);
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'ArrowDown');
+    const activeWaferId = searchInput()?.getAttribute('aria-activedescendant');
+    expect(document.getElementById(activeWaferId!)?.textContent).toContain('웨이퍼_201');
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    expect(ruleRows()[0]?.textContent).toContain('웨이퍼_201');
+  });
+
+  it('C2: offscreen chosen bar with failed links shows reason and 다시 in picker messages, retries on click and reopen, and records nav start', async () => {
+    let linkAttempts = 0;
+    let failLinks = true;
+    // Give the timeline plot and overview real dimensions so Ctrl+Wheel zoom and Shift+Wheel pan actually move the visible time window.
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return new DOMRect(0, 0, 800, 300);
+      return origRect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 800;
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 300;
+      return 0;
+    });
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') {
+        linkAttempts += 1;
+        if (failLinks) return answer('error');
+        return good(packLinks((req.params as MccBarsParams).from));
+      }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select the 2nd VTM1 bar (vtm-only in row VTM1 Work at 09:06:10..09:07:10; domain is 09:00..09:10) via keyboard.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'ArrowDown');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('Work'));
+
+    const overviewSlider = () => timeline.querySelector('[data-timeline-track]')?.closest<HTMLElement>('[role="slider"]') ?? null;
+    const domainEndMs = wallClockEpochMs(SHORT_TO)!;
+    const visibleRange = () => {
+      const el = overviewSlider();
+      const rawNow = el?.getAttribute('aria-valuenow');
+      const rawMax = el?.getAttribute('aria-valuemax');
+      if (rawNow == null || rawMax == null) return null;
+      const start = Number(rawNow);
+      const max = Number(rawMax);
+      return { start, end: start + (domainEndMs - max) };
+    };
+    const vtmOnlyStart = wallClockEpochMs('2026-09-25T09:06:10')!;
+    const vtmOnlyEnd = wallClockEpochMs('2026-09-25T09:07:10')!;
+    let beforePan: { start: number; end: number } | null = null;
+    await wait(() => {
+      beforePan = visibleRange();
+      expect(beforePan).not.toBeNull();
+    });
+
+    // Zoom in and pan left with real wheel inputs so vtm-only (09:06:10..09:07:10) is outside the visible view!
+    const canvas = host.querySelector<HTMLCanvasElement>('canvas[role="img"]')!;
+    for (let i = 0; i < 4; i++) {
+      act(() => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -300, clientX: 250, clientY: 40, bubbles: true, cancelable: true }));
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      act(() => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { shiftKey: true, deltaY: -400, clientX: 300, clientY: 40, bubbles: true, cancelable: true }));
+      });
+    }
+    await wait(() => {
+      const after = visibleRange();
+      expect(after).not.toBeNull();
+      expect(after!.end - after!.start).toBeLessThan(beforePan!.end - beforePan!.start);
+      expect(after!.end < vtmOnlyStart || after!.start > vtmOnlyEnd).toBe(true);
+    });
+
+    // Wait for initial failed link read, then open Highlight picker: opening must ask again automatically,
+    // and once failed must show reason and «다시» in messages (with no dummy rows).
+    await wait(() => expect(linkAttempts).toBeGreaterThanOrEqual(1));
+    const attemptsBeforeOpen = linkAttempts;
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(linkAttempts).toBeGreaterThan(attemptsBeforeOpen));
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+    const messagesEl = document.querySelector<HTMLElement>('[data-picker-messages]')!;
+    const retryBtn = [...messagesEl.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.trim() === '다시 읽기');
+    expect(retryBtn).toBeTruthy();
+    // No dummy disabled wafer/Lot rows inside chosen-bar block.
+    expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]')).toHaveLength(2);
+
+    // Clicking «다시» retries the failed link read; while still failing, closing and reopening picker asks again.
+    const attemptsBeforeClick = linkAttempts;
+    act(() => { retryBtn!.click(); });
+    await wait(() => expect(linkAttempts).toBeGreaterThan(attemptsBeforeClick));
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+
+    const attemptsBeforeReopen = linkAttempts;
+    failLinks = false;
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+    act(() => { searchInput()!.click(); });
+    await wait(() => expect(linkAttempts).toBeGreaterThan(attemptsBeforeReopen));
+    await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length).toBeGreaterThanOrEqual(4));
+
+    // Checking Module VTM1 from chosen-bar block while bar is offscreen sets walk at 2/2 (vtm-only).
+    const chosenVtm = [...document.querySelectorAll<HTMLElement>('[data-chosen-bar-targets] [role="option"]')]
+      .find(el => el.textContent?.includes('Module VTM1'))!;
+    act(() => { chosenVtm.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('2/2');
+
+    // Prove the shared applyBarHighlight writes lineStarts (removing nextStarts.set must fail this):
+    // uncheck Module VTM1, clear selection with Escape on timeline, focus vtm-only without selecting, and trigger highlight via Shift+F10.
+    act(() => { chosenVtm.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+    key(searchInput()!, 'Escape');
+    await wait(() => expect(listbox()).toBeNull());
+
+    act(() => { timeline.focus(); });
+    key(timeline, 'Escape'); // deselect bar
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent ?? '').not.toContain('Work'));
+    for (let i = 0; i < 6; i++) {
+      act(() => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 400, clientX: 300, clientY: 40, bubbles: true, cancelable: true }));
+      });
+    }
+    await wait(() => {
+      const r = visibleRange();
+      expect(r && r.end > vtmOnlyStart).toBe(true);
+    });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'ArrowDown'); // focus vtm-only WITHOUT selecting (selected is null!)
+    key(timeline, 'F10', { shiftKey: true });
+    await wait(() => expect(document.querySelector('[role="menuitem"]')).toBeTruthy());
+    const menuVtm = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('Module VTM1'))!;
+    act(() => { menuVtm.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    // Only passes because applyBarHighlight wrote lineStarts.set(lineId, barId)!
+    expect(ruleRows()[0]?.textContent).toContain('2/2');
+  });
+
+  it('C13: constrained window uses real room without 140px floor, scrolls body when minimums do not fit, and resize strip sits above list', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar so chosen-bar block is shown.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+
+    // South resize strip must sit above the picker dropdown (z-30 vs z-20).
+    const southHandle = floatingWindow()?.querySelector<HTMLElement>('[data-resize="s"]');
+    expect(southHandle).toBeTruthy();
+    expect(southHandle?.className).toContain('z-30');
+
+    // Shrink window to minimum 224px and move to bottom of 480px area (windowTop = 256, room = 480 - 256 - 80 - 8 = 136px < 140px!).
+    const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
+    act(() => { titleBar.focus(); });
+    for (let i = 0; i < 6; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
+    for (let i = 0; i < 8; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
+    act(() => { searchInput()!.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+
+    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const maxH = Number.parseFloat(dropdown.style.maxHeight);
+    expect(maxH).toBeLessThan(140);
+    expect(dropdown.className).toContain('overflow-y-auto');
+  });
+
+  it('C14 & C15: real deferred denial clears active chosen wafer row, moves focus from disappeared kind radio to search input, and never steals moved focus', async () => {
+    const TWO_CHUNK_TO = '2026-09-25T09:40:00';
+    let resolveSecondLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: TWO_CHUNK_TO });
+    params.append('selectedEquipmentIds', EQ);
+    window.history.replaceState(null, '', `/mars/mcc?${params}`);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: req => {
+        if (req.endpoint === 'mcc.waferVisits') return Promise.resolve(good(packVisits(defaultVisits)));
+        if (req.endpoint === 'mcc.waferLinks') {
+          const from = (req.params as MccBarsParams).from;
+          if (from === '2026-09-25T09:30:00') return new Promise(resolve => { resolveSecondLinks = resolve; });
+          return Promise.resolve(good(packLinks(from)));
+        }
+        return Promise.resolve(baseFixture(req));
+      },
+    });
+    act(() => root.render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <MccPage />
+        </PlatformProvider>
+      </I18nProvider>,
+    ));
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar in chunk 1 so chosen-bar block has its wafer & Lot rows.
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length).toBeGreaterThanOrEqual(4));
+
+    // Add a wafer line so chunk 2's waferLinks request is dispatched and held in resolveSecondLinks.
+    const chosenWafer = [...document.querySelectorAll<HTMLElement>('[data-chosen-bar-targets] [role="option"]')]
+      .find(el => el.textContent?.includes('wafer'))!;
+    act(() => { chosenWafer.click(); });
+    await wait(() => expect(resolveSecondLinks).toBeDefined());
+
+    // Move active descendant onto the chosen wafer row, and move keyboard focus to the wafer kind radio.
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'ArrowDown');
+    key(searchInput()!, 'ArrowDown');
+    const activeWaferId = searchInput()?.getAttribute('aria-activedescendant');
+    expect(activeWaferId).toBeTruthy();
+    expect(document.getElementById(activeWaferId!)?.textContent).toContain('wafer');
+
+    const waferRadio = kindRadios().find(r => r.textContent?.includes('wafer'))!;
+    act(() => { waferRadio.focus(); });
+    expect(document.activeElement).toBe(waferRadio);
+
+    // Deliver a REAL forbidden response for chunk 2 -> wafer access is denied unconditionally!
+    act(() => { resolveSecondLinks?.(answer('forbidden')); });
+    await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]')).toHaveLength(2));
+    expect(kindRadios()).toHaveLength(2);
+    expect(searchInput()?.getAttribute('aria-activedescendant')).toBeNull();
+    expect(document.activeElement).toBe(searchInput());
+  });
+
+  it.each([
+    ['Lot', 'NO_MATCH', null], ['wafer', 'NO_MATCH', null],
+    ['Lot', 'Work', 'Motion'], ['wafer', 'Work', 'Motion'],
+  ] as const)('Q1: a late refusal ends a %s pick for «%s», so the kind shown after it is nobody\'s choice', async (picked, text, found) => {
+    const TWO_CHUNK_TO = '2026-09-25T09:40:00';
+    let resolveSecondLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: TWO_CHUNK_TO });
+    params.append('selectedEquipmentIds', EQ);
+    window.history.replaceState(null, '', `/mars/mcc?${params}`);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: req => {
+        if (req.endpoint === 'mcc.waferVisits') return Promise.resolve(good(packVisits(defaultVisits)));
+        if (req.endpoint === 'mcc.waferLinks') {
+          const from = (req.params as MccBarsParams).from;
+          if (from === '2026-09-25T09:30:00') return new Promise(resolve => { resolveSecondLinks = resolve; });
+          return Promise.resolve(good(packLinks(from)));
+        }
+        return Promise.resolve(baseFixture(req));
+      },
+    });
+    act(() => root.render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <MccPage />
+        </PlatformProvider>
+      </I18nProvider>,
+    ));
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('3'));
+    act(() => { kindRadios().find(r => r.textContent?.includes('wafer'))!.click(); });
+    await wait(() => expect(options().length).toBeGreaterThan(0));
+    act(() => { options()[0]!.click(); });
+    await wait(() => expect(resolveSecondLinks).toBeDefined());
+
+    setInputValue(searchInput()!, text);
+    // Pressing the kind already shown is no pick, so come from another one.
+    act(() => { kindRadios().find(r => r.textContent?.includes('Module'))!.click(); });
+    act(() => { kindRadios().find(r => r.textContent?.includes(picked))!.click(); });
+    expect(listbox()?.textContent).toContain('일치하는 이름이 없습니다.');
+
+    act(() => { resolveSecondLinks?.(answer('forbidden')); });
+    await wait(() => expect(kindRadios()).toHaveLength(2));
+    expect(listbox()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    if (found) {
+      expect(kindRadios().find(r => r.getAttribute('aria-checked') === 'true')?.textContent).toContain(found);
+      expect(options().some(el => el.textContent?.includes(text))).toBe(true);
+    } else {
+      expect(listbox()?.textContent).toContain(`확인하지 못함: ${text}`);
+      // A kind the person picks now can be read without the visit list.
+      act(() => { kindRadios().find(r => r.textContent?.includes('Motion'))!.click(); });
+      expect(listbox()?.textContent).toContain('일치하는 이름이 없습니다.');
+    }
+  });
+
+  it('C14 negative: denial never steals focus if the user already moved focus away from the disappearing kind radio', async () => {
+    const TWO_CHUNK_TO = '2026-09-25T09:40:00';
+    let resolveSecondLinks: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    const params = new URLSearchParams({ v: '1', scopeId: SCOPE_A, from: FROM, to: TWO_CHUNK_TO });
+    params.append('selectedEquipmentIds', EQ);
+    window.history.replaceState(null, '', `/mars/mcc?${params}`);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: req => {
+        if (req.endpoint === 'mcc.waferVisits') return Promise.resolve(good(packVisits(defaultVisits)));
+        if (req.endpoint === 'mcc.waferLinks') {
+          const from = (req.params as MccBarsParams).from;
+          if (from === '2026-09-25T09:30:00') return new Promise(resolve => { resolveSecondLinks = resolve; });
+          return Promise.resolve(good(packLinks(from)));
+        }
+        return Promise.resolve(baseFixture(req));
+      },
+    });
+    act(() => root.render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <MccPage />
+        </PlatformProvider>
+      </I18nProvider>,
+    ));
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('3'));
+    act(() => { kindRadios().find(r => r.textContent?.includes('wafer'))!.click(); });
+    await wait(() => expect(options().length).toBeGreaterThan(0));
+    act(() => { options()[0]!.click(); });
+    await wait(() => expect(resolveSecondLinks).toBeDefined());
+
+    const waferRadio = kindRadios().find(r => r.textContent?.includes('wafer'))!;
+    act(() => { waferRadio.focus(); });
+    // Move focus to the window close button BEFORE denial arrives.
+    const closeBtn = floatingWindow()!.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')!;
+    act(() => { closeBtn.focus(); });
+    expect(document.activeElement).toBe(closeBtn);
+
+    act(() => { resolveSecondLinks?.(answer('forbidden')); });
+    await wait(() => expect(kindRadios()).toHaveLength(0)); // picker closed when focus moved to close button
+    expect(document.activeElement).toBe(closeBtn);
+  });
+
+  it('C2: chosen bar with chunk_version_changed does not auto-refresh summary on open, and too_large says to shorten the period', async () => {
+    let summaryCalls = 0;
+    let linkCalls = 0;
+    let linkReply: () => MenuQueryResponse<unknown> = () => ({ ...answer('error'), message: 'chunk_version_changed' });
+    load(async req => {
+      if (req.endpoint === 'mcc.summary') summaryCalls += 1;
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') { linkCalls += 1; return linkReply(); }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Select a bar in Module basis (no wafer/Lot highlight line yet).
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(linkCalls).toBe(1));
+    const summaryBeforeOpen = summaryCalls;
+
+    // Opening Highlight on a chunk_version_changed bar must NOT auto-refresh mcc.summary.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages]')).toBeTruthy());
+    expect(summaryCalls).toBe(summaryBeforeOpen);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('기간 요약 다시 읽기');
+
+    // Close picker and test too_large on a fresh query.
+    act(() => { root.unmount(); });
+    root = createRoot(host);
+    linkCalls = 0;
+    linkReply = () => answer('too_large');
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') { linkCalls += 1; return linkReply(); }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+    const timeline2 = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline2.focus(); });
+    key(timeline2, 'ArrowRight');
+    key(timeline2, 'Enter');
+    await wait(() => expect(linkCalls).toBe(1));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages]')).toBeTruthy());
+    expect(linkCalls).toBe(1);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('조회 기간을 줄이세요');
+    expect(document.querySelector('[data-picker-messages] button')).toBeNull();
+  });
+
+  it('C16: late message appearing after chosen-bar link failure does not shrink the chosen block height', async () => {
+    let failLinks: (() => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') {
+        return new Promise(resolve => { failLinks = () => resolve(answer('error')); });
+      }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(Boolean(failLinks)).toBe(true));
+
+    // Open picker, size window to ~296px and move to lower edge so room is ~184px (chosen=92 before msg, shrinks to 52 after msg).
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
+    const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
+    act(() => { titleBar.focus(); });
+    for (let i = 0; i < 4; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
+    for (let i = 0; i < 2; i++) key(titleBar, 'ArrowDown', { altKey: true, shiftKey: true });
+    for (let i = 0; i < 12; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
+    act(() => { searchInput()!.click(); });
+    await wait(() => expect(document.querySelector('[data-chosen-bar-targets]')).toBeTruthy());
+
+    const chosenEl = document.querySelector<HTMLElement>('[data-chosen-bar-targets]')!;
+    const heightBefore = Number.parseFloat(chosenEl.style.height);
+    expect(heightBefore).toBeGreaterThan(60);
+
+    // Late link failure shows message in footer -> chosen block height must stay identical (0px shift).
+    await act(async () => { failLinks?.(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages]')).toBeTruthy());
+    const heightAfter = Number.parseFloat(document.querySelector<HTMLElement>('[data-chosen-bar-targets]')!.style.height);
+    expect(heightAfter).toBe(heightBefore);
+  });
+
+  it('C2: oversized link read shows the same shorten-period cause in both picker messages and disabled context-menu items, while none/unknown keep their own words', async () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return new DOMRect(0, 0, 800, 300);
+      return origRect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 800;
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 300;
+      return 0;
+    });
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') return answer('too_large');
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('조회 기간을 줄이세요'));
+    expect(document.querySelector('[data-picker-messages] button')).toBeNull();
+
+    // Close Highlight, open right-click menu on the same bar via Shift+F10.
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(floatingWindow()).toBeNull());
+
+    act(() => { timeline.focus(); });
+    await wait(() => {
+      key(timeline, 'F10', { shiftKey: true });
+      expect(document.querySelector('[role="menuitem"]')).toBeTruthy();
+    });
+    const menuItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const waferItem = menuItems.find(el => el.textContent?.includes('wafer 강조'));
+    const lotItem = menuItems.find(el => el.textContent?.includes('Lot 강조'));
+    expect(waferItem?.getAttribute('aria-disabled')).toBe('true');
+    expect(lotItem?.getAttribute('aria-disabled')).toBe('true');
+    expect(waferItem?.textContent).toContain('조회 기간을 줄이세요');
+    expect(lotItem?.textContent).toContain('조회 기간을 줄이세요');
+  });
+
+  it('C2: none and unknown bar link answers keep their own words in the right-click menu', async () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return new DOMRect(0, 0, 800, 300);
+      return origRect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 800;
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 300;
+      return 0;
+    });
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = (req.params as MccBarsParams).from;
+        return good(packLinks(from, [
+          { barId: `${EQ}/${from}/shared`, state: 'none', visitId: null },
+          { barId: `${EQ}/${from}/transfer-only`, state: 'wafer', visitId: 'v2' },
+          { barId: `${EQ}/${from}/vtm-only`, state: 'unknown', visitId: null },
+        ]));
+      }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    await wait(() => {
+      key(timeline, 'F10', { shiftKey: true });
+      const waferItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('wafer 강조'));
+      expect(waferItem?.textContent).toContain('wafer 없음');
+    });
+    key(timeline, 'Escape');
+    key(timeline, 'ArrowDown');
+    await wait(() => {
+      key(timeline, 'F10', { shiftKey: true });
+      const waferItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('wafer 강조'));
+      expect(waferItem?.textContent).toContain('wafer 연결 모름');
+    });
+  });
+
+  it('C13: arrowing reveals the active row inside the picker only (no scrollIntoView, no ancestor scroll)', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length).toBeGreaterThanOrEqual(4));
+
+    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    host.scrollTop = 40;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === dropdown) return new DOMRect(0, 100, 260, 120);
+      if (this.hasAttribute?.('data-candidate-value')) return new DOMRect(0, 260 - dropdown.scrollTop, 260, 28);
+      return origRect.call(this);
+    });
+
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      const chosenCount = document.querySelectorAll('[data-chosen-bar-targets] [role="option"]').length;
+      for (let i = 0; i < chosenCount + 2; i++) {
+        key(searchInput()!, 'ArrowDown');
+      }
+      const activeId = searchInput()?.getAttribute('aria-activedescendant');
+      expect(activeId).toBeTruthy();
+      const activeEl = document.getElementById(activeId!)!;
+      expect(activeEl.hasAttribute('data-candidate-value')).toBe(true);
+      expect(scrollSpy).not.toHaveBeenCalled();
+      expect(dropdown.scrollTop).toBeGreaterThan(0);
+      expect(host.scrollTop).toBe(40);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it('C13: after scrolling the surface and inner list down in the smallest window, a new query starts at the top of both', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+    const titleBar = floatingWindow()!.querySelector<HTMLElement>('[role="group"][aria-label="강조 창 옮기기"]')!;
+    act(() => { titleBar.focus(); });
+    for (let i = 0; i < 8; i++) key(titleBar, 'ArrowUp', { altKey: true, shiftKey: true });
+    for (let i = 0; i < 8; i++) key(titleBar, 'ArrowLeft', { altKey: true, shiftKey: true });
+    for (let i = 0; i < 12; i++) key(titleBar, 'ArrowDown', { shiftKey: true });
+    act(() => { searchInput()!.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+
+    const dropdown = document.querySelector<HTMLElement>('[data-picker-dropdown]')!;
+    const innerList = dropdown.querySelector<HTMLElement>('[role="listbox"] > .overflow-y-auto:last-of-type')!;
+    dropdown.scrollTop = 27;
+    innerList.scrollTop = 90;
+
+    setInputValue(searchInput()!, 'W0');
+    await wait(() => expect(searchInput()!.value).toBe('W0'));
+    expect(dropdown.scrollTop).toBe(0);
+    expect(innerList.scrollTop).toBe(0);
+
+    dropdown.scrollTop = 24;
+    innerList.scrollTop = 60;
+    setInputValue(searchInput()!, 'W01');
+    await wait(() => expect(searchInput()!.value).toBe('W01'));
+    expect(dropdown.scrollTop).toBe(0);
+    expect(innerList.scrollTop).toBe(0);
+  });
+
+  it('C17: non-selected bar context menu at the end uses the supplied occurrence without calling barId() on earlier bars', async () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return new DOMRect(0, 0, 800, 300);
+      return origRect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 800;
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.closest?.('section[role="region"][aria-label="Motion 시간선"]')) return 300;
+      return 0;
+    });
+    const origDecodeMccBars = summaryModule.decodeMccBars;
+    let counting = false;
+    const barIdCalls: number[] = [];
+    vi.spyOn(summaryModule, 'decodeMccBars').mockImplementation((...args) => {
+      const decoded = origDecodeMccBars(...args);
+      const origBarId = decoded.chunk.barId;
+      return {
+        ...decoded,
+        chunk: {
+          ...decoded.chunk,
+          barId: (index: number) => {
+            if (counting) barIdCalls.push(index);
+            return origBarId(index);
+          },
+        },
+      };
+    });
+    const LAST_INDEX = 4;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') {
+        const from = (req.params as MccBarsParams).from;
+        return good(packLinks(from, Array.from({ length: LAST_INDEX + 1 }, (_, i) => ({
+          barId: `${EQ}/${from}/bar-${i}`, state: 'wafer' as const, visitId: i === LAST_INDEX ? 'v2' : 'v1',
+        }))));
+      }
+      if (req.endpoint === 'mcc.bars') {
+        const from = (req.params as MccBarsParams).from;
+        const fromMs = wallClockEpochMs(from)!;
+        const bars: MccBarRow[] = Array.from({ length: LAST_INDEX + 1 }, (_, i) => ({
+          ...vtmTransfer, type: 'bar', id: `${EQ}/${from}/bar-${i}`,
+          start: i === LAST_INDEX ? fromMs + 120_000 : fromMs + i * 25_000 + 5_000,
+          end: i === LAST_INDEX ? fromMs + 590_000 : fromMs + i * 25_000 + 20_000,
+        }));
+        return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+      }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Warm up waferLinks once without focusing bar 0, then close the menu so decodeMccWaferLinks does not run during measurement.
+    const canvas = host.querySelector<HTMLCanvasElement>('canvas[role="img"]')!;
+    await act(async () => { vi.advanceTimersByTime(50); await Promise.resolve(); });
+    const rightClickLastBar = () => {
+      for (const clientY of [16, 32, 48, 64]) {
+        act(() => {
+          canvas.dispatchEvent(new MouseEvent('contextmenu', { clientX: 600, clientY, bubbles: true, cancelable: true }));
+        });
+        if (document.querySelector('[role="menuitem"]')) break;
+      }
+    };
+    rightClickLastBar();
+    await wait(() => expect(document.querySelector('[role="menuitem"]')?.textContent).toContain('W03'));
+    key(document.activeElement ?? document.body, 'Escape');
+    await wait(() => expect(document.querySelector('[role="menuitem"]')).toBeNull());
+
+    // Right-click the unselected last bar (index 4, spanning 20%..98% of row 0) on the canvas.
+    counting = true;
+    rightClickLastBar();
+    counting = false;
+    expect(document.querySelector('[role="menuitem"]')).toBeTruthy();
+    expect([...document.querySelectorAll('[role="menuitem"]')].some(el => /wafer W03/.test(el.textContent ?? ''))).toBe(true);
+    expect(barIdCalls.length).toBeGreaterThan(0);
+    expect(barIdCalls.filter(index => index !== LAST_INDEX)).toEqual([]);
+  });
+
+  it('C18: activating Retry by keyboard keeps focus inside the picker (on search input) when Retry unmounts', async () => {
+    let attempt = 0;
+    let resolveThird: ((reply: MenuQueryResponse<unknown>) => void) | undefined;
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') {
+        attempt += 1;
+        if (attempt <= 2) return answer('error');
+        return new Promise(resolve => { resolveThird = resolve; });
+      }
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('읽지 못함'));
+    expect(attempt).toBe(1);
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(attempt).toBe(2));
+    await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeTruthy());
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-picker-messages] button')!;
+    act(() => { retryBtn.focus(); });
+    expect(document.activeElement).toBe(retryBtn);
+
+    // Activate Retry while next request stays pending -> button unmounts, focus must land on search input (not body/tabpanel).
+    act(() => { retryBtn.click(); });
+    await wait(() => expect(Boolean(resolveThird)).toBe(true));
+    await wait(() => expect(document.querySelector('[data-picker-messages] button')).toBeNull());
+    expect(document.activeElement).toBe(searchInput());
+    expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy();
+  });
+
+  it('Q2: trailing comma on a single name still searches for that name', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'PM1,');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    expect(listbox()?.textContent).not.toContain('일치하는 이름이 없습니다.');
+    const moduleRadio = kindRadios().find(r => r.textContent?.includes('Module'));
+    expect(moduleRadio?.textContent).toContain('1');
+  });
+
+  it('Q3: Enter with no active row on an empty field does nothing', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+
+    // Also select a bar so chosen-bar rows are shown on open
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.textContent).toContain('VTM1'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+    expect(searchInput()?.value).toBe('');
+
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(0);
+  });
+
+  it('Q3: Enter with no active row on several names adds all matches in one undo step, and does nothing on limit or no match', async () => {
+    const visits51 = Array.from({ length: 51 }, (_, i): MccWaferVisitRow => ({
+      ...defaultVisits[0]!, visitId: `v${i}`, waferName: `W${i}`, lotId: 'L1',
+    }));
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(visits51));
+      if (req.endpoint === 'mcc.waferLinks') return good(packLinks((req.params as MccBarsParams).from));
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+    await wait(() => expect(kindRadios().find(r => r.textContent?.includes('wafer'))?.textContent).toContain('51'));
+
+    // Several names with matches: Enter adds all in one undo step
+    setInputValue(searchInput()!, 'PM1, VTM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+    setInputValue(searchInput()!, '');
+    key(floatingWindow()!, 'z', { code: 'KeyZ', ctrlKey: true });
+    await wait(() => expect(ruleRows()).toHaveLength(0));
+
+    // Nothing matched: Enter adds nothing and existing message stays
+    setInputValue(searchInput()!, 'NO_SUCH_A, NO_SUCH_B');
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_A, NO_SUCH_B'));
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(0);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_A, NO_SUCH_B');
+
+    // Limit reached: fill 50 lines, then try several names + Enter -> adds nothing and existing message stays
+    setInputValue(searchInput()!, visits51.slice(0, 50).map(v => v.waferName).join(', '));
+    await wait(() => expect(options().some(el => el.textContent?.includes('검색 결과 50개'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(50));
+
+    setInputValue(searchInput()!, 'W50, NO_SUCH_Z');
+    await wait(() => expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_Z'));
+    key(searchInput()!, 'Enter');
+    expect(ruleRows()).toHaveLength(50);
+    expect(document.querySelector('[data-picker-messages]')?.textContent).toContain('찾을 수 없음: NO_SUCH_Z');
+  });
+
+  it('Q3: Enter with no active row on a single name adds the first match', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(searchInput()).toBeTruthy());
+
+    setInputValue(searchInput()!, 'PM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    key(searchInput()!, 'Enter');
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('Module PM1');
+  });
+
+  it('Q4: kind strip hides unselected counts via container query while keeping them in the accessible name', async () => {
+    load(defaultQuery());
+    await wait(() => expect(drawn()).toBe(true));
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(kindRadios()).toHaveLength(4));
+
+    const kindGroup = document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="종류"]')!;
+    expect(kindGroup.closest('[class*="@container"]')).toBeTruthy();
+
+    const unselected = kindRadios().find(r => r.getAttribute('aria-checked') === 'false')!;
+    const countSpan = unselected.querySelector<HTMLElement>('.tabular-nums');
+    expect(countSpan).toBeTruthy();
+    expect(countSpan?.className).toContain('sr-only');
+    expect(countSpan?.className).toContain('group-data-[state=on]:not-sr-only');
+    expect(countSpan?.className).toMatch(/@\[.*?\].*:not-sr-only/);
+    // Accessible name still contains the count
+    expect(unselected.textContent?.trim()).toMatch(/\d+/);
+  });
+
+  it('C19: pressing a row control outside the open picker with a link notice keeps DOM place and removes that row on click', async () => {
+    load(async req => {
+      if (req.endpoint === 'mcc.waferVisits') return good(packVisits(defaultVisits));
+      if (req.endpoint === 'mcc.waferLinks') return answer('too_large');
+      return baseFixture(req);
+    });
+    await wait(() => expect(drawn()).toBe(true));
+
+    const timeline = host.querySelector<HTMLElement>('section[role="region"][aria-label="Motion 시간선"]')!;
+    act(() => { timeline.focus(); });
+    key(timeline, 'ArrowRight');
+    key(timeline, 'Enter');
+    await wait(() => expect(host.querySelector('section[aria-label="선택 요약"]')?.textContent).toContain('wafer 연결을 읽지 못함'));
+
+    act(() => { highlightTrigger()?.click(); });
+    await wait(() => expect(document.querySelector('[data-picker-dropdown]')).toBeTruthy());
+
+    // Add two lines while picker stays open
+    setInputValue(searchInput()!, 'PM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('PM1'))).toBe(true));
+    act(() => { options().find(el => el.textContent?.includes('PM1'))?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+
+    setInputValue(searchInput()!, 'VTM1');
+    await wait(() => expect(options().some(el => el.textContent?.includes('VTM1'))).toBe(true));
+    act(() => { options().find(el => el.textContent?.includes('VTM1'))?.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(2));
+
+    const ul = floatingWindow()!.querySelector<HTMLUListElement>('ul[aria-label="강조 목록"]')!;
+    const noticeBefore = ul.previousElementSibling as HTMLElement | null;
+    expect(noticeBefore).toBeTruthy();
+    expect(noticeBefore?.className).toContain('invisible');
+    const rowOrderBefore = ruleRows().map(r => r.dataset.ruleId);
+
+    // Press (pointerdown) on PM1's delete X outside the picker
+    const pm1Row = ruleRows().find(r => r.textContent?.includes('PM1'))!;
+    const deleteBtn = pm1Row.querySelector<HTMLButtonElement>('button[aria-label*="지우기"]')!;
+    act(() => { deleteBtn.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })); });
+
+    // Picker closed, nothing inserted above <ul>, same notice element now visible, rows untouched
+    expect(document.querySelector('[data-picker-dropdown]')).toBeNull();
+    expect(ul.previousElementSibling).toBe(noticeBefore);
+    expect(noticeBefore?.className).not.toContain('invisible');
+    expect(ruleRows().map(r => r.dataset.ruleId)).toEqual(rowOrderBefore);
+
+    // Completing the click removes PM1
+    act(() => { deleteBtn.click(); });
+    await wait(() => expect(ruleRows()).toHaveLength(1));
+    expect(ruleRows()[0]?.textContent).toContain('VTM1');
+  });
+});

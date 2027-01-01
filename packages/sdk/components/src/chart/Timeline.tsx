@@ -17,7 +17,7 @@ import { chartToolVariant } from './chartChrome';
 import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
+import { ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
@@ -30,6 +30,7 @@ import { holdKey, type HeldHand } from './input/heldHand';
 import { createHeldKeys, isEditable } from './input/heldKeys';
 import { altFreesSnap, timelineGesture } from './timeline/timelineKeys';
 import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
+import { TimelineLegend, type TimelineLegendEntry } from './timeline/TimelineLegend';
 import { TimelineMark, type TimelineMarkHandle } from './timeline/TimelineMarkLabel';
 import type { TimelineFrame } from './timeline/timelineHost';
 import { TIMELINE_OVERVIEW_END_INSET, TimelineOverview } from './timeline/TimelineOverview';
@@ -80,6 +81,8 @@ export type TimelineProps = {
   barActions?: {
     label: string;
     revision?: string;
+    /** Show the bottom-right trigger button in the selection summary. Defaults to true. */
+    summaryButton?: boolean;
     onOpen?: (location: { chunk: TimelineChunk; index: number }) => void;
     /** Releases work for the menu on dismissal, replacement or unmount. */
     onClose?: () => void;
@@ -808,12 +811,25 @@ export function Timeline(props: TimelineProps) {
   const entries = paint.palette.slice(0, MOST_COLORS).map((entry, i) => ({ entry, i }));
   const baseLegend = entries.filter(each => !each.entry.emphasis);
   const emphasisLegend = entries.filter(each => each.entry.emphasis).reverse();
-  const renderPaletteSwatch = ({ entry, i }: (typeof entries)[number]) => (
-    <span key={i} className={CHART_LEGEND_ITEM}>
-      <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} />
-      {entry.label}
-    </span>
-  );
+  const paletteLegendEntry = ({ entry, i }: (typeof entries)[number]): TimelineLegendEntry => ({
+    key: `p-${i}`,
+    label: entry.label,
+    sample: <ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={timelinePaletteCss(entry, entry.colorVariable ? paletteColors[i] : undefined)} fixed />,
+  });
+  const emptyLegendEntries: TimelineLegendEntry[] = !unavailable
+    ? (['gap', 'failed', 'loading'] as const)
+        .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
+        .map(kind => ({
+          key: `e-${kind}`,
+          label: overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind],
+          sample: EMPTY_SAMPLES[kind],
+        }))
+    : [];
+  const legendEntries: TimelineLegendEntry[] = [
+    ...baseLegend.map(paletteLegendEntry),
+    ...emptyLegendEntries,
+    ...emphasisLegend.map(paletteLegendEntry),
+  ];
   const description = props.description && <p className="text-xs text-text-muted">{props.description}</p>;
 
   return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (ownsTarget(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!ownsTarget(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
@@ -828,14 +844,7 @@ export function Timeline(props: TimelineProps) {
             ? <div className="flex flex-wrap items-center gap-2"><h3 className="t-card-title">{props.ariaLabel}</h3>{props.toolbarStart}</div>
             : <h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
-    <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {baseLegend.map(renderPaletteSwatch)}
-      {!unavailable && (['gap', 'failed', 'loading'] as const)
-        .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
-        .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
-      {emphasisLegend.map(renderPaletteSwatch)}
-      {props.legendNote && <span>{props.legendNote}</span>}
-    </div>
+    <TimelineLegend entries={legendEntries} note={props.legendNote} />
     {dockToolbar && description && <div className="px-4">{description}</div>}
     <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
       <div className={cn('min-w-[352px]', props.fill && 'flex min-h-0 flex-1 flex-col')}>
@@ -881,7 +890,7 @@ export function Timeline(props: TimelineProps) {
         </span>}
         {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : selectedId !== null ? m('timelineSelectionUnread') : !range && m('chartNoSelection'))}
       </section>
-      {barActions && chosenBar && !!barActions.items(...barItemArgs(chosenBar)).length && <Button type="button" size="toolbar" variant="outline" className="ml-auto" aria-haspopup="menu"
+      {barActions && barActions.summaryButton !== false && chosenBar && !!barActions.items(...barItemArgs(chosenBar)).length && <Button type="button" size="toolbar" variant="outline" className="ml-auto" aria-haspopup="menu"
         aria-expanded={hasMenuItems && barMenu.target?.anchor?.kind === 'pointer' && !!barMenu.target.anchor.summary &&
           menuBar?.chunk === chosenBar.chunk && menuBar.bar === chosenBar.bar} onClick={event => {
           const opener = event.currentTarget, { left, bottom } = opener.getBoundingClientRect();

@@ -35,4 +35,8 @@
 - FloatingWindow (`@ap/components`, 도메인을 모르는 비모달 창 틀 — 배경 차단막·포커스 가두기·외부 클릭 닫기 없음, 제목줄 끌기·8방향 핸들·방향키(Alt=크기)·`⋯` 메뉴(위치 5·크기 3)의 같은 결과, 호출자가 준 `area` 안에서만 그리고 `mode`(`window`/`fill`/`off`)가 바뀌어도 children은 재마운트되지 않는다. 창으로 못 그리는 폭은 `fitsArea`로 판정해 호출자가 `fill`을 고른다)
   - `FloatingWindow`는 `minSize`를 생략하면 기본 최소 크기 640×420px(`FLOATING_MIN_SIZE`)를 사용하며, `window` 모드에서 최소보다 작은 폭이나 높이는 각각 `area`가 허용하는 만큼 그 최소값까지 키워 그린다(`fill`은 영역 전체, `off`는 창 크기를 쓰지 않는다).
   - `window`와 `fill`은 제목과 호출자의 `actions`를 같은 제목줄에 그린다. 이동·크기 조절·위치 메뉴는 `window`에서만 제공한다. `off`는 제목줄을 그리지 않는다.
+  - `allowOverflow`는 붙어 있는 드롭다운 같은 창 안쪽 표면이 창 가장자리 밖으로 뻗어 나갈 때만 켠다(기본 `false`). 이 경우에도 크기 조절 띠는 창 안쪽 표면보다 위에서 포인터 입력을 받으며, 호출자는 실제 `area` 안에서 모든 조작이 닿도록 높이를 나누고 부족하면 본문 스크롤로 받는다.
+- VirtualList (`@ap/components`, 고정 행 높이 `rowHeight`의 가상 스크롤 목록).
+  - 위아래 여백은 CSS 클래스 대신 `padding` prop으로 넘겨 가상화기의 `paddingStart`/`paddingEnd`에 반영한다.
+  - 호출자는 `renderItem`이 받은 `start`·`size`로 각 행을 배치하고, `listbox`/`option` 같은 역할과 키보드 처리는 호출자가 소유한다. `pinnedIndex`에 지정한 활성 행은 스크롤 범위 밖에서도 DOM에 유지된다.
 

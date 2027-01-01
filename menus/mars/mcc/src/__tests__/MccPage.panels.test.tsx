@@ -1369,9 +1369,7 @@ describe('MCC range panels — specific contracts', () => {
 
     act(() => { plot()!.focus(); });
     for (const key of ['ArrowRight', 'Enter']) act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true })); });
-    const menu = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(el => el.textContent?.trim() === '강조');
-    await wait(() => { expect(menu()).toBeTruthy(); });
-    act(() => { menu()!.click(); });
+    act(() => { plot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', code: 'F10', shiftKey: true, bubbles: true, cancelable: true })); });
     await wait(() => { expect(timelineNotices()).toBe(1); });
     observer.disconnect();
     expect(added).toEqual([]);

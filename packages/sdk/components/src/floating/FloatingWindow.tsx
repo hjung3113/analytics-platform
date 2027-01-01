@@ -37,6 +37,8 @@ export type FloatingWindowProps = {
   actions?: ReactNode;
   /** Extra items appended to the `⋯` menu (DropdownMenuItem children). */
   menuExtra?: ReactNode;
+  /** Allow positioned overlays inside the window (such as an attached dropdown) to extend past the window's edges. */
+  allowOverflow?: boolean;
   labels: FloatingWindowLabels;
   children: ReactNode;
 };
@@ -62,7 +64,7 @@ type Gesture = { pointerId: number; kind: 'move' | FloatingHandle; startX: numbe
  * Pointer drags keep their coordinates in local state and report once on release; keys and the `⋯` menu report immediately (WCAG 2.5.7: every drag has a button/key path).
  */
 export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, FloatingWindowProps>(function FloatingWindow(props, ref) {
-  const { area, geometry, onGeometryChange, mode, title, titleId, actions, menuExtra, labels, children } = props;
+  const { area, geometry, onGeometryChange, mode, title, titleId, actions, menuExtra, allowOverflow = false, labels, children } = props;
   const minSize = props.minSize ?? FLOATING_MIN_SIZE;
   const [live, setLive] = useState<FloatingGeometry | null>(null);
   const [message, setMessage] = useState('');
@@ -134,7 +136,13 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
       aria-labelledby={showTitleBar ? titleId : undefined}
       data-floating-mode={mode}
       data-floating-window={mode === 'off' ? undefined : ''}
-      className={cn(mode === 'off' ? 'contents' : 'absolute isolate left-(--fw-left) top-(--fw-top) z-40 flex h-(--fw-height) w-(--fw-width) flex-col overflow-hidden bg-surface-card', windowed && 'rounded-md border border-border-subtle shadow-lg')}
+      className={cn(
+        mode === 'off'
+          ? 'contents'
+          : 'absolute isolate left-(--fw-left) top-(--fw-top) z-40 flex h-(--fw-height) w-(--fw-width) flex-col bg-surface-card',
+        mode !== 'off' && !allowOverflow && 'overflow-hidden',
+        windowed && 'rounded-md border border-border-subtle shadow-lg',
+      )}
       style={mode === 'off' ? undefined : ({ '--fw-left': `${String(area.left + box.x)}px`, '--fw-top': `${String(area.top + box.y)}px`, '--fw-width': `${String(box.width)}px`, '--fw-height': `${String(box.height)}px` } as CSSProperties)}
     >
       {showTitleBar ? (
@@ -143,6 +151,7 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
           onKeyDown={windowed ? onKeyDown : undefined} {...(windowed ? pointerProps('move') : {})}
           className={cn(
             'flex h-10 shrink-0 items-center gap-1 border-b border-border-subtle bg-surface-sunken px-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
+            windowed && allowOverflow && 'rounded-t-md',
             windowed && 'cursor-move touch-none',
           )}
         >
@@ -165,7 +174,7 @@ export const FloatingWindow = /*#__PURE__*/ forwardRef<FloatingWindowHandle, Flo
       ) : null}
       <div className={mode === 'off' ? 'contents' : 'min-h-0 flex-1'}>{children}</div>
       {windowed ? HANDLES.map(h => (
-        <div key={h.dir} data-resize={h.dir} aria-hidden title={labels.handle[h.dir]} className={cn('absolute touch-none', h.cls)} {...pointerProps(h.dir)} />
+        <div key={h.dir} data-resize={h.dir} aria-hidden title={labels.handle[h.dir]} className={cn('absolute z-30 touch-none', h.cls)} {...pointerProps(h.dir)} />
       )) : null}
       <div aria-live="polite" className="sr-only">{message}</div>
     </div>
