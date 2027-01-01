@@ -19,6 +19,7 @@
 
 - 카탈로그(`/metrics`): 지표당 한 행, 발행 버전과 초안을 따로 표시
 - 정의 상세 Full Page(`/metrics/:metricId`, 선택 버전은 page key `version`): 목적지 지표 + 선택 버전
+  - 지표 자체의 정의 설명은 상세 본문에 표시한다.
   - Version: 발행/초안 목록, 명시적 버전 전환
   - Definition Detail: grain / 단위 / 기간 / 집계 계약
   - Ownership: 정의 책임자 / 소유 조직

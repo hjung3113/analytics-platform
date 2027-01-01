@@ -104,7 +104,7 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
     runWaiting();
   }, [runWaiting]);
   const applyConditions = useCallback<MenuTabs['applyConditions']>((asked, code) => handle.current?.applyConditions(asked, code) ?? false, []);
-  const conditionsOff = useCallback<MenuTabs['conditionsOff']>((asked, code) => handle.current?.conditionsOff(asked, code), []);
+  const previewConditions = useCallback<MenuTabs['previewConditions']>((asked, code) => handle.current?.previewConditions(asked, code), []);
   const value = useMemo<MenuTabs | null>(() => (enabled ? {
     pick: (picked, onPicked) => {
       const pick = nextInNewTab.current ? { ...picked, newTab: true } : picked;
@@ -127,9 +127,9 @@ export function useMenuTabs({ hidden, copySources }: { hidden: boolean; copySour
       setAsked(true);
     },
     applyConditions,
-    conditionsOff,
+    previewConditions,
     conditionSources: copySources,
-  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, conditionsOff, copySources]);
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab, applyConditions, previewConditions, copySources]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback<LiveTabsHandle['resize']>((...report) => { handle.current?.resize(...report); }, []);
   const arrange = useCallback<LiveTabsHandle['arrange']>((...report) => { handle.current?.arrange(...report); }, []);

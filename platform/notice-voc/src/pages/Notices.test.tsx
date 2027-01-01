@@ -573,10 +573,10 @@ describe('empty list', () => {
     expect(screen.queryByText(/조건/)).toBeNull();
   });
 
-  it('offers the write action to writers on the empty list', async () => {
+  it('offers exactly one write action to writers on the empty list', async () => {
     mount(ADMIN, '/notices', { items: [] });
     expect(await screen.findByText('공지가 없습니다')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: '공지 작성' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: '공지 작성' })).toHaveLength(1);
   });
 });
 

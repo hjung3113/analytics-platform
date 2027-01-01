@@ -67,7 +67,9 @@ export function CommandPalette() {
       return {
         names: [m.label.ko, m.label.en],
         keywords: [...(m.keywords?.ko ?? []), ...(m.keywords?.en ?? []), ...(m.searchAliases ?? [])],
-        context: [...names, group.label.ko, group.label.en, ...(!isImplementedMenu(m) ? [plannedLabel.ko, plannedLabel.en] : [])],
+        context: [...names, group.label.ko, group.label.en, m.description.ko, m.description.en,
+          ...(m.paletteDescription ? [m.paletteDescription.ko, m.paletteDescription.en] : []),
+          ...(!isImplementedMenu(m) ? [plannedLabel.ko, plannedLabel.en] : [])],
       };
     };
     const build = (pick: (m: MenuEntry, target: PaletteTarget) => number | null) => {
@@ -164,6 +166,7 @@ export function CommandPalette() {
                 {section.items.map(m => {
                   const i = index++;
                   const Icon = m.icon;
+                  const description = tx(m.paletteDescription ?? m.description);
                   // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
                   const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
                   return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
@@ -171,7 +174,7 @@ export function CommandPalette() {
                     <Icon className="size-4 text-text-muted" aria-hidden />
                     <span className="min-w-0 flex-1 break-keep">
                       <span className="block text-sm font-medium">{tx(m.label)}</span>
-                      {m.paletteDescription && <span className="block truncate text-tiny text-text-secondary" title={tx(m.paletteDescription)}>{tx(m.paletteDescription)}</span>}
+                      {description && <span className="block truncate text-tiny text-text-secondary" title={description}>{description}</span>}
                       <span className={cn('block text-tiny row-meta', i === active && 'text-text-secondary')}>{!isImplementedMenu(m) ? `${base} · ${t('planned')}` : base}</span>
                     </span>
                     {i === active && <CornerDownLeft className="size-3.5 text-text-muted" aria-hidden />}

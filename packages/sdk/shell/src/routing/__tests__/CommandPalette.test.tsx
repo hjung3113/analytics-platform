@@ -746,3 +746,13 @@ it('matches manifest aliases and presents name, description, and selected path i
   expect(option).toHaveAttribute('data-selected');
   expect(within(option).getByText(/ › /)).toHaveClass('row-meta');
 });
+
+it('finds and displays a menu by its registry description', () => {
+  const result = menu('period-detail', groupId('equipment'), '/period-detail', { ko: '기간 상세', en: 'Period detail' }, {
+    component: page, description: { ko: '분포의 백분위', en: 'Distribution percentiles' },
+  });
+  const searchable = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [...registry.menus, result] });
+  mount(undefined, searchable);
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'percentiles' } });
+  expect(screen.getByRole('option', { name: /기간 상세.*분포의 백분위/ })).toHaveAttribute('data-selected');
+});

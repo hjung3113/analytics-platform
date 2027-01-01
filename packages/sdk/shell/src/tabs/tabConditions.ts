@@ -1,4 +1,4 @@
-import { parseQuery } from '@ap/contracts';
+import { formatPeriod, parseQuery } from '@ap/contracts';
 import { UNDO_WINDOW_MS, type Lang, type Registry, type Text } from '@ap/kernel';
 import {
   applyConditions, canMountPaneScreen, conditionsPatch, hasPaneAddress, paneHref, planConditionsTargets, restoreConditions,
@@ -9,6 +9,11 @@ import { changedConditionNames, paneGlobal } from './conditionNames';
 import { liveScopeAllowsCopy, matchesCopySource, type CopySource } from './copySource';
 import type { ShownTab } from './liveTabs';
 import { tabsText, type TabsText } from './text';
+
+export type ConditionsPreview = {
+  reason?: string;
+  period?: { label: string; full: string };
+};
 
 export type TabConditionsEnv = {
   registry: Registry;
@@ -68,12 +73,12 @@ function readSource(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv, 
 }
 
 /**
- * Why «이 조건을 모든 칸에 적용» is off for `fromPaneId`, or null when the row can be picked.
+ * Shows the period «이 조건을 모든 칸에 적용» would copy, or why the row is off.
  * Uses the Kernel's `planConditionsTargets` so the pre-check and the live write share one plan.
  */
-export function tabConditionsOff(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv): string | null {
+export function previewTabConditions(shown: ShownTab, fromPaneId: string, env: TabConditionsEnv): ConditionsPreview {
   const source = readSource(shown, fromPaneId, env, false);
-  if (!source.ok) return source.reason;
+  if (!source.ok) return { reason: source.reason };
   const { registry, canOpen, mainUrl, lang, tx } = env;
   const text = tabsText(lang);
   const q = mainUrl.indexOf('?');
@@ -87,7 +92,12 @@ export function tabConditionsOff(shown: ShownTab, fromPaneId: string, env: TabCo
       : { place: `side:${source.paneIds[i]}`, screen: shown.screens[i] });
   }
   const planned = planConditionsTargets(targets, source.patch, registry, canOpen);
-  if (planned.some(result => result.kind === 'edit' || result.kind === 'same')) return null;
+  if (planned.some(result => result.kind === 'edit' || result.kind === 'same')) {
+    const { from, to } = source.patch;
+    if (!from || !to) return {};
+    const full = formatPeriod(from, to, lang);
+    return { period: { label: from.slice(0, 4) === to.slice(0, 4) ? formatPeriod(from, to, lang, { short: true }) : full, full } };
+  }
   const labelOf = (item: SkippedConditionTarget) =>
     item.kind === 'unreceivable' && item.denied
       ? text.denied
@@ -98,9 +108,9 @@ export function tabConditionsOff(shown: ShownTab, fromPaneId: string, env: TabCo
     const otherSkippedNames = planned
       .filter((result): result is Extract<SkippedConditionTarget, { kind: 'unreceivable' }> => result.kind === 'unreceivable')
       .map(labelOf);
-    return joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherSkippedNames, text);
+    return { reason: joinWithSkipped(text.conditions.clash(clashNames.join(', ')), otherSkippedNames, text) };
   }
-  return text.conditions.none;
+  return { reason: text.conditions.none };
 }
 
 /** Runs `applyConditions` for `fromPaneId`, raising the menu-named toast with Undo (`restoreConditions`). */

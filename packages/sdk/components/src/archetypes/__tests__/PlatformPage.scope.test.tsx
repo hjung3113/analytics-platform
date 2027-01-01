@@ -92,7 +92,7 @@ describe('PlatformPage Scope gate follow-ups (#183)', () => {
 
 
 describe('PlatformPage 50px header (#194)', () => {
-  it('keeps title, full description, favorite and actions in one sticky header above Context and padded content', async () => {
+  it('keeps title, favorite and actions in one sticky header above Context and padded content', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const adapter = adapterWith(async () => ({ status: 'valid', grantedRooms: [] }));
     const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={{ contextBar: <div>global context</div> }}>
@@ -106,7 +106,7 @@ describe('PlatformPage 50px header (#194)', () => {
     expect(header).not.toHaveClass('sticky');
     expect(sticky?.contains(screen.getByText('global context'))).toBe(true);
     expect(header.querySelector('h1')?.textContent).toBe('Custom title');
-    expect(screen.getByText('A long full description').getAttribute('title')).toBe('A long full description');
+    expect(header).not.toHaveTextContent('A long full description');
     expect(header.textContent).toContain('trust');
     expect(header.contains(screen.getByRole('button', { name: 'primary' }))).toBe(true);
     expect(screen.queryByRole('button', { name: 'secondary' })).toBeNull();
@@ -219,7 +219,7 @@ describe('PlatformPage 50px header (#194)', () => {
 
 
 describe('page header width (#194 FIX2)', () => {
-  it('allows breadcrumb and rich title to shrink, yields description first and reserves favorite/actions', async () => {
+  it('allows breadcrumb and rich title to shrink and reserves favorite/actions', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
       <PlatformPage title={<span>Long object ID</span>} description="Description" crumbs={[{ label: 'Long parent', href: '/' }]} primaryAction={<button>Save</button>}><p>body</p></PlatformPage>
@@ -231,7 +231,7 @@ describe('page header width (#194 FIX2)', () => {
     expect(title).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('navigation', { name: '이동 경로' })).toHaveClass('min-w-0');
     expect(screen.getByRole('link', { name: 'Long parent' })).toHaveClass('truncate');
-    expect(screen.getByText('Description')).toHaveClass('min-w-0', 'basis-0');
+    expect(screen.queryByText('Description')).toBeNull();
     expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveClass('shrink-0');
     expect(screen.getByRole('button', { name: 'Save' }).parentElement).toHaveClass('shrink-0', 'flex-nowrap');
     fireEvent.focus(title);
@@ -254,13 +254,26 @@ describe('page header width (#194 FIX2)', () => {
     expect(content.className).not.toMatch(/(^|\s)max-w-/);
   });
 
-  it.each(['', '   '])('does not create an empty description tab stop (%j)', async description => {
+  it.each(['', '   ', 'Page explanation'])('does not create a description tab stop (%j)', async description => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
       <PlatformPage description={description}><p>body</p></PlatformPage>
     </PlatformProvider></I18nProvider>);
     await screen.findByText('body');
     expect(view.container.querySelector('header div[tabindex="0"]')).toBeNull();
+  });
+
+  it.each([
+    ['등록된 메뉴 선언 (조회 전용)', '조회 전용'],
+    ['Registered menu declarations (read-only)', 'read-only'],
+  ])('retains the read-only mark from %s', async (description, mark) => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(<I18nProvider><PlatformProvider adapter={adapterWith(async () => ({ status: 'valid', grantedRooms: [] }))} registry={registry}>
+      <PlatformPage description={description}><p>body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('body');
+    expect(view.container.querySelector('header')).toContainElement(screen.getByText(mark));
+    expect(screen.queryByText(description)).toBeNull();
   });
 
   it('keeps the actual parent link shrinkable and exposes its full label', async () => {

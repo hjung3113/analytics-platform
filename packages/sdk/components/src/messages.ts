@@ -181,7 +181,6 @@ export const COMPONENTS_MESSAGES = {
   drillClearInvalidStep: { ko: '잘못된 단계 지우기', en: 'Clear the invalid step' },
   drillNoValueInContext: { ko: '이 조건에서 없는 값: {value}', en: 'No value in this context: {value}' },
   pageOtherActions: { ko: '기타 페이지 동작', en: 'Other page actions' },
-  pageDescription: { ko: '설명', en: 'Description' },
   pageAppliedQueryConditions: { ko: '적용된 조회 조건', en: 'Applied query conditions' },
   workspacePageConditions: { ko: '페이지 조건', en: 'Page conditions' },
   pinEditor: { ko: '편집기 고정', en: 'Pin editor' },

@@ -232,55 +232,40 @@ describe('page header yield order (#303)', () => {
     expect(title).toHaveStyle({ maxWidth: `${titleWidth}px` });
   });
 
-  it.each([false, true])('keeps description focus when collapsed changes from %s without opening its tooltip', async collapsed => {
+  it.each([999, 1200])('keeps description out of the header and keyboard order at %i px', async width => {
     const user = userEvent.setup();
     const widths = headerWidths();
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    render(page(vi.fn()));
-    await screen.findByText('page body');
-    if (collapsed) widths.set(999);
-    const description = collapsed
-      ? screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })
-      : screen.getByText('폭을 먼저 양보하는 설명');
-    for (let i = 0; i < 10 && document.activeElement !== description; i++) await user.tab();
-    expect(description).toHaveFocus();
-
-    widths.set(collapsed ? 1032 : 999);
-
-    const replacement = collapsed
-      ? screen.getByText('폭을 먼저 양보하는 설명')
-      : screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' });
-    expect(replacement).toHaveFocus();
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    // A later keyboard visit still opens the ordinary description tooltip.
-    await user.tab();
-    await user.tab({ shift: true });
-    expect(replacement).toHaveFocus();
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('폭을 먼저 양보하는 설명');
-  });
-
-  // A long description must wrap inside the viewport and sit above the query bar row (#3764 UX-06): the tooltip goes to document.body with the
-  // same width bound as InfoTip, so neither the header row's stacking nor a one-line run past the screen edge can hide it.
-  it.each([false, true])('opens the description tooltip outside the page with a bounded, wrapping width (collapsed %s)', async collapsed => {
-    const user = userEvent.setup();
-    const widths = headerWidths();
+    widths.set(width);
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const view = render(page(vi.fn()));
     await screen.findByText('page body');
-    if (collapsed) widths.set(999);
-    const description = collapsed
-      ? screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })
-      : screen.getByText('폭을 먼저 양보하는 설명');
-    for (let i = 0; i < 10 && document.activeElement !== description; i++) await user.tab();
-    expect(description).toHaveFocus();
-    const tooltip = await screen.findByRole('tooltip');
-    const content = tooltip.closest<HTMLElement>('[data-side]')!;
-    expect(view.container.contains(content)).toBe(false);
-    // A long token without spaces (an equipment ID) wraps inside the bound instead of being clipped by the content's overflow.
-    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
+    const header = view.container.querySelector('header')!;
+    const favorite = screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' });
+    act(() => favorite.focus());
+    await user.tab();
+    expect(header).not.toHaveTextContent('폭을 먼저 양보하는 설명');
+    expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
+    expect(document.activeElement?.closest('header')).toBe(header);
+    expect(document.activeElement).not.toBe(favorite);
   });
 
-  it('preserves focus on another control through both description transitions', async () => {
+  it.each([999, 1200])('portals only the full title tooltip outside the page at %i px', async width => {
+    const user = userEvent.setup();
+    const widths = headerWidths();
+    widths.set(width);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    const title = screen.getByRole('heading', { level: 1 });
+    for (let i = 0; i < 10 && document.activeElement !== title; i++) await user.tab();
+    expect(title).toHaveFocus();
+    const tooltip = await screen.findByRole('tooltip');
+    expect(view.container.contains(tooltip)).toBe(false);
+    expect(tooltip).toHaveTextContent('아주 긴 생산성 개요 제목');
+    expect(tooltip).not.toHaveTextContent('폭을 먼저 양보하는 설명');
+  });
+
+  it('preserves action focus when the header width changes', async () => {
     const user = userEvent.setup();
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
@@ -322,7 +307,7 @@ describe('page header yield order (#303)', () => {
     expect(header.scrollLeft).toBe(expectedScrollLeft);
   });
 
-  it('folds description with slack while keeping the provisional badge visible when it fits (#303, #4036)', async () => {
+  it('keeps the title, actions and provisional badge visible while they fit (#303, #4036)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const widths = headerWidths();
     const onSecondary = vi.fn();
@@ -338,7 +323,7 @@ describe('page header yield order (#303)', () => {
     expect(header.className).not.toContain('flex-wrap');
     expect(title).toHaveClass('min-w-28', 'truncate');
     expect(title).toHaveAttribute('title', '아주 긴 생산성 개요 제목');
-    expect(screen.getByText('폭을 먼저 양보하는 설명')).toBeTruthy();
+    expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     expect(within(trustButton()).getByText('잠정')).toBeTruthy();
     expect(trustButton()).toHaveAttribute('aria-label', '데이터 신뢰 · 문제 없음 · 잠정');
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
@@ -346,7 +331,7 @@ describe('page header yield order (#303)', () => {
 
     widths.set(960);
     expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
-    expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
     expect(within(trustButton()).getByText('잠정')).toBeTruthy();
     expect(header.contains(title)).toBe(true);
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
@@ -357,11 +342,10 @@ describe('page header yield order (#303)', () => {
     expect(header.contains(title)).toBe(true);
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
 
-    // Still inside the restore slack: description stays folded.
     widths.set(1020);
     expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     widths.set(1040);
-    expect(screen.getByText('폭을 먼저 양보하는 설명')).toBeTruthy();
+    expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     expect(within(trustButton()).getByText('잠정')).toBeTruthy();
 
     const more = screen.getByRole('button', { name: '더보기' });
@@ -386,43 +370,29 @@ describe('page header yield order (#303)', () => {
     const lead = left.querySelector('[data-title-lead]')!;
     expect(lead.hasChildNodes()).toBe(showChip);
     // jsdom does not apply the generated Tailwind styles. The browser spec checks the resulting width.
-    expect(left.style.getPropertyValue('--header-left-min')).toBe('calc(7rem + 1.5rem + 1.5rem + var(--header-lead-reserve))');
+    expect(left.style.getPropertyValue('--header-left-min')).toBe('calc(7rem + 1.5rem + 1rem + var(--header-lead-reserve))');
     expect(left).toHaveClass('[--header-lead-reserve:0rem]', 'has-[>[data-title-lead]:not(:empty)]:[--header-lead-reserve:4.375rem]');
   });
 
-  it('yields description to fit the title lead without hiding trust badges (#3764, #4036)', async () => {
+  it('keeps the Scope lead and trust badge when the band fits (#3764, #4036)', async () => {
     const widths = headerWidths();
-    const constrainedWidth = 1150; // Above every fixed threshold.
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    const description = '폭을 먼저 양보하는 설명';
     const scopeName = 'MEM · 메모리';
     const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
-    const descriptionFolded = () => screen.queryByRole('button', { name: description }) !== null;
-    const chipWidth = 64;
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      if (!this.matches('[data-title-lead] .truncate') || this.getBoundingClientRect().width > constrainedWidth) return chipWidth;
-      return descriptionFolded() ? chipWidth : chipWidth + 24;
-    });
     render(<PlatformPageTitleLead.Provider value={<button type="button"><span className="truncate">{scopeName}</span></button>}>
       {page(vi.fn())}
     </PlatformPageTitleLead.Provider>);
     await screen.findByText('page body');
 
-    expect(descriptionFolded()).toBe(false);
-    widths.set(constrainedWidth);
-    expect(descriptionFolded()).toBe(true);
-    expect(within(trustButton()).getByText('잠정')).toBeTruthy();
-    const label = screen.getByText(scopeName);
-    expect(label.scrollWidth).toBe(label.clientWidth);
-
-    widths.set(constrainedWidth + 32);
-    expect(descriptionFolded()).toBe(true);
-    widths.set(constrainedWidth + 33);
-    expect(descriptionFolded()).toBe(false);
+    for (const width of [1150, 1182, 1183]) {
+      widths.set(width);
+      expect(screen.getByRole('button', { name: scopeName })).toBeVisible();
+      expect(within(trustButton()).getByText('잠정')).toBeVisible();
+      expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
+    }
   });
 
-  it('reopens description when the mounted page switches to a Scope that fits at the same width (#3764, #4036)', async () => {
+  it('keeps trust visible when the mounted page switches Scope at the same width (#3764, #4036)', async () => {
     const constrainedWidth = 1150;
     const longName = 'MEM · 메모리 생산 설비';
     const shortName = 'XIA';
@@ -450,7 +420,7 @@ describe('page header yield order (#303)', () => {
     const header = view.container.querySelector('header')!;
     const description = '폭을 먼저 양보하는 설명';
     const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
-    expect(screen.getByRole('button', { name: description })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: description })).toBeNull();
     expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
 
     act(() => screen.getByRole('button', { name: longName }).click());
@@ -459,18 +429,18 @@ describe('page header yield order (#303)', () => {
     await screen.findByText('page body');
     expect(view.container.querySelector('header')).toBe(header);
     expect(header.getBoundingClientRect().width).toBe(constrainedWidth);
-    expect(screen.getByText(description)).toBeInTheDocument();
+    expect(screen.queryByText(description)).toBeNull();
     expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
   });
 
-  it('keeps mixed and provisional badges visible after description folds (#4036)', async () => {
+  it('keeps mixed and provisional badges visible after the header narrows (#4036)', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     render(page(vi.fn(), { ...trust, sourceLogicVersions: ['v1', 'v2'] }));
     await screen.findByText('page body');
     expect(screen.getByText('로직 버전 혼재')).toBeTruthy();
     widths.set(960);
-    expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
     expect(screen.getByText('로직 버전 혼재')).toBeTruthy();
     widths.set(700);
     const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정 · 로직 버전 혼재' });
@@ -479,12 +449,11 @@ describe('page header yield order (#303)', () => {
     expect(button).toHaveAttribute('title', expect.stringContaining(' · 로직 버전 혼재'));
   });
 
-  // #398 UX-1/FIX4: mount measures once and keeps provisional visible on overflow near 900px.
-  it('keeps the provisional badge when the mount measure sees overflow near 900px', async () => {
+  it('starts folding the title on mount before spending the provisional badge', async () => {
     const widths = headerWidths();
     widths.set(900);
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      const open = this.tagName === 'HEADER' && !!this.textContent?.includes('폭을 먼저 양보하는 설명');
+      const open = this.tagName === 'HEADER' && !this.querySelector('h1.max-w-0');
       return open ? 1100 : 900;
     });
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
@@ -492,17 +461,13 @@ describe('page header yield order (#303)', () => {
     render(page(vi.fn()));
     await screen.findByText('page body');
     const trustButton = await screen.findByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('max-w-0');
     expect(within(trustButton).getByText('잠정')).toBeTruthy();
   });
 
-  // #398 AA2-1: the left group's minimum counts only what cannot shrink (title 112 + star 24 + yielded
-  // description icon 24 + gaps 8). Without it the group shrinks below the shrink-0 controls and they spill
-  // into the right group; the automatic minimum instead pins a nowrap description at full width (un-yielded
-  // headers overflow). Header here: title + star + description + the system-name breadcrumb (15 §3.2), so the gaps are 1.5rem; the no-breadcrumb gap sum is pinned in PlatformPage.system-breadcrumb.test.tsx.
-  it.each([
-    { width: 1200, minWidth: 'calc(7rem + 1.5rem + 1.5rem)', icon: false },
-    { width: 999, minWidth: 'calc(7rem + 3rem + 1.5rem)', icon: true },
-  ])('reserves the non-shrinkable controls in the left group at $width px (#398)', async ({ width, minWidth, icon }) => {
+  // Title + star + system breadcrumb. The no-breadcrumb gap is covered by PlatformPage.system-breadcrumb.test.tsx.
+  it.each([1200, 999])('reserves the non-shrinkable controls in the left group at %i px (#398)', async width => {
+    const minWidth = 'calc(7rem + 1.5rem + 1rem)';
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const view = render(page(vi.fn()));
@@ -515,7 +480,7 @@ describe('page header yield order (#303)', () => {
     // Same unit as min-w-28 / size-6 / gap-2 (rem via --spacing), so a larger root font scales both together.
     expect(minWidth).not.toContain('px');
     expect(left.style.getPropertyValue('--header-left-min')).toMatch(/^calc\((\d+(\.\d+)?rem)( \+ \d+(\.\d+)?rem)+\)$/);
-    expect(!!screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBe(icon);
+    expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
     expect(screen.getByRole('heading', { name: '아주 긴 생산성 개요 제목' })).toHaveClass('min-w-28', 'shrink', 'truncate');
     expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveClass('shrink-0');
   });
@@ -656,9 +621,7 @@ describe('page header yield order (#303)', () => {
     </PlatformProvider></I18nProvider>);
     await screen.findByText('page body');
     widths.set(600);
-    // Description folds first to the info icon button.
-    expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
-    // The band fits after the description folds, so the Trust text stays visible.
+    expect(screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeNull();
     const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
     expect(within(button).getByText('일부 데이터 빠짐')).toBeTruthy();
     expect(within(button).getByText('잠정')).toBeTruthy();

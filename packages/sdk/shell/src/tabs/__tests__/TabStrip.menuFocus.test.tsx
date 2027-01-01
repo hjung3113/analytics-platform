@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { card, cards, eachTabsApp, open, settle, start } from './test-support';
@@ -11,6 +11,33 @@ async function openTabMenu(name: string) {
 }
 
 describe('TabStrip context menu focus (#5024)', () => {
+  it('reaches the tab menu button from a focused tab and returns focus to that button', async () => {
+    const user = userEvent.setup();
+    await start('/mars/a?v=1');
+    await open('b');
+    act(() => card('메뉴 b').focus());
+    await user.tab();
+    const button = screen.getByRole('button', { name: /^메뉴 b .* 탭 메뉴$/ });
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menuitem', { name: '복제' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(button).toHaveFocus(); });
+  });
+
+  it('returns focus to the menu button when the context menu opens on the button itself', async () => {
+    const user = userEvent.setup();
+    await start('/mars/a?v=1');
+    await open('b');
+    act(() => card('메뉴 b').focus());
+    await user.tab();
+    const button = screen.getByRole('button', { name: /^메뉴 b .* 탭 메뉴$/ });
+    fireEvent.contextMenu(button);
+    await screen.findByRole('menu');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(button).toHaveFocus(); });
+  });
+
   it('keeps focus on an outside input when the tab menu closes on an outside press', async () => {
     const user = userEvent.setup();
     await start('/mars/a?v=1');

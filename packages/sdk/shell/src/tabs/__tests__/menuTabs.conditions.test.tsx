@@ -49,7 +49,10 @@ let owner: string;
 function Probe() { host = useHostPlatform(); main = useMainTab(); return null; }
 function HandleProbe() { pickHandle = useMenuPick(); owner = useTabsOwner(); return null; }
 /** What the item in the menu of a pane's page asks, with its code there. */
-const offOf = (pane: string) => pickHandle.conditionsOff!({ owner, tab: main.tab, pane }, code);
+const offOf = (pane: string) => {
+  const preview = pickHandle.previewConditions!({ owner, tab: main.tab, pane }, code);
+  return preview ? preview.reason ?? null : undefined;
+};
 const applyFrom = (pane: string) => { let written = false; act(() => { written = pickHandle.applyConditions!({ owner, tab: main.tab, pane }, code); }); return written; };
 
 const session = testSession(['platform:view'], { scopes: [{ id: 'MEM', label: '메모리', grantedRooms: 1, totalRooms: 1 }] });
@@ -108,6 +111,19 @@ afterEach(() => {
 });
 
 describe('apply conditions across tab panes with real PlatformProvider (#4523)', () => {
+  it('shows the source dates in the action row and keeps them out of the toast', async () => {
+    await startAt(`/mars/a?v=1&${T1}`);
+    await openSide('b', `?v=1&${T2}`);
+    await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '더보기' })); });
+    const row = await screen.findByRole('button', { name: '이 조건을 모든 칸에 적용' });
+    await waitFor(() => { expect(row).toHaveTextContent('09-01 → 09-01'); });
+    expect(row).toHaveAccessibleDescription('2026-09-01 → 2026-09-01 (1일)');
+    fireEvent.click(row);
+    await waitFor(() => { expect(document.querySelector('[data-toast-item]')).toHaveTextContent('적용했습니다'); });
+    expect(document.querySelector('[data-toast-item]')).not.toHaveTextContent('09-01');
+  });
+
   it('disables the row and names the conflicting menus when every recipient clashes on membership', async () => {
     const condition = encodeURIComponent(JSON.stringify({ customGroup: ['G'] }));
     await startAt(`/mars/condition?v=1&${T1}&equipmentGroup=${condition}`);
@@ -363,7 +379,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     await openSide('b', `?v=1&${T2}`);
     await waitFor(() => { expect(offOf(MAIN_PANE)).toBeNull(); });
     const before = { owner, tab: main.tab, pane: MAIN_PANE };
-    expect(pickHandle.conditionsOff!({ ...before, tab: 'another' }, code)).toBeUndefined();
+    expect(pickHandle.previewConditions!({ ...before, tab: 'another' }, code)).toBeUndefined();
     view.rerender(app(otherPerson));
     await settle();
     await openSide('b', `?v=1&${T2}`);
@@ -371,7 +387,7 @@ describe('apply conditions across tab panes with real PlatformProvider (#4523)',
     const asked = { ...before, tab: main.tab };
     let written = true;
     act(() => { written = pickHandle.applyConditions!(asked, code); });
-    expect([pickHandle.conditionsOff!(asked, code), written, parseQuery(main.sides[0].screen.query, []).global.from]).toEqual([undefined, false, '2026-08-01T00:00:00']);
+    expect([pickHandle.previewConditions!(asked, code), written, parseQuery(main.sides[0].screen.query, []).global.from]).toEqual([undefined, false, '2026-08-01T00:00:00']);
   });
 
   it('does nothing when another person signs in before Undo', async () => {

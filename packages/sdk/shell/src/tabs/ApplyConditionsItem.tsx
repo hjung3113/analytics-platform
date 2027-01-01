@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { HeaderOverflowItem } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatformSelector, useMainTab, useScreenModule } from '@ap/kernel/host';
 import { useTabsOwner } from './forPerson';
 import { useMenuPick } from './menuPick';
 import { tabsText } from './text';
+import type { ConditionsPreview } from './tabConditions';
 
 const conditionsModule = createScreenModule(() => import('./tabConditions'));
 const noSubscribe = () => () => {};
@@ -25,16 +26,20 @@ export function ApplyConditionsItem({ pane, pick }: { pane: string; pick: (actio
   const visit = useHostPlatformSelector(value => value.visit);
   const owner = useTabsOwner();
   const { tab } = useMainTab();
-  const { applyConditions, conditionsOff, conditionSources } = useMenuPick();
+  const { applyConditions, previewConditions, conditionSources } = useMenuPick();
   useLayoutEffect(() => { conditionsModule.clearFailure(); }, []);
   const code = useScreenModule(conditionsModule);
   const judged = useSyncExternalStore(conditionSources?.subscribe ?? noSubscribe, conditionSources?.version ?? noVersion);
-  const [off, setOff] = useState<string | null>(text.checking);
+  // Scope judgments and visits can change the preview while the menu stays open.
+  const request = useMemo(() => ({ code, previewConditions, owner, tab, pane, text, visit, judged }),
+    [code, previewConditions, owner, tab, pane, text, visit, judged]);
+  const [result, setResult] = useState<{ request: typeof request; preview: ConditionsPreview | undefined }>();
   useEffect(() => {
-    const reason = code.status === 'ready' ? conditionsOff?.({ owner, tab, pane }, code.value) : code.status === 'failed' ? text.loadFailed : undefined;
-    setOff(reason === undefined ? text.checking : reason);
-    // `judged` and `visit` only trigger: a check of the Scope can end, or the conditions of the pane change, while the menu is open.
-  }, [code, conditionsOff, owner, tab, pane, text, visit, judged]);
-  return <HeaderOverflowItem label={text.apply} allowed={off === null} reason={off}
+    const { code, previewConditions, owner, tab, pane } = request;
+    setResult({ request, preview: code.status === 'ready' ? previewConditions?.({ owner, tab, pane }, code.value) : undefined });
+  }, [request]);
+  const preview = result?.request === request ? result.preview : undefined;
+  const reason = code.status === 'failed' ? text.loadFailed : preview ? preview.reason : text.checking;
+  return <HeaderOverflowItem label={text.apply} allowed={reason === undefined} reason={reason} detail={preview?.period}
     onSelect={() => { if (code.status === 'ready') pick(() => { applyConditions?.({ owner, tab, pane }, code.value); }); }} />;
 }

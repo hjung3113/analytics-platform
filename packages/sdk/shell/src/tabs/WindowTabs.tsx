@@ -233,11 +233,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const isShown = (asked: PaneAsked) => asked.owner === owner && asked.tab === shown.tab;
   const runConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
     isShown(asked) && mod.runTabConditions(shown, asked.pane, { ...conditionsEnv(), act: main.act, toast, forPerson });
-  const conditionsOff = (mod: TabConditionsCode, asked: PaneAsked) =>
-    (isShown(asked) ? mod.tabConditionsOff(shown, asked.pane, conditionsEnv()) : undefined);
+  const previewConditions = (mod: TabConditionsCode, asked: PaneAsked) =>
+    (isShown(asked) ? mod.previewTabConditions(shown, asked.pane, conditionsEnv()) : undefined);
 
-  const actions = useRef({ pick, act, openLayouts, openBoard, runConditions, conditionsOff });
-  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, openBoard, runConditions, conditionsOff }; });
+  const actions = useRef({ pick, act, openLayouts, openBoard, runConditions, previewConditions });
+  useLayoutEffect(() => { actions.current = { pick, act, openLayouts, openBoard, runConditions, previewConditions }; });
   const shownForReports = useRef(shown);
   useLayoutEffect(() => { shownForReports.current = shown; }, [shown]);
   const show = (id: string) => { act({ do: 'show', id }); };
@@ -278,7 +278,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
         });
       },
       applyConditions: (asked, code) => actions.current.runConditions(code, asked),
-      conditionsOff: (asked, code) => actions.current.conditionsOff(code, asked),
+      previewConditions: (asked, code) => actions.current.previewConditions(code, asked),
     });
     return () => { attach(null); };
   }, [attach, update, starting, owner]);

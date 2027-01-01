@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, CopyPlus, PanelRightOpen, Plus, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CopyPlus, Ellipsis, PanelRightOpen, Plus, X } from 'lucide-react';
 import { useId, useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip, isFocusUnclaimed } from '@ap/ui';
@@ -37,7 +37,7 @@ type Props = {
   onPut: (id: string) => void;
   onMove: (id: string, toIndex: number) => void;
 };
-type MenuAt = { id: string; x: number; y: number };
+type MenuAt = { id: string; x: number; y: number; button?: HTMLButtonElement };
 
 /** The row of live tabs above the screens (#4523): the shown one is a card like the page below it. */
 export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, text, list: tabList, hasClosed, layouts, onShow, onClose, onDuplicate, putReason, onPut, onMove }: Props) {
@@ -45,6 +45,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
   const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   const { setNextInNewTab } = useMenuPick();
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
+  const [focusedCard, setFocusedCard] = useState<string>();
   const picked = useRunOnClose();
   const putReasonId = useId();
   const [overflows, setOverflows] = useState(false);
@@ -86,8 +87,15 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
         const mark = marks.get(id);
         const label = markedName(text, name, mark);
         const shown = onScreen && id === entryId;
+        const menuOpen = menuAt?.id === id;
+        const openAtButton = (button: HTMLButtonElement) => {
+          const box = button.getBoundingClientRect();
+          openMenu({ id, x: box.left, y: box.bottom, button });
+        };
         return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
-          onContextMenu={event => { event.preventDefault(); if (menuAt?.id !== id) openMenu({ id, x: event.clientX, y: event.clientY }); }}
+          onFocus={() => setFocusedCard(id)}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedCard(undefined); }}
+          onContextMenu={event => { event.preventDefault(); if (!menuOpen) openMenu({ id, x: event.clientX, y: event.clientY }); }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeFrom(id); } }}
           // A short name gives up the width it does not need before the row scrolls: 10rem wide, down to its content. Only the name of a menu is cut:
           // its place and its period tell it from another tab.
@@ -107,7 +115,19 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
             {mark && <LayoutGlyph changed={mark.changed} className="size-3.5" />}
             {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
           </button></FocusTooltip>
-          {/* The keyboard closes a tab with Delete or its menu: a tab list may hold tabs only. */}
+          <span className={cn('flex shrink-0',
+            !menuOpen && 'pointer-events-none opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100',
+            id === stopId && '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100')}>
+            <Button type="button" variant="ghost" size="icon-xs" tabIndex={focusedCard === id ? 0 : -1}
+              aria-label={text.menuOf(name?.full ?? '')} title={text.menuOf(name?.full ?? '')} aria-haspopup="menu" aria-expanded={menuOpen}
+              onClick={event => openAtButton(event.currentTarget)}
+              onContextMenu={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!menuOpen) openAtButton(event.currentTarget);
+              }}><Ellipsis className="size-3.5" aria-hidden /></Button>
+          </span>
+          {/* The keyboard closes a tab with Delete or its menu. */}
           <span aria-hidden className={cn('shrink-0 pr-2', !shown && 'opacity-0 group-hover/tab:opacity-100')}>
             <button type="button" tabIndex={-1} data-tab-close title={text.close} onClick={() => { closeFrom(id); }} className="grid size-5 place-items-center rounded-sm text-text-primary hover:bg-surface-row-hover"><X className="size-3.5" /></button>
           </span>
@@ -122,7 +142,12 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}
         // The key that opened the menu can send its `contextmenu` here, where focus is by then.
         onContextMenu={event => { event.preventDefault(); }}
-        onCloseAutoFocus={event => { event.preventDefault(); const tab = tabOf(menuSheet.id); if (isFocusUnclaimed()) tab?.focus(); picked.run(event, tab); }}>
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          const opener = menuAt?.button?.isConnected ? menuAt.button : tabOf(menuSheet.id);
+          if (isFocusUnclaimed()) opener?.focus({ preventScroll: true });
+          picked.run(event, opener);
+        }}>
         <DropdownMenuItem onSelect={() => { picked.queue(() => { onDuplicate(menuSheet.id); }); }}><CopyPlus className="mr-2 size-3.5" aria-hidden />{text.duplicate}</DropdownMenuItem>
         {/* Put belongs to the receiving entry at selection. Menu cleanup only handles focus. */}
         {canOfferPut && <DropdownMenuItem aria-label={text.put} aria-disabled={putOff ? true : undefined} aria-describedby={putOff ? putReasonId : undefined}

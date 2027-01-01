@@ -4,6 +4,7 @@ import { useReadHostPlatform } from '@ap/kernel/host';
 import type { CopySources } from './copySource';
 import type { LayoutNode, Sheet } from './layout/model';
 import type { PaneSplitter } from './layout/PaneSplitter';
+import type { ConditionsPreview } from './tabConditions';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 
@@ -42,7 +43,7 @@ export type LiveTabsHandle = {
   /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
   Splitter: typeof PaneSplitter;
   applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
-  conditionsOff: (asked: PaneAsked, code: TabConditionsCode) => string | null | undefined;
+  previewConditions: (asked: PaneAsked, code: TabConditionsCode) => ConditionsPreview | undefined;
 };
 /** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
 export type PanePlace = { visible: boolean; lone: boolean; group: number };
@@ -68,9 +69,9 @@ export type MenuTabs = {
    * there. `code` is the loaded `tabConditions`.
    */
   applyConditions: (asked: PaneAsked, code: TabConditionsCode) => boolean;
-  /** Why `applyConditions` is off for the pane now, or null. Undefined while there is no list of that person that shows the tab. */
-  conditionsOff: (asked: PaneAsked, code: TabConditionsCode) => string | null | undefined;
-  /** Changes when the answer of `conditionsOff` can: a screen of the tab was judged anew. */
+  /** The current preview, when the tab belongs to the person who opened the menu and is still shown. */
+  previewConditions: (asked: PaneAsked, code: TabConditionsCode) => ConditionsPreview | undefined;
+  /** Changes when the preview can: a screen of the tab was judged anew. */
   conditionSources: Pick<CopySources, 'subscribe' | 'version'>;
 };
 
@@ -100,7 +101,7 @@ export function useMenuPick() {
     setNextInNewTab: tabs?.setNextInNewTab,
     setRailHost: tabs?.setRailHost,
     applyConditions: tabs?.applyConditions,
-    conditionsOff: tabs?.conditionsOff,
+    previewConditions: tabs?.previewConditions,
     conditionSources: tabs?.conditionSources,
   };
 }
