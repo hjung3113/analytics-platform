@@ -2,7 +2,7 @@ import { storedPercent } from '../../../tooling/test-support/storedPercent'; // 
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, startWithQueryBarOpen } from './contract-helpers';
-import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, tabPane } from './saved-sheet-helpers';
+import { openSavedSheet, savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, tabPane } from './saved-sheet-helpers';
 import { browserPreferenceKey, chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, nextFrames, setScenario, settleOn, signInAs } from './support';
 
 async function verticalSash(scope: Locator) {
@@ -643,9 +643,8 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
   test('중첩 끌기는 거절된다: 칸 안 작업 영역의 탭은 탭 dock 띠나 다른 칸으로 옮겨지지 않는다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await seedTabDockWorkspace(page);
-    await page.goto('/board?sheet=ws');
+    await openSavedSheet(page, 'ws', trendPlot(page));
     await expect(workspace(page)).toBeVisible();
-    await expect(trendPlot(page)).toBeVisible();
 
     const outerDock = page.locator('[data-pane-dock]');
     const outerTab = (id: string) => outerDock.locator(`[role="tab"][data-tab-panel-id="${id}"]`);
@@ -735,10 +734,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
 
-  /** `inPane`: a board pane is too narrow for the KPI strip to show, so readiness rests on the workspace and the trend chart. */
-  async function ready(page: Page, { inPane = false } = {}) {
+  async function ready(page: Page) {
     await expect(workspace(page)).toBeVisible();
-    if (!inPane) await expect(page.getByTestId('cycle-kpi')).toBeVisible();
+    await expect(page.getByTestId('cycle-kpi')).toBeVisible();
     await expect(page.getByRole('img', { name: /^사이클타임 추세/ })).toBeVisible();
   }
   /** The `세로` preset first (one question per row), then the mode: multi-row assertions never depend on a default preset. */
@@ -1105,8 +1103,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     ], {
       tree: sheetSplit('row', [sheetSplit('column', [sheetGroup('p0'), sheetGroup('p1')]), sheetGroup('p2')], [65, 35]),
     })]);
-    await page.goto('/board?sheet=ws');
-    await ready(page, { inPane: true });
+    await openSavedSheet(page, 'ws', page.getByRole('img', { name: /^사이클타임 추세/ }));
+    await expect(workspace(page)).toBeVisible();
     const outerDock = page.locator('[data-pane-dock]');
     const boardKey = () => page.evaluate(storageKey => localStorage.getItem(storageKey), boardStorageKey);
     const outerTabIds = () => outerDock.locator('[role="tab"][data-tab-panel-id]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab-panel-id')));

@@ -1,7 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, periodPreset } from './contract-helpers';
-import { savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, tabPane, twoByTwoTree } from './saved-sheet-helpers';
+import { openSavedSheet, savedSheet, seedSavedSheets, sheetGroup, sheetScreen, sheetSplit, tabPane, twoByTwoTree } from './saved-sheet-helpers';
 import { evidence, expectFooterClear, expectSelectionFooterClear, expectStatisticsInTip, holdRangeDrag, nextFrames, query, scrollOffsets, settledBox } from './support';
 
 /**
@@ -291,10 +291,9 @@ test.describe('나란히 둔 화면의 좁은 칸·차트·KPI·Context 계약 (
   test('«다음 분석» 줄이 조작을 두는 차트는 편집기를 쓴 뒤 끌어 골라도 스크롤하지 않는다 (#4522)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await seedSavedSheets(page, [fourPane('next', '다음 분석', sheetScreen('hw-time', `v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), [40, 60])]);
-    await page.goto('/board?sheet=next');
     const panel = tabPane(page, 0);
     const plot = panel.getByRole('img').first();
-    await expect(plot).toBeVisible();
+    await openSavedSheet(page, 'next', plot);
     const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
     await trigger.focus();
     await page.keyboard.press('Enter');
