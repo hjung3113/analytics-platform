@@ -102,7 +102,10 @@ describe('freezeVocContext (ADR-0070 decision 5)', () => {
   });
 
   it('removing the menu chip drops the address but keeps the defaults-only space and menu ids', () => {
-    expect(freezeVocContext(input(), new Set(['menu']))).toMatchObject({ href: null, spaceId: 'mars', menuId: 'prod' });
+    const context = freezeVocContext(input(), new Set(['menu']));
+    expect(context).toMatchObject({ href: null, spaceId: 'mars', menuId: 'prod' });
+    // That chip says «주소에 포함»: it goes with the address.
+    expect(context.items.map(item => item.id)).not.toContain('page-conditions');
   });
 
   it('keeps the membership basis with the PRC groups when there is no Condition', () => {

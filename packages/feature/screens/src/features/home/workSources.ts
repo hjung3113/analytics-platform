@@ -57,7 +57,6 @@ export type WorkScopeCheck =
   | { state: 'failed'; message: string; retry: () => void };
 
 export type WorkPanelFailure = {
-  message: string;
   messages: readonly string[];
   failedIds: readonly string[];
   retry: () => void;
@@ -188,7 +187,6 @@ export function joinWorkSources<TRow>(
   if (failedReads.size > 0) {
     const retryList = [...failedReads.values()];
     failure = {
-      message: messages[0] ?? '',
       messages,
       failedIds: [...failedReads.keys()],
       retry: () => {

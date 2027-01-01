@@ -57,7 +57,8 @@ export function freezeVocContext(input: VocFreezeInput, removed: ReadonlySet<str
   const items: VocComposeContextItem[] = removed.has('menu') ? [] : [{ id: 'menu', label: text.screen, value: space === null ? menuLabel : `${space.label[input.lang]} · ${menuLabel}` }];
 
   const pageKeyCount = new Set(page.map(([key]) => key)).size;
-  const keptPage: Pair[] = pageKeyCount > 0 && !removed.has('page-conditions') ? [...page] : [];
+  // This chip says the conditions are in the address, so it goes with the address.
+  const keptPage: Pair[] = pageKeyCount > 0 && !removed.has('menu') && !removed.has('page-conditions') ? [...page] : [];
   if (keptPage.length > 0) {
     items.push({ id: 'page-conditions', label: text.screenConditions, value: text.screenConditionsValue(pageKeyCount) });
   }
