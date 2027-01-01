@@ -130,4 +130,56 @@ describe('home improvement assignments (#1328 e2)', () => {
     expect(read).not.toHaveBeenCalled();
     expect(screen.queryByRole('link')).toBeNull();
   });
+
+  it('keeps the permitted assigned count and unfolded reads when the effect-check count is refused (#4694 C9)', async () => {
+    let seen: readonly unknown[] = [];
+    persisted.setItem('platform:lang', 'ko');
+    window.history.replaceState(null, '', '/test-home?v=1&scopeId=MEM');
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: async request => (request.params as ListParams).filters?.some(f => f.id === 'status' && f.op === 'in')
+        ? { ...reply(0), outcome: 'forbidden', data: null }
+        : reply(3),
+    });
+    const { Todo } = improvementHomeTodoSlot;
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Suspense fallback={null}><Todo render={sources => { seen = sources; return <div data-testid="probe">{sources.flatMap(s => s.rows)}</div>; }} /></Suspense></PlatformProvider></I18nProvider>);
+    expect(await screen.findByRole('link', { name: '담당 개선 아이템 3건' })).toBeTruthy();
+    expect(seen).toHaveLength(1);
+    const reads = (seen[0] as { reads: readonly { id: string; state: string }[] }).reads;
+    expect(reads.map(r => [r.id, r.state])).toEqual([
+      ['assigned', 'ready'],
+      ['done-awaiting-effect-check', 'refused'],
+    ]);
+  });
+
+  it('keeps failure and retry when the effect-check count is refused and the assigned count fails (#4694 C9)', async () => {
+    let seen: readonly unknown[] = [];
+    persisted.setItem('platform:lang', 'ko');
+    window.history.replaceState(null, '', '/test-home?v=1&scopeId=MEM');
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({
+      session: () => session,
+      menuQuery: async request => (request.params as ListParams).filters?.some(f => f.id === 'status' && f.op === 'in')
+        ? { ...reply(0), outcome: 'forbidden', data: null }
+        : { ...reply(0), outcome: 'error', data: null },
+    });
+    const { Todo } = improvementHomeTodoSlot;
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Suspense fallback={null}><Todo render={sources => { seen = sources; return <div data-testid="probe" />; }} /></Suspense></PlatformProvider></I18nProvider>);
+    await waitFor(() => {
+      const reads = (seen[0] as { reads?: readonly { id: string; state: string; retry?: () => void }[] } | undefined)?.reads ?? [];
+      expect(reads.find(r => r.id === 'assigned')?.state).toBe('failed');
+      expect(typeof reads.find(r => r.id === 'assigned')?.retry).toBe('function');
+      expect(reads.find(r => r.id === 'done-awaiting-effect-check')?.state).toBe('refused');
+    });
+  });
+
+  it.each([
+    ['terminal recovery.retryable: false', { outcome: 'error' as const, data: null, recovery: { retryable: false } }],
+    ['too_large', { outcome: 'too_large' as const, data: null }],
+  ])('omits Retry for %s responses (#4694 C10)', async (_label, body) => {
+    mount(async () => ({ ...reply(0), ...body }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
 });

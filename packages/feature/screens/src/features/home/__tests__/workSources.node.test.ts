@@ -177,7 +177,7 @@ describe('workSources — prerequisites and property checks', () => {
     if (transient.outcome === 'failed') {
       expect(transient.messages).toEqual(['불러오지 못했습니다']);
       expect(transient.failedReads.map((read) => read.id)).toEqual(['workspace-admin']);
-      transient.failedReads[0]?.retry();
+      transient.failedReads[0]?.retry?.();
       expect(retryCheck).toHaveBeenCalledTimes(1);
       expect(retryList).not.toHaveBeenCalled();
     }

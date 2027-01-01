@@ -70,18 +70,16 @@ export type VocAvailability = 'available' | 'denied' | 'off';
  * `availability` (optional, a plain function the shell calls while rendering an error view, never a hook) says what the app can know before submit; absent = `available`. A throw is read as `off`.
  */
 export type VocComposeSlot = { Compose: ComponentType<VocComposeProps>; availability?: (target: { spaceId: SpaceId | null; menuId: string | null }) => VocAvailability };
-/** Read state reported by one home task source. */
-export type HomeTodoSourceState = 'loading' | 'rereading' | 'ready' | 'refused' | 'failed';
-/** One value per home task source; Home alone derives empty, busy, refusal, retry eligibility and focus handover. */
+/** One independent read that contributes to a Home task source. */
+export type HomeTodoRead =
+  | { id: string; state: 'reading' | 'ready' | 'refused' }
+  | { id: string; state: 'failed'; message: string; retry?: () => void };
+/** Rows plus every independent read behind them; Home alone derives visible aggregate state. */
 export type HomeTodoSource = {
   id: string;
   /** Keyed list items. The home owns the enclosing list, focus handover and status presentation. */
   rows: readonly ReactNode[];
-  state: HomeTodoSourceState;
-  messages?: readonly string[];
-  retry?: () => void;
-  /** True while a failed source's retry read is already in flight. */
-  retrying?: boolean;
+  reads: readonly HomeTodoRead[];
 };
 /** The home `내 할 일` section (ADR-0070 decision 8, 15 §3.2): a component the app fills from another menu package, so one menu never imports another. It renders nothing when it has nothing to show. Absent slot → no section. The only slot a menu reads (`MenuPlatform.homeTodo`); the shell never reads it. */
 export type HomeTodoSlot = {

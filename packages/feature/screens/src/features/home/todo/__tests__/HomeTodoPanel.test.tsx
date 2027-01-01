@@ -859,7 +859,7 @@ it('shows the rate-limit wait on Home when a to-do group read returns 429', asyn
     expect(await within(region).findByRole('alert')).toHaveTextContent(
       '요청이 너무 많습니다. 7초 후 다시 시도해 주세요.',
     );
-    expect(within(region).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
+    expect(within(region).queryByRole('button', { name: '다시 시도' })).toBeNull();
   } finally {
     globalThis.fetch = original;
     configureApiClient({ basePath: '' });
@@ -1156,14 +1156,17 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
             canReviewPermissionRequests={true}
             render={(sources) => {
               seen = sources;
-              return <div data-testid="probe">{JSON.stringify(sources.map(s => ({ id: s.id, state: s.state })))}</div>;
+              return <div data-testid="probe">{JSON.stringify(sources.map(s => ({ id: s.id, reads: s.reads.map(r => r.state) })))}</div>;
             }}
           />
         </HostSeamProvider>
       </QueryClientProvider>,
     );
     await settleQueries(client);
-    expect(seen.some((s) => (s as { id?: string; state?: string }).id === 'permission-review' && (s as { state?: string }).state === 'refused')).toBe(true);
+    expect(
+      seen.some((s) => (s as { id?: string; reads?: readonly { id: string; state: string }[] }).id === 'permission-review'
+        && (s as { reads?: readonly { id: string; state: string }[] }).reads?.some((r) => r.id === 'workspace-admin' && r.state === 'refused')),
+    ).toBe(true);
   });
 
   it('does not report empty while a cached empty notifications read is re-reading (#4694 C2)', async () => {
@@ -1195,7 +1198,7 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     const refetch = client.refetchQueries({ queryKey: [...notificationsQueryKey, 'home-todo'] });
     await waitFor(() => expect(client.isFetching({ queryKey: [...notificationsQueryKey, 'home-todo'] })).toBe(1));
     expect(
-      seen.some((s) => (s as { id?: string; state?: string }).id === 'vocs' && (s as { state?: string }).state === 'rereading'),
+      seen.some((s) => (s as { id?: string; reads?: readonly { id: string; state: string }[] }).id === 'vocs' && (s as { reads?: readonly { id: string; state: string }[] }).reads?.some((r) => r.id === 'vocs' && r.state === 'reading')),
     ).toBe(true);
     refresh.resolve(empty().notifications);
     await refetch;
@@ -1227,6 +1230,50 @@ describe('HomeTodoPanel joined rendering and closed-gate retry (#4694 C8, C10)',
     await act(async () => { await Promise.resolve(); });
     expect(countNotifs()).toBe(before + 1);
     retryHold.resolve({ items: [notification(1)], page: { has_more: false }, unread_count: 1 });
+    await settleQueries(client);
+  });
+
+  it('keeps permission-review reading while a cached workspace-admin check re-reads (#4694 C2)', async () => {
+    const checkHold = held();
+    const queue: Parameters<typeof installQueueFetch>[0] = {
+      permissionCheck: { state: 'approved', decision: { allow: true } },
+      reviewRequests: { requests: [], count: 0 },
+    };
+    installQueueFetch(queue);
+    let seen: readonly unknown[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    registerNotificationAdminRecheck(client);
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children }: HostLinkProps) => <a href={to}>{children}</a>,
+      useHere: () => '/home',
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          <HomeTodoPanel
+            canAccessFeatures={false}
+            canReviewPermissionRequests={true}
+            render={(sources) => {
+              seen = sources;
+              return <div data-testid="probe" />;
+            }}
+          />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    await settleQueries(client);
+
+    queue.permissionCheck = checkHold.promise;
+    const adminRefetch = client.refetchQueries({ queryKey: permissionCheckQueryKey({ capability: 'workspace.admin' }) });
+    await waitFor(() => {
+      const src = seen.find((s) => (s as { id?: string }).id === 'permission-review') as { reads?: readonly { id: string; state: string }[] } | undefined;
+      expect(src?.reads?.some((r) => r.id === 'workspace-admin' && r.state === 'reading')).toBe(true);
+    });
+    checkHold.resolve({ state: 'approved', decision: { allow: true } });
+    await adminRefetch;
     await settleQueries(client);
   });
 });

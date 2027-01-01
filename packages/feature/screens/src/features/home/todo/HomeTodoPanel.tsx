@@ -8,7 +8,7 @@ import { notificationTarget } from '../InboxPanel';
 import { useAnswerableSurveysFirstPage } from '../../surveys/hooks/useSurveys';
 import { fetchNotifications, notificationsQueryKey } from '../../../lib/api/notifications';
 import { fetchNavCounts } from '../../../lib/api/nav';
-import { isPermissionDenied, isRateLimited } from '../../../lib/api/types';
+import { ApiError, isPermissionDenied, isRateLimited } from '../../../lib/api/types';
 import { fetchPermissionRequestsMine, permissionRequestsMineAllKey } from '../../../lib/api/permission-requests';
 import { fetchPermissionRequestsAllViaClient, type PermissionCheckResponse } from '../../../lib/api/permission-reads';
 import { permissionRequestsReviewKey } from '../../admin/permissions/useDecidePermissionRequest';
@@ -35,6 +35,7 @@ import {
   describeWorkSource,
   joinWorkSources,
   type WorkPrerequisiteInput,
+  type WorkRead,
   type WorkSource,
 } from '../workSources';
 
@@ -63,6 +64,14 @@ type Group = {
   hasOverflow?: boolean;
 };
 
+function isRetryableReadError(error: unknown): boolean {
+  if (isRateLimited(error)) return false;
+  if (error instanceof ApiError && (error.status === 413 || error.detail?.retryable === false)) return false;
+  return true;
+}
+
+type TodoSource = { id: string; rows: readonly React.ReactNode[]; reads: readonly WorkRead[] };
+
 function useSurveyGroup(): Group {
   const COPY = useHomeTodoCopy();
   const lang = useHostLang();
@@ -80,11 +89,11 @@ function useSurveyGroup(): Group {
     id: 'surveys',
     rows,
     pending: query.isPending,
-    fetching: query.isFetching,
+    fetching: query.fetchStatus !== 'idle',
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
   });
   return {
     id: 'surveys',
@@ -135,11 +144,11 @@ function useVocGroup(): Group {
     id: 'vocs',
     rows,
     pending: query.isPending,
-    fetching: query.isFetching,
+    fetching: query.fetchStatus !== 'idle',
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
   });
   return {
     id: 'vocs',
@@ -187,11 +196,11 @@ function usePermissionGroup(): Group {
     id: 'permission-requests',
     rows,
     pending: query.isPending,
-    fetching: query.isFetching,
+    fetching: query.fetchStatus !== 'idle',
     failed: query.isError && !refused,
     refused,
     errorMessage: readErrorMessage(query.error, COPY.loadError, lang),
-    retry: () => void query.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(query.error) ? () => void query.refetch({ cancelRefetch: false }) : undefined,
   });
   return {
     id: 'permission-requests',
@@ -212,39 +221,6 @@ function TodoRow({ row }: { row: Row }) {
       <ChevronRight className="size-4 shrink-0 text-text-muted" aria-hidden />
     </HostLink>
   </li>;
-}
-
-type TodoSourceState = 'loading' | 'rereading' | 'ready' | 'refused' | 'failed';
-type TodoSource = {
-  id: string;
-  rows: readonly React.ReactNode[];
-  state: TodoSourceState;
-  messages?: readonly string[];
-  retry?: () => void;
-  retrying?: boolean;
-};
-
-function toTodoSource(source: WorkSource<Row>, rows: readonly React.ReactNode[]): TodoSource {
-  if (source.outcome === 'refused') return { id: source.id, rows: [], state: 'refused' };
-  if (source.outcome === 'failed') {
-    const retrying = source.failedReads.some((read) => read.retrying === true);
-    return {
-      id: source.id,
-      rows,
-      state: 'failed',
-      messages: source.messages,
-      retrying,
-      retry: () => {
-        for (const read of source.failedReads) {
-          if (!read.retrying) read.retry();
-        }
-      },
-    };
-  }
-  if (source.outcome === 'pending') {
-    return { id: source.id, rows, state: source.rereading ? 'rereading' : 'loading' };
-  }
-  return { id: source.id, rows, state: 'ready' };
 }
 
 export function HomeTodoPanel({
@@ -297,7 +273,7 @@ export function HomeTodoPanel({
     refused: !admin.pending && !admin.failed && !admin.allowed,
     approved: adminWasApproved,
     errorMessage: readErrorMessage(admin.error, COPY.loadError, lang),
-    retry: () => void admin.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(admin.error) ? () => void admin.refetch({ cancelRefetch: false }) : undefined,
   };
   const permissionReviewSource = describeWorkSource<Row>({
     id: 'permission-review',
@@ -310,12 +286,12 @@ export function HomeTodoPanel({
         }]
       : [],
     pending: admin.listEnabled && reviewRequestsQuery.isPending,
-    fetching: admin.listEnabled && reviewRequestsQuery.isFetching,
+    fetching: admin.listEnabled && reviewRequestsQuery.fetchStatus !== 'idle',
     // While the check does not let the list be read, only the check is asked again.
     failed: admin.listEnabled && reviewRequestsQuery.isError && !reviewRefused,
     refused: reviewRefused,
     errorMessage: readErrorMessage(reviewRequestsQuery.error, COPY.reviewPermissionRequestsLoadError, lang),
-    retry: () => void reviewRequestsQuery.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(reviewRequestsQuery.error) ? () => void reviewRequestsQuery.refetch({ cancelRefetch: false }) : undefined,
     prerequisite: adminPrereq,
   });
 
@@ -334,13 +310,13 @@ export function HomeTodoPanel({
         }]
       : [],
     pending: navCountsQuery.isPending,
-    fetching: navCountsQuery.isFetching,
+    fetching: navCountsQuery.fetchStatus !== 'idle',
     failed: navCountsQuery.isError && !triageRefused,
     refused: triageRefused,
     errorMessage: isRateLimited(navCountsQuery.error)
       ? `${COPY.triageVocs} · ${readErrorMessage(navCountsQuery.error, '', lang)}`
       : readErrorMessage(navCountsQuery.error, COPY.loadError, lang),
-    retry: () => void navCountsQuery.refetch({ cancelRefetch: false }),
+    retry: isRetryableReadError(navCountsQuery.error) ? () => void navCountsQuery.refetch({ cancelRefetch: false }) : undefined,
   });
 
   const queueSources = [
@@ -348,8 +324,6 @@ export function HomeTodoPanel({
     ...(canLinkTriage ? [triageSource] : []),
   ];
   const groups = [useSurveyGroup(), useVocGroup(), usePermissionGroup()];
-  const sources = [...queueSources, ...groups.map((group) => group.source)];
-  const panel = joinWorkSources(sources);
   const groupRowNodes = (group: Group) => {
     const groupRows = group.source.rows.map(row => <TodoRow key={`${group.id}-${row.key}`} row={row} />);
     if (group.moreTo !== null && (groupRows.length > 0 || group.hasOverflow || group.source.outcome === 'failed')) {
@@ -357,17 +331,17 @@ export function HomeTodoPanel({
     }
     return groupRows;
   };
+  if (render) {
+    return render([
+      ...queueSources.map(source => ({ id: source.id, rows: source.rows.map(row => <TodoRow key={row.key} row={row} />), reads: source.reads })),
+      ...groups.map(group => ({ id: group.source.id, rows: groupRowNodes(group), reads: group.source.reads })),
+    ]);
+  }
+  const panel = joinWorkSources([...queueSources, ...groups.map((group) => group.source)]);
   const rows = [
     ...queueSources.flatMap(source => source.rows.map(row => <TodoRow key={row.key} row={row} />)),
     ...groups.flatMap(groupRowNodes),
   ];
-  if (render) {
-    const todoSources: TodoSource[] = [
-      ...queueSources.map(source => toTodoSource(source, source.rows.map(row => <TodoRow key={row.key} row={row} />))),
-      ...groups.map(group => toTodoSource(group.source, groupRowNodes(group))),
-    ];
-    return render(todoSources);
-  }
   if (rows.length === 0 && panel.failure === null) {
     return panel.loading ? <HomeTodoLoadingCard /> : null;
   }
@@ -381,19 +355,21 @@ export function HomeTodoPanel({
           <div className="space-y-1 text-sm text-text-secondary">
             {panel.failure.messages.map(message => <p key={message}>{message}</p>)}
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            aria-busy={retrying || undefined}
-            aria-disabled={retrying || undefined}
-            className="aria-disabled:opacity-50"
-            onClick={() => {
-              if (!retrying) panel.failure?.retry();
-            }}
-          >
-            {COPY.retry}
-          </Button>
+          {panel.failure.canRetry && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              aria-busy={retrying || undefined}
+              aria-disabled={retrying || undefined}
+              className="aria-disabled:opacity-50"
+              onClick={() => {
+                if (!retrying) panel.failure?.retry();
+              }}
+            >
+              {COPY.retry}
+            </Button>
+          )}
         </div>
       )}
       {panel.loading && (

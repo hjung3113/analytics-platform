@@ -49,4 +49,32 @@ describe('homeTodoSlot loading card (#4694 C5)', () => {
     expect(within(region).getByRole('heading', { level: 2, name: '내 할 일' })).toBeTruthy();
     expect(within(region).getByTestId('home-todo-loading')).toBeTruthy();
   });
+
+  it('keeps the composed panel mounted across pending and Suspense transitions (#4694 C4)', () => {
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo render={sources => <section data-testid="composed" data-reads={sources.flatMap(s => s.reads.map(r => r.state)).join(',')} />} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    const before = screen.getByTestId('composed');
+    expect(before.getAttribute('data-reads')).toBe('');
+
+    setFeatureApi({
+      basePath: '/api/features',
+      onSessionLost: () => {},
+      isSessionOver: () => false,
+    });
+    view.rerender(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Todo render={sources => <section data-testid="composed" data-reads={sources.flatMap(s => s.reads.map(r => r.state)).join(',')} />} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    const after = screen.getByTestId('composed');
+    expect(after === before).toBe(true);
+    expect(after.getAttribute('data-reads')).toBe('reading');
+  });
 });
