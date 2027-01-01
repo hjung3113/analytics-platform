@@ -4,14 +4,14 @@ import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { canMountPaneScreen, paneHref, useHostPlatformSelector, useLeaveRequest, useMainTab } from '@ap/kernel/host';
 import type { CopySources } from './copySource';
-import { hasAddress } from '../board/boardMenus';
-import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
+import { hasAddress } from './layout/menus';
+import { moveSheet, newSheet, type Sheet } from './layout/model';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, projectionOf, screensOf, shareOf, showTab, startTabs, treeKeyOf, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
-import { PaneSplitter } from '../board/PaneSplitter';
+import { PaneSplitter } from './layout/PaneSplitter';
 import { setKeyOf, type Arranged, type BoardRedirectRequest, type LiveTabsHandle, type MenuPick, type PaneAsked, type PickOutcome, type TabConditionsCode } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
@@ -198,7 +198,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   };
   const layouts = useSavedLayouts({ tabs, held: named, shown, last, onList: update });
   const openLayout = (id: string) => {
-    const board = layouts.boardWith(id);
+    const board = layouts.docWithSheet(id);
     if (board) act({ do: 'layout', board, id, newId: newSheet('', new Set()).id });
   };
   const openBoard = (request: BoardRedirectRequest) => {

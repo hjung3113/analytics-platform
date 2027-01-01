@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import type { Board, LayoutNode } from '../../board/boardModel';
+import type { LayoutNode, TabLayoutDoc } from '../layout/model';
 import { click, eachTabsApp, main, session, settle, start } from './test-support';
 
 /** A layout whose first screen stands behind another tab of its group while the dock loads (#4523 F5). */
@@ -16,7 +16,7 @@ it('keeps the first screen hidden, inert and unmounted while behind another tab 
   const query = '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00';
   const panes = ['a', 'b', 'c'].map((menuId, i) => ({ id: `p${i}`, screen: { menuId, params: {}, query }, previous: null }));
   const tree: LayoutNode = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p1', 'p0'), group('p2')] };
-  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '뒤', panes, selectedPaneId: 'p1', tree }] } satisfies Board));
+  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '뒤', panes, selectedPaneId: 'p1', tree }] } satisfies TabLayoutDoc));
   await start('/mars/b?v=1');
   await click(screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ }));
   await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });

@@ -4,7 +4,7 @@ import { PlatformPageOneLineHead } from '@ap/components';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../../tabs/layout/model';
 import * as shell from '../../tabs/__tests__/test-support';
 import { treeKeyOf } from '../../tabs/liveTabs';
 import { resetLiveTabsForTests } from '../../tabs/liveTabsSession';

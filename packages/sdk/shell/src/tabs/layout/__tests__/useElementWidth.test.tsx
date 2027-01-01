@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useElementWidth } from '../layout';
+import { useElementWidth } from '../geometry';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

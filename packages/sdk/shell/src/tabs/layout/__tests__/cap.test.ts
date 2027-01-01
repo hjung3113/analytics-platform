@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { movePanel } from '@ap/components/dock';
-import { fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../boardDockTree';
+import { fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../dockTree';
 import {
-  MAX_GROUPS, MAX_TABS, addPane, closePane, freshBoard, parseBoard, setTree,
-  type Board, type LayoutNode, type Sheet,
-} from '../boardModel';
-import { loadBoard, saveBoardOutcome } from '../boardStore';
+  MAX_GROUPS, MAX_TABS, addPane, closePane, freshTabLayoutDoc, parseTabLayoutDoc, setTree,
+  type LayoutNode, type Sheet, type TabLayoutDoc,
+} from '../model';
+import { loadTabLayoutDoc, saveTabLayoutDocOutcome } from '../store';
 
 const KEY = 'platform:board:v2:u1';
 const screen = (menuId: string) => ({ menuId, params: {}, query: '' });
-const sheetOf = (board: Board): Sheet => board.sheets[0];
-const sid = (board: Board) => sheetOf(board).id;
+const sheetOf = (doc: TabLayoutDoc): Sheet => doc.sheets[0];
+const sid = (doc: TabLayoutDoc) => sheetOf(doc).id;
 
 /** One sheet grown to `count` panes, each holding a screen. */
-function grown(count: number): Board {
-  let board = freshBoard('시트');
-  for (let n = 1; n < count; n++) board = addPane(board, sid(board), true, { screen: screen(`m${n}`) });
-  return { ...board, sheets: [{ ...sheetOf(board), panes: sheetOf(board).panes.map((p, i) => ({ ...p, screen: screen(`m${i}`) })) }] };
+function grown(count: number): TabLayoutDoc {
+  let doc = freshTabLayoutDoc('시트');
+  for (let n = 1; n < count; n++) doc = addPane(doc, sid(doc), true, { screen: screen(`m${n}`) });
+  return { ...doc, sheets: [{ ...sheetOf(doc), panes: sheetOf(doc).panes.map((p, i) => ({ ...p, screen: screen(`m${i}`) })) }] };
 }
-const json = (board: Board, v: number) => JSON.parse(JSON.stringify({ ...board, v })) as Record<string, unknown>;
-const ids = (board: Board) => sheetOf(board).panes.map(p => p.id);
+const json = (doc: TabLayoutDoc, v: number) => JSON.parse(JSON.stringify({ ...doc, v })) as Record<string, unknown>;
+const ids = (doc: TabLayoutDoc) => sheetOf(doc).panes.map(p => p.id);
 
 describe('tab total and display groups are separate caps (893e)', () => {
   it('E1: a fifth tab joins an existing group while the four groups stay, up to eight in all', () => {
@@ -35,17 +35,17 @@ describe('tab total and display groups are separate caps (893e)', () => {
     expect(addPane(board, sid(board))).toBe(board);
   });
 
-  it('E1: the five-pane board survives store round trips as v:3 and nothing is lost', () => {
+  it('E1: the five-pane layout survives store round trips as v:3 and nothing is lost', () => {
     const base = grown(4);
     const bigger = addPane(base, sid(base), true, { screen: screen('z') });
     const storage = memoryStorage();
-    expect(saveBoardOutcome(storage, 'u1', bigger)).toBe('saved');
+    expect(saveTabLayoutDocOutcome(storage, 'u1', bigger)).toBe('saved');
     expect(JSON.parse(storage.getItem(KEY)!).v).toBe(3);
-    const loaded = loadBoard(storage, 'u1', '시트');
+    const loaded = loadTabLayoutDoc(storage, 'u1', '시트');
     expect(loaded).toMatchObject({ notice: null, readOnly: false });
-    expect(sheetOf(loaded.board).panes.map(p => p.id)).toEqual(ids(bigger));
-    expect(sheetOf(loaded.board).panes.map(p => p.screen)).toEqual(sheetOf(bigger).panes.map(p => p.screen));
-    expect(groupsOf(sheetOf(loaded.board).tree)).toHaveLength(4);
+    expect(sheetOf(loaded.doc).panes.map(p => p.id)).toEqual(ids(bigger));
+    expect(sheetOf(loaded.doc).panes.map(p => p.screen)).toEqual(sheetOf(bigger).panes.map(p => p.screen));
+    expect(groupsOf(sheetOf(loaded.doc).tree)).toHaveLength(4);
   });
 
   it('E4: with four groups addPane makes a tab of the selected pane\'s group, never a fifth group', () => {
@@ -72,22 +72,22 @@ describe('tab total and display groups are separate caps (893e)', () => {
   it('E2: v:2 holds at most four panes, v:3 at most eight, both at most four groups', () => {
     const base = grown(4);
     const five = addPane(base, sid(base));
-    expect(parseBoard(json(five, 2))).toBeNull();
-    expect(parseBoard(json(five, 3))).toEqual({ ...five, v: 3 });
-    expect(parseBoard(json(base, 2))).toEqual(base);
-    expect(parseBoard(json(base, 3))).toEqual({ ...base, v: 3 });
+    expect(parseTabLayoutDoc(json(five, 2))).toBeNull();
+    expect(parseTabLayoutDoc(json(five, 3))).toEqual({ ...five, v: 3 });
+    expect(parseTabLayoutDoc(json(base, 2))).toEqual(base);
+    expect(parseTabLayoutDoc(json(base, 3))).toEqual({ ...base, v: 3 });
     const nine = json(grown(8), 3) as { sheets: { panes: unknown[]; tree: LayoutNode }[] };
     nine.sheets[0]!.panes.push({ id: 'p9', screen: null, previous: null });
     const first = groupsOf(nine.sheets[0]!.tree)[0]!;
     first.panes.push('p9');
-    expect(parseBoard(nine)).toBeNull();
+    expect(parseTabLayoutDoc(nine)).toBeNull();
     const tooManyGroups = json(base, 2) as { sheets: Record<string, unknown>[] };
     const sheet = tooManyGroups.sheets[0]!;
     const panes = (sheet.panes as { id: string }[]).map(p => p.id);
     panes.push('extra');
     (sheet.panes as unknown[]).push({ id: 'extra', screen: null, previous: null });
     sheet.tree = { type: 'branch', dir: 'row', sizes: [20, 20, 20, 20, 20], children: panes.map(id => ({ type: 'group', panes: [id], active: id })) };
-    expect(parseBoard(tooManyGroups)).toBeNull();
+    expect(parseTabLayoutDoc(tooManyGroups)).toBeNull();
     // v:3 with six panes (under the tab cap): five display groups are the only reason to refuse.
     const fiveGroups = json(base, 3) as { sheets: Record<string, unknown>[] };
     const wide = fiveGroups.sheets[0]!;
@@ -95,35 +95,35 @@ describe('tab total and display groups are separate caps (893e)', () => {
     (wide.panes as unknown[]).push({ id: 'x1', screen: null, previous: null }, { id: 'x2', screen: null, previous: null });
     const members = [...ownIds.map(id => [id]), ['x1', 'x2']];
     wide.tree = { type: 'branch', dir: 'row', sizes: [20, 20, 20, 20, 20], children: members.map(m => ({ type: 'group', panes: m, active: m[0] })) };
-    expect(parseBoard(fiveGroups)).toBeNull();
+    expect(parseTabLayoutDoc(fiveGroups)).toBeNull();
     members.splice(3, 2, [ownIds[3]!, 'x1', 'x2']);
     wide.tree = { type: 'branch', dir: 'row', sizes: [25, 25, 25, 25], children: members.map(m => ({ type: 'group', panes: m, active: m[0] })) };
-    expect(parseBoard(fiveGroups)).not.toBeNull();
+    expect(parseTabLayoutDoc(fiveGroups)).not.toBeNull();
   });
 
   it('E2: coming back to four panes stores v:2 again, the rollback path', () => {
     const base = grown(4);
     const five = addPane(base, sid(base));
     const storage = memoryStorage();
-    saveBoardOutcome(storage, 'u1', five);
+    saveTabLayoutDocOutcome(storage, 'u1', five);
     expect(JSON.parse(storage.getItem(KEY)!).v).toBe(3);
     const closed = closePane(five, sid(five), 4)!;
-    saveBoardOutcome(storage, 'u1', closed);
+    saveTabLayoutDocOutcome(storage, 'u1', closed);
     expect(JSON.parse(storage.getItem(KEY)!).v).toBe(2);
-    expect(loadBoard(storage, 'u1', '시트').board.sheets[0]!.panes).toHaveLength(4);
+    expect(loadTabLayoutDoc(storage, 'u1', '시트').doc.sheets[0]!.panes).toHaveLength(4);
   });
 
-  it('E2: a board of four panes or fewer is stored as v:2, a value from v:4 on is read-only and never written, v:3 is read', () => {
+  it('E2: a layout of four panes or fewer is stored as v:2, a value from v:4 on is read-only and never written, v:3 is read', () => {
     const storage = memoryStorage();
-    saveBoardOutcome(storage, 'u1', grown(4));
+    saveTabLayoutDocOutcome(storage, 'u1', grown(4));
     expect(JSON.parse(storage.getItem(KEY)!).v).toBe(2);
     const raw = JSON.stringify({ v: 4, anything: true });
     storage.setItem(KEY, raw);
-    expect(loadBoard(storage, 'u1', '시트')).toMatchObject({ notice: 'newer', readOnly: true });
-    expect(saveBoardOutcome(storage, 'u1', grown(4))).toBe('newer');
+    expect(loadTabLayoutDoc(storage, 'u1', '시트')).toMatchObject({ notice: 'newer', readOnly: true });
+    expect(saveTabLayoutDocOutcome(storage, 'u1', grown(4))).toBe('newer');
     expect(storage.getItem(KEY)).toBe(raw);
     storage.setItem(KEY, JSON.stringify({ v: 3, anything: true }));
-    expect(loadBoard(storage, 'u1', '시트')).toMatchObject({ notice: 'corrupt', readOnly: false });
+    expect(loadTabLayoutDoc(storage, 'u1', '시트')).toMatchObject({ notice: 'corrupt', readOnly: false });
   });
 
   it('E2: a v:2 value holding five panes is quarantined as corrupt and kept aside', () => {
@@ -132,7 +132,7 @@ describe('tab total and display groups are separate caps (893e)', () => {
     const storage = memoryStorage();
     const raw = JSON.stringify({ ...five, v: 2 });
     storage.setItem(KEY, raw);
-    const loaded = loadBoard(storage, 'u1', '시트');
+    const loaded = loadTabLayoutDoc(storage, 'u1', '시트');
     expect(loaded.notice).toBe('corrupt');
     expect(storage.getItem('platform:board:corrupt-backup:v2:u1')).toBe(raw);
   });
@@ -140,7 +140,7 @@ describe('tab total and display groups are separate caps (893e)', () => {
 
 describe('the drop preview rule and setTree agree (978b)', () => {
   const positions = ['left', 'right', 'top', 'bottom', 'center'] as const;
-  const shapes: Array<[string, () => Board]> = [
+  const shapes: Array<[string, () => TabLayoutDoc]> = [
     ['three groups', () => grown(3)],
     ['four groups', () => grown(4)],
     ['four groups with a two-tab group', () => { const base = grown(4); return addPane(base, sid(base)); }],

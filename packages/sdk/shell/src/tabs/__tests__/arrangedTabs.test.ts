@@ -1,9 +1,9 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupsOf } from '../../board/boardDockTree';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
-import { resetBoardSessionsForTests } from '../../board/boardSession';
+import { groupsOf } from '../layout/dockTree';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
+import { resetTabLayoutSessionsForTests } from '../layout/session';
 import { dockSheetOf, projectionOf, sameProjection, screensOf, shareOf, sheetFromLayout, showTab, sideIdsOf, startTabs, withLink, withShare, withTree, type LiveTabs } from '../liveTabs';
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
@@ -16,7 +16,7 @@ const group = (...panes: string[]): LayoutNode => ({ type: 'group', panes, activ
 const branch = (dir: 'row' | 'column', sizes: number[], ...children: LayoutNode[]): LayoutNode => ({ type: 'branch', dir, sizes, children });
 const sheet = (menus: (string | null)[], tree: LayoutNode): Sheet => ({ id: 'x', name: 'Saved', panes: menus.map((id, i) => ({ id: `p${i}`, screen: id === null ? null : screen(id), previous: null })), selectedPaneId: 'p0', tree });
 const KEY = 'platform:board:v2:u1';
-const boardOf = (saved: Sheet): Board => ({ v: 2, activeSheetId: 'x', sheets: [saved] });
+const boardOf = (saved: Sheet): TabLayoutDoc => ({ v: 2, activeSheetId: 'x', sheets: [saved] });
 /** The tab `t` opened from the layout, which is stored. */
 function opened(saved: Sheet): LiveTabs {
   localStorage.setItem(KEY, JSON.stringify(boardOf(saved)));
@@ -29,12 +29,12 @@ const save = (tabs: LiveTabs) => {
   const tab = tabOf(tabs);
   const shown = { tab: 't', screens: screensOf(tab), sideIds: sideIdsOf(tab) };
   const done = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu, registry }, { tabs, shown, last: shown }, { do: 'save' });
-  return { answer: done.answer, tabs: done.list(tabs)!, stored: (JSON.parse(localStorage.getItem(KEY)!) as Board).sheets[0] };
+  return { answer: done.answer, tabs: done.list(tabs)!, stored: (JSON.parse(localStorage.getItem(KEY)!) as TabLayoutDoc).sheets[0] };
 };
 const changed = (tabs: LiveTabs, saved: Sheet) => layoutOfTab(tabs, 't', boardOf(saved))?.changed;
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { resetBoardSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { resetTabLayoutSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
 
 describe('two screens that are no plain pair', () => {
   const kinds: [string, LayoutNode][] = [

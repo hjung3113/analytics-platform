@@ -2,9 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { activateInTree } from '../../board/boardDockTree';
-import { moveSheet, type Board, type Sheet } from '../../board/boardModel';
-import { readBoardSession, reloadBoardSession, resetBoardSessionsForTests, useBoardSession } from '../../board/boardSession';
+import { activateInTree } from '../layout/dockTree';
+import { moveSheet, type Sheet, type TabLayoutDoc } from '../layout/model';
+import { readTabLayoutSession, reloadTabLayoutSession, resetTabLayoutSessionsForTests, useTabLayoutSession } from '../layout/session';
 import { projectionOf, sheetOf, startTabs, withLink } from '../liveTabs';
 import { changeLayouts, type LayoutAction, type LayoutAnswer, type LayoutUndo } from '../savedLayouts';
 import type { TabsState } from '../tabMoves';
@@ -17,11 +17,11 @@ import { registry } from './test-support';
 const KEY = 'platform:board:v2:u1';
 const at = (menuId: string, v = '1'): PaneScreen => ({ menuId, params: {}, query: `?v=${v}` });
 const sheet = (id: string, name: string, ...screens: PaneScreen[]): Sheet => sheetOf({ screens, share: 50 }, id, name);
-const start = (): Board => ({ v: 2, activeSheetId: 'x', sheets: [sheet('x', 'Daily', at('a'), at('b')), sheet('y', 'Trend', at('c')), sheet('z', 'Week', at('d'))] });
+const start = (): TabLayoutDoc => ({ v: 2, activeSheetId: 'x', sheets: [sheet('x', 'Daily', at('a'), at('b')), sheet('y', 'Trend', at('c')), sheet('z', 'Week', at('d'))] });
 const isSheet = ({ id }: Sheet, wanted: string) => id === wanted;
-const stored = () => JSON.parse(localStorage.getItem(KEY)!) as Board;
-const x = (board: Board) => board.sheets.find(({ id }) => id === 'x');
-const onX = (change: (sheet: Sheet) => Partial<Sheet>) => (board: Board): Board => ({ ...board, sheets: board.sheets.map(one => (isSheet(one, 'x') ? { ...one, ...change(one) } : one)) });
+const stored = () => JSON.parse(localStorage.getItem(KEY)!) as TabLayoutDoc;
+const x = (board: TabLayoutDoc) => board.sheets.find(({ id }) => id === 'x');
+const onX = (change: (sheet: Sheet) => Partial<Sheet>) => (board: TabLayoutDoc): TabLayoutDoc => ({ ...board, sheets: board.sheets.map(one => (isSheet(one, 'x') ? { ...one, ...change(one) } : one)) });
 const firstPane = (change: Partial<Sheet['panes'][number]>) => onX(({ panes }) => ({ panes: panes.map((pane, i) => (i === 0 ? { ...pane, ...change } : pane)) }));
 
 /** What another window does to each field, and how the field reads. */
@@ -34,7 +34,7 @@ const FIELDS = {
   'a previous screen': [firstPane({ previous: at('e') }), board => x(board)?.panes.map(({ previous }) => previous)],
   'the arrangement': [onX(({ tree }) => ({ tree: tree.type === 'branch' ? { ...tree, dir: 'column' } : tree })), board => x(board)?.tree],
   'the selected pane': [onX(({ panes }) => ({ selectedPaneId: panes[1].id })), board => x(board)?.selectedPaneId],
-} satisfies Record<string, [(board: Board) => Board, (board: Board) => unknown]>;
+} satisfies Record<string, [(board: TabLayoutDoc) => TabLayoutDoc, (board: TabLayoutDoc) => unknown]>;
 type Field = keyof typeof FIELDS;
 
 type Outcome = 'kept' | 'own' | 'conflict' | 'changed';
@@ -59,10 +59,10 @@ const ACTIONS: Partial<Record<Name, LayoutAction>> = {
 };
 
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
-afterEach(() => { vi.restoreAllMocks(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); resetTabLayoutSessionsForTests(); vi.unstubAllGlobals(); });
 
 /** The tab shows `a` with another condition than its layout `x` has. */
-function stateOf(board: Board): TabsState {
+function stateOf(board: TabLayoutDoc): TabsState {
   const shown = { tab: 't1', screens: [at('a', '2'), at('b')] };
   return { tabs: withLink(startTabs(null, shown), 't1', { sheet: 'x', seen: projectionOf(board.sheets[0]) }), shown, last: null };
 }
@@ -79,7 +79,7 @@ const CASES = (Object.keys(OWNS) as Name[]).flatMap(name => (Object.entries(OWNS
 it.each(CASES)('$name · another window changed $field ($heard) → $outcome', ({ name, field, outcome, heard }) => {
   localStorage.setItem(KEY, JSON.stringify(start()));
   // Held by this window from here on, with the selection it has on screen.
-  const sessionHook = renderHook(() => useBoardSession('u1', 'Sheet'));
+  const sessionHook = renderHook(() => useTabLayoutSession('u1', 'Sheet'));
   let state = stateOf(start());
   let step: LayoutUndo | null = null;
   if (name.startsWith('undo ')) {
@@ -92,7 +92,7 @@ it.each(CASES)('$name · another window changed $field ($heard) → $outcome', (
   const theirs = change(stored());
   expect(read(theirs)).not.toEqual(read(stored()));
   localStorage.setItem(KEY, JSON.stringify(theirs));
-  if (heard !== 'not heard of') act(() => { reloadBoardSession('u1', 'Sheet'); });
+  if (heard !== 'not heard of') act(() => { reloadTabLayoutSession('u1', 'Sheet'); });
   const ask = () => {
     if (name !== 'move on the board') return run(state, step ? { do: 'undo', step } : ACTIONS[name]!).answer;
     act(() => { sessionHook.result.current.update(board => moveSheet(board, 'z', 0)); });
@@ -112,19 +112,19 @@ it('an undone delete goes back to its sheet where the board still is where the d
   const { undo } = run(state, { do: 'delete', id: 'x' });
   expect(stored().activeSheetId).toBe('y');
   run(state, { do: 'undo', step: undo! });
-  expect([stored().activeSheetId, readBoardSession('u1', 'Sheet').board.activeSheetId]).toEqual(['x', 'x']);
+  expect([stored().activeSheetId, readTabLayoutSession('u1', 'Sheet').doc.activeSheetId]).toEqual(['x', 'x']);
 });
 
-const write = (change: (board: Board) => Board) => { localStorage.setItem(KEY, JSON.stringify(change(stored()))); act(() => { reloadBoardSession('u1', 'Sheet'); }); };
-const hold = (board: Board) => { localStorage.setItem(KEY, JSON.stringify(board)); return renderHook(() => useBoardSession('u1', 'Sheet')); };
-const active = (id: string) => (board: Board): Board => ({ ...board, activeSheetId: id });
-const inOrder = (...ids: string[]): Board => { const board = start(); return { ...board, activeSheetId: ids[0], sheets: ids.map(id => board.sheets.find(one => isSheet(one, id))!) }; };
+const write = (change: (board: TabLayoutDoc) => TabLayoutDoc) => { localStorage.setItem(KEY, JSON.stringify(change(stored()))); act(() => { reloadTabLayoutSession('u1', 'Sheet'); }); };
+const hold = (board: TabLayoutDoc) => { localStorage.setItem(KEY, JSON.stringify(board)); return renderHook(() => useTabLayoutSession('u1', 'Sheet')); };
+const active = (id: string) => (board: TabLayoutDoc): TabLayoutDoc => ({ ...board, activeSheetId: id });
+const inOrder = (...ids: string[]): TabLayoutDoc => { const board = start(); return { ...board, activeSheetId: ids[0], sheets: ids.map(id => board.sheets.find(one => isSheet(one, id))!) }; };
 
 it('a delete moves the stored selection to the neighbour of the sheet that was selected there, and the board here stays where it is', () => {
   hold(inOrder('z', 'x', 'y'));
   write(active('x'));
   run(stateOf(start()), { do: 'delete', id: 'x' });
-  expect([stored().activeSheetId, readBoardSession('u1', 'Sheet').board.activeSheetId]).toEqual(['y', 'z']);
+  expect([stored().activeSheetId, readTabLayoutSession('u1', 'Sheet').doc.activeSheetId]).toEqual(['y', 'z']);
 });
 
 it('an undone delete leaves the sheet another window selected since, also the one this window shows', () => {
@@ -145,7 +145,7 @@ it('an undone delete brings back the pane that was selected in storage', () => {
   expect(x(stored())).toEqual(before);
 });
 
-const activatePane = (board: Board, sheetId: string, index: number): Board => ({
+const activatePane = (board: TabLayoutDoc, sheetId: string, index: number): TabLayoutDoc => ({
   ...board,
   sheets: board.sheets.map(s => {
     if (s.id !== sheetId) return s;
@@ -165,7 +165,7 @@ it('a click on another tab of a board group is no change to an undone save, and 
 
 it('a click on the board is stored, also over what another window selected', () => {
   localStorage.setItem(KEY, JSON.stringify(start()));
-  const sessionHook = renderHook(() => useBoardSession('u1', 'Sheet'));
+  const sessionHook = renderHook(() => useTabLayoutSession('u1', 'Sheet'));
   localStorage.setItem(KEY, JSON.stringify({ ...start(), activeSheetId: 'z' }));
   act(() => { sessionHook.result.current.update(board => ({ ...board, activeSheetId: 'y' })); });
   expect(stored().activeSheetId).toBe('y');

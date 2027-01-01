@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import type { Board, LayoutNode } from '../../board/boardModel';
+import type { LayoutNode, TabLayoutDoc } from '../layout/model';
 import { click, eachTabsApp, main, session, settle, start, title } from './test-support';
 
 /** A tab that needs the dock while its code is still on its way (#4523). */
@@ -14,7 +14,7 @@ it('covers the area until the dock is there, and draws no screen in a place it d
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const query = '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00';
   const panes = ['a', 'b', 'c'].map((menuId, i) => ({ id: `p${i}`, screen: { menuId, params: {}, query }, previous: null }));
-  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '셋', panes, selectedPaneId: 'p0', tree: { type: 'branch', dir: 'row', sizes: [30, 30, 40], children: panes.map(({ id }) => group(id)) } }] } satisfies Board));
+  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '셋', panes, selectedPaneId: 'p0', tree: { type: 'branch', dir: 'row', sizes: [30, 30, 40], children: panes.map(({ id }) => group(id)) } }] } satisfies TabLayoutDoc));
   await start('/mars/b?v=1');
   await click(screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ }));
   await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });

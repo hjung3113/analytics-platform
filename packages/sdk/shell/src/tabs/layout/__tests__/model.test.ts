@@ -1,28 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, addPane, asStored, freshBoard, moveSheet, newSheet, parseBoard, removeSheet, renameSheet, restoreSheet, type Board } from '../boardModel';
-import { migrateV1 } from '../boardMigrate';
+import { MAX_SHEETS, addPane, asStored, freshTabLayoutDoc, moveSheet, newSheet, parseTabLayoutDoc, removeSheet, renameSheet, restoreSheet, type TabLayoutDoc } from '../model';
+import { migrateV1 } from '../migrate';
 import { legacyBoard, legacySheet, toLegacy } from '../__fixtures__/legacyBoard';
 
 const screen = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '' });
-const appendSheet = (board: Board, name = `시트 ${board.sheets.length + 1}`): Board => {
-  const sheet = newSheet(name, new Set(board.sheets.map(s => s.id)));
-  return { ...board, activeSheetId: sheet.id, sheets: [...board.sheets, sheet] };
+const appendSheet = (doc: TabLayoutDoc, name = `시트 ${doc.sheets.length + 1}`): TabLayoutDoc => {
+  const sheet = newSheet(name, new Set(doc.sheets.map(s => s.id)));
+  return { ...doc, activeSheetId: sheet.id, sheets: [...doc.sheets, sheet] };
 };
-const two = (): Board => appendSheet(freshBoard('시트'));
-const selectedIdx = (sheet: Board['sheets'][number]) => Math.max(0, sheet.panes.findIndex(p => p.id === sheet.selectedPaneId));
+const two = (): TabLayoutDoc => appendSheet(freshTabLayoutDoc('시트'));
+const selectedIdx = (sheet: TabLayoutDoc['sheets'][number]) => Math.max(0, sheet.panes.findIndex(p => p.id === sheet.selectedPaneId));
 
-describe('parseBoard', () => {
-  const stored = (board: Board = two()) => JSON.parse(JSON.stringify(board)) as { sheets: { panes: Record<string, unknown>[]; tree: Record<string, unknown>; [key: string]: unknown }[]; [key: string]: unknown };
+describe('parseTabLayoutDoc', () => {
+  const stored = (doc: TabLayoutDoc = two()) => JSON.parse(JSON.stringify(doc)) as { sheets: { panes: Record<string, unknown>[]; tree: Record<string, unknown>; [key: string]: unknown }[]; [key: string]: unknown };
 
-  it('round-trips a board through JSON, including previous', () => {
+  it('round-trips a layout document through JSON, including previous', () => {
     const start = two();
     const grown = addPane(start, start.sheets[0].id, true, { screen: { menuId: 'a', params: { id: 'x y' }, query: '?tab=2' } });
-    const withPrevious: Board = {
+    const withPrevious: TabLayoutDoc = {
       ...grown,
       sheets: grown.sheets.map((s, i) => (i === 0 ? { ...s, panes: s.panes.map((p, j) => (j === 0 ? { ...p, screen: screen('b'), previous: screen('a') } : p)) } : s)),
     };
-    expect(parseBoard(JSON.parse(JSON.stringify(withPrevious)))).toEqual(withPrevious);
+    expect(parseTabLayoutDoc(JSON.parse(JSON.stringify(withPrevious)))).toEqual(withPrevious);
     // V1 with malformed or wrong-length `previous` migrates without it; V2 rejects malformed `previous`.
     const v1 = toLegacy(withPrevious);
     expect(migrateV1({ ...v1, activeSheetId: v1.sheets[0].id, sheets: [{ ...v1.sheets[0], previous: [{ menuId: 1 }, null] }] })?.sheets[0].panes.map(p => p.previous)).toEqual([null, null]);
@@ -43,7 +43,7 @@ describe('parseBoard', () => {
     ['query without ?', () => { const b = stored(); b.sheets[0].panes[0].screen = { menuId: 'a', params: {}, query: 'x=1' }; return b; }],
     ['bad previous', () => { const b = stored(); b.sheets[0].panes[0].previous = { menuId: 1 }; return b; }],
   ])('rejects %s', (_name, make) => {
-    expect(parseBoard(make())).toBeNull();
+    expect(parseTabLayoutDoc(make())).toBeNull();
   });
 
   const twoPanes = () => { const start = two(); return stored(addPane(start, start.sheets[0].id)); };
@@ -61,9 +61,9 @@ describe('parseBoard', () => {
     ['a pane the tree leaves out', (b: ReturnType<typeof twoPanes>) => { b.sheets[0].tree = { type: 'group', panes: [ids(b)[0]], active: ids(b)[0] }; }],
   ])('rejects a tree with %s', (_name, damage) => {
     const board = twoPanes();
-    expect(parseBoard(board)).not.toBeNull();
+    expect(parseTabLayoutDoc(board)).not.toBeNull();
     damage(board);
-    expect(parseBoard(board)).toBeNull();
+    expect(parseTabLayoutDoc(board)).toBeNull();
   });
 
   it('accepts any valid tree shape, three panes included, and a selection that is not the active tab', () => {
@@ -71,25 +71,25 @@ describe('parseBoard', () => {
     const [first, second] = ids(board);
     board.sheets[0].tree = { type: 'group', panes: [first, second], active: first };
     board.sheets[0].selectedPaneId = second;
-    expect(parseBoard(board)).not.toBeNull();
+    expect(parseTabLayoutDoc(board)).not.toBeNull();
     board.sheets[0].panes.push({ id: 'third', screen: null, previous: null });
     board.sheets[0].tree = { type: 'branch', dir: 'row', sizes: [40, 60], children: [{ type: 'group', panes: [first, 'third'], active: first }, { type: 'group', panes: [second], active: second }] };
-    expect(parseBoard(board)).not.toBeNull();
+    expect(parseTabLayoutDoc(board)).not.toBeNull();
   });
 
   it('drops an unreadable gridMemory entry without rejecting the board', () => {
     const board = twoPanes();
     board.sheets[0].gridMemory = { '2x2': { columns: [20, 20], rows: [[50, 50], [50, 50]], collapsed: [] }, '1x2': { columns: [70, 30], rows: [[100], [100]], collapsed: [] }, bogus: 1 };
-    expect(parseBoard(board)?.sheets[0].gridMemory).toEqual({ '1x2': { columns: [70, 30], rows: [[100], [100]], collapsed: [] } });
+    expect(parseTabLayoutDoc(board)?.sheets[0].gridMemory).toEqual({ '1x2': { columns: [70, 30], rows: [[100], [100]], collapsed: [] } });
   });
 
   it('rejects duplicate sheet ids and more than 20 sheets', () => {
-    const board = freshBoard('시트');
-    expect(parseBoard({ ...board, sheets: [board.sheets[0], board.sheets[0]] })).toBeNull();
+    const board = freshTabLayoutDoc('시트');
+    expect(parseTabLayoutDoc({ ...board, sheets: [board.sheets[0], board.sheets[0]] })).toBeNull();
     let full = board;
     for (let i = 1; i < MAX_SHEETS; i++) full = appendSheet(full);
-    expect(parseBoard(full)).not.toBeNull();
-    expect(parseBoard({ ...full, sheets: [...full.sheets, { ...full.sheets[0], id: 'extra' }] })).toBeNull();
+    expect(parseTabLayoutDoc(full)).not.toBeNull();
+    expect(parseTabLayoutDoc({ ...full, sheets: [...full.sheets, { ...full.sheets[0], id: 'extra' }] })).toBeNull();
   });
 });
 
@@ -104,14 +104,14 @@ describe('sheets', () => {
   });
 
   it('removing the last sheet leaves one empty sheet; undo brings the old one back and drops the untouched blank', () => {
-    const base = freshBoard('시트');
-    const board: Board = { ...base, sheets: [{ ...base.sheets[0], panes: [{ ...base.sheets[0].panes[0], screen: screen('a') }] }] };
+    const base = freshTabLayoutDoc('시트');
+    const board: TabLayoutDoc = { ...base, sheets: [{ ...base.sheets[0], panes: [{ ...base.sheets[0].panes[0], screen: screen('a') }] }] };
     const only = board.sheets[0];
     const result = removeSheet(board, only.id, '시트')!;
-    expect(result.board.sheets).toHaveLength(1);
-    expect(result.board.sheets[0].id).not.toBe(only.id);
-    expect(result.board.sheets[0].panes.map(p => p.screen)).toEqual([null]);
-    const restored = restoreSheet(result.board, result.removed)!;
+    expect(result.doc.sheets).toHaveLength(1);
+    expect(result.doc.sheets[0].id).not.toBe(only.id);
+    expect(result.doc.sheets[0].panes.map(p => p.screen)).toEqual([null]);
+    const restored = restoreSheet(result.doc, result.removed)!;
     expect(restored.sheets.map(s => s.id)).toEqual([only.id]);
     expect(restored.activeSheetId).toBe(only.id);
   });
@@ -120,29 +120,29 @@ describe('sheets', () => {
     const board = two();
     const [a, b] = board.sheets;
     const result = removeSheet(board, a.id, '시트')!;
-    const edited = renameSheet(result.board, b.id, '다른 이름');
+    const edited = renameSheet(result.doc, b.id, '다른 이름');
     const restored = restoreSheet(edited, result.removed)!;
     expect(restored.sheets.map(s => s.name)).toEqual(['시트 1', '다른 이름']);
   });
 
   it('undo of deleting the last sheet restores nothing once the replacement sheet was renamed or edited', () => {
-    const board = freshBoard('시트');
+    const board = freshTabLayoutDoc('시트');
     const result = removeSheet(board, board.sheets[0].id, '시트')!;
-    const blank = result.board.sheets[0];
-    expect(restoreSheet(renameSheet(result.board, blank.id, '새 비교'), result.removed)).toBeNull();
-    expect(restoreSheet(addPane(result.board, blank.id), result.removed)).toBeNull();
+    const blank = result.doc.sheets[0];
+    expect(restoreSheet(renameSheet(result.doc, blank.id, '새 비교'), result.removed)).toBeNull();
+    expect(restoreSheet(addPane(result.doc, blank.id), result.removed)).toBeNull();
   });
 
   it('undo of a delete never writes a 21st sheet (20 → delete → add → undo)', () => {
-    let board = freshBoard('시트');
+    let board = freshTabLayoutDoc('시트');
     for (let i = 1; i < MAX_SHEETS; i++) board = appendSheet(board);
     const result = removeSheet(board, board.sheets[3].id, '시트')!;
-    const refilled = appendSheet(result.board);
+    const refilled = appendSheet(result.doc);
     expect(refilled.sheets).toHaveLength(MAX_SHEETS);
     expect(restoreSheet(refilled, result.removed)).toBeNull();
-    const restored = restoreSheet(result.board, result.removed)!;
+    const restored = restoreSheet(result.doc, result.removed)!;
     expect(restored.sheets).toHaveLength(MAX_SHEETS);
-    expect(parseBoard(JSON.parse(JSON.stringify(restored)))).not.toBeNull();
+    expect(parseTabLayoutDoc(JSON.parse(JSON.stringify(restored)))).not.toBeNull();
   });
 });
 
@@ -157,7 +157,7 @@ describe('asStored', () => {
     expect(asStored(grown).sheets.map(selectedIdx)).toEqual([3, 0]);
   });
   it('puts a selection that is no pane of its sheet on the first pane, and one off its group\'s active tab on that tab', () => {
-    const seed = freshBoard('시트');
+    const seed = freshTabLayoutDoc('시트');
     const start = addPane(seed, seed.sheets[0].id);
     const sheet = start.sheets[0];
     const stale = { ...start, sheets: [{ ...sheet, selectedPaneId: 'gone' }] };
@@ -166,7 +166,7 @@ describe('asStored', () => {
     expect(asStored(offTab).sheets[0].selectedPaneId).toBe(sheet.panes[0].id);
   });
   it('puts a broken selection on the first pane even when another tab of its group is in front', () => {
-    const seed = freshBoard('시트');
+    const seed = freshTabLayoutDoc('시트');
     const start = addPane(seed, seed.sheets[0].id);
     const sheet = start.sheets[0];
     const behind = { ...start, sheets: [{ ...sheet, selectedPaneId: 'gone', tree: { type: 'group' as const, panes: sheet.panes.map(p => p.id), active: sheet.panes[1].id } }] };

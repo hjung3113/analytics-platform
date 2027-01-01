@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testScreen, testSession, testSpace } from '@ap/kernel/testing';
-import { AppSidebar } from '../../frame/AppSidebar';
-import { loadBoard } from '../boardStore';
-import { legacyBoard as boardOf, legacySheet as sheet, v2Board, V2_KEY } from '../__fixtures__/legacyBoard';
+import { AppSidebar } from '../../../frame/AppSidebar';
+import { loadTabLayoutDoc } from '../store';
+import { legacyBoard as boardOf, legacySheet as sheet, v2Doc, V2_KEY } from '../__fixtures__/legacyBoard';
 
 // #1702 (host-entry-contract §7): stored items of a menu the registry no longer lists are kept and never throw.
-// `loadBoard` preserves a stored cell of an absent menu without writing anything back; the sidebar hides a stored recent visit of an absent menu.
+// `loadTabLayoutDoc` preserves a stored cell of an absent menu without writing anything back; the sidebar hides a stored recent visit of an absent menu.
 
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const apply = { ...noContext, time: 'apply' as const };
@@ -38,14 +38,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-describe('a stored board cell of a menu missing from the registry (#1702)', () => {
-  it('loadBoard returns the cell and writes nothing', () => {
-    const stored = v2Board(boardOf([sheet('a', { panes: [ghost] })]));
+describe('a stored tab layout cell of a menu missing from the registry (#1702)', () => {
+  it('loadTabLayoutDoc returns the cell and writes nothing', () => {
+    const stored = v2Doc(boardOf([sheet('a', { panes: [ghost] })]));
     const raw = JSON.stringify(stored);
     const storage = memoryStorage();
     storage.setItem(V2_KEY, raw);
-    const loaded = loadBoard(storage, 'u1', '시트');
-    expect(loaded.board.sheets[0]!.panes.map(p => p.screen)).toEqual([ghost]);
+    const loaded = loadTabLayoutDoc(storage, 'u1', '시트');
+    expect(loaded.doc.sheets[0]!.panes.map(p => p.screen)).toEqual([ghost]);
     expect(loaded.notice).toBe(null);
     expect(loaded.readOnly).toBe(false);
     // Reading the stored value back: byte-identical, and no other key appeared.

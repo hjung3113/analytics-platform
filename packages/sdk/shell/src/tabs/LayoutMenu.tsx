@@ -3,7 +3,7 @@ import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncE
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, useMainTab, type TabNote } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
-import { boardText } from '../board/text';
+import { layoutStorageText } from './layout/text';
 import { SHELL_MESSAGES } from '../messages';
 import { FOCUS_RING, RAIL_BUTTON } from './railButton';
 import type { TabName } from './tabNames';
@@ -234,7 +234,7 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   const left = [viewOpen && text.viewOpen(alone), made && (canSaveView ? text.panelsMain : text.panelsMainNoViews)(alone), madeBeside && text.panelsSide, unapplied && text.unappliedMain(alone), unappliedBeside && text.unappliedSide].filter(line => line !== false);
   return <div id={id} className="grid gap-1.5 text-caption text-text-secondary">
     <p>{screens > 2 ? text.storesMany(screens) : screens > 1 ? text.storesTwo : text.storesOne}</p>
-    <p>{boardText(lang).browserOnly}</p>
+    <p>{layoutStorageText(lang).browserOnly}</p>
     {left.map(line => <p key={line} data-not-stored className="flex gap-1.5 text-text-primary"><AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-accent-warn" aria-hidden />{line}</p>)}
   </div>;
 }

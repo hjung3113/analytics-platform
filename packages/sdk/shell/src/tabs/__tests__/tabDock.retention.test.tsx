@@ -8,7 +8,7 @@ import { PlatformPage } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, usePlatformQuery } from '@ap/kernel';
 import type { PaneScreen } from '@ap/kernel/host';
 import { testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 import { eachTabsApp, session, settle } from './test-support';
@@ -74,7 +74,7 @@ describe('tab dock retention and permission revocation (C9)', () => {
       },
     });
     const saved = layout(['a', 'b', 'c'], row([40, 60], group('p0'), group('p1', 'p2')));
-    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [saved] } satisfies Board));
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [saved] } satisfies TabLayoutDoc));
     window.history.replaceState(null, '', '/board?sheet=s1');
     render(
       <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={reg} mainTabs>
@@ -137,7 +137,7 @@ describe('tab dock retention and permission revocation (C9)', () => {
       },
     });
     const saved = layout(['a', 'b', 'secret'], row([40, 60], group('p0'), group('p1', 'p2')));
-    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [saved] } satisfies Board));
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [saved] } satisfies TabLayoutDoc));
     window.history.replaceState(null, '', '/board?sheet=s1');
     render(
       <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={reg} mainTabs>

@@ -15,6 +15,6 @@ const EN: typeof KO = {
   storageCorrupt: 'The saved layouts could not be read, so a fresh start was used. The original value was kept aside.',
 };
 
-const BOARD_TEXT = { ko: KO, en: EN } as const;
-export type BoardText = typeof KO;
-export const boardText = (lang: Lang): BoardText => BOARD_TEXT[lang];
+const LAYOUT_STORAGE_TEXT = { ko: KO, en: EN } as const;
+export type LayoutStorageText = typeof KO;
+export const layoutStorageText = (lang: Lang): LayoutStorageText => LAYOUT_STORAGE_TEXT[lang];

@@ -1,7 +1,7 @@
 import { formatExactPeriod, formatPeriod, parseQuery } from '@ap/contracts';
 import type { Lang, MenuEntry, Registry } from '@ap/kernel';
 import { drillPlace } from '@ap/kernel/host';
-import type { Sheet } from '../board/boardModel';
+import type { Sheet } from './layout/model';
 import { screensOf } from './liveTabs';
 
 /**

@@ -1,8 +1,8 @@
 import { isValidDockTree, removePanel } from '@ap/components/dock';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { cellOf, sideIdsOver, type PaneScreen } from '@ap/kernel/host';
-import { addPane, boardVersionFor, cleanTree, closePane, MAX_GROUPS, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
-import { fromDockTree, groupsOf, reconcileSelection, toDockTree } from '../board/boardDockTree';
+import { addPane, cleanTree, closePane, layoutVersionFor, MAX_GROUPS, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setTree, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet, type TabLayoutDoc } from './layout/model';
+import { fromDockTree, groupsOf, reconcileSelection, toDockTree } from './layout/dockTree';
 import { MAIN_PANE } from '../frame/sideSplit';
 import { setKeyOf, type PanePlaces } from './menuPick';
 
@@ -19,7 +19,7 @@ export { setKeyOf };
  * when that has none.
  * `links` name the saved layouts of open and closed tabs. They stand beside the sheets, which only follow the entry.
  */
-export type LiveTabs = { board: Board; closed: readonly ClosedTab[]; links?: readonly LayoutLink[] };
+export type LiveTabs = { board: TabLayoutDoc; closed: readonly ClosedTab[]; links?: readonly LayoutLink[] };
 /** The last tabs closed, newest first, each with the place it had. */
 export type ClosedTab = Pick<RemovedSheet, 'sheet' | 'index'>;
 /** A sheet's layout tree as a saved layout compares it: shown pane indices in tree order, sizes rounded to 0.1%, no empty panes or active tabs. */
@@ -43,11 +43,11 @@ export const MAX_ARRANGEMENTS = 10;
 
 export const sideIdsOf = ({ panes }: Sheet): string[] => panes.slice(1).flatMap(({ id, screen }) => (screen ? [id] : []));
 export const screensOf = (sheet: Sheet): PaneScreen[] => sheet.panes.flatMap(({ screen }) => screen ?? []);
-const stamped = (board: Board): Board => {
-  const v = boardVersionFor(board.sheets);
+const stamped = (board: TabLayoutDoc): TabLayoutDoc => {
+  const v = layoutVersionFor(board.sheets);
   return board.v === v ? board : { ...board, v };
 };
-export const onTabs = (tabs: LiveTabs, change: (board: Board) => Board): LiveTabs => {
+export const onTabs = (tabs: LiveTabs, change: (board: TabLayoutDoc) => TabLayoutDoc): LiveTabs => {
   const board = stamped(change(tabs.board));
   return board === tabs.board ? tabs : { ...tabs, board };
 };
@@ -73,7 +73,7 @@ const renamePane = (sheet: Sheet, from: string, to: string): Sheet => ({
 export function pruneEmpty(sheet: Sheet): Sheet | null {
   if (sheet.panes.every(({ screen }) => screen === null)) return null;
   if (sheet.panes.every(({ screen }) => screen !== null)) return sheet;
-  let board: Board = { v: boardVersionFor([sheet]), activeSheetId: sheet.id, sheets: [sheet] };
+  let board: TabLayoutDoc = { v: layoutVersionFor([sheet]), activeSheetId: sheet.id, sheets: [sheet] };
   for (;;) {
     const empty = board.sheets[0].panes.findIndex(({ screen }) => screen === null);
     if (empty === -1) return board.sheets[0];
@@ -136,7 +136,7 @@ function projectTree(tree: LayoutNode, firstId: string, sideIds: readonly string
 }
 
 /** The sheet showing `screens`, itself when it does already. Without ids the side screens are the ones shown before, in their order. */
-function withScreens(board: Board, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[], first?: string): Board {
+function withScreens(board: TabLayoutDoc, id: string, screens: readonly PaneScreen[], rawSideIds?: readonly string[], first?: string): TabLayoutDoc {
   const shown = screens.slice(0, MAX_SCREENS);
   const found = board.sheets.find(sheet => sheet.id === id);
   if (!found) return board;
@@ -218,7 +218,7 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
         tree = copyTree(before.tree);
         for (const closedId of removed) tree = fromDockTree(removePanel(toDockTree(tree), closedId));
       }
-      let tmp: Board = { v: boardVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
+      let tmp: TabLayoutDoc = { v: layoutVersionFor([before]), activeSheetId: id, sheets: [reconcileSelection({ ...before, panes: keptPanes, selectedPaneId, tree })] };
       for (const addedId of reset ? added.filter(paneId => paneId !== firstId) : added) {
         tmp = addPane(tmp, id, false, { id: addedId, screen: shown[nextIds.indexOf(addedId)], inLargest: true });
       }
@@ -330,7 +330,7 @@ export function withLink(tabs: LiveTabs, tab: string, link: Omit<LayoutLink, 'ta
   const taken = link && tabs.board.sheets.some(({ id }) => id === tab) && openLinkTo(others, link.sheet);
   return link && !taken ? keepLinks(others, [...others.links ?? [], { ...link, tab }]) : others;
 }
-const sameSheets = (a: Board, b: Board) => a.activeSheetId === b.activeSheetId && a.sheets.length === b.sheets.length && a.sheets.every((sheet, i) => sheet === b.sheets[i]);
+const sameSheets = (a: TabLayoutDoc, b: TabLayoutDoc) => a.activeSheetId === b.activeSheetId && a.sheets.length === b.sheets.length && a.sheets.every((sheet, i) => sheet === b.sheets[i]);
 
 /**
  * The list once the entry shows `shown`: its tab is the active one with those screens. A closed tab comes back to its place, an unknown one
@@ -346,7 +346,7 @@ export function showTab(tabs: LiveTabs, { tab, screens, sideIds, first }: ShownT
   const back = returnTab(tabs, tab);
   const { sheets } = back.board;
   const open = back === tabs ? [...sheets, blankTab(tab)] : sheets;
-  return { ...back, board: withScreens({ ...board, v: boardVersionFor(open), activeSheetId: tab, sheets: open }, tab, screens, sideIds, first) };
+  return { ...back, board: withScreens({ ...board, v: layoutVersionFor(open), activeSheetId: tab, sheets: open }, tab, screens, sideIds, first) };
 }
 
 /** A closed tab put back in its place without showing it; the same list for an id that is not closed. It has no layout any more that another open tab has by now. */
@@ -355,7 +355,7 @@ export function returnTab(tabs: LiveTabs, id: string): LiveTabs {
   if (!back) return tabs;
   const at = Math.min(back.index, tabs.board.sheets.length);
   const sheets = [...tabs.board.sheets.slice(0, at), back.sheet, ...tabs.board.sheets.slice(at)];
-  const open = { board: { ...tabs.board, v: boardVersionFor(sheets), sheets }, closed: tabs.closed.filter(one => one !== back) };
+  const open = { board: { ...tabs.board, v: layoutVersionFor(sheets), sheets }, closed: tabs.closed.filter(one => one !== back) };
   return withLink(keepLinks(open, tabs.links), id, linkOf(tabs, id) ?? null);
 }
 
@@ -365,7 +365,7 @@ export function returnTab(tabs: LiveTabs, id: string): LiveTabs {
  * the tab's remembered pair ratio (`gridMemory['1x2']`). Gesture reports set `knownSet` so an evicted set cannot come back. They can
  * reach a remembered set even after the first screen changes.
  */
-function applyTree(board: Board, id: string, tree: LayoutNode, knownSet = false): Board {
+function applyTree(board: TabLayoutDoc, id: string, tree: LayoutNode, knownSet = false): TabLayoutDoc {
   const sheet = board.sheets.find(one => one.id === id);
   if (!sheet) return board;
   const firstId = sheet.panes[0].id;
@@ -437,7 +437,7 @@ export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode, knownSet 
 export function startTabs(held: LiveTabs | null, shown: ShownTab): LiveTabs {
   const sheet = held?.board.sheets.find(({ id }) => id === shown.tab) ?? held?.closed.find(one => one.sheet.id === shown.tab)?.sheet ?? blankTab(shown.tab);
   const closed = held?.closed.filter(one => one.sheet.id !== shown.tab) ?? [];
-  return showTab(keepLinks({ board: { v: boardVersionFor([sheet]), activeSheetId: sheet.id, sheets: [sheet] }, closed }, held?.links), shown);
+  return showTab(keepLinks({ board: { v: layoutVersionFor([sheet]), activeSheetId: sheet.id, sheets: [sheet] }, closed }, held?.links), shown);
 }
 
 /** Closes a tab and gives its neighbour, the one to show if the entry shows the closed one; null for the last tab, which stays, and for one that is not open. */
@@ -445,6 +445,6 @@ export function closeTab(tabs: LiveTabs, id: string): { tabs: LiveTabs; next: Sh
   if (tabs.board.sheets.length < 2) return null;
   const result = removeSheet(tabs.board, id, '');
   if (!result) return null;
-  const { board, removed: { sheet, index } } = result;
+  const { doc: board, removed: { sheet, index } } = result;
   return { tabs: keepLinks({ board: stamped(board), closed: [{ sheet, index }, ...tabs.closed].slice(0, MAX_CLOSED) }, tabs.links), next: board.sheets[Math.min(index, board.sheets.length - 1)] };
 }

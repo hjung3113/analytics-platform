@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
 
 const at = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00' });
 function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
@@ -48,14 +48,14 @@ describe('deferred /board redirect ownership (C3)', () => {
     vi.doUnmock('../WindowTabs');
   });
 
-  const writeBoard = (sheets: Sheet[], activeSheetId = sheets[0].id, userId = shell.session.user.id) => {
+  const writeTabLayoutDoc = (sheets: Sheet[], activeSheetId = sheets[0].id, userId = shell.session.user.id) => {
     const key = `platform:board:v2:${userId}`;
-    localStorage.setItem(key, JSON.stringify({ v: 2, activeSheetId, sheets } satisfies Board));
+    localStorage.setItem(key, JSON.stringify({ v: 2, activeSheetId, sheets } satisfies TabLayoutDoc));
   };
 
   it('does nothing when the tabs chunk resolves after the person left /board', async () => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/board?sheet=s1');
     shell.mount();
     await shell.settle();
@@ -71,7 +71,7 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it('does nothing when the tabs chunk rejects after the person left /board', async () => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/board?sheet=s1');
     shell.mount();
     await shell.settle();
@@ -86,7 +86,7 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it('redirects cleanly on re-entry to the same /board?sheet= address after leaving', async () => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/board?sheet=s1');
     shell.mount();
     await shell.settle();
@@ -105,7 +105,7 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it.each(['open', 'fail'] as const)('does not override a palette pick in the same turn when the tabs chunk %s', async outcome => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/board?sheet=s1');
     shell.mount();
     await shell.settle();
@@ -121,7 +121,7 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it.each(['open', 'fail'] as const)('does not override a link navigation accepted in the same turn as chunk %s', async outcome => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/board?sheet=s1');
     shell.mount();
     await shell.settle();
@@ -143,7 +143,7 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it.each(['open', 'fail'] as const)('does not override Back accepted in the same turn as chunk %s', async outcome => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1');
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1');
     window.history.replaceState(null, '', '/mars/a?v=1');
     shell.mount();
     await waitFor(() => { expect(shell.title()).toBe('메뉴 a'); });
@@ -169,8 +169,8 @@ describe('deferred /board redirect ownership (C3)', () => {
 
   it('retires the first person arrival on person change and redirects for the new person', async () => {
     await setUpHeldList();
-    writeBoard([sheet('s1', '저장됨', at('b'))], 's1', shell.session.user.id);
-    writeBoard([sheet('s1', '다른사람', at('c'))], 's1', shell.otherPerson.user.id);
+    writeTabLayoutDoc([sheet('s1', '저장됨', at('b'))], 's1', shell.session.user.id);
+    writeTabLayoutDoc([sheet('s1', '다른사람', at('c'))], 's1', shell.otherPerson.user.id);
     window.history.replaceState(null, '', '/board?sheet=s1');
     const view = shell.mount();
     await shell.settle();

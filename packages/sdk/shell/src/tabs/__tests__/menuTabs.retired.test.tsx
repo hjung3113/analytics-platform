@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
-import { resetBoardSessionsForTests } from '../../board/boardSession';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
+import { resetTabLayoutSessionsForTests } from '../layout/session';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
 import { beside, card, cards, click, eachTabsApp, go, host, main, mount, names, open, reported, session, settle, start, title } from './test-support';
 
@@ -20,11 +20,11 @@ function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
   return { id, name, panes, selectedPaneId: 'p0', tree: groups.length === 1 ? groups[0] : { type: 'branch', dir: 'row', sizes: groups.map(() => 100 / groups.length), children: groups } };
 }
 const writeBoard = (...sheets: Sheet[]) => {
-  const raw = JSON.stringify({ v: 2, activeSheetId: sheets[0].id, sheets } satisfies Board);
+  const raw = JSON.stringify({ v: 2, activeSheetId: sheets[0].id, sheets } satisfies TabLayoutDoc);
   localStorage.setItem(BOARD_KEY, raw);
   return raw;
 };
-const readBoard = () => JSON.parse(localStorage.getItem(BOARD_KEY)!) as Board;
+const readBoard = () => JSON.parse(localStorage.getItem(BOARD_KEY)!) as TabLayoutDoc;
 
 const trigger = () => screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ });
 const panel = () => screen.queryByRole('dialog', { name: '탭 배치 저장 및 열기' });
@@ -123,11 +123,11 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     await start('/mars/a?v=1');
     await open('b');
     await click(card('메뉴 a'));
-    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+    cleanup(); resetLiveTabsForTests(); resetTabLayoutSessionsForTests();
 
     const savedScreen = at('old-c');
     const rawBoard = writeBoard(sheet('s1', '연결 배치', savedScreen));
-    const live = JSON.parse(sessionStorage.getItem(TABS_KEY)!) as { v: number; board: Board; closed: unknown[]; links?: unknown[] };
+    const live = JSON.parse(sessionStorage.getItem(TABS_KEY)!) as { v: number; board: TabLayoutDoc; closed: unknown[]; links?: unknown[] };
     const [tab1, tab2] = live.board.sheets;
     const retiredTab2: Sheet = { ...tab2!, panes: [{ id: 'p0', screen: savedScreen, previous: null }], selectedPaneId: 'p0', tree: { type: 'group', panes: ['p0'], active: 'p0' } };
     sessionStorage.setItem(TABS_KEY, JSON.stringify({
@@ -175,9 +175,9 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     await start('/mars/a?v=1');
     await open('b');
     await click(card('메뉴 a'));
-    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+    cleanup(); resetLiveTabsForTests(); resetTabLayoutSessionsForTests();
 
-    const live = JSON.parse(sessionStorage.getItem(TABS_KEY)!) as { v: number; board: Board; closed: unknown[] };
+    const live = JSON.parse(sessionStorage.getItem(TABS_KEY)!) as { v: number; board: TabLayoutDoc; closed: unknown[] };
     const [tab1, tab2] = live.board.sheets;
     const withRetiredSide = sheet(tab2!.id, '', at('a'), at('old-c'));
     const closedTab = sheet('t3', '', at('old-b'));
@@ -234,7 +234,7 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     await start('/mars/a?v=1');
     await open('b');
     await beside('c');
-    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+    cleanup(); resetLiveTabsForTests(); resetTabLayoutSessionsForTests();
 
     const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
     window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
@@ -258,7 +258,7 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
   it('restores a retired side screen present only in history.state with no stored list, without rewriting history on read', async () => {
     await start('/mars/a?v=1');
     await beside('c');
-    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+    cleanup(); resetLiveTabsForTests(); resetTabLayoutSessionsForTests();
 
     const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
     window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);
@@ -305,7 +305,7 @@ describe('saved layouts follow a retired menu to its successor (#4523)', () => {
     await start('/mars/a?v=1');
     await open('b');
     await beside('c');
-    cleanup(); resetLiveTabsForTests(); resetBoardSessionsForTests();
+    cleanup(); resetLiveTabsForTests(); resetTabLayoutSessionsForTests();
 
     const retiredState = JSON.parse(JSON.stringify(window.history.state).replaceAll('"menuId":"c"', '"menuId":"old-c"')) as unknown;
     window.history.replaceState(retiredState, '', window.location.pathname + window.location.search);

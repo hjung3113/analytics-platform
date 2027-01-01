@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet, TabLayoutDoc } from '../layout/model';
 import { card, cards, click, eachTabsApp, go, host, main, names, open, row, session, settle, start, title } from './test-support';
 
 /** «탭 배치» on the assembled shell (#4523): what a save writes and says, how a layout opens, what a card shows of its layout, and where focus is after each. */
@@ -15,8 +15,8 @@ function sheet(id: string, name: string, ...screens: PaneScreen[]): Sheet {
   const groups = panes.map((pane): LayoutNode => ({ type: 'group', panes: [pane.id], active: pane.id }));
   return { id, name, panes, selectedPaneId: 'p0', tree: groups.length === 1 ? groups[0] : { type: 'branch', dir: 'row', sizes: groups.map(() => 100 / groups.length), children: groups } };
 }
-const write = (...sheets: Sheet[]) => { localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: sheets[0].id, sheets } satisfies Board)); };
-const board = () => JSON.parse(localStorage.getItem(KEY) ?? '{"sheets":[]}') as Board;
+const write = (...sheets: Sheet[]) => { localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: sheets[0].id, sheets } satisfies TabLayoutDoc)); };
+const board = () => JSON.parse(localStorage.getItem(KEY) ?? '{"sheets":[]}') as TabLayoutDoc;
 /** The stored layouts: name and menus. */
 const saved = () => board().sheets.filter(one => one.panes.some(pane => pane.screen)).map(one => `${one.name}: ${one.panes.map(pane => pane.screen?.menuId).join('+')}`);
 /** Another window writes it. The event tells this one, as a browser does; without `told` it is still on its way. */

@@ -1,11 +1,11 @@
 import { useMemo, useRef, useLayoutEffect, useState, type RefObject } from 'react';
 import { UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
-import { boardWithSuccessors, hasAddress } from '../board/boardMenus';
-import { MAX_SHEETS, type Board } from '../board/boardModel';
-import { reloadBoardSession, useBoardSession } from '../board/boardSession';
-import type { StorageNotice } from '../board/boardStore';
-import { boardText } from '../board/text';
+import { hasAddress, layoutWithSuccessors } from './layout/menus';
+import { MAX_SHEETS, type TabLayoutDoc } from './layout/model';
+import { reloadTabLayoutSession, useTabLayoutSession } from './layout/session';
+import type { StorageNotice } from './layout/store';
+import { layoutStorageText } from './layout/text';
 import { useForPerson } from './forPerson';
 import { projectionOf, type LiveTabs, type ShownTab } from './liveTabs';
 import { changeLayouts, layoutList, layoutOfTab, readSavedBoard, readSavedBoardOutcome, unusedName, type LayoutAction, type LayoutAnswer, type LayoutItem, type LayoutUndo } from './savedLayouts';
@@ -33,10 +33,10 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
   const { userId, registry, canOpen, toast } = useHostPlatformSelector(({ user, registry, canOpen, toast }) => ({ userId: user.id, registry, canOpen, toast }), 'shallow');
   const { lang, tx } = useI18n();
   const { layouts: text, undo: undoLabel, unknown, denied } = tabsText(lang);
-  const boardWords = boardText(lang);
-  const prefix = boardWords.sheetPrefix;
-  const { board: stored, storageNotice, unreadable } = useBoardSession(userId, prefix);
-  const board = useMemo(() => boardWithSuccessors(registry, stored), [registry, stored]);
+  const layoutWords = layoutStorageText(lang);
+  const prefix = layoutWords.sheetPrefix;
+  const { doc: stored, storageNotice, unreadable } = useTabLayoutSession(userId, prefix);
+  const board = useMemo(() => layoutWithSuccessors(registry, stored), [registry, stored]);
   const forPerson = useForPerson();
 
   const [copies] = useState(() => new Map<string, number>());
@@ -55,11 +55,11 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     });
   }, [registry, board, tabs, copies, words, canOpen]);
 
-  const reload = () => { reloadBoardSession(userId, prefix); };
+  const reload = () => { reloadTabLayoutSession(userId, prefix); };
   const messageOf = (answer: LayoutRefusal['answer'], of: keyof typeof text.failed): string => {
     switch (answer) {
       case 'failed': return text.failed[of];
-      case 'newer': return boardWords.storageNewer;
+      case 'newer': return layoutWords.storageNewer;
       case 'full': return text.full(MAX_SHEETS);
       case 'needs-name': return text.needsName;
       case 'removed': return text.removedScreen;
@@ -89,7 +89,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
   };
 
   const storageNoticeText = (isUnreadable: boolean, noticeKind: StorageNotice | null, hasRows: boolean) =>
-    (isUnreadable ? text.unreadable : noticeKind === 'newer' ? boardWords.storageNewer : noticeKind === 'corrupt' && !hasRows ? boardWords.storageCorrupt : null);
+    (isUnreadable ? text.unreadable : noticeKind === 'newer' ? layoutWords.storageNewer : noticeKind === 'corrupt' && !hasRows ? layoutWords.storageCorrupt : null);
 
   return {
     rows, marks,
@@ -114,15 +114,15 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
       if (done) say(text.removed(step?.of === 'delete' ? step.removed.sheet.name : name), step);
       return refusal;
     },
-    /** The Board as it is stored now with its storage notice, with retired menu ids resolved to successors. */
-    readBoard: (): { board: Board; notice: string | null } => {
+    /** The saved tab layouts as stored now with their storage notice, with retired menu ids resolved to successors. */
+    readBoard: (): { board: TabLayoutDoc; notice: string | null } => {
       reload();
       const read = readSavedBoardOutcome(userId, prefix, registry);
       const hasRows = read.board.sheets.some(sheet => projectionOf(sheet).screens.length > 0);
       return { board: read.board, notice: storageNoticeText(read.unreadable, read.storageNotice, hasRows) };
     },
-    /** The Board as it is stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
-    boardWith: (id: string): Board | null => {
+    /** The saved tab layouts as stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
+    docWithSheet: (id: string): TabLayoutDoc | null => {
       reload();
       const now = readSavedBoard(userId, prefix, registry);
       if (now.sheets.some(sheet => sheet.id === id)) return now;

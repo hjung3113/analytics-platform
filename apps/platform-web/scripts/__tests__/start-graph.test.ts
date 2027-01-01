@@ -89,9 +89,9 @@ describe('findStartOffenders (#4380)', () => {
     ['saved views', '/repo/packages/sdk/shell/src/saved-view/text.ts'],
     ['saved views', '/repo/packages/sdk/components/src/saved-view/text.ts'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/moduleText.ts'],
-    ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
-    ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
-    ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
+    ['tab layout text', '/repo/packages/sdk/shell/src/tabs/layout/text.ts'],
+    ['tab layout storage', '/repo/packages/sdk/shell/src/tabs/layout/model.ts'],
+    ['tab layout storage', '/repo/packages/sdk/shell/src/tabs/layout/session.ts'],
     // #4924: response schemas load beside the read that needs them.
     ['zod', '/repo/node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js'],
     // #4648: the words only the table and the upload code read load with that code.
@@ -135,7 +135,7 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/components/src/archetypes/pageHost.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/archetypes/HeaderOverflowItem.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
-      { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/tabs/layout/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/settings/windowText.ts', renderedBytes: 1 },

@@ -6,7 +6,7 @@ import { I18nProvider, PlatformProvider, createRegistry, useSessionDraft, useUns
 import { useHostPlatform, useLeaveRequest, useMainTab, useScreenIdentity, type LeaveRequest } from '@ap/kernel/host';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
-import { readBoardSession } from '../../board/boardSession';
+import { readTabLayoutSession } from '../../tabs/layout/session';
 import { RouteOutlet } from '../RouteOutlet';
 
 const noFeatures = { export: false, savedView: false, annotate: false, compare: false };
@@ -132,7 +132,7 @@ describe('two tabs on the main screen (#4523)', () => {
     await back();
     expect(stampedTab()).toBe(live);
     expect(localStorage.getItem(boardKey)).toBe(saved);
-    expect(readBoardSession(session.user.id, 'Sheet').board).toEqual(JSON.parse(saved));
+    expect(readTabLayoutSession(session.user.id, 'Sheet').doc).toEqual(JSON.parse(saved));
   });
 
   it('takes the live tab the window already holds after a reload', async () => {

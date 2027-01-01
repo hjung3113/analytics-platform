@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { Board, LayoutNode } from '../../board/boardModel';
+import type { LayoutNode, TabLayoutDoc } from '../layout/model';
 import { cards, click, eachTabsApp, main, publish, reported, session, settle, start, title } from './test-support';
 
 /** The code of the dock cannot be had (#4523), as after a deploy. */
@@ -13,7 +13,7 @@ beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); retu
 const group = (id: string): LayoutNode => ({ type: 'group', panes: [id], active: id });
 
 const query = '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00';
-const sheetOf = (id: string, name: string, menus: string[], sizes: number[]): Board['sheets'][number] => {
+const sheetOf = (id: string, name: string, menus: string[], sizes: number[]): TabLayoutDoc['sheets'][number] => {
   const panes = menus.map((menuId, i) => ({ id: `${id}p${i}`, screen: { menuId, params: {}, query }, previous: null }));
   return { id, name, panes, selectedPaneId: panes[0].id, tree: { type: 'branch', dir: 'row', sizes, children: panes.map(pane => group(pane.id)) } };
 };
@@ -24,7 +24,7 @@ const openLayout = async (id: string) => {
 };
 const shownCards = () => [...document.querySelectorAll<HTMLElement>('[data-side-screen]')].map(({ hidden }) => !hidden);
 beforeEach(() => {
-  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [sheetOf('s1', '셋', ['a', 'b', 'c'], [30, 30, 40]), sheetOf('s2', '둘', ['a', 'b'], [50, 50])] } satisfies Board));
+  localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [sheetOf('s1', '셋', ['a', 'b', 'c'], [30, 30, 40]), sheetOf('s2', '둘', ['a', 'b'], [50, 50])] } satisfies TabLayoutDoc));
 });
 
 it('says so with a retry, keeps the first screen, and draws no other one in a wrong place', async () => {

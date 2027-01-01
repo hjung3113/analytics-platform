@@ -1,5 +1,5 @@
 import type { DockDropPosition, DockNode } from '@ap/components/dock';
-import { MAX_GROUPS, MAX_PANES, type LayoutNode, type Sheet } from './boardTypes';
+import { MAX_GROUPS, MAX_PANES, type LayoutNode, type Sheet } from './types';
 
 /**
  * The dock renderer's view of a sheet's layout tree (ADR-0067). `LayoutNode` and `DockNode` are the same recursive tree; only the group's
@@ -76,10 +76,10 @@ export function defaultTree(ids: readonly string[]): LayoutNode {
   return branch('row', branch('column', group(pane(0)), group(pane(2))), branch('column', group(pane(1)), last));
 }
 
-/** The area a board is assumed to have when a pure function must pick the longer side of a group (the real size is only known to the renderer). */
-const NOMINAL_BOARD = { width: 1200, height: 700 };
+/** The area a tab is assumed to have when a pure function must pick the longer side of a group (the real size is only known to the renderer). */
+const NOMINAL_AREA = { width: 1200, height: 700 };
 
-/** The group with the most area (the first in depth-first order on a tie) and its size in the nominal board. */
+/** The group with the most area (the first in depth-first order on a tie) and its size in the nominal area. */
 export function largestGroup(tree: LayoutNode): { group: GroupNode; width: number; height: number } {
   let best: { group: GroupNode; width: number; height: number } | null = null;
   const walk = (node: LayoutNode, width: number, height: number) => {
@@ -93,7 +93,7 @@ export function largestGroup(tree: LayoutNode): { group: GroupNode; width: numbe
       walk(child, node.dir === 'row' ? (width * size) / 100 : width, node.dir === 'row' ? height : (height * size) / 100);
     });
   };
-  walk(tree, NOMINAL_BOARD.width, NOMINAL_BOARD.height);
+  walk(tree, NOMINAL_AREA.width, NOMINAL_AREA.height);
   if (best === null) throw new RangeError('largestGroup: a layout tree has at least one group');
   return best;
 }

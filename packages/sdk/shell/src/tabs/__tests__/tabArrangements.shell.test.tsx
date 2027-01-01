@@ -6,7 +6,7 @@ import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import type { PaneScreen, Place } from '@ap/kernel/host';
 import { testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import type { LayoutNode, Sheet } from '../../board/boardModel';
+import type { LayoutNode, Sheet } from '../layout/model';
 import { TabDock, draw, ready as dockReady } from '../../frame/TabDock';
 import { MAIN_PANE } from '../../frame/sideSplit';
 import { liveTabsKey } from '../liveTabsSession';

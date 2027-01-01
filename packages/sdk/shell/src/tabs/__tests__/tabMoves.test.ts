@@ -1,7 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
-import { gridOf } from '../../board/boardGrid';
-import { moveSheet, setTree } from '../../board/boardModel';
+import { gridOf } from '../layout/grid';
+import { moveSheet, setTree } from '../layout/model';
 import { closeTab, MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, withTree, type LiveTabs, type ShownTab } from '../liveTabs';
 import { landMove, planMove, stopOf, type MenuFacts, type TabAction, type TabMove, type TabsState } from '../tabMoves';
 import { nameOf, STATES, TABLE, type Action, type Focus, type State, type Write } from './tabTable';

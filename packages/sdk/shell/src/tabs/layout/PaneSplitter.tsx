@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
 import { cn, useSurfacePaused } from '@ap/ui';
-import type { SplitBounds } from './layout';
+import type { SplitBounds } from './geometry';
 
 /**
  * Two-track splitter. Pixel bounds describe effective sizes; only explicit gestures save percentages. `final` is false for the moves of a
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
  * puts back `kept` as it was at the press and saves nothing. `kept` is the owner's own ratio; `value` is what the bounds of the present size leave of it.
  * `grip` is the handle's fill class where the floor under it is not the canvas.
- * `target` names what this splitter resizes (tab and both places for a plain pair; omitted on the board): when it changes mid-drag, the drag ends
+ * `target` names what this splitter resizes (tab and both places for a plain pair): when it changes mid-drag, the drag ends
  * where it stopped, reports once to the target it began in, and releases pointer capture without remounting the splitter.
  */
 export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, grip = 'bg-border-default', target, onChange }: {
@@ -35,9 +35,9 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
   const finishFor = (event: PointerEvent) => { if (drag.current?.pointerId === event.pointerId) finish(); };
   // Runs before setup effects below when `target` changes (and on unmount), so an active drag reports to the target it began in.
   useLayoutEffect(() => () => { finish(); }, [target]);
-  // Board rows need their latest callback. An addressed pair keeps the writer it pressed with.
+  // Unaddressed splitters need their latest callback. An addressed pair keeps the writer it pressed with.
   useLayoutEffect(() => { if (target === undefined && drag.current) drag.current.report = onChange; }, [onChange, target]);
-  // Covering the board ends a drag in progress where it stopped: the pointer can no longer reach the handle.
+  // Covering the surface ends a drag in progress where it stopped: the pointer can no longer reach the handle.
   const paused = useSurfacePaused();
   useEffect(() => { if (paused) finish(); }, [paused]);
   return <div ref={root} role="separator" tabIndex={0} aria-orientation={horizontal ? 'horizontal' : 'vertical'}
