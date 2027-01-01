@@ -1090,8 +1090,8 @@ function MccTimeline({
       onSetGrey={highlights.setGrey}
       onStep={stepHighlightLine}
     />}
-    {jumpNotice === 'jumpPending' && <p role="status">{c('jumpPending')}</p>}
-    {jumpNotice === 'jumpMissing' && <p role="status">{c('jumpMissing')}{!refreshOffered && <> <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></>}</p>}
+    {jumpNotice === 'jumpPending' && <p role="status" className="px-4 pt-2 t-caption text-text-secondary">{c('jumpPending')}</p>}
+    {jumpNotice === 'jumpMissing' && <p role="status" className="px-4 pt-2 t-caption text-text-secondary">{c('jumpMissing')}{!refreshOffered && <> <Button type="button" variant="link" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button></>}</p>}
     {failures.map(({ id, windows }) => {
       const first = windows[0];
       return <div key={id}>
